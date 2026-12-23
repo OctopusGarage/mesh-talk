@@ -3783,6 +3783,7 @@
         "crates/mesh-talk-core/src/node/filebook/work.rs",
         "crates/mesh-talk-core/src/node/filebook/receiving.rs",
         "crates/mesh-talk-core/src/node/filebook/custody_dispatch.rs",
+        "crates/mesh-talk-core/src/node/filebook/retention.rs",
         "crates/mesh-talk-core/src/node/filebook/indexed.rs",
         "crates/mesh-talk-core/src/node/filebook.rs",
         "crates/mesh-talk-core/src/node/attachment_consent/indexed.rs"

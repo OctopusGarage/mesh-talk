@@ -2550,7 +2550,7 @@ async fn group_file_blocked_checkpoint_keeps_backoff_without_repeated_offer_read
     append_history(node, fixture.channel, 1);
     assert!(
         matches!(
-            node.group_file_custody_with_attempt(&job, Some(&AttemptOffer::new(None))),
+            node.group_file_custody_with_attempt(&job, Some(&AttemptOffer::default())),
             Err(LogError::StaleCursor)
         ),
         "the held dependency must actually reject current custody authorization"
@@ -3278,4 +3278,93 @@ async fn group_file_failed_authorization_receipt_cannot_hide_waiting_checkpoint(
     );
     assert!(node.group_file_work_pending());
     assert!(settle_contains(&node, channel, event, &peer.public()));
+}
+
+#[tokio::test]
+async fn group_file_attempt_rechecks_bytes_without_redecoding_unchanged_chunk_manifests() {
+    use crate::node::filebook::indexed::{MANIFEST_BODY_READS, MANIFEST_DECODES};
+    use crate::storage::database::observations::READ_GUARDS;
+
+    let fixture = queued_fixture().await;
+    let node = &fixture.node;
+    let job = node
+        .group_file_delivery
+        .jobs
+        .lock()
+        .unwrap()
+        .values()
+        .next()
+        .unwrap()
+        .clone();
+    assert!(settle_job(node, &job));
+    let attempt = AttemptOffer::default();
+    assert!(node.group_file_custody_current(&job, &attempt));
+    let reads = MANIFEST_BODY_READS.get();
+    let decodes = MANIFEST_DECODES.get();
+    let guards = READ_GUARDS.get();
+    for _ in 0..8 {
+        assert!(node.group_file_custody_current(&job, &attempt));
+    }
+    eprintln!(
+        "eight checks: guards={}, body_reads={}, decodes={}",
+        READ_GUARDS.get() - guards,
+        MANIFEST_BODY_READS.get() - reads,
+        MANIFEST_DECODES.get() - decodes
+    );
+    assert_eq!(MANIFEST_BODY_READS.get() - reads, 8);
+    assert_eq!(MANIFEST_DECODES.get() - decodes, 0);
+    assert!(node.group_file_custody_current(&job, &AttemptOffer::default()));
+    assert_eq!(MANIFEST_DECODES.get() - decodes, 1);
+    let db = node.storage.database();
+    let binding: Vec<u8> = db
+        .transaction(|c| {
+            let file = [job.file.as_bytes().as_slice()];
+            let original: Vec<u8> = c.query_row(
+                "SELECT digest FROM file_book_bindings WHERE file=?1",
+                file,
+                |r| r.get(0),
+            )?;
+            assert_eq!(
+                c.execute(
+                    "UPDATE file_book_bindings SET digest=zeroblob(32) WHERE file=?1",
+                    file
+                )?,
+                1
+            );
+            Ok(original)
+        })
+        .unwrap();
+    assert!(
+        node.group_file_custody_with_attempt(&job, Some(&attempt))
+            .is_err()
+    );
+    db.transaction(|c| {
+        assert_eq!(
+            c.execute(
+                "UPDATE file_book_bindings SET digest=?1 WHERE file=?2",
+                rusqlite::params![binding, job.file.as_bytes().as_slice()]
+            )?,
+            1
+        );
+        Ok(())
+    })
+    .unwrap();
+    assert!(node.group_file_custody_current(&job, &attempt));
+    let before = READ_GUARDS.get();
+    assert!(
+        node.has_group_file_custody_source(job.file, Some(&attempt))
+            .unwrap()
+    );
+    let warm = READ_GUARDS.get() - before;
+    let before = READ_GUARDS.get();
+    assert!(node.has_group_file_custody_source(job.file, None).unwrap());
+    assert_eq!(READ_GUARDS.get() - before, warm + 1);
+    node.storage.database().transaction(|c| {
+        assert_eq!(c.execute("UPDATE transcript_bodies SET plaintext=zeroblob(length(plaintext)) WHERE ordinal IN (SELECT ordinal FROM file_book_offers WHERE file=?1)", [job.file.as_bytes().as_slice()])?,1);
+        Ok(())
+    }).unwrap();
+    assert!(
+        node.group_file_custody_with_attempt(&job, Some(&attempt))
+            .is_err()
+    );
 }

@@ -1390,6 +1390,11 @@ separately on a populated profile.
    recipient and verify the retained file source once per manifest. A decline or
    completion ends admission before custody lookup. Each network attempt checks
    current consent, retained bytes and group membership again.
+   Within one group upload attempt, repeat checks of an unchanged encrypted
+   chunk source rehash the live manifest and read current retention in the same
+   database callback. Decode and compute its transfer binding once per attempt.
+   Keep only the file ID and two digests. A new attempt starts cold. Verified
+   range sources still reopen the replica against the validated manifest.
    Paginate changes; drain available pages promptly in bounded batches. A slower fallback
    must not delay each already-available page by another interval.
    A memo that still hydrates its input on every wake is not an I/O optimization.

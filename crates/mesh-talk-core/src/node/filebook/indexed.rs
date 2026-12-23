@@ -528,7 +528,22 @@ const MANIFEST_BODY_SQL: &str = "SELECT plaintext FROM transcript_bodies WHERE o
 
 #[cfg(test)]
 thread_local! {
+    pub(in crate::node) static MANIFEST_DECODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(in crate::node) static MANIFEST_BODY_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+// One active upload may reuse decoding of a chunk manifest. No retained
+// body, authorization or availability decision survives the attempt.
+#[derive(PartialEq, Eq)]
+pub(in crate::node) struct ChunkManifestProof {
+    file: ConversationId,
+    source_digest: [u8; 32],
+    expected_binding: [u8; 32],
+}
+
+pub(in crate::node) enum CustodySource {
+    Chunks(u32),
+    Ranges(Box<AnyManifest>),
 }
 
 struct ManifestSnapshot {
@@ -575,17 +590,73 @@ fn manifest_snapshot_on(
     }))
 }
 
+impl IndexedFileBook {
+    #[track_caller]
+    pub(in crate::node) fn custody_source(
+        &self,
+        file: ConversationId,
+        attempt: &std::sync::OnceLock<ChunkManifestProof>,
+    ) -> Result<Option<CustodySource>, LogError> {
+        let (snapshot, retained) = self.profile.database().read(|c| {
+            self.check(c)?;
+            let snapshot = manifest_snapshot_on(c, &self.account, file)?;
+            let retained = if snapshot
+                .as_ref()
+                .is_some_and(|s| attempt.get() == Some(&s.proof()))
+            {
+                Some(self.retention_on(c, file)?)
+            } else {
+                None
+            };
+            Ok((snapshot, retained))
+        })?;
+        let Some(snapshot) = snapshot else {
+            return Ok(None);
+        };
+        // Hash the actual bounded bytes outside the connection on every hit.
+        // Missing or replaced bytes cannot inherit an earlier validation.
+        if let Some(retained) = retained {
+            snapshot.check_body()?;
+            return Ok(retained.map(|r| CustodySource::Chunks(r.chunks)));
+        }
+        let proof = snapshot.proof();
+        let manifest = snapshot.validate()?;
+        if manifest.uses_verified_ranges() {
+            return Ok(Some(CustodySource::Ranges(Box::new(manifest))));
+        }
+        let _ = attempt.set(proof);
+        Ok(self
+            .retention_for(file)?
+            .map(|r| CustodySource::Chunks(r.chunks)))
+    }
+}
+
 impl ManifestSnapshot {
+    fn proof(&self) -> ChunkManifestProof {
+        ChunkManifestProof {
+            file: self.file,
+            source_digest: self.source_digest,
+            expected_binding: self.expected_binding,
+        }
+    }
+
+    fn check_body(&self) -> Result<(), LogError> {
+        if <[u8; 32]>::from(Sha256::digest(&self.body)) != self.source_digest {
+            return Err(invalid("file binding disagrees with retained body"));
+        }
+        Ok(())
+    }
+
     fn validate(self) -> Result<AnyManifest, LogError> {
+        self.check_body()?;
         let Self {
             file,
             body,
-            source_digest,
             expected_binding,
+            ..
         } = self;
-        if <[u8; 32]>::from(Sha256::digest(&body)) != source_digest {
-            return Err(invalid("file binding disagrees with retained body"));
-        }
+        #[cfg(test)]
+        MANIFEST_DECODES.set(MANIFEST_DECODES.get() + 1);
         let manifest = crate::node::files::validated_manifest(&body)
             .ok_or_else(|| invalid("invalid file transfer binding"))?;
         if binding_digest(&manifest)? != expected_binding {

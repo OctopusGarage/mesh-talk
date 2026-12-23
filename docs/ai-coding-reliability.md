@@ -808,6 +808,10 @@ losers, release their permits, and recheck the exact captured demand before
 retiring it. A fixed outer deadline must not silently override a progress-aware
 transfer budget. The [group file custody regression](../crates/mesh-talk-core/src/node/group_file_delivery_tests.rs)
 stalls an alternative relay while a healthy relay confirms the requested data.
+When live source checks straddle network waits, separate immutable decoding
+from current availability. Exercise same-length body corruption, binding
+replacement, recovery and a new attempt in
+`group_file_attempt_rechecks_bytes_without_redecoding_unchanged_chunk_manifests`.
 For durable range transfers, let new payload work advance through bounded
 network and checkpoint operations. Bound ordinary and parked control waits
 separately from final verification and receipt delivery. A repeated range or

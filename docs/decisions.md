@@ -628,6 +628,14 @@ row of the open group. Keep the internal delivery wake and use the existing
 [desktop revisions](architecture/event-driven-design.md) for host notification. Unknown
 delivery changes retain the broader refresh. No extra timer or reader is needed.
 
+## Bound chunk manifest validation to one group upload attempt
+
+Repeated authorization around network waits can reuse one successful decode
+for the exact file, body digest and transfer binding. Read and hash current
+bytes on every check and verify current retention, author and permissions.
+A changed binding requires full validation. Keep this evidence out of queued
+jobs and discard it with the attempt.
+
 ## Preserve acknowledged history across selection gaps
 
 An excluded early row can prevent a contiguous dispatch prefix from advancing.

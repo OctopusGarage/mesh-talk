@@ -162,12 +162,22 @@ impl IndexedFileBook {
         &self,
         file: ConversationId,
     ) -> Result<Option<FileRetention>, LogError> {
-        self.profile.database().read(|c|{
+        self.profile.database().read(|c| {
             self.check(c)?;
-            let mut statement=c.prepare_cached("SELECT file,newest,chunks,mode FROM file_book_retention WHERE account=?1 AND file=?2")?;
-            let mut rows=statement.query(params![self.account.as_slice(),file.as_bytes().as_slice()])?;
-            rows.next()?.map(read).transpose()
+            self.retention_on(c, file)
         })
+    }
+    pub(super) fn retention_on(
+        &self,
+        c: &Connection,
+        file: ConversationId,
+    ) -> Result<Option<FileRetention>, LogError> {
+        let mut statement = c.prepare_cached(
+            "SELECT file,newest,chunks,mode FROM file_book_retention WHERE account=?1 AND file=?2",
+        )?;
+        let mut rows =
+            statement.query(params![self.account.as_slice(), file.as_bytes().as_slice()])?;
+        rows.next()?.map(read).transpose()
     }
     pub(crate) fn retention_page(
         &self,

@@ -212,7 +212,7 @@ impl Node {
         let more_routes = (routes.len() > DEVICES_PER_PAGE)
             .then(|| routes[DEVICES_PER_PAGE - 1].public.ed25519_pub);
         routes.truncate(DEVICES_PER_PAGE);
-        let offer = Mutex::new(None);
+        let offer = AttemptOffer::default();
         let live = Mutex::new(BTreeMap::new());
         stream::iter(routes)
             .for_each_concurrent(DIRECT_QUERIES, |peer| {
@@ -456,7 +456,11 @@ struct IntrinsicOffer {
     rewrite_revision: u64,
     file: ConversationId,
 }
-type AttemptOffer = Mutex<Option<Arc<IntrinsicOffer>>>;
+#[derive(Default)]
+struct AttemptOffer {
+    intrinsic: Mutex<Option<Arc<IntrinsicOffer>>>,
+    chunks: std::sync::OnceLock<super::filebook::indexed::ChunkManifestProof>,
+}
 
 type GroupFileDiscoveryInput = ([u8; 32], bool, u64, u64);
 #[derive(Clone, Copy)]
@@ -546,7 +550,7 @@ impl Node {
                 demand: None,
                 authorization_stamp: Arc::new(Mutex::new(None)),
             };
-            let offer = Mutex::new(None);
+            let offer = AttemptOffer::default();
             match self.group_file_manifest_authorization(&job, Some(&offer), true)? {
                 AuthorizationProbe::Allowed => {}
                 AuthorizationProbe::Preparing => {
@@ -658,7 +662,8 @@ impl Node {
         if self.delivery_suspended.load(Ordering::Acquire) {
             return Ok(None);
         }
-        let cached = attempt.and_then(|slot| slot.lock().expect("attempt offer lock").clone());
+        let cached =
+            attempt.and_then(|slot| slot.intrinsic.lock().expect("attempt offer lock").clone());
         let offer = if let Some(cached) = cached.filter(|cached| {
             cached.event.id == manifest
                 && self
@@ -722,7 +727,7 @@ impl Node {
                 file,
             });
             if let Some(slot) = attempt {
-                *slot.lock().expect("attempt offer lock") = Some(offer.clone());
+                *slot.intrinsic.lock().expect("attempt offer lock") = Some(offer.clone());
             }
             offer
         };
@@ -1100,7 +1105,7 @@ impl Node {
         let mut authority_checked = false;
         // Share one authenticated manifest read across this admission pass.
         // Each recipient still checks live source, membership, consent and custody.
-        let offer = AttemptOffer::new(None);
+        let offer = AttemptOffer::default();
         for recipient in members
             .into_iter()
             .filter(|peer| *peer != self.identity.public())
@@ -1137,7 +1142,7 @@ impl Node {
             // Settled and already queued recipients need no new admission.
             // Hydrate the signed group only if this scan can actually enqueue.
             if !authority_checked {
-                if !self.has_group_file_custody_source(file)? {
+                if !self.has_group_file_custody_source(file, Some(&offer))? {
                     return Ok(GroupFileQueueProgress::Complete);
                 }
                 let book = self.channels.lock().expect("channels lock");
@@ -1397,30 +1402,42 @@ impl Node {
         self.group_file_custody_probe(job, attempt)?.ready()
     }
 
-    fn has_group_file_custody_source(&self, file: ConversationId) -> Result<bool, LogError> {
-        let manifest = self.files.lock().expect("files lock").manifest(file)?;
-        if let Some(manifest) = manifest.filter(|manifest| manifest.uses_verified_ranges()) {
-            return Ok(
-                super::raw_receive_store::NodeRawReceiveStore::new(self.storage.clone())
-                    .open_replica(&manifest)
-                    .is_ok(),
-            );
-        }
-        let Some(retention) = self.files.lock().expect("files lock").retention_for(file)? else {
-            return Ok(false);
+    fn has_group_file_custody_source(
+        &self,
+        file: ConversationId,
+        attempt: Option<&AttemptOffer>,
+    ) -> Result<bool, LogError> {
+        use super::filebook::indexed::CustodySource;
+        let uncached = std::sync::OnceLock::new();
+        let proof = attempt.map_or(&uncached, |offer| &offer.chunks);
+        let source = self
+            .files
+            .lock()
+            .expect("files lock")
+            .custody_source(file, proof)?;
+        let chunks = match source {
+            None => return Ok(false),
+            Some(CustodySource::Ranges(manifest)) => {
+                return Ok(super::raw_receive_store::NodeRawReceiveStore::new(
+                    self.storage.clone(),
+                )
+                .open_replica(&manifest)
+                .is_ok());
+            }
+            Some(CustodySource::Chunks(chunks)) => chunks,
         };
         {
             // UI completeness can use a managed plaintext copy after signed
             // chunks are reclaimed. Custody exports only retained ciphertext;
             // its final confirmation also requires our original final header.
             let log = self.log.lock().expect("log lock");
-            if log.count_kind(&file, EventKind::Message)? < u64::from(retention.chunks)
+            if log.count_kind(&file, EventKind::Message)? < u64::from(chunks)
                 || !log
                     .repository()?
                     .authored_header(
                         &file,
                         crate::eventlog::Author::from_ed25519(self.identity.public().ed25519_pub),
-                        u64::from(retention.chunks),
+                        u64::from(chunks),
                     )?
                     .is_some_and(|header| header.kind == EventKind::Message)
             {
@@ -1435,7 +1452,7 @@ impl Node {
         job: &GroupFileUpload,
         attempt: Option<&AttemptOffer>,
     ) -> Result<AuthorizationProbe, LogError> {
-        if !self.has_group_file_custody_source(job.file)?
+        if !self.has_group_file_custody_source(job.file, attempt)?
             || self.group_file_custody_consent(job.file, job.manifest, &job.recipient)?
                 == CustodyConsent::Closed
         {
@@ -1949,8 +1966,8 @@ impl Node {
                 }
                 #[cfg(test)]
                 self.trace_account_client(&job.recipient, || "group_file_dependency_registered".into());
-                let offer = AttemptOffer::new(None);
-                let authorization = self.has_group_file_custody_source(job.file).and_then(|present| {
+                let offer = AttemptOffer::default();
+                let authorization = self.has_group_file_custody_source(job.file, Some(&offer)).and_then(|present| {
                     if present { self.group_file_manifest_authorization(&job, Some(&offer), false) }
                     else { Ok(AuthorizationProbe::Denied) }
                 });
@@ -2012,7 +2029,7 @@ impl Node {
                 };
                 let candidates = self.relay_candidate_batch("group-file:relays", candidates);
                 let candidate_count = candidates.len();
-                let payload = offer.lock().expect("group offer attempt lock").clone().and_then(|offer| {
+                let payload = offer.intrinsic.lock().expect("group offer attempt lock").clone().and_then(|offer| {
                     let manifest = super::files::validated_manifest(&offer.row.plaintext)?;
                     Some((offer, manifest))
                 });
