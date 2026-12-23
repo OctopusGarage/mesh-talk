@@ -2,8 +2,8 @@
 //! supplies a destination only after the local user selects it.
 use super::NodeState;
 use crate::{commands::CommandError, runtime_admission::RuntimeAdmission, state::AppState};
-use mesh_talk_core::node::direct_file::{Authority, Protection};
-use std::{io, path::PathBuf, sync::Arc};
+use mesh_talk_core::node::direct_file::Protection;
+use std::{path::PathBuf, sync::Arc};
 
 #[derive(serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -52,21 +52,7 @@ pub async fn owner_direct_file(
 ) -> Result<serde_json::Value, CommandError> {
     let admission = RuntimeAdmission::capture(&app, &node, &owner)?;
     let revision = app.app_lock().authorization_revision()?;
-    let handle = admission.with_runtime(|r| Ok(r.handle())).await?;
-    let expected = Arc::downgrade(&handle);
-    let state = node.inner().clone();
-    let guard = admission.clone();
-    let auth: Authority = Arc::new(move |commit| {
-        let denied = || io::Error::from(io::ErrorKind::PermissionDenied);
-        let slot = state.0.try_read().map_err(|_| denied())?;
-        let runtime = slot.as_ref().ok_or_else(denied)?;
-        if !Arc::ptr_eq(&runtime.handle(), &expected.upgrade().ok_or_else(denied)?) {
-            return Err(denied());
-        }
-        guard
-            .checked_at_lock_revision(runtime, revision, || Ok(commit()))
-            .map_err(|_| denied())?
-    });
+    let (handle, auth) = admission.file_authority(revision).await?;
     let unavailable = || CommandError::Validation("direct transfer unavailable".into());
     match action {
         DirectAction::Download { file, protection } => {

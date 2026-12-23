@@ -10,7 +10,7 @@ use crate::{
     state::{AppState, SessionLease},
 };
 use mesh_talk_core::node::{NodeError, NodeRuntime};
-use std::{future::Future, pin::Pin};
+use std::{future::Future, io, pin::Pin, sync::Arc};
 
 type AdmissionFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, CommandError>> + Send + 'a>>;
 
@@ -250,6 +250,37 @@ impl RuntimeAdmission {
             .map_err(|_| CommandError::Internal("runtime admission timed out".into()))?;
         let runtime = guard.as_ref().ok_or_else(CommandError::not_started)?;
         self.checked(runtime, || operation(runtime))
+    }
+
+    /// Build the callback used by Core producers that commit after an async
+    /// transfer step. The callback rechecks the exact installed runtime and
+    /// lock revision at the commit seam instead of trusting command entry.
+    pub(crate) async fn file_authority(
+        &self,
+        revision: u64,
+    ) -> Result<
+        (
+            Arc<mesh_talk_core::node::Node>,
+            mesh_talk_core::node::direct_file::Authority,
+        ),
+        CommandError,
+    > {
+        let handle = self.with_runtime(|runtime| Ok(runtime.handle())).await?;
+        let expected = Arc::downgrade(&handle);
+        let state = self.node.clone();
+        let admission = self.clone();
+        let authority = Arc::new(move |commit: &mut dyn FnMut() -> io::Result<()>| {
+            let denied = || io::Error::from(io::ErrorKind::PermissionDenied);
+            let slot = state.0.try_read().map_err(|_| denied())?;
+            let runtime = slot.as_ref().ok_or_else(denied)?;
+            if !Arc::ptr_eq(&runtime.handle(), &expected.upgrade().ok_or_else(denied)?) {
+                return Err(denied());
+            }
+            admission
+                .checked_at_lock_revision(runtime, revision, || Ok(commit()))
+                .map_err(|_| denied())?
+        });
+        Ok((handle, authority))
     }
 
     pub(crate) fn authorize_accept(
