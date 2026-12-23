@@ -112,6 +112,7 @@ export function PackManager({
       runtime.current() &&
       !controller.signal.aborted &&
       registry.current(source);
+    const activeRuntime = () => runtime.current() && !controller.signal.aborted;
     const key = `${source.url}/${item.file}`;
     // Load durable metadata before authorizing replacement, including a pack
     // installed while this manager was closed.
@@ -121,7 +122,13 @@ export function PackManager({
     setError("");
     try {
       await store.load();
-      if (!current()) return;
+      // Account retirement or dialog teardown is an intentional cancellation.
+      // A source disappearing while the operation is in flight is actionable,
+      // though. Previously both cases returned silently, leaving the user with
+      // a click that appeared to do nothing.
+      if (!activeRuntime()) return;
+      if (!registry.current(source))
+        throw new Error(t("packs.marketUnavailable"));
       const latest = usePacks.getState();
       const token = latest.contentToken(item.id);
       const installed = latest.packs.some((pack) => pack.id === item.id);
@@ -150,7 +157,11 @@ export function PackManager({
         current,
         t("packs.checksumFailed"),
       );
-      if (!bytes) return;
+      if (!bytes) {
+        if (activeRuntime() && !registry.current(source))
+          throw new Error(t("packs.marketUnavailable"));
+        return;
+      }
       await installBytes(bytes, current, item, {
         expected: token,
         origin: { url: source.url, sha256: item.sha256 },
@@ -158,7 +169,7 @@ export function PackManager({
         allowSourceChange: changesSource,
       });
     } catch (cause) {
-      if (current()) setError(errorMessage(cause));
+      if (activeRuntime()) setError(errorMessage(cause));
     } finally {
       setBusy(null);
     }
@@ -302,7 +313,9 @@ export function PackManager({
                   className="inline-flex max-w-36 items-center justify-center gap-1.5 rounded-md border px-2.5 py-1.5 font-medium text-foreground hover:bg-accent disabled:opacity-50"
                 >
                   <Download className="h-3.5 w-3.5" />
-                  {confirming
+                  {busy === key
+                    ? t("packs.installing")
+                    : confirming
                     ? t("packs.marketConfirmReplacement")
                     : changesSource
                       ? t("packs.marketReplaceFromSource")
