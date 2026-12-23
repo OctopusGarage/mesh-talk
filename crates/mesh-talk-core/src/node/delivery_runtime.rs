@@ -590,6 +590,28 @@ impl FileScan {
 }
 
 impl FileDeliveryScheduler {
+    fn park_failed_transfer(
+        &mut self,
+        key: FileKey,
+        transfer: Option<FileTransfer>,
+        routes: FileRoutes,
+        observed_files: Option<u64>,
+    ) {
+        let parked = match transfer {
+            None => FileContinuation {
+                routes,
+                observed_files,
+                recipient_observation: None,
+                candidate_cursor: 0,
+                legacy: false,
+                sticker_proof_attempted: false,
+                identity_offered: false,
+            },
+            Some(transfer) => transfer.into_continuation(routes, observed_files),
+        };
+        self.parked.insert(key, parked);
+    }
+
     async fn reset_network(&mut self) {
         self.workers.shutdown().await;
         self.running_sockets.clear();
@@ -889,24 +911,12 @@ impl FileDeliveryScheduler {
         if failed {
             // Exhausting all candidates drops the socket and transfer. The
             // retry deadline and its observation must survive that boundary.
-            if let Some(transfer) = transfers.remove(&key) {
-                let parked =
-                    transfer.into_continuation(completion.routes, completion.observed_files);
-                self.parked.insert(key, parked);
-            } else {
-                self.parked.insert(
-                    key,
-                    FileContinuation {
-                        routes: completion.routes,
-                        observed_files: completion.observed_files,
-                        recipient_observation: None,
-                        candidate_cursor: 0,
-                        legacy: false,
-                        sticker_proof_attempted: false,
-                        identity_offered: false,
-                    },
-                );
-            }
+            self.park_failed_transfer(
+                key,
+                transfers.remove(&key),
+                completion.routes,
+                completion.observed_files,
+            );
             // Failure never manufactures an immediate wake.
             return false;
         }
