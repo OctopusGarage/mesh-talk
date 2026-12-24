@@ -19,6 +19,7 @@ import { rememberOriginal } from "@/lib/savedDownloads";
 import { readWithDeadline } from "@/lib/readDeadline";
 import { chat } from "@/lib/api/chat";
 import { errorMessage, sendFailReason } from "@/lib/error";
+import { clientCompatibilityIssue } from "@/lib/clientCompatibility";
 import { captureChatOwner } from "./ownership";
 import { useTransfers } from "./transfers";
 import {
@@ -822,6 +823,9 @@ export async function dispatchIntent(
           ? "This attachment has too much metadata to send. Try a shorter name or a smaller folder."
           : `Couldn't send file: ${errorMessage(e)}`,
       );
+    const compatibility = clientCompatibilityIssue(e);
+    if (compatibility && lease.current())
+      get().setCompatibilityNotice(compatibility);
     return false;
   }
 }
