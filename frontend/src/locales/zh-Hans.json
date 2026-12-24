@@ -2280,6 +2280,14 @@
     "failed": "无法创建频道：{{error}}。请重试。",
     "compatibilityError": "无法创建频道：有成员需要升级客户端，或当前暂时无法完成兼容性验证。",
     "compatibilityHelp": "请让对方升级并打开客户端后重试。你也可以刷新联系人，或先选择其他成员。",
+    "compatibility": {
+      "outdated": "无法创建频道：有成员的客户端版本过旧。",
+      "offline": "无法创建频道：有成员暂时离线。",
+      "unreachable": "无法创建频道：暂时无法连接到有成员的设备。",
+      "identity_changed": "无法创建频道：有成员的身份信息已变化，请刷新联系人。",
+      "unknown": "无法创建频道：暂时无法确认有成员的客户端能力。",
+      "temporarily_unavailable": "无法创建频道：暂时无法完成成员兼容性验证。"
+    },
     "refreshContacts": "刷新联系人",
     "chooseDifferentMembers": "重新选择成员"
   },

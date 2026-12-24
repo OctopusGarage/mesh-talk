@@ -2280,6 +2280,14 @@
     "failed": "Couldn't create the channel: {{error}}. Try again.",
     "compatibilityError": "The channel could not be created because a member needs a client update or could not be verified right now.",
     "compatibilityHelp": "Ask the member to update and open the client, then try again. You can also refresh contacts or choose different members.",
+    "compatibility": {
+      "outdated": "The channel could not be created because a member is using an older client.",
+      "offline": "The channel could not be created because a member is temporarily offline.",
+      "unreachable": "The channel could not be created because a member cannot be reached right now.",
+      "identity_changed": "The channel could not be created because a member's identity changed. Refresh contacts and try again.",
+      "unknown": "The channel could not be created because a member's client capability could not be confirmed.",
+      "temporarily_unavailable": "The channel could not be created because member compatibility could not be confirmed right now."
+    },
     "refreshContacts": "Refresh contacts",
     "chooseDifferentMembers": "Choose different members"
   },

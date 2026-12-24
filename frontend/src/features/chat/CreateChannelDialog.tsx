@@ -431,7 +431,10 @@ export function CreateChannelDialog({
         {createError &&
           (compatibilityIssue ? (
             <CompatibilityNotice
-              message={createError}
+              message={t(
+                `createChannel.compatibility.${compatibilityIssue.reason}`,
+                { defaultValue: createError },
+              )}
               help={t("createChannel.compatibilityHelp")}
               refreshLabel={t("createChannel.refreshContacts")}
               chooseLabel={t("createChannel.chooseDifferentMembers")}
