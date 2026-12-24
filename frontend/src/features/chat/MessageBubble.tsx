@@ -1160,58 +1160,40 @@ export function MessageBubble({
   }: {
     collection: NonNullable<ChatMessage["forwarded"]>;
   }) {
-    const preview = collection.messages.slice(0, 3);
     return (
-      <div className="mb-2 max-w-sm rounded-2xl border border-primary/20 bg-primary/[0.06] p-3">
-        <div className="mb-2 flex items-center gap-2 text-sm font-semibold">
-          <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary/15 text-primary">
+      <details className="mb-2 max-w-sm rounded-2xl border border-primary/20 bg-primary/[0.06] p-3">
+        <summary className="cursor-pointer list-none text-sm font-semibold [&::-webkit-details-marker]:hidden">
+          <span className="mr-2 inline-flex h-7 w-7 items-center justify-center rounded-full bg-primary/15 text-primary">
             ▤
           </span>
-          <span>{collection.title || "聊天记录"}</span>
-        </div>
-        <div className="space-y-1.5 border-t border-primary/10 pt-2">
-          {preview.map((item, index) => (
-            <p
+          {collection.title || "聊天记录"}
+          <span className="ml-2 text-xs font-normal text-muted-foreground">
+            {collection.messages.length} 条消息
+          </span>
+        </summary>
+        <div className="mt-2 space-y-1.5 border-t border-primary/10 pt-2">
+          {collection.messages.map((item, index) => (
+            <div
               key={`${item.sender_id}-${index}`}
-              className="truncate text-xs text-muted-foreground"
+              className="rounded-lg bg-background/40 px-2 py-1.5 text-xs"
             >
               <span className="font-medium text-foreground/80">
                 {item.sender_name}
               </span>
-              ：
-              {item.text ||
-                item.sticker ||
-                (item.attachment ? item.attachment.name : "[消息]")}
-            </p>
-          ))}
-          {preview.some(
-            (item) =>
-              item.attachment && item.attachment.mime.startsWith("image/"),
-          ) && (
-            <div className="mt-2 grid grid-cols-3 gap-1">
-              {preview
-                .filter((item) => item.attachment?.mime.startsWith("image/"))
-                .map((item, index) => {
-                  const attachment = item.attachment!;
-                  const binary = String.fromCharCode(...attachment.bytes);
-                  return (
-                    <img
-                      key={`attachment-${index}`}
-                      src={`data:${attachment.mime};base64,${btoa(binary)}`}
-                      alt={attachment.name}
-                      className="h-16 w-16 rounded-lg object-cover"
-                    />
-                  );
-                })}
+              <span className="ml-1 text-muted-foreground">
+                {item.text || item.sticker || item.attachment?.name || "[消息]"}
+              </span>
+              {item.attachment?.mime.startsWith("image/") && (
+                <img
+                  src={`data:${item.attachment.mime};base64,${btoa(String.fromCharCode(...item.attachment.bytes))}`}
+                  alt={item.attachment.name}
+                  className="mt-1 max-h-32 max-w-full rounded-lg object-contain"
+                />
+              )}
             </div>
-          )}
+          ))}
         </div>
-        {collection.messages.length > preview.length && (
-          <p className="mt-2 text-[11px] text-muted-foreground">
-            共 {collection.messages.length} 条消息
-          </p>
-        )}
-      </div>
+      </details>
     );
   }
 
