@@ -415,6 +415,8 @@ impl Chain {
         // No worker or additional network route is introduced by this barrier.
         let phase = std::cell::Cell::new("admission");
         let iteration = std::cell::Cell::new(0usize);
+        let retry_waits = std::cell::Cell::new(0usize);
+        let last_delay = std::cell::Cell::new(Duration::ZERO);
         tokio::time::timeout(Duration::from_secs(5), async {
             self.refresh_adjacent_presence(index);
             let node = &self.nodes[index];
@@ -431,6 +433,8 @@ impl Chain {
                     )
                 {
                     phase.set("upstream retry deadline");
+                    retry_waits.set(retry_waits.get() + 1);
+                    last_delay.set(delay);
                     tokio::time::sleep(delay).await;
                 }
                 node.channel_recovery_pending
@@ -482,9 +486,11 @@ impl Chain {
                 }).map_err(|error| error.to_string())
             });
             panic!(
-                "bounded adjacent recovery and retained projection: node_index={index} iteration={} phase={} expected_present={expected_present:?} trace={:?}",
+                "bounded adjacent recovery and retained projection: node_index={index} iteration={} phase={} retry_waits={} last_delay={:?} expected_present={expected_present:?} trace={:?}",
                 iteration.get(),
                 phase.get(),
+                retry_waits.get(),
+                last_delay.get(),
                 self.recovery_trace.lock().unwrap()
             )
         });
@@ -790,7 +796,8 @@ async fn assert_metered_group_file_replica(kind: crate::file::FileKind) {
     );
 }
 
-#[tokio::test]
+// Keep the restored listener runnable while adjacent peers prepare local history.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn group_chain_waits_for_sharing_and_recovers_after_bridge_partition() {
     let mut chain = Chain::new().await;
     let group = chain.accepted_group().await;
@@ -842,17 +849,30 @@ async fn group_chain_waits_for_sharing_and_recovers_after_bridge_partition() {
     // D recovery sweep also contacts E and can legitimately forward the seed
     // before the test installs its partition.
     chain.round(3, 2, group).await;
-    assert!(chain.has_text(3, group, b"held behind C"));
+    let messages: &[&[u8]] = &[b"held behind C", b"C while not sharing"];
+    for text in messages {
+        assert!(
+            chain.has_text(3, group, text),
+            "D must hold both messages before the cut"
+        );
+    }
     // D stops serving before E copies the event. No other cross-site edge exists.
     let server = chain.servers[3].take().unwrap();
     server.abort();
     let _ = server.await;
     chain.attempt_blocked_recovery(4, group).await;
     chain.attempt_blocked_recovery(5, group).await;
-    assert!(!chain.has_text(5, group, b"held behind C"));
+    for index in [4, 5] {
+        for text in messages {
+            assert!(
+                !chain.has_text(index, group, text),
+                "the cut must isolate E and F"
+            );
+        }
+    }
     let listener = TcpListener::bind(chain.addresses[3]).await.unwrap();
     chain.servers[3] = Some(Chain::serve(Arc::clone(&chain.nodes[3]), listener));
-    let messages: &[&[u8]] = &[b"held behind C", b"C while not sharing"];
+    chain.refresh_adjacent_presence(3);
     chain.recover_until(4, group, Some(messages)).await;
     chain.recover_until(5, group, Some(messages)).await;
     assert!(chain.has_text(5, group, b"held behind C"));

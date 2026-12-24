@@ -777,20 +777,21 @@ fn file_result_timeout_stage(
 
 // The executor fetches the original assets back from the requester. Forward
 // role discovery alone does not establish that reverse File protocol receipt.
+fn file_fixture_capabilities(source: &Node, origin: &Node) -> [bool; 2] {
+    [(origin, source), (source, origin)].map(|(node, peer)| {
+        super::has_account_group_operation_support(
+            node,
+            peer,
+            Some(AccountGroupOperationKind::File),
+        )
+    })
+}
+
 async fn wait_file_fixture_capabilities(source: &Node, origin: &Node) {
-    super::cold_account_setup(super::observe_account_fixture_condition(|| {
-        [(source, origin), (origin, source)]
-            .into_iter()
-            .all(|(node, peer)| {
-                super::has_account_group_operation_support(
-                    node,
-                    peer,
-                    Some(AccountGroupOperationKind::File),
-                )
-            })
-    }))
-    .await
-    .expect("both exact authenticated File capabilities must precede explicit file admission");
+    super::observe_account_fixture_condition(|| {
+        file_fixture_capabilities(source, origin) == [true, true]
+    })
+    .await;
 }
 
 #[derive(Clone, Copy)]
@@ -939,11 +940,20 @@ async fn file_fixture_finishes_inbound_only_cold_protocol_before_role_page_budge
 
 #[derive(Default, Debug)]
 struct InitialFileTrace {
+    source_control_pages: usize,
+    origin_control_pages: usize,
     phases: std::collections::VecDeque<(u128, &'static str, Option<tokio::task::Id>, String)>,
     workers: std::collections::VecDeque<(u128, &'static str, Option<tokio::task::Id>, String)>,
 }
 impl InitialFileTrace {
     fn record(&mut self, clock: std::time::Instant, side: &'static str, event: String) {
+        if super::terminal_control_page(&event) {
+            match side {
+                "source" => self.source_control_pages += 1,
+                "origin" => self.origin_control_pages += 1,
+                _ => {}
+            }
+        }
         let row = (
             clock.elapsed().as_millis(),
             side,
@@ -1125,27 +1135,27 @@ async fn file_result_roundtrip(mode: u8) {
     let origin = node(&dir.path().join("origin"), &account);
     let external = node(&dir.path().join("external"), &Account::generate());
     // Arm before either background owner can learn the reverse capability.
-    let mut reverse_bootstrap = (mode == 6).then(|| {
-        let hold = hold_file_bootstrap(&origin, &source);
+    let mut reverse_bootstrap = (mode == 6).then(|| hold_file_bootstrap(&origin, &source));
+    let (finished, mut completion) = tokio::sync::oneshot::channel();
+    {
         // The authenticated File bit is learned mid-page. Observe the client
-        // before launch so even the first held exchange has a page-end trace.
-        let (finished, completion) = tokio::sync::oneshot::channel();
+        // before launch in every mode. Admission must not race the still-open
+        // reverse bootstrap page, even when no hold was installed.
         let finished = Mutex::new(Some(finished));
-        let release = hold.release.clone();
+        let release = reverse_bootstrap.as_ref().map(|hold| hold.release.clone());
         let expected = origin.identity.public();
         let mut client = source.account_client_test_hook.lock().unwrap();
         assert!(client.is_none());
         *client = Some(Arc::new(move |peer, phase| {
             if peer == expected
-                && release.is_closed()
+                && release.as_ref().is_none_or(|gate| gate.is_closed())
                 && super::terminal_control_page(&phase)
                 && let Some(signal) = finished.lock().unwrap().take()
             {
                 let _ = signal.send(());
             }
         }));
-        (hold, completion)
-    });
+    }
     let genesis = Event::new(
         &offline_owner.identity,
         new_channel_id(),
@@ -1223,10 +1233,14 @@ async fn file_result_roundtrip(mode: u8) {
     );
     let mut peer_runtimes = Vec::new();
     for (target, listener) in [&source, &origin, &external].into_iter().zip(listeners) {
-        let mut runtime =
-            IndependentPeerRuntime::start_multithreaded(target.clone(), listener).await;
-        runtime.launch();
+        let runtime = IndependentPeerRuntime::start_multithreaded(target.clone(), listener).await;
         peer_runtimes.push(runtime);
+    }
+    // Transfer every listener to its final reactor before the source can dial
+    // the requester. Neither direction may rely on a prewarmed receipt.
+    assert_eq!(file_fixture_capabilities(&source, &origin), [false, false]);
+    for runtime in &mut peer_runtimes {
+        runtime.launch();
     }
     let outcome = std::panic::AssertUnwindSafe(async {
     prepare_file_source_control(
@@ -1242,8 +1256,8 @@ async fn file_result_roundtrip(mode: u8) {
         AccountGroupRole::Member
     );
     assert!(origin.channel_members(group).is_empty());
-    if let Some((mut hold, completion)) = reverse_bootstrap.take() {
-        super::cold_account_setup(async {
+    super::cold_account_setup(async {
+        if let Some(mut hold) = reverse_bootstrap.take() {
             (&mut hold.arrived)
                 .await
                 .expect("the real reverse authenticated Control exchange must reach the hold");
@@ -1276,14 +1290,19 @@ async fn file_result_roundtrip(mode: u8) {
             );
             hold.release.close();
             setup.await;
-            completion.await.expect("the released reverse Control page must finish before admission");
-            *source.account_client_test_hook.lock().unwrap() = None;
-            *origin.account_session_test_hook.lock().unwrap() = None;
-        })
-        .await
-        .expect("held reverse File bootstrap and readiness must share the existing cold setup budget");
-    } else {
-        wait_file_fixture_capabilities(&source, &origin).await;
+        } else {
+            wait_file_fixture_capabilities(&source, &origin).await;
+        }
+        (&mut completion).await.expect("the reverse Control page must finish before admission");
+    })
+    .await
+    .unwrap_or_else(|_| {
+        let [forward, reverse] = file_fixture_capabilities(&source, &origin);
+        panic!("reverse File bootstrap must finish within the cold setup budget: forward={forward} reverse={reverse}");
+    });
+    *source.account_client_test_hook.lock().unwrap() = None;
+    if mode == 6 {
+        *origin.account_session_test_hook.lock().unwrap() = None;
     }
     let initial_trace = Arc::new(Mutex::new(InitialFileTrace::default()));
     initial_trace

@@ -919,7 +919,9 @@ attempts and include any wait in the original deadline. In
 restored listener at the same address can retain its retry deadline.
 Observe the upstream member's remaining delay for the current route
 before driving another pull. Preserve the partition and require both
-original messages downstream after recovery.
+original messages downstream after recovery. Keep the restored listener
+runnable during local projection work. Check that both messages reached
+the bridge and neither reached either downstream peer before restoring it.
 
 A rate limit per retry can still cause repeated network reads for an unchanged
 rejection. Check actual body reads through the backoff ceiling and interrupt the
@@ -3519,6 +3521,8 @@ For a cold handshake expected to carry a signed row, establish the source
 row before launching background exchanges and verify its absence at the
 requester. The [file fixture](../crates/mesh-talk-core/src/node/account_group/tests/files.rs)
 checks the imported role independently of reverse File capability negotiation.
+Attach all participating listeners to their runtimes before starting outbound
+work. Observe both directions separately, including the cold state.
 
 For a synchronous notification shared by independent consumers, inject a failing
 listener before a healthy one. The [invalidation tests](../frontend/src/lib/events.test.ts)
@@ -4445,6 +4449,9 @@ guard. The [account self-control fixture](../crates/mesh-talk-core/src/node/chan
 checks chat list visibility on both devices within the same public convergence
 deadline as role and history. A ready list result must immediately match the
 expected visibility, including after an ordinary departure.
+The [native contact-policy fixture](../src-tauri/src/contact_policy/native_mesh_tests.rs)
+observes the member and departed roles before issuing each deletion command
+once. A stale read can defer observation, but an IPC failure remains fatal.
 Keep real checkpoint invalidation/reacquisition and automatic/manual
 departure recovery controls alongside the linked-device reconnect and
 classification tests.

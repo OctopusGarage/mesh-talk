@@ -1,7 +1,8 @@
 //! Real signed discovery and encrypted socket delivery, coupled to registered policy IPC.
 //! No roster insertion, fake received event, or transport mock is used here.
 use super::*;
-use mesh_talk_core::node::{NodeRuntime, ReceivedDm};
+use mesh_talk_core::eventlog::LogError;
+use mesh_talk_core::node::{AccountGroupRole, NodeError, NodeRuntime, ReceivedDm};
 use std::net::UdpSocket;
 use std::path::Path;
 use std::sync::mpsc::{Receiver, channel};
@@ -43,6 +44,14 @@ fn until(description: &str, check: impl Fn() -> bool) {
     while !check() {
         assert!(Instant::now() < deadline, "Timed out: {description}");
         std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+fn ready_group_snapshot<T>(snapshot: Result<T, NodeError>) -> Option<T> {
+    match snapshot {
+        Ok(value) => Some(value),
+        Err(NodeError::Log(LogError::StaleCursor)) => None,
+        Err(error) => panic!("group snapshot failed: {error}"),
     }
 }
 
@@ -385,37 +394,41 @@ fn registered_hide_keeps_real_multi_device_delivery_and_restart_history() {
         vec![bob.peer_public(&alice_handle.user_id()).unwrap()],
     ))
     .unwrap();
+    let has_role = |role| {
+        ready_group_snapshot(alice_handle.account_group_access(group))
+            .is_some_and(|access| access.role == role)
+    };
     until("real group membership reaches Alice", || {
-        alice_handle
-            .list_channels()
-            .unwrap()
-            .iter()
-            .any(|row| row.id == group)
+        has_role(AccountGroupRole::Member)
+            && ready_group_snapshot(alice_handle.list_channels())
+                .is_some_and(|rows| rows.iter().any(|row| row.id == group))
     });
     let group_id = hex::encode(group.as_bytes());
     let delete_body =
         serde_json::json!({"owner":"alice", "expectedAccount":alice_account, "channelId":group_id});
-    assert!(
-        invoke_raw("owner_delete_left_channel", delete_body.clone()).is_err(),
+    let denied = invoke_raw("owner_delete_left_channel", delete_body.clone())
+        .expect_err("active membership must reject personal deletion");
+    assert_eq!(
+        denied["kind"], "authorization",
         "active membership must reject personal deletion"
     );
     tauri::async_runtime::block_on(
         bob_handle.send_channel_message(group, b"synthetic group history before personal deletion"),
     )
     .unwrap();
-    until(
-        "original group message reaches Alice",
-        || match alice_handle.channel_history(group, 20) {
-            Ok(history) => history
+    until("original group message reaches Alice", || {
+        ready_group_snapshot(alice_handle.channel_history(group, 20)).is_some_and(|history| {
+            history
                 .iter()
-                .any(|entry| entry.text == b"synthetic group history before personal deletion"),
-            Err(mesh_talk_core::node::NodeError::Log(
-                mesh_talk_core::eventlog::LogError::StaleCursor,
-            )) => false,
-            Err(error) => panic!("group history read failed: {error}"),
-        },
-    );
+                .any(|entry| entry.text == b"synthetic group history before personal deletion")
+        })
+    });
     tauri::async_runtime::block_on(alice_handle.leave_channel(group)).unwrap();
+    // Live distribution can invalidate the membership projection after leave.
+    // Observe the same role used by deletion before issuing the mutation once.
+    until("Alice's departure is visible to personal cleanup", || {
+        has_role(AccountGroupRole::Left)
+    });
     let deleted = invoke_raw("owner_delete_left_channel", delete_body);
     assert!(
         deleted
@@ -424,15 +437,20 @@ fn registered_hide_keeps_real_multi_device_delivery_and_restart_history() {
             .unwrap()
             .is_null()
     );
-    assert!(alice_handle.channel_history(group, 20).unwrap().is_empty());
-    assert!(
-        alice_handle
-            .list_channels()
-            .unwrap()
-            .iter()
-            .any(|row| row.id == group),
-        "raw core membership/proof inventory must remain intact"
-    );
+    until("group history is readable after personal cleanup", || {
+        let Some(history) = ready_group_snapshot(alice_handle.channel_history(group, 20)) else {
+            return false;
+        };
+        assert!(history.is_empty());
+        let Some(rows) = ready_group_snapshot(alice_handle.list_channels()) else {
+            return false;
+        };
+        assert!(
+            rows.iter().any(|row| row.id == group),
+            "raw core membership/proof inventory must remain intact"
+        );
+        true
+    });
     let visible_groups = invoke_raw("list_channels", serde_json::json!({}))
         .unwrap()
         .deserialize::<serde_json::Value>()
