@@ -1,3 +1,7 @@
+import {
+  CLIENT_COMPATIBILITY_TTL_MS,
+  clientCompatibilityIssue,
+} from "@/lib/clientCompatibility";
 import { usePresence } from "./presence";
 import { describe, it, expect, vi, beforeEach, onTestFinished } from "vitest";
 
@@ -40,6 +44,42 @@ import { useTransfers } from "./transfers";
 import { useAvatars } from "./avatars";
 import { useDrafts } from "./drafts";
 import type { PersonalConversationState } from "@/lib/types";
+
+const outdatedInvite = clientCompatibilityIssue({
+  kind: "compatibility",
+  message: "account invitation compatibility: unsupported invitation version",
+})!;
+
+it("expires compatibility observations without new roster events and preserves a newer retry", async () => {
+  vi.useFakeTimers();
+  mockContactRoster(() => []);
+  const stop = useChat.getState().start();
+  try {
+    await vi.advanceTimersByTimeAsync(2000);
+    const { setCompatibilityIssues } = useChat.getState();
+    setCompatibilityIssues(["one", "two"], outdatedInvite);
+    await vi.advanceTimersByTimeAsync(1000);
+    setCompatibilityIssues(["two"], outdatedInvite);
+    await vi.advanceTimersByTimeAsync(CLIENT_COMPATIBILITY_TTL_MS - 1000);
+    expect(Object.keys(useChat.getState().compatibilityByAccount)).toEqual([
+      "one",
+      "two",
+    ]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(Object.keys(useChat.getState().compatibilityByAccount)).toEqual([
+      "two",
+    ]);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(useChat.getState().compatibilityByAccount).toEqual({});
+    const now = useChat.getState().expiryNow;
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(useChat.getState().expiryNow).toBe(now);
+  } finally {
+    stop();
+    useChat.getState().resetForLock();
+    vi.useRealTimers();
+  }
+});
 
 it("promotes compatibility errors passed through the shared chat error channel", () => {
   useChat.setState({ compatibilityNotice: null });
@@ -7933,10 +7973,14 @@ describe("account group operation runtime", () => {
       useChat.setState({ active: conversation });
       await useChat.getState().send("hello", null);
       useChat.setState({ groupOperationIssue: "capacity" });
+      useChat.getState().setCompatibilityIssues(["one"], outdatedInvite);
+      useChat.getState().setCompatibilityNotice(outdatedInvite);
       f.account("replacement-account");
       await useChat.getState().refreshRoster();
       await vi.advanceTimersByTimeAsync(0);
       expect(useChat.getState().myAccountId).toBe("replacement-account");
+      expect(useChat.getState().compatibilityByAccount).toEqual({});
+      expect(useChat.getState().compatibilityNotice).toBeNull();
       expect(useChat.getState().groupOperations).toEqual({});
       expect(useChat.getState().groupOperationIssue).toBeUndefined();
       expect(useChat.getState().intents).toEqual({});

@@ -16,7 +16,11 @@ import {
   startRecoveryRefresh,
   RECOVERY_REFRESH_MS,
 } from "@/lib/recoveryRefresh";
-import { visibleUntil, startChatExpiry } from "./chatExpiry";
+import {
+  expireCompatibility,
+  visibleUntil,
+  startChatExpiry,
+} from "./chatExpiry";
 import {
   reception as receptionApi,
   type HostReception,
@@ -594,6 +598,8 @@ export interface ChatState
 
 function invalidateConversationIdentity(state: ChatState): Partial<ChatState> {
   return {
+    compatibilityNotice: null,
+    compatibilityByAccount: {},
     accountSeen: undefined,
     personalConversationStates: {},
     personalHistoryFloors: {},
@@ -1655,6 +1661,10 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
                 (file) => visibleUntil(file, local) > now,
               )
             : state.incomingFiles,
+          compatibilityByAccount: expireCompatibility(
+            state.compatibilityByAccount,
+            now,
+          ),
           expiryNow: now,
           ...(state.channels.some(
             (c) => c.temporary && c.temporary.expires_at_ms <= now,
@@ -1790,6 +1800,10 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
         state.searchTarget !== previous.searchTarget
       ) {
         pruneOutgoingMediaPreviews();
+        expiry.schedule();
+      } else if (
+        state.compatibilityByAccount !== previous.compatibilityByAccount
+      ) {
         expiry.schedule();
       }
     });

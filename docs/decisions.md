@@ -32,8 +32,9 @@ A missing route or an unanswered handshake cannot establish an old client.
 Only an authenticated incompatible reply warrants version guidance. Never
 attribute a batch failure to every selected account. Session observations
 are advisory and successful creation clears them for the selected accounts.
-New features
-must add their capability requirement to the shared model and provide an
+The chat expiry scheduler removes observations after ten minutes even without
+roster events. Replacing the local identity clears observations and notices.
+New features must add their capability requirement to the shared model and provide an
 explicit oldest-supported-client regression before blocking or downgrading an
 operation. History paging rejection uses the same notice and update path, so
 legacy peers receive upgrade guidance instead of an unexplained terminal state.

@@ -1529,6 +1529,7 @@
       "frontend": [
         "src/features/chat/CreateChannelDialog.test.ts",
         "src/lib/clientCompatibility.test.ts",
+        "src/store/chat.test.ts",
         "src/lib/error.test.ts",
         "src/store/channelActions.test.ts",
         "src/features/chat/MembersDialog.test.ts",

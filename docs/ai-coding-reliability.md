@@ -2022,6 +2022,12 @@ on each demand and retain the normal committed-source discovery recovery.
 
 ## R06: Exact authority and stale completions
 
+When a visible status has a freshness limit, schedule its retirement through
+the owning store even if no new events arrive. Recheck the latest observation
+at expiry and clear the previous identity's state on replacement. The
+[chat tests](../frontend/src/store/chat.test.ts) exercise staggered retries,
+return to idle and account replacement in the same runtime.
+
 Scope an explicit preview request and its decoded content to the same session,
 resource and uninterrupted availability. Require a new click after replacement
 or recovery. The [record preview tests](../frontend/src/features/chat/forwarding/ForwardedRecordPreview.test.ts)
