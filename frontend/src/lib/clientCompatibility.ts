@@ -1,4 +1,5 @@
 import { errorKind, errorMessage, type CommandError } from "./error";
+import type { PeerInfo } from "./types";
 
 export type ClientCompatibilityReason =
   | "outdated"
@@ -13,6 +14,14 @@ export type ClientCompatibilityIssue = {
   retryable: boolean;
   canChooseDifferentMembers: boolean;
 };
+
+export type PeerCompatibilityStatus = "offline" | "unknown";
+
+export function peerCompatibilityStatus(
+  peer: Pick<PeerInfo, "online">,
+): PeerCompatibilityStatus {
+  return peer.online ? "unknown" : "offline";
+}
 
 export function clientCompatibilityIssue(
   error: unknown,

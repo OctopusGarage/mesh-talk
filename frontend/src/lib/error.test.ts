@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { isClientCompatibilityError } from "./error";
 import { clientCompatibilityIssue } from "./clientCompatibility";
+import { peerCompatibilityStatus } from "./clientCompatibility";
 
 describe("isClientCompatibilityError", () => {
   it("recognizes compatibility failures from the core", () => {
@@ -52,5 +53,10 @@ describe("isClientCompatibilityError", () => {
         message: "account invitation compatibility: offline or unreachable",
       }),
     ).toMatchObject({ reason: "offline", retryable: true });
+  });
+
+  it("only labels peers as offline when presence says they are offline", () => {
+    expect(peerCompatibilityStatus({ online: false })).toBe("offline");
+    expect(peerCompatibilityStatus({ online: true })).toBe("unknown");
   });
 });

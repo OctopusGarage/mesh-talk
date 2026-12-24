@@ -17,6 +17,7 @@ import { IdentityCrest } from "@/components/identity";
 import { cn } from "@/lib/utils";
 import { errorMessage } from "@/lib/error";
 import { clientCompatibilityIssue } from "@/lib/clientCompatibility";
+import { peerCompatibilityStatus } from "@/lib/clientCompatibility";
 import {
   fadeSlideUp,
   listStagger,
@@ -391,6 +392,11 @@ export function CreateChannelDialog({
                           name={identity.name}
                           variant="compact"
                         />
+                        <span className="block text-[11px] text-muted-foreground">
+                          {t(
+                            `createChannel.peerStatus.${peerCompatibilityStatus(p)}`,
+                          )}
+                        </span>
                       </div>
                       <span
                         className={cn(

@@ -2288,6 +2288,10 @@
       "unknown": "The channel could not be created because a member's client capability could not be confirmed.",
       "temporarily_unavailable": "The channel could not be created because member compatibility could not be confirmed right now."
     },
+    "peerStatus": {
+      "offline": "Temporarily offline",
+      "unknown": "Client capability not confirmed"
+    },
     "refreshContacts": "Refresh contacts",
     "chooseDifferentMembers": "Choose different members"
   },
