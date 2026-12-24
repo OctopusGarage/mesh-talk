@@ -64,8 +64,6 @@ import {
   Ellipsis,
   Trash2,
   Undo2,
-  MessagesSquare,
-  ChevronRight,
 } from "lucide-react";
 import { motion, useAnimationControls } from "framer-motion";
 import { useTranslation } from "react-i18next";
@@ -82,14 +80,6 @@ import {
   ContextMenuTrigger,
   ContextMenuSeparator,
 } from "@/components/ui/context-menu";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { chat } from "@/lib/api";
 import { revealSavedAttachment, saveAttachment } from "@/lib/attachmentSave";
@@ -1164,100 +1154,10 @@ export function MessageBubble({
   // Forwarded collections have their own typed message card. Never render the
   // legacy `.mtchat` file bubble alongside it, otherwise one logical forward
   // appears twice and the file-shaped card steals the interaction surface.
-  const isFile = !!m.file && !isForwardedRecord(m.file.name, m.file.mime);
-  const [forwardedDialogOpen, setForwardedDialogOpen] = useState(false);
+  const isFile = !!m.file;
   // Resource-backed expressions use the same compact message frame as text.
   // Keep the selected artwork and its version-skew fallback at the same size.
   const presentation = messageSticker(m, installedPacks);
-  function ForwardedCollectionCard({
-    collection,
-  }: {
-    collection: NonNullable<ChatMessage["forwarded"]>;
-  }) {
-    return (
-      <Dialog open={forwardedDialogOpen} onOpenChange={setForwardedDialogOpen}>
-        <div className="mb-2 w-full max-w-xs">
-          <DialogTrigger asChild>
-            <button
-              type="button"
-              onPointerDown={(event) => event.stopPropagation()}
-              onMouseDown={(event) => event.stopPropagation()}
-              onClick={(event) => {
-                event.stopPropagation();
-              }}
-              className="mt-2 flex w-full min-w-0 cursor-pointer items-center gap-3 rounded-2xl border border-primary/15 bg-primary/[0.06] p-3.5 text-left shadow-sm transition-colors hover:bg-primary/[0.1]"
-            >
-              <MessagesSquare className="h-6 w-6 shrink-0 text-primary" />
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm font-medium text-foreground">
-                  {t("messageForwarding.mergedCard")}
-                </span>
-                <span className="block truncate text-xs text-muted-foreground">
-                  {t("messageForwarding.mergedCardHint")} ·{" "}
-                  {t("messageForwarding.recordTitle")}
-                </span>
-              </span>
-              <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
-            </button>
-          </DialogTrigger>
-        </div>
-        <DialogContent frame="browser" className="min-w-0 overflow-x-hidden">
-          <DialogHeader>
-            <DialogTitle>{t("messageForwarding.recordTitle")}</DialogTitle>
-            <DialogDescription>
-              {t("messageForwarding.recordDescription")}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="max-h-64 space-y-2 overflow-y-auto">
-            {collection.messages.map((item, index) => (
-              <div
-                key={`${item.sender_id}-${index}`}
-                className="rounded-lg bg-[#f7f4f1] px-2.5 py-2 text-xs"
-              >
-                <span className="font-medium text-[#314943]">
-                  {item.sender_name}
-                </span>
-                <span className="ml-1 text-[#687873]">
-                  {item.text ||
-                    item.sticker ||
-                    item.attachment?.name ||
-                    "[消息]"}
-                </span>
-                {item.attachment?.mime.startsWith("image/") && (
-                  <img
-                    src={`data:${item.attachment.mime};base64,${btoa(String.fromCharCode(...item.attachment.bytes))}`}
-                    alt={item.attachment.name}
-                    className="mt-1 max-h-32 max-w-full rounded-lg object-contain"
-                  />
-                )}
-                {item.attachment && (
-                  <button
-                    type="button"
-                    className="mt-1 block text-[11px] font-medium text-[#c44b2f] hover:underline"
-                    onClick={() => {
-                      const blob = new Blob(
-                        [new Uint8Array(item.attachment!.bytes)],
-                        { type: item.attachment!.mime },
-                      );
-                      const url = URL.createObjectURL(blob);
-                      const link = document.createElement("a");
-                      link.href = url;
-                      link.download = item.attachment!.name;
-                      link.click();
-                      URL.revokeObjectURL(url);
-                    }}
-                  >
-                    保存附件 · {item.attachment.name}
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
-        </DialogContent>
-      </Dialog>
-    );
-  }
-
   const stickerTrigger = useRef<HTMLButtonElement>(null);
   const [viewing, setViewing] = useState<string>();
   const packId =
@@ -1595,7 +1495,6 @@ export function MessageBubble({
         onRight && "flex-row-reverse",
       )}
     >
-      {m.forwarded && <ForwardedCollectionCard collection={m.forwarded} />}
       {openPack && packId && presentation && viewing === m.id && (
         <StickerPackDialog
           triggerRef={stickerTrigger}
