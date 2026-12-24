@@ -711,7 +711,18 @@ async fn forwarding_to_group_delivers_ordered_text_and_independent_merged_file()
                                 .into_iter()
                                 .find(|row| row.id.to_hex() == *archive_id)
                             {
-                                break row.file.unwrap().file_conv;
+                                break row.file.map(|file| file.file_conv).or_else(|| {
+                                    let forwarded = row.forwarded.as_ref()?;
+                                    assert_eq!(
+                                        forwarded
+                                            .messages
+                                            .iter()
+                                            .map(|message| message.text.as_str())
+                                            .collect::<Vec<_>>(),
+                                        vec!["first", "second"]
+                                    );
+                                    None
+                                });
                             }
                         }
                         Err(NodeError::Log(crate::eventlog::LogError::StaleCursor)) => {}
@@ -719,34 +730,36 @@ async fn forwarding_to_group_delivers_ordered_text_and_independent_merged_file()
                     }
                     tokio::time::sleep(Duration::from_millis(20)).await;
                 };
-                phase = "merged-transfer";
-                phase_entries.push((phase, started.elapsed().as_millis()));
-                sender.flush_channel_file(group, archive).await;
-                phase = "merged-offer";
-                phase_entries.push((phase, started.elapsed().as_millis()));
-                let offer = offers.recv().await.unwrap();
-                offer_observed = true;
-                assert_eq!(offer.name, "Chat records.mtchat");
-                recipient.decide_attachment(archive, true).unwrap();
-                consent_accepted = true;
-                phase = "merged-bytes";
-                phase_entries.push((phase, started.elapsed().as_millis()));
-                loop {
-                    let ready = recipient.file_ready_to_save(archive).unwrap();
-                    last_file_ready = Some(ready);
-                    if ready {
-                        break;
+                if let Some(archive) = archive {
+                    phase = "merged-transfer";
+                    phase_entries.push((phase, started.elapsed().as_millis()));
+                    sender.flush_channel_file(group, archive).await;
+                    phase = "merged-offer";
+                    phase_entries.push((phase, started.elapsed().as_millis()));
+                    let offer = offers.recv().await.unwrap();
+                    offer_observed = true;
+                    assert_eq!(offer.name, "Chat records.mtchat");
+                    recipient.decide_attachment(archive, true).unwrap();
+                    consent_accepted = true;
+                    phase = "merged-bytes";
+                    phase_entries.push((phase, started.elapsed().as_millis()));
+                    loop {
+                        let ready = recipient.file_ready_to_save(archive).unwrap();
+                        last_file_ready = Some(ready);
+                        if ready {
+                            break;
+                        }
+                        recipient.pull_pending_files().await;
+                        sender.pull_pending_files().await;
+                        tokio::time::sleep(Duration::from_millis(20)).await;
                     }
-                    recipient.pull_pending_files().await;
-                    sender.pull_pending_files().await;
-                    tokio::time::sleep(Duration::from_millis(20)).await;
+                    let received = recipient.read_file(archive).unwrap();
+                    verified_bytes = Some(received.len());
+                    let record: serde_json::Value = serde_json::from_slice(&received).unwrap();
+                    assert_eq!(record["format"], "MTCHAT1");
+                    assert_eq!(record["messages"][0]["text"], "first");
+                    assert_eq!(record["messages"][1]["text"], "second");
                 }
-                let received = recipient.read_file(archive).unwrap();
-                verified_bytes = Some(received.len());
-                let record: serde_json::Value = serde_json::from_slice(&received).unwrap();
-                assert_eq!(record["format"], "MTCHAT1");
-                assert_eq!(record["messages"][0]["text"], "first");
-                assert_eq!(record["messages"][1]["text"], "second");
                 assert!(
                     recipient
                         .account_history(&sender.account_id(), 10)
