@@ -147,12 +147,15 @@ export function DesktopWorkspaces({
   );
   const { min, max } = list.bounds;
   const [preferredWidth, setWidth] = useState(48);
-  const width = Math.max(min, Math.min(max, preferredWidth));
+  // Only a completed drag changes the preference. A narrower viewport can
+  // temporarily clamp the displayed ratio without replacing it.
+  const [dragWidth, previewWidth] = useState<number>();
+  const width = Math.max(min, Math.min(max, dragWidth ?? preferredWidth));
   const closed = list.layout === "closed";
   const listLabel = t(closed ? "workspace.showList" : "workspace.hideList");
   const focusLabel = t(focused ? "workspace.exitFocus" : "workspace.focus");
 
-  const drag = useRef<{ id: number; start: number } | null>(null);
+  const drag = useRef<{ id: number; last?: number } | null>(null);
   const titles = {
     chat: t("workspace.chat"),
     forum: t("earlyAccess.forumAlias"),
@@ -164,7 +167,7 @@ export function DesktopWorkspaces({
   const dividerHadFocus = useRef(false);
   useLayoutEffect(() => {
     if (
-      !split &&
+      (!split || (min === max && dividerHadFocus.current)) &&
       active !== "chat" &&
       ((!wide && splitButtonFocused.current) ||
         dividerHadFocus.current ||
@@ -180,13 +183,13 @@ export function DesktopWorkspaces({
         ) ?? region
       )?.focus({ preventScroll: true });
     }
-    if (!split) {
+    if (!split || min === max) {
       dividerHadFocus.current = false;
-      if (drag.current) setWidth(drag.current.start);
+      if (drag.current) previewWidth(undefined);
       drag.current = null;
     }
     if (!wide) splitButtonFocused.current = false;
-  }, [split, active, wide]);
+  }, [split, active, wide, min, max]);
   const escapeAfterRemoval = useEffectEvent((event: KeyboardEvent) => {
     // Removing a focused row (for example the last favorite) leaves focus on body.
     if (
@@ -332,7 +335,7 @@ export function DesktopWorkspaces({
             button.focus({ preventScroll: true });
           }}
           data-with-list={(chatVisible && !closed) || undefined}
-          data-page-toolbar={!chatVisible || undefined}
+          data-page-toolbar={!chatVisible || (split && closed) || undefined}
         >
           {chatVisible && !focused && (
             <ControlHint
@@ -406,32 +409,40 @@ export function DesktopWorkspaces({
             if (e.relatedTarget) dividerHadFocus.current = false;
           }}
           aria-label={t("workspace.resize")}
-          aria-description={t("workspace.resizeHint")}
-          title={t("workspace.resizeHint")}
+          aria-disabled={min === max}
+          aria-description={t(
+            min === max ? "workspace.fixedSplit" : "workspace.resizeHint",
+          )}
+          title={t(
+            min === max ? "workspace.fixedSplit" : "workspace.resizeHint",
+          )}
           aria-orientation="vertical"
           aria-valuemin={min}
           aria-valuemax={max}
           aria-valuenow={width}
           aria-valuetext={titles[active] + " " + width + "%"}
-          tabIndex={0}
-          className="relative z-10 w-1.5 shrink-0 cursor-col-resize touch-none before:absolute before:-inset-x-1 before:inset-y-0 bg-border hover:bg-primary focus-visible:bg-primary"
+          tabIndex={min === max ? -1 : 0}
+          className="relative z-10 aria-disabled:cursor-default w-1.5 shrink-0 cursor-col-resize touch-none before:absolute before:-inset-x-1 before:inset-y-0 bg-border hover:bg-primary focus-visible:bg-primary"
           onPointerDown={(e) => {
-            if (e.button !== 0 || !e.isPrimary) return;
-            drag.current = { id: e.pointerId, start: preferredWidth };
+            if (min === max || e.button !== 0 || !e.isPrimary) return;
+            drag.current = { id: e.pointerId };
             e.currentTarget.focus({ preventScroll: true });
             e.currentTarget.setPointerCapture(e.pointerId);
           }}
           onPointerUp={(event) => {
-            if (drag.current?.id === event.pointerId) drag.current = null;
+            if (drag.current?.id !== event.pointerId) return;
+            if (drag.current.last !== undefined) setWidth(drag.current.last);
+            previewWidth(undefined);
+            drag.current = null;
           }}
           onPointerCancel={(event) => {
             if (drag.current?.id !== event.pointerId) return;
-            setWidth(drag.current.start);
+            previewWidth(undefined);
             drag.current = null;
           }}
           onLostPointerCapture={(event) => {
             if (drag.current?.id !== event.pointerId) return;
-            setWidth(drag.current.start);
+            previewWidth(undefined);
             drag.current = null;
           }}
           onPointerMove={(e) => {
@@ -443,19 +454,18 @@ export function DesktopWorkspaces({
               (rail.current?.offsetWidth ?? 0) -
               e.currentTarget.offsetWidth;
             if (available <= 0) return;
-            setWidth(
-              Math.max(
-                min,
-                Math.min(
-                  max,
-                  Math.round(
-                    (100 *
-                      (r.right - e.clientX - e.currentTarget.offsetWidth / 2)) /
-                      available,
-                  ),
+            drag.current.last = Math.max(
+              min,
+              Math.min(
+                max,
+                Math.round(
+                  (100 *
+                    (r.right - e.clientX - e.currentTarget.offsetWidth / 2)) /
+                    available,
                 ),
               ),
             );
+            previewWidth(drag.current.last);
           }}
           onKeyDown={(e) => {
             if (
@@ -467,23 +477,25 @@ export function DesktopWorkspaces({
             ) {
               e.preventDefault();
               if (drag.current) {
-                const { id, start } = drag.current;
+                const { id } = drag.current;
                 drag.current = null;
                 if (e.currentTarget.hasPointerCapture(id))
                   e.currentTarget.releasePointerCapture(id);
-                setWidth(start);
+                previewWidth(undefined);
                 return;
               }
               back();
               return;
             }
             if (
+              min !== max &&
               !e.defaultPrevented &&
               !e.nativeEvent.isComposing &&
               e.nativeEvent.keyCode !== 229 &&
               (e.key === "ArrowLeft" || e.key === "ArrowRight")
             ) {
               e.preventDefault();
+              if (drag.current) return;
               const next = Math.max(
                 min,
                 Math.min(max, width + (e.key === "ArrowLeft" ? 2 : -2)),

@@ -39,6 +39,10 @@ export function LinkedViewDialog({
   const [recovering, setRecovering] = useState(false);
   const revoked = useRef(false);
   const video = useRef<HTMLVideoElement>(null);
+  // Replacement visits can only reuse the permission actually active on the previous screen.
+  const lastControl = useRef<boolean | undefined>(undefined);
+  const [changing, setChanging] = useState(false);
+  const [unchanged, setUnchanged] = useState(false);
   const [monitor, setMonitor] = useState(0);
   const [attempt, setAttempt] = useState(0);
   const [actualSize, setActualSize] = useState(false);
@@ -50,6 +54,7 @@ export function LinkedViewDialog({
       route,
       control,
       requested,
+      canChangeDisplay,
       endReason,
       videoFailure,
       monitors,
@@ -64,6 +69,8 @@ export function LinkedViewDialog({
       setState({ phase: "ended" });
       return;
     }
+    setChanging(false);
+    setUnchanged(false);
     let disposed = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let unwatch: (() => void) | undefined;
@@ -92,6 +99,7 @@ export function LinkedViewDialog({
           if (next.phase === "viewing") {
             watching = true;
             controlling = !!next.control;
+            lastControl.current = controlling;
           }
           if (
             host ||
@@ -143,7 +151,7 @@ export function LinkedViewDialog({
       if (!view.start()) setState({ phase: "failed" });
       else if (retry && input) void view.verify();
     };
-    start(requestInput, false);
+    start(requestInput && lastControl.current !== false, false);
     return () => {
       disposed = true;
       cancel();
@@ -197,7 +205,8 @@ export function LinkedViewDialog({
       <DialogContent className={stream ? "max-w-[90vw]" : undefined}>
         <DialogTitle className="flex flex-wrap items-center gap-2">
           {t(
-            requestInput
+            requestInput &&
+              (phase === "viewing" ? control : lastControl.current !== false)
               ? "linkedView.control"
               : host
                 ? "linkedView.host"
@@ -327,13 +336,28 @@ export function LinkedViewDialog({
               </AppSelect>
             </label>
           )}
-          {host && phase === "sharing" && !control && (
+          {host && phase === "sharing" && !control && canChangeDisplay && (
             <Button
               variant="outline"
-              onClick={() => void session.current?.changeDisplay()}
+              disabled={changing}
+              onClick={async () => {
+                const view = session.current;
+                if (!view || changing) return;
+                setChanging(true);
+                setUnchanged(false);
+                try {
+                  const changed = await view.changeDisplay();
+                  if (session.current === view) setUnchanged(changed === false);
+                } finally {
+                  if (session.current === view) setChanging(false);
+                }
+              }}
             >
               {t("linkedView.choose")}
             </Button>
+          )}
+          {unchanged && host && phase === "sharing" && (
+            <p role="status">{t("linkedView.unchanged")}</p>
           )}
           {control && host && (
             <Button

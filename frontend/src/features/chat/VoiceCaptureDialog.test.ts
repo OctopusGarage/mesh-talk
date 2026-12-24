@@ -207,7 +207,8 @@ it("samples a live microphone, releases the meter and settles the reserved draft
   const analyser = {
     getByteTimeDomainData: vi.fn((data: Uint8Array) => data.fill(145)),
   };
-  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  const preference = Object.assign(new EventTarget(), { matches: false });
+  vi.stubGlobal("matchMedia", () => preference);
   vi.stubGlobal(
     "AudioContext",
     class {
@@ -249,10 +250,38 @@ it("samples a live microphone, releases the meter and settles the reserved draft
     expect(host.querySelector('[role="timer"]')?.textContent).toBe("0:01");
     expect(connect).toHaveBeenCalledWith(analyser);
     expect(fillRect).toHaveBeenCalledWith(252, 7.5, 2, 17);
+    const samples = fillRect.mock.calls.length;
+    await act(async () => {
+      preference.matches = true;
+      preference.dispatchEvent(new Event("change"));
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(fillRect).toHaveBeenCalledTimes(samples);
+    expect(close).toHaveBeenCalledOnce();
+    expect(host.querySelector('[role="timer"]')?.textContent).toBe("0:02");
+    await act(async () => {
+      preference.matches = false;
+      preference.dispatchEvent(new Event("change"));
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(fillRect.mock.calls.length).toBeGreaterThan(samples);
+    expect(host.querySelector('[role="timer"]')?.textContent).toBe("0:03");
+    const visibility = vi.spyOn(document, "visibilityState", "get");
+    visibility.mockReturnValue("hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    const hiddenCount = fillRect.mock.calls.length;
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(fillRect).toHaveBeenCalledTimes(hiddenCount);
+    expect(host.querySelector('[role="timer"]')?.textContent).toBe("0:04");
+    visibility.mockReturnValue("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    expect(fillRect.mock.calls.length).toBeGreaterThan(hiddenCount);
+    expect(stop).not.toHaveBeenCalled();
     await act(async () => root.unmount());
     root = createRoot(host);
     expect(stop).toHaveBeenCalledOnce();
-    expect(close).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalledTimes(3);
     const count = fillRect.mock.calls.length;
     const file = new File(["new"], "voice-note-1s.m4a");
     await act(async () => finish(file));

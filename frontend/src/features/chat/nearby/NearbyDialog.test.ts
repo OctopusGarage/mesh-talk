@@ -106,6 +106,7 @@ beforeEach(async () => {
           };
         return board;
       }
+      if (cmd === "nearby_favorite") return { post, saved_revision: null };
       if (cmd === "nearby_read") return read();
       if (cmd === "nearby_write") {
         const { body } = args as { body: string | null };
@@ -943,6 +944,26 @@ it("bookmarks an uncached post from the index without reading it first", async (
   expect(document.body.textContent).toContain("Post added to saved posts");
   expect(invoke).not.toHaveBeenCalledWith("nearby_read", expect.anything());
 });
+
+it.each(["savedGone", "receiptFailed"])(
+  "distinguishes bookmark receipt %s from an offline copy",
+  async (key) => {
+    const base = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation((cmd, args, opt) =>
+      cmd !== "nearby_favorite"
+        ? base(cmd, args, opt)
+        : key === "savedGone"
+          ? Promise.resolve(null)
+          : Promise.reject(new Error("read failed")),
+    );
+    await click("Forum");
+    await click("Save post");
+    expect(document.body.textContent).toContain(i18n.t("nearby." + key));
+    expect(document.body.textContent).not.toContain(
+      i18n.t("nearby.savedComplete"),
+    );
+  },
+);
 
 it("ignores a delayed offline receipt after the board changes", async () => {
   const base = vi.mocked(invoke).getMockImplementation()!;

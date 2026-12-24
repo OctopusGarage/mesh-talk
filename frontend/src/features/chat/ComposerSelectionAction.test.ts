@@ -14,6 +14,15 @@ vi.mock(import("@tauri-apps/api/core"), async (original) => ({
   ...(await original()),
   invoke: vi.fn(),
 }));
+const events = vi.hoisted(() => new Map<string, () => void>());
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: async (name: string, fn: () => void) => {
+    events.set(name, fn);
+    return () => {
+      if (events.get(name) === fn) events.delete(name);
+    };
+  },
+}));
 vi.mock("@/lib/motion", () => ({ useMotionOK: () => false }));
 
 beforeEach(() => {
@@ -72,6 +81,9 @@ it("shows a selection action button and applies replacement text", async () => {
     '[data-testid="composer-selection-action"]',
   );
   expect(action).not.toBeNull();
+  await act(async () => action!.focus());
+  expect(document.activeElement).toBe(action);
+  expect(action!.isConnected).toBe(true);
   const artwork = action!.querySelector("img")!;
   expect(artwork.getAttribute("src")).toBe(classicIcon);
   expect(artwork.draggable).toBe(false);
@@ -200,22 +212,79 @@ it("translates on opening and preserves the result if the source changed", async
     "translate_message",
     expect.objectContaining({ text: "Hello", target: "zh-Hans", mode: 0 }),
   );
+  const writeText = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("denied"))
+    .mockResolvedValueOnce(undefined);
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  await act(async () => find("Copy").click());
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+    "clipboard",
+  );
+  await act(async () => find("Copy").click());
+  expect(writeText).toHaveBeenCalledWith("你好");
+  expect(document.querySelector('[role="alert"]')).toBeNull();
+  expect(document.querySelector('[role="status"]')?.textContent).toBe("copied");
+  let finish!: () => void;
+  writeText.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  await act(async () => find("Copy").click());
+  const result = document.querySelectorAll("textarea")[1];
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      "value",
+    )!.set!.call(result, "编辑");
+    result.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => finish());
+  expect(document.querySelector('[role="status"]')?.textContent).toBe("");
+  expect(find("Copy")).toBeDefined();
   await act(async () => find("Translate & Replace").click());
-  expect(apply).toHaveBeenCalledWith("你好");
+  expect(apply).toHaveBeenCalledWith("编辑");
   expect(close).not.toHaveBeenCalled();
   expect(document.querySelector('[role="alert"]')).not.toBeNull();
-  expect(document.querySelectorAll("textarea")[1].value).toBe("你好");
+  expect(document.querySelectorAll("textarea")[1].value).toBe("编辑");
   invoke.mockRestore();
+});
+
+it("retires the entire translation editor when the account changes", async () => {
+  const { useChat } = await import("@/store/chat");
+  const { SelectionPanel } = await import("./SelectionPanel");
+  const previous = useChat.getState().myAccountId;
+  const { invoke } = await import("@tauri-apps/api/core");
+  vi.mocked(invoke).mockReset().mockResolvedValue([0, "translated"]);
+  const close = vi.fn();
+  try {
+    await act(async () =>
+      root.render(
+        createElement(SelectionPanel, { initial: "private selection", close }),
+      ),
+    );
+    expect(document.querySelector("textarea")?.value).toBe("private selection");
+    await act(async () => useChat.setState({ myAccountId: "replacement" }));
+    expect(document.querySelector("textarea")).toBeNull();
+    expect(close).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => root.render(null));
+    useChat.setState({ myAccountId: previous });
+  }
 });
 
 it("starts only the native assistant and stops it on disable", async () => {
   const { ExternalSelectionBridge } = await import("./ExternalSelectionBridge");
-  const { setExternalSelectionEnabled } =
+  const { setExternalSelectionEnabled, isExternalSelectionEnabled } =
     await import("@/lib/externalSelection");
   const { invoke } = await import("@tauri-apps/api/core");
   vi.stubGlobal("__TAURI_INTERNALS__", {});
   vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Macintosh");
   vi.mocked(invoke).mockReset().mockResolvedValue(undefined);
+  localStorage.removeItem("mesh-talk.external-selection.enabled");
+  expect(isExternalSelectionEnabled()).toBe(false);
   setExternalSelectionEnabled(true);
   await act(async () =>
     root.render(
@@ -226,7 +295,23 @@ it("starts only the native assistant and stops it on disable", async () => {
     active: true,
   });
   expect(document.querySelector('[role="dialog"]')).toBeNull();
+  const { useSelectionMonitor } = await import("@/lib/externalSelection");
+  await act(async () => events.get("selection-menu-unavailable")!());
+  expect(useSelectionMonitor.getState().failed).toBe(true);
+  await act(async () =>
+    useSelectionMonitor.setState((s) => ({ retry: s.retry + 1 })),
+  );
+  expect(useSelectionMonitor.getState().failed).toBe(false);
+  expect(invoke).toHaveBeenLastCalledWith("selection_overlay_set_active", {
+    active: true,
+  });
+  vi.mocked(invoke).mockRejectedValueOnce(new Error("unavailable"));
   await act(async () => setExternalSelectionEnabled(false));
+  expect(useSelectionMonitor.getState().failed).toBe(true);
+  await act(async () =>
+    useSelectionMonitor.setState((s) => ({ retry: s.retry + 1 })),
+  );
+  expect(useSelectionMonitor.getState().failed).toBe(false);
   expect(invoke).toHaveBeenLastCalledWith("selection_overlay_set_active", {
     active: false,
   });
@@ -234,7 +319,7 @@ it("starts only the native assistant and stops it on disable", async () => {
   localStorage.removeItem("mesh-talk.external-selection.enabled");
 });
 
-it("auto-translates once on opening, changing service or target, and ignores profile refreshes", async () => {
+it.each([false, true])("refresh with edited=%s", async (edited) => {
   const { useAuth } = await import("@/store/auth");
   const { useChat } = await import("@/store/chat");
   const { SelectionPanel } = await import("./SelectionPanel");
@@ -306,6 +391,7 @@ it("auto-translates once on opening, changing service or target, and ignores pro
     );
     await select(service, "relay2");
     expect(document.body.textContent).toContain("ai.example.test");
+
     expect(document.querySelectorAll("textarea")[1].value).toBe("result");
     expect(call).toHaveBeenCalledTimes(5);
     expect(call).toHaveBeenCalledWith(
@@ -325,11 +411,62 @@ it("auto-translates once on opening, changing service or target, and ignores pro
         },
       }),
     );
+    const result = document.querySelectorAll("textarea")[1];
+    if (edited)
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(
+          HTMLTextAreaElement.prototype,
+          "value",
+        )!.set!.call(result, "manual draft");
+        result.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    if (!edited) {
+      const input = document.querySelectorAll("textarea")[0];
+      for (const [field, value] of [
+        [result, "saved earlier"],
+        [input, "edited source"],
+      ] as const)
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(
+            HTMLTextAreaElement.prototype,
+            "value",
+          )!.set!.call(field, value);
+          field.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+      const translate = Array.from(document.querySelectorAll("button")).find(
+        (b) => b.textContent === "Translate",
+      )!;
+      await act(async () => translate.click());
+      expect(result.value).toBe("result");
+    }
     call.mockResolvedValueOnce({}).mockResolvedValueOnce([0, "{}"]);
     await act(async () => refreshDefaults.forEach((refresh) => refresh(true)));
-    expect(service.value).toBe("stale");
-    expect(call).toHaveBeenCalledTimes(7);
-    expect(document.querySelectorAll("textarea")[1].value).toBe("");
+    expect(service.value).toBe(edited ? "stale" : "system");
+    if (edited) {
+      expect(language.disabled).toBe(true);
+      await select(language, "en");
+      expect(result.value).toBe("manual draft");
+    }
+    if (!edited)
+      expect(document.body.textContent).toContain("retry with Apple");
+    expect(call).toHaveBeenCalledTimes(edited ? 7 : 8);
+    if (!edited) {
+      expect(document.querySelectorAll("textarea")[0].value).toBe(
+        "edited source",
+      );
+      expect(document.querySelectorAll("textarea")[2].value).toBe(
+        "saved earlier",
+      );
+    }
+    expect(result.value).toBe(edited ? "manual draft" : "");
+    const actions = Array.from(document.querySelectorAll("button"));
+    expect(
+      actions.find((button) => button.textContent === "Copy")?.disabled,
+    ).toBe(!edited);
+    expect(
+      actions.find((button) => button.textContent === "Translate & Replace")
+        ?.disabled,
+    ).toBe(true);
 
     await act(async () => root.render(null));
     call
@@ -364,6 +501,83 @@ it("auto-translates once on opening, changing service or target, and ignores pro
       "conversation_translation",
       expect.objectContaining({ selection: { provider: "system" } }),
     );
+    await act(async () => root.render(null));
+    call
+      .mockClear()
+      .mockResolvedValueOnce({ selection_provider: "google" })
+      .mockResolvedValueOnce([0, "{}"]);
+    await act(async () =>
+      root.render(
+        createElement(SelectionPanel, {
+          initial: "Local only",
+          authorized: "null",
+          close: vi.fn(),
+        }),
+      ),
+    );
+    expect(document.querySelectorAll("select")[1].value).toBe("system");
+    expect(call.mock.calls[call.mock.calls.length - 1]?.[1]).not.toHaveProperty(
+      "online",
+    );
+    expect(call).not.toHaveBeenCalledWith(
+      "conversation_translation",
+      expect.objectContaining({ selection: expect.anything() }),
+    );
+    await act(async () => root.render(null));
+    call
+      .mockReset()
+      .mockRejectedValueOnce(new Error("preferences unavailable"))
+      .mockResolvedValueOnce([0, "{}"])
+      .mockResolvedValue([0, "result"]);
+    await act(async () =>
+      root.render(
+        createElement(SelectionPanel, {
+          initial: "Check recipient",
+          close: vi.fn(),
+        }),
+      ),
+    );
+    const warning = () => document.querySelector('[role="alert"]')?.textContent;
+    expect(warning()).toContain("on-device");
+    await select(document.querySelectorAll("select")[1], "google");
+    expect(warning()).toContain("Google");
+    expect(warning()).not.toContain("on-device");
+    expect(call).toHaveBeenCalledWith(
+      "translate_message",
+      expect.objectContaining({
+        text: "Check recipient",
+        online: expect.objectContaining({
+          purpose: { selection: { provider: "google" } },
+        }),
+      }),
+    );
+    await act(async () => root.render(null));
+    const { SelectionActionButton } = await import("./SelectionPanel");
+    for (const [slot, label] of [
+      ["relay2", "Work"],
+      ["relay3", "Home"],
+    ]) {
+      call.mockClear().mockResolvedValueOnce({
+        selection_provider: slot,
+        relays: {
+          [slot]: {
+            name: label,
+            revision: "v1",
+            endpoint: "https://shared.example.test/v1",
+          },
+        },
+      });
+      await act(async () =>
+        root.render(createElement(SelectionActionButton, { key: slot })),
+      );
+      const name = container
+        .querySelector("button")!
+        .getAttribute("aria-label");
+      expect(name).toContain(label);
+      expect(name).toContain("shared.example.test");
+      expect(call).toHaveBeenCalledTimes(1);
+    }
+    await act(async () => root.render(null));
     const { ExternalSelectionBridge } =
       await import("./ExternalSelectionBridge");
     const { setExternalSelectionEnabled } =
@@ -414,6 +628,15 @@ it("auto-translates once on opening, changing service or target, and ignores pro
       },
     ]);
     expect(options.languages.de).toBeTruthy();
+    call
+      .mockResolvedValueOnce({ selection_provider: "system" })
+      .mockResolvedValueOnce([0, "{}"]);
+    await act(async () => events.get("selection-preference-changed")!());
+    const updated = call.mock.calls[call.mock.calls.length - 1][1] as {
+      options: string;
+    };
+    expect(JSON.parse(updated.options).preferred).toBe("system");
+    expect(JSON.parse(updated.options).paletteOnly).toBe(false);
     call
       .mockReset()
       .mockResolvedValueOnce(undefined)
@@ -504,6 +727,14 @@ it("offers copy-only translation for a drag inside one visible history message",
   expect(panel.textContent).not.toMatch(/Replace|替换/);
   expect(panel.textContent).toMatch(/Copy|复制/);
   expect(message.textContent).toBe("hello world");
+  await act(async () => {
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
+  });
+  expect(document.activeElement).toBe(message);
+  message.blur();
+  expect(message.hasAttribute("tabindex")).toBe(false);
 });
 
 it("offers a history translation after copy without reading the system clipboard", async () => {
@@ -555,12 +786,58 @@ it("offers a history translation after copy without reading the system clipboard
     });
     expect(icon()).not.toBeNull();
     expect(invoke).not.toHaveBeenCalled();
+    const { useChat } = await import("@/store/chat");
+    const account = useChat.getState().myAccountId;
+    const stale = icon()!;
+    try {
+      await act(async () => {
+        useChat.setState({ myAccountId: "other" });
+        stale.click();
+      });
+      expect(icon()).toBeNull();
+      expect(
+        document.querySelector('[data-testid="composer-selection-panel"]'),
+      ).toBeNull();
+      expect(invoke).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => useChat.setState({ myAccountId: account }));
+    }
+    expect(icon()).toBeNull();
+    await act(async () => {
+      message.dispatchEvent(
+        new Event("mesh-message-copied", { bubbles: true }),
+      );
+    });
     await act(async () => icon()!.click());
     expect(
       document.querySelector<HTMLTextAreaElement>(
         '[data-testid="composer-selection-panel"] textarea',
       )!.value,
     ).toBe("copied message");
+    const result = document.querySelectorAll("textarea")[1];
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value",
+      )!.set!.call(result, "keep my edit");
+      result.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () =>
+      root.render(
+        createElement(HistorySelectionAction, {
+          surface: { current: container },
+          context: "next",
+          enabled: false,
+        }),
+      ),
+    );
+    const cancel = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('[role="alert"] button'),
+    ).find((button) => button.textContent === "Cancel");
+    expect(cancel).toBeDefined();
+    expect(document.activeElement).toBe(cancel);
+    await act(async () => cancel!.click());
+    expect(document.querySelectorAll("textarea")[1].value).toBe("keep my edit");
   } finally {
     Range.prototype.getClientRects = old;
   }
@@ -629,4 +906,124 @@ it("discards a draft selection when expiry is enabled and does not revive it", a
   expect(action()).toBeNull();
   await render(null);
   expect(action()).toBeNull();
+});
+
+it("keeps both drafts editable or copyable after clipboard denial at the history limit", async () => {
+  const { SelectionPanel } = await import("./SelectionPanel");
+  const api = await import("@tauri-apps/api/core");
+  const invoke = vi
+    .mocked(api.invoke)
+    .mockReset()
+    .mockResolvedValue([0, "你好"]);
+  const close = vi.fn();
+  const apply = vi.fn().mockRejectedValue(new Error("stale"));
+  await act(async () =>
+    root.render(
+      createElement(SelectionPanel, { initial: "Hello", close, apply }),
+    ),
+  );
+  const find = (label: string) =>
+    Array.from(document.querySelectorAll("button")).find(
+      (button) => button.textContent === label,
+    )!;
+  const result = document.querySelectorAll("textarea")[1];
+  const edit = (text: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value",
+      )!.set!.call(result, text);
+      result.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  const history = "x".repeat(32000);
+  await edit(history);
+  await act(async () => find("Translate").click());
+  const writeText = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("denied"))
+    .mockResolvedValueOnce(undefined);
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  await act(async () => find("Copy").click());
+  expect(document.body.textContent).toContain("clipboard");
+  expect(result.readOnly).toBe(false);
+  await edit("revised");
+  expect(find("Translate").disabled).toBe(true);
+  await act(async () => find("Copy").click());
+  expect(writeText).toHaveBeenLastCalledWith("revised");
+  expect(document.querySelectorAll("textarea")[2].value).toBe(history);
+  expect(result.value).toBe("revised");
+  invoke.mockRestore();
+});
+
+it("blocks language download during discard confirmation until editing resumes", async () => {
+  const { SelectionPanel } = await import("./SelectionPanel");
+  const api = await import("@tauri-apps/api/core");
+  const invoke = vi.mocked(api.invoke).mockReset().mockResolvedValue([2, ""]);
+  const close = vi.fn();
+  const apply = vi.fn().mockRejectedValue(new Error("stale"));
+  await act(async () =>
+    root.render(
+      createElement(SelectionPanel, { initial: "Hello", close, apply }),
+    ),
+  );
+  const find = (label: string) =>
+    Array.from(document.querySelectorAll("button")).find(
+      (button) => button.textContent === label,
+    )!;
+  const input = document.querySelector("textarea")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      "value",
+    )!.set!.call(input, "new text");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => find("Translate").click());
+  const download = find("Download languages");
+  expect(download.disabled).toBe(false);
+  await act(async () => find("Close").click());
+  expect(download.disabled).toBe(true);
+  await act(async () => download.click());
+  expect(invoke).toHaveBeenCalledTimes(2);
+  await act(async () => find("Cancel").click());
+  expect(download.disabled).toBe(false);
+  await act(async () => download.click());
+  expect(invoke).toHaveBeenCalledTimes(3);
+  invoke.mockRestore();
+});
+
+it("closes the selection picker before its editor on Escape", async () => {
+  const { SelectionPanel } = await import("./SelectionPanel");
+  const api = await import("@tauri-apps/api/core");
+  const invoke = vi
+    .mocked(api.invoke)
+    .mockReset()
+    .mockResolvedValue([0, "你好"]);
+  const close = vi.fn();
+  const apply = vi.fn().mockRejectedValue(new Error("stale"));
+  await act(async () =>
+    root.render(
+      createElement(SelectionPanel, { initial: "Hello", close, apply }),
+    ),
+  );
+  const escape = () =>
+    act(async () => {
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+  for (const field of document.querySelectorAll("select")) {
+    await act(async () => field.click());
+    expect(document.querySelector('[role="menu"]')).not.toBeNull();
+    await escape();
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(close).not.toHaveBeenCalled();
+  }
+  await escape();
+  expect(close).toHaveBeenCalledTimes(1);
+  invoke.mockRestore();
 });

@@ -1932,9 +1932,9 @@ async function loadContacts() {
             "暂无可用联系人。请保持电脑和对方在线，然后点刷新。",
           );
 
-    if (fromOffice)
+    if (fromOffice && contacts.length)
       hint.textContent = t("Contacts from post office", "来自邮局的联系人");
-    else if (cached)
+    else if (cached && contacts.length)
       hint.textContent = t(
         "Computer offline · saved contacts",
         "电脑离线 · 已保存的联系人",
@@ -4132,21 +4132,32 @@ async function recoverAccount(step = 0) {
         const via = offices.find((o) => o.key === officeKey);
         if (officeKey && !via) continue;
         const backup = offices.find((o) => o.key === fallbackKey);
-        let route = via;
-        if (!via && backup) {
-          const desktop = activeDesktop(binding);
-          try {
-            if (desktop.gateway === unavailableDesktop) route = backup;
-            else await gatewayChallenge(desktop, 3000);
-          } catch (error) {
-            if (!(error instanceof ConnectionProblem) || error.status)
-              throw error;
-            unavailableDesktop = desktop.gateway;
-            route = backup;
-          }
-        }
+        // Run the preflight under the outbox lock so a denied challenge
+        // pauses the same durable intent as a denied submission.
+        const desktop = activeDesktop(binding);
+        let useBackup =
+          !via && !!backup && desktop.gateway === unavailableDesktop;
+        const probe =
+          !via && backup
+            ? async () => {
+                try {
+                  await gatewayChallenge(desktop, 3000);
+                  return true;
+                } catch (error) {
+                  if (!(error instanceof ConnectionProblem) || error.status)
+                    throw error;
+                  unavailableDesktop = desktop.gateway;
+                  useBackup = true;
+                  return false;
+                }
+              }
+            : undefined;
         if (!current()) continue;
-        const count = await deliverPending(route, peer, { current, eventIds });
+        let count = useBackup
+          ? 0
+          : await deliverPending(via, peer, { current, eventIds, probe });
+        if (useBackup && backup && current())
+          count += await deliverPending(backup, peer, { current, eventIds });
         if (count === eventIds.length) blocked = undefined;
         else retryLater = true;
         if (

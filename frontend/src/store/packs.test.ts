@@ -413,6 +413,29 @@ it("discards a pending lookup completed after the desktop session changes", asyn
   expect(await read).toEqual([]);
 });
 
+it("rejects artwork replaced by another window before catalog refresh", async () => {
+  const { parsePack } = await import("@/lib/pack");
+  const pack = parsePack(archive());
+  const { io } = memory();
+  const row = {
+    id: pack.id,
+    pack,
+    sequence: 1,
+    pending: false,
+    version: null,
+    archive: null,
+  };
+  io.catalog = vi.fn(async () => [row]);
+  io.get = vi.fn(async () => ({ ...row, sequence: 2 }));
+  const use = createPacksStore(io);
+  use.getState().setScope("owner", "account");
+  await use.getState().load();
+  expect(await use.getState().readPack(pack.id)).toBeUndefined();
+  row.sequence = 2;
+  await use.getState().load();
+  expect(await use.getState().readPack(pack.id)).toEqual(pack);
+});
+
 it("loads metadata without reading unrelated payloads and discards held reads after removal", async () => {
   const { parsePack } = await import("@/lib/pack");
   const pack = parsePack(archive());
@@ -953,6 +976,8 @@ it("retries a failed post-install refresh without another write or crossing acco
   const store = use.getState();
   store.setScope("owner", "first");
   await store.load();
+  await store.install(archive());
+  expect(use.getState().packs[0].id).toBe("test.library");
   const update = vi.spyOn(io, "update");
   vi.spyOn(io, "list").mockRejectedValueOnce(new Error("read unavailable"));
   const result: unknown = await store
@@ -960,6 +985,7 @@ it("retries a failed post-install refresh without another write or crossing acco
     .catch((error: unknown) => error);
   expect(result).toBeInstanceOf(PackRefreshError);
   if (!(result instanceof PackRefreshError)) throw result;
+  expect(use.getState().packs).toEqual([]);
   expect(use.getState().loaded).toBe(false);
   await store.load();
   expect(use.getState().packs[0].id).toBe("test.library");

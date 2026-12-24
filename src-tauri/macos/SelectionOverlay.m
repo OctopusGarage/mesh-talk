@@ -4,13 +4,24 @@
 // Only the AppKit main queue owns the monitor, selection ticket and floating panel.
 static void hideAssistant(void);
 extern bool mesh_selection_unlocked(void);
-static id monitor, activation;
+extern void mesh_selection_menu_unavailable(void);
+static id monitor, activation, termination;
 static NSPanel *bubble;
+static void prepareBubble(void);
 static NSRunningApplication *source;
 static NSPoint down;
 static uint64_t generation;
 static NSString *original;
 static id element, windowRef, rangeRef;
+static NSString *offeredText;
+static BOOL offerNeedsReview;
+static BOOL matchesOffer(NSString *text,id focus,id window,id range) {
+    return (!offeredText || [offeredText isEqual:text]) && (!element || [element isEqual:focus]) &&
+           (!windowRef || [windowRef isEqual:window]) && (!rangeRef || [rangeRef isEqual:range]);
+}
+static BOOL verifiedOffer(id focus, id range) {
+    return element && rangeRef && [element isEqual:focus] && [rangeRef isEqual:range];
+}
 static BOOL dragging, busy;
 // Keep only a pasteboard revision until the user clicks the logo.
 static NSInteger copiedRevision = -1, beforeCopy = -1;
@@ -25,11 +36,18 @@ typedef struct {
 } TerminalDrag;
 static TerminalDrag terminalDrag;
 
+static NSRunningApplication *awaitingMenuPermission;
+static void watchMenus(NSRunningApplication *app);
+
 bool mesh_selection_trusted(bool request) {
-    if (!request) return AXIsProcessTrusted();
-    return AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{
+    bool granted = !request ? AXIsProcessTrusted() : AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{
         (__bridge NSString *)kAXTrustedCheckOptionPrompt: @YES
     });
+    if (granted) dispatch_async(dispatch_get_main_queue(), ^{
+        if (monitor && awaitingMenuPermission.active && AXIsProcessTrusted())
+            watchMenus(awaitingMenuPermission);
+    });
+    return granted;
 }
 
 static void dismiss(void) {
@@ -38,7 +56,8 @@ static void dismiss(void) {
     hideAssistant();
     [bubble orderOut:nil];
     source = nil;
-    original = nil;
+    original = offeredText = nil;
+    offerNeedsReview = NO;
     copiedRevision = -1;
     copyOnly = NO;
     rexDraft = nil;
@@ -46,8 +65,7 @@ static void dismiss(void) {
     dragging = NO;
 }
 
-// An explicit bubble click (including WeChat and Option-click) or replace
-// action can navigate to Settings. Never offer translation over a TCC dialog.
+// A bubble click can navigate to Settings. An existing editor must retain its draft.
 extern bool mesh_open_accessibility_guide(void);
 static BOOL selectionAccess(void) {
     if (mesh_selection_trusted(false)) return YES;
@@ -104,6 +122,18 @@ static void restore(NSPasteboard *board, NSArray *items, NSInteger count) {
     if (items.count) [board writeObjects:items];
 }
 
+// A rejected write may only roll back the revision created by this click.
+static BOOL writeCopy(NSPasteboard *board, BOOL (^write)(void)) {
+    if (!board) return NO;
+    NSInteger before = board.changeCount;
+    NSArray *saved = backup(board);
+    if (!saved || board.changeCount != before) return NO;
+    NSInteger owned = [board clearContents];
+    if (write()) return YES;
+    restore(board,saved,owned);
+    return NO;
+}
+
 static BOOL copyTypes(NSArray<NSString *> *types) {
     return [types containsObject:NSPasteboardTypeString] &&
         ![types containsObject:NSPasteboardTypeFileURL] &&
@@ -115,7 +145,7 @@ static BOOL copyTypes(NSArray<NSString *> *types) {
 static NSString *readCopiedText(NSPasteboard *board, NSInteger revision) {
     if (revision < 0 || board.changeCount != revision || !copyTypes(board.types)) return nil;
     NSString *text = [board stringForType:NSPasteboardTypeString];
-    if (board.changeCount != revision || text.length > 8000 || [text containsString:@"\0"] ||
+    if (board.changeCount != revision || text.length > 4000 || [text containsString:@"\0"] ||
         ![text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length) return nil;
     return text;
 }
@@ -177,6 +207,7 @@ static void inspect(uint64_t ticket, ReadResult done) {
                 return;
             }
             if (estimate.length) {
+                reviewCapture = YES;
                 done(estimate,focus,window,nil);
                 return;
             }
@@ -218,7 +249,8 @@ extern void mesh_selection_translate(uint64_t, const char *, const char *, uint8
 extern bool mesh_selection_remember(const char *);
 static NSDictionary *serviceOptions;
 static NSString *preferredService;
-static uint64_t preferenceRevision;
+static uint64_t preferenceRevision, editorRevision;
+static NSString *unsavedProvider;
 
 static NSString *providerForChoice(NSDictionary *choice) {
     return choice[@"request"][@"online"][@"purpose"][@"selection"][@"provider"] ?: @"system";
@@ -226,7 +258,6 @@ static NSString *providerForChoice(NSDictionary *choice) {
 static void applySelection(uint64_t, NSString *, void (^)(BOOL));
 static void applyRexDraft(uint64_t, NSString *, void (^)(BOOL));
 static uint64_t translationID;
-static uint64_t replaceRequest;
 // Match the Rust single-flight limit per online service. Retain only the
 // latest requested target in the existing panel, never a second text buffer.
 static NSMutableDictionary<NSNumber *, NSString *> *onlineFlights;
@@ -299,6 +330,13 @@ static void drawControl(NSButton *button, BOOL primary, BOOL menu, BOOL plain) {
 @interface MeshTranslationMenu : NSPopUpButton
 @end
 @implementation MeshTranslationMenu
+- (id)accessibilityValue { return self.selectedItem.toolTip ?: self.title; }
+- (BOOL)becomeFirstResponder {
+    if (![super becomeFirstResponder]) return NO;
+    // Space opens the native menu, whose rows have the full title, independent of the compact control.
+    [self setAccessibilityHelp:self.selectedItem.toolTip ?: self.title];
+    return YES;
+}
 - (void)drawRect:(NSRect)rect { drawControl(self,NO,YES,NO); }
 @end
 
@@ -320,10 +358,15 @@ static NSString *label(NSString *en, NSString *zh) { return chinese() ? zh : en;
 @interface MeshSelectionPanel : NSPanel <NSTextViewDelegate>
 @property(nonatomic,strong) NSTextView *inputView, *resultView;
 @property(nonatomic,strong) NSPopUpButton *language, *service;
-@property(nonatomic,strong) NSButton *runButton, *applyButton, *clipboardButton;
+@property(nonatomic,strong) NSButton *retrySave, *runButton, *applyButton, *clipboardButton;
 @property(nonatomic,strong) NSTextField *statusLine, *sourceLabel;
-@property(nonatomic) NSTimeInterval started;
-@property(nonatomic) BOOL download;
+@property(nonatomic) NSTimeInterval started, lastInteraction;
+@property(nonatomic) BOOL pendingReview, download, edited, resultEdited, interruptedTranslation, suspended, replacingSelection;
+@property(nonatomic,copy) NSString *previousDraft;
+@property(nonatomic) BOOL confirmingReplacement;
+- (void)replace:(id)sender;
+@property(nonatomic,strong) NSButton *draftButton, *discardButton, *keepButton;
+@property(nonatomic,strong) NSTextField *shortcuts, *heading, *resultLabel;
 @property(nonatomic) uint64_t ticket;
 @end
 
@@ -331,9 +374,50 @@ static MeshSelectionPanel *assistant;
 static NSPoint anchor;
 
 @implementation MeshSelectionPanel
+- (void)showSelectionStatus:(NSString *)text {
+    self.statusLine.stringValue = text ?: @"";
+    self.statusLine.toolTip = text.length ? text : nil;
+    [self.statusLine setAccessibilityValue:text ?: @""];
+    [self.runButton setAccessibilityHelp:text ?: @""];
+}
 - (BOOL)canBecomeKeyWindow { return YES; }
 - (BOOL)canBecomeMainWindow { return NO; }
-- (void)cancelOperation:(id)sender { dismiss(); }
+- (void)keepEditing:(id)sender {
+    if (!self.keepButton.hidden) {
+        self.retrySave.enabled = YES;
+        self.inputView.editable = YES;
+        self.resultView.editable = YES;
+        self.service.enabled = YES;
+        self.language.enabled = self.service.selectedItem.tag != -1;
+        self.runButton.enabled = self.inputView.string.length && self.service.selectedItem.tag != -1;
+    }
+    self.confirmingReplacement = NO;
+    self.keepButton.hidden = self.discardButton.hidden = YES;
+    self.clipboardButton.hidden = NO;
+    self.shortcuts.hidden = self.previousDraft.length > 0;
+    self.draftButton.hidden = !self.shortcuts.hidden;
+    [self updateButtons];
+    [self makeFirstResponder:self.resultView];
+}
+- (void)discardEdits:(id)sender {
+    if (!self.confirmingReplacement) { dismiss(); return; }
+    [self keepEditing:nil];
+    [self replace:self.discardButton];
+}
+- (void)cancelOperation:(id)sender {
+    if ((!self.edited && !self.previousDraft.length) || !mesh_selection_unlocked()) { dismiss(); return; }
+    if (!self.keepButton.hidden) { [self keepEditing:nil]; return; }
+    if (!self.runButton.enabled && self.inputView.string.length && self.service.selectedItem.tag != -1)
+        [self showSelectionStatus:label(@"Translation stopped. Press Translate to retry.",@"翻译已停止，请点击翻译重试。")];
+    ++translationID;
+    waitingRequest = 0;
+    self.inputView.editable = self.resultView.editable = NO;
+    self.retrySave.enabled = self.service.enabled = self.language.enabled = self.runButton.enabled = NO;
+    self.discardButton.title = label(@"Discard edits and close",@"舍弃编辑并关闭");
+    self.shortcuts.hidden = self.draftButton.hidden = self.applyButton.hidden = self.clipboardButton.hidden = YES;
+    self.keepButton.hidden = self.discardButton.hidden = NO;
+    [self makeFirstResponder:self.keepButton];
+}
 - (NSButton *)action:(NSString *)title selector:(SEL)selector frame:(NSRect)frame {
     MeshTranslationButton *b = [[MeshTranslationButton alloc] initWithFrame:frame];
     b.title = title;
@@ -356,6 +440,7 @@ static NSPoint anchor;
 }
 - (NSTextView *)editor:(NSRect)frame name:(NSString *)name {
     NSView *card = [[NSView alloc] initWithFrame:frame];
+    card.identifier = @"editor-card";
     card.wantsLayer = YES;
     card.layer.backgroundColor = palette[@"background"].CGColor;
     card.layer.cornerRadius = 9;
@@ -420,6 +505,9 @@ static NSPoint anchor;
     logo.image = NSApp.applicationIconImage;
     [surface addSubview:logo];
     NSTextField *title = [self caption:label(@"Translate",@"翻译") frame:NSMakeRect(47,317,130,21)];
+    _heading = title;
+    _retrySave = [self action:label(@"Unsaved · Retry",@"未保存 · 重试") selector:@selector(saveService:) frame:NSMakeRect(44,313,130,30)];
+    _retrySave.hidden = YES;
     title.font = [NSFont systemFontOfSize:15 weight:NSFontWeightSemibold];
     title.textColor = palette[@"popover-foreground"];
     NSButton *close = [self action:@"×" selector:@selector(cancelOperation:) frame:NSMakeRect(460,314,28,28)];
@@ -443,24 +531,57 @@ static NSPoint anchor;
     _inputView = [self editor:NSMakeRect(14,164,472,96) name:label(@"Source",@"原文")];
     _sourceLabel = [self caption:@"" frame:NSMakeRect(27,235,410,17)];
     _resultView = [self editor:NSMakeRect(14,56,472,98) name:label(@"Translation",@"译文")];
-    [self caption:label(@"Translation",@"译文") frame:NSMakeRect(27,129,88,17)].textColor = palette[@"primary"];
+    _resultLabel = [self caption:label(@"Translation",@"译文") frame:NSMakeRect(27,129,88,17)];
+    _resultLabel.textColor = palette[@"primary"];
     _statusLine = [self caption:@"" frame:NSMakeRect(119,129,353,17)];
+    _statusLine.selectable = YES;
+    _statusLine.refusesFirstResponder = NO;
+    [_statusLine setAccessibilityLabel:label(@"Translation status",@"翻译状态")];
     _statusLine.alignment = NSTextAlignmentRight;
     _statusLine.lineBreakMode = NSLineBreakByTruncatingTail;
-    [self caption:label(@"↩ Translate    ⇧↩ New line",@"↩ 翻译    ⇧↩ 换行") frame:NSMakeRect(16,19,190,17)];
+    _keepButton = [self action:label(@"Keep editing",@"继续编辑") selector:@selector(keepEditing:) frame:NSMakeRect(14,12,210,32)];
+    _discardButton = [self action:label(@"Discard edits and close",@"舍弃编辑并关闭") selector:@selector(discardEdits:) frame:NSMakeRect(230,12,256,32)];
+    _keepButton.hidden = _discardButton.hidden = YES;
+    _draftButton = [self action:label(@"Copy previous edit",@"复制上次编辑") selector:@selector(copyResult:) frame:NSMakeRect(14,12,190,32)];
+    _draftButton.hidden = YES;
+    _shortcuts = [self caption:label(@"Source ↩ Translate · ⇧↩ Line",@"原文 ↩ 翻译 · ⇧↩ 换行") frame:NSMakeRect(16,19,190,17)];
     _clipboardButton = [self action:label(@"Copy  ⌘↩",@"复制  ⌘↩") selector:@selector(copyResult:) frame:NSMakeRect(214,12,94,32)];
     _applyButton = [self action:label(@"Translate & Replace",@"翻译并替换") selector:@selector(replace:) frame:NSMakeRect(318,12,168,32)];
     _applyButton.toolTip = label(@"Replace the original selection (⌥↩)",@"替换原选区 (⌥↩)");
     return self;
 }
+- (void)refreshColors {
+    if (@available(macOS 10.14, *)) self.appearance = [NSAppearance appearanceNamed:
+        [serviceOptions[@"palette"][@"dark"] boolValue] ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+    self.contentView.layer.backgroundColor = palette[@"popover"].CGColor;
+    self.contentView.layer.borderColor = palette[@"border"].CGColor;
+    for (NSView *view in self.contentView.subviews) {
+        if ([view.identifier isEqual:@"editor-card"]) {
+            view.layer.backgroundColor = palette[@"background"].CGColor;
+            view.layer.borderColor = palette[@"border"].CGColor;
+        } else if ([view isKindOfClass:NSTextField.class]) {
+            ((NSTextField *)view).textColor = palette[view == self.heading ? @"popover-foreground" :
+                view == self.resultLabel ? @"primary" : @"muted-foreground"];
+        }
+        view.needsDisplay = YES;
+    }
+    for (NSTextView *editor in @[self.inputView,self.resultView]) {
+        editor.textColor = palette[@"foreground"];
+        editor.insertionPointColor = palette[@"primary"];
+    }
+}
 - (void)sendEvent:(NSEvent *)event {
+    if (event.type == NSEventTypeKeyDown || event.type == NSEventTypeLeftMouseDown ||
+        event.type == NSEventTypeScrollWheel)
+        self.lastInteraction = NSProcessInfo.processInfo.systemUptime;
     BOOL editing = [self.firstResponder isKindOfClass:NSTextView.class];
     if (event.type == NSEventTypeKeyDown && (!editing || ![(NSTextView *)self.firstResponder hasMarkedText])) {
-        if (event.keyCode == 53) { dismiss(); return; }
-        if (event.keyCode == 36 || event.keyCode == 76) {
+        if (event.keyCode == 53) { [self cancelOperation:nil]; return; }
+        if (editing && (event.keyCode == 36 || event.keyCode == 76)) {
+            if (!self.keepButton.hidden) return;
             if (event.modifierFlags & NSEventModifierFlagCommand) [self.clipboardButton performClick:nil];
             else if (event.modifierFlags & NSEventModifierFlagOption) [self.applyButton performClick:nil];
-            else if (editing && (event.modifierFlags & NSEventModifierFlagShift)) [(NSTextView *)self.firstResponder insertNewline:nil];
+            else if (self.firstResponder == self.resultView || (event.modifierFlags & NSEventModifierFlagShift)) [(NSTextView *)self.firstResponder insertNewline:nil];
             else [self.runButton performClick:nil];
             return;
         }
@@ -468,14 +589,27 @@ static NSPoint anchor;
     [super sendEvent:event];
 }
 - (void)updateButtons {
+    if (self.previousDraft.length >= 32000 && self.resultEdited) {
+        self.sourceLabel.stringValue = label(@"Edits full. Copy both drafts and reopen to translate.",@"编辑记录已满，请复制两份草稿后重新打开翻译。");
+        [self.inputView setAccessibilityHelp:self.sourceLabel.stringValue];
+        [self.service setAccessibilityHelp:self.sourceLabel.stringValue];
+        [self.language setAccessibilityHelp:self.sourceLabel.stringValue];
+    }
+    if (!self.keepButton.hidden || (self.previousDraft.length >= 32000 && self.resultEdited)) {
+        // Keep both drafts available, but stop operations that would evict an edit.
+        self.inputView.editable = NO;
+        self.service.enabled = self.language.enabled = self.runButton.enabled = NO;
+    }
     self.clipboardButton.enabled = self.resultView.string.length > 0;
-    self.applyButton.hidden = copyOnly && !rexDraft;
+    self.applyButton.hidden = !self.keepButton.hidden || (copyOnly && !rexDraft);
     BOOL editable = !copyOnly || (rexDraft && [self.inputView.string isEqual:original] && rexPlain(self.resultView.string));
-    self.applyButton.enabled = editable && self.clipboardButton.enabled && original &&
+    self.applyButton.enabled = self.service.selectedItem.tag != -1 && editable && self.clipboardButton.enabled && original &&
         [self.resultView.string stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length &&
         ![self.resultView.string isEqual:original] && self.resultView.string.length <= 4000;
 }
 - (void)loadLanguages {
+    self.service.toolTip = self.service.selectedItem.toolTip ?: self.service.title;
+    [self.service setAccessibilityHelp:self.service.toolTip];
     NSString *previous = self.language.selectedItem.representedObject;
     [self.language removeAllItems];
     NSArray *base = @[@"en",@"zh-Hans",@"zh-Hant",@"ja",@"ko",@"es",@"pt"];
@@ -492,6 +626,11 @@ static NSPoint anchor;
     }
     NSInteger index = [self.language indexOfItemWithRepresentedObject:previous];
     [self.language selectItemAtIndex:index < 0 ? 0 : index];
+    for (NSMenuItem *item in self.language.itemArray) {
+        item.toolTip = [NSString stringWithFormat:@"%@ · %@", item.title, item.representedObject];
+        [item setAccessibilityLabel:item.toolTip];
+    }
+    [self.language setAccessibilityHelp:self.language.selectedItem.toolTip];
 }
 - (void)loadServices {
     [self.service removeAllItems];
@@ -499,7 +638,12 @@ static NSPoint anchor;
     for (NSDictionary *choice in serviceOptions[@"choices"]) {
         NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:choice[@"label"] action:nil keyEquivalent:@""];
         item.representedObject = choice;
-        item.toolTip = choice[@"host"];
+        item.toolTip = [NSString stringWithFormat:@"%@ · %@",choice[@"label"],choice[@"host"]];
+        if (![choice[@"label"] isEqual:choice[@"host"]]) {
+            item.title = [NSString stringWithFormat:@"%ld · %@ · %@", (long)self.service.numberOfItems, choice[@"host"], choice[@"label"]];
+        }
+        item.toolTip = item.title;
+        [item setAccessibilityLabel:item.title];
         [self.service.menu addItem:item];
     }
     [self.service selectItemAtIndex:0];
@@ -512,14 +656,26 @@ static NSPoint anchor;
     [self loadLanguages];
 }
 - (void)changeService:(id)sender {
+    if (!self.keepButton.hidden) return;
+    if (self.service.selectedItem.tag == -1) return;
+    if (self.service.lastItem.tag == -1) [self.service removeItemAtIndex:self.service.numberOfItems-1];
+    self.language.enabled = YES;
     [self loadLanguages];
     [self changeTarget:sender];
+    [self saveService:sender];
+}
+- (void)saveService:(id)sender {
+    if (self.ticket != generation || !mesh_selection_unlocked() || self.service.selectedItem.tag == -1) return;
+    if (self.firstResponder == self.retrySave) [self makeFirstResponder:self.service];
+    self.heading.hidden = NO;
+    self.retrySave.hidden = YES;
     NSDictionary *choice = self.service.selectedItem.representedObject;
-    preferredService = providerForChoice(choice);
+    NSString *provider = providerForChoice(choice);
+    unsavedProvider = nil;
     NSDictionary *identity = [serviceOptions[@"choices"] firstObject][@"request"];
     if (!identity[@"owner"] || !identity[@"account"]) return;
     NSDictionary *payload = @{@"owner":identity[@"owner"], @"account":identity[@"account"],
-        @"selection":@{@"provider":preferredService,
+        @"selection":@{@"provider":provider,
             @"revision":choice[@"request"][@"online"][@"relay_revision"] ?: NSNull.null}};
     NSData *data = [NSJSONSerialization dataWithJSONObject:payload options:0 error:nil];
     NSString *json = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
@@ -527,43 +683,101 @@ static NSPoint anchor;
     // Order rapid changes without waiting for profile I/O on the main thread.
     static dispatch_queue_t writer;
     if (!writer) writer = dispatch_queue_create("mesh.selection.preference", DISPATCH_QUEUE_SERIAL);
+    self.heading.stringValue = label(@"Translate",@"翻译");
+    self.heading.toolTip = nil;
+    [self.heading setAccessibilityHelp:nil];
     uint64_t revision = ++preferenceRevision;
-    uint64_t ticket = self.ticket;
+    uint64_t editor = editorRevision;
+    NSString *scope = serviceOptions[@"scope"];
     dispatch_async(writer, ^{
-        if (mesh_selection_remember(json.UTF8String)) return;
+        BOOL saved = mesh_selection_remember(json.UTF8String);
         dispatch_async(dispatch_get_main_queue(), ^{
+            if (![scope isEqual:serviceOptions[@"scope"]]) return;
+            if (choice && ![serviceOptions[@"choices"] containsObject:choice]) return;
+            if (saved) {
+                // The serial writer establishes the rollback value even when a newer save is pending.
+                NSMutableDictionary *updated = [serviceOptions mutableCopy];
+                updated[@"preferred"] = provider;
+                serviceOptions = updated;
+                preferredService = provider;
+                if (bubble.visible) prepareBubble();
+                return;
+            }
             if (revision != preferenceRevision) return;
-            preferredService = serviceOptions[@"preferred"];
-            if (ticket == generation && self.visible)
-                self.statusLine.stringValue = label(@"Could not save service",@"未能保存翻译服务");
+            unsavedProvider = provider;
+            if (editor != editorRevision && (self.visible || self.suspended)) {
+                self.heading.stringValue = label(@"Save failed",@"保存失败");
+                self.heading.toolTip = label(@"Select the service again to retry saving.",@"请重新选择服务以重试保存。");
+                [self.heading setAccessibilityHelp:self.heading.toolTip];
+            }
+            if (bubble.visible) prepareBubble();
+            if (editor == editorRevision && (self.visible || self.suspended)) {
+                self.heading.stringValue = label(@"Service unsaved",@"服务未保存");
+                self.heading.hidden = YES;
+                self.retrySave.hidden = NO;
+                [self.retrySave setAccessibilityLabel:label(@"Service unsaved. Retry saving service",@"服务未保存。重试保存服务")];
+                NSAccessibilityPostNotification(self.retrySave, NSAccessibilityLayoutChangedNotification);
+            }
         });
     });
 }
 - (void)resetTranslation {
+    if (self.resultEdited && self.previousDraft.length >= 32000) {
+        [self updateButtons];
+        return;
+    }
+    if (self.resultEdited && self.resultView.string.length) {
+        if (self.previousDraft.length) {
+            self.previousDraft = [self.previousDraft stringByAppendingFormat:@"\n\n——\n\n%@",self.resultView.string];
+            self.draftButton.title = label(@"Copy all previous edits",@"复制全部历史编辑");
+        } else self.previousDraft = self.resultView.string;
+        if (self.previousDraft.length >= 32000) {
+            self.draftButton.title = label(@"Edits full · Copy all",@"记录已满 · 复制全部");
+        }
+        self.draftButton.hidden = NO;
+        self.shortcuts.hidden = YES;
+    }
+    self.resultEdited = NO;
     ++translationID;
     waitingRequest = 0;
     self.download = NO;
-    replaceRequest = 0;
     self.sourceLabel.stringValue = [NSString stringWithFormat:label(@"Source    %lu chars",@"原文    %lu 字符"),(unsigned long)self.inputView.string.length];
     self.runButton.title = label(@"Translate  ↩",@"翻译  ↩");
-    self.runButton.enabled = self.inputView.string.length > 0;
+    self.runButton.enabled = self.service.selectedItem.tag != -1 && self.inputView.string.length > 0;
     self.resultView.string = @"";
     NSDictionary *choice = self.service.selectedItem.representedObject;
-    self.statusLine.stringValue = choice ? [NSString stringWithFormat:label(@"Service · %@",@"翻译服务 · %@"),choice[@"host"]] : @"";
-    self.statusLine.toolTip = self.statusLine.stringValue;
+    [self showSelectionStatus:choice ? [NSString stringWithFormat:label(@"Service · %@",@"翻译服务 · %@"),choice[@"host"]] : @""];
     [self updateButtons];
 }
 - (void)textDidChange:(NSNotification *)note {
     if (note.object == self.inputView) [self resetTranslation];
-    else { ++translationID; self.runButton.enabled = YES; [self updateButtons]; }
+    else {
+        ++translationID;
+        self.resultEdited = YES;
+        self.download = NO;
+        self.runButton.title = label(@"Translate  ↩",@"翻译  ↩");
+        waitingRequest = 0;
+        [self showSelectionStatus:@""];
+        self.runButton.enabled = self.service.selectedItem.tag != -1 && self.inputView.string.length > 0;
+        [self updateButtons];
+    }
+    self.edited = YES;
+    self.lastInteraction = NSProcessInfo.processInfo.systemUptime;
 }
-- (void)changeTarget:(id)sender { [self resetTranslation]; [self run:nil]; }
+- (void)changeTarget:(id)sender {
+    if (!self.keepButton.hidden) return;
+    [self.language setAccessibilityHelp:self.language.selectedItem.toolTip];
+    [self resetTranslation];
+    if (!self.pendingReview) [self run:nil];
+    else [self showSelectionStatus:label(@"Check text, then press Translate",@"请核对原文后点击翻译")];
+ }
 - (void)run:(id)sender {
-    if (!self.runButton.enabled || self.ticket != generation || !mesh_selection_unlocked()) return;
+    if (!self.keepButton.hidden || (self.resultEdited && self.previousDraft.length >= 32000) || !self.runButton.enabled || self.ticket != generation || !mesh_selection_unlocked()) return;
+    self.pendingReview = NO;
     BOOL prepare = self.download;
     [self resetTranslation];
     if (self.inputView.string.length > 4000) {
-        self.statusLine.stringValue = label(@"Select up to 4,000 characters",@"请选择不超过 4000 字的内容");
+        [self showSelectionStatus:label(@"Select up to 4,000 characters",@"请选择不超过 4000 字的内容")];
         return;
     }
     NSString *service = nil;
@@ -577,7 +791,7 @@ static NSPoint anchor;
     self.runButton.enabled = NO;
     self.started = NSProcessInfo.processInfo.systemUptime;
     NSDictionary *choice = self.service.selectedItem.representedObject;
-    self.statusLine.stringValue = service ? [NSString stringWithFormat:label(@"Translating · %@",@"翻译中 · %@"),choice[@"host"]] : label(@"Translating…",@"翻译中…");
+    [self showSelectionStatus:service ? [NSString stringWithFormat:label(@"Translating · %@",@"翻译中 · %@"),choice[@"host"]] : label(@"Translating…",@"翻译中…")];
     if (service) {
         NSString *provider = providerForChoice(choice);
         if (!onlineFlights) onlineFlights = [NSMutableDictionary dictionary];
@@ -591,30 +805,67 @@ static NSPoint anchor;
     mesh_selection_translate(translationID,self.inputView.string.UTF8String,target.UTF8String,prepare ? 2 : 0,service.UTF8String);
 }
 - (void)copyResult:(id)sender {
+    NSString *value = sender == self.draftButton ? self.previousDraft : self.resultView.string;
+    if (!value.length || self.ticket != generation || !mesh_selection_unlocked()) return;
     NSPasteboard *pb = NSPasteboard.generalPasteboard;
-    [pb clearContents];
-    if ([pb setString:self.resultView.string forType:NSPasteboardTypeString])
-        self.statusLine.stringValue = label(@"Copied",@"已复制");
+    NSPasteboardItem *item = [NSPasteboardItem new];
+    BOOL copied = NO;
+    if ([item setString:value forType:NSPasteboardTypeString] && pb) {
+        copied = writeCopy(pb, ^BOOL{ return [pb writeObjects:@[item]]; });
+    }
+    if (sender == self.draftButton) {
+        [self showSelectionStatus:copied ? label(@"Previous edits copied",@"已复制历史编辑") :
+            label(@"Could not copy previous edits. Retry here.",@"未能复制历史编辑，请在此重试。")];
+    } else [self showSelectionStatus:copied ? label(@"Copied",@"已复制") :
+        label(@"Copy failed. Select the result and try again.",@"复制失败，请选中结果后重试。")];
+    NSAccessibilityPostNotificationWithUserInfo(self, NSAccessibilityAnnouncementRequestedNotification,
+        @{NSAccessibilityAnnouncementKey:self.statusLine.stringValue,
+          NSAccessibilityPriorityKey:@(NSAccessibilityPriorityMedium)});
+}
+- (BOOL)canReplaceSelection {
+    if (mesh_selection_trusted(false)) return YES;
+    // Retire the selection, not the editable result. Permission restoration
+    // requires a fresh selection before another write can be attempted.
+    copyOnly = YES;
+    rexDraft = nil;
+    element = windowRef = rangeRef = nil;
+    [self updateButtons];
+    [self showSelectionStatus:label(@"Accessibility off. Use Copy.",@"辅助功能权限已关闭，请手动复制")];
+    return NO;
 }
 - (void)replace:(id)sender {
-    if (!self.applyButton.enabled || self.ticket != generation || !mesh_selection_unlocked()) return;
-    if (!selectionAccess()) return;
+    if (!self.keepButton.hidden || !self.applyButton.enabled || self.ticket != generation || !mesh_selection_unlocked()) return;
+    if (![self canReplaceSelection]) return;
     if (!source.active) {
-        self.statusLine.stringValue = label(@"Source changed. Use Copy.",@"来源已变化，请手动复制");
+        [self showSelectionStatus:label(@"Source changed. Use Copy.",@"来源已变化，请手动复制")];
+        return;
+    }
+    if (self.previousDraft.length && sender != self.discardButton) {
+        if (self.keepButton.hidden) {
+            [self cancelOperation:nil];
+            self.confirmingReplacement = YES;
+            self.discardButton.title = label(@"Replace and discard prior edits",@"替换并舍弃之前的编辑");
+        }
         return;
     }
     uint64_t ticket = self.ticket;
     [self orderOut:nil];
     BOOL terminal = rexDraft != nil;
+    self.replacingSelection = !terminal;
     void (^complete)(BOOL) = ^(BOOL ok) {
-        if (!ok && ticket == generation && source.active && mesh_selection_unlocked() && selectionAccess()) {
+        if (ticket == generation) self.replacingSelection = NO;
+        if (!ok && ticket == generation && source.active && mesh_selection_unlocked()) {
+            if (![self canReplaceSelection]) {
+                [self makeKeyAndOrderFront:nil];
+                return;
+            }
             if (terminal) {
                 rexDraft = nil;
                 [self updateButtons];
             }
-            self.statusLine.stringValue = terminal ?
+            [self showSelectionStatus:terminal ?
                 label(@"Check terminal input. Use Copy.",@"请检查终端输入，必要时手动复制") :
-                label(@"Check selection or use Copy",@"请确认选区或手动复制");
+                label(@"Check selection or use Copy",@"请确认选区或手动复制")];
             [self makeKeyAndOrderFront:nil];
         }
     };
@@ -639,24 +890,36 @@ void mesh_selection_translated(uint64_t request, int status, const char *result)
         assistant.runButton.enabled = YES;
         if (!status) {
             assistant.resultView.string = text;
-            assistant.statusLine.stringValue = [NSString stringWithFormat:@"✓  %@   ·   %.2f s", assistant.service.title, NSProcessInfo.processInfo.systemUptime - assistant.started];
+            [assistant showSelectionStatus:[NSString stringWithFormat:@"✓  %@   ·   %.2f s", assistant.service.title, NSProcessInfo.processInfo.systemUptime - assistant.started]];
         } else if (status == 2 && assistant.service.indexOfSelectedItem == 0) {
             assistant.download = YES;
             assistant.runButton.title = label(@"Download",@"下载语言包");
-            assistant.statusLine.stringValue = label(@"Language pack needed",@"需要下载语言包");
+            [assistant showSelectionStatus:label(@"Language pack needed",@"需要下载语言包")];
         } else {
-            assistant.statusLine.stringValue = status == 1 ? label(@"Choose another language",@"请选择其他目标语言") :
-                label(@"Translation unavailable",@"翻译暂不可用");
+            [assistant showSelectionStatus:status == 1 ? label(@"Choose another language",@"请选择其他目标语言") :
+                label(@"Translation unavailable",@"翻译暂不可用")];
         }
         [assistant updateButtons];
-        if (request == replaceRequest && !status && assistant.applyButton.enabled)
-            [assistant replace:nil];
     });
 }
 
 static void hideAssistant(void) {
-    if (!assistant || (!assistant.visible && !original)) return;
-    replaceRequest = 0;
+    ++editorRevision;
+    if (!assistant) return;
+    assistant.keepButton.hidden = assistant.discardButton.hidden = YES;
+    assistant.clipboardButton.hidden = NO;
+    assistant.heading.hidden = NO;
+    assistant.retrySave.hidden = YES;
+    assistant.retrySave.enabled = YES;
+    assistant.heading.stringValue = label(@"Translate",@"翻译");
+    assistant.heading.toolTip = nil;
+    [assistant.heading setAccessibilityHelp:nil];
+    assistant.confirmingReplacement = NO;
+    assistant.previousDraft = nil;
+    assistant.replacingSelection = assistant.resultEdited = assistant.interruptedTranslation = assistant.suspended = assistant.edited = NO;
+    assistant.draftButton.title = label(@"Copy previous edit",@"复制上次编辑");
+    assistant.draftButton.hidden = YES;
+    assistant.shortcuts.hidden = NO;
     ++translationID;
     [assistant orderOut:nil];
     assistant.inputView.string = @"";
@@ -665,33 +928,60 @@ static void hideAssistant(void) {
     [assistant.resultView.undoManager removeAllActions];
 }
 
-static void prepareAssistant(BOOL replace, BOOL reading) {
+// Keep a single deadline per presentation. Typing never creates extra timers.
+static void expireAssistant(uint64_t ticket) {
+    if (ticket != generation || !assistant.visible) return;
+    NSTimeInterval remaining = 120 - (NSProcessInfo.processInfo.systemUptime - assistant.lastInteraction);
+    if (!mesh_selection_unlocked()) { dismiss(); return; }
+    // An explicit edit belongs to this open panel. Lock, dismissal, a new
+    // selection and disabling the monitor still clear both editors immediately.
+    if (assistant.edited) return;
+    if (remaining <= 0) { dismiss(); return; }
+    later((int)ceil(remaining * 1000), ^{ expireAssistant(ticket); });
+}
+
+static void prepareAssistant(BOOL localOnly, BOOL reading) {
+    ++editorRevision;
     if (!assistant) assistant = [MeshSelectionPanel new];
     assistant.applyButton.hidden = copyOnly;
+    [assistant.inputView setAccessibilityHelp:nil];
+    if (unsavedProvider) {
+        assistant.heading.stringValue = label(@"Save failed",@"保存失败");
+        assistant.heading.toolTip = label(@"Select the service again to retry saving.",@"请重新选择服务以重试保存。");
+        [assistant.heading setAccessibilityHelp:assistant.heading.toolTip];
+    }
     [assistant loadServices];
     // Option-click is the explicit local-only shortcut. Preserve the saved menu choice.
-    if (replace) {
+    if (localOnly) {
         [assistant.service selectItemAtIndex:0];
         [assistant loadLanguages];
     }
     assistant.ticket = generation;
+    assistant.edited = NO;
     if (reading) {
         assistant.inputView.editable = assistant.resultView.editable = NO;
         assistant.language.enabled = assistant.service.enabled = NO;
         assistant.inputView.string = @"";
         [assistant resetTranslation];
-        assistant.statusLine.stringValue = label(@"Reading selection…",@"正在读取选区…");
+        [assistant showSelectionStatus:label(@"Reading selection…",@"正在读取选区…")];
     }
     NSScreen *screen = bubble.screen ?: NSScreen.mainScreen;
     for (NSScreen *candidate in NSScreen.screens)
         if (NSPointInRect(anchor,candidate.frame)) { screen = candidate; break; }
-    [assistant setFrame:panelFrame(anchor,screen.visibleFrame) display:NO];
+    NSRect frame = panelFrame(anchor,screen.visibleFrame);
+    [assistant setFrame:frame display:NO];
+    // All controls use a 500 x 354 design space. Fit that entire space even
+    // when the usable display is smaller than the panel.
+    CGFloat scale = MAX(0.01, MIN(NSWidth(frame)/500.0, NSHeight(frame)/354.0));
+    assistant.contentView.bounds = NSMakeRect(0, 0, NSWidth(frame)/scale, NSHeight(frame)/scale);
     [assistant orderFrontRegardless];
     uint64_t ticket = generation;
-    later(120000, ^{ if (ticket == generation) dismiss(); });
+    assistant.lastInteraction = NSProcessInfo.processInfo.systemUptime;
+    later(120000, ^{ expireAssistant(ticket); });
 }
 
-static void finishAssistant(NSString *error, BOOL replace) {
+static void finishAssistant(NSString *error) {
+    assistant.pendingReview = error != nil;
     assistant.applyButton.title = rexDraft ? label(@"Replace in Codex",@"替换 Codex 输入") :
         label(@"Translate & Replace",@"翻译并替换");
     assistant.applyButton.toolTip = rexDraft ?
@@ -703,22 +993,22 @@ static void finishAssistant(NSString *error, BOOL replace) {
     [assistant resetTranslation];
     BOOL han = [original rangeOfString:@"\\p{Han}" options:NSRegularExpressionSearch].location != NSNotFound;
     [assistant.language selectItemAtIndex:han ? 0 : 1];
+    [assistant.language setAccessibilityHelp:assistant.language.selectedItem.toolTip];
     [assistant makeKeyWindow];
     if (error) {
-        assistant.statusLine.stringValue = error;
+        [assistant showSelectionStatus:error];
         [assistant makeFirstResponder:assistant.inputView];
     }
     else {
         [assistant makeFirstResponder:assistant.inputView];
         [assistant.inputView setSelectedRange:NSMakeRange(original.length,0)];
         [assistant run:nil];
-        if (replace && !assistant.runButton.enabled) replaceRequest = translationID;
     }
 }
 
-static void showAssistant(NSString *error, BOOL replace) {
-    prepareAssistant(replace, NO);
-    finishAssistant(error, replace);
+static void showAssistant(NSString *error, BOOL localOnly) {
+    prepareAssistant(localOnly, NO);
+    finishAssistant(error);
 }
 
 static NSInteger rexCopyRevision(NSPasteboard *board) {
@@ -726,13 +1016,27 @@ static NSInteger rexCopyRevision(NSPasteboard *board) {
     return revision == terminalDrag.revision + 1 && copyTypes(board.types) ? revision : -1;
 }
 
+static BOOL needsSelectionReview(void) {
+    return offerNeedsReview || copyOnly || !element || !rangeRef;
+}
+
+static NSDictionary *currentRecipient(void) {
+    for (NSDictionary *choice in serviceOptions[@"choices"])
+        if ([providerForChoice(choice) isEqual:preferredService]) return choice;
+    return nil;
+}
+
 @interface MeshSelectionButton : NSButton
+@property(nonatomic,copy) NSDictionary *displayedRecipient;
 @end
 @implementation MeshSelectionButton
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
 - (void)openSelection:(id)sender {
     if (busy) return;
-    BOOL replace = (NSApp.currentEvent.modifierFlags & NSEventModifierFlagOption) != 0;
+    NSEvent *activationEvent = [sender isKindOfClass:NSEvent.class] ? sender : NSApp.currentEvent;
+    BOOL localOnly = (activationEvent.modifierFlags & NSEventModifierFlagOption) != 0;
+    // Only the exact request displayed at activation is authorized, including revision and account.
+    NSDictionary *authorized = localOnly ? nil : self.displayedRecipient;
     [bubble orderOut:nil];
     if (!mesh_selection_unlocked()) { dismiss(); return; }
     if (!selectionAccess()) return;
@@ -741,8 +1045,9 @@ static NSInteger rexCopyRevision(NSPasteboard *board) {
         copiedRevision = rexCopyRevision(NSPasteboard.generalPasteboard);
     busy = YES;
     uint64_t ticket = generation;
+    BOOL needsReview = needsSelectionReview();
     BOOL reading = terminalDrag.rex; // Keep Rex focused until the asynchronous read finishes.
-    if (reading) prepareAssistant(NO, YES);
+    if (reading) prepareAssistant(!authorized || ![authorized isEqual:currentRecipient()], YES);
     inspect(ticket, ^(NSString *text, id focus, id window, id range) {
         busy = NO;
         if (ticket == generation && mesh_selection_unlocked() && source.active && !selectionAccess()) return;
@@ -750,21 +1055,40 @@ static NSInteger rexCopyRevision(NSPasteboard *board) {
             if (reading && ticket == generation) dismiss();
             return;
         }
+        BOOL localPreview = !authorized || ![authorized isEqual:currentRecipient()];
+        if (reading && (localPreview || ![authorized isEqual:assistant.service.selectedItem.representedObject])) {
+            [assistant.service selectItemAtIndex:0];
+            [assistant loadLanguages];
+        }
+        if (!matchesOffer(text,focus,window,range)) {
+            dismiss();
+            copyOnly = YES;
+            NSString *retry = label(@"Selection changed. Select text again.",@"选区已更改，请重新选择文字。");
+            showAssistant(retry, YES);
+            NSAccessibilityPostNotificationWithUserInfo(assistant, NSAccessibilityAnnouncementRequestedNotification,
+                @{NSAccessibilityAnnouncementKey:retry, NSAccessibilityPriorityKey:@(NSAccessibilityPriorityMedium)});
+            return;
+        }
+        offeredText = nil;
         if (copiedRevision >= 0 && !text && !terminalDrag.rex) { dismiss(); return; }
-        if (text.length > 8000 || [text containsString:@"\0"] ||
+        if (text.length > 4000 || [text containsString:@"\0"] ||
             ![text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length) {
             NSString *error = copyOnly ? label(@"Paste text here to translate",@"请在原文框粘贴要翻译的文字") :
                 label(@"Select text and try again",@"请重新选择文字");
-            if (reading) finishAssistant(error, NO);
-            else showAssistant(error, NO);
+            if (reading) finishAssistant(error);
+            else showAssistant(error, localPreview);
             return;
         }
+        if (!reading && !verifiedOffer(focus, range)) offerNeedsReview = copyOnly = YES;
         original = text;
         element = focus;
         windowRef = window;
         rangeRef = range;
-        if (reading) finishAssistant(reviewCapture ? label(@"Check copied text, then press Translate",@"请核对复制内容后点击翻译") : nil, NO);
-        else showAssistant(nil, replace && !copyOnly);
+        if (reading) finishAssistant(reviewCapture ? label(@"Check text, then press Translate",@"请核对原文后点击翻译") : nil);
+        else if (needsReview || offerNeedsReview) {
+            copyOnly = YES;
+            showAssistant(label(@"Check text, then press Translate",@"请核对原文后点击翻译"),localPreview);
+        } else showAssistant(nil, localPreview);
     });
 }
 @end
@@ -788,14 +1112,23 @@ static void prepareBubble(void) {
         button.action = @selector(openSelection:);
         [bubble.contentView addSubview:button];
     }
-    NSButton *button = (NSButton *)bubble.contentView.subviews.firstObject;
+    MeshSelectionButton *button = (MeshSelectionButton *)bubble.contentView.subviews.firstObject;
+    button.displayedRecipient = currentRecipient();
     button.image = NSApp.applicationIconImage;
-    NSString *name = @"Apple";
-    for (NSDictionary *choice in serviceOptions[@"choices"])
-        if ([providerForChoice(choice) isEqual:preferredService]) name = choice[@"label"];
-    button.toolTip = terminalDrag.rex ? label(@"Mesh Talk · Translate terminal text",@"Mesh Talk · 翻译终端文字") :
-        copyOnly ? label(@"Mesh Talk · Translate copied text",@"Mesh Talk · 翻译已复制的文字") :
-        [NSString stringWithFormat:label(@"Mesh Talk · Translate with %@ · ⌥-click to replace on device",@"Mesh Talk · 使用 %@ 翻译 · ⌥ 点按本机翻译并替换"),name];
+    NSDictionary *recipient = button.displayedRecipient;
+    NSString *name = recipient[@"label"] ?: @"Apple";
+    if ([recipient[@"host"] length] && ![recipient[@"host"] isEqual:name])
+        name = [NSString stringWithFormat:@"%@ · %@",name,recipient[@"host"]];
+    if (terminalDrag.rex)
+        button.toolTip = [NSString stringWithFormat:label(@"Mesh Talk · Translate selected text with %@ on click. Review estimates first (⌃⇧⌘T)",@"Mesh Talk · 点击后使用 %@ 翻译选区，估算文字需先核对 (⌃⇧⌘T)"), name];
+    else if (needsSelectionReview())
+        button.toolTip = [NSString stringWithFormat:label(@"Mesh Talk · Review text before pressing Translate with %@ (⌃⇧⌘T)",@"Mesh Talk · 请先核对文字，再点击翻译（%@，⌃⇧⌘T）"), name];
+    else
+        button.toolTip = [NSString stringWithFormat:label(@"Mesh Talk · Automatically translate with %@ on click (⌃⇧⌘T)",@"Mesh Talk · 点击后自动使用 %@ 翻译 (⌃⇧⌘T)"),name];
+    button.toolTip = [button.toolTip stringByAppendingString:label(@" · ⌥-click for local preview",@" · ⌥ 点按本机预览")];
+    button.toolTip = [button.toolTip stringByAppendingString:label(@" · Local preview ⌃⇧⌥⌘T",@" · 本机预览 ⌃⇧⌥⌘T")];
+    if ([serviceOptions[@"loadFailed"] boolValue])
+        button.toolTip = [button.toolTip stringByAppendingString:label(@" · Preferences unavailable. Reopen the app setting to retry.",@" · 偏好无法加载，请重新启用此设置重试。")];
     [button setAccessibilityLabel:button.toolTip];
 }
 
@@ -888,6 +1221,14 @@ static void avoidSelectionBars(uint64_t ticket, BOOL recheck) {
     });
 }
 
+static void expireBubble(uint64_t ticket) {
+    if (ticket != generation || !bubble.visible) return;
+    NSButton *action = (NSButton *)bubble.contentView.subviews.firstObject;
+    if (action.isAccessibilityFocused || NSPointInRect(NSEvent.mouseLocation,bubble.frame)) {
+        later(8000, ^{ expireBubble(ticket); });
+    } else dismiss();
+}
+
 static void showBubble(NSPoint point) {
     anchor = point;
     if ([source.bundleIdentifier isEqual:@"com.superlogical.rex"]) copyOnly = YES;
@@ -899,13 +1240,14 @@ static void showBubble(NSPoint point) {
         [bubble orderFrontRegardless];
         uint64_t ticket = generation;
         avoidSelectionBars(ticket,YES);
-        later(8000, ^{ if (ticket == generation && bubble.visible) dismiss(); });
+        later(8000, ^{ expireBubble(ticket); });
         break;
     }
 }
 
 static void offer(NSPoint point) {
     if ([source.bundleIdentifier isEqual:@"com.tencent.xinWeChat"]) {
+        offerNeedsReview = copyOnly = YES;
         showBubble(point);
         return;
     }
@@ -915,8 +1257,14 @@ static void offer(NSPoint point) {
         // Passive AX reads can be superseded by Command-A. Only clipboard
         // operations need exclusive access.
         inspect(ticket, ^(NSString *text, id focus, id window, id range) {
-            (void)focus; (void)window; (void)range;
-            if (current(ticket) && !busy && !bubble.visible && !assistant.visible && text.length && text.length <= 8000) showBubble(point);
+            if (current(ticket) && !busy && !bubble.visible && !assistant.visible && text.length && text.length <= 4000) {
+                offeredText = [text copy];
+                element = focus;
+                windowRef = window;
+                rangeRef = range;
+                if (!focus || !range) offerNeedsReview = copyOnly = YES;
+                showBubble(point);
+            }
         });
     });
 }
@@ -924,6 +1272,7 @@ static void offer(NSPoint point) {
 // Menus can consume Command-A before an NSEvent key-down reaches our monitor.
 // Keep just one observer for the active external app. AX calls run off AppKit.
 static id menuObserver;
+static BOOL menuUnavailable;
 static uint64_t observerGeneration;
 static NSPoint lastEditorPoint;
 static pid_t lastEditorPID;
@@ -1018,6 +1367,7 @@ static void checkCopy(NSPasteboard *board, NSInteger before, uint64_t ticket, NS
     copiedRevision = revision;
     beforeCopy = revision;
     copyOnly = terminal;
+    offerNeedsReview = YES;
     showBubble(point);
 }
 
@@ -1123,7 +1473,7 @@ static NSString *rexDragRange(id focus, CGPoint start, CGPoint end, CFRange *cap
 
 // A terminal selection can point at scrollback. Only consider a bounded,
 // visible Codex prompt with an independent insertion line and model footer.
-static id rexParameter(id focus, CFStringRef name, id argument) {
+static id axParameter(id focus, CFStringRef name, id argument) {
     CFTypeRef value = NULL;
     if (!argument || AXUIElementCopyParameterizedAttributeValue((__bridge AXUIElementRef)focus,
         name,(__bridge CFTypeRef)argument,&value) != kAXErrorSuccess) return nil;
@@ -1131,10 +1481,10 @@ static id rexParameter(id focus, CFStringRef name, id argument) {
 }
 
 static NSString *rexRow(id focus, NSInteger line, CFRange *span, CFIndex limit) {
-    id range = rexParameter(focus,kAXRangeForLineParameterizedAttribute,@(line));
+    id range = axParameter(focus,kAXRangeForLineParameterizedAttribute,@(line));
     if (!readAXValue(range,kAXValueCFRangeType,span) || span->location < 0 ||
         span->length <= 0 || span->length > limit || span->location > LONG_MAX-span->length) return nil;
-    id text = rexParameter(focus,kAXStringForRangeParameterizedAttribute,range);
+    id text = axParameter(focus,kAXStringForRangeParameterizedAttribute,range);
     if (![text isKindOfClass:NSString.class] || [text length] != (NSUInteger)span->length) return nil;
     return [text hasSuffix:@"\n"] ? [text substringToIndex:[text length]-1] : text;
 }
@@ -1222,7 +1572,7 @@ static NSPoint selectAllAnchor(CGRect glyph, CGRect selection, CGRect editor,
             return NSMakePoint(CGRectGetMinX(visible)+inset,desktopTop-CGRectGetMinY(visible));
         }
     }
-    if (hasEditor && editor.size.height <= 320)
+    if (hasEditor)
         return NSMakePoint(CGRectGetMinX(editor)+MIN(48,editor.size.width/2),desktopTop-CGRectGetMinY(editor));
     return fallback;
 }
@@ -1235,6 +1585,14 @@ static BOOL fullRange(CFRange selected, id length) {
 // Coalesce duplicate selection notifications for the same gesture. An explicit
 // shortcut or menu action can still supersede a range-only observation.
 static uint64_t pendingRangeTicket = UINT64_MAX;
+static BOOL editorAtPoint(id app,id focus,NSPoint point,CGFloat top) {
+    if (!focus) return NO;
+    AXUIElementRef hit = NULL;
+    if (AXUIElementCopyElementAtPosition((__bridge AXUIElementRef)app,point.x,top-point.y,&hit) != kAXErrorSuccess)
+        return NO;
+    return [focus isEqual:CFBridgingRelease(hit)];
+}
+
 static void probeSelectAll(BOOL explicitAction, BOOL retry) {
     uint64_t ticket = generation;
     pid_t pid = source.processIdentifier;
@@ -1243,7 +1601,9 @@ static void probeSelectAll(BOOL explicitAction, BOOL retry) {
     if (rangeOnly) pendingRangeTicket = ticket;
     BOOL wechat = [source.bundleIdentifier isEqual:@"com.tencent.xinWeChat"];
     BOOL rex = explicitAction && [source.bundleIdentifier isEqual:@"com.superlogical.rex"];
-    NSPoint fallback = lastEditorPID == pid ? lastEditorPoint : NSEvent.mouseLocation;
+    BOOL sameApp = lastEditorPID == pid;
+    NSPoint fallback = lastEditorPoint;
+    CGFloat top = NSMaxY(NSScreen.screens.firstObject.frame);
     later(retry ? 90 : 160, ^{
         if (rangeOnly && pendingRangeTicket == ticket) pendingRangeTicket = UINT64_MAX;
         if (!current(ticket) || assistant.visible || busy || bubble.visible) return;
@@ -1257,13 +1617,15 @@ static void probeSelectAll(BOOL explicitAction, BOOL retry) {
             BOOL hasRange = readAXValue(range,kAXValueCFRangeType,&selected);
             // A selection change or menu close alone needs a verified full range.
             if (rangeOnly && (!hasRange || !fullRange(selected,attr(focus,@"AXNumberOfCharacters")))) return;
-            if (hasRange && selected.length > 8000) {
+            if (hasRange && selected.length > 4000) {
                 if (!rex) return;
                 hasRange = NO;
                 range = nil;
             }
+            id text = !rex && !wechat ? attr(focus,@"AXSelectedText") : nil;
+            if (![text isKindOfClass:NSString.class] || ![text length]) text = nil;
+            if ([text length] > 4000) return;
             if (!rex && !wechat && (!hasRange || selected.length <= 0)) {
-                id text = attr(focus,@"AXSelectedText");
                 if (![text isKindOfClass:NSString.class] || ![text length]) {
                     // Some editors commit the selection after handling the command.
                     // The menu action was already verified. Never retry a stale gesture.
@@ -1273,7 +1635,7 @@ static void probeSelectAll(BOOL explicitAction, BOOL retry) {
                     });
                     return;
                 }
-                if ([text length] > 8000) return;
+                if ([text length] > 4000) return;
             }
             CGRect glyph = CGRectZero;
             if (hasRange && selected.location >= 0 && selected.length > 0 &&
@@ -1283,15 +1645,25 @@ static void probeSelectAll(BOOL explicitAction, BOOL retry) {
             }
             CGRect editor = editorBounds(focus);
             CGRect bounds = visibleGlyph(glyph,editor) ? CGRectZero : rangeBounds(focus,range);
+            BOOL remembered = sameApp && !usableBounds(editor) && !usableBounds(bounds) &&
+                !usableBounds(glyph) && editorAtPoint(app,focus,fallback,top);
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (!current(ticket) || busy || assistant.visible || bubble.visible) return;
-                NSPoint point = selectAllAnchor(glyph,bounds,editor,NSMaxY(NSScreen.screens.firstObject.frame),fallback);
+                if (!remembered && !usableBounds(editor) && !usableBounds(bounds) && !usableBounds(glyph)) return;
+                NSPoint point = selectAllAnchor(glyph,bounds,editor,NSMaxY(NSScreen.screens.firstObject.frame),remembered ? fallback : NSMakePoint(NAN,NAN));
                 BOOL visible = NO;
                 for (NSScreen *screen in NSScreen.screens)
                     if (NSPointInRect(point,screen.frame)) { visible = YES; break; }
                 dragging = NO;
                 if (rex) copyOnly = YES;
-                showBubble(visible ? point : fallback);
+                offeredText = [text copy];
+                offerNeedsReview = !text && !rex;
+                if (!rex && !wechat) {
+                    element = focus;
+                    rangeRef = hasRange && selected.length > 0 ? range : nil;
+                    if (!focus || !rangeRef) offerNeedsReview = copyOnly = YES;
+                }
+                if (visible || remembered) showBubble(visible ? point : fallback);
             });
         });
     });
@@ -1322,7 +1694,7 @@ static void menuSelection(AXObserverRef observer, AXUIElementRef element, CFStri
     // Ignore typing and pointer selection without querying the editor.
     if (CFEqual(name,kAXSelectedTextChangedNotification) &&
         (dragging || (!commandSelection(NSEvent.modifierFlags) && !recentCommand(NSProcessInfo.processInfo.systemUptime)))) return;
-    if ((__bridge id)observer != menuObserver || busy || assistant.visible ||
+    if ((__bridge id)observer != menuObserver || busy || assistant.suspended || assistant.visible ||
         !mesh_selection_unlocked()) return;
     NSRunningApplication *app = NSWorkspace.sharedWorkspace.frontmostApplication;
     pid_t pid = 0;
@@ -1346,20 +1718,37 @@ static void watchMenus(NSRunningApplication *app) {
     commandReleased = -1;
     beforeCopy = -1;
     pid_t pid = app.processIdentifier;
-    if (!app || pid == getpid() || !AXIsProcessTrusted() || !mesh_selection_unlocked()) return;
+    awaitingMenuPermission = nil;
+    if (!app || pid == getpid() || !mesh_selection_unlocked()) return;
+    if (!AXIsProcessTrusted()) {
+        awaitingMenuPermission = app;
+        return;
+    }
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0), ^{
         AXObserverRef ref = NULL;
-        if (AXObserverCreate(pid,menuSelection,&ref) != kAXErrorSuccess) return;
+        if (AXObserverCreate(pid,menuSelection,&ref) != kAXErrorSuccess) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (ticket == observerGeneration && app.active && mesh_selection_unlocked()) {
+                    menuUnavailable = YES;
+                    mesh_selection_menu_unavailable();
+                }
+            });
+            return;
+        }
         id observer = CFBridgingRelease(ref);
         AXUIElementRef target = AXUIElementCreateApplication(pid);
         AXUIElementSetMessagingTimeout(target,0.2);
-        AXObserverAddNotification(ref,target,kAXMenuItemSelectedNotification,NULL);
-        AXObserverAddNotification(ref,target,kAXMenuOpenedNotification,NULL);
-        AXObserverAddNotification(ref,target,kAXMenuClosedNotification,NULL);
-        AXObserverAddNotification(ref,target,kAXSelectedTextChangedNotification,NULL);
+        AXError selected = AXObserverAddNotification(ref,target,kAXMenuItemSelectedNotification,NULL);
+        AXError opened = AXObserverAddNotification(ref,target,kAXMenuOpenedNotification,NULL);
+        AXError closed = AXObserverAddNotification(ref,target,kAXMenuClosedNotification,NULL);
+        AXError changed = AXObserverAddNotification(ref,target,kAXSelectedTextChangedNotification,NULL);
         CFRelease(target);
         dispatch_async(dispatch_get_main_queue(), ^{
             if (ticket != observerGeneration || !app.active || !mesh_selection_unlocked()) return;
+            menuUnavailable = selected || opened || closed || changed;
+            if (menuUnavailable) mesh_selection_menu_unavailable();
+            // Retain working notifications even if a single registration failed.
+            if (selected && opened && closed && changed) return;
             menuObserver = observer;
             CFRunLoopAddSource(CFRunLoopGetMain(),AXObserverGetRunLoopSource((__bridge AXObserverRef)observer),kCFRunLoopCommonModes);
         });
@@ -1415,6 +1804,25 @@ static int rexProbeDelay(RexStep step, BOOL suffix, unsigned attempt) {
     if (self.saved && self.wroteClipboard) restore(self.board,self.saved,self.revision);
     busy = NO;
     if (success) dismiss();
+    else if ((self.wroteClipboard || assistant.edited) && self.draft && self.draft == rexDraft &&
+             mesh_selection_unlocked() && assistant) {
+        // Cancellation can precede clipboard staging. Keep the edited result
+        // under the same draft lease, without reviving any write permission.
+        assistant.ticket = generation;
+        BOOL prior = assistant.previousDraft.length > 0;
+        assistant.previousDraft = prior ? [assistant.previousDraft stringByAppendingFormat:@"\n\n——\n\n%@",self.draft[@"text"]] : self.draft[@"text"];
+        assistant.draftButton.title = prior ? label(@"Copy edits and original",@"复制历史编辑与原始行") : label(@"Copy original line",@"复制原始行");
+        assistant.draftButton.hidden = NO;
+        assistant.shortcuts.hidden = YES;
+        assistant.edited = YES;
+        rexDraft = nil;
+        copyOnly = YES;
+        [assistant updateButtons];
+        [assistant showSelectionStatus:label(@"Check terminal input before retrying",@"重试前请检查终端输入")];
+        if (source.terminated) source = nil;
+        assistant.suspended = source && !source.active;
+        if (!assistant.suspended) [assistant orderFrontRegardless];
+    }
     self.done(success);
 }
 - (void)advance:(RexStep)step attempt:(int)attempt snapshot:(NSDictionary *)now {
@@ -1503,10 +1911,103 @@ static void applyRexDraft(uint64_t ticket, NSString *text, void (^done)(BOOL)) {
     [edit check:RexCheck attempt:0];
 }
 
+// Interrupt the AX write lease without discarding text from the hidden editor.
+// Terminal edits own a separate cancellation and clipboard recovery path.
+static BOOL interruptSelectionReplacement(void) {
+    if (!assistant.replacingSelection || !mesh_selection_unlocked()) return NO;
+    assistant.replacingSelection = NO;
+    assistant.ticket = ++generation;
+    element = windowRef = rangeRef = nil;
+    copyOnly = YES;
+    assistant.suspended = !source.active;
+    [assistant updateButtons];
+    [assistant showSelectionStatus:label(@"Check selection or use Copy",@"请确认选区或手动复制")];
+    if (!assistant.suspended) { [assistant orderFrontRegardless]; assistant.suspended = !assistant.visible; }
+    return YES;
+}
+
+// Returning to the editor never restores permission to replace its selection.
+static void suspendEditedPanel(void) {
+    if (busy && rexDraft && assistant.edited && mesh_selection_unlocked()) {
+        ++generation;
+        return; // MeshRexEdit.finish owns clipboard recovery and presentation.
+    }
+    if (assistant.suspended || interruptSelectionReplacement() || (!source && assistant.edited && copyOnly)) return;
+    // A revoked AX write may still be settling. Its callback cannot write or retire this editor.
+    BOOL recovering = copyOnly && !rexDraft && assistant.resultView.string.length;
+    if (!assistant.visible || (!assistant.edited && !recovering) || (busy && !recovering) ||
+        !mesh_selection_unlocked()) { dismiss(); return; }
+    assistant.interruptedTranslation = !assistant.runButton.enabled && assistant.inputView.string.length &&
+        assistant.service.selectedItem.tag != -1 && !assistant.confirmingReplacement;
+    assistant.suspended = YES;
+    [assistant orderOut:nil];
+    copyOnly = YES;
+    rexDraft = nil;
+    element = windowRef = rangeRef = nil;
+    ++translationID;
+    waitingRequest = 0;
+    assistant.ticket = ++generation;
+}
+static void retireSelectionSource(NSRunningApplication *app) {
+    if (!app || ![source isEqual:app]) return;
+    if (busy && rexDraft && assistant.edited && mesh_selection_unlocked()) {
+        ++generation;
+        source = nil;
+        return;
+    }
+    if (!assistant.edited || !mesh_selection_unlocked() || (!assistant.visible && !assistant.suspended && !assistant.replacingSelection)) {
+        dismiss();
+        return;
+    }
+    suspendEditedPanel();
+    if (!assistant.suspended) return;
+    source = nil;
+    assistant.suspended = NO;
+    copyOnly = YES;
+    rexDraft = nil;
+    [assistant updateButtons];
+    assistant.runButton.enabled = assistant.inputView.string.length && assistant.service.selectedItem.tag != -1 && !assistant.confirmingReplacement;
+    [assistant showSelectionStatus:assistant.interruptedTranslation ?
+        label(@"Translate again. Copy only.",@"请重新翻译，仅可复制") : label(@"Source closed. Use Copy.",@"来源已关闭，请复制译文")];
+    [assistant orderFrontRegardless];
+}
 static void observe(NSEvent *event) {
+    if (assistant.suspended) return;
+    // A cancelled AX write still owns busy until its completion callback.
+    if (busy && !assistant.replacingSelection && !rexDraft && copyOnly && assistant.visible && assistant.resultView.string.length) return;
+    if (busy && rexDraft && event.type == NSEventTypeScrollWheel) {
+        ++generation; // Leave recovery, including the clipboard lease, to MeshRexEdit.finish.
+        return;
+    }
+    if ((event.type == NSEventTypeLeftMouseDown || event.type == NSEventTypeRightMouseDown ||
+         event.type == NSEventTypeKeyDown || event.type == NSEventTypeScrollWheel) &&
+        interruptSelectionReplacement()) return;
+    if (assistant.visible && assistant.edited && event.type == NSEventTypeKeyDown && event.keyCode == 53) { [assistant cancelOperation:nil]; return; }
+    // An orphaned draft has no live write target. Only explicit panel actions
+    // or a session boundary may discard it, never another app's global input.
+    if (!source && copyOnly && assistant.visible && assistant.edited && !busy) return;
+    // Consume both halves of a navigation key before selection detection.
+    if (assistant.visible && assistant.edited && !busy &&
+        (event.type == NSEventTypeKeyDown || event.type == NSEventTypeKeyUp)) {
+        copyOnly = YES;
+        rexDraft = nil;
+        [assistant updateButtons];
+        return;
+    }
+    if (event.type == NSEventTypeKeyDown && bubble.visible && !event.isARepeat &&
+        (event.modifierFlags & (NSEventModifierFlagControl|NSEventModifierFlagShift|NSEventModifierFlagCommand)) ==
+            (NSEventModifierFlagControl|NSEventModifierFlagShift|NSEventModifierFlagCommand) &&
+        [event.charactersIgnoringModifiers.lowercaseString isEqual:@"t"] && current(generation)) {
+        [(MeshSelectionButton *)bubble.contentView.subviews.firstObject openSelection:event];
+        return;
+    }
+    if (event.type == NSEventTypeScrollWheel && assistant.visible && assistant.edited) return;
     if (busy && (event.type == NSEventTypeKeyDown || event.type == NSEventTypeKeyUp) &&
         event.CGEvent && CGEventGetIntegerValueField(event.CGEvent,kCGEventSourceUserData) == rexEventTag) return;
-    if (busy && rexDraft && (event.type == NSEventTypeKeyDown || event.type == NSEventTypeLeftMouseDown || event.type == NSEventTypeRightMouseDown)) { dismiss(); return; }
+    if (busy && rexDraft && (event.type == NSEventTypeKeyDown || event.type == NSEventTypeLeftMouseDown || event.type == NSEventTypeRightMouseDown)) {
+        ++generation;
+        return;
+    }
     if (event.type == NSEventTypeFlagsChanged) {
         if (event.keyCode == 54 || event.keyCode == 55) {
             commandReleased = (event.modifierFlags & NSEventModifierFlagCommand) ? -1 : event.timestamp;
@@ -1574,6 +2075,19 @@ static void observe(NSEvent *event) {
         lastEditorPID = NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
         lastEditorPoint = point;
     }
+    if (assistant.visible && assistant.edited && !busy &&
+        (event.type == NSEventTypeLeftMouseDown || event.type == NSEventTypeRightMouseDown ||
+         (event.type == NSEventTypeKeyDown && event.keyCode == 48 && (event.modifierFlags & NSEventModifierFlagCommand)))) {
+        // A click in the same app can change the selection. Keep only copy access.
+        if (source.active && event.type != NSEventTypeKeyDown) {
+            copyOnly = YES;
+            rexDraft = nil;
+            [assistant updateButtons];
+            return;
+        }
+        suspendEditedPanel();
+        return;
+    }
     if (!source && (event.type == NSEventTypeScrollWheel || event.type == NSEventTypeRightMouseDown)) return;
     dismiss();
     if (busy || !mesh_selection_unlocked()) return;
@@ -1597,46 +2111,161 @@ static void observe(NSEvent *event) {
     else offer(point);
 }
 
-void mesh_selection_monitor(bool enable, const char *options) {
+static NSDictionary *monitorMetadata(const char *options) {
+    if (!options || !*options) return nil;
+    NSData *data = [NSData dataWithBytes:options length:strlen(options)];
+    NSDictionary *parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if (![parsed isKindOfClass:NSDictionary.class] ||
+        ![parsed[@"choices"] isKindOfClass:NSArray.class] ||
+        ![parsed[@"languages"] isKindOfClass:NSDictionary.class]) return nil;
+    for (NSDictionary *choice in parsed[@"choices"]) {
+        if (![choice isKindOfClass:NSDictionary.class] ||
+            ![choice[@"label"] isKindOfClass:NSString.class] ||
+            ![choice[@"host"] isKindOfClass:NSString.class] ||
+            ![choice[@"request"] isKindOfClass:NSDictionary.class]) return nil;
+    }
+    for (id name in [parsed[@"languages"] allValues])
+        if (![name isKindOfClass:NSString.class]) return nil;
+    if (parsed[@"palette"] && ![parsed[@"palette"] isKindOfClass:NSDictionary.class]) return nil;
+    return parsed;
+}
+
+// Never carry editor contents across a change of account or runtime.
+static BOOL refreshEditedPanel(NSDictionary *metadata) {
+    NSString *scope = metadata[@"scope"];
+    if (![scope isKindOfClass:NSString.class] || !scope.length || ![scope isEqual:serviceOptions[@"scope"]]) return NO;
+    if (busy && rexDraft && assistant.edited) {
+        // Invalidate pending keys. The edit still owns clipboard restoration and draft recovery.
+        ++generation;
+        assistant.suspended = YES;
+    }
+    if (!assistant.visible && !assistant.suspended) return NO;
+    BOOL wasEnabled = assistant.runButton.enabled;
+    serviceOptions = metadata;
+    preferredService = metadata[@"preferred"];
+    loadPalette(metadata[@"palette"]);
+    [assistant refreshColors];
+    // A preference update must not reattribute an edited result to a different service.
+    NSMenuItem *previous = assistant.service.selectedItem;
+    id choice = previous.representedObject;
+    id target = assistant.language.selectedItem.representedObject;
+    [assistant loadServices];
+    NSInteger index = choice ? [assistant.service indexOfItemWithRepresentedObject:choice] : 0;
+    if (index < 0 || previous.tag == -1) {
+        assistant.heading.hidden = NO;
+        assistant.retrySave.hidden = YES;
+        assistant.heading.stringValue = label(@"Translate",@"翻译");
+        ++translationID;
+        waitingRequest = 0;
+    }
+    if ((index < 0 || previous.tag == -1) && !assistant.resultEdited) {
+        [assistant.service selectItemAtIndex:0];
+        assistant.language.enabled = YES;
+        [assistant loadLanguages];
+        [assistant resetTranslation];
+        [assistant showSelectionStatus:label(@"Service unavailable. Translate with Apple.",@"服务不可用，请使用 Apple 翻译")];
+        return YES;
+    }
+    if (index < 0 || previous.tag == -1) {
+        NSString *title = previous.tag == -1 ? previous.title :
+            [label(@"Unavailable · ",@"不可用 · ") stringByAppendingString:previous.title];
+        NSMenuItem *missing = [[NSMenuItem alloc] initWithTitle:title action:nil keyEquivalent:@""];
+        missing.tag = -1;
+        [assistant.service.menu addItem:missing];
+        [assistant.service selectItem:missing];
+        assistant.service.toolTip = title;
+        [assistant.service setAccessibilityHelp:title];
+        assistant.language.enabled = assistant.runButton.enabled = NO;
+        [assistant showSelectionStatus:label(@"Copy edits first. Choose Apple or another service.",@"请先复制译文，再选 Apple 或其他服务")];
+    } else {
+        [assistant.service selectItemAtIndex:index];
+        [assistant loadLanguages];
+        NSInteger language = [assistant.language indexOfItemWithRepresentedObject:target];
+        if (language >= 0) {
+            // The entire service request (including revision) and target
+            // still match. Keep the in-flight request and its original ticket.
+            [assistant.language selectItemAtIndex:language];
+            [assistant.language setAccessibilityHelp:assistant.language.selectedItem.toolTip];
+            assistant.runButton.enabled = wasEnabled;
+        } else if (target) {
+            [assistant resetTranslation];
+            [assistant showSelectionStatus:label(@"Target changed. Translate again.",@"目标语言已变更，请重新翻译")];
+        }
+    }
+    [assistant updateButtons];
+    return YES;
+}
+
+static void installMonitorMetadata(NSDictionary *metadata) {
+    serviceOptions = metadata;
+    preferredService = metadata[@"preferred"];
+    if (metadata) loadPalette(metadata[@"palette"]);
+}
+
+bool mesh_selection_monitor(bool enable, const char *options) {
     NSCAssert(NSThread.isMainThread, @"AppKit thread required");
+    NSDictionary *metadata = enable && mesh_selection_unlocked() ? monitorMetadata(options) : nil;
+    if (metadata && menuUnavailable && monitor) {
+        menuUnavailable = NO;
+        watchMenus(NSWorkspace.sharedWorkspace.frontmostApplication);
+    }
+    // A palette refresh may carry a WebView preference read before the last
+    // native save. Do not replay it or invalidate the in-flight save.
+    if (metadata && serviceOptions && [metadata[@"scope"] isEqual:serviceOptions[@"scope"]] &&
+        [metadata[@"choices"] isEqual:serviceOptions[@"choices"]] &&
+        [metadata[@"languages"] isEqual:serviceOptions[@"languages"]] &&
+        ([metadata[@"paletteOnly"] isEqual:@YES] ||
+         [metadata[@"preferred"] isEqual:serviceOptions[@"preferred"]]) && monitor) {
+        NSMutableDictionary *updated = [serviceOptions mutableCopy];
+        updated[@"palette"] = metadata[@"palette"];
+        serviceOptions = updated;
+        loadPalette(metadata[@"palette"]);
+        [assistant refreshColors];
+        return monitor != nil;
+    }
+    if (metadata && [metadata[@"scope"] isEqual:serviceOptions[@"scope"]] && assistant.replacingSelection)
+        interruptSelectionReplacement();
+    if (metadata && refreshEditedPanel(metadata)) return monitor != nil;
     dismiss();
     if (monitor) [NSEvent removeMonitor:monitor];
     NSNotificationCenter *center = NSWorkspace.sharedWorkspace.notificationCenter;
     if (activation) [center removeObserver:activation];
-    monitor = activation = nil;
+    if (termination) [center removeObserver:termination];
+    monitor = activation = termination = nil;
+    menuUnavailable = NO;
     watchMenus(nil);
 
     ++preferenceRevision;
-    preferredService = nil;
+    preferredService = unsavedProvider = nil;
     serviceOptions = nil;
     assistant = nil;
     onlineFlights = nil;
     palette = nil;
     [assistant.service removeAllItems];
-    if (!enable || !mesh_selection_unlocked()) return;
-    if (options && *options) {
-        NSData *data = [NSData dataWithBytes:options length:strlen(options)];
-        NSDictionary *parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
-        if (![parsed isKindOfClass:NSDictionary.class] ||
-            ![parsed[@"choices"] isKindOfClass:NSArray.class] ||
-            ![parsed[@"languages"] isKindOfClass:NSDictionary.class]) return;
-        for (NSDictionary *choice in parsed[@"choices"]) {
-            if (![choice isKindOfClass:NSDictionary.class] ||
-                ![choice[@"label"] isKindOfClass:NSString.class] ||
-                ![choice[@"host"] isKindOfClass:NSString.class] ||
-                ![choice[@"request"] isKindOfClass:NSDictionary.class]) return;
-        }
-        for (id name in [parsed[@"languages"] allValues])
-            if (![name isKindOfClass:NSString.class]) return;
-        if (parsed[@"palette"] && ![parsed[@"palette"] isKindOfClass:NSDictionary.class]) return;
-        serviceOptions = parsed;
-        loadPalette(parsed[@"palette"]);
-        preferredService = parsed[@"preferred"];
-    }
+    if (!enable || !mesh_selection_unlocked()) return !enable;
+    if (options && *options && !metadata) return false;
+    installMonitorMetadata(metadata);
     watchMenus(NSWorkspace.sharedWorkspace.frontmostApplication);
+    termination = [center addObserverForName:NSWorkspaceDidTerminateApplicationNotification object:nil
+        queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+            retireSelectionSource(note.userInfo[NSWorkspaceApplicationKey]);
+        }];
     activation = [center addObserverForName:NSWorkspaceDidActivateApplicationNotification object:nil
         queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
-            if (!source.active) dismiss();
+            if (!source.active) suspendEditedPanel();
+            else if (assistant.suspended) {
+                // Suspension already dropped every write target. Local editing and
+                // copying may resume without Accessibility permission.
+                if (assistant.ticket == generation && mesh_selection_unlocked() &&
+                    source.active && !source.terminated && copyOnly) {
+                    assistant.suspended = NO;
+                    [assistant updateButtons];
+                    assistant.runButton.enabled = assistant.inputView.string.length && assistant.service.selectedItem.tag != -1;
+                    [assistant showSelectionStatus:assistant.interruptedTranslation ?
+                        label(@"Translate again. Copy only.",@"请重新翻译，仅可复制") : label(@"Selection changed. Use Copy.",@"选区已更改，请复制译文")];
+                    [assistant orderFrontRegardless];
+                } else dismiss();
+            }
             watchMenus(note.userInfo[NSWorkspaceApplicationKey]);
         }];
     monitor = [NSEvent addGlobalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown |
@@ -1644,6 +2273,26 @@ void mesh_selection_monitor(bool enable, const char *options) {
         NSEventMaskKeyUp | NSEventMaskFlagsChanged | NSEventMaskScrollWheel handler:^(NSEvent *event) {
             observe(event);
         }];
+    if (!monitor) {
+        mesh_selection_monitor(false, NULL);
+        return false;
+    }
+    return true;
+}
+
+// Validate only the inserted span, never the rest of the editor. A target
+// without readable range evidence gets the copy fallback, not a second paste.
+static BOOL insertedTextMatches(id focus, id selection, NSString *replacement) {
+    CFRange before, caret;
+    if (!replacement.length || replacement.length > 8000 ||
+        !readAXValue(selection,kAXValueCFRangeType,&before) || before.location < 0 || before.length <= 0 ||
+        !readAXValue(attr(focus,@"AXSelectedTextRange"),kAXValueCFRangeType,&caret) ||
+        caret.length != 0 || caret.location < before.location ||
+        caret.location - before.location != (CFIndex)replacement.length) return NO;
+    CFRange span = CFRangeMake(before.location, (CFIndex)replacement.length);
+    id query = CFBridgingRelease(AXValueCreate(kAXValueCFRangeType,&span));
+    id text = axParameter(focus,kAXStringForRangeParameterizedAttribute,query);
+    return [text isKindOfClass:NSString.class] && [text isEqual:replacement];
 }
 
 static void applySelection(uint64_t ticket, NSString *replacement, void (^done)(BOOL)) {
@@ -1655,25 +2304,46 @@ static void applySelection(uint64_t ticket, NSString *replacement, void (^done)(
     later(250, ^{
         inspect(ticket, ^(NSString *value, id focus, id window, id range) {
             busy = NO;
-            if (!current(ticket) || ![value isEqual:original] ||
-                (!element && !windowRef) || (element && ![element isEqual:focus]) ||
-                (windowRef && ![windowRef isEqual:window]) || (rangeRef && ![rangeRef isEqual:range])) {
+            if (!current(ticket) || ![value isEqual:original] || !element || !rangeRef ||
+                ![element isEqual:focus] || ![rangeRef isEqual:range] ||
+                (windowRef && ![windowRef isEqual:window])) {
                 done(false); return;
             }
-            NSPasteboard *board = NSPasteboard.generalPasteboard;
-            NSInteger count = board.changeCount;
-            NSArray *saved = backup(board);
-            if (!saved || count != board.changeCount || !current(ticket)) { done(false); return; }
-            [board clearContents];
-            BOOL ok = [board setString:replacement forType:NSPasteboardTypeString];
-            NSInteger written = board.changeCount;
-            if (ok) shortcut(source.processIdentifier, 9);
-            dismiss();
+            // Write only to the captured accessibility element. A process-wide
+            // paste can be redirected by a change of first responder.
+            pid_t pid = source.processIdentifier;
+            NSString *expected = original;
             busy = YES;
-            later(350, ^{
-                restore(board,saved,written);
-                busy = NO;
-                done(ok);
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
+                id app = CFBridgingRelease(AXUIElementCreateApplication(pid));
+                AXUIElementSetMessagingTimeout((__bridge AXUIElementRef)app,0.2);
+                Boolean writable = false;
+                AXUIElementRef target = (__bridge AXUIElementRef)focus;
+                BOOL ready = AXUIElementIsAttributeSettable(target,kAXSelectedTextAttribute,&writable) == kAXErrorSuccess &&
+                    writable && [focus isEqual:attr(app,@"AXFocusedUIElement")] &&
+                    (!window || [window isEqual:attr(app,@"AXFocusedWindow")]) &&
+                    ![attr(focus,@"AXSubrole") isEqual:@"AXSecureTextField"] &&
+                    [expected isEqual:attr(focus,@"AXSelectedText")] &&
+                    [range isEqual:attr(focus,@"AXSelectedTextRange")];
+                __block BOOL authorized = NO;
+                if (ready) dispatch_sync(dispatch_get_main_queue(), ^{ authorized = current(ticket); });
+                BOOL verified = authorized && [range isEqual:attr(focus,@"AXSelectedTextRange")] &&
+                    AXUIElementSetAttributeValue(target,kAXSelectedTextAttribute,(__bridge CFStringRef)replacement) == kAXErrorSuccess &&
+                    insertedTextMatches(focus,range,replacement);
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    busy = NO;
+                    if (!current(ticket)) {
+                        if (ticket == generation) interruptSelectionReplacement();
+                        done(false);
+                        return;
+                    }
+                    if (verified) dismiss();
+                    else {
+                        copyOnly = YES;
+                        [assistant updateButtons];
+                    }
+                    done(verified);
+                });
             });
         });
     });

@@ -245,8 +245,21 @@ impl Config {
     }
 
     async fn probe(&self, key: &str) -> Result<(), &'static str> {
-        let (status, _) = self.translate(key, "Hello", "zh-CN").await?;
-        if status == 0 { Ok(()) } else { Err("echo") }
+        let (status, answer) = self.translate(key, "Hello", "zh-CN").await?;
+        // Only the fixed setup sample has a known answer. Never apply this
+        // check to a user's translation or require exact punctuation.
+        let greeting =
+            answer.trim_matches(|c: char| c.is_whitespace() || "。.!！,，~～“”「」\"".contains(c));
+        if status == 0
+            && matches!(
+                greeting,
+                "你好" | "您好" | "嗨" | "哈喽" | "哈囉" | "哈啰" | "大家好" | "你们好" | "你好啊"
+            )
+        {
+            Ok(())
+        } else {
+            Err("echo")
+        }
     }
 
     pub(super) async fn translate(
@@ -663,7 +676,7 @@ mod tests {
         };
         assert!(config.valid());
         let server = std::thread::spawn(move || {
-            for step in 0..7 {
+            for step in 0..8 {
                 let (mut stream, _) = listener.accept().unwrap();
                 stream
                     .set_read_timeout(Some(Duration::from_secs(3)))
@@ -698,6 +711,11 @@ mod tests {
                             422,
                             r#"{"detail":[{"loc":["body","model"],"type":"missing"}]}"#,
                         )
+                    } else if step == 7 {
+                        (
+                            200,
+                            r#"{"choices":[{"finish_reason":"stop","message":{"content":"Your request has been received."}}]}"#,
+                        )
                     } else if step == 6 {
                         (
                             200,
@@ -727,6 +745,7 @@ mod tests {
             "你好"
         );
         assert_eq!(config.test_and_resolve("demo").await, Err("model"));
+        assert_eq!(config.test_and_resolve("demo").await, Err("echo"));
         assert_eq!(config.test_and_resolve("demo").await, Err("echo"));
         server.join().unwrap();
     }

@@ -127,6 +127,15 @@ test("recall a freshly-sent message → it becomes a placeholder", async ({
   await expect(page.getByTestId("message-context-menu")).toBeVisible();
   await page.getByTestId("msg-recall").click();
 
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(bubble).toBeVisible();
+  await expect(
+    bubble.locator("xpath=ancestor::*[@data-message-id][1]"),
+  ).toBeFocused();
+  await bubble.click({ button: "right" });
+  await page.getByTestId("msg-recall").click();
+  await page.getByTestId("recall-message-confirm").click();
+
   // The content is gone, replaced by a local recall notice.
   await expect(page.getByRole("log").getByText("oops typo")).toHaveCount(0);
   await expect(page.getByTestId("message-recalled")).toBeVisible();
@@ -190,7 +199,35 @@ test("clear chat history (from the history dialog) empties the conversation", as
   await expect(page.getByTestId("conversation-history-dialog")).toBeVisible();
   await page.getByTestId("clear-history").click();
   await expect(page.getByTestId("clear-history-dialog")).toBeVisible();
-  await page.getByTestId("clear-history-confirm").click();
+  await page.evaluate(() => {
+    const win = window as unknown as { __mockFailNext: (cmd: string) => void };
+    win.__mockFailNext("clear_conversation");
+  });
+  const confirm = page.getByTestId("clear-history-confirm");
+  await confirm.click();
+  await expect(
+    page.getByTestId("clear-history-dialog").getByRole("alert"),
+  ).toBeVisible();
+  await expect(confirm).toBeEnabled();
+  await page.evaluate(() => {
+    (
+      window as unknown as { __mockDeferNext: (command: string) => void }
+    ).__mockDeferNext("clear_conversation");
+  });
+  await confirm.click();
+  const dialog = page.getByTestId("clear-history-dialog");
+  await expect(confirm).toBeDisabled();
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeDisabled();
+  await expect(dialog.getByRole("button", { name: "Close" })).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await page.mouse.click(3, 3);
+  await expect(dialog).toBeVisible();
+  await page.evaluate(() =>
+    (
+      window as unknown as { __mockReleaseDeferred: () => void }
+    ).__mockReleaseDeferred(),
+  );
+  await expect(dialog).toBeHidden();
   // The history dialog closes and the seeded messages are gone.
   await expect(
     page.getByRole("log").getByText("hey, welcome to the mesh"),
@@ -205,6 +242,11 @@ test("retention setting persists", async ({ page }) => {
   const sel = page.getByTestId("settings-retention-select");
   await expect(sel).toBeVisible();
   await sel.selectOption("30");
+  await page.getByRole("button", { name: "Create a backup first" }).click();
+  const backup = page.getByRole("dialog", { name: "Create encrypted backup" });
+  await expect(backup).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(backup).toBeHidden();
   await page
     .getByRole("button", { name: "Delete older history", exact: true })
     .click();
@@ -252,6 +294,7 @@ for (const [recipient, plain] of [
     await expect(file).toBeVisible();
     await file.click({ button: "right" });
     await page.getByTestId("msg-recall").click({ timeout: 4000 });
+    await page.getByTestId("recall-message-confirm").click();
     await expect(file).toHaveCount(0);
     await expect(page.getByTestId("message-recalled")).toBeVisible();
   });

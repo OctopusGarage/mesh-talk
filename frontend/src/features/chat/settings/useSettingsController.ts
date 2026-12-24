@@ -84,6 +84,7 @@ export function useLanguageChoice(identity: string | null) {
   };
 }
 interface SettingError {
+  savedPreset?: AppSettings["privacy_level"];
   kind: "load" | "save" | "refresh";
   detail: string;
 }
@@ -125,7 +126,14 @@ class LayoutSaveError extends Error {
     super(detail);
   }
 }
-class SavedRefreshError extends Error {}
+class SavedRefreshError extends Error {
+  constructor(
+    message: string,
+    readonly savedPreset?: AppSettings["privacy_level"],
+  ) {
+    super(message);
+  }
+}
 class AutostartRefreshError extends Error {}
 
 /** All pages share one acknowledged snapshot and the existing ordered save seam. */
@@ -301,6 +309,9 @@ export function useSettingsController(open: boolean) {
         }
         const failed: SettingError = {
           kind: error instanceof SavedRefreshError ? "refresh" : "save",
+          ...(error instanceof SavedRefreshError && error.savedPreset
+            ? { savedPreset: error.savedPreset }
+            : {}),
           get detail() {
             return error instanceof LayoutSaveError
               ? [
@@ -444,7 +455,7 @@ export function useSettingsController(open: boolean) {
           publish(current);
           return current;
         } catch (error) {
-          throw new SavedRefreshError(errorMessage(error));
+          throw new SavedRefreshError(errorMessage(error), patch.privacy_level);
         }
       },
       install,
@@ -479,10 +490,15 @@ export function useSettingsController(open: boolean) {
     );
   };
 
+  const pickerOpen = useRef(false);
+  const [choosingFolder, setChoosingFolder] = useState(false);
   const chooseDownloadDir = async () => {
-    if (!settings) return;
+    if (!settings || pickerOpen.current || saving) return;
+    pickerOpen.current = true;
+    setChoosingFolder(true);
     const request = session.current!.request();
     try {
+      setSavedCategory(null);
       const directory = await openDialog({
         directory: true,
         defaultPath: settings.download_dir || undefined,
@@ -495,6 +511,9 @@ export function useSettingsController(open: boolean) {
           ...previous,
           files: { kind: "save", detail: errorMessage(error) },
         }));
+    } finally {
+      pickerOpen.current = false;
+      setChoosingFolder(false);
     }
   };
 
@@ -518,6 +537,7 @@ export function useSettingsController(open: boolean) {
     clearError,
     update,
     setAutostartEnabled,
+    choosingFolder,
     chooseDownloadDir,
     runSettingAction: save,
   };

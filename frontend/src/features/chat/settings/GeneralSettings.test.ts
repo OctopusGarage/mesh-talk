@@ -119,6 +119,7 @@ it("interpolates the active display name into launch-at-login copy and updates s
     );
     expect(update).not.toHaveBeenCalled();
     await act(async () => action("Cancel").click());
+    expect(controller.clearError).not.toHaveBeenCalled();
     expect(update).not.toHaveBeenCalled();
     await act(async () => toggle("drive").click());
     expect(toggle("drive").getAttribute("aria-description")).toContain(

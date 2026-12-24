@@ -1,4 +1,4 @@
-import { mentionsName } from "@/lib/mentions";
+import { mentionIndex, mentionsName } from "@/lib/mentions";
 import { useAuth } from "./auth";
 import { chat } from "@/lib/api/chat";
 import { errorKind } from "@/lib/error";
@@ -114,7 +114,7 @@ function snapshotPatch(
       : reconcileHistory(
           state,
           key,
-          receptionRows(key, rows),
+          receptionRows(state, key, rows),
           snapshot.discoverChanges &&
             state.historyBaselines.includes(key) &&
             Object.prototype.hasOwnProperty.call(state.ledger, key),
@@ -792,7 +792,7 @@ function reconcileSnapshotCoverage(
   rows: import("@/lib/types").HistoryItem[],
   initialized: boolean,
 ): ReceptionState {
-  const messages = receptionRows(key, rows);
+  const messages = receptionRows(state, key, rows);
   const known = initialized && state.historyBaselines.includes(key);
   if (known && !state.historyFullBaselines.includes(key)) {
     // Only the comparable latest window has a baseline. Older expansion rows are
@@ -804,9 +804,20 @@ function reconcileSnapshotCoverage(
 }
 
 /** Classify mentions at the history boundary; never retain message text in receipts. */
-function receptionRows(key: string, rows: HistoryItem[]) {
+function receptionRows(
+  state: ConversationHistoryState & { members?: readonly { name: string }[] },
+  key: string,
+  rows: HistoryItem[],
+) {
   const user = useAuth.getState().user;
   const name = user?.display_name || user?.username || "";
+  const roster =
+    state.active?.kind === "channel" &&
+    convKey(state.active) === key &&
+    state.members?.length &&
+    rows.some((row) => row.text?.includes("@"))
+      ? mentionIndex([...state.members.map((m) => m.name), name])
+      : undefined;
   return rows.map((row) => ({
     id: row.id,
     fileMessageAliases: row.file_message_aliases,
@@ -819,6 +830,6 @@ function receptionRows(key: string, rows: HistoryItem[]) {
       key.startsWith("channel:") &&
       !row.from_me &&
       !row.protection &&
-      mentionsName(row.text, name),
+      mentionsName(row.text, name, roster),
   }));
 }

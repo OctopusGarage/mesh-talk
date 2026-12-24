@@ -142,6 +142,7 @@ it("updates an open member view when a new summary version arrives", async () =>
 it("members can read but cannot publish announcements or a shared cover", async () => {
   await render("group", false);
   expect(host.querySelector("textarea")).toBeNull();
+  expect(host.textContent).toContain("Only the group owner");
   expect(host.textContent).not.toContain("Write announcement");
   expect(host.textContent).not.toContain("Set group photo");
 });
@@ -177,6 +178,47 @@ it("a failed publication keeps the draft and offers refresh before retry", async
   expect(host.querySelector('[role="alert"]')).not.toBeNull();
   expect(host.textContent).toContain("Welcome");
 });
+it.each([true, false])(
+  "unlocks dismissal when publishing authority retires (success=%s)",
+  async (success) => {
+    let finish!: () => void;
+    mocks.api.setChannelAnnouncement.mockImplementationOnce(
+      () =>
+        new Promise((resolve, reject) => {
+          finish = () =>
+            success ? resolve(empty()) : reject(new Error("rejected"));
+        }),
+    );
+    const onSaving = vi.fn();
+    const onDraft = vi.fn();
+    const show = (canManage: boolean) =>
+      act(async () =>
+        root.render(
+          createElement(ChannelMetadataSettings, {
+            channelId: "group",
+            canManage,
+            onSaving,
+            onDraft,
+          }),
+        ),
+      );
+    await show(true);
+    await click("Write announcement");
+    await input("Unread draft");
+    await click("Preview");
+    await click("Publish");
+    expect(onSaving).toHaveBeenLastCalledWith(true);
+    await show(false);
+    expect(onSaving).toHaveBeenLastCalledWith(false);
+    await act(async () => finish());
+    expect(onDraft).toHaveBeenLastCalledWith({
+      text: "Unread draft",
+      revision: null,
+    });
+    expect(host.querySelector("textarea")).toBeNull();
+    expect(onSaving).toHaveBeenLastCalledWith(false);
+  },
+);
 it("does not apply a completed save to a replacement group", async () => {
   let finish!: (value: unknown) => void;
   mocks.api.setChannelAnnouncement.mockImplementationOnce(
@@ -372,4 +414,18 @@ it("reports a failed native dismissal and lets opening a publication acknowledge
     transport.mockRestore();
     vi.unstubAllGlobals();
   }
+});
+
+it("retains unpublished text on cancel within the same authorized group", async () => {
+  await render();
+  await click("Write announcement");
+  await input("Unpublished");
+  await click("Preview");
+  await click("Cancel");
+  await click("Discard changes");
+  expect(document.activeElement?.textContent).toBe("Cancel");
+  await click("Cancel");
+  await click("Resume announcement draft");
+  expect(host.querySelector("textarea")?.value).toBe("Unpublished");
+  expect(mocks.api.setChannelAnnouncement).not.toHaveBeenCalled();
 });

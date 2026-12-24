@@ -267,11 +267,36 @@ fn checked_receipt(
     epoch: i64,
     source: i64,
     runtime: [u8; 16],
-) -> Result<Receipt, PublicationRejection> {
-    let body = body.ok_or(PublicationRejection::Envelope)?;
-    let receipt = receipt_body(&body).ok_or(PublicationRejection::Body)?;
-    validate_receipt(&receipt, conv, epoch, source, runtime)?;
-    Ok(receipt)
+) -> Result<Receipt, (PublicationRejection, Option<Box<PriorDispatch>>)> {
+    let body = body.ok_or((PublicationRejection::Envelope, None))?;
+    let receipt = receipt_body(&body).ok_or((PublicationRejection::Body, None))?;
+    let Err(reason) = validate_receipt(&receipt, conv, epoch, source, runtime) else {
+        return Ok(receipt);
+    };
+    // Epoch is the first check. Recheck all other fences before extracting
+    // rank evidence from a signed, completed send-only receipt.
+    let prior = if receipt.epoch >= 0
+        && receipt.epoch < epoch
+        && !receipt.session_only
+        && receipt.cursor.is_none()
+        && receipt.pending.is_empty()
+        && receipt.repair.is_none()
+        && (receipt.dispatched.is_some() || receipt.sparse.is_some())
+        && validate_receipt(&receipt, conv, receipt.epoch, source, runtime).is_ok()
+    {
+        receipt.completed.map(|proof| {
+            Box::new(PriorDispatch {
+                remote: proof.remote,
+                upper: proof.upper,
+                revision: proof.revision,
+                dense: receipt.dispatched,
+                sparse: receipt.sparse,
+            })
+        })
+    } else {
+        None
+    };
+    Err((reason, prior))
 }
 
 impl Node {
@@ -532,6 +557,7 @@ impl Node {
         conv: ConversationId,
     ) -> Result<Receipt, LogError> {
         self.load_mailbox_receipt_with_runtime(key, conv, None)
+            .map(|(receipt, _)| receipt)
     }
     // Memoize only signature verification for bytes actually read from storage.
     // A digest collision in the slot index replaces an entry. A hit requires
@@ -567,7 +593,8 @@ impl Node {
         key: &[u8],
         conv: ConversationId,
         hot: Option<Receipt>,
-    ) -> Result<Receipt, LogError> {
+    ) -> Result<(Receipt, Option<Box<PriorDispatch>>), LogError> {
+        let mut prior_dispatch = None;
         let (epoch, source) = self.mailbox_local_binding()?;
         let runtime = self
             .opaque_receive_cache
@@ -579,7 +606,7 @@ impl Node {
             && validate_receipt(&receipt, conv, epoch, source, runtime).is_ok()
         {
             self.observe_mailbox_work(reason::RECEIPT_HOT, None);
-            return Ok(receipt);
+            return Ok((receipt, None));
         }
         // Release the receive/storage owner before consulting lightweight work
         // evidence in the upload cache; the two cache locks are never nested.
@@ -626,9 +653,12 @@ impl Node {
                     // attaching reusable durable progress to this runtime.
                     receipt.runtime = runtime;
                     self.observe_mailbox_work(reason::RECEIPT_DURABLE, None);
-                    return Ok(receipt);
+                    return Ok((receipt, None));
                 }
-                Err(reason) => reason,
+                Err((reason, prior)) => {
+                    prior_dispatch = prior;
+                    reason
+                }
             };
             if key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX) {
                 rejection.observe();
@@ -649,18 +679,21 @@ impl Node {
             }
             self.observe_mailbox_work(reason::RECEIPT_MISSING, None);
         }
-        Ok(Receipt {
-            cursor: None,
-            pending: Vec::new(),
-            epoch,
-            source_floor: source,
-            runtime,
-            session_only: false,
-            completed: None,
-            sparse: None,
-            dispatched: None,
-            repair: None,
-        })
+        Ok((
+            Receipt {
+                cursor: None,
+                pending: Vec::new(),
+                epoch,
+                source_floor: source,
+                runtime,
+                session_only: false,
+                completed: None,
+                sparse: None,
+                dispatched: None,
+                repair: None,
+            },
+            prior_dispatch,
+        ))
     }
     #[track_caller]
     pub(super) fn save_mailbox_receipt(
@@ -1043,7 +1076,11 @@ mod tests {
             }),
             repair: None,
         };
-        let check = |body| checked_receipt(body, conv, 2, 7, [2; 16]).err();
+        let check = |body| {
+            checked_receipt(body, conv, 2, 7, [2; 16])
+                .err()
+                .map(|(reason, _)| reason)
+        };
         let classify = |r: &Receipt| check(Some(receipt_bytes(r).unwrap()));
         assert_eq!(check(None), Some(Envelope));
         assert_eq!(check(Some(vec![255])), Some(Body));
@@ -1054,6 +1091,25 @@ mod tests {
         assert_eq!(classify(&receipt), Some(Source));
         receipt.epoch = 1;
         assert_eq!(classify(&receipt), Some(Epoch));
+        let prior = |r: &Receipt| {
+            checked_receipt(Some(receipt_bytes(r).unwrap()), conv, 2, 7, [2; 16])
+                .err()
+                .and_then(|(_, prior)| prior)
+        };
+        assert!(prior(&receipt).is_none());
+        receipt.session_only = false;
+        assert!(prior(&receipt).is_none(), "source rollback");
+        receipt.source_floor = 7;
+        assert!(prior(&receipt).is_some_and(|p| p.dense == receipt.dispatched));
+        receipt.epoch = 3;
+        assert!(prior(&receipt).is_none(), "epoch rollback");
+        receipt.epoch = 1;
+        receipt.session_only = true;
+        assert!(prior(&receipt).is_none(), "session-only proof");
+        receipt.session_only = false;
+        let mut wrong_scope = receipt.clone();
+        wrong_scope.completed.as_mut().unwrap().remote.conversation = ConversationId::new([9; 32]);
+        assert!(prior(&wrong_scope).is_none(), "wrong mailbox");
         receipt.epoch = 2;
         receipt.source_floor = -1;
         assert_eq!(classify(&receipt), Some(Source));
@@ -2317,7 +2373,8 @@ mod tests {
         for _ in 0..8 {
             let loaded = node
                 .load_mailbox_receipt_with_runtime(&key, probe.mailbox.id(), None)
-                .unwrap();
+                .unwrap()
+                .0;
             assert!(
                 loaded
                     .repair
@@ -2366,7 +2423,8 @@ mod tests {
                 .unwrap();
             let loaded = node
                 .load_mailbox_receipt_with_runtime(&key, probe.mailbox.id(), None)
-                .unwrap();
+                .unwrap()
+                .0;
             assert!(
                 loaded.repair.is_none(),
                 "changed or corrupt evidence {variant} must recover normally"
@@ -2379,6 +2437,7 @@ mod tests {
             assert!(
                 node.load_mailbox_receipt_with_runtime(&key, probe.mailbox.id(), None)
                     .unwrap()
+                    .0
                     .repair
                     .is_some()
             );
@@ -2758,7 +2817,8 @@ mod tests {
                 .unwrap();
             let loaded = node
                 .load_mailbox_receipt_with_runtime(&key, conversation, None)
-                .unwrap();
+                .unwrap()
+                .0;
             assert_eq!(loaded.runtime, runtime);
             if matches!(variant, 1..=3) {
                 assert!(

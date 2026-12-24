@@ -44,17 +44,25 @@ test("owner history settings offer four windows, persist after reopening and bec
   await page.getByTestId("group-settings-trigger").click();
   await expect(policy).toHaveCount(0);
   await expect(
-    dialog.getByText("Latest 10 messages from the last 3 days", {
-      exact: true,
-    }),
+    dialog
+      .locator("p")
+      .filter({ hasText: "Latest 10 messages from the last 3 days" })
+      .getByText(
+        "Read only. Changing history sharing requires group owner access.",
+        { exact: true },
+      ),
   ).toBeVisible();
   await page.keyboard.press("Escape");
   await page.getByTestId("conversation-more").click();
   await page.getByTestId("group-settings-trigger").click();
   await expect(policy).toHaveCount(0);
   await expect(
-    dialog.getByText("Latest 10 messages from the last 3 days", {
-      exact: true,
-    }),
+    dialog
+      .locator("p")
+      .filter({ hasText: "Latest 10 messages from the last 3 days" })
+      .getByText(
+        "Read only. Changing history sharing requires group owner access.",
+        { exact: true },
+      ),
   ).toBeVisible();
 });

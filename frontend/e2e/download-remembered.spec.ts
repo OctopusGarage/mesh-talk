@@ -117,7 +117,11 @@ for (const action of ["Retry", "Save as…"]) {
             win.__saveDestinations.push(args.dir);
             if (++win.__saveAttempts === 1) throw new Error("disk full");
           }
-          if (cmd === "save_file") win.__saveDestinations.push(args.dest);
+          if (cmd === "save_file") {
+            if (++win.__saveAttempts === 2)
+              throw new Error("manual write failed");
+            win.__saveDestinations.push(args.dest);
+          }
           if (cmd === "plugin:dialog|save") return "/home/tester/report.pdf";
           return original(cmd, args);
         };
@@ -131,7 +135,26 @@ for (const action of ["Retry", "Save as…"]) {
     await expect(
       tray.getByRole("button", { name: action, exact: true }),
     ).toBeEnabled();
+    if (action === "Save as…") {
+      await tray.getByRole("button", { name: action, exact: true }).click();
+      await expect(tray.getByRole("alert")).toContainText(
+        "manual write failed",
+      );
+      await page.keyboard.press("Escape");
+      await expect(tray).toBeHidden();
+      await page.getByTestId("sidebar-action-files").click();
+      await tray.getByRole("button", { name: /^Failed 1/ }).click();
+      await expect(tray.getByRole("alert")).toContainText(
+        "manual write failed",
+      );
+    }
     await tray.getByRole("button", { name: action, exact: true }).click();
+    if (action === "Save as…") {
+      await expect(
+        tray.getByRole("button", { name: /^Failed 0/ }),
+      ).toBeVisible();
+      await tray.getByRole("button", { name: /^Saved 1/ }).click();
+    }
     await expect(
       tray.getByRole("button", { name: "Reveal", exact: true }),
     ).toBeVisible();

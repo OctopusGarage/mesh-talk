@@ -354,10 +354,48 @@ test("no-peer state offers a direct connection path with announce feedback", asy
   await expect(dialog.getByText("On the same network")).toBeVisible();
   await expectDialogFitsViewport(page, "offline-connect-dialog");
   await page.getByTestId("connect-announce").click();
-  await expect(dialog.getByRole("status")).toContainText("announced itself");
+  await expect(dialog.getByRole("status")).toContainText("Discovery requested");
   await dialog.getByRole("button", { name: "Connect without Wi-Fi" }).click();
   await expect(dialog.getByText("One device shares a hotspot")).toBeVisible();
   await expectNoHorizontalOverflow(page, "connection guide");
+  const address = dialog.getByRole("textbox", {
+    name: "Device IP address or hostname",
+  });
+  await address.fill("desk.example");
+  await page.evaluate(async () => {
+    const path = "/src/store/chat.ts";
+    const { useChat } = await import(/* @vite-ignore */ path);
+    useChat.setState({
+      accounts: [
+        { account_id: "new-contact", names: ["New contact"], devices: [] },
+      ],
+    });
+  });
+  await expect(page.getByTestId("empty-connect")).toHaveCount(0);
+  await expect(address).toHaveValue("desk.example");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(page.getByTestId("conversation-welcome-status")).toBeFocused();
+});
+
+test("startup log failure stays visible at the recovery action", async ({
+  page,
+}) => {
+  await enter(page, "empty");
+  await page.evaluate(async () => {
+    const path = "/src/store/chat.ts";
+    const { useChat } = await import(/* @vite-ignore */ path);
+    useChat.setState({ ready: false, bootFailed: true });
+    (
+      window as unknown as { __mockFailNext: (cmd: string) => void }
+    ).__mockFailNext("get_log_file");
+  });
+  const logs = page.getByRole("button", { name: "Reveal logs folder" });
+  await logs.click();
+  await expect(page.getByRole("alert").filter({ has: logs })).toContainText(
+    "network unreachable",
+  );
+  await expect(logs).toBeEnabled();
 });
 
 test("changed safety number stays legible in a narrow conversation", async ({

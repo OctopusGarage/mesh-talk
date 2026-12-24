@@ -62,7 +62,9 @@
         "pwa/src/history-reader.ts",
         "pwa/src/app.ts",
         "site/pwa/index.html",
-        "site/pwa/chat.css"
+        "site/pwa/chat.css",
+        "pwa/src/message-storage.ts",
+        "pwa/src/device.ts"
       ],
       "min_score": 0.85,
       "scenario": "Move between several hits while reviewing recent messages. Review only the supplied client behavior. Do not infer runtime, cryptographic or physical device acceptance.",
@@ -91,7 +93,8 @@
       "rubric": [
         "A keyboard-operable bubble opens a labelled dialog. Message content is treated as text.",
         "Clipboard writes require an explicit action. Denial offers a selectable alternative without claiming success.",
-        "Closing releases the selected text. Cancel does not queue a message."
+        "Closing releases the selected text. Cancel does not queue a message.",
+        "A delayed clipboard result after reopening the same text or retrying must never move focus or overwrite newer feedback. Preserve manual selection on current denial."
       ],
       "captures": [
         "actions",
@@ -294,7 +297,9 @@
       "subject_file": "pwa/src/connection.ts",
       "context_files": [
         "pwa/src/app.ts",
-        "site/pwa/index.html"
+        "site/pwa/index.html",
+        "packages/web-protocol/http.js",
+        "pwa/src/enroll.ts"
       ],
       "min_score": 0.85,
       "scenario": "Distinguish a missing response from an explicit gateway rejection. Review the supplied client source only. Describe runtime checks separately.",
@@ -383,7 +388,13 @@
         "pwa/src/recipient.ts",
         "pwa/src/office.ts",
         "pwa/src/message.ts",
-        "pwa/src/receipt.ts"
+        "pwa/src/receipt.ts",
+        "packages/web-protocol/envelope.js",
+        "packages/web-protocol/office-request.js",
+        "packages/web-protocol/http.js",
+        "packages/web-protocol/wasm-envelope.js",
+        "crates/mesh-talk-protocol/src/mailbox/outbox.rs",
+        "crates/mesh-talk-protocol/Cargo.toml"
       ],
       "min_score": 0.85,
       "scenario": "Go offline and retry without duplicating a pending message. Review the supplied client source only. Describe runtime checks separately.",
@@ -413,7 +424,8 @@
         "pwa/src/outbox.ts",
         "packages/web-protocol/envelope.js",
         "packages/web-protocol/wire.js",
-        "packages/web-protocol/mailbox.js"
+        "packages/web-protocol/mailbox.js",
+        "packages/web-protocol/office-request.js"
       ],
       "min_score": 0.85,
       "scenario": "A paired computer suggests two offices. Only one is available. Review the supplied client source only. Describe runtime checks separately.",
@@ -438,7 +450,8 @@
         "pwa/src/office.ts",
         "packages/web-protocol/wire.js",
         "packages/web-protocol/envelope.js",
-        "pwa/src/device.ts"
+        "pwa/src/device.ts",
+        "packages/web-protocol/office-request.js"
       ],
       "min_score": 0.85,
       "scenario": "Add an office manually and view its grant. Review the supplied client source only. Describe runtime checks separately.",
@@ -454,7 +467,7 @@
     },
     {
       "id": "MT-PWA-021",
-      "name": "Select and restore a forwarding route",
+      "name": "Recover the computer route after automatic office failover",
       "subject_file": "pwa/src/app.ts",
       "context_files": [
         "site/pwa/index.html",
@@ -464,13 +477,20 @@
         "pwa/src/message-storage.ts",
         "pwa/src/outbox.ts",
         "pwa/src/device.ts",
-        "pwa/src/office.ts"
+        "pwa/src/office.ts",
+        "packages/web-protocol/office-request.js",
+        "packages/web-protocol/envelope.js",
+        "packages/web-protocol/http.js",
+        "packages/web-protocol/wasm-envelope.js",
+        "crates/mesh-talk-protocol/src/mailbox/outbox.rs",
+        "crates/mesh-talk-protocol/Cargo.toml"
       ],
       "min_score": 0.85,
-      "scenario": "Choose between a saved office, a backup and the computer. Review the supplied client source only. Describe runtime checks separately.",
+      "scenario": "Add a verified office to automatic routing, lose contact with the computer, reload and reconnect. Contrast an outage with rejected authorization. Review the supplied client source only. Describe runtime checks separately.",
       "rubric": [
-        "The current route is separate from the saved selection. Explicit actions distinguish always using an office, using it on outage and reverting to the computer.",
-        "The saved route belongs to the chat. An authorization denial alone cannot trigger failover."
+        "Distinguish the current route from saved automatic routing candidates. Keep choices scoped to the chat across reload. Show the user which route is active.",
+        "An outage can select an eligible configured backup. An authorization denial or failed identity check alone must not change routes. Preserve the original delivery owner of ambiguous submissions.",
+        "Return automatically to the computer only after an authorized conversation read. Recheck pending office submissions and receipts and the active chat before switching back. Retain the backup for a future outage."
       ],
       "captures": [
         "office-picker",
@@ -656,7 +676,8 @@
       "scenario": "Compact chat navigation and sheets. Review supplied source only. Separate runtime and hardware checks.",
       "rubric": [
         "The header provides a back path, find, refresh and connection details. Narrow styles keep actionable targets.",
-        "The contact identity and route state remain distinct. The settings page provides a path to paired devices and updates."
+        "The contact identity and route state remain distinct. The settings page provides a path to paired devices and updates.",
+        "Use a single restrained destination transition, preserve a static current destination for reduced motion and keep navigation targets stable."
       ],
       "captures": [
         "chat",

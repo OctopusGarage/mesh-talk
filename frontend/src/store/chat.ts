@@ -33,7 +33,7 @@ import { usePacks } from "./packs";
 import { stickerPackId, stickerById } from "@/lib/stickerPacks";
 import { attachOrigin, splitOrigin } from "@/lib/stickerOrigin";
 import { snapshotSticker } from "@/lib/stickerMedia";
-import { mentionsName } from "@/lib/mentions";
+import { mentionIndex, mentionsName } from "@/lib/mentions";
 import { useAuth } from "./auth";
 import {
   createContactExpiry,
@@ -564,11 +564,11 @@ export interface ChatState
     target: string,
     emoji: string,
     remove?: boolean,
-  ) => Promise<void>;
+  ) => Promise<void | string | GroupOperationOutcome>;
   /** Delete one message from this device only (local). */
   deleteMessage: (target: string) => Promise<void>;
   /** Recall (unsend) one of my own messages within the 2-minute window. */
-  recallMessage: (target: string) => Promise<void>;
+  recallMessage: (target: string) => Promise<boolean>;
   /** Clear all local history for the active conversation. */
   clearConversation: () => Promise<boolean>;
   /** Send an animated sticker (by id) as its own message; `fallback` is its emoji char. */
@@ -2152,7 +2152,7 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
     };
   },
 
-  deleteContact: async (account, clearHistory = true) => {
+  deleteContact: async (account, clearHistory = false) => {
     const lease = captureChat(get);
     const expectedAccount = get().myAccountId;
     if (
@@ -2620,14 +2620,16 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
         if (outcome.kind === "not_admitted") throw outcome.error;
         if (outcome.kind === "capacity")
           throw new Error("Too many pending group actions.");
-        return;
+        return outcome;
       }
       await chat.reactAccount(c.id, target, emoji, remove ?? Boolean(mine));
       // Only reload if still on this conversation (matches send/sendFile).
       if (lease.current() && get().active && convKey(get().active!) === key)
         await get().reload();
     } catch (e) {
-      set({ error: `Couldn't update reaction: ${errorMessage(e)}` });
+      const detail = errorMessage(e);
+      set({ error: `Couldn't update reaction: ${detail}` });
+      return detail;
     }
   },
 
@@ -2654,9 +2656,9 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
   recallMessage: async (target) => {
     const lease = captureChat(get);
     const set = guardedSet(rawSet, lease.current);
-    if (!lease.current()) return;
+    if (!lease.current()) return false;
     const c = get().active;
-    if (!c) return;
+    if (!c) return false;
     const key = convKey(c);
     try {
       if (c.kind === "channel") {
@@ -2667,13 +2669,19 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
         if (outcome.kind === "not_admitted") throw outcome.error;
         if (outcome.kind === "capacity")
           throw new Error("Too many pending group actions.");
-        return;
+        return (
+          outcome.kind === "committed" ||
+          outcome.kind === "pending" ||
+          outcome.kind === "unconfirmed"
+        );
       }
       await chat.recallMessage(c.id, target, false);
       if (lease.current() && get().active && convKey(get().active!) === key)
         await get().reload();
+      return true;
     } catch (e) {
       set({ error: `Couldn't recall message: ${errorMessage(e)}` });
+      return false;
     }
   },
 
@@ -3129,6 +3137,8 @@ function get_handleChannel(set: Set, get: Get, e: ChannelMessageEvent) {
         (peer) =>
           peer.user_id === e.from && peer.account_id === get().myAccountId,
       );
+    const user = useAuth.getState().user;
+    const name = user?.display_name || user?.username || "";
     set((state) =>
       receptionPatch(
         state,
@@ -3139,9 +3149,10 @@ function get_handleChannel(set: Set, get: Get, e: ChannelMessageEvent) {
           !e.protection &&
             mentionsName(
               e.text,
-              useAuth.getState().user?.display_name ||
-                useAuth.getState().user?.username ||
-                "",
+              name,
+              isActive && e.text?.includes("@")
+                ? mentionIndex([...state.members.map((m) => m.name), name])
+                : undefined,
             ),
         ),
       ),

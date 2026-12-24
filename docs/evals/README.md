@@ -93,6 +93,11 @@ The linked-device suite reviews source against a security rubric. It supplements
 Use the [mobile playbook inventory](#mobile-pwa-acceptance-inventory) for cross-screen checks.
 The [mobile PWA suite](mobile-pwa-ai-eval-suite.json) maps each source
 review to the `captures` produced by the browser enrollment scenario.
+Use `mobile-pwa-evidence-coverage.json` as the evidence registry for these
+cases. It separates source review, browser runtime, backend runtime, screenshot
+review, human review and native-device evidence. A source-model score never
+upgrades a runtime or native status. Keep it aligned with the suite by running
+`node scripts/evals/validate-pwa-coverage.mjs`.
 Use a fresh `PWA_EVAL_DIR` per browser, synthetic accounts, and both office
 fixtures. The capture helper checks horizontal overflow and 44 CSS pixel
 control targets and masks sensitive fields. Run the configured model on the

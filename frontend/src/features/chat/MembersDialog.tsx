@@ -55,7 +55,7 @@ import {
 import { useContactPolicy } from "@/store/contactPolicy";
 import { peerAccountKey, rosterProjection } from "@/lib/rosterProjection";
 import { visiblePeers } from "@/lib/contactVisibility";
-import { VirtualRosterList, VIRTUALIZE_AT } from "./VirtualRosterList";
+import { VirtualRosterList } from "./VirtualRosterList";
 import { GroupPreferences } from "./GroupPreferences";
 import { MemberProfileDialog } from "./MemberProfileDialog";
 import type { MemberProfileTarget } from "./memberProfileDetails";
@@ -75,9 +75,16 @@ export function MembersDialog({
   const storedOwner = useChat((s) => s.channelOwner);
   const active = useChat((s) => s.active);
   const channelId = active?.kind === "channel" ? active.id : null;
+  const channel = useChat((s) =>
+    s.channels?.find((item) => item.channel_id === channelId),
+  );
   const [liveMembers, setLiveMembers] = useState<{
     channelId: string;
-    baseline: { members: ChannelMemberInfo[]; owner: string };
+    baseline: {
+      members: ChannelMemberInfo[];
+      owner: string;
+      channel: typeof channel;
+    };
     members: ChannelMemberInfo[];
     owner: string;
     can_manage?: boolean;
@@ -87,22 +94,25 @@ export function MembersDialog({
   const storedSnapshotRef = useRef({
     members: storedMembers,
     owner: storedOwner,
+    channel,
   });
   useEffect(() => {
-    storedSnapshotRef.current = { members: storedMembers, owner: storedOwner };
-  }, [storedMembers, storedOwner]);
+    storedSnapshotRef.current = {
+      members: storedMembers,
+      owner: storedOwner,
+      channel,
+    };
+  }, [storedMembers, storedOwner, channel]);
   const liveSnapshot =
     active?.kind === "channel" &&
     liveMembers?.channelId === active.id &&
     liveMembers.baseline.members === storedMembers &&
+    liveMembers.baseline.channel === channel &&
     liveMembers.baseline.owner === storedOwner
       ? liveMembers
       : null;
   const members = liveSnapshot?.members ?? storedMembers;
   const channelOwner = liveSnapshot?.owner ?? storedOwner;
-  const channel = useChat((s) =>
-    s.channels?.find((item) => item.channel_id === channelId),
-  );
   const capabilities = channelCapabilities(channel);
   const sharedReference = channel?.shared_reference === true;
   const accountAccess =
@@ -146,6 +156,7 @@ export function MembersDialog({
   const presenceMap = usePresence((s) => s.map);
   const [open, setOpen] = useState(false);
   const [refreshingRoster, setRefreshingRoster] = useState(false);
+  const rosterTitle = useRef<HTMLHeadingElement>(null);
   const departureRef = useRef<HTMLButtonElement>(null);
   const [rosterFailed, failRoster] = useState(false);
   const [activityFailed, failActivity] = useState(false);
@@ -157,6 +168,7 @@ export function MembersDialog({
     id: string;
     name: string;
   } | null>(null);
+  const profileSource = useRef<HTMLButtonElement | null>(null);
   const [profileTarget, setProfileTarget] =
     useState<MemberProfileTarget | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
@@ -196,7 +208,18 @@ export function MembersDialog({
     original: string;
     text: string;
   } | null>(null);
+  const [discardTitle, askDiscardTitle] = useState(false);
+  const titleDirty =
+    !!titleDraft &&
+    titleDraft.id === channel?.channel_id &&
+    titleDraft.text !== channel.name;
+  const titleConflict =
+    titleDraft &&
+    titleDraft.id === channel?.channel_id &&
+    titleDraft.original !== channel.name &&
+    titleDraft.text.trim() !== channel.name;
   const [smallRoster, setSmallRoster] = useState(false);
+  const [metadataSaving, setMetadataSaving] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const settingsTitle = t(
     capabilities.groupSettings ? "members.groupSettings" : "temporary.settings",
@@ -224,8 +247,9 @@ export function MembersDialog({
   const ownMember = members.find((member) => member.user_id === myId);
   useEffect(() => {
     setSettingsOpen(false);
+    setMetadataSaving(false);
     setLiveMembers(null);
-    setTitleDraft(null);
+    setTitleDraft((current) => (current?.id === active?.id ? current : null));
     setProfileTarget(null);
     setPendingRemoval(null);
     setPendingTransfer(null);
@@ -276,7 +300,11 @@ export function MembersDialog({
     rosterRetry,
   ]);
   useEffect(() => {
-    if (!open || !settingsOpen || active?.kind !== "channel") return;
+    if (!open || !settingsOpen || active?.kind !== "channel") {
+      setActivitySnapshot(null);
+      failActivity(false);
+      return;
+    }
     let live = true;
     const requestedChannel = active.id;
     void chatApi.channelActivity(requestedChannel).then(
@@ -355,6 +383,38 @@ export function MembersDialog({
     !referenceOnly &&
     !dissolved &&
     canManageChannel(authority, myId);
+  const metadataScope = JSON.stringify([
+    channelId,
+    localOwner,
+    authGeneration,
+    runtimeScope,
+    myId,
+    myAccountId,
+  ]);
+  const [announcementDraft, rememberAnnouncement] = useState<{
+    scope: string;
+    text: string;
+    revision: string | null;
+  }>();
+  const unsaved =
+    titleDirty ||
+    !!(announcementDraft && announcementDraft.scope === metadataScope);
+  const canEditMetadata =
+    isOwner && !channel?.archived && !channel?.left && !channel?.pending_invite;
+  if (announcementDraft && announcementDraft.scope !== metadataScope)
+    rememberAnnouncement(undefined);
+  if (
+    confirmLeave &&
+    !leaving &&
+    (isOwner ||
+      referenceOnly ||
+      dissolved ||
+      channel?.left ||
+      (accountAccess !== undefined && !canParticipateChannel(authority)))
+  ) {
+    setConfirmLeave(null);
+    setDeleteLeaveHistory(false);
+  }
   const ownsGroup = (group: (typeof memberAccounts)[number]) =>
     authority.owner_account_id
       ? group.accountId === authority.owner_account_id
@@ -403,13 +463,12 @@ export function MembersDialog({
     if (pendingRemoval && !removeReady) setPendingRemoval(null);
   }, [pendingRemoval, pendingTransfer, removeReady, transferReady]);
   useEffect(() => {
-    if (pendingRemoval || pendingTransfer || confirmLeave)
+    if (pendingRemoval || pendingTransfer || confirmLeave || confirming)
       cancelRef.current?.focus();
     else if (actionSource.current) {
-      if (confirming) return;
       (actionSource.current.isConnected
         ? actionSource.current
-        : departureRef.current
+        : (departureRef.current ?? rosterTitle.current)
       )?.focus();
       actionSource.current = null;
     }
@@ -438,11 +497,16 @@ export function MembersDialog({
     hiddenContacts,
   ]);
 
+  if (confirming && (!isOwner || confirming !== channelId)) setConfirming(null);
   if (confirming && confirming === channelId && isOwner) {
     return (
       <Dialog
         open={open}
         onOpenChange={(next) => {
+          if (!next && !busy) {
+            setConfirming(null);
+            return;
+          }
           setOpen(next);
           if (!next) setConfirming(null);
         }}
@@ -450,6 +514,12 @@ export function MembersDialog({
         <DialogContent
           className="max-w-sm"
           data-testid="dissolve-channel-dialog"
+          onOpenAutoFocus={(event) => {
+            if (cancelRef.current) {
+              event.preventDefault();
+              cancelRef.current.focus();
+            }
+          }}
         >
           <DialogHeader>
             <DialogTitle>
@@ -467,8 +537,13 @@ export function MembersDialog({
             outcome={operation.outcome}
             cancelRequested={operation.cancelRequested}
           />
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" onClick={() => setConfirming(null)}>
+          <div className="flex flex-wrap justify-end gap-2 [&_button]:h-auto [&_button]:max-w-full [&_button]:whitespace-normal [&_button]:[overflow-wrap:anywhere]">
+            <Button
+              ref={cancelRef}
+              variant="ghost"
+              disabled={busy}
+              onClick={() => setConfirming(null)}
+            >
               {t("common.cancel")}
             </Button>
             <Button
@@ -499,6 +574,11 @@ export function MembersDialog({
     <Dialog
       open={open}
       onOpenChange={(next) => {
+        if (!next && metadataSaving) return;
+        if (!next && unsaved) {
+          askDiscardTitle(true);
+          return;
+        }
         setRefreshingRoster(next);
         setOpen(next);
         if (!next) {
@@ -545,7 +625,11 @@ export function MembersDialog({
         }
       >
         <DialogHeader>
-          <DialogTitle className="flex min-w-0 flex-wrap items-baseline gap-2">
+          <DialogTitle
+            ref={rosterTitle}
+            tabIndex={-1}
+            className="flex min-w-0 flex-wrap items-baseline gap-2"
+          >
             {settingsOpen ? settingsTitle : t("members.title")}
             {!settingsOpen && (
               <span className="font-display text-base font-normal tabular-nums text-muted-foreground">
@@ -577,6 +661,29 @@ export function MembersDialog({
                     : "members.description",
                 )}
           </DialogDescription>
+          {announcementDraft && !canEditMetadata && !refreshingRoster && (
+            <p className="max-h-32 select-text overflow-auto whitespace-pre-wrap break-words">
+              {t("groupMetadata.unpublished")} · {t("groupMetadata.readOnly")} ·{" "}
+              {announcementDraft.text}
+            </p>
+          )}
+          {titleDirty && sharedReference && (
+            <p role="status" className="break-words text-sm">
+              {t("groupMetadata.readOnly")} · {titleDraft?.text}
+            </p>
+          )}
+          {!settingsOpen && !sharedReference && unsaved && (
+            <button
+              type="button"
+              className="text-sm underline"
+              onClick={() => setSettingsOpen(true)}
+            >
+              {titleDirty
+                ? t("temporary.titleBeforeChat")
+                : t("groupMetadata.resume")}{" "}
+              · {settingsTitle}
+            </button>
+          )}
           {!settingsOpen &&
             sharedReference &&
             channel?.reference_members_complete === false && (
@@ -600,7 +707,10 @@ export function MembersDialog({
               <Button
                 size="sm"
                 variant="outline"
-                onClick={() => retryRoster((n) => n + 1)}
+                onClick={() => {
+                  setRefreshingRoster(true);
+                  retryRoster((n) => n + 1);
+                }}
               >
                 {t("common.retry")}
               </Button>
@@ -613,16 +723,17 @@ export function MembersDialog({
           channel?.temporary &&
           !sharedReference && (
             <form
-              key={`${channel.channel_id}:${channel.name}`}
-              className="flex items-center gap-2"
+              key={channel.channel_id}
+              className="flex flex-wrap items-center gap-2"
               onSubmit={(event) => {
                 event.preventDefault();
                 const title = String(
                   new FormData(event.currentTarget).get("title") ?? "",
                 ).trim();
-                if (!busy && title && title !== channel.name)
-                  void operation.run(() =>
-                    renameChannel(channel.channel_id, title),
+                if (!busy && !titleConflict && title && title !== channel.name)
+                  void operation.run(
+                    () => renameChannel(channel.channel_id, title),
+                    () => setTitleDraft(null),
                   );
               }}
             >
@@ -630,23 +741,63 @@ export function MembersDialog({
                 name="title"
                 required
                 pattern=".*\S.*"
-                defaultValue={
-                  titleDraft?.id === channel.channel_id &&
-                  titleDraft.original === channel.name
+                value={
+                  titleDraft?.id === channel.channel_id
                     ? titleDraft.text
                     : channel.name
                 }
                 onChange={(event) =>
                   setTitleDraft({
                     id: channel.channel_id,
-                    original: channel.name,
+                    original:
+                      titleDraft?.id === channel.channel_id
+                        ? titleDraft.original
+                        : channel.name,
                     text: event.currentTarget.value,
                   })
                 }
                 aria-label={t("sidebar.renameChannelTitle")}
                 disabled={busy}
               />
-              <Button type="submit" variant="outline" disabled={busy}>
+              {titleDirty && !titleConflict && (
+                <div className="flex items-center gap-2 text-xs" role="status">
+                  {t("temporary.titleBeforeChat")}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() => setTitleDraft(null)}
+                  >
+                    {t("notes.discard")}
+                  </Button>
+                </div>
+              )}
+              {titleConflict && (
+                <div role="alert" className="basis-full break-words text-sm">
+                  {t("temporary.titleConflict", { title: channel.name })}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={() => setTitleDraft(null)}
+                  >
+                    {t("notes.discard")}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() =>
+                      setTitleDraft({ ...titleDraft, original: channel.name })
+                    }
+                  >
+                    {t("temporary.keepDraft")}
+                  </Button>
+                </div>
+              )}
+              <Button
+                type="submit"
+                variant="outline"
+                disabled={busy || !!titleConflict}
+              >
                 {t("common.save")}
               </Button>
             </form>
@@ -667,11 +818,18 @@ export function MembersDialog({
                 <ChannelMetadataSettings
                   key={`${channelId}:${localOwner}:${authGeneration}:${runtimeScope}:${myId}:metadata`}
                   channelId={channelId}
-                  canManage={
-                    isOwner &&
-                    !channel?.archived &&
-                    !channel?.left &&
-                    !channel?.pending_invite
+                  onSaving={setMetadataSaving}
+                  canManage={canEditMetadata}
+                  initialDraft={
+                    canEditMetadata &&
+                    announcementDraft?.scope === metadataScope
+                      ? announcementDraft
+                      : undefined
+                  }
+                  onDraft={(draft) =>
+                    rememberAnnouncement(
+                      draft ? { ...draft, scope: metadataScope } : undefined,
+                    )
                   }
                 />
               )}
@@ -686,7 +844,9 @@ export function MembersDialog({
                 sharedReference={sharedReference}
                 referenceOnly={referenceOnly}
                 canManage={isOwner}
-                ownMember={ownMember}
+                ownMember={
+                  refreshingRoster || rosterFailed ? undefined : ownMember
+                }
                 selfAccepted={
                   accountAccess !== undefined
                     ? accountAccess?.role === "owner" ||
@@ -738,7 +898,7 @@ export function MembersDialog({
                 focusSelector="[data-member-row]"
                 className="space-y-0.5 overflow-y-auto"
                 itemKey={(group) => group.key}
-                renderItem={(group, index) => {
+                renderItem={(group, index, virtualized) => {
                   const m = group.representative;
                   // Self presence uses the same expiring runtime snapshot as other accounts.
                   const accountId = group.accountId;
@@ -783,7 +943,7 @@ export function MembersDialog({
                   // for an offline member with only a device ID.
                   const dmAccount = isSelf ? null : accountId;
                   const openDm = () => {
-                    if (!dmAccount) return;
+                    if (!dmAccount || unsaved || metadataSaving) return;
                     openConversation({
                       kind: "account",
                       id: dmAccount,
@@ -798,15 +958,14 @@ export function MembersDialog({
                       data-member-row={index}
                       role="group"
                       aria-label={name}
-                      tabIndex={
-                        memberAccounts.length > VIRTUALIZE_AT ? 0 : undefined
-                      }
+                      tabIndex={virtualized ? 0 : undefined}
                       className="group rounded-lg px-2 py-1.5 hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <div className="flex items-center gap-3">
                         <button
                           type="button"
-                          onClick={() =>
+                          onClick={(event) => {
+                            profileSource.current = event.currentTarget;
                             setProfileTarget({
                               name,
                               canonicalName: identity.canonicalName,
@@ -814,8 +973,8 @@ export function MembersDialog({
                                 accountId ?? (isSelf ? myAccountId : null),
                               deviceId: m.user_id,
                               isSelf,
-                            })
-                          }
+                            });
+                          }}
                           data-testid={`member-profile-${m.user_id}`}
                           title={t("memberProfile.view")}
                           className="min-w-0 flex-1 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -842,10 +1001,11 @@ export function MembersDialog({
                             type="button"
                             variant="ghost"
                             size="icon"
+                            disabled={unsaved || metadataSaving}
                             onClick={openDm}
                             data-testid={`member-dm-${m.user_id}`}
                             title={t("members.openDm")}
-                            aria-label={t("members.openDm")}
+                            aria-label={t("members.openDm") + " · " + name}
                             className="h-11 w-11 shrink-0 max-[400px]:hidden"
                           >
                             <MessageCircle className="h-4 w-4" />
@@ -959,8 +1119,11 @@ export function MembersDialog({
                       pendingRemoval.account,
                     ),
                   })}
+                  <bdi className="block break-all font-mono text-xs">
+                    {pendingRemoval.id}
+                  </bdi>
                 </p>
-                <div className="flex justify-end gap-2">
+                <div className="flex flex-wrap justify-end gap-2 [&_button]:h-auto [&_button]:max-w-full [&_button]:whitespace-normal [&_button]:[overflow-wrap:anywhere]">
                   <Button
                     variant="ghost"
                     disabled={removing}
@@ -985,8 +1148,11 @@ export function MembersDialog({
                   {t("members.confirmTransfer", {
                     name: confirmationName(pendingTransfer, true),
                   })}
+                  <bdi className="block break-all font-mono text-xs">
+                    {pendingTransfer.id}
+                  </bdi>
                 </p>
-                <div className="flex justify-end gap-2">
+                <div className="flex flex-wrap justify-end gap-2 [&_button]:h-auto [&_button]:max-w-full [&_button]:whitespace-normal [&_button]:[overflow-wrap:anywhere]">
                   <Button
                     variant="ghost"
                     disabled={transferring}
@@ -1063,7 +1229,13 @@ export function MembersDialog({
                           variant="compact"
                         />
                       </div>
-                      <UserPlus className="h-4 w-4 shrink-0 text-signal" />
+                      <span className="sr-only">
+                        {t("members.inviteAction")}
+                      </span>
+                      <UserPlus
+                        aria-hidden="true"
+                        className="h-4 w-4 shrink-0 text-signal"
+                      />
                     </button>
                   )}
                 />
@@ -1207,7 +1379,7 @@ export function MembersDialog({
                       <span>{t("members.deleteLeaveHistory")}</span>
                     </label>
                   )}
-                  <div className="flex justify-end gap-2">
+                  <div className="flex flex-wrap justify-end gap-2 [&_button]:h-auto [&_button]:max-w-full [&_button]:whitespace-normal [&_button]:[overflow-wrap:anywhere]">
                     <Button
                       variant="ghost"
                       ref={cancelRef}
@@ -1229,6 +1401,7 @@ export function MembersDialog({
                   variant="ghost"
                   className="text-destructive hover:text-destructive"
                   ref={departureRef}
+                  disabled={busy}
                   onClick={(event) => {
                     actionSource.current = event.currentTarget;
                     setDeleteLeaveHistory(false);
@@ -1240,11 +1413,19 @@ export function MembersDialog({
                 </Button>
               )}
             </div>
+            {isOwner &&
+              active?.kind === "channel" &&
+              (unsaved || metadataSaving) && (
+                <p role="status" className="text-xs text-muted-foreground">
+                  {t("groupMetadata.finishEditing")}
+                </p>
+              )}
             {isOwner && active?.kind === "channel" && (
               <Button
                 variant="ghost"
                 className="h-auto w-full justify-start whitespace-normal text-destructive hover:text-destructive"
                 data-testid="dissolve-channel-trigger"
+                disabled={busy || unsaved || metadataSaving}
                 ref={departureRef}
                 onClick={(event) => {
                   actionSource.current = event.currentTarget;
@@ -1264,16 +1445,72 @@ export function MembersDialog({
             onClose={() => setDeleteChatTarget(null)}
           />
         )}
+        {discardTitle && unsaved && (
+          <Dialog open onOpenChange={askDiscardTitle}>
+            <DialogContent>
+              <DialogTitle>{t("notes.discardPrompt")}</DialogTitle>
+              <DialogDescription className="max-h-[40vh] overflow-auto break-words">
+                {titleDraft?.text} {announcementDraft?.text}
+              </DialogDescription>
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button
+                  autoFocus
+                  variant="outline"
+                  onClick={() => {
+                    askDiscardTitle(false);
+                    setSettingsOpen(true);
+                  }}
+                >
+                  {t("common.cancel")}
+                </Button>
+                {!titleDirty && announcementDraft && (
+                  <Button
+                    variant="outline"
+                    className="h-auto whitespace-normal"
+                    onClick={() => {
+                      askDiscardTitle(false);
+                      setOpen(false);
+                      setSettingsOpen(false);
+                    }}
+                  >
+                    {t("groupMetadata.keepUntilSwitch")}
+                  </Button>
+                )}
+                <Button
+                  variant="destructive"
+                  onClick={() => {
+                    askDiscardTitle(false);
+                    setTitleDraft(null);
+                    rememberAnnouncement(undefined);
+                    setOpen(false);
+                    setSettingsOpen(false);
+                  }}
+                >
+                  {t("notes.discard")}
+                </Button>
+              </div>
+            </DialogContent>
+          </Dialog>
+        )}
         <MemberProfileDialog
           target={profileTarget}
+          restoreFocus={() => {
+            const source = profileSource.current;
+            if (rosterTitle.current?.isConnected)
+              (source?.isConnected ? source : rosterTitle.current).focus();
+          }}
           onOpenChange={(next) => {
             if (!next) setProfileTarget(null);
           }}
-          onMessage={(accountId, name) => {
-            openConversation({ kind: "account", id: accountId, name });
-            setOpen(false);
-            setProfileTarget(null);
-          }}
+          onMessage={
+            unsaved || metadataSaving
+              ? undefined
+              : (accountId, name) => {
+                  openConversation({ kind: "account", id: accountId, name });
+                  setOpen(false);
+                  setProfileTarget(null);
+                }
+          }
         />
       </DialogContent>
       {renderActions ? renderActions(settingsTrigger) : settingsTrigger}

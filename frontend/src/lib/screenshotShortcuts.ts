@@ -68,9 +68,9 @@ export function bindingProblem(
     (mods.includes("CommandOrControl") || mods.includes("Control")) &&
     !mods.includes("Alt")
   ) {
-    if (!mods.includes("Shift") && /^Key[ACFHLNOPQRSTVWXZ]$/.test(code))
+    if (!mods.includes("Shift") && /^Key[ABCFHLNOPQRSTVWXZ]$/.test(code))
       return "reserved";
-    if (mods.includes("Shift") && /^Key[NPQTVWZ]$/.test(code))
+    if (mods.includes("Shift") && /^Key[BNPQTVWZ]$/.test(code))
       return "reserved";
   }
   return null;

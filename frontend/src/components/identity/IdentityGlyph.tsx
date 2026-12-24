@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { PostOfficeGlyph } from "./PostOfficeGlyph";
 import { cn } from "@/lib/utils";
 import { useAvatar } from "@/store/avatars";
@@ -67,6 +67,8 @@ export function IdentityGlyph({
   // it transparently falls back to the deterministic glyph below. `useAvatar` returns a
   // stable string|undefined, so this hook adds no re-render churn.
   const customAvatar = useAvatar(seed);
+  const label =
+    title ?? (kind === "post-office" ? "Post office · " + seed : undefined);
 
   const { paths, hue, accentHue } = useMemo(() => {
     const h = hashSeed(seed || "·");
@@ -108,11 +110,13 @@ export function IdentityGlyph({
   // A custom avatar replaces the deterministic glyph. Same square footprint + rounded
   // corners as the SVG so presence-dot / verified overlays positioned by callers still
   // sit correctly; the verified ring is mirrored as a border so the badge reads the same.
-  if (customAvatar) {
+  const [broken, setBroken] = useState<string>();
+  if (customAvatar && broken !== customAvatar) {
     return (
       <img
         src={customAvatar}
-        alt={title ?? "avatar"}
+        onError={() => setBroken(customAvatar)}
+        alt={label ?? "avatar"}
         title={title}
         width={size}
         height={size}
@@ -131,7 +135,7 @@ export function IdentityGlyph({
       <PostOfficeGlyph
         variant={(fingerprint ^ (fingerprint >>> 16)) & 3}
         size={size}
-        title={title}
+        title={label}
         verified={verified}
         className={className}
       />

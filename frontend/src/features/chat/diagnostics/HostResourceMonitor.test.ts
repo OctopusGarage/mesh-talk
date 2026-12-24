@@ -246,6 +246,13 @@ it("loads message details on demand and stops permanently when its sampling leas
     const calls = read.mock.calls.length;
     await act(async () => vi.advanceTimersByTimeAsync(9000));
     expect(read).toHaveBeenCalledTimes(calls);
+    const toggle = container.querySelector("button")!;
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(toggle.textContent).toBe("diagnostics.resources.start");
+    read.mockResolvedValue(sample);
+    await act(async () => toggle.click());
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(read).toHaveBeenCalledTimes(calls + 1);
   } finally {
     await act(async () => root.unmount());
     hidden.mockRestore();

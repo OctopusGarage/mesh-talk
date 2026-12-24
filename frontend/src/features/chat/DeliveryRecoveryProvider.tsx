@@ -37,12 +37,23 @@ export function DeliveryRecoveryProvider({
     if (!open) setState({ scope, request: null });
   };
   const restoreFocus = (event: Event) => {
-    event.preventDefault();
-    if (scope !== currentScope()) return;
-    (request?.origin?.isConnected
-      ? request.origin
-      : fallbackRef?.current
-    )?.focus();
+    if (scope !== currentScope()) {
+      event.preventDefault();
+      return;
+    }
+    // A live receipt can reuse the DOM node after the recovery action disappears.
+    const origin = request?.origin;
+    for (const target of [
+      origin?.dataset.delivery === "awaiting" ? origin : null,
+      fallbackRef?.current,
+    ]) {
+      if (!target?.isConnected) continue;
+      target.focus({ preventScroll: true });
+      if (document.activeElement === target) {
+        event.preventDefault();
+        return;
+      }
+    }
   };
   return (
     <DeliveryRecoveryContext.Provider

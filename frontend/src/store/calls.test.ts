@@ -1209,6 +1209,12 @@ describe("multi-device fan-out", () => {
   it("recovers a lost pickup request without capturing before the grant", async () => {
     vi.useFakeTimers();
     try {
+      const mic = fakeTrack();
+      getUserMedia.mockResolvedValueOnce({
+        ...fakeStream(true),
+        getTracks: () => [mic],
+        getAudioTracks: () => [mic],
+      });
       const invitation = offer("caller", "lost-request");
       invitation.payload = JSON.stringify({
         ...JSON.parse(invitation.payload),
@@ -1216,6 +1222,8 @@ describe("multi-device fan-out", () => {
       });
       useCalls.getState().onSignal(invitation);
       const accepting = useCalls.getState().accept();
+      useCalls.getState().toggleMic();
+      expect(useCalls.getState().micOn).toBe(false);
       await vi.advanceTimersByTimeAsync(6_000);
       expect(
         signals("ringing").filter(
@@ -1232,6 +1240,7 @@ describe("multi-device fan-out", () => {
         }),
       });
       await accepting;
+      expect(mic.enabled).toBe(false);
       await vi.advanceTimersByTimeAsync(6_000);
       expect(
         signals("ringing").filter(
@@ -2260,8 +2269,8 @@ describe("window sharing", () => {
       windowShareBusy: false,
     });
   });
-  it("reports restoration failure and releases capture", async () => {
-    const { sender } = await connectedVideo();
+  it("reports restoration failure, releases capture and retries the disabled camera explicitly", async () => {
+    const { camera, sender } = await connectedVideo();
     const { stream, track } = capture("window");
     vi.stubGlobal("navigator", {
       mediaDevices: { getUserMedia, getDisplayMedia: async () => stream },
@@ -2274,7 +2283,18 @@ describe("window sharing", () => {
       sharedWindow: null,
       windowShareBusy: false,
       windowShareError: "restoreFailed",
+      camOn: false,
     });
+    expect(camera.enabled).toBe(false);
+    sender.replaceTrack.mockRejectedValueOnce(new Error("still unavailable"));
+    useCalls.getState().toggleCam();
+    await flush();
+    expect(camera.enabled).toBe(false);
+    useCalls.getState().toggleCam();
+    await flush();
+    expect(sender.replaceTrack).toHaveBeenLastCalledWith(camera);
+    expect(camera.enabled).toBe(true);
+    expect(useCalls.getState().windowShareError).toBeNull();
   });
   it.each(["resolve", "reject"])(
     "ignores stale replacement %s",
@@ -2544,8 +2564,13 @@ it("records a connected incoming call once and excludes ringing time", async () 
     now.mockReturnValue(10000);
     pc.connectionState = "connected";
     pc.onconnectionstatechange?.();
-    now.mockReturnValue(15000);
+    pc.connectionState = "disconnected";
     pc.onconnectionstatechange?.();
+    expect(useCalls.getState().reconnecting).toBe(true);
+    now.mockReturnValue(15000);
+    pc.connectionState = "connected";
+    pc.onconnectionstatechange?.();
+    expect(useCalls.getState().reconnecting).toBe(false);
     now.mockReturnValue(18500);
     useCalls.getState().hangup();
     useCalls.getState().teardown();

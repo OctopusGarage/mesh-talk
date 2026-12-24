@@ -510,6 +510,13 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
       > = {};
 
       if (dataMode === "reactions-paged") {
+        reacts[`ch:${CHANNEL.channel_id}`] = [
+          {
+            target: msgs[`ch:${CHANNEL.channel_id}`][0].id!,
+            emoji: "👍",
+            who: [BOB.device_id, CAROL.device_id, SELF.device],
+          },
+        ];
         reacts[`acc:${BOB.account_id}`] = Array.from(
           { length: 200 },
           (_, index) => ({

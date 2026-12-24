@@ -103,6 +103,7 @@ function Choice({
       <ChevronDown aria-hidden="true" className="size-3 shrink-0" />
       <AppSelect
         {...props}
+        style={{ opacity: 0 }}
         className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-default"
       />
     </span>
@@ -128,6 +129,7 @@ function Options({
   const { t, i18n } = useTranslation();
   const conversation = useContext(ConversationRoot);
   const visibilityId = useId();
+  const historyId = useId();
   const defaultsId = useId();
   const openRelayEditor = useContext(OpenRelayEditor);
   const restoreProviderFocus = useRef(false);
@@ -327,6 +329,7 @@ function Options({
                   provider: service,
                   enabled: false,
                   preview: false,
+                  manual_draft: false,
                   compare: {},
                 })
               }
@@ -456,6 +459,7 @@ function Options({
               provider: e.target.value as Policy["provider"],
               enabled: false,
               preview: false,
+              manual_draft: false,
             });
           }}
         >
@@ -600,6 +604,12 @@ function Options({
                       "[data-language-recovery]:enabled",
                     ) ?? [],
                   ).filter((el) => {
+                    if (
+                      el.dataset.languageRecovery !== target &&
+                      (!state.draft_target ||
+                        el.dataset.languageRecovery !== state.draft_target)
+                    )
+                      return false;
                     const rect = el.getBoundingClientRect();
                     const viewport =
                       el
@@ -635,26 +645,24 @@ function Options({
               )}
             </>
           )}
-          {state.enabled && (
-            <label className={row}>
-              {t("translation.direction")}
-              <Choice
-                display={t("translation." + state.direction)}
-                value={state.direction}
-                onChange={(e) =>
-                  void update({
-                    direction: e.target.value as Policy["direction"],
-                  })
-                }
-              >
-                {(["both", "incoming", "outgoing"] as const).map((dir) => (
-                  <option key={dir} value={dir}>
-                    {t("translation." + dir)}
-                  </option>
-                ))}
-              </Choice>
-            </label>
-          )}
+          <label className={row}>
+            {t("translation.direction")}
+            <Choice
+              display={t("translation." + state.direction)}
+              value={state.direction}
+              onChange={(e) =>
+                void update({
+                  direction: e.target.value as Policy["direction"],
+                })
+              }
+            >
+              {(["both", "incoming", "outgoing"] as const).map((dir) => (
+                <option key={dir} value={dir}>
+                  {t("translation." + dir)}
+                </option>
+              ))}
+            </Choice>
+          </label>
           {relay && config && (
             <div className="space-y-1">
               <label className={row}>
@@ -665,6 +673,7 @@ function Options({
                       ? String(state.history_limit)
                       : t("translation.off")
                   }
+                  aria-describedby={historyId}
                   value={String(state.history_limit ?? 0)}
                   onChange={(e) =>
                     void update({
@@ -680,7 +689,7 @@ function Options({
                   ))}
                 </Choice>
               </label>
-              <p className="text-xs text-muted-foreground">
+              <p id={historyId} className="text-xs text-muted-foreground">
                 {t(
                   group
                     ? "translation.groupHistoryNotice"
@@ -1070,7 +1079,7 @@ function TranslationMenuItem({
         align="end"
         onCloseAutoFocus={preserveMovedFocus}
         data-testid="translation-options"
-        className="w-80 max-w-[calc(100vw-1rem)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto p-4"
+        className="translation-options w-80 p-4"
       >
         <Options
           key={state.scope}
@@ -1192,7 +1201,7 @@ export function ConversationMore({
                 first.focus();
               }
             }}
-            className="w-80 max-w-[calc(100vw-1rem)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto p-4"
+            className="translation-options w-80 p-4"
           >
             <Options
               key={state.scope}
@@ -1236,6 +1245,7 @@ export function ConversationMore({
   );
 }
 export function DraftTranslation({
+  showTab = false,
   tx,
   unsafe,
   text,
@@ -1244,6 +1254,7 @@ export function DraftTranslation({
 }: {
   tx: ReturnType<typeof useMessageTranslation>;
   unsafe?: boolean;
+  showTab?: boolean;
   text: string;
   focusEditor?: () => void;
   apply: (v: string) => void;
@@ -1267,7 +1278,7 @@ export function DraftTranslation({
   if (unsafe)
     return (
       <p role="alert" className="px-3 py-2 text-xs">
-        {t("translation.failed")}
+        {t("translation.unsafeDraft")}
       </p>
     );
   if (pending || downloading)
@@ -1326,7 +1337,7 @@ export function DraftTranslation({
             type="button"
             className="text-signal underline"
             ref={recovery}
-            data-language-recovery={result.status === 2 ? "" : undefined}
+            data-language-recovery={result.status === 2 ? target : undefined}
             onClick={(event) => {
               restore.current = event.currentTarget === document.activeElement;
               if (restore.current && focusEditor) {
@@ -1377,9 +1388,11 @@ export function DraftTranslation({
         onClick={() => apply(result.text)}
       >
         {t("translation.apply")}{" "}
-        <kbd aria-hidden="true" className="text-xs">
-          Tab
-        </kbd>
+        {showTab && (
+          <kbd aria-hidden="true" className="text-xs">
+            Tab
+          </kbd>
+        )}
       </Button>
     </div>
   );

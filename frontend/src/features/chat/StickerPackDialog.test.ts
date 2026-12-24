@@ -121,6 +121,29 @@ afterEach(async () => {
 async function click() {
   await act(async () => host.querySelector("button")!.click());
 }
+it("does not contact a publisher when media metadata is incomplete", async () => {
+  await act(async () =>
+    root.render(
+      createElement(StickerPackDialog, {
+        key: "incomplete",
+        id: "pack:cats:wave",
+        packId: "cats",
+        file: {
+          media: true,
+          fileConv: "",
+          size: wire.length,
+          mime: "image/jpeg",
+          name: "wave.jpg",
+        },
+        close: vi.fn(),
+      }),
+    ),
+  );
+  expect(host.textContent).toContain("files.unavailable");
+  await click();
+  expect(market.fetchMarketplace).not.toHaveBeenCalled();
+  expect(install).not.toHaveBeenCalled();
+});
 it("only contacts the unsubscribed publisher after install and checks membership", async () => {
   expect(host.textContent).toContain(origin.url);
   expect(market.fetchMarketplace).not.toHaveBeenCalled();

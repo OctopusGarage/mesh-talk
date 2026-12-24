@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import {
+  useLayoutEffect,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   LogOut,
   UsersRound,
@@ -12,7 +19,7 @@ import {
   Sun,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { listen } from "@tauri-apps/api/event";
+import { acknowledgeWhenReady, TrayDestination } from "@/lib/trayNavigation";
 import { Button } from "@/components/ui/button";
 import {
   Popover,
@@ -33,17 +40,41 @@ import { resolveHelpTarget } from "@/features/help/targets";
 import type { SettingsCategory } from "../settings/model";
 
 /** Secondary actions share one labeled utility menu beside connection status. */
-export function SidebarUtilities() {
+export function SidebarUtilities({ host }: { host?: HTMLElement | null } = {}) {
   const { t } = useTranslation();
   const menuTrigger = useRef<HTMLButtonElement>(null);
+  const previousFocus = useRef<HTMLElement | null>(null);
+  const dialogActive = useRef(false);
   const fromMenu = useRef(false);
   const returnToMenu = (event: Event) => {
+    if (dialogActive.current) {
+      event.preventDefault();
+      return;
+    }
     if (!fromMenu.current) return;
     fromMenu.current = false;
-    const trigger = menuTrigger.current;
-    if (!trigger?.isConnected || !trigger.getClientRects().length) return;
-    event.preventDefault();
-    trigger.focus({ preventScroll: true });
+    const previous = previousFocus.current;
+    previousFocus.current = null;
+    for (const trigger of [
+      previous,
+      menuTrigger.current,
+      document.querySelector<HTMLElement>('[data-active-workspace="true"]'),
+      document.querySelector<HTMLElement>('[data-testid="sidebar-overflow"]'),
+      document.querySelector<HTMLElement>('[data-testid="chat-shell"]'),
+    ]) {
+      if (
+        !trigger?.isConnected ||
+        !trigger.getClientRects().length ||
+        trigger.matches(":disabled,[aria-disabled=true]") ||
+        trigger.closest("[inert],[hidden],[role=dialog]")
+      )
+        continue;
+      trigger.focus({ preventScroll: true });
+      if (document.activeElement === trigger) {
+        event.preventDefault();
+        break;
+      }
+    }
   };
   const [open, setOpen] = useState(false);
   const [connectionOpen, setConnectionOpen] = useState(false);
@@ -54,41 +85,51 @@ export function SidebarUtilities() {
     category: SettingsCategory;
     controlId?: string;
   }>();
+  useLayoutEffect(() => {
+    dialogActive.current =
+      settingsOpen || connectionOpen || aboutOpen || helpOpen;
+  }, [settingsOpen, connectionOpen, aboutOpen, helpOpen]);
+  const destination = useContext(TrayDestination);
   useEffect(() => {
-    let active = true;
-    let unlisten: (() => void) | undefined;
-    void listen<string>("tray-navigate", ({ payload }) => {
-      if (
-        !active ||
-        !["diagnostics", "settings", "about", "help"].includes(payload)
-      )
-        return;
-      fromMenu.current = false;
-      setOpen(false);
-      setConnectionOpen(payload === "diagnostics");
-      setSettingsOpen(payload === "settings");
-      setAboutOpen(payload === "about");
-      setHelpOpen(payload === "help");
-      setSettingsTarget(undefined);
-    })
-      .then((stop) => {
-        if (active) unlisten = stop;
-        else stop();
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-      unlisten?.();
+    if (!destination) return;
+    const payload = destination.target;
+    const focused = document.activeElement;
+    if (
+      focused instanceof HTMLElement &&
+      focused !== document.body &&
+      !focused.closest("[role=dialog]")
+    )
+      previousFocus.current = focused;
+    fromMenu.current = true;
+    setOpen(false);
+    setConnectionOpen(payload === "diagnostics");
+    setSettingsOpen(payload === "settings");
+    setAboutOpen(payload === "about");
+    setHelpOpen(payload === "help");
+    setSettingsTarget(undefined);
+  }, [destination]);
+  useEffect(() => {
+    if (!destination) return;
+    const shown = {
+      settings: settingsOpen,
+      diagnostics: connectionOpen,
+      help: helpOpen,
+      about: aboutOpen,
     };
-  }, []);
+    if (!shown[destination.target as keyof typeof shown]) return;
+    // Lazy destinations may still be loading after the open request.
+    const selector = `[data-testid="${destination.target}-dialog"]`;
+    return acknowledgeWhenReady(destination, selector);
+  }, [destination, settingsOpen, connectionOpen, helpOpen, aboutOpen]);
   const theme = useTheme((s) => s.theme);
   const toggleTheme = useTheme((s) => s.toggle);
   const logout = useAuth((s) => s.logout);
   const helpOwner = useAuth((s) => `${s.user?.id}:${s.generation}`);
   const lockApp = useAppLock((s) => s.lock);
 
-  return (
+  const menu = (
     <>
+      {" "}
       <UpdateIndicator />
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
@@ -106,7 +147,7 @@ export function SidebarUtilities() {
         <PopoverContent
           align="start"
           side="top"
-          className="w-56 p-1.5"
+          className="w-56 max-w-[calc(100vw-1rem)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto p-1.5 [overflow-wrap:anywhere] [&_button]:whitespace-normal"
           data-testid="sidebar-overflow-menu"
         >
           <div className="grid gap-0.5">
@@ -226,6 +267,11 @@ export function SidebarUtilities() {
           </div>
         </PopoverContent>
       </Popover>
+    </>
+  );
+  return (
+    <>
+      {host === undefined ? menu : host ? createPortal(menu, host) : null}
       {connectionOpen && (
         <DiagnosticsDialog
           open

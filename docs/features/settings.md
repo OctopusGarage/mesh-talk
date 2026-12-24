@@ -681,9 +681,10 @@ Both selection panels remember the last service chosen for this account on
 this device, including after restart. The first choice is Apple on-device
 translation. Removing or replacing the selected AI profile resets the choice
 to Apple. The preference stores only a service identifier. Selecting text
-alone never uploads it. Opening the panel translates immediately with the
-remembered service. Choosing a service or target language translates again.
-With Google or an AI profile, these actions send the source to that service.
+alone never uploads it. The action names the service before activation.
+Opening the panel translates immediately with the remembered service.
+Choosing a service or target language translates again. With Google or
+an AI profile, these actions send the source to that service.
 Editing the source alone does not upload it. Press **Translate** to retry
 or translate edited text. No selection changes chat defaults.
 
@@ -691,7 +692,7 @@ In chat history, copy or select text in a visible message without protection or 
 the Mesh Talk icon to translate. The result can be copied. Only editable inputs
 support replacement. Scrolling dismisses the history icon.
 
-On macOS, Integrations controls the cross-app button. **Command-C** and
+On macOS, enable the cross-app button in Integrations. It stays off until you opt in on this device, even if you already granted Accessibility access. **Command-C** and
 accessible **Copy** menu actions can also show it after a text copy. File
 copies and concealed, transient or automatically generated clipboard formats
 are excluded. Copying alone never starts a translation. Clicking the icon
@@ -708,9 +709,9 @@ In Rex, dragging shows the icon immediately, even when the terminal program
 draws its own highlight. Click to use the accessible selection. If unavailable,
 Mesh Talk estimates the text between the two visible terminal cells. For
 single-line drags that start or end in a small blank margin, it looks inward
-for the nearest character. Multi-line drags require exact endpoints. Clicking
-the icon starts translation with your chosen service in either case. Dragging
-alone sends nothing. If the range cannot be resolved, paste
+for the nearest character. Multi-line drags require exact endpoints. Review estimated text and press **Translate** to send it. Changing the service
+or target language during review sends nothing. An accessible selection can
+translate immediately on click. Dragging alone sends nothing. If the range cannot be resolved, paste
 the text into the source field. Explicit **Select All** can also open the
 panel but never uses the entire terminal as a substitute for missing text.
 
@@ -734,7 +735,7 @@ continuing and pastes a single-line result without pressing Return.
 The input and translation are limited to 512 UTF-16 code units each.
 The clipboard is restored unless another application changes it.
 A slow connection or focus change can interrupt an edit after deletion.
-Check the terminal before retrying. History, multi-line selections and
+Check the terminal before retrying. If recovery appears, **Copy original line** retrieves the original prompt text. History, multi-line selections and
 unverified prompts still offer Copy.
 
 While signed in and unlocked, drag, double-click, press **Command-A** or
@@ -742,14 +743,25 @@ extend a selection with Shift and arrows. Menu **Select All** also works
 when the app exposes the menu action or full range through Accessibility.
 For Select All the button follows the last visible character when its bounds
 are available. Otherwise it stays near the start of the selection or editor,
-falling back to the last click in that app or the pointer. It expires after eight seconds. WeChat gestures offer the button before confirming text because its
+falling back to the last click in that app or the pointer. After eight seconds it closes unless the pointer is over it or it has accessibility focus. WeChat gestures offer the button before confirming text because its
 editor may omit accessibility attributes. Clicking it can borrow the clipboard
 for a targeted copy. The panel opens beside the selection without raising
 Mesh Talk and uses its theme colors. Click the Mesh Talk logo to preview the result
 and choose **Translate & Replace** in the panel. Option-click the logo to
-translate and replace directly on-device. Selecting all targets the entire input.
-Replacement rechecks the source and selected text before a
-targeted paste. If verification fails, copy the result manually. Replacement never sends a message.
+preview on-device without changing the preferred service. Only **Translate & Replace** or Option-Return writes to the source. Selecting all targets the entire input.
+For ordinary editors, replacement requires a focused element and a selection
+range. If the app cannot provide them, use **Copy**. Replacement rechecks
+the source, range and selected text before writing through the original editor’s
+accessibility selection. Editors without a writable selection offer Copy. Replacement
+never sends a message. Mesh Talk checks the inserted text where supported.
+If it cannot verify the change, inspect the editor before copying manually. An unedited floating panel
+closes after two minutes of inactivity. Keyboard input, clicking or scrolling
+restarts that interval. When the icon is visible, Control-Shift-Command-T opens the translation panel. Add Option for an on-device preview without changing the saved service.
+After a service or language change, use **Copy previous edit** for the last
+manual result. Switching applications hides the edited panel within the unlocked session. Returning to the same source restores copy access only.
+Closing, locking or disabling the feature clears the draft.
+If the floating button setting fails to reach the native monitor, use **Retry**
+to send the current choice again.
 
 Open **Settings → Appearance & language → Chat translation** for
 defaults on this device. In an ordinary direct chat or group, open **More →
@@ -822,7 +834,10 @@ A bare host uses
 `/v1/chat/completions`. A base path such as `/proxy/v1` gets
 `/chat/completions` appended. A complete endpoint also works. Use HTTPS
 except on localhost, 127.0.0.1 or [::1]. Redirects are disabled.
-**Test & save** sends only “Hello” as test input with a translation instruction.
+**Test & save** asks the service to translate “Hello” into Chinese. Setup accepts
+a short, recognized greeting such as “你好” or “您好”, with or without punctuation.
+An echo, unrelated reply or unrecognized variation leaves the previous profile
+unchanged. This check applies only to the setup sample.
 With a blank model, the request omits the model field. If the relay requires
 one, setup checks the same API’s model list once for an advertised `default`,
 `auto` or `auto/auto` alias, in that order. It tests that alias once and saves it

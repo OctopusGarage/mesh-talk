@@ -1,3 +1,5 @@
+import { focusWithoutScroll } from "@/components/ui/focus-restoration";
+import { useCopyFeedback } from "./useCopyFeedback";
 import { AppSelect } from "@/components/ui/app-select";
 import {
   type ComponentProps,
@@ -24,10 +26,28 @@ export function SelectionActionButton({
   className,
   ...props
 }: ComponentProps<"button">) {
+  const { options, loading } = useSelectionServices(true, false, true);
+  const { t } = useTranslation();
+  const recipient = options?.choices.find(
+    (c) => c.request.online.purpose.selection.provider === options.preferred,
+  );
+  const action = t("translation.selectionRecipient", {
+    host:
+      recipient && recipient.label !== recipient.host
+        ? recipient.label + " · " + recipient.host
+        : (recipient?.host ?? "Apple"),
+  });
   const desktop = useAppBrand((state) => state.desktop);
   return (
     <button
       {...props}
+      disabled={loading || props.disabled}
+      title={loading ? t("common.loading") : action}
+      aria-label={loading ? t("common.loading") : action}
+      onClick={(event) => {
+        if (!loading) props.onClick?.(event);
+      }}
+      data-recipient={JSON.stringify(recipient?.request.online ?? null)}
       type="button"
       className={`${className} grid size-8 place-items-center rounded-lg hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring`}
       onMouseDown={(event) => event.preventDefault()}
@@ -42,43 +62,121 @@ export function SelectionActionButton({
   );
 }
 
-export function SelectionPanel({
+export function SelectionPanel(props: ComponentProps<typeof SelectionEditor>) {
+  const owner = useAuth((s) => s.user?.id);
+  const generation = useAuth((s) => s.generation);
+  const account = useChat((s) => s.myAccountId);
+  const scope = JSON.stringify([owner, generation, account]);
+  const [initialScope] = useState(scope);
+  const retired = scope !== initialScope;
+  const { close } = props;
+  useLayoutEffect(() => {
+    if (retired) close();
+  }, [retired, close]);
+  return retired ? null : <SelectionEditor {...props} />;
+}
+
+function SelectionEditor({
+  historyContext,
   anchor,
+  authorized,
   initial,
   close,
   apply,
 }: {
+  historyContext?: string;
   anchor?: HTMLElement | null;
+  authorized?: string;
   initial: string;
   close: () => void;
   apply?: (text: string) => Promise<void>;
 }) {
   const { t, i18n } = useTranslation();
   const zh = i18n.language.startsWith("zh");
-  const { options, loading } = useSelectionServices();
+  const { options, loading, retry } = useSelectionServices();
   const [picked, setChoice] = useState<
     NonNullable<typeof options>["choices"][number] | null
   >();
   // Bind the displayed recipient to the profile revision at open. An
   // unrelated settings refresh must not silently relabel an earlier result.
-  if (picked === undefined && options)
-    setChoice(
-      options.choices.find(
-        (c) =>
-          c.request.online.purpose.selection.provider === options.preferred,
-      ) ?? null,
+  if (picked === undefined && options) {
+    const preferred = options.choices.find(
+      (c) => c.request.online.purpose.selection.provider === options.preferred,
     );
+    setChoice(
+      !authorized ||
+        authorized === JSON.stringify(preferred?.request.online ?? null)
+        ? (preferred ?? null)
+        : null,
+    );
+  }
   const choice = picked;
   // Opening and explicit menu changes authorize a single request. Neither
   // rerenders, profile refreshes nor editing the source should upload again.
   const autoTranslate = useRef(true);
   const saveTicket = useRef(0);
+  const [fellBack, setFellBack] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
+  function persistService(next: typeof picked) {
+    const ticket = ++saveTicket.current;
+    setSaveFailed(false);
+    if (options)
+      void rememberSelectionService(options, next ?? undefined).catch(() => {
+        if (saveTicket.current === ticket) setSaveFailed(true);
+      });
+  }
   const online = choice?.request.online;
-  const stale = !!choice && !options?.choices.includes(choice);
+  const stale =
+    !!choice &&
+    !options?.choices.some(
+      (item) =>
+        item.host === choice.host &&
+        JSON.stringify(item.request) === JSON.stringify(choice.request),
+    );
+  const [confirmation, setConfirmation] = useState<"replace" | "close" | null>(
+    null,
+  );
+  const discard = confirmation !== null;
+  const confirmOrigin = useRef<HTMLElement | null>(null);
+  const askToDiscard = useCallback((action: "close" | "replace") => {
+    if (!confirmOrigin.current && document.activeElement instanceof HTMLElement)
+      confirmOrigin.current = document.activeElement;
+    setConfirmation(action);
+  }, []);
+
+  function replaceTranslation() {
+    if (
+      !apply ||
+      stale ||
+      applying ||
+      pending ||
+      !output.trim() ||
+      output === initial
+    )
+      return;
+    setConfirmation(null);
+    setApplying(true);
+    void apply(output).then(close, () => {
+      setStatus(-1);
+      setApplying(false);
+    });
+  }
   const panel = useRef<HTMLDivElement>(null);
   const [input, setInput] = useState(initial);
   const [output, setOutput] = useState("");
+  const editedResult = useRef(false);
+  const [previousDraft, setPreviousDraft] = useState("");
+  const historyFull = previousDraft.length >= 32000;
+  const clearResult = useCallback(() => {
+    if (editedResult.current && output)
+      setPreviousDraft((previous) =>
+        previous ? previous + "\n\n——\n\n" + output : output,
+      );
+    editedResult.current = false;
+    setOutput("");
+  }, [output]);
+  const { status: copyStatus, copy, reset: resetCopy } = useCopyFeedback();
+  useLayoutEffect(resetCopy, [output, resetCopy]);
   const [pending, setPending] = useState(false);
   const [status, setStatus] = useState(initial ? 0 : -1);
   const [target, setTarget] = useState(
@@ -86,6 +184,23 @@ export function SelectionPanel({
   );
   const cancel = useRef<(() => void) | undefined>(undefined);
   const [applying, setApplying] = useState(false);
+  useLayoutEffect(() => {
+    if (discard || !confirmOrigin.current) return;
+    const previous = confirmOrigin.current;
+    confirmOrigin.current = null;
+    if (
+      !applying &&
+      (!document.activeElement || document.activeElement === document.body)
+    ) {
+      const target =
+        previous.isConnected &&
+        !previous.matches(":disabled") &&
+        panel.current?.contains(previous)
+          ? previous
+          : panel.current;
+      target?.focus({ preventScroll: true });
+    }
+  }, [discard, applying]);
   useLayoutEffect(() => {
     const node = panel.current!;
     const position = () => {
@@ -107,6 +222,10 @@ export function SelectionPanel({
       });
     };
     position();
+    const reposition = (event: Event) => {
+      if (!node.contains(event.target as Node)) position();
+    };
+    document.addEventListener("scroll", reposition, true);
     window.addEventListener("resize", position);
     const observer =
       typeof ResizeObserver === "undefined"
@@ -115,26 +234,72 @@ export function SelectionPanel({
     if (anchor) observer?.observe(anchor);
     return () => {
       observer?.disconnect();
+      document.removeEventListener("scroll", reposition, true);
       window.removeEventListener("resize", position);
     };
   }, [anchor]);
+  useLayoutEffect(() => {
+    const previous = document.activeElement;
+    const node = panel.current;
+    node?.focus({ preventScroll: true });
+    return () => {
+      if (
+        previous instanceof HTMLElement &&
+        previous.isConnected &&
+        node?.contains(document.activeElement)
+      )
+        previous.focus({ preventScroll: true });
+    };
+  }, []);
   useEffect(() => () => cancel.current?.(), []);
   useEffect(() => {
     if (stale) {
       cancel.current?.();
       setPending(false);
-      setOutput("");
+      if (!editedResult.current) {
+        setOutput("");
+
+        autoTranslate.current = false;
+        ++saveTicket.current;
+        setSaveFailed(false);
+        setFellBack(true);
+        setChoice(null);
+        setStatus(0);
+        if (
+          !["en", "zh-Hans", "zh-Hant", "ja", "ko", "es", "pt"].includes(target)
+        )
+          setTarget("en");
+      }
     }
-  }, [stale]);
+  }, [stale, target]);
+  const requestClose = useCallback(() => {
+    if (editedResult.current || previousDraft || input !== initial)
+      askToDiscard("close");
+    else close();
+  }, [previousDraft, input, initial, close, askToDiscard]);
+  const lastContext = useRef(historyContext);
+  useLayoutEffect(() => {
+    if (historyContext === lastContext.current) return;
+    lastContext.current = historyContext;
+    requestClose();
+  }, [historyContext, requestClose]);
   useEffect(() => {
+    // AppSelect renders its menu in a portal outside the editor.
+    function pickerOpen() {
+      return panel.current?.querySelector('select[aria-expanded="true"]');
+    }
     function escape(e: KeyboardEvent) {
-      if (!applying && e.key === "Escape") {
+      if (e.defaultPrevented || pickerOpen()) return;
+      if (!applying && !e.isComposing && e.key === "Escape") {
         e.stopPropagation();
-        close();
+        if (discard) setConfirmation(null);
+        else requestClose();
       }
     }
     function outside(e: PointerEvent) {
-      if (!applying && !panel.current?.contains(e.target as Node)) close();
+      if (pickerOpen()) return;
+      if (!applying && !panel.current?.contains(e.target as Node))
+        requestClose();
     }
     document.addEventListener("keydown", escape, true);
     document.addEventListener("pointerdown", outside, true);
@@ -142,13 +307,14 @@ export function SelectionPanel({
       document.removeEventListener("keydown", escape, true);
       document.removeEventListener("pointerdown", outside, true);
     };
-  }, [close, applying]);
+  }, [requestClose, applying, discard]);
   const translate = useCallback(
     (mode = 0) => {
-      if (stale || (online && mode !== 0)) return;
+      if (historyFull || stale || (online && mode !== 0)) return;
       cancel.current?.();
+      setFellBack(false);
       setPending(true);
-      setOutput("");
+      clearResult();
       setStatus(0);
       const scope = JSON.stringify({
         owner: useAuth.getState().user?.id,
@@ -163,6 +329,7 @@ export function SelectionPanel({
         (code, value) => {
           setPending(false);
           setStatus(code);
+          editedResult.current = false;
           setOutput(value);
         },
         true,
@@ -172,7 +339,7 @@ export function SelectionPanel({
         online?.relay_slot,
       );
     },
-    [input, target, online, stale],
+    [input, target, online, stale, clearResult, historyFull],
   );
   useEffect(() => {
     let live = true;
@@ -191,6 +358,7 @@ export function SelectionPanel({
   return createPortal(
     <div
       ref={panel}
+      tabIndex={-1}
       role="dialog"
       aria-label={t("smartAssistant.ariaAction")}
       data-testid="composer-selection-panel"
@@ -202,16 +370,46 @@ export function SelectionPanel({
         <button
           className={button + " ml-auto"}
           disabled={applying}
-          onClick={close}
+          onClick={requestClose}
         >
           {t("common.close")}
         </button>
       </div>
+      {discard && (
+        <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
+          {confirmation === "replace"
+            ? zh
+              ? "替换原文并丢弃之前编辑的译文？"
+              : "Replace the selection and discard previous edited translations?"
+            : t("notes.discardPrompt")}
+          <button
+            type="button"
+            className={button}
+            ref={focusWithoutScroll}
+            onClick={() => setConfirmation(null)}
+          >
+            {t("common.cancel")}
+          </button>
+          <button
+            type="button"
+            className={button}
+            onClick={confirmation === "replace" ? replaceTranslation : close}
+            disabled={confirmation === "replace" && stale}
+          >
+            {confirmation === "replace"
+              ? zh
+                ? "替换并丢弃"
+                : "Replace and discard"
+              : t("notes.discard")}
+          </button>
+        </div>
+      )}
       {initial && (
-        <fieldset disabled={applying} className="space-y-2">
+        <fieldset disabled={applying || discard} className="space-y-2">
           <textarea
             aria-label={zh ? "原文" : "Source"}
             rows={2}
+            readOnly={historyFull}
             value={input}
             className="block w-full resize-y rounded-md border bg-background p-2 text-sm"
             onChange={(e) => {
@@ -219,21 +417,23 @@ export function SelectionPanel({
               setPending(false);
               autoTranslate.current = false;
               setInput(e.target.value);
-              setOutput("");
+              clearResult();
               setStatus(0);
             }}
           />
           <div className="flex flex-wrap items-center gap-1">
             <AppSelect
+              disabled={historyFull || stale}
               aria-label={zh ? "目标语言" : "Target language"}
               className="rounded-md border bg-background p-1 text-xs"
               value={target}
               onChange={(e) => {
+                if (stale || historyFull) return;
                 cancel.current?.();
                 setPending(false);
                 autoTranslate.current = true;
                 setTarget(e.target.value);
-                setOutput("");
+                clearResult();
                 setStatus(0);
               }}
             >
@@ -254,13 +454,21 @@ export function SelectionPanel({
             </AppSelect>
             <button
               className={button + " bg-accent"}
-              disabled={loading || !input.trim() || pending || stale}
+              disabled={
+                historyFull || loading || !input.trim() || pending || stale
+              }
               onClick={() => translate()}
             >
               {pending ? "…" : zh ? "翻译" : "Translate"}
             </button>
             <AppSelect
+              disabled={historyFull}
               aria-label={zh ? "翻译服务" : "Translation service"}
+              title={
+                choice && !stale
+                  ? [choice.label, choice.host].join(" · ")
+                  : undefined
+              }
               className="ml-auto max-w-44 rounded-md border bg-background p-1 text-xs"
               value={
                 stale
@@ -270,7 +478,7 @@ export function SelectionPanel({
               onChange={(e) => {
                 cancel.current?.();
                 setPending(false);
-                setOutput("");
+                clearResult();
                 setStatus(0);
                 const next = options?.choices.find(
                   (c) =>
@@ -279,12 +487,7 @@ export function SelectionPanel({
                 );
                 autoTranslate.current = true;
                 setChoice(next ?? null);
-                const ticket = ++saveTicket.current;
-                setSaveFailed(false);
-                if (options)
-                  void rememberSelectionService(options, next).catch(() => {
-                    if (saveTicket.current === ticket) setSaveFailed(true);
-                  });
+                persistService(next);
                 if (
                   !next &&
                   ![
@@ -314,22 +517,56 @@ export function SelectionPanel({
                   value={c.request.online.purpose.selection.provider}
                 >
                   {c.label}
+                  {c.host !== c.label ? " · " + c.host : ""}
                 </option>
               ))}
             </AppSelect>
+            {fellBack && !choice && (
+              <p role="status">
+                {zh
+                  ? "服务已移除。点击翻译以使用 Apple 本机翻译。"
+                  : "Service removed. Press Translate to retry with Apple on device."}
+              </p>
+            )}
+            {options?.loadFailed && (
+              <div role="alert" className="text-xs">
+                {zh ? "无法读取翻译偏好。" : "Could not load preferences. "}
+                {!stale &&
+                  (choice
+                    ? (zh ? "所选文字将发送至 " : "Selected text is sent to ") +
+                      choice.host
+                    : zh
+                      ? "使用本机翻译。"
+                      : "Using on-device translation.")}
+                <button className={button} onClick={retry}>
+                  {t("common.retry")}
+                </button>
+              </div>
+            )}
             {saveFailed && (
               <div role="alert" className="text-xs">
                 {zh ? "未能保存翻译服务" : "Could not save service"}
+                {!stale && options && (
+                  <button
+                    type="button"
+                    className={button}
+                    onClick={() => persistService(choice)}
+                  >
+                    {t("common.retry")}
+                  </button>
+                )}
               </div>
             )}
             {choice && (
               <div className="w-full break-all text-xs text-muted-foreground">
                 {stale
                   ? zh
-                    ? "请重新选择服务"
-                    : "Choose the service again"
+                    ? "服务已变更。请先复制修改后的译文，再选择 Apple 本机翻译或其他服务。"
+                    : "Service changed. Copy any edits before choosing Apple on device or another service."
                   : (zh ? "翻译服务 · " : "Translation service · ") +
-                    choice.host}
+                    (choice.host === choice.label
+                      ? choice.label
+                      : choice.label + " · " + choice.host)}
               </div>
             )}
           </div>
@@ -339,22 +576,54 @@ export function SelectionPanel({
             disabled={pending}
             value={output}
             className="block w-full resize-y rounded-md border bg-muted/35 p-2 text-sm"
-            onChange={(e) => setOutput(e.target.value)}
+            onChange={(e) => {
+              autoTranslate.current = false;
+              editedResult.current = true;
+              setOutput(e.target.value);
+            }}
           />
         </fieldset>
       )}
+      {historyFull && (
+        <p role="alert">
+          {zh
+            ? "编辑记录已满。请复制记录后重新打开。"
+            : "Edit history is full. Copy your edits and reopen the panel."}
+        </p>
+      )}
+      {previousDraft && (
+        <details className="my-2 text-sm">
+          <summary className="cursor-pointer">
+            {zh ? "已编辑的译文" : "Previous edited translations"}
+          </summary>
+          <textarea
+            readOnly
+            className="w-full rounded border bg-background p-2"
+            aria-label={zh ? "已编辑的译文" : "Previous edited translations"}
+            value={previousDraft}
+            onFocus={(event) => event.currentTarget.select()}
+          />
+        </details>
+      )}
+      {copyStatus === "failed" && (
+        <p role="alert" className="my-2 text-xs text-destructive">
+          {t("common.copyFailed")}
+        </p>
+      )}
       {status !== 0 && (
         <div role="alert" className="my-2 text-xs">
-          {status === -2 ? (
-            t("common.copyFailed")
-          ) : status < 0 ? (
+          {status < 0 ? (
             zh ? (
               "原选区已变更，请重新选中文字。"
             ) : (
               "Selection changed. Select the original text again."
             )
           ) : status === 2 ? (
-            <button className={button} onClick={() => translate(2)}>
+            <button
+              disabled={historyFull || applying || discard || pending}
+              className={button}
+              onClick={() => translate(2)}
+            >
               {t("translation.download")}
             </button>
           ) : (
@@ -366,19 +635,21 @@ export function SelectionPanel({
         <div className="mt-2 flex justify-end gap-2">
           <button
             className={button}
-            disabled={!output || stale}
+            disabled={!output || pending || discard}
             onClick={() =>
-              void navigator.clipboard
-                .writeText(output)
-                .catch(() => setStatus(-2))
+              void copy(() => navigator.clipboard.writeText(output))
             }
           >
             {t("common.copy")}
           </button>
+          <span role="status" className="self-center text-xs">
+            {copyStatus === "copied" ? t("common.copied") : null}
+          </span>
           {apply && (
             <button
               className="rounded-md bg-primary px-3 py-1.5 text-xs text-primary-foreground disabled:opacity-40"
               disabled={
+                discard ||
                 stale ||
                 !output.trim() ||
                 output === initial ||
@@ -386,11 +657,8 @@ export function SelectionPanel({
                 applying
               }
               onClick={() => {
-                setApplying(true);
-                void apply(output).then(close, () => {
-                  setStatus(-1);
-                  setApplying(false);
-                });
+                if (previousDraft) askToDiscard("replace");
+                else replaceTranslation();
               }}
             >
               {zh ? "翻译并替换" : "Translate & Replace"}
@@ -404,11 +672,28 @@ export function SelectionPanel({
 }
 
 // One listener per conversation, independent of the number of virtual rows.
-export function HistorySelectionAction({
-  surface,
-}: {
+const historyAuthScope = (s: ReturnType<typeof useAuth.getState>) =>
+  JSON.stringify([s.user?.id, s.generation]);
+const historyChatScope = (s: ReturnType<typeof useChat.getState>) =>
+  JSON.stringify([s.myAccountId, s.runEpoch, s.identityEpoch]);
+type HistorySurface = {
   surface: React.RefObject<HTMLElement | null>;
-}) {
+  context?: string;
+  enabled?: boolean;
+};
+export function HistorySelectionAction(props: HistorySurface) {
+  const auth = useAuth(historyAuthScope);
+  const chat = useChat(historyChatScope);
+  const scope = JSON.stringify([auth, chat]);
+  return <ScopedHistorySelection key={scope} scope={scope} {...props} />;
+}
+
+function ScopedHistorySelection({
+  surface,
+  scope,
+  context,
+  enabled = true,
+}: HistorySurface & { scope: string }) {
   const { t } = useTranslation();
   const [selection, setSelection] = useState<{
     text: string;
@@ -418,11 +703,12 @@ export function HistorySelectionAction({
     owner: Element;
     messageCopy: boolean;
   }>();
+  const [authorized, authorize] = useState<string>();
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const root = surface.current;
-    if (!root || open) return;
+    if (!root || open || !enabled) return;
     const clear = () => setSelection(undefined);
     const update = (event: Event) => {
       if (event.defaultPrevented) return;
@@ -452,7 +738,7 @@ export function HistorySelectionAction({
       )
         return clear();
       const text = range.toString();
-      if (!text.trim() || text.length > 8000) return clear();
+      if (!text.trim() || text.length > 4000) return clear();
       const rects = range.getClientRects();
       const rect = rects[rects.length - 1];
       if (!rect) return clear();
@@ -500,7 +786,10 @@ export function HistorySelectionAction({
       root.removeEventListener("scroll", clear, true);
       window.removeEventListener("resize", clear);
     };
-  }, [surface, open]);
+  }, [surface, open, enabled, context]);
+  useLayoutEffect(() => {
+    if (!open) setSelection(undefined);
+  }, [context, enabled, open]);
   if (!selection) return null;
   return createPortal(
     <>
@@ -514,7 +803,14 @@ export function HistorySelectionAction({
           top: selection.top,
           visibility: open ? "hidden" : "visible",
         }}
-        onClick={() => {
+        onClick={(event) => {
+          const auth = useAuth.getState();
+          const chat = useChat.getState();
+          if (
+            scope !==
+            JSON.stringify([historyAuthScope(auth), historyChatScope(chat)])
+          )
+            return setSelection(undefined);
           const { owner, range, text } = selection;
           const current = window.getSelection();
           const active =
@@ -532,14 +828,39 @@ export function HistorySelectionAction({
             range.toString() !== text
           )
             return setSelection(undefined);
+          authorize(
+            event.altKey
+              ? "null"
+              : (button.current?.dataset.recipient ?? "null"),
+          );
           setOpen(true);
         }}
       />
       {open && (
         <SelectionPanel
           anchor={button.current}
+          authorized={authorized}
           initial={selection.text}
+          historyContext={context}
           close={() => {
+            const owner = selection.owner;
+            if (
+              owner instanceof HTMLElement &&
+              surface.current?.contains(owner)
+            ) {
+              const temporary = !owner.hasAttribute("tabindex");
+              if (temporary) owner.tabIndex = -1;
+              owner.focus({ preventScroll: true });
+              if (temporary) {
+                const restore = () => {
+                  if (owner.getAttribute("tabindex") === "-1")
+                    owner.removeAttribute("tabindex");
+                };
+                if (document.activeElement === owner)
+                  owner.addEventListener("blur", restore, { once: true });
+                else restore();
+              }
+            }
             setOpen(false);
             setSelection(undefined);
           }}

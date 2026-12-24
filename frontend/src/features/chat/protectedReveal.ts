@@ -6,6 +6,7 @@ export function createProtectedReveal(options: {
   current: () => boolean;
   foreground: () => boolean;
   nativeAuthentication: boolean;
+  expiresAtMs?: number | null;
   disposeBody?: (body: string) => void;
   changed: (state: {
     text: string | null;
@@ -16,7 +17,7 @@ export function createProtectedReveal(options: {
 }) {
   let epoch = 0;
   let requestAbort: AbortController | null = null;
-  let timer: ReturnType<typeof setInterval> | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   let body: string | null = null;
   let wallDeadline = 0;
   let monotonicDeadline = 0;
@@ -27,8 +28,9 @@ export function createProtectedReveal(options: {
   const remainingMs = () =>
     Math.min(wallDeadline - Date.now(), monotonicDeadline - performance.now());
   const startDeadline = () => {
-    wallDeadline = Date.now() + duration;
-    monotonicDeadline = performance.now() + duration;
+    const now = Date.now();
+    wallDeadline = Math.min(now + duration, options.expiresAtMs ?? Infinity);
+    monotonicDeadline = performance.now() + (wallDeadline - now);
   };
   const publish = () =>
     options.changed({
@@ -37,19 +39,20 @@ export function createProtectedReveal(options: {
       pending,
       error: failed,
     });
-  const hide = () => {
+  const conceal = (failure: boolean) => {
     epoch++;
     requestAbort?.abort();
     requestAbort = null;
-    clearInterval(timer);
+    clearTimeout(timer);
     if (body !== null) options.disposeBody?.(body);
     body = null;
     visible = false;
     wallDeadline = monotonicDeadline = 0;
     pending = false;
-    failed = false;
+    failed = failure;
     publish();
   };
+  const hide = () => conceal(false);
   const focus = () => {
     if (!options.current() || (body !== null && remainingMs() <= 0)) {
       hide();
@@ -63,12 +66,18 @@ export function createProtectedReveal(options: {
   };
   return {
     hide,
+    decodeFailed(url: string) {
+      if (body === url && visible) conceal(true);
+    },
     blur() {
       if (visible || !options.nativeAuthentication) hide();
     },
     focus,
     async reveal() {
       hide();
+      const expired = () =>
+        options.expiresAtMs != null && !(options.expiresAtMs > Date.now());
+      if (expired()) return;
       const request = epoch;
       const abort = new AbortController();
       requestAbort = abort;
@@ -76,27 +85,39 @@ export function createProtectedReveal(options: {
       publish();
       try {
         const result = await options.reveal(abort.signal);
-        if (request !== epoch || !options.current()) {
+        if (request !== epoch || !options.current() || expired()) {
           options.disposeBody?.(result.text);
+          if (request === epoch) hide();
           return;
         }
         pending = false;
+        if (
+          !Number.isSafeInteger(result.visible_for_ms) ||
+          result.visible_for_ms <= 0
+        ) {
+          options.disposeBody?.(result.text);
+          conceal(true);
+          return;
+        }
         body = result.text;
-        duration = Math.min(30000, Math.max(0, result.visible_for_ms));
+        duration = Math.min(30000, result.visible_for_ms);
         // A native prompt can resolve before the focus event. Keep its result local
         // for at most thirty seconds, then start the visible lifetime on focus.
         startDeadline();
         visible = options.foreground();
-        timer = setInterval(() => {
+        const check = () => {
           if (
             !options.current() ||
             remainingMs() <= 0 ||
             (visible && !options.foreground())
           )
             hide();
-          else publish();
-        }, 250);
-        publish();
+          else {
+            timer = setTimeout(check, Math.min(250, Math.ceil(remainingMs())));
+            publish();
+          }
+        };
+        check();
       } catch {
         if (request !== epoch || !options.current()) return;
         pending = false;

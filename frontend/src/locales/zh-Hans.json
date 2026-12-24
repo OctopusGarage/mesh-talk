@@ -97,8 +97,8 @@
     "history": "上下文消息数",
     "historyNotice": "私聊时会向此 AI 服务发送双方的历史消息，即使只翻译一个方向。可能产生额外费用。",
     "groupHistoryNotice": "仅对本群生效。即使只翻译一个方向，也会向此 AI 服务发送多位群成员的历史消息，可能产生额外费用。",
-    "groupHistoryOnce": "发送最近最多 5 条群消息给 AI 翻译一次",
-    "historyOnce": "结合双方最近 5 条消息翻译一次",
+    "groupHistoryOnce": "仅本次向 AI 分享多位群成员的最多 5 条历史消息用于翻译",
+    "historyOnce": "向此 AI 服务发送双方最多 5 条历史消息，仅用于本次翻译",
     "historyWindow": "按最近消息条数取上下文，不限时间间隔。跳过的消息仍占名额。回复只附带范围内被引用的消息。",
     "historyUsed": "已附带历史消息 · {{n}} / {{limit}}",
     "inputMode": "输入翻译",
@@ -107,7 +107,7 @@
     "apply": "使用译文",
     "listen": "朗读译文",
     "inherited": "跟随本机设置",
-    "reset": "跟随本机设置",
+    "reset": "恢复本机默认设置",
     "on": "开",
     "local": "译文仅自己可见。",
     "provider": "翻译服务",
@@ -123,7 +123,7 @@
     "model": "模型（可选）",
     "relayProbe": "测试目标 · {{host}}",
     "relayError_storage": "无法保存到本机，请检查磁盘空间和写入权限。",
-    "relayError_echo": "服务原样返回了测试文本，请检查模型后重试。",
+    "relayError_echo": "服务未将“Hello”译成可识别的中文问候语，请检查模型后重试。",
     "relayError_session": "会话或翻译配置已变更，请重新打开设置再试。",
     "relayError_endpoint": "请用 HTTPS 或本机 HTTP 地址，去掉用户名、密码、查询参数和片段。",
     "relayDefault": "默认模型",
@@ -149,7 +149,12 @@
     "download": "下载语言包",
     "retry": "重试",
     "installed": "可用",
-    "direction": "翻译范围"
+    "direction": "翻译范围",
+    "unsafeDraft": "译文改变了链接、提及或分段。草稿未改动，请检查原文或换用其他服务。",
+    "selectionActions": "选中文本操作",
+    "retryWithoutHistory": "不带聊天记录重试",
+    "selectionRecipient": "使用 {{host}} 自动翻译选中文字",
+    "blindRetry": "重试不会包含仅授权一次的历史消息。"
   },
   "personalStatus": {
     "changed": "状态已变化。保存将覆盖当前状态，取消则保留最新状态。",
@@ -229,7 +234,7 @@
   },
   "workspace": {
     "previousRecipient": "文件已变更，请重新选择接收方。上次选择",
-    "resizeHint": "按左右方向键调整宽度。按 Esc 取消拖动或返回聊天。",
+    "resizeHint": "左键加宽右侧面板，右键缩窄。Esc 取消拖动或返回聊天。",
     "renameScopeChanged": "权限已变化，请重新打开重命名窗口，确认修改对谁可见。",
     "latestMoments": "返回最新动态",
     "showList": "展开会话列表",
@@ -283,7 +288,8 @@
     "split": "与聊天并排显示",
     "sync": "正在查找帖子…",
     "sources": "可连接设备 · {{count}}",
-    "wait": "正在等待可连接的设备"
+    "wait": "正在等待可连接的设备",
+    "fixedSplit": "加宽窗口后可调整分栏。按 Esc 返回聊天。"
   },
   "nearby": {
     "checkCopy": "检查收藏副本状态",
@@ -371,7 +377,9 @@
     "emptySaved": "还没有收藏的帖子。",
     "versions": "查看并发编辑",
     "noConflict": "没有冲突版本。",
-    "merge": "保存合并版本"
+    "merge": "保存合并版本",
+    "backToReader": "返回帖子",
+    "receiptFailed": "无法确认离线状态，请检查已收藏的帖子。"
   },
   "meshDrive": {
     "audienceSearch": "搜索可授权对象",
@@ -511,7 +519,10 @@
     "choose": "选择接收人",
     "group": "群聊",
     "queued": "「{{file}}」已加入发往「{{recipient}}」的聊天发送队列。",
-    "saved": "副本已保存"
+    "saved": "副本已保存",
+    "waitForPeer": "请重新连接设备或选择其他来源。设备上线后会自动刷新文件。",
+    "newSources": "有新设备可用，刷新以查看其文件。",
+    "resumeTop": "转到第一条结果"
   },
   "personalStickers": {
     "refreshInstalled": "表情包已安装，请刷新表情库。",
@@ -585,15 +596,17 @@
     "keys": "方向键移动光标，按住 Shift 可加大步长。按 Enter 开始或完成绘制、放置文字，按 Esc 取消当前笔画。",
     "retention": "丢弃草图、锁定应用或开始下一次通话前，请先保存或发送草图。",
     "full": "每人最多添加 128 个标记。请先撤销自己的一个标记。",
-    "export": "预览并导出 PNG"
+    "export": "预览并导出 PNG",
+    "unplaced": "未放置的文字，仅自己可见。请在关闭前复制。",
+    "unsentStroke": "这笔画还未共享。请重试或丢弃，再绘制、收起或结束白板。",
+    "localStroke": "最后一笔仅本地可见，未共享，也不会导出。"
   },
   "contactDeletion": {
     "title": "删除联系人？",
     "description": "从你所有关联设备的联系人列表移除。对方不会被屏蔽，也不影响对方的记录。 关联设备同步后才会应用此操作；旧版客户端可能需要升级。",
     "delete": "删除联系人",
-    "online": "此联系人已上线，只能删除离线联系人。",
-    "error": "无法删除联系人，请重试。",
-    "clearHistory": "同时删除聊天记录（所有关联设备）",
+    "error": "无法确认删除结果。部分更改可能已生效，请先检查联系人和聊天记录再重试。",
+    "clearHistory": "同时删除聊天记录（所有关联设备） — 这也会删除本聊天中未发送的草稿。",
     "historyHint": "不勾选会保留记录，再次打开聊天时可以查看。收藏和已导出的文件会保留。"
   },
   "privacy": {
@@ -625,7 +638,8 @@
     "revokeTitle": "撤销回复许可？",
     "revokeHelp": "隐身期间，该账号将失去私聊访问权限。历史记录会保留，共享群聊权限不变。再次主动联系会重新授予回复许可。",
     "loadError": "无法读取网络隐私设置。操作暂不可用，请重试读取已保存的策略。",
-    "saveError": "无法保存更改，原有许可仍然生效，请重试。"
+    "saveError": "无法保存更改，原有许可仍然生效，请重试。",
+    "lastKnown": "当前显示的是上次获取的设置。请重试以确认当前权限。"
   },
   "contactVisibility": {
     "section": "联系人",
@@ -633,7 +647,7 @@
     "settingsDesc": "从列表中隐藏不想看到的联系人。",
     "manage": "管理",
     "hidden": "已隐藏",
-    "add": "添加联系人",
+    "add": "隐藏联系人",
     "search": "搜索名称或账号 ID",
     "hide": "隐藏联系人",
     "restore": "恢复显示",
@@ -646,7 +660,9 @@
     "loadError": "无法载入联系人显示设置，请重试后查看联系人。",
     "saveError": "保存失败，已保存的联系人显示设置未改变。",
     "retry": "重试",
-    "allHidden": "所有联系人已隐藏，可在设置中恢复显示。"
+    "allHidden": "所有联系人都已隐藏。打开“管理隐藏的联系人”即可恢复。",
+    "initializing": "正在等待账号就绪。",
+    "restored": "已恢复联系人。"
   },
   "earlyAccess": {
     "paused": "本机已暂停所有网盘分享。可在「设置 → 应用行为 → 功能尝鲜」中恢复。",
@@ -693,7 +709,11 @@
   },
   "windowControls": {
     "minimize": "最小化",
-    "maximize": "最大化"
+    "maximize": "最大化或还原",
+    "failed": "窗口操作失败，请重试。",
+    "restore": "还原窗口",
+    "expand": "最大化",
+    "hideFailed": "未能隐藏窗口。请从托盘选择「Hide」重试。"
   },
   "avatar": {
     "privateContact": "自定义头像 · 仅自己可见",
@@ -724,7 +744,10 @@
       "zoomLabel": "缩放",
       "previewLabel": "预览",
       "viewportLabel": "拖动或使用方向键调整照片位置。按住 Shift 键可加快移动"
-    }
+    },
+    "broken": "无预览",
+    "decodeFailed": "无法打开此图片，请选择其他文件。",
+    "presetFailed": "无法打开这张照片，请重试或选择其他照片。"
   },
   "login": {
     "invalidCredentials": "用户名或密码错误",
@@ -770,7 +793,12 @@
     "retrySave": "重试保存登录凭据",
     "savingCredential": "正在保存…",
     "protectLater": "稍后处理",
-    "newUsernamePlaceholder": "设置本地用户名"
+    "newUsernamePlaceholder": "设置本地用户名",
+    "retryWhenReady": "聊天服务就绪后可重试保存登录信息。",
+    "trayUnlock": "请先解锁 Mesh Talk，再次选择该菜单项。",
+    "traySignIn": "请先登录，再次选择该菜单项。",
+    "trayUnavailable": "请使用侧栏菜单，或重试后从托盘重新选择操作。",
+    "trayEntryFailed": "托盘暂不可用。重试后，请从托盘重新选择操作。"
   },
   "sidebar": {
     "collapsePersonal": "收起「给自己发消息」",
@@ -830,7 +858,8 @@
     "unmuteGroup": "恢复群消息提醒",
     "muteFailed": "无法保存通知设置",
     "groupMuted": "群消息免打扰",
-    "mutedUnread": "{{count}} 条未读消息（免打扰）"
+    "mutedUnread": "{{count}} 条未读消息（免打扰）",
+    "mutedIndicator": "已静音群通知"
   },
   "recovery": {
     "simpleIntro": "保存账号和消息记录的副本。备份仅在你手动操作时进行。",
@@ -875,7 +904,7 @@
     "previewTitle": "备份已验证",
     "snapshotDate": "创建于 {{date}}",
     "previewCounts": "{{messages}} 条消息 · {{channels}} 个群聊 · {{files}} 个文件卡片",
-    "missingMedia": "仅恢复卡片、不含文件内容：{{count}} 个",
+    "missingMedia": "缺少内容的文件卡片：{{count}}",
     "newerMissing": "备份之后的消息可能缺失。与其他成员同步无法恢复备份中没有的群聊消息。",
     "oldDeviceRisk": "旧设备可能丢失或落入他人手中。",
     "compromiseWarning": "恢复后仍沿用旧账号身份，无法撤销旧设备。如果旧设备可能被控制，请创建新身份，并请联系人重新核验。",
@@ -892,7 +921,10 @@
     "statusUnavailable": "无法加载上次备份：{{error}}",
     "restoreHint": "如需恢复备份，请先退出登录，再在登录界面选择恢复。",
     "favoriteCounts": "{{favorites}} 项收藏 · {{files}} 个已保留的收藏附件",
-    "missingFavoriteFiles": "缺少文件内容的收藏附件：{{count}} 个"
+    "missingFavoriteFiles": "缺少文件内容的收藏附件：{{count}} 个",
+    "archiveChanged": "所选备份已更改。请重新选择并验证。",
+    "resetHint": "更换备份或密钥会清空新登录信息。",
+    "verificationCanceled": "已取消验证，未创建备份。你可以重试。"
   },
   "conversation": {
     "archivedChannel": "已归档群聊",
@@ -925,6 +957,7 @@
     "list": "会话列表",
     "dropToSend": "拖放以发送给 {{name}}",
     "clearHistory": "清空聊天记录",
+    "clearHistoryFailed": "无法清空历史记录，请重试。",
     "clearHistoryConfirm": "这会永久删除本机上这个会话的消息,无法恢复,且不影响对方的记录。",
     "noPeersHint": "Mesh-Talk 会搜索本地网络。请让两台设备连接到同一个局域网。",
     "earlierMessages": "收到较早的消息",
@@ -1000,14 +1033,18 @@
     "pending": "正在等待对方同意自由撤回",
     "incoming": "对方申请开启自由撤回，点击查看",
     "syncing": "正在同步撤回规则…",
-    "failed": "无法确认撤回规则，点击重试",
+    "failed": "无法验证撤回规则。请在撤回设置中重试。",
     "error": "更改失败或规则已更新，请确认当前状态后重试。",
     "request": "申请开启",
     "accept": "同意并开启",
     "decline": "拒绝",
     "cancel": "取消申请",
     "stop": "停止自由撤回",
-    "enable": "确认在群内开启"
+    "enable": "确认在群内开启",
+    "lastKnown": "上次验证的规则：{{notice}}",
+    "retryCheck": "无法验证撤回规则。请选择“重试”再次检查。",
+    "windowClosed": "已超过两分钟撤回时限。",
+    "unavailable": "这条消息已无法撤回。"
   },
   "message": {
     "source": {
@@ -1096,7 +1133,13 @@
     "reactionsEmpty": "暂无回应",
     "reactionsStart": "从头查看",
     "reactionsNext": "下一页",
-    "reactionsMore": "更多回应"
+    "reactionsMore": "更多回应",
+    "reactionMine": "{{emoji}} · 共 {{count}} 人，含你",
+    "reactionTotal": "{{emoji}} · 共 {{count}} 人，你未回应",
+    "reactionsPrivacy": "✓ 表示你回应过。其他人的姓名不显示。",
+    "extraTimesUnavailable": "部分补充时间信息暂不可用。",
+    "recallDescription": "请求为本聊天中的所有人撤回这条消息？其他人可能仍保留副本。",
+    "recallFailed": "无法请求撤回，请重试或取消。"
   },
   "transfer": {
     "preparing": "正在准备文件…",
@@ -1127,7 +1170,12 @@
     "custom": "自定义 (MiB)",
     "hint": "留空使用系统类型。默认仅自己的关联设备可见。",
     "limitHint": "开启附件同步后，对「发送给自己」生效。超过上限的文件可手动下载。",
-    "error": "设备设置操作失败，请重试。"
+    "error": "设备设置操作失败，请重试。",
+    "currentLimit": "当前限制：{{value}}",
+    "limitRange": "请输入 1 至 1048576 之间的整数，单位为 MiB。",
+    "savedLimit": "当前限制为 {{limit}}，更改保存后生效。",
+    "unsavedLimit": "自定义下载上限尚未保存。",
+    "savingLimit": "正在保存下载上限…"
   },
   "direct": {
     "wholeFile": "验证完整文件",
@@ -1169,7 +1217,12 @@
     "cancelled": "已取消",
     "sent": "对方已保存",
     "saved": "文件已保存",
-    "failed": "直传失败，请检查双方的连接、应用版本和保存位置。"
+    "failed": "直传失败，请检查双方的连接、应用版本和保存位置。",
+    "actionFailed": "操作失败，请重试。",
+    "refreshFailed": "无法刷新传输列表，当前信息可能已过期。",
+    "chooseDevice": "请选择接收设备",
+    "queued": "已加入加密下载队列",
+    "probeFailed": "未能检查所有下载来源。"
   },
   "composer": {
     "expireAfterSend": "发送后到期",
@@ -1208,7 +1261,22 @@
     "cancelReply": "取消回复",
     "tools": "消息工具",
     "queuing": "正在保存消息…",
-    "cameraMenu": "相机"
+    "cameraMenu": "相机",
+    "recoverFirst": "请先将一条旧消息追加到草稿或关闭后再发送新文字。",
+    "filesFirst": "先发送文件，文字会保留在草稿中。",
+    "sendFiles": "发送文件",
+    "pasteFull": "各聊天暂存的粘贴文件已达上限（64 个或 2 GiB）。请发送或移除文件，或使用附件按钮。",
+    "appendRecalled": "追加到草稿",
+    "confirmFilePolicy": "按各文件标明的保护和过期设置发送，即使与当前选择不同。",
+    "staging": "正在准备附件…",
+    "preferencesFailed": "无法加载聊天设置，请重试后继续编辑。",
+    "replyUnavailable": "原消息暂不可用。请等待加载，或取消回复后单独发送。",
+    "replyLimit": "已有 32 个聊天待回复，请先发送或取消一个回复。",
+    "pasteTooLarge": "粘贴的文件不能超过 64 MiB，更大的文件请用「附件」发送。",
+    "pickerHandoff": "在选择器中确认文件或文件夹后会立即发送。",
+    "fileNotQueued": "无法准备附件，请检查文件后重试。",
+    "previousMentions": "上一页候选人",
+    "nextMentions": "下一页候选人"
   },
   "screenshot": {
     "trigger": "截图",
@@ -1222,9 +1290,9 @@
     "colorValue": "颜色 {{color}}",
     "strokeWidth": "线条粗细",
     "strokeValue": "{{width}} 像素线条",
-    "confirm": "完成并添加到消息",
+    "confirm": "复制到剪贴板并添加到消息",
     "editorTitle": "截图",
-    "editorHint": "拖动选择区域。Enter 完成 · Esc 取消",
+    "editorHint": "拖动选区，或按 Ctrl/⌘+A 全选。方向键移动，Shift+方向键缩放。回车确认，Esc 取消。",
     "editorHintSelected": "标注已选区域，然后发送。",
     "invalidImage": "无法打开截取的图像，请重试。",
     "unavailable": "当前桌面会话无法使用截图功能。",
@@ -1240,15 +1308,15 @@
     "send": "发送截图",
     "shortcuts": {
       "recording": "请按快捷键…",
-      "recordingHint": "请按修饰键与字母、数字或功能键；Esc 取消。",
+      "recordingHint": "按住 Ctrl、Alt 或 ⌘，再按字母、数字或 F1–F12。按 Esc 取消。",
       "bindingHint": "点击修改，仅保存在本设备。",
       "unassigned": "未设置",
       "clear": "清除快捷键",
       "clearAction": "清除“{{action}}”的快捷键",
-      "invalid": "请使用修饰键搭配字母、数字或 F1–F12。",
+      "invalid": "不能只用 Shift。请用 Ctrl、Alt 或 ⌘ 搭配字母、数字或 F1–F12。",
       "reserved": "该快捷键用于编辑或系统操作，请选择其他组合。",
       "duplicate": "请为每个操作设置不同的快捷键。",
-      "empty": "请先设置至少一个快捷键，再启用全局触发。",
+      "empty": "请保留至少一个截图快捷键，或先关闭全局快捷键。",
       "globalTitle": "允许全局截图快捷键",
       "globalDescription": "其他应用在前台时也可触发。Mesh-Talk 需要保持运行且已解锁。",
       "checking": "正在检查全局快捷键…",
@@ -1259,8 +1327,14 @@
       "registrationFailed": "无法注册全局快捷键。请修改按键或解除其他应用的占用后重试。",
       "scopeApp": "应用内",
       "scopeGlobal": "全局",
-      "chooseConversation": "请先选择聊天，再使用截图。"
-    }
+      "chooseConversation": "请先选择聊天，再使用截图。",
+      "ready": "可以录入了。全局快捷键已暂停。"
+    },
+    "placeText": "点击选区放置文字，或在输入框按回车放到中间附近。不需要时请清空文字再完成。",
+    "drawKeys": "方向键移动 · Shift 移动 10 像素 · 空格开始或完成标注 · Esc 取消标注",
+    "stageFailed": "已复制到剪贴板，但未能添加截图。请重试或粘贴到聊天中。",
+    "copyFailed": "无法生成或复制截图。请检查剪贴板权限后重试。",
+    "confirmAgain": "已停止添加附件。请检查剪贴板，重新确认以添加。"
   },
   "settings": {
     "search": "搜索设置",
@@ -1311,7 +1385,7 @@
     "natureWallpapers": "选择风景壁纸",
     "downloadFolder": "下载文件夹",
     "downloadFolderDesc": "除非你选择其他文件夹，否则附件会保存在系统的下载文件夹中。",
-    "downloadFolderSet": "接收的文件将自动保存到此处。",
+    "downloadFolderSet": "接收文件的保存位置。仍按接收设置决定是否询问。",
     "chooseFolder": "选择文件夹",
     "changeFolder": "更改",
     "sectionChat": "聊天记录",
@@ -1577,7 +1651,19 @@
     "applyPreset": "应用预设",
     "protectionOn": "开启",
     "protectionOff": "关闭",
-    "presetNotApplied": "所选预设尚未应用。"
+    "presetNotApplied": "所选预设尚未应用。",
+    "resolvePreset": "请先应用或取消预设，再修改锁定和剪贴板设置。",
+    "originRequiresBridge": "请先启用通过邮局发现设备。",
+    "sharersRequireFiles": "请先启用文件协助。",
+    "turnAlternateReset": "选择默认值或将备用邮局设为主邮局，会清空备用选择。",
+    "stopPreview": "停止试听",
+    "assistanceRequired": "开启协助后才能代存消息。已保留原有设置。",
+    "callsRequired": "请先开启语音和视频通话。",
+    "turnRequires": "需要开启 · {{items}}",
+    "stopHosting": "停止代存并清除已代存的消息",
+    "savingFolder": "正在保存下载目录…",
+    "savingReceive": "正在保存接收设置…",
+    "changeDownloadFolder": "更改下载文件夹"
   },
   "search": {
     "title": "搜索消息",
@@ -1596,7 +1682,7 @@
   "history": {
     "trigger": "聊天记录",
     "title": "聊天记录",
-    "description": "搜索并浏览你与 {{name}} 的全部会话内容。",
+    "description": "搜索与 {{name}} 的近期消息。",
     "searchPlaceholder": "在本会话中查找…",
     "tabAll": "全部",
     "tabMedia": "媒体",
@@ -1606,8 +1692,8 @@
     "emptyMedia": "还没有图片或视频。",
     "emptyFiles": "还没有文件。",
     "emptyLinks": "还没有链接。",
-    "noMatches": "本会话中没有匹配项。",
-    "loadOlder": "加载更早消息",
+    "noMatches": "在本次搜索的近期本地消息中没有找到匹配项。",
+    "loadOlder": "同步更早的消息",
     "retryRemote": "重试历史记录请求",
     "remote_loading": "正在获取最近消息…",
     "remote_page": "已收到一页历史记录。最多显示 500 条本地消息。",
@@ -1616,7 +1702,10 @@
     "remote_offline": "历史记录来源已离线，可手动重试。",
     "remote_reset": "历史记录范围已变更，请重试以重新开始。",
     "remote_unsupported": "此节点不支持历史记录分页。",
-    "retryRecent": "重新获取最近消息"
+    "retryRecent": "重新获取最近消息",
+    "localScope": "仅搜索本机最近 {{count}} 条消息。",
+    "remotePaused": "聊天服务就绪后将恢复历史记录请求。",
+    "localPaused": "聊天就绪后将刷新本地记录。"
   },
   "files": {
     "relayNotice": {
@@ -1710,6 +1799,11 @@
     "playVideo": "播放视频",
     "imageUnsupported": "这张图片无法在此预览,请用「保存」打开。",
     "description": "在对话中与你分享的附件。",
+    "allFiles": "全部",
+    "pendingFiles": "待批准",
+    "failedFiles": "失败",
+    "stopReceiving": "停止接收",
+    "savedFiles": "已保存",
     "searchPlaceholder": "搜索文件或发送者…",
     "noMatches": "没有匹配的文件。",
     "folderUnknown": "无法获取文件夹",
@@ -1729,7 +1823,8 @@
     "recognizingText": "正在识别文字…",
     "noTextFound": "未发现文字",
     "textRecognitionFailed": "文字识别失败，请重试",
-    "copyAllText": "复制全部文字"
+    "copyAllText": "复制全部文字",
+    "videoPolicy": "视频使用单独设置，即使文件需要确认也适用。若对某个联系人设置先询问，也不会自动接收对方的视频。"
   },
   "linkDevice": {
     "phone": "连接手机",
@@ -1775,14 +1870,14 @@
     "thisAccount": "本设备的账户：",
     "addDevice": "保留本机账号，让另一台设备加入",
     "showCode": "显示代码，在另一台设备输入",
-    "showOnOther": "在另一台设备的登录页或现有账号中选择“关联设备”，输入此处的验证码，即可使用这台设备的账号，无需先创建账号。",
+    "showOnOther": "在另一台设备的登录页选择“使用另一台设备上的账号”，或在已有账号中选择“关联设备”，再输入此处的验证码。",
     "qrHint": "请在另一台设备输入此代码。本窗口需保持打开，代码两分钟后过期。",
     "enterCodeHint": "在你的另一台设备上输入下方的配对码。",
     "haveCode": "本机改用另一台设备的账号",
     "pickDevice": "选择设备…",
     "device": "设备",
     "pairingCode": "配对码",
-    "linked": "关联成功！两台设备使用相同的登录名和密码。",
+    "linked": "已关联！使用相同密码前，请在设备设置中检查登录信息同步状态。",
     "linkFailed": "关联失败：{{error}}",
     "lostDevice": "设备丢失或被入侵？",
     "rotateIdentity": "轮换到一个全新的账户身份。",
@@ -1840,7 +1935,14 @@
     "draftsUnmapped": "有 {{count}} 条本地草稿无法对应到账号或群组，已保留在本机。",
     "documentsUpgrade": "请更新两台设备，以同步草稿、已读状态和资源库。",
     "documentsDisabled": "其中一台设备已关闭附加账号数据同步。",
-    "documentsError": "附加账号数据暂未同步成功。请保持两端应用开启后重试。"
+    "documentsError": "附加账号数据暂未同步成功。请保持两端应用开启后重试。",
+    "codeExpired": "配对码显示时间已到。若设备尚未关联，请生成新码。",
+    "rekeyScope": "本机会使用新的账号身份。其他设备保留旧身份和已有副本，联系人会看到新账号。请重新关联所有可信设备。无法单独撤销一台已关联电脑。",
+    "gatewayStillActive": "这台手机仍有访问权限，请重试撤销。",
+    "gatewayRemoved": "已在此网关撤销授权。离线电脑同步前仍可能允许这部手机访问。",
+    "gatewayUnknown": "无法确认手机访问权限，请刷新核对。",
+    "cancelCode": "取消配对码",
+    "cancelFailed": "取消配对码失败，请重试。"
   },
   "call": {
     "historyOutgoing": "已拨",
@@ -1874,7 +1976,7 @@
     "windowSharing": "正在共享窗口",
     "windowRequired": "请选择一个窗口进行共享。",
     "shareFailed": "无法共享窗口。请检查屏幕采集权限后重试。",
-    "restoreFailed": "共享已停止，无法恢复摄像头。",
+    "restoreFailed": "共享已停止。可继续语音通话，或重新打开摄像头重试。",
     "cameraOff": "关闭摄像头",
     "cameraOn": "打开摄像头",
     "audioOnly": "仅语音",
@@ -1891,7 +1993,7 @@
     "connectionHint": "请保持双方应用打开，检查呼叫信令是否可达，以及 WebRTC 能否连接对方设备或站点的 TURN 服务。",
     "runtimeHint": "此安装版本的网页引擎缺少 WebRTC 支持，无法进行语音或视频通话。",
     "captureHint": "无法使用麦克风。请检查系统权限和设备连接后重试。",
-    "timeoutHint": "对方未及时接听，或媒体连接未能建立。请检查连接后重试。",
+    "timeoutHint": "通话在接听或连接前超时，请重试。",
     "checkConnection": "检查连接",
     "retry": "重试",
     "technicalDetails": "技术详情",
@@ -1901,7 +2003,12 @@
       "digital": "数码铃声",
       "mesh": "寻呼",
       "marimba": "马林巴"
-    }
+    },
+    "resumePlayback": "恢复通话音视频",
+    "resumePreview": "恢复预览",
+    "shareUnavailable": "本次通话无法共享窗口。",
+    "reconnecting": "连接中断，正在重连…",
+    "restoreWaiting": "连接和共享功能就绪后可重试摄像头。"
   },
   "diagnostics": {
     "resources": {
@@ -1909,7 +2016,7 @@
       "description": "启用且面板可见时，采集 Mesh Talk 主进程和可识别的子进程。",
       "start": "开始采样",
       "stop": "停止采样",
-      "unavailable": "无法读取进程计数。可停止后重新采样。",
+      "unavailable": "无法读取进程计数器。请重新开始采样。",
       "cpu": "CPU（以单个逻辑核心计）",
       "memory": "常驻内存",
       "writes": "已观测进程的磁盘写入字节数",
@@ -2039,13 +2146,16 @@
     "troubleshootHint": "如果看不到对方，可能是防火墙拦截了局域网发现。请放行 UDP {{udp}}（组播发现）和 TCP {{tcp}}（本次会话），并确保两台设备在同一网络。",
     "macosFirewall": "系统设置 → 网络 → 防火墙：允许 Mesh-Talk 接收传入连接，或在受信任的局域网中关闭防火墙。",
     "rescan": "立即广播",
-    "rescanned": "已广播",
+    "rescanned": "已请求广播",
     "rescanHint": "立即重新广播本设备并重新扫描局域网。",
     "loading": "正在加载连接信息…",
     "networkLoadFailed": "无法加载网络信息：{{error}}",
     "environmentLoadFailed": "无法加载环境信息：{{error}}",
     "peersLoadFailed": "无法刷新节点：{{error}}",
-    "actionFailed": "操作失败：{{error}}"
+    "actionFailed": "操作失败：{{error}}",
+    "summarySaved": "已保存支持摘要。",
+    "portsUnavailable": "防火墙命令需要当前 UDP 和 TCP 端口。请重试读取。",
+    "samplingInterval": "每 3 秒采样一次。隐藏监视器会重置观察计数。"
   },
   "verify": {
     "trigger": "验证安全码",
@@ -2066,7 +2176,8 @@
     "unknown": "未知",
     "previousFingerprint": "之前：{{fingerprint}}",
     "currentFingerprint": "当前：{{fingerprint}}",
-    "noDeviceChanges": "没有已记录的设备变更。"
+    "noDeviceChanges": "没有已记录的设备变更。",
+    "unavailable": "无法读取验证记录。"
   },
   "members": {
     "rosterFailed": "成员列表可能已过期。",
@@ -2129,7 +2240,11 @@
     "detailsReconciling": "正在核对群资料，当前显示最后确认的策略。",
     "historyUnavailable": "尚未取得群历史记录策略。请保持一台关联设备在线，然后重试。",
     "deleteLeaveHistory": "同时删除聊天记录并移出列表（所有关联设备）",
-    "savedLeaveOptions": "退出正在处理中，将使用本次请求保存的选项。"
+    "savedLeaveOptions": "退出正在处理中，将使用本次请求保存的选项。",
+    "historyReadOnly": "仅可查看。修改历史记录共享设置需要群主权限。",
+    "sharingMembership": "共享选项仅对已加入的本机成员开放。请查看聊天邀请，或在已加入的设备上重新打开设置。",
+    "inviteAction": "邀请入群",
+    "sharingPermissionError": "未能更改临时文件共享权限，请重试。"
   },
   "temporary": {
     "settings": "临时聊天设置",
@@ -2150,7 +2265,10 @@
     "end": "立即结束会话",
     "confirm": "确定为所有人结束会话？离线设备收到通知后会清理记录。另存的副本可能保留，此操作无法撤销。",
     "idleRule": "连续 {{duration}} 无新消息",
-    "expires": "{{date}} 到期"
+    "expires": "{{date}} 到期",
+    "titleConflict": "名称已改为“{{title}}”。请核对草稿后再保存。",
+    "keepDraft": "继续编辑我的草稿",
+    "titleBeforeChat": "私聊前请先保存或放弃群名修改。"
   },
   "createChannel": {
     "trigger": "新建频道",
@@ -2227,7 +2345,8 @@
       "finishTransfers": "请先完成当前文件传输，再安装更新。",
       "saveDraftsFailed": "草稿未能保存。请重试后再重启。",
       "automaticWindowsHelp": "Windows 安装器将关闭 {{appName}}，并在更新后重新打开。若取消安装，请重新打开 {{appName}} 后重试。"
-    }
+    },
+    "sourceFailed": "无法打开链接，请重试或复制地址。"
   },
   "offlineConnect": {
     "trigger": "无网直连引导",
@@ -2239,15 +2358,18 @@
     "hostWin": "Windows：设置 → 网络和 Internet → 移动热点。",
     "hostLinux": "Linux：网络菜单 → 开启 Wi-Fi 热点。",
     "joinTitle": "另一台连上这个热点",
-    "joinBody": "把第二台设备连到这个热点，然后重新打开 Mesh-Talk。几秒内双方就会出现在彼此的列表里——也可以打开网络诊断点「重新扫描」。",
+    "joinBody": "让第二台设备连接该热点并重新打开 Mesh-Talk。若设备未出现，请在两台设备上选择“{{action}}”。",
     "wiredNote": "完全没有 Wi-Fi？两台设备之间用网线或 USB 网络共享，效果一样。",
     "gotIt": "知道了",
     "manualTitle": "通过地址连接",
-    "manualBody": "已连接 VPN 或其他可达网络？输入对方设备的 IP 地址或主机名。Mesh-Talk 会先验证设备身份。",
+    "manualBody": "输入对方设备的 IP 地址或主机名。指定发现端口时使用 主机:端口 或 [IPv6]:端口。需已有可用路由，例如 VPN。",
     "manualAddress": "设备 IP 地址或主机名",
     "manualPlaceholder": "100.x.x.x 或 device.example",
     "manualProbe": "查找设备",
-    "manualSent": "已发送发现请求。设备回应并通过身份验证后会显示。"
+    "manualSent": "发现请求已排队。设备回复并通过身份验证后才会显示。",
+    "probeFailed": "请检查地址和网络连接后重试。",
+    "probeBlocked": "发现请求被阻止。请检查隐身模式、发现范围和网络权限。",
+    "probeInvalid": "请输入 IP 地址或主机名，不要包含网址协议或路径。可选端口范围为 1–65535。"
   },
   "profile": {
     "discard": "放弃修改",
@@ -2284,7 +2406,7 @@
     "connectIntro": "Mesh-Talk 会发现同一本地网络中的其他人。两台设备都需要保持打开并连接网络。",
     "sameNetworkTitle": "连接到同一网络",
     "sameNetworkBody": "将两台设备连接到同一 Wi-Fi 或有线网络，然后立即广播此设备以相互发现。",
-    "announceFeedback": "此设备已广播。请在两台设备上保持 Mesh-Talk 打开，等待相互发现。",
+    "announceFeedback": "已请求发现设备。请在两台设备上保持 Mesh-Talk 开启，等待互相发现。",
     "noSharedNetwork": "没有共享网络？",
     "emptyConversation": "发送一条消息，开始对话。",
     "settingsNav": "设置分类",
@@ -2363,7 +2485,13 @@
     "wrongType": "此 ZIP 属于其他资源库类型。",
     "listingMismatch": "下载的资源包与市场条目不一致。",
     "rightsPending": "图片使用权待审核",
-    "idConflict": "其他类型的资源库已使用这个资源包 ID。"
+    "idConflict": "其他类型的资源库已使用这个资源包 ID。",
+    "versionUnknown": "版本未知",
+    "emptyThemes": "当前来源没有可用主题。",
+    "confirmRemoveSource": "确认移除",
+    "openMarketWebsite": "打开市场网站 ↗",
+    "applyThemeHint": "请前往「外观与语言 → 主题」选择已安装的主题。",
+    "installing": "正在安装…"
   },
   "memberProfile": {
     "registrationOrigin": "注册邮局",
@@ -2474,7 +2602,14 @@
     "workdayScheduleDescription": "Automatically allow control only during this local time window.",
     "scheduleStart": "Start time",
     "scheduleEnd": "End time",
-    "scheduleWorkdays": "Applies to selected days in this computer's local time zone."
+    "scheduleWorkdays": "Applies to selected days in this computer's local time zone.",
+    "restartWindow": "重启后仍允许访问需先选择“{{window}}”。保存的授权持续到手动撤销。",
+    "revoking": "正在撤销已保存的授权…",
+    "revokeFailed": "共享已停止。重新登录后授权可能恢复，请重试撤销。",
+    "allDisplays": "包含所有当前显示器。如需仅共享一台，请使用上方的临时授权。",
+    "scheduleDayError": "请至少选择一天。计划未更改。",
+    "scheduleTimeError": "开始时间必须早于结束时间，已保存的时间未更改。",
+    "unchanged": "仍在共享原来的屏幕。"
   },
   "personal": {
     "ownSafetyNumber": "查看我的安全码",
@@ -2490,7 +2625,8 @@
     "linkedDevice": "已关联设备",
     "noOtherDevices": "尚无其他已关联设备",
     "devicesLoading": "正在加载已关联设备…",
-    "devicesFailed": "无法加载已关联设备，稍后将自动重试。"
+    "devicesFailed": "无法加载已关联设备，稍后将自动重试。",
+    "inactiveDevices": "部分长期离线的设备在此隐藏，仍保持关联。"
   },
   "help": {
     "title": "帮助",
@@ -2505,7 +2641,8 @@
     "openSettings": "打开{{category}}",
     "openDiagnostics": "打开连接诊断",
     "online": "在线阅读",
-    "linkFailed": "无法打开链接。请重试，或在浏览器中打开在线手册。"
+    "linkFailed": "无法打开链接。请重试，或在浏览器中打开在线手册。",
+    "external": "在浏览器中打开 {{host}}"
   },
   "permissions": {
     "more": "更多选项",
@@ -2605,7 +2742,10 @@
     "activityAccepted": "已接受",
     "activityRetried": "已重试",
     "grantedConversations_one": "已授权 {{count}} 个会话",
-    "grantedConversations_other": "已授权 {{count}} 个会话"
+    "grantedConversations_other": "已授权 {{count}} 个会话",
+    "clearScope": "关闭访问并清空所有选择",
+    "accessChanges": "关闭访问会保留已选会话。开启期间，更改会立即生效。",
+    "unconfirmed": "当前访问权限未知。更改前请重试以确认权限。"
   },
   "lanReview": {
     "title": "分享局域网查看链接",
@@ -2680,14 +2820,20 @@
       "card_only": "仅保留文件卡片",
       "expired": "已过期",
       "failed": "复制失败"
-    }
+    },
+    "replaceSaved": "用我的草稿替换已保存的标题、描述和备注",
+    "savedCopy": "收藏副本",
+    "noCopy": "复制已停止，仅保存了文件卡片。可重试离线保存。",
+    "searchByName": "按文件名搜索"
   },
   "drafts": {
     "label": "[草稿]",
     "loading": "正在加载草稿…",
     "loadFailed": "无法加载草稿，请重试后继续输入。",
     "saveFailed": "草稿保存失败，文字仍保留在当前窗口中。",
-    "retry": "重试"
+    "retry": "重试",
+    "conflict": "其他设备也编辑了这些草稿。保存本机版本会覆盖那些修改。",
+    "keepLocal": "保存本机版本"
   },
   "drive": {
     "checkingConnection": "正在检查 Google 云端硬盘连接…",
@@ -2714,7 +2860,14 @@
     "reconnect": "断开连接 / 更换 Google 账号",
     "loading": "正在加载备份…",
     "selected": "选中的备份",
-    "source": "备份来源"
+    "source": "备份来源",
+    "progressUnavailable": "无法读取进度，传输可能仍在进行。",
+    "cancelled": "已取消。",
+    "cancelWarning": "取消会清除密钥并断开本次传输。",
+    "forgetFailed": "无法确认连接状态，请重试移除已保存的授权。",
+    "cancelOutcome": "已请求取消，尚未确认上传成功。重试前请检查云端硬盘。",
+    "lateComplete": "取消生效前上传已完成。加密备份已保存到 Google 云端硬盘。",
+    "recordUnavailable": "Google 云端硬盘备份已完成，但本地备份记录尚未更新。请重试查看。"
   },
   "protectedMessage": {
     "localLabel": "内容已隐藏",
@@ -2735,7 +2888,9 @@
     "image": "受保护的图片",
     "unsupported": "仅支持保护文字和图片。发送视频、文件或贴纸前请选择普通模式。",
     "imageNotAccepted": "图片未被接受，保护设置已保留。",
-    "imageTooLarge": "受保护的图片不得超过 16 MiB。"
+    "imageTooLarge": "受保护的图片不得超过 16 MiB。",
+    "expired": "这条消息已过期。",
+    "unavailable": "请解锁并打开此会话，等待消息加载。"
   },
   "accountProfile": {
     "details": "个人资料",
@@ -2785,7 +2940,9 @@
     "link": "关联并登录",
     "finding": "正在查找设备…",
     "linking": "正在关联此设备…请保持两端应用打开。",
-    "failed": "无法关联此设备。请保持来源应用打开，并使用新的配对码。"
+    "failed": "无法关联此设备。请保持来源应用打开，并使用新的配对码。",
+    "cancelHint": "点击“关联并登录”前可以取消。之后请保持两台设备上的应用开启，直到关联完成。",
+    "codeFormat": "请输入 32 位字符（0–9、A–F）。"
   },
   "securityVerification": {
     "title": "验证身份",
@@ -2813,11 +2970,13 @@
     "committed": "账号操作已完成。",
     "upgrade": "请更新关联设备以继续此操作。",
     "actionRequired": "请检查群组访问权限后再继续此操作。",
-    "cleaningHistory": "已退出，正在清理记录…"
+    "cleaningHistory": "已退出，正在清理记录…",
+    "unknownRecall": "原消息不可用 · 操作 {{id}}",
+    "cancelUnconfirmed": "取消结果尚未确认。请先检查状态再重试。"
   },
   "conversationDeletion": {
     "title": "删除聊天？",
-    "description": "从所有关联设备移除此聊天及其记录，无法撤销。不影响其他群成员，收藏和已导出的文件会保留。 关联设备同步后才会应用此操作；旧版客户端可能需要升级。",
+    "description": "从所有关联设备移除此聊天及其记录，无法撤销。不影响其他群成员，收藏和已导出的文件会保留。 关联设备同步后才会应用此操作；旧版客户端可能需要升级。 这也会删除本聊天中未发送的草稿。",
     "delete": "删除聊天",
     "error": "无法删除聊天，请重试。"
   },
@@ -2843,7 +3002,9 @@
     "showMore": "显示更多",
     "refresh": "刷新",
     "refreshing": "正在刷新…",
-    "markAllRead": "全部标记已读"
+    "markAllRead": "全部标记已读",
+    "refreshFailed": "刷新失败，请重试。",
+    "clearFilter": "清空搜索后可将所有会话标为已读。"
   },
   "groupMetadata": {
     "settings": "群资料",
@@ -2882,7 +3043,15 @@
     "changePrivate": "更换我的群头像…",
     "followGroup": "恢复使用群封面",
     "viewCurrent": "查看当前公告",
-    "waiting": "正在等待授权成员同步群资料…"
+    "waiting": "正在等待授权成员同步群资料…",
+    "reviewDraft": "对照此版本检查我的草稿",
+    "readOnly": "仅可查看。只有群主能修改群头像和公告。",
+    "resume": "继续编辑公告草稿",
+    "changed": "公告已变更，请先查看最新版本。",
+    "removePrompt": "要移除所有成员看到的群头像吗？",
+    "keepUntilSwitch": "保留到切换聊天时",
+    "unpublished": "未发布草稿",
+    "finishEditing": "请先处理草稿并等待保存完成，再解散群组。"
   },
   "mediaCheck": {
     "audioMeterUnavailable": "麦克风访问正常，但暂时无法监测输入音量。",
@@ -2951,7 +3120,12 @@
     "selectMessages": "多选",
     "selected": "已选 {{count}} 条",
     "cancel": "取消",
-    "favorite": "添加到收藏夹"
+    "favorite": "添加到收藏夹",
+    "recipientLimit": "已选 {{count}} 位接收方，最多 5 位",
+    "retryPreview": "重新加载预览",
+    "backToDraft": "返回转发草稿",
+    "unconfirmed": "转发状态尚未确认。",
+    "unavailableRecipients": "请移除已不可用的接收者再发送。"
   },
   "voiceCapture": {
     "languageHint": "可在录音面板临时切换语言，不改变此默认设置。",
@@ -3093,10 +3267,15 @@
       "continuity": "使用 iPhone 摄像头",
       "external": "普通取景 · 拍摄镜头前的画面"
     },
-    "disconnected": "相机已断开。请重新连接后重试，或选择照片。"
+    "disconnected": "相机已断开。请重新连接后重试，或选择照片。",
+    "requesting": "正在打开摄像头。如有提示，请允许访问摄像头。",
+    "videoReview": "预览视频。确认后会添加到输入框，发送前仍可移除。",
+    "mode": "拍摄模式",
+    "reviewFailed": "无法预览，请重新拍摄或取消。",
+    "cancelTimer": "取消倒计时"
   },
   "groupVoice": {
-    "startHint": "发起群语音，右键查看更多选项",
+    "startHint": "发起群语音 · 右键单击或按 Shift+F10 查看选项",
     "distributed": "发起多人语音 · 最多 8 台设备",
     "compatible": "兼容旧版客户端 · 最多 4 台设备",
     "shareMedia": "共享我的网络转发语音",
@@ -3109,7 +3288,7 @@
     "relayReady": "已允许，需要时转发",
     "relayPaused": "等待网络和设备条件合适",
     "relayActive": "正在转发加密语音",
-    "noPeers": "目前没有可直连的群成员设备。等其他成员上线并可直连后再试。",
+    "noPeers": "暂时无法联系其他群成员设备。请在成员直连或通过中继上线后重试。",
     "starting": "正在发起群语音…",
     "waiting": "正在等待其他成员加入…",
     "title": "群语音",
@@ -3128,11 +3307,14 @@
     "expired": "群语音邀请已过期。",
     "denied": "群语音会议未接受你的加入请求。",
     "unreachable": "无法连接群语音会议。",
-    "failed": "一位参会者的音频连接失败。"
+    "failed": "一位参会者的音频连接失败。",
+    "inAnotherCall": "请先结束当前通话。",
+    "callsOff": "请在设置中开启通话。"
   },
   "smartAssistant": {
+    "syncFailed": "未能更新悬浮按钮，实际状态可能与此设置不同。",
     "title": "智能助手",
-    "description": "在微信等应用选中文本后显示悬浮按钮，点击即可打开助手面板。",
+    "description": "点击悬浮按钮即自动翻译，在线服务会收到选中文字。在其他应用按住 Option 点击会在本机预览 Apple 翻译，确认替换后才会修改原文。 按钮显示时的快捷键 ⌃⇧⌘T",
     "ariaAction": "智能助手操作",
     "permissionReady": "权限已就绪",
     "permissionGuideTitle": "请完成权限设置",
@@ -3146,7 +3328,9 @@
     "checkNow": "立即检测",
     "checkingNow": "检测中…",
     "openedSettingsHint": "已打开系统设置，授权后返回这里再点“立即检测”。",
-    "openSettingsFailed": "无法自动打开系统设置，请手动打开：系统设置 → 隐私与安全性 → 辅助功能。"
+    "openSettingsFailed": "无法自动打开系统设置，请手动打开：系统设置 → 隐私与安全性 → 辅助功能。",
+    "disableHint": "关闭此功能会关闭翻译面板并清空未保存的编辑，请先复制译文。",
+    "disable": "关闭并放弃修改"
   },
   "codeBlock": {
     "compose": "代码块",

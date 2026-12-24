@@ -8,21 +8,34 @@ import { errorMessage } from "@/lib/error";
 export function GoogleDriveConnection({
   connectionId,
   onConnected,
+  onDisconnecting,
   onDisconnected,
   disabled = false,
 }: {
   connectionId: string;
-  onConnected: () => void;
+  onConnected: (source: "resume" | "connect") => void;
+  onDisconnecting?: () => void;
   onDisconnected?: () => void;
   disabled?: boolean;
 }) {
   const { t } = useTranslation();
+  const [canceling, setCanceling] = useState(false);
+  const [cancelled, setCancelled] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [available, setAvailable] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [resuming, setResuming] = useState(true);
+  const [forgetFailed, setForgetFailed] = useState(false);
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState("");
+  const connectButton = useRef<HTMLButtonElement>(null);
+  const restoreFocus = useRef(false);
+  useEffect(() => {
+    if (restoreFocus.current && !busy && !disabled && !connected) {
+      restoreFocus.current = false;
+      connectButton.current?.focus();
+    }
+  }, [busy, disabled, connected]);
   const lifetime = useRef(0);
   const pending = useRef(false);
   const callbacks = useRef({ onConnected, onDisconnected });
@@ -32,7 +45,12 @@ export function GoogleDriveConnection({
   useEffect(() => {
     const run = ++lifetime.current;
     setConnected(false);
+    setForgetFailed(false);
+    setCanceling(false);
+    setCancelled(false);
     setResuming(true);
+    setConnectFailed(false);
+    setBusy(false);
     setAvailable(null);
     setError("");
     pending.current = true;
@@ -44,7 +62,7 @@ export function GoogleDriveConnection({
         if (value && (await googleDrive.resume(connectionId))) {
           if (run !== lifetime.current) return;
           setConnected(true);
-          callbacks.current.onConnected();
+          callbacks.current.onConnected("resume");
         }
       } catch (cause) {
         if (run === lifetime.current) setError(errorMessage(cause));
@@ -60,20 +78,26 @@ export function GoogleDriveConnection({
       void googleDrive.disconnect(connectionId).catch(() => {});
     };
   }, [connectionId, attempt]);
+  const [connectFailed, setConnectFailed] = useState(false);
   const connect = async () => {
     if (pending.current) return;
     pending.current = true;
     const run = lifetime.current;
     setBusy(true);
+    setCancelled(false);
+    setConnectFailed(false);
     setError("");
     try {
       await googleDrive.connect(connectionId);
       if (run === lifetime.current) {
         setConnected(true);
-        callbacks.current.onConnected();
+        callbacks.current.onConnected("connect");
       }
     } catch (cause) {
-      if (run === lifetime.current) setError(errorMessage(cause));
+      if (run === lifetime.current) {
+        setConnectFailed(true);
+        setError(errorMessage(cause));
+      }
     } finally {
       if (run === lifetime.current) {
         pending.current = false;
@@ -91,10 +115,10 @@ export function GoogleDriveConnection({
         <p role="status" className="text-xs text-muted-foreground">
           {t("drive.checkingConnection")}
         </p>
-      ) : connected ? (
+      ) : connected || forgetFailed ? (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p role="status" className="text-xs">
-            {t("drive.connected")}
+            {t(forgetFailed ? "drive.forgetFailed" : "drive.connected")}
           </p>
           <Button
             variant="ghost"
@@ -106,17 +130,25 @@ export function GoogleDriveConnection({
               const run = lifetime.current;
               setBusy(true);
               setError("");
+              onDisconnecting?.();
               void googleDrive
                 .forget(connectionId)
                 .then(
                   () => {
                     if (run === lifetime.current) {
                       setConnected(false);
-                      callbacks.current.onDisconnected?.();
+                      setForgetFailed(false);
+                      restoreFocus.current = true;
+                      if (connected) callbacks.current.onDisconnected?.();
                     }
                   },
                   (cause) => {
-                    if (run === lifetime.current) setError(errorMessage(cause));
+                    if (run !== lifetime.current) return;
+                    // Native forget retires live connections before deleting the grant.
+                    setConnected(false);
+                    setForgetFailed(true);
+                    setError(errorMessage(cause));
+                    if (connected) callbacks.current.onDisconnected?.();
                   },
                 )
                 .finally(() => {
@@ -127,44 +159,59 @@ export function GoogleDriveConnection({
                 });
             }}
           >
-            {t("drive.reconnect")}
+            {t(forgetFailed ? "common.retry" : "drive.reconnect")}
           </Button>
         </div>
       ) : (
         <Button
           variant="secondary"
           size="sm"
+          ref={connectButton}
           disabled={disabled || busy || available !== true}
           onClick={() => void connect()}
         >
           {busy ? t("drive.connecting") : t("drive.connect")}
         </Button>
       )}
-      {!resuming && !connected && error && (
+      {!resuming && !connected && !forgetFailed && !busy && error && (
         <Button
           variant="outline"
           size="sm"
           disabled={disabled || busy}
-          onClick={() => setAttempt((value) => value + 1)}
+          onClick={() =>
+            connectFailed ? void connect() : setAttempt((value) => value + 1)
+          }
         >
           {t("contactVisibility.retry")}
         </Button>
       )}
-      {busy && !connected && (
+      {busy && !connected && !forgetFailed && (
         <Button
           variant="outline"
           size="sm"
+          disabled={canceling}
           onClick={() => {
+            restoreFocus.current = true;
+            setCanceling(true);
             const run = ++lifetime.current;
             void googleDrive
               .disconnect(connectionId)
+              .then(() => {
+                if (run === lifetime.current) {
+                  setCancelled(true);
+                  setError("");
+                  pending.current = false;
+                  setBusy(false);
+                }
+              })
               .catch((cause) => {
                 if (run === lifetime.current) setError(errorMessage(cause));
               })
               .finally(() => {
                 if (run === lifetime.current) {
-                  pending.current = false;
-                  setBusy(false);
+                  // An unresolved native authorization still owns this ID.
+                  // Leave Cancel available for retry until disconnect succeeds.
+                  setCanceling(false);
                 }
               });
           }}
@@ -172,6 +219,7 @@ export function GoogleDriveConnection({
           {t("common.cancel")}
         </Button>
       )}
+      {cancelled && <p role="status">{t("drive.cancelled")}</p>}
       {error && (
         <p role="alert" className="break-words text-xs text-destructive">
           {error}

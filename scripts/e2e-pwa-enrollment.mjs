@@ -1179,6 +1179,9 @@ try {
   assert.ok(Number.isInteger(cycles) && cycles >= 6 && cycles <= 1000);
   const navigation = await page.evaluate(async (cycles) => {
     const initial = document.getElementsByTagName("*").length;
+    const positions = () => [...document.querySelectorAll("#destinations button")]
+      .map((button) => button.getBoundingClientRect().x).join(",");
+    const initialPositions = positions();
     const delays = [];
     for (let turn = 0; turn < cycles * 3; turn++) {
       const start = performance.now();
@@ -1186,6 +1189,7 @@ try {
       await new Promise((resolve) =>
         requestAnimationFrame(() => requestAnimationFrame(resolve)),
       );
+      if (positions() !== initialPositions) throw Error("Destination targets shifted");
       delays.push(performance.now() - start);
     }
     return {
@@ -1837,6 +1841,7 @@ try {
   });
   // Hold automatic checks during one peer append so the base cannot
   // be displaced by an intervening read from the same device.
+  await page.locator("#refresh").waitFor({ state: "visible" });
   await page.locator("#settings").click();
   await page.waitForFunction(
     () => !document.getElementById("refresh").disabled,
@@ -2179,6 +2184,25 @@ try {
   assert.ok(await incomingBubble.evaluate((el) => el === document.activeElement));
   assert.ok(await page.locator("#chat").isVisible());
   await incomingBubble.click();
+  // Reopening the same message must not give an old clipboard request focus.
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: () => new Promise((_, reject) => {
+          window.rejectPreviousCopy = () => reject(Error("denied"));
+        }),
+      },
+    });
+  });
+  await page.locator("#copy-message").click();
+  await page.locator("#cancel-action").click();
+  await page.waitForFunction(() => !history.state?.sheet);
+  await incomingBubble.click();
+  await page.locator("#copy-message").focus();
+  await page.evaluate(() => window.rejectPreviousCopy());
+  assert.equal(await page.locator("#copy-result").textContent(), "");
+  assert.ok(await page.locator("#copy-message").evaluate((el) => el === document.activeElement));
   await page.evaluate(() =>
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,

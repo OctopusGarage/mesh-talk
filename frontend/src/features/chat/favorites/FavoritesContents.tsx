@@ -1,5 +1,10 @@
 import { readWithDeadline } from "@/lib/readDeadline";
-import { resumeWorkspaceRow, rememberWorkspaceRow } from "@/lib/chatLayout";
+import {
+  workspacePosition,
+  restoreWorkspacePosition,
+  resumeWorkspaceRow,
+  rememberWorkspaceRow,
+} from "@/lib/chatLayout";
 import { useSettings } from "@/store/settings";
 import { WorkspacePanel } from "../WorkspacePanel";
 import { useFavoriteClock } from "./useFavoriteClock";
@@ -138,7 +143,9 @@ export default function FavoritesContents({
       }),
     [],
   );
-  const position = useRef({ query, top: 0 });
+  const position = useRef<
+    ReturnType<typeof workspacePosition> & { query: string }
+  >({ query, top: 0 });
   useLayoutEffect(() => {
     const pane = results.current;
     if (!loading && paginationFocus.current !== null) {
@@ -161,8 +168,10 @@ export default function FavoritesContents({
       }
     }
     if (!loading && !error && results.current) {
-      results.current.scrollTop =
-        position.current.query === query ? position.current.top : 0;
+      restoreWorkspacePosition(
+        results.current,
+        position.current.query === query ? position.current : { top: 0 },
+      );
       resumeWorkspaceRow(
         results.current.closest<HTMLElement>("[data-workspace-panel]") ??
           results.current,
@@ -187,9 +196,9 @@ export default function FavoritesContents({
   const detail = useRef<HTMLDivElement>(null);
   const detailScroll = useRef<HTMLDivElement>(null);
   const readingPosition = useRef<{
+    position: ReturnType<typeof workspacePosition>;
     id: string;
     offset: number;
-    top: number;
   } | null>(null);
   useLayoutEffect(() => {
     if (!selected) {
@@ -205,7 +214,7 @@ export default function FavoritesContents({
       return;
     const saved = readingPosition.current;
     if (saved?.id === selected.id && saved.offset === offset)
-      detailScroll.current.scrollTop = saved.top;
+      restoreWorkspacePosition(detailScroll.current, saved.position);
     else readingPosition.current = null;
   }, [selected, offset, loading, readError, storedItems]);
   useLayoutEffect(() => {
@@ -269,6 +278,8 @@ export default function FavoritesContents({
     }
   }, [itemId, loading, error]);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [inspecting, setInspecting] = useState(false);
+  const [inspectFailed, setInspectFailed] = useState(false);
   const [opening, setOpening] = useState(false);
   const lease = useRef(captureRuntimeOwner()).current;
   const [forum] = useState(() =>
@@ -286,7 +297,26 @@ export default function FavoritesContents({
   const clockRef = useRef(clock);
   clockRef.current = clock;
   const interactionNow = () => Math.max(clockRef.current, Date.now());
-  const [copyError, reportCopy] = useState("");
+  const [copyErrors, setCopyErrors] = useState(
+    () =>
+      new Map<
+        string,
+        { message: string; stopped: boolean; importLocal: boolean }
+      >(),
+  );
+  const reportCopy = (
+    fileId: string,
+    message: string,
+    stopped = false,
+    importLocal = false,
+  ) =>
+    setCopyErrors((current) => {
+      if (!message && !current.has(fileId)) return current;
+      const next = new Map(current);
+      if (message) next.set(fileId, { message, stopped, importLocal });
+      else next.delete(fileId);
+      return next;
+    });
   const [copies, setCopies] = useState(() => new Set<string>());
   function trackCopy(id: string, pending: boolean) {
     setCopies((current) => {
@@ -330,6 +360,8 @@ export default function FavoritesContents({
       .load(query, false, true, eligible.current);
   useEffect(() => {
     let active = true;
+    setInspecting(false);
+    setInspectFailed(false);
     setOpening(false);
     setConfirmRemove(false);
     let initial = true;
@@ -399,6 +431,8 @@ export default function FavoritesContents({
       )
         retryDetail.current?.focus();
       actions.current++;
+      setInspecting(false);
+      setInspectFailed(false);
       setOpening(false);
       setConfirmRemove(false);
       return;
@@ -409,6 +443,8 @@ export default function FavoritesContents({
       fresh.device_id !== selected.device_id
     ) {
       actions.current++;
+      setInspecting(false);
+      setInspectFailed(false);
       setOpening(false);
     }
     if (!fresh) {
@@ -432,7 +468,12 @@ export default function FavoritesContents({
         fresh.device_id !== selected.device_id
       )
         setConfirmRemove(false);
-      setOffset((start) => (start >= fresh.messages.length ? 0 : start));
+      setOffset((start) =>
+        start >= fresh.messages.length ||
+        fresh.messages.filter((message) => message.file).length <= FILE_PAGE
+          ? 0
+          : start,
+      );
       setSelected(fresh);
     }
   }, [
@@ -451,6 +492,8 @@ export default function FavoritesContents({
     if (!keepConfirmation) setConfirmRemove(false);
     actions.current++;
     removal.current++;
+    setInspecting(false);
+    setInspectFailed(false);
     setOpening(false);
     setRemoving(false);
     return actions.current;
@@ -568,13 +611,21 @@ export default function FavoritesContents({
           <DialogDescription>{t("messageFavorites.hint")}</DialogDescription>
         </DialogHeader>
         {removing && <p role="status">{t("common.loading")}</p>}
-        {copyError && (
-          <p role="alert" className="break-all">
-            {copyError}{" "}
-            <Button variant="ghost" onClick={() => reportCopy("")}>
-              {t("common.dismiss")}
-            </Button>
-          </p>
+        {copyErrors.size > 0 && (
+          <div className="max-h-28 overflow-y-auto">
+            {Array.from(copyErrors, ([fileId, { message, stopped }]) => (
+              <p
+                key={fileId}
+                role={stopped ? "status" : "alert"}
+                className="break-all"
+              >
+                {message}{" "}
+                <Button variant="ghost" onClick={() => reportCopy(fileId, "")}>
+                  {t("common.dismiss")}
+                </Button>
+              </p>
+            ))}
+          </div>
         )}
         {forumEnabled && posts && forum ? (
           <div className="min-h-0 overflow-y-auto">
@@ -669,18 +720,21 @@ export default function FavoritesContents({
                 </Button>
                 <div className="flex-1" />
                 <Button
+                  disabled={inspecting}
+                  aria-busy={inspecting}
                   data-workspace-row={"edit:" + selected.id}
                   size="sm"
                   variant="outline"
                   onClick={async () => {
                     // Refresh the exact saved item before editing. A removed remote item
                     // must never be silently restored by an editor holding an old copy.
-                    if (!lease.current()) return;
+                    if (!lease.current() || inspecting) return;
                     const request = retireDetailActions();
+                    setInspecting(true);
+                    setActionError(null);
                     try {
-                      const result = await messageFavorites.inspect(
-                        lease.owner!,
-                        selected.source,
+                      const result = await readWithDeadline(() =>
+                        messageFavorites.inspect(lease.owner!, selected.source),
                       );
                       if (!lease.current() || request !== actions.current)
                         return;
@@ -693,13 +747,24 @@ export default function FavoritesContents({
                       setActionError(null);
                       setEditing(result.existing);
                     } catch (e) {
-                      if (lease.current() && request === actions.current)
+                      if (lease.current() && request === actions.current) {
                         setActionError(errorMessage(e));
+                        setInspectFailed(true);
+                      }
+                    } finally {
+                      if (lease.current() && request === actions.current)
+                        setInspecting(false);
                     }
                   }}
                 >
                   <Pencil className="mr-1 h-4 w-4" aria-hidden="true" />
-                  {t("messageFavorites.edit")}
+                  {t(
+                    inspecting
+                      ? "common.loading"
+                      : inspectFailed
+                        ? "common.retry"
+                        : "messageFavorites.edit",
+                  )}
                 </Button>
                 <Button
                   size="sm"
@@ -727,7 +792,7 @@ export default function FavoritesContents({
                     readingPosition.current = {
                       id: selected.id,
                       offset,
-                      top: e.currentTarget.scrollTop,
+                      position: workspacePosition(e.currentTarget),
                     };
                 }}
                 data-expiry-clock={clock}
@@ -746,6 +811,7 @@ export default function FavoritesContents({
                   </p>
                 )}
                 <p className="break-words text-xs text-muted-foreground">
+                  {t("messageFavorites.savedCopy")} ·{" "}
                   {selected.source_label || selected.source.target} ·{" "}
                   {formatDay(selected.saved_at_ms)}
                 </p>
@@ -753,7 +819,11 @@ export default function FavoritesContents({
                   {selected.messages
                     .slice(offset, paginate ? offset + FILE_PAGE : undefined)
                     .map((message, index) => (
-                      <li key={message.id} className="space-y-2 py-4">
+                      <li
+                        data-reading-row={message.id}
+                        key={message.id}
+                        className="space-y-2 py-4"
+                      >
                         <div className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
                           <span className="break-all font-medium text-foreground">
                             {message.sender_name || message.who}
@@ -783,6 +853,9 @@ export default function FavoritesContents({
                                 copying={copies.has(message.file.file_conv)}
                                 trackCopy={trackCopy}
                                 reportCopy={reportCopy}
+                                copyFailure={copyErrors.get(
+                                  message.file.file_conv,
+                                )}
                               />
                             )}
                           </>
@@ -871,7 +944,10 @@ export default function FavoritesContents({
                 <Input
                   ref={(input) => {
                     if (input && searchAfterRemove.current) {
-                      if (!document.activeElement?.closest("[data-chat-pane]"))
+                      if (
+                        !document.activeElement ||
+                        document.activeElement === document.body
+                      )
                         input.focus();
                       searchAfterRemove.current = false;
                     }
@@ -924,7 +1000,10 @@ export default function FavoritesContents({
               tabIndex={-1}
               onScroll={(e) => {
                 if (!loading && !error)
-                  position.current = { query, top: e.currentTarget.scrollTop };
+                  position.current = {
+                    query,
+                    ...workspacePosition(e.currentTarget),
+                  };
               }}
               aria-busy={loading}
             >
@@ -964,6 +1043,7 @@ export default function FavoritesContents({
                     <button
                       type="button"
                       data-testid="favorite-item"
+                      data-reading-row={item.id}
                       data-workspace-row={item.id}
                       ref={item.id === lastItem.current ? originRow : null}
                       className="block w-full space-y-1.5 rounded-md px-3 py-4 text-left hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"

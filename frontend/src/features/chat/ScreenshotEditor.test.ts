@@ -139,6 +139,7 @@ it("shows actual editor shortcuts and switches tools without stealing text input
     ),
   );
   const input = container.querySelector("input[type=text]")!;
+  expect(document.activeElement).toBe(input);
   await act(async () =>
     input.dispatchEvent(
       new KeyboardEvent("keydown", { code: "KeyR", key: "r", bubbles: true }),
@@ -157,7 +158,15 @@ it("shows actual editor shortcuts and switches tools without stealing text input
 async function key(value: string) {
   await act(async () =>
     window.dispatchEvent(
-      new KeyboardEvent("keydown", { key: value, bubbles: true }),
+      new KeyboardEvent("keydown", {
+        key: value,
+        code: /^[a-z]$/i.test(value)
+          ? "Key" + value.toUpperCase()
+          : value === " "
+            ? "Space"
+            : value,
+        bubbles: true,
+      }),
     ),
   );
 }
@@ -172,6 +181,74 @@ it("shows pixel dimensions and a floating toolbar after selecting, then confirms
   ).not.toBeNull();
   await key("Enter");
   expect(send).toHaveBeenCalledOnce();
+});
+it.each(["r", "o", "a", "p", "m"])(
+  "draws with the %s shortcut without pointer input after selecting a crop",
+  async (tool) => {
+    await select();
+    await key(tool);
+    await key(" ");
+    await key("ArrowRight");
+    await key("ArrowDown");
+    await key("Enter");
+    expect(send).not.toHaveBeenCalled();
+    await key("Escape");
+    expect(
+      container.querySelector('[data-testid="screenshot-editor"]'),
+    ).not.toBeNull();
+    await key(" ");
+    await key("ArrowRight");
+    expect(
+      container.querySelector<HTMLButtonElement>(
+        '[data-testid="screenshot-send"]',
+      )?.disabled,
+    ).toBe(true);
+    await key("Tab");
+    await key("ArrowDown");
+    await key(" ");
+    expect(
+      container.querySelector<HTMLButtonElement>(
+        '[aria-label="Undo annotation"]',
+      )?.disabled,
+    ).toBe(false);
+    await key("Enter");
+    expect(send).toHaveBeenCalledOnce();
+  },
+);
+
+it("protects annotations when cancelling and restores the canvas", async () => {
+  await select();
+  await key("p");
+  await key(" ");
+  await key("ArrowRight");
+  await key(" ");
+  await key("Escape");
+  expect(cancel).not.toHaveBeenCalled();
+  expect(container.querySelector('[role="alertdialog"]')).not.toBeNull();
+  await key("Escape");
+  expect(document.activeElement).toBe(
+    container.querySelector('[data-testid="screenshot-editor"]'),
+  );
+  await key("Escape");
+  await act(async () =>
+    container
+      .querySelectorAll<HTMLButtonElement>("[data-discard-choice]")[1]
+      .click(),
+  );
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(send).not.toHaveBeenCalled();
+});
+it("does not switch tools while dragging a pen stroke", async () => {
+  await select();
+  await key("p");
+  await pointer("pointerdown", 40, 40);
+  await pointer("pointermove", 70, 60);
+  await key("v");
+  await pointer("pointerup", 80, 65);
+  expect(
+    container.querySelector('[data-testid="screenshot-dimensions"]')
+      ?.textContent,
+  ).toBe("100 × 80");
 });
 it("resizes a selection by its bottom-right handle", async () => {
   await select();
@@ -205,6 +282,27 @@ it("does not confirm before selection, on IME Enter, or when typing annotation t
   );
   expect(send).not.toHaveBeenCalled();
 });
+it.each(["Escape", "contextmenu"])(
+  "cancels only an unfinished pointer mark with %s",
+  async (action) => {
+    await select();
+    await key("r");
+    await pointer("pointerdown", 45, 55);
+    await pointer("pointermove", 65, 75);
+    if (action === "Escape") await key(action);
+    else await pointer(action, 65, 75);
+    await pointer("pointerup", 65, 75);
+    expect(cancel).not.toHaveBeenCalled();
+    expect(
+      container.querySelector('[data-testid="screenshot-dimensions"]')
+        ?.textContent,
+    ).toContain("100 × 80");
+    expect(
+      container.querySelector<HTMLButtonElement>('[title^="Undo"]')?.disabled,
+    ).toBe(true);
+  },
+);
+
 it("cancels with Escape and never exports", async () => {
   await select();
   await key("Escape");
@@ -218,6 +316,9 @@ it("keeps the selection and retry action when export fails", async () => {
   await key("Enter");
   expect(container.querySelector("[role=alert]")?.textContent).toContain(
     "disk full",
+  );
+  expect(container.querySelector("[role=alert]")?.textContent).toContain(
+    "Copied to the clipboard",
   );
   await key("Enter");
   expect(send).toHaveBeenCalledTimes(2);
@@ -250,6 +351,47 @@ it("lets Enter activate a focused Cancel button instead of confirming", async ()
   expect(cancel).toHaveBeenCalledOnce();
 });
 
+it("resumes annotated editing before an aborted clipboard write settles", async () => {
+  let done!: () => void;
+  writeClipboard.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        done = resolve;
+      }),
+  );
+  await select();
+  await key("p");
+  await key(" ");
+  await key("ArrowRight");
+  await key(" ");
+  await key("Enter");
+  await key("Escape");
+  await key("Escape");
+  expect(
+    container.querySelector<HTMLButtonElement>(
+      '[data-testid="screenshot-send"]',
+    )?.disabled,
+  ).toBe(false);
+  await act(async () => done());
+  expect(send).not.toHaveBeenCalled();
+  await key("Enter");
+  expect(send).toHaveBeenCalledOnce();
+});
+it("cancels staging while the system clipboard is pending", async () => {
+  let done!: () => void;
+  writeClipboard.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        done = resolve;
+      }),
+  );
+  await select();
+  await key("Enter");
+  await key("Escape");
+  expect(cancel).toHaveBeenCalledOnce();
+  await act(async () => done());
+  expect(send).not.toHaveBeenCalled();
+});
 it("copies the exported PNG before staging the same bytes", async () => {
   let finishCopy!: () => void;
   writeClipboard.mockImplementation(
@@ -295,5 +437,61 @@ it("starts copying during confirmation before asynchronous PNG encoding finishes
   expect(writeClipboard).toHaveBeenCalledOnce();
   expect(send).not.toHaveBeenCalled();
   await act(async () => finishEncoding(exportedPng));
+  expect(send).toHaveBeenCalledOnce();
+});
+
+it("selects, resizes and confirms a crop from the keyboard", async () => {
+  const press = (key: string, modifiers: KeyboardEventInit = {}) =>
+    act(async () =>
+      window.dispatchEvent(new KeyboardEvent("keydown", { key, ...modifiers })),
+    );
+  await press("a", { ctrlKey: true });
+  await press("ArrowLeft", { shiftKey: true });
+  await press("ArrowRight");
+  expect(
+    container.querySelector('[data-testid="screenshot-dimensions"]')
+      ?.textContent,
+  ).toContain("319 × 180");
+  await press("Enter");
+  expect(send).toHaveBeenCalledOnce();
+});
+
+it("keeps unplaced text through a context menu and blocks export until placement", async () => {
+  await select();
+  await act(async () =>
+    container.querySelector<HTMLButtonElement>('[aria-label="Text"]')!.click(),
+  );
+  const input = container.querySelector<HTMLInputElement>("input[type=text]")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!.call(input, "Review");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await key("r");
+  expect(input.isConnected).toBe(true);
+  expect(
+    container.querySelector<HTMLButtonElement>('[aria-label="Rectangle"]')
+      ?.disabled,
+  ).toBe(true);
+  const menu = new MouseEvent("contextmenu", {
+    bubbles: true,
+    cancelable: true,
+  });
+  await act(async () => input.dispatchEvent(menu));
+  expect(menu.defaultPrevented).toBe(false);
+  expect(cancel).not.toHaveBeenCalled();
+  await key("Enter");
+  expect(writeClipboard).not.toHaveBeenCalled();
+  expect(input.value).toBe("Review");
+  await act(async () =>
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    ),
+  );
+  expect(input.value).toBe("");
+  expect(send).not.toHaveBeenCalled();
+  await key("Enter");
   expect(send).toHaveBeenCalledOnce();
 });

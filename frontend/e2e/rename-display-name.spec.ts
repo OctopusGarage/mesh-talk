@@ -84,6 +84,34 @@ test("personal download size is local to Files & downloads", async ({
   await selectSettingsCategory(page, "files");
   const limit = page.locator("#setting-personal-download-limit");
   await expect(limit).toHaveValue("50");
+  await limit.selectOption("custom");
+  await expect(page.getByText(/Current limit: 50 MiB/)).toBeVisible();
+  const editor = page.getByRole("spinbutton", { name: /Custom/ });
+  for (const value of ["", "0", "1.5", "1048577"]) {
+    await editor.fill(value);
+    await expect(editor).toHaveAttribute("aria-invalid", "true");
+    await expect(editor).toHaveAccessibleDescription(/whole number/);
+  }
+  await editor.fill("73");
+  await limit.selectOption("10");
+  await expect(limit).toHaveValue("10");
+  await limit.selectOption("custom");
+  await expect(editor).toHaveValue("73");
+  await selectSettingsCategory(page, "general");
+  await selectSettingsCategory(page, "files");
+  await expect(editor).toHaveValue("73");
+  await page.keyboard.press("Escape");
+  const discard = page
+    .getByRole("dialog")
+    .filter({
+      has: page.getByRole("button", { name: "Discard changes", exact: true }),
+    })
+    .last();
+  await expect(discard).toContainText("custom download limit");
+  await discard.getByRole("button", { name: "Cancel" }).click();
+  await expect(editor).toHaveValue("73");
+  await editor.locator("..").getByRole("button", { name: "Cancel" }).click();
+  await expect(limit).toHaveValue("10");
   await limit.selectOption("0");
   await expect(limit).toHaveValue("0");
   await selectSettingsCategory(page, "general");

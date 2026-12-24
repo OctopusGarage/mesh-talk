@@ -341,3 +341,48 @@ it("only acknowledges durable update preferences and preserves the previous choi
   await useUpdates.getState().setMode("check");
   expect(useUpdates.getState()).toMatchObject({ mode: "check", error: null });
 });
+
+it("ignores delayed progress and cancellation failures from a retired download", async () => {
+  const { useUpdates } = await import("./updates");
+  const state = useUpdates.getState;
+  api.check.mockResolvedValue(candidate);
+  await state().check();
+  let finish!: () => void, rejectCancel!: (cause: Error) => void;
+  api.download.mockImplementation(
+    () =>
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  api.cancel
+    .mockReturnValueOnce(
+      new Promise((_, reject) => {
+        rejectCancel = reject;
+      }),
+    )
+    .mockResolvedValueOnce(undefined);
+  const first = state().startDownload();
+  const oldProgress = api.download.mock.calls[0][1];
+  const cancel = state().cancel();
+  finish();
+  await first;
+  const second = state().startDownload();
+  await state().cancel();
+  oldProgress({ downloaded: 41, total: 42 });
+  rejectCancel(new Error("first transfer ended"));
+  await cancel;
+  expect(state()).toMatchObject({
+    phase: "downloading",
+    canceling: true,
+    error: null,
+    progress: { downloaded: 0 },
+  });
+  finish();
+  await second;
+  expect(state()).toMatchObject({
+    phase: "ready",
+    download: null,
+    canceling: false,
+    error: null,
+  });
+});

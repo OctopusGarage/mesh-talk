@@ -213,7 +213,14 @@ export function ForumEditor({
     let active = true;
     const listener = getCurrentWebview()
       .onDragDropEvent(({ payload }) => {
-        if (!active || payload.type !== "drop") return;
+        if (
+          !active ||
+          payload.type !== "drop" ||
+          !payload.position ||
+          !Number.isFinite(payload.position.x) ||
+          !Number.isFinite(payload.position.y)
+        )
+          return;
         const rect = input.current?.getBoundingClientRect();
         if (!rect) return;
         const x = payload.position.x / window.devicePixelRatio,
@@ -388,6 +395,7 @@ export function ForumEditor({
                     aria-label={t("common.remove") + " " + label}
                     disabled={disabled}
                     onClick={() => {
+                      if (working.current) return;
                       const text = draft.text.replace(
                         /!\[[^\]\n]*\]\(mesh-image:([a-f0-9]{64})\)/g,
                         (match, digest) =>

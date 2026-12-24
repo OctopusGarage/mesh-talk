@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Network } from "lucide-react";
 import { IdentityGlyph } from "@/components/identity";
 import { useChat } from "@/store/chat";
@@ -37,14 +38,20 @@ export function GroupAvatar({
       s.channels.find((channel) => channel.channel_id === channelId)?.metadata
         ?.cover?.content,
   );
+  const channelName = useChat(
+    (s) => s.channels.find((c) => c.channel_id === channelId)?.name,
+  );
+  const label = title ?? (channelName || channelId);
   const photo = custom ?? shared;
-  if (photo) {
+  const [broken, setBroken] = useState<string>();
+  if (photo && broken !== photo) {
     return (
       <img
         src={photo}
+        onError={() => setBroken(photo)}
         width={size}
         height={size}
-        alt={title ?? ""}
+        alt={label}
         title={title}
         className="shrink-0 rounded-[28%] object-cover"
       />
@@ -64,12 +71,18 @@ export function GroupAvatar({
   if (seeds.length === 0) {
     return (
       <div
-        className="flex shrink-0 items-center justify-center rounded-[28%] border border-border bg-secondary text-muted-foreground"
+        className="relative flex shrink-0 items-center justify-center rounded-[28%] border border-border bg-secondary text-muted-foreground"
         style={{ width: size, height: size }}
         title={title}
-        aria-hidden
+        role="img"
+        aria-label={label}
       >
-        <Network style={{ width: size * 0.5, height: size * 0.5 }} />
+        <IdentityGlyph seed={"group:" + channelId} size={size - 2} />
+        <Network
+          aria-hidden="true"
+          className="absolute bottom-0 right-0 rounded bg-secondary"
+          style={{ width: size * 0.45, height: size * 0.45 }}
+        />
       </div>
     );
   }
@@ -86,7 +99,8 @@ export function GroupAvatar({
         gridTemplateColumns: `repeat(${cols}, ${cell}px)`,
       }}
       title={title}
-      aria-hidden
+      role="img"
+      aria-label={label}
     >
       {seeds.map((seed) => (
         <IdentityGlyph

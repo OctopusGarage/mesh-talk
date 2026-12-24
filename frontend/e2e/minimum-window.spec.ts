@@ -74,6 +74,50 @@ test.describe("conversation actions on Mac", () => {
     userAgent:
       "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15",
   });
+  test("selection disable confirmation fits expanded labels and restores keyboard focus with reduced motion", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 760, height: 520 });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await enterChat(page);
+    await openSidebarMenuAction(page, "sidebar-nav-settings");
+    const search = page.getByRole("combobox", { name: "Search settings" });
+    await search.fill("Smart Assistant");
+    await search.press("Enter");
+    const control = page.locator("#setting-external-selection-tool");
+    if ((await control.getAttribute("aria-checked")) !== "true")
+      await control.press("Space");
+    await control.press("Space");
+    const dialog = page.getByRole("dialog", {
+      name: "Smart Assistant",
+      exact: true,
+    });
+    await expect(dialog).toBeVisible();
+    const cancel = dialog.getByRole("button", { name: "Cancel" });
+    await expect(cancel).toBeFocused();
+    expect(
+      await dialog.evaluate((el) => getComputedStyle(el).animationName),
+    ).toBe("none");
+    const actions = cancel.locator("..").locator("button");
+    await expect(actions).toHaveCount(2);
+    expect(
+      await actions.evaluateAll((nodes) => {
+        for (const node of nodes)
+          node.textContent = (node.textContent + " ").repeat(4);
+        return nodes.every(
+          (node) =>
+            node.scrollWidth <= node.clientWidth + 1 &&
+            node.scrollHeight <= node.clientHeight + 1,
+        );
+      }),
+    ).toBe(true);
+    await page.keyboard.press("Tab");
+    await expect(actions.last()).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(control).toBeFocused();
+    await expect(control).toHaveAttribute("aria-checked", "true");
+  });
   for (const locale of [
     "en",
     "zh-Hans",
@@ -608,18 +652,23 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
       await target.selectOption("ja");
       await expect(target).toHaveValue("ja");
       await expect(target).toBeFocused();
-      await expect(panel.locator("option[value=incoming]")).toHaveCount(0);
       await expect(panel.locator("[data-draft-target]")).toHaveCount(0);
-      await toggles.first().focus();
-      await page.keyboard.press("Space");
-      await expect(toggles.first()).toBeFocused();
       const direction = panel.getByRole("combobox").nth(2);
       await direction.focus();
       await direction.selectOption("incoming");
       await expect(direction).toBeFocused();
+      await expect(direction).toHaveValue("incoming");
+      await expect(toggles.first()).not.toBeChecked();
+      await expect(page.locator("body")).not.toHaveAttribute(
+        "data-online-purpose",
+        /.+/,
+      );
+      await toggles.first().focus();
+      await page.keyboard.press("Space");
+      await expect(toggles.first()).toBeFocused();
       await expect(page.locator("body")).toHaveAttribute(
         "data-online-purpose",
-        /incoming|outgoing/,
+        "incoming",
       );
       await expect(mode).toHaveValue("off");
       expect(
@@ -716,7 +765,7 @@ for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh"]) {
       await expect(provider).toHaveValue(
         platform === "Macintosh" ? "relay" : "google",
       );
-      await expect(panel.locator("option[value=incoming]")).toHaveCount(0);
+      await expect(direction).toHaveValue("incoming");
       await expect(mode).toHaveValue("autoPreview");
       await expect(editor).toHaveValue("keep this draft");
     });
@@ -1229,6 +1278,16 @@ test("compare translations only on confirmation, retry one service and reveal bl
   await expect(
     results.getByText("AI Translation", { exact: true }),
   ).toHaveAttribute("title", "127.0.0.1:3425 · auto/auto");
+  const serviceInfo = results.getByRole("button", {
+    name: "AI Translation",
+    exact: true,
+  });
+  await serviceInfo.press("Enter");
+  await expect(
+    page.getByText("127.0.0.1:3425 · auto/auto", { exact: true }),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(serviceInfo).toBeFocused();
   await message.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Compare translations" }).click();
   await expect(
@@ -1565,12 +1624,14 @@ for (const preview of [false, true]) {
       await input.fill("你好");
       if (preview) {
         await expect(button).toHaveAccessibleName(/English.*Google/);
+        await translate();
         const apply = page.getByRole("button", {
           name: "Use translation",
           exact: true,
         });
         await expect(apply).toBeVisible();
         await expect(button).toHaveCount(0);
+        await expect(input).toHaveValue("你好");
         await input.press("Tab");
         await expect(input).toHaveValue("Hello");
         await expect(input).toBeFocused();
@@ -1619,6 +1680,13 @@ for (const preview of [false, true]) {
           page.getByTestId("composer").getByText("Translating…"),
         ).toBeVisible();
         await release();
+        await expect(apply).toBeVisible();
+        await expect(input).toHaveValue("慢预览");
+        await expect(requests).toHaveAttribute(
+          "data-draft-requests",
+          "draft:你好:en|draft:慢预览:en",
+        );
+        await input.press("Tab");
         await expect(input).toHaveValue("Hello");
         await input.fill("再见");
         await expect(apply).toBeVisible();
@@ -1631,6 +1699,13 @@ for (const preview of [false, true]) {
           "data-draft-requests",
           "draft:你好:en|draft:慢预览:en|draft:再见:en",
         );
+        await input.fill("仅选部分");
+        await expect(apply).toBeVisible();
+        await input.evaluate((el: HTMLTextAreaElement) =>
+          el.setSelectionRange(0, 2),
+        );
+        await input.press("Tab");
+        await expect(input).toHaveValue("仅选部分");
         await input.fill("你好 @Alice");
         await expect(apply).toBeVisible();
         await input.evaluate((el: HTMLTextAreaElement) =>

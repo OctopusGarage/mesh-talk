@@ -252,7 +252,7 @@ it("downloads on demand, rejects a bad digest, and applies only the explicitly s
     expect(native.invoke).toHaveBeenCalledTimes(1);
     await click("settings.appIconMarketplaceRetry");
     expect(native.invoke).toHaveBeenCalledTimes(1);
-    await click("Ball");
+    await click("settings.appIconMarketplaceApply: Ball");
     expect(host.textContent).toContain("settings.appIconApplied");
     expect(native.invoke).toHaveBeenLastCalledWith("set_app_icon_theme", {
       theme: {
@@ -270,7 +270,7 @@ it("downloads on demand, rejects a bad digest, and applies only the explicitly s
     expect(host.querySelector(".image-wait-trace")?.getAttribute("d")).toBe(
       "M12 2L3 14H12Z",
     );
-    await click("Legacy");
+    await click("settings.appIconMarketplaceApply: Legacy");
     expect(native.invoke).toHaveBeenLastCalledWith("set_app_icon_theme", {
       theme: {
         desktop: encoded,

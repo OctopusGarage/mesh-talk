@@ -4,7 +4,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ChannelInfo } from "@/lib/types";
-import type { ForwardResult } from "@/lib/api/messageForwarding";
+import type { ForwardBatch, ForwardResult } from "@/lib/api/messageForwarding";
 
 const fixture = vi.hoisted(() => ({
   revision: 1,
@@ -74,6 +74,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   fixture.revision = 1;
   fixture.channels = [];
+  fixture.accounts = [{ account_id: "bob", names: ["Bob"] }];
   fixture.inspect.mockReset().mockResolvedValue({
     messages: [{ id: "source", text: "Canonical preview" }],
   });
@@ -162,6 +163,31 @@ it("allows a recipient to be deselected before confirmation", async () => {
   expect(fixture.send).not.toHaveBeenCalled();
 });
 
+it("retries an unavailable unfinished list without submitting or losing the draft", async () => {
+  fixture.list
+    .mockRejectedValueOnce(new Error("list offline"))
+    .mockResolvedValue([batch("failed")]);
+  await render();
+  expect(host.textContent).toContain("list offline");
+  await click("Retry");
+  expect(fixture.list).toHaveBeenCalledTimes(2);
+  expect(host.textContent).not.toContain("list offline");
+  expect(fixture.send).not.toHaveBeenCalled();
+  expect(document.activeElement?.tagName).toBe("INPUT");
+});
+it("blocks forwarding when a selected contact disappears and allows explicit removal", async () => {
+  await render();
+  await act(async () =>
+    host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(),
+  );
+  fixture.accounts = [];
+  await render();
+  expect(host.textContent).toContain("Remove unavailable recipients");
+  await click("Confirm and send");
+  expect(fixture.send).not.toHaveBeenCalled();
+  await click("Remove");
+  expect(host.textContent).not.toContain("Remove unavailable recipients");
+});
 it("shows observed commitment while the original send call remains outstanding", async () => {
   let finish!: (result: ForwardResult) => void;
   fixture.send.mockReturnValueOnce(
@@ -238,6 +264,17 @@ it("retains pending status and observes its exact batch without another submissi
   expect(accepted).toHaveBeenLastCalledWith(committed.result);
 });
 
+it("does not present zero totals while the outcome is unknown", async () => {
+  fixture.list.mockResolvedValue([]);
+  fixture.send.mockRejectedValueOnce(new Error("No response"));
+  await render();
+  await act(async () =>
+    host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(),
+  );
+  await click("Confirm and send");
+  expect(host.textContent).toContain("Forwarding status unconfirmed.");
+  expect(host.textContent).not.toContain("0 accepted");
+});
 it("observes an admitted batch after its send response is lost without submitting or inspecting again", async () => {
   await render();
   let retained = batch();
@@ -255,6 +292,7 @@ it("observes an admitted batch after its send response is lost without submittin
   await click("Confirm and send");
   await act(async () => vi.advanceTimersByTimeAsync(2000));
   expect(host.textContent).toContain("Waiting for a linked device");
+  expect(host.textContent).not.toContain("Forwarding status unconfirmed.");
   const committed = {
     ...retained,
     result: {
@@ -284,6 +322,107 @@ it("reopens pending work and observes completion even after source inspection fa
   await act(async () => vi.advanceTimersByTimeAsync(2000));
   expect(host.textContent).toContain("Accepted for delivery");
   expect(fixture.send).not.toHaveBeenCalled();
+});
+
+it("keeps recipients while retrying the original preview without sending", async () => {
+  fixture.inspect.mockRejectedValueOnce(new Error("offline"));
+  await render();
+  const target = host.querySelector<HTMLInputElement>(
+    'input[type="checkbox"]',
+  )!;
+  await act(async () => target.click());
+  await click("Retry");
+  expect(target.checked).toBe(true);
+  expect(host.textContent).toContain("Canonical preview");
+  expect(fixture.send).not.toHaveBeenCalled();
+});
+it("distinguishes same-name recipients in both the list and the confirmation", async () => {
+  fixture.accounts.push({ account_id: "another-account", names: ["Bob"] });
+  await render();
+  const rows = [
+    ...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'),
+  ];
+  expect(rows[0].closest("label")?.textContent).toContain("Bob · bob");
+  expect(rows[1].closest("label")?.textContent).toContain(
+    "Bob · another-account",
+  );
+  await act(async () => rows[1].click());
+  expect(host.querySelector('[role="status"]')?.textContent).toContain(
+    "Bob · another-account",
+  );
+});
+it("reconciles a failed-only retry after losing its reply", async () => {
+  fixture.list.mockResolvedValue([batch("failed")]);
+  fixture.send.mockImplementationOnce(async () => {
+    fixture.list.mockResolvedValue([batch("accepted")]);
+    throw new Error("Reply lost");
+  });
+  await render();
+  await click("Review 1");
+  await click("Retry unfinished items");
+  await act(async () => vi.advanceTimersByTimeAsync(2000));
+  expect(host.textContent).toContain("Accepted for delivery");
+  expect(host.textContent).not.toContain("Route unavailable");
+  expect(fixture.send).toHaveBeenCalledTimes(1);
+  expect(accepted).toHaveBeenLastCalledWith(batch("accepted").result);
+});
+
+it("removes a completed retry before returning to the draft", async () => {
+  fixture.list.mockResolvedValue([batch("failed")]);
+  fixture.send.mockResolvedValueOnce(batch("accepted").result);
+  await render();
+  await click("Review 1");
+  await click("Retry unfinished items");
+  await click("Back to forwarding draft");
+  expect(host.textContent).not.toContain("Review 1");
+});
+it("returns from a previous batch without replacing the unsent recipients", async () => {
+  const prior: ForwardBatch = batch("failed");
+  prior.request = {
+    ...prior.request,
+    destinations: [{ kind: "account", target: "another" }],
+    mode: "merged",
+  };
+  fixture.list.mockResolvedValue([prior]);
+  await render();
+  const first = () =>
+    host.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+  await act(async () => first().click());
+  await click("Review 1");
+  await click("Back to forwarding draft");
+  expect(first().checked).toBe(true);
+  expect(fixture.send).not.toHaveBeenCalled();
+  await click("Confirm and send");
+  expect(fixture.send.mock.calls[0][1].mode).toBe("individual");
+  expect(fixture.send.mock.calls[0][1].destinations).not.toEqual(
+    prior.request.destinations,
+  );
+});
+it("reinspects the resumed message IDs before allowing a failed batch retry", async () => {
+  const resumed = batch("failed");
+  resumed.request = {
+    ...request,
+    source: { ...source, message_ids: ["earlier"] },
+  };
+  fixture.list.mockResolvedValue([resumed]);
+  await render();
+  fixture.inspect.mockRejectedValueOnce(new Error("Offline"));
+  await click("Review 1");
+  fixture.inspect.mockResolvedValueOnce({
+    messages: [{ id: "earlier", text: "Earlier batch" }],
+  });
+  await click("Reload preview");
+  expect(fixture.inspect).toHaveBeenLastCalledWith(
+    "owner",
+    resumed.request.source,
+  );
+  expect(host.textContent).toContain("Earlier batch");
+  expect(fixture.send).not.toHaveBeenCalled();
+  await click("Retry unfinished items");
+  expect(fixture.send).toHaveBeenCalledExactlyOnceWith(
+    "owner",
+    resumed.request,
+  );
 });
 
 it("retries partial failures with the original batch request while retaining pending siblings", async () => {

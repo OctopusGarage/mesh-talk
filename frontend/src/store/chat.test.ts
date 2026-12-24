@@ -1,5 +1,5 @@
 import { usePresence } from "./presence";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, onTestFinished } from "vitest";
 
 // Exercise the delivery controller against a deterministic replacement for the
 // native snapshot commands. Individual tests inject disk failures in this map.
@@ -4151,6 +4151,14 @@ describe("toggleReaction", () => {
       remove: true,
     });
   });
+  it("returns a rejected reaction to its open summary without changing counts", async () => {
+    invoke.mockRejectedValueOnce(new Error("Reaction unavailable"));
+    const before = useChat.getState().reactions;
+    expect(await useChat.getState().toggleReaction("t1", "👍", true)).toBe(
+      "Reaction unavailable",
+    );
+    expect(useChat.getState().reactions).toEqual(before);
+  });
   it("adds a reaction I have not made", async () => {
     await useChat.getState().toggleReaction("t1", "🎉");
     expect(invoke).toHaveBeenCalledWith("react_account", {
@@ -4919,7 +4927,7 @@ describe("contact deletion", () => {
     invoke.mockResolvedValue({ owner: "host", contacts: [] });
   });
   it("removes the contact and closes its conversation after persistence", async () => {
-    expect(await useChat.getState().deleteContact("contact")).toBe(true);
+    expect(await useChat.getState().deleteContact("contact", true)).toBe(true);
     expect(invoke).toHaveBeenCalledWith("delete_contact", {
       owner: "host",
       expectedAccount: "myacct",
@@ -4933,7 +4941,7 @@ describe("contact deletion", () => {
     expect(useChat.getState().messages["account:contact"]).toEqual([]);
   });
   it("keeps cached history when removing a contact without clearing", async () => {
-    expect(await useChat.getState().deleteContact("contact", false)).toBe(true);
+    expect(await useChat.getState().deleteContact("contact")).toBe(true);
     expect(invoke).toHaveBeenCalledWith("delete_contact", {
       owner: "host",
       expectedAccount: "myacct",
@@ -4981,7 +4989,7 @@ describe("contact deletion", () => {
       owner: "host",
       expectedAccount: "myacct",
       account: "contact",
-      clearHistory: true,
+      clearHistory: false,
     });
   });
   it("does not apply a deletion completion to a later session", async () => {
@@ -5799,6 +5807,10 @@ it.each([false, true])(
     useChat.getState().resetForLock();
     imported = true;
     const stop = useChat.getState().start();
+    onTestFinished(() => {
+      stop();
+      vi.unstubAllGlobals();
+    });
     await vi.waitFor(() => expect(useChat.getState().ready).toBe(true));
     await vi.waitFor(() =>
       expect(useChat.getState().unreadIds["channel:team"]).toEqual([
@@ -5813,8 +5825,6 @@ it.each([false, true])(
       await useChat.getState().refreshRoster();
       expect(historyCalls()).toBe(reconciledCalls);
     }
-    stop();
-    vi.unstubAllGlobals();
   },
 );
 
@@ -8032,7 +8042,15 @@ describe("account group message controls", () => {
       });
       if (kind === "reaction")
         await useChat.getState().toggleReaction("original-target", "👍");
-      else await useChat.getState().recallMessage("original-target");
+      else {
+        expect(await useChat.getState().recallMessage("original-target")).toBe(
+          true,
+        );
+        expect(
+          useChat.getState().groupOperations?.["original-control"]
+            ?.recallTarget,
+        ).toBe("original-target");
+      }
       expect(
         useChat.getState().groupOperations?.["original-control"]?.status?.phase
           .kind,
@@ -8113,6 +8131,36 @@ it.each(["switch_group", "change_account", "retire_session"] as const)(
   },
 );
 
+it.each(["rejected", "cancelled"] as const)(
+  "does not report a %s group recall as submitted",
+  async (kind) => {
+    const status = {
+      ...committedGroupMessage("original-control", "group", "event", "recall"),
+      phase:
+        kind === "rejected" ? { kind, reason: "not_authorized" } : { kind },
+      primary_event: null,
+      committed_events: [],
+      executions: [],
+    };
+    invoke.mockImplementation((command: string) =>
+      Promise.resolve(
+        command === "owner_new_account_group_operation_id"
+          ? "original-control"
+          : status,
+      ),
+    );
+    useChat.setState({
+      active: { kind: "channel", id: "group", name: "Group" },
+    });
+    expect(await useChat.getState().recallMessage("original-target")).toBe(
+      false,
+    );
+    expect(
+      useChat.getState().groupOperations?.["original-control"]?.status?.phase
+        .kind,
+    ).toBe(kind);
+  },
+);
 it("preserves the account DM recall command", async () => {
   invoke.mockResolvedValue(undefined);
   useChat.setState({

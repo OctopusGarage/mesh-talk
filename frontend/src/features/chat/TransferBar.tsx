@@ -165,7 +165,7 @@ export function TransferBar({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: motionOK ? 0.12 : 0.08, ease }}
+          transition={{ duration: motionOK ? 0.12 : 0, ease }}
           className={compact ? "min-w-0 py-0.5" : "px-3 py-1.5"}
         >
           <div className="mb-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[11px] tabular-nums">

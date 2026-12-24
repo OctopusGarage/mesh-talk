@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 import "@/lib/i18n";
-import { act, createElement, type ReactNode, type ComponentProps } from "react";
+import {
+  act,
+  Fragment,
+  createElement,
+  type ReactNode,
+  type ComponentProps,
+} from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { chat } from "@/lib/api";
@@ -56,7 +62,13 @@ vi.mock("react-virtuoso", () => ({
         onScroll: () => props.rangeChanged?.({ startIndex: 1 }),
       },
       observed.renderRows
-        ? props.data.map((message, index) => props.itemContent(index, message))
+        ? props.data.map((message, index) =>
+            createElement(
+              Fragment,
+              { key: props.computeItemKey(index, message) },
+              props.itemContent(index, message),
+            ),
+          )
         : props.data.map((message) => message.text).join("|"),
     );
   },
@@ -123,7 +135,7 @@ vi.mock("./MemberProfileDialog", () => ({
 vi.mock("./ReactionSummaryDialog", () => ({
   ReactionSummaryDialog: (props: unknown) => {
     observed.reactions(props);
-    return null;
+    return createElement("div", { "data-testid": "reaction-review" });
   },
 }));
 
@@ -258,6 +270,16 @@ it("updates peer-check status without rerendering the message viewport, while ne
     expect(viewportText()).toBe("Will be deleted|Keeps its place");
     await act(async () => useChat.setState({ deleted: { [key]: ["delete"] } }));
     expect(viewportText()).toBe("Keeps its place");
+    await act(async () =>
+      useChat.setState({
+        messages: {
+          [key]: [{ ...first, id: "keep", recalled: true, text: "Recalled" }],
+        },
+      }),
+    );
+    expect(viewportText()).toBe("Recalled");
+    await act(async () => useChat.setState({ messages: { [key]: [] } }));
+    expect(viewportText()).toBe("Recalled");
     await act(async () =>
       useChat.setState({
         active: { kind: "account", id: "other", name: "Other" },
@@ -499,7 +521,13 @@ it.each(["accepted", "rejected", "switched"] as const)(
         user: { id: "alice", username: "alice", display_name: "Alice" },
         generation: 5,
       });
-      useDrafts.setState({ owner: "alice", generation: 5, loaded: true });
+      useDrafts.setState({
+        owner: "alice",
+        generation: 5,
+        loaded: true,
+        texts: { [key]: "linked replacement" },
+        protections: {},
+      });
       useChat.setState({
         active: { kind: "account", id: "bob", name: "Bob" },
         searchTarget,
@@ -514,6 +542,18 @@ it.each(["accepted", "rejected", "switched"] as const)(
       const send = rootHost.querySelector<HTMLButtonElement>(
         '[data-testid="send-text"]',
       )!;
+      await act(async () => send.click());
+      expect(admitText).not.toHaveBeenCalled();
+      expect(useChat.getState().searchTarget).toEqual(searchTarget);
+      await act(async () =>
+        useDrafts.setState({
+          texts: { [key]: "hello" },
+          protections: { [key]: "authenticate" },
+        }),
+      );
+      await act(async () => send.click());
+      expect(admitText).not.toHaveBeenCalled();
+      await act(async () => useDrafts.setState({ protections: {} }));
       await act(async () => send.click());
       expect(admitText).toHaveBeenCalledOnce();
       expect(useChat.getState().searchTarget).toEqual(
@@ -567,7 +607,7 @@ it("keeps virtual row identity, group presentation and message actions wired thr
     replyTo: null,
   };
   const second = { ...first, id: "second", text: "follow-up" };
-  const recall = vi.fn().mockResolvedValue(undefined);
+  const recall = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
   useChat.setState({
     active: { kind: "channel", id: "team", name: "Team" },
     myAccountId: "me",
@@ -645,12 +685,42 @@ it("keeps virtual row identity, group presentation and message actions wired thr
         target: expect.objectContaining({ deviceId: "remote", name: "Remote" }),
       }),
     );
-    await act(async () => bubble("first").onMoreReactions?.());
+    await act(async () => bubble("first").onMoreReactions?.(null));
     expect(observed.reactions).toHaveBeenLastCalledWith(
       expect.objectContaining({ target: "first" }),
     );
     await act(async () => bubble("first").onRecall?.(first));
+    expect(recall).not.toHaveBeenCalled();
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>(
+          '[data-testid="recall-message-confirm"]',
+        )!
+        .click(),
+    );
     expect(recall).toHaveBeenCalledWith("first");
+    expect(
+      document.querySelector(
+        '[data-testid="delete-message-dialog"] [role="alert"]',
+      ),
+    ).not.toBeNull();
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>(
+          '[data-testid="recall-message-confirm"]',
+        )!
+        .click(),
+    );
+    expect(recall).toHaveBeenCalledTimes(2);
+    expect(
+      host.querySelector('[data-testid="reaction-review"]'),
+    ).not.toBeNull();
+    await act(async () => useChat.setState({ messages: { [key]: [second] } }));
+    expect(host.querySelector('[data-testid="reaction-review"]')).toBeNull();
+    await act(async () =>
+      useChat.setState({ messages: { [key]: [first, second] } }),
+    );
+    expect(host.querySelector('[data-testid="reaction-review"]')).toBeNull();
     observed.collection.selecting = false;
     await act(async () => bubble("first").onReEdit?.("Revised text"));
     expect(observed.composer).toHaveBeenLastCalledWith(

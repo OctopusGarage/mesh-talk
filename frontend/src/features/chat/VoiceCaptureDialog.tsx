@@ -1,3 +1,4 @@
+import { useMotionOK } from "@/lib/motion";
 import { AppSelect } from "@/components/ui/app-select";
 import { PermissionLink } from "./DevicePermissions";
 import {
@@ -48,15 +49,23 @@ function RecordingTime({ stream }: { stream: MediaStream }) {
         ),
       1000,
     );
+    return () => clearInterval(timer);
+  }, []);
+  const motionOK = useMotionOK();
+  useEffect(() => {
+    if (!motionOK) return;
     let context: AudioContext | undefined;
     let sample: ReturnType<typeof setInterval> | undefined;
-    try {
+    function release() {
+      clearInterval(sample);
+      void context?.close().catch(() => {});
+      context = undefined;
+    }
+    function updateMeter() {
+      if (document.visibilityState === "hidden") return release();
       const node = canvas.current;
-      if (
-        node &&
-        stream &&
-        !window.matchMedia("(prefers-reduced-motion: reduce)").matches
-      ) {
+      if (!node || !stream || context) return;
+      try {
         const paint = node.getContext("2d");
         if (paint) {
           context = new AudioContext();
@@ -79,16 +88,17 @@ function RecordingTime({ stream }: { stream: MediaStream }) {
             );
           }, 80);
         }
+      } catch {
+        release();
       }
-    } catch {
-      /* Recording remains usable without a meter. */
     }
+    updateMeter();
+    document.addEventListener("visibilitychange", updateMeter);
     return () => {
-      clearInterval(timer);
-      clearInterval(sample);
-      void context?.close().catch(() => {});
+      document.removeEventListener("visibilitychange", updateMeter);
+      release();
     };
-  }, [stream]);
+  }, [stream, motionOK]);
   return (
     <div className="flex min-w-32 flex-1 items-center gap-2 text-sm tabular-nums">
       <span className="size-2 shrink-0 rounded-full bg-destructive motion-safe:animate-pulse" />

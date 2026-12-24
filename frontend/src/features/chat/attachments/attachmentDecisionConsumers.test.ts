@@ -232,6 +232,16 @@ it("filters received files by sender while the tray is open", async () => {
   await enter(" ALICE ");
   expect(host.textContent).toContain("document.txt");
 });
+function expectFailure(consumer: string, message: string) {
+  if (consumer === "tray") {
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+      message,
+    );
+    expect(fixture.setError).not.toHaveBeenCalled();
+  } else {
+    expect(fixture.setError).toHaveBeenCalledWith(message);
+  }
+}
 async function click(accept: boolean) {
   const label = i18n.t(accept ? "files.approve" : "files.decline");
   const button = [...host.querySelectorAll("button")].find(
@@ -263,7 +273,8 @@ it.each(["bubble", "tray"])(
     fixture.refresh.mockRejectedValue(new Error("availability failed"));
     await render(consumer);
     await click(true);
-    expect(fixture.setError).toHaveBeenCalledWith(
+    expectFailure(
+      consumer,
       i18n.t("files.approvalFailed", { error: "availability failed" }),
     );
   },
@@ -283,6 +294,8 @@ it.each(["bubble", "tray"])(
     fixture.current = false;
     await act(async () => finish());
     expect(fixture.refresh).not.toHaveBeenCalled();
+    if (consumer === "tray")
+      expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(fixture.setError).not.toHaveBeenCalled();
   },
 );
@@ -303,7 +316,8 @@ it.each(["bubble", "tray"])(
     );
     fixture.reveal.mockRejectedValueOnce(new Error("File manager unavailable"));
     await act(async () => button.click());
-    expect(fixture.setError).toHaveBeenCalledWith(
+    expectFailure(
+      consumer,
       i18n.t("files.couldntOpen", { error: "File manager unavailable" }),
     );
   },

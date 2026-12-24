@@ -15,7 +15,7 @@ interface AppLockState {
   busy: boolean;
   error: string | null;
   lock: () => Promise<void>;
-  refresh: () => Promise<void>;
+  refresh: (notified?: boolean) => Promise<void>;
   unlock: (password?: string) => Promise<void>;
 }
 
@@ -44,24 +44,57 @@ export const useAppLock = create<AppLockState>((set, get) => ({
       await auth.lock();
       set({ busy: false });
     } catch (error) {
-      set({ locked: false, busy: false, error: errorMessage(error) });
+      set({ locked: true, busy: false, error: errorMessage(error) });
     }
   },
-  refresh: async () => {
-    if (!useAuth.getState().user) return;
+  refresh: async (notified = false) => {
+    const { user, generation } = useAuth.getState();
+    if (!user) return;
+    if (notified) {
+      if (!get().locked) hideSensitiveState();
+      set({ locked: true });
+      return;
+    }
     try {
-      if (await auth.lockStatus()) {
+      const nativeOwner = await auth.lockStatus();
+      if (
+        nativeOwner &&
+        generation === useAuth.getState().generation &&
+        useAuth.getState().user?.id === user.id &&
+        !get().busy
+      ) {
         if (!get().locked) hideSensitiveState();
         set({ locked: true, busy: false });
       }
     } catch {
-      /* native bridge unavailable */
+      // A missed notification plus an unavailable status must not uncover chat.
+      if (
+        generation === useAuth.getState().generation &&
+        useAuth.getState().user?.id === user.id &&
+        !get().locked &&
+        !get().busy
+      ) {
+        hideSensitiveState();
+        set({ locked: true, busy: false });
+      }
     }
   },
   unlock: async (password) => {
+    if (get().busy || !get().locked) return;
+    const generation = useAuth.getState().generation;
     set({ busy: true, error: null });
     try {
+      // A failed native lock never authorizes exposing the previous session.
+      const nativeOwner = await auth.lockStatus();
+      if (generation !== useAuth.getState().generation) return;
+      if (nativeOwner && nativeOwner.id !== useAuth.getState().user?.id)
+        throw new Error(
+          "The active account changed. Reopen Mesh-Talk to continue.",
+        );
+      if (!nativeOwner) await auth.lock();
+      if (generation !== useAuth.getState().generation) return;
       await auth.unlock(password);
+      if (generation !== useAuth.getState().generation) return;
       set({ locked: false, busy: false });
     } catch (error) {
       set({ busy: false, error: errorMessage(error) });

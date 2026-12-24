@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { EyeOff, Search, Trash2 } from "lucide-react";
@@ -98,6 +99,9 @@ export function HideContactDialog({
             {contact?.account_id}
           </p>
         </div>
+        {(!owner || !myAccountId.trim()) && (
+          <p role="status">{t("contactVisibility.initializing")}</p>
+        )}
         {error === "save" && (
           <p role="alert" className="text-sm text-destructive">
             {t("contactVisibility.saveError")}
@@ -115,7 +119,13 @@ export function HideContactDialog({
           </Button>
           <Button
             data-testid="hide-contact-confirm"
-            disabled={busy || !loaded || owner !== policyOwner}
+            disabled={
+              busy ||
+              !loaded ||
+              !owner ||
+              !myAccountId.trim() ||
+              owner !== policyOwner
+            }
             onClick={() => void save()}
           >
             {busy ? t("common.loading") : t("contactVisibility.hide")}
@@ -227,6 +237,8 @@ export function HiddenContactsDialog() {
   const [query, setQuery] = useState("");
   const [confirm, setConfirm] = useState<HiddenContact | null>(null);
   const [tab, setTab] = useState("hidden");
+  const search = useRef<HTMLInputElement>(null);
+  const [restored, setRestored] = useState(false);
   const contacts = useContactPolicy((s) => s.contacts);
   const loaded = useContactPolicy((s) => s.loaded);
   const loading = useContactPolicy((s) => s.loading);
@@ -299,13 +311,41 @@ export function HiddenContactsDialog() {
               size="sm"
               data-testid={`${restore ? "restore" : "hide"}-contact-${c.account_id}`}
               aria-label={`${t(restore ? "contactVisibility.restore" : "contactVisibility.hide")} ${c.name}`}
-              disabled={busy || loading || (!restore && !ready)}
-              onClick={() => {
+              disabled={
+                busy ||
+                loading ||
+                !loaded ||
+                !owner ||
+                !myAccountId.trim() ||
+                (!restore && !ready)
+              }
+              onClick={(event) => {
+                setRestored(false);
                 if (restore) {
+                  const input = search.current;
+                  const button = event.currentTarget;
+                  const focused = document.activeElement === button;
                   if (owner && myAccountId.trim())
                     void useContactPolicy
                       .getState()
-                      .change(owner, c.account_id, false, c.name, myAccountId);
+                      .change(owner, c.account_id, false, c.name, myAccountId)
+                      .then((ok) => {
+                        if (
+                          !ok ||
+                          useAuth.getState().user?.id !== owner ||
+                          useChat.getState().myAccountId !== myAccountId ||
+                          !input?.isConnected ||
+                          input !== search.current
+                        )
+                          return;
+                        setRestored(true);
+                        if (
+                          focused &&
+                          (document.activeElement === button ||
+                            document.activeElement === document.body)
+                        )
+                          input.focus({ preventScroll: true });
+                      });
                 } else {
                   useContactPolicy.getState().clearSaveError();
                   setConfirm(c);
@@ -331,6 +371,7 @@ export function HiddenContactsDialog() {
         if (!value) {
           setQuery("");
           setTab("hidden");
+          setRestored(false);
         }
       }}
     >
@@ -354,6 +395,9 @@ export function HiddenContactsDialog() {
         <p className="text-xs text-muted-foreground">
           {t("contactVisibility.localOnly")}
         </p>
+        {(!owner || !myAccountId.trim()) && (
+          <p role="status">{t("contactVisibility.initializing")}</p>
+        )}
         {loading && (
           <p role="status" className="text-sm text-muted-foreground">
             {t("common.loading")}
@@ -388,6 +432,7 @@ export function HiddenContactsDialog() {
             value={tab}
             onValueChange={(value) => {
               setTab(value);
+              setRestored(false);
               setQuery("");
             }}
           >
@@ -410,6 +455,7 @@ export function HiddenContactsDialog() {
             <div className="relative mt-3">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <Input
+                ref={search}
                 data-testid="hidden-contacts-search"
                 className="pl-9"
                 type="search"
@@ -421,6 +467,11 @@ export function HiddenContactsDialog() {
                 aria-label={t("contactVisibility.search")}
               />
             </div>
+            {restored && (
+              <p role="status" className="text-xs text-muted-foreground">
+                {t("contactVisibility.restored")}
+              </p>
+            )}
             <TabsContent value="hidden">{renderList(hidden, true)}</TabsContent>
             <TabsContent value="add">
               {renderList(candidates, false)}

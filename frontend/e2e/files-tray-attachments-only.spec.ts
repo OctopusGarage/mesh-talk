@@ -62,5 +62,16 @@ test("received-files tray lists attachments by intent, not extension", async ({
   await expect(tray).toBeVisible();
   await expect(tray.getByText("report.pdf")).toBeVisible(); // attachment shows
   await expect(tray.getByText("clip.mov")).toBeVisible(); // .mov attachment shows (by intent)
+  await tray.getByRole("button", { name: /Pending approval/ }).click();
+  await page.getByTestId("files-search").fill("missing");
+  await expect(tray.getByText("No matching files.")).toBeVisible();
+  await tray.getByRole("button", { name: "Clear", exact: true }).click();
+  await expect(page.getByTestId("files-search")).toHaveValue("");
+  await expect(page.getByTestId("files-search")).toBeFocused();
+  await expect(tray.getByRole("button", { name: /^All / })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(tray.getByText("clip.mov")).toBeVisible();
   await expect(tray.getByText("holiday.png")).toHaveCount(0); // media excluded
 });

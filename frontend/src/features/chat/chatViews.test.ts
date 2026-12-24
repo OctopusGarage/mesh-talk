@@ -29,7 +29,11 @@ it("reserves the requested dialog frame during a slow module load", async () => 
     await act(async () =>
       root.render(createElement(View, { cancelLoad: vi.fn() })),
     );
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
     await act(async () => vi.advanceTimersByTimeAsync(201));
+    expect(document.querySelector('[role="dialog"] h2')?.textContent).toBe(
+      "common.loading",
+    );
     expect(
       document
         .querySelector('[role="dialog"]')
@@ -178,6 +182,25 @@ it("cancels pending browser idle work and drains a completed warmup", async () =
   await vi.advanceTimersByTimeAsync(1000);
   expect(view.warm).toHaveBeenCalledOnce();
   done?.();
+});
+
+it("allows Escape before displaying the loading dialog and releases the listener on retirement", async () => {
+  const cancelLoad = vi.fn();
+  const View = deferredView(async () => new Promise<() => null>(() => {}));
+  const root = createRoot(document.createElement("div"));
+  const escape = () =>
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  await act(async () => root.render(createElement(View, { cancelLoad })));
+  expect(escape()).toBe(false);
+  act(() => root.unmount());
+  expect(escape()).toBe(true);
+  expect(cancelLoad).toHaveBeenCalledOnce();
 });
 
 it("lets Escape cancel a failed dialog import", async () => {

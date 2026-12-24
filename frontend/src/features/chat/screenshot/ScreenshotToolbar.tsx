@@ -60,7 +60,7 @@ export function ScreenshotToolbar({
     <div
       ref={ref}
       data-testid="screenshot-toolbar"
-      className="absolute flex w-max max-w-[calc(100vw-16px)] flex-col gap-1 rounded-md bg-white p-1.5 shadow-[0_4px_20px_rgba(0,0,0,0.28)]"
+      className="absolute flex max-h-[calc(100dvh-16px)] overflow-y-auto w-max max-w-[calc(100vw-16px)] flex-col gap-1 rounded-md bg-white p-1.5 shadow-[0_4px_20px_rgba(0,0,0,0.28)]"
       style={position}
     >
       <div
@@ -86,7 +86,11 @@ export function ScreenshotToolbar({
             aria-keyshortcuts={EDITOR_TOOL_KEYS[value]}
             aria-label={t(`screenshot.${key}`)}
             aria-pressed={tool === value}
-            disabled={sending || (!selected && value !== "select")}
+            disabled={
+              sending ||
+              (!!label.trim() && value !== "text") ||
+              (!selected && value !== "select")
+            }
             onClick={() => setTool(value)}
             className={`${buttonClass} ${tool === value ? "bg-emerald-50 text-emerald-700" : ""}`}
           >
@@ -110,7 +114,6 @@ export function ScreenshotToolbar({
           title={`${t("screenshot.cancel")} · Esc`}
           aria-keyshortcuts="Escape"
           aria-label={t("screenshot.cancel")}
-          disabled={sending}
           onClick={onCancel}
           className={buttonClass}
         >
@@ -122,7 +125,7 @@ export function ScreenshotToolbar({
           title={`${t("screenshot.confirm")} · Enter`}
           aria-keyshortcuts="Enter"
           aria-label={t("screenshot.confirm")}
-          disabled={!selected || sending}
+          disabled={!selected || sending || !!label.trim()}
           onClick={onConfirm}
           className={`${buttonClass} text-emerald-700`}
         >
@@ -190,6 +193,16 @@ export function ScreenshotToolbar({
             />
           )}
         </div>
+      )}
+      {label.trim() && !failure && (
+        <p role="status" className="max-w-sm px-2 text-xs">
+          {t("screenshot.placeText")}
+        </p>
+      )}
+      {sending && (
+        <p role="status" className="px-2 text-xs">
+          {t("common.loading")}
+        </p>
       )}
       {failure && (
         <p role="alert" className="max-w-sm px-2 py-1 text-sm text-red-700">

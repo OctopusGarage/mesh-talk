@@ -215,6 +215,9 @@ for (const [theme, width, height] of [
     await expect(button("Remove · Photo 1")).toBeVisible();
     await button("Publish").click();
     await expect(dialog.getByRole("alert")).toContainText("64 posts");
+    await editor.evaluate((node: HTMLTextAreaElement) =>
+      node.setSelectionRange(2, 5),
+    );
     await button("Keep draft · My moments").click();
     await expect(button("Resume draft")).toBeVisible();
     await expect(dialog.getByRole("article")).toHaveCount(1);
@@ -222,6 +225,13 @@ for (const [theme, width, height] of [
     await dialog.getByRole("button", { name: "Delete moment" }).click();
     await expect(dialog.getByRole("heading")).toBeFocused();
     await button("Resume draft").click();
+    await expect(editor).toBeFocused();
+    expect(
+      await editor.evaluate((node: HTMLTextAreaElement) => [
+        node.selectionStart,
+        node.selectionEnd,
+      ]),
+    ).toEqual([2, 5]);
     await expect(editor).toHaveValue("A new chapter");
     await expect(button("Remove · Photo 1")).toBeVisible();
     await button("Publish").click();

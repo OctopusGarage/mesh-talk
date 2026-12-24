@@ -7,7 +7,7 @@ import {
   watchNotificationPermission,
 } from "@/lib/notify";
 import { NotificationPermissionHelp } from "../NotificationPermissionHelp";
-import { Bell, BellRing, Phone, Play } from "lucide-react";
+import { Bell, BellRing, Phone, Play, Square } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
@@ -34,6 +34,8 @@ export function NotificationSettings({
   useLayoutEffect(() => {
     const lifetime = { active: true };
     view.current = lifetime;
+    setToneError(false);
+    setImporting(false);
     return () => {
       lifetime.active = false;
     };
@@ -52,10 +54,7 @@ export function NotificationSettings({
       s?.sound_profile,
     ],
   );
-  const playMessagePreview = (tone: string, quiet = profile === "quiet") => {
-    preview.stop();
-    preview.play(tone, quiet);
-  };
+  const previewGeneration = useRef(0);
   const ringtoneView = useRef<{ stop?: () => void } | null>(null);
   useLayoutEffect(() => {
     if (!s?.calls_enabled) return;
@@ -71,6 +70,11 @@ export function NotificationSettings({
     preview.stop();
     lifetime.stop?.();
     lifetime.stop = previewRingtone(id);
+  };
+  const playMessagePreview = (tone: string, quiet = profile === "quiet") => {
+    previewGeneration.current++;
+    preview.stop();
+    preview.play(tone, quiet);
   };
   const requesting = useNotificationPermission((state) => state.requesting);
   useEffect(() => {
@@ -223,11 +227,17 @@ export function NotificationSettings({
                   variant="outline"
                   disabled={importing || c.saving}
                   onClick={() => {
-                    ringtoneView.current?.stop?.();
                     playMessagePreview(tone);
                   }}
                 >
                   {t("settings.ringtonePreview")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => preview.stop()}
+                >
+                  {t("settings.stopPreview")}
                 </Button>
                 {!builtIn && (
                   <Button
@@ -345,9 +355,26 @@ export function NotificationSettings({
                     variant="ghost"
                     size="icon"
                     aria-label={t("settings.ringtonePreview")}
-                    onClick={() => playPreview(asRingtoneId(s.ringtone))}
+                    onClick={() => {
+                      previewGeneration.current++;
+                      playPreview(asRingtoneId(s.ringtone));
+                    }}
                   >
                     <Play className="h-3.5 w-3.5" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label={t("settings.stopPreview")}
+                    title={t("settings.stopPreview")}
+                    onClick={() => {
+                      previewGeneration.current++;
+                      const current = ringtoneView.current;
+                      current?.stop?.();
+                      if (current) current.stop = undefined;
+                    }}
+                  >
+                    <Square className="h-3.5 w-3.5" />
                   </Button>
                   <AppSelect
                     id="setting-ringtone"
@@ -358,7 +385,11 @@ export function NotificationSettings({
                     onChange={async (event) => {
                       const id = asRingtoneId(event.target.value);
                       const lifetime = ringtoneView.current;
-                      if (await c.update({ ringtone: id }, "notifications"))
+                      const ticket = ++previewGeneration.current;
+                      if (
+                        (await c.update({ ringtone: id }, "notifications")) &&
+                        ticket === previewGeneration.current
+                      )
                         playPreview(id, lifetime);
                     }}
                     className={SELECT_CLASS}

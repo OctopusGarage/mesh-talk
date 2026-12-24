@@ -8,6 +8,11 @@ Use P2P file transfer in a direct chat or a group. To test a handoff on a LAN, s
 2. Keep **Standard · Encrypted** for private material. To change the settings for this send, expand that row. Choosing **Unencrypted** allows network observers and post offices to read parts of the payload, which can include names inside a folder. Standard transfers to yourself always use encryption.
 3. Choose **Attach a file** or **Attach a folder**. Confirming the system picker starts the transfer. The next picker defaults to encryption, even if you cancelled. Retrying the same attachment keeps its original mode.
 
+When you retry a pasted file or send a staged capture, check the protection
+and expiry shown next to its name. If they differ from the current composer
+settings, confirm the listed settings before sending. To use different settings,
+remove the item and paste or capture it again with the settings you want.
+
 Turning off encryption can speed up standard transfers of public files.
 In a direct loopback test on one Apple M2 Mac, a 16 MiB file took 3.21 seconds
 encrypted and 0.95 seconds unencrypted. A 64 MiB file took 12.80 and 2.60
@@ -163,6 +168,12 @@ receiving it. Chat media stays in the app until you choose to save it.
 ## Find received files
 
 Use **Received files** in the sidebar to browse locally known file entries. If a transfer is waiting, check consent and connectivity before looking for a completed file on disk.
+
+With several entries, search by file or sender and filter by **Pending approval**,
+**Failed** or **Saved**. **Clear** removes both the query and the filter.
+For an accepted attachment still arriving, **Stop receiving** changes the
+receiving decision to declined. Choose **Receive** to allow it again. Dismissing
+the entry only hides it from the list.
 
 Completed downloads provide **Reveal**. If writing the download fails,
 check that the destination is writable, then use the file's retry action.

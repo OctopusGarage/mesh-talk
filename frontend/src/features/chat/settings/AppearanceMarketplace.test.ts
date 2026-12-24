@@ -141,6 +141,7 @@ it("opens the requested appearance category, focuses its toggle, and keeps insta
     clearError: vi.fn(),
     update: vi.fn(),
     setAutostartEnabled: vi.fn(),
+    choosingFolder: false,
     chooseDownloadDir: vi.fn(),
     runSettingAction: vi.fn(),
   };

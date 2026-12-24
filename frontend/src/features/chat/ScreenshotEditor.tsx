@@ -35,6 +35,7 @@ type Drag = {
   points: Point[];
   region?: Region;
   adjustment?: Adjustment;
+  previous?: Region | null;
 };
 /** Editing stays in image pixels; confirmation hands the PNG back to the composer. */
 export function ScreenshotEditor({
@@ -52,6 +53,8 @@ export function ScreenshotEditor({
   const toolbarRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLImageElement | null>(null);
   const dragRef = useRef<Drag | null>(null);
+  const keyboardDrag = useRef<Drag | null>(null);
+  const [cursor, setCursor] = useState<Point | null>(null);
   const busy = useRef(false);
   const [ready, setReady] = useState(false);
   const [region, setRegion] = useState<Region | null>(null);
@@ -62,6 +65,11 @@ export function ScreenshotEditor({
   const [label, setLabel] = useState("");
   const [sending, setSending] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const [lastEdit, rememberEdit] = useState({ region, marks });
+  if (lastEdit.region !== region || lastEdit.marks !== marks) {
+    rememberEdit({ region, marks });
+    if (failure) setFailure(null);
+  }
   const [layout, setLayout] = useState({
     left: 8,
     top: 8,
@@ -236,22 +244,25 @@ export function ScreenshotEditor({
     p.y >= region.y &&
     p.x <= region.x + region.width &&
     p.y <= region.y + region.height;
-  const imageInk = () => {
+  const imageInk = useCallback(() => {
     const canvas = canvasRef.current;
     return {
       ...ink,
       scale: canvas ? canvas.width / canvas.getBoundingClientRect().width : 1,
     };
-  };
-  const markBetween = (drag: Drag, p: Point): Mark =>
-    tool === "pen"
-      ? { ...imageInk(), kind: "pen", points: [...drag.points, p] }
-      : {
-          ...imageInk(),
-          kind: tool as "rect" | "ellipse" | "arrow" | "mosaic",
-          from: drag.start,
-          to: p,
-        };
+  }, [ink]);
+  const markBetween = useCallback(
+    (drag: Drag, p: Point): Mark =>
+      tool === "pen"
+        ? { ...imageInk(), kind: "pen", points: [...drag.points, p] }
+        : {
+            ...imageInk(),
+            kind: tool as "rect" | "ellipse" | "arrow" | "mosaic",
+            from: drag.start,
+            to: p,
+          },
+    [imageInk, tool],
+  );
   const adjustmentAt = (p: Point): Adjustment | null => {
     const canvas = canvasRef.current;
     const tolerance = canvas
@@ -262,28 +273,35 @@ export function ScreenshotEditor({
           (tool === "select" && within(p) ? "move" : null))
       : null;
   };
+  const [marking, setMarking] = useState(false);
   const pointerDown = (event: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!ready || busy.current || event.button !== 0) return;
+    if (!ready || busy.current || keyboardDrag.current || event.button !== 0)
+      return;
+    setCursor(null);
     const p = point(event);
     const adjustment = adjustmentAt(p);
     if (adjustment && region) {
       event.currentTarget.setPointerCapture(event.pointerId);
+      setMarking(true);
       dragRef.current = { start: p, points: [], region, adjustment };
       return;
     }
     if (tool !== "select" && !within(p)) return;
     if (tool === "text") {
-      if (label.trim())
+      if (label.trim()) {
         setMarks((items) => [
           ...items,
           { ...imageInk(), kind: "text", at: p, value: label.trim() },
         ]);
+        setLabel("");
+        setFailure(null);
+      }
       return;
     }
     event.currentTarget.setPointerCapture(event.pointerId);
-    dragRef.current = { start: p, points: [p] };
+    setMarking(true);
+    dragRef.current = { start: p, points: [p], previous: region };
     if (tool === "select") {
-      setMarks([]);
       setRegion({ ...p, width: 0, height: 0 });
     }
   };
@@ -319,6 +337,7 @@ export function ScreenshotEditor({
     if (!drag) return;
     const p = point(event);
     dragRef.current = null;
+    setMarking(false);
     event.currentTarget.releasePointerCapture(event.pointerId);
     if (drag.region && drag.adjustment)
       setRegion(
@@ -331,10 +350,50 @@ export function ScreenshotEditor({
       );
     else if (tool === "select") {
       const next = regionBetween(drag.start, p);
-      setRegion(next.width >= 4 && next.height >= 4 ? next : null);
+      setRegion(
+        next.width >= 4 && next.height >= 4 ? next : (drag.previous ?? null),
+      );
     } else setMarks((items) => [...items, markBetween(drag, p)]);
     setPreview(null);
   };
+  const cancelMark = useCallback(() => {
+    const drag = dragRef.current;
+    if (!drag && !keyboardDrag.current) return false;
+    if (drag) setRegion(drag.region ?? drag.previous ?? null);
+    dragRef.current = null;
+    keyboardDrag.current = null;
+    setMarking(false);
+    setPreview(null);
+    return true;
+  }, []);
+  useLayoutEffect(() => {
+    if (tool === "text") toolbarRef.current?.querySelector("input")?.focus();
+  }, [tool]);
+  const encoding = useRef<AbortController | null>(null);
+  useEffect(() => () => encoding.current?.abort(), []);
+  const [discarding, askDiscard] = useState(false);
+  const cancel = useCallback(() => {
+    // System clipboard writes cannot be retracted. Invalidate staging before
+    // dismissing, even when the browser still owns a permission prompt.
+    encoding.current?.abort();
+    onCancel();
+  }, [onCancel]);
+  const requestCancel = useCallback(() => {
+    if (cancelMark()) {
+      dialogRef.current?.focus();
+      return;
+    }
+    if (marks.length || label.trim()) {
+      if (busy.current) {
+        encoding.current?.abort();
+        encoding.current = null;
+        busy.current = false;
+        setSending(false);
+        setFailure(t("screenshot.confirmAgain"));
+      }
+      askDiscard(true);
+    } else cancel();
+  }, [cancelMark, marks.length, label, cancel, t]);
   const confirm = useCallback(async () => {
     const image = imageRef.current;
     if (
@@ -343,12 +402,21 @@ export function ScreenshotEditor({
       region.width < 4 ||
       region.height < 4 ||
       busy.current ||
-      dragRef.current
+      dragRef.current ||
+      keyboardDrag.current
     )
       return;
+    if (label.trim()) {
+      setTool("text");
+      setFailure(t("screenshot.placeText"));
+      return;
+    }
     busy.current = true;
+    const controller = new AbortController();
+    encoding.current = controller;
     setSending(true);
     setFailure(null);
+    let clipboardWritten = false;
     try {
       const output = document.createElement("canvas");
       output.width = region.width;
@@ -368,45 +436,231 @@ export function ScreenshotEditor({
       );
       ctx.translate(-region.x, -region.y);
       marks.forEach((mark) => paintMark(ctx, mark, image));
-      const png = new Promise<Blob>((resolve, reject) =>
-        output.toBlob(
-          (value) =>
-            value ? resolve(value) : reject(new Error("PNG encoding failed")),
-          "image/png",
-        ),
-      );
+      const png = encodeScreenshot(output, controller.signal);
+      // ClipboardItem construction can throw before Promise.all subscribes.
+      void png.catch(() => {});
       // Start the clipboard write during the confirmation gesture. WebKit needs
       // user activation even though PNG encoding completes asynchronously.
       const copied = navigator.clipboard.write([
         new ClipboardItem({ "image/png": png }),
       ]);
       const [blob] = await Promise.all([png, copied]);
-      await onSend(new Uint8Array(await blob.arrayBuffer()));
+      clipboardWritten = true;
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      if (!controller.signal.aborted) await onSend(bytes);
     } catch (error) {
-      setFailure(error instanceof Error ? error.message : String(error));
+      if (!controller.signal.aborted)
+        setFailure(
+          clipboardWritten
+            ? t("screenshot.stageFailed") +
+                " " +
+                (error instanceof Error ? error.message : String(error))
+            : t("screenshot.copyFailed") +
+                " " +
+                (error instanceof Error ? error.message : String(error)),
+        );
     } finally {
-      busy.current = false;
-      setSending(false);
+      controller.abort();
+      if (encoding.current === controller) {
+        encoding.current = null;
+        busy.current = false;
+        setSending(false);
+      }
     }
-  }, [region, marks, onSend]);
+  }, [region, marks, onSend, label, t]);
 
   useEffect(() => {
     const keyboard = (event: KeyboardEvent) => {
-      if (event.isComposing || event.repeat) return;
+      if (event.isComposing) return;
+      if (discarding) {
+        if (event.key === "Escape" && !event.repeat) {
+          event.preventDefault();
+          event.stopPropagation();
+          askDiscard(false);
+          dialogRef.current?.focus();
+        }
+        if (event.key === "Tab") {
+          event.preventDefault();
+          const choices =
+            dialogRef.current?.querySelectorAll<HTMLButtonElement>(
+              "[data-discard-choice]",
+            );
+          if (choices?.length === 2)
+            choices[document.activeElement === choices[0] ? 1 : 0].focus();
+        }
+        return;
+      }
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
-        if (!busy.current) onCancel();
+        if (!event.repeat) requestCancel();
+        return;
+      }
+      if (dragRef.current) {
+        if (event.key === "Tab") event.preventDefault();
         return;
       }
       const input =
         event.target instanceof HTMLElement &&
         !!event.target.closest("input, textarea, [contenteditable=true]");
+      if (
+        input &&
+        event.key === "Enter" &&
+        !event.repeat &&
+        tool === "text" &&
+        label.trim() &&
+        region &&
+        !busy.current
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        const at = {
+          x: region.x + Math.floor(region.width / 4),
+          y: region.y + Math.floor(region.height / 2),
+        };
+        setMarks((items) => [
+          ...items,
+          { ...imageInk(), kind: "text", at, value: label.trim() },
+        ]);
+        setLabel("");
+        setFailure(null);
+        dialogRef.current?.focus();
+        return;
+      }
       const interactive =
         event.target instanceof HTMLElement &&
         !!event.target.closest(
           "button, input, textarea, select, a, [role=button], [contenteditable=true]",
         );
+      const image = imageRef.current;
+      if (
+        region &&
+        image &&
+        !interactive &&
+        !busy.current &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        tool !== "select" &&
+        tool !== "text" &&
+        (event.key === " " ||
+          ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(
+            event.key,
+          ))
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        const p = cursor ?? {
+          x: region.x + Math.floor(region.width / 2),
+          y: region.y + Math.floor(region.height / 2),
+        };
+        const drag = keyboardDrag.current;
+        if (event.key === " ") {
+          if (event.repeat) return;
+          setCursor(p);
+          setMarking(!drag);
+          if (!drag) keyboardDrag.current = { start: p, points: [p] };
+          else {
+            const mark = markBetween(drag, p);
+            setMarks((items) => [...items, mark]);
+            setPreview(null);
+            keyboardDrag.current = null;
+          }
+        } else {
+          const step = event.shiftKey ? 10 : 1;
+          const next = {
+            x: Math.max(
+              region.x,
+              Math.min(
+                region.x + region.width,
+                p.x +
+                  (event.key === "ArrowRight"
+                    ? step
+                    : event.key === "ArrowLeft"
+                      ? -step
+                      : 0),
+              ),
+            ),
+            y: Math.max(
+              region.y,
+              Math.min(
+                region.y + region.height,
+                p.y +
+                  (event.key === "ArrowDown"
+                    ? step
+                    : event.key === "ArrowUp"
+                      ? -step
+                      : 0),
+              ),
+            ),
+          };
+          setCursor(next);
+          if (drag) {
+            if (tool === "pen") drag.points.push(next);
+            setPreview(markBetween(drag, next));
+          }
+        }
+        return;
+      }
+      if (keyboardDrag.current && event.key === "Tab") {
+        // Stay on the canvas until Space commits the mark or Escape abandons it.
+        event.preventDefault();
+        dialogRef.current?.focus();
+        return;
+      }
+      if (keyboardDrag.current) {
+        if (!interactive) event.preventDefault();
+        return;
+      }
+      if (
+        image &&
+        !busy.current &&
+        !dragRef.current &&
+        !interactive &&
+        !event.altKey
+      ) {
+        const bounds = {
+          width: image.naturalWidth,
+          height: image.naturalHeight,
+        };
+        if (
+          (event.metaKey || event.ctrlKey) &&
+          event.key.toLowerCase() === "a" &&
+          !event.shiftKey
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!label.trim()) setTool("select");
+          setCursor(null);
+          setRegion({ x: 0, y: 0, ...bounds });
+          return;
+        }
+        if (
+          region &&
+          !event.metaKey &&
+          !event.ctrlKey &&
+          ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(
+            event.key,
+          )
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          const x =
+            event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
+          const y =
+            event.key === "ArrowUp" ? -1 : event.key === "ArrowDown" ? 1 : 0;
+          setRegion(
+            adjustRegion(
+              region,
+              event.shiftKey ? "se" : "move",
+              { x, y },
+              bounds,
+            ),
+          );
+          return;
+        }
+      }
+      if (event.repeat && event.key !== "Tab") return;
       const shortcutTool = editorToolForKey(event);
       if (
         shortcutTool &&
@@ -416,7 +670,13 @@ export function ScreenshotEditor({
       ) {
         event.preventDefault();
         event.stopPropagation();
+        setCursor(null);
+        if (label.trim()) {
+          toolbarRef.current?.querySelector("input")?.focus();
+          return;
+        }
         setTool(shortcutTool);
+        if (shortcutTool !== "text") dialogRef.current?.focus();
         return;
       }
       if (event.key === "Enter" && !interactive) {
@@ -433,7 +693,7 @@ export function ScreenshotEditor({
         !busy.current
       ) {
         event.preventDefault();
-        setMarks((items) => items.slice(0, -1));
+        setMarks((items) => (items.length ? items.slice(0, -1) : items));
       }
       if (event.key === "Tab") {
         const buttons = Array.from(
@@ -443,26 +703,28 @@ export function ScreenshotEditor({
         );
         const first = buttons[0];
         const last = buttons[buttons.length - 1];
-        if (
-          event.shiftKey &&
-          (document.activeElement === first ||
-            document.activeElement === dialogRef.current)
-        ) {
+        if (document.activeElement === dialogRef.current) {
           event.preventDefault();
-          last?.focus();
-        } else if (
-          !event.shiftKey &&
-          (document.activeElement === last ||
-            document.activeElement === dialogRef.current)
-        ) {
+          (event.shiftKey ? last : first)?.focus();
+        } else if (document.activeElement === (event.shiftKey ? first : last)) {
           event.preventDefault();
-          first?.focus();
+          dialogRef.current?.focus();
         }
       }
     };
     window.addEventListener("keydown", keyboard, true);
     return () => window.removeEventListener("keydown", keyboard, true);
-  }, [confirm, onCancel, region]);
+  }, [
+    confirm,
+    discarding,
+    requestCancel,
+    region,
+    tool,
+    label,
+    imageInk,
+    cursor,
+    markBetween,
+  ]);
 
   const visibleRegion = region && {
     left: layout.canvasX + region.x * layout.scaleX,
@@ -478,10 +740,12 @@ export function ScreenshotEditor({
       role="dialog"
       aria-modal="true"
       aria-label={t("screenshot.editorTitle")}
-      className="fixed inset-0 z-[100] select-none overflow-hidden bg-black text-neutral-800 outline-none"
+      className="fixed inset-0 z-[100] select-none overflow-hidden bg-black text-neutral-800 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-400"
       onContextMenu={(event) => {
+        if (event.target !== canvasRef.current) return;
         event.preventDefault();
-        if (!busy.current) onCancel();
+        if (cancelMark()) return;
+        if (!busy.current && !marks.length && !label.trim()) onCancel();
       }}
     >
       <div className="absolute inset-0 flex items-center justify-center overflow-hidden">
@@ -491,24 +755,16 @@ export function ScreenshotEditor({
           onPointerDown={pointerDown}
           onPointerMove={pointerMove}
           onPointerUp={pointerUp}
-          onDoubleClick={(event) => {
-            if (tool === "select" && within(point(event))) void confirm();
-          }}
           onPointerCancel={() => {
-            if (dragRef.current)
-              setRegion(
-                dragRef.current.region ?? (tool === "select" ? null : region),
-              );
-            dragRef.current = null;
-            setPreview(null);
+            if (dragRef.current) cancelMark();
           }}
           className="max-h-full max-w-full cursor-crosshair touch-none"
           aria-label={t("screenshot.canvasLabel")}
         />
       </div>
-      {!region && (
+      {!region && !failure && (
         <p className="pointer-events-none absolute left-1/2 top-8 -translate-x-1/2 rounded bg-black/75 px-4 py-2 text-sm text-white">
-          {t("screenshot.editorHint")}
+          {t("screenshot.editorHint")} · {t("screenshot.confirm")}
         </p>
       )}
       {visibleRegion && (
@@ -521,12 +777,39 @@ export function ScreenshotEditor({
             data-testid="screenshot-dimensions"
             className="pointer-events-none absolute rounded bg-black/75 px-2 py-1 text-xs tabular-nums text-white"
             style={{
-              left: Math.max(8, visibleRegion.left),
-              top: Math.max(8, visibleRegion.top - 30),
+              left: Math.max(
+                8,
+                Math.min(window.innerWidth - 144, visibleRegion.left),
+              ),
+              top:
+                tool !== "text" && tool !== "select"
+                  ? 4
+                  : Math.max(
+                      8,
+                      Math.min(window.innerHeight - 32, visibleRegion.top - 30),
+                    ),
             }}
           >
             {region.width} × {region.height}
           </output>
+          {tool !== "text" && tool !== "select" && (
+            <p className="pointer-events-none absolute inset-x-2 top-9 mx-auto w-fit max-w-full rounded bg-black/80 p-1 text-xs text-white">
+              {t("screenshot.drawKeys")}
+            </p>
+          )}
+          {cursor && (
+            <output
+              className="pointer-events-none absolute size-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-black ring-1 ring-black"
+              style={{
+                left: layout.canvasX + cursor.x * layout.scaleX,
+                top: layout.canvasY + cursor.y * layout.scaleY,
+              }}
+            >
+              <span className="sr-only">
+                X {cursor.x}, Y {cursor.y}
+              </span>
+            </output>
+          )}
           {handles.map((handle) => {
             const p = handlePoint(region, handle);
             return (
@@ -546,20 +829,110 @@ export function ScreenshotEditor({
       <ScreenshotToolbar
         ref={toolbarRef}
         position={{ left: layout.left, top: layout.top }}
-        selected={!!region && region.width >= 4 && region.height >= 4}
+        selected={
+          !marking && !!region && region.width >= 4 && region.height >= 4
+        }
         sending={sending}
         tool={tool}
-        setTool={setTool}
+        setTool={(value) => {
+          if (!dragRef.current && !keyboardDrag.current) {
+            setCursor(null);
+            setTool(value);
+            if (value !== "text") dialogRef.current?.focus();
+          }
+        }}
         ink={ink}
         setInk={setInk}
         label={label}
-        setLabel={setLabel}
-        canUndo={marks.length > 0}
+        setLabel={(value) => {
+          setLabel(value);
+          setFailure(null);
+        }}
+        canUndo={!marking && marks.length > 0}
         onUndo={() => setMarks((items) => items.slice(0, -1))}
-        onCancel={onCancel}
+        onCancel={requestCancel}
         onConfirm={() => void confirm()}
         failure={failure}
       />
+      {discarding && (
+        <div className="absolute inset-0 grid grid-rows-1 place-items-center bg-black/60">
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-label={t("notes.discardPrompt")}
+            className="max-h-full max-w-full overflow-y-auto break-words rounded-xl bg-white p-4 text-sm"
+          >
+            <p>{t("notes.discardPrompt")}</p>
+            <div className="mt-3 flex flex-wrap justify-end gap-3">
+              <button
+                data-discard-choice
+                autoFocus
+                className="rounded border px-3 py-2"
+                onClick={() => {
+                  askDiscard(false);
+                  dialogRef.current?.focus();
+                }}
+              >
+                {t("common.cancel")}
+              </button>
+              <button
+                data-discard-choice
+                className="rounded bg-red-700 px-3 py-2 text-white"
+                onClick={cancel}
+              >
+                {t("notes.discard")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
+  );
+}
+
+// Chromium can defer main-thread canvas encoding until an idle period. Keep
+// one encoder for this confirmation only and transfer ownership of its pixels.
+async function encodeScreenshot(
+  canvas: HTMLCanvasElement,
+  signal: AbortSignal,
+) {
+  if (
+    typeof Worker !== "undefined" &&
+    typeof createImageBitmap === "function" &&
+    typeof OffscreenCanvas !== "undefined" &&
+    typeof OffscreenCanvas.prototype.convertToBlob === "function"
+  ) {
+    const bitmap = await createImageBitmap(canvas);
+    let worker: Worker | undefined;
+    let timeout: number | undefined;
+    try {
+      signal.throwIfAborted();
+      worker = new Worker(
+        new URL("./screenshot/encode.worker.ts", import.meta.url),
+        { type: "module" },
+      );
+      const encoder = worker;
+      return await new Promise<Blob>((resolve, reject) => {
+        const fail = () => reject(new Error("PNG encoding failed"));
+        signal.addEventListener("abort", fail, { once: true });
+        timeout = window.setTimeout(fail, 15000);
+        encoder.onmessage = ({ data }: MessageEvent<Blob | null>) =>
+          data ? resolve(data) : fail();
+        encoder.onerror = fail;
+        encoder.onmessageerror = fail;
+        encoder.postMessage(bitmap, [bitmap]);
+      });
+    } finally {
+      clearTimeout(timeout);
+      worker?.terminate();
+      bitmap.close();
+    }
+  }
+  return new Promise<Blob>((resolve, reject) =>
+    canvas.toBlob(
+      (value) =>
+        value ? resolve(value) : reject(new Error("PNG encoding failed")),
+      "image/png",
+    ),
   );
 }

@@ -18,29 +18,30 @@ import type { SettingsController } from "./useSettingsController";
 
 export function SecuritySettings({
   controller: c,
+  onVisibility,
   onNotifications,
-  onDraftChange,
+  presetDraft: pendingPreset,
+  onDraftChange: setPreset,
   onAgentSettings,
 }: {
   controller: SettingsController;
+  onVisibility: () => void;
   onNotifications: () => void;
-  onDraftChange: (draft: boolean) => void;
+  presetDraft: AppSettings["privacy_level"] | null;
+  onDraftChange: (draft: AppSettings["privacy_level"] | null) => void;
   onAgentSettings: () => void;
 }) {
   const { t } = useTranslation();
   const s = c.settings;
-  const [pendingPreset, setPreset] = useState<
-    AppSettings["privacy_level"] | null
-  >(null);
   const preset = pendingPreset ?? s?.privacy_level ?? "balanced";
   const draft = !!s && preset !== "custom" && preset !== s.privacy_level;
   useEffect(() => {
-    setPreset(null);
-  }, [s?.privacy_level]);
-  useEffect(() => {
-    onDraftChange(draft);
-  }, [draft, onDraftChange]);
+    if (pendingPreset && pendingPreset === s?.privacy_level) setPreset(null);
+  }, [s?.privacy_level, pendingPreset, setPreset]);
   if (!s) return null;
+  const customize = (patch: Partial<AppSettings>) => {
+    void c.update({ ...patch, privacy_level: "custom" }, "privacy");
+  };
   const icon = <ShieldCheck className="h-4 w-4" />;
   return (
     <>
@@ -78,8 +79,17 @@ export function SecuritySettings({
         {draft && (
           <div className="flex flex-wrap items-center justify-end gap-3 pb-3 pt-2">
             <p className="min-w-[min(100%,14rem)] flex-1 text-xs leading-relaxed text-muted-foreground">
-              {t("settings.privacyEffectiveState")}
+              {t("settings.privacyEffectiveState")}{" "}
+              {t("settings.resolvePreset")}
             </p>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={c.saving}
+              onClick={() => setPreset(null)}
+            >
+              {t("common.cancel")}
+            </Button>
             <Button
               size="sm"
               disabled={c.saving}
@@ -102,16 +112,10 @@ export function SecuritySettings({
             <AppSelect
               id="setting-auto-lock"
               value={s.auto_lock_seconds}
-              disabled={c.saving}
+              disabled={c.saving || draft}
               className={SELECT_CLASS}
               onChange={(e) =>
-                void c.update(
-                  {
-                    privacy_level: "custom",
-                    auto_lock_seconds: Number(e.target.value),
-                  },
-                  "privacy",
-                )
+                customize({ auto_lock_seconds: Number(e.target.value) })
               }
             >
               <option value={0}>{t("settings.lockOff")}</option>
@@ -129,13 +133,8 @@ export function SecuritySettings({
             <Switch
               id="setting-lock-when-hidden"
               checked={s.lock_when_hidden}
-              disabled={c.saving}
-              onCheckedChange={(on) =>
-                void c.update(
-                  { privacy_level: "custom", lock_when_hidden: on },
-                  "privacy",
-                )
-              }
+              disabled={c.saving || draft}
+              onCheckedChange={(on) => customize({ lock_when_hidden: on })}
             />
           }
         />
@@ -203,12 +202,9 @@ export function SecuritySettings({
             <Switch
               id="setting-confirm-copy"
               checked={s.confirm_sensitive_copy}
-              disabled={c.saving}
+              disabled={c.saving || draft}
               onCheckedChange={(on) =>
-                void c.update(
-                  { privacy_level: "custom", confirm_sensitive_copy: on },
-                  "privacy",
-                )
+                customize({ confirm_sensitive_copy: on })
               }
             />
           }
@@ -222,16 +218,10 @@ export function SecuritySettings({
             <AppSelect
               id="setting-clipboard-clear"
               value={s.clipboard_clear_seconds}
-              disabled={c.saving}
+              disabled={c.saving || draft}
               className={SELECT_CLASS}
               onChange={(e) =>
-                void c.update(
-                  {
-                    privacy_level: "custom",
-                    clipboard_clear_seconds: Number(e.target.value),
-                  },
-                  "privacy",
-                )
+                customize({ clipboard_clear_seconds: Number(e.target.value) })
               }
             >
               <option value={0}>{t("settings.clearOff")}</option>
@@ -274,6 +264,14 @@ export function SecuritySettings({
             </div>
           }
         />
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-auto max-w-full whitespace-normal"
+          onClick={onVisibility}
+        >
+          {t("privacy.manage")}
+        </Button>
         <AgentPrivacyStatus controller={c} onManage={onAgentSettings} />
       </SettingsSection>
       <div className="space-y-2 pt-4 text-xs leading-relaxed text-muted-foreground">

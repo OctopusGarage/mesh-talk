@@ -100,6 +100,12 @@ function Cell({
           type="button"
           className={tile + (drop ? " ring-2 ring-primary bg-accent" : "")}
           aria-pressed={editing ? selected : undefined}
+          aria-keyshortcuts={row.rank != null ? "Shift+F10" : undefined}
+          aria-description={
+            row.rank != null
+              ? t("personalStickers.tag") + " (Shift+F10)"
+              : undefined
+          }
           title={
             failure
               ? t("common.loadFailed")
@@ -183,7 +189,8 @@ export function PersonalStickerGrid({
   const [notice, show] = useState("");
   const undo = rows.find((r) => r.undo)?.undo;
   const [draft, setDraft] = useState<{ row: Saved; lib: PersonalStickers }>();
-  const tagRow = draft?.lib === lib ? draft?.row : undefined;
+  const tagRow =
+    draft && draft.lib === lib && draft.lib.current() ? draft.row : undefined;
   const [busy, setBusy] = useState(false);
   const [page, go] = useState(0);
   const input = useRef<HTMLInputElement>(null);
@@ -201,12 +208,19 @@ export function PersonalStickerGrid({
   const drag = useStickerDrag((id, target) => move(id, target), go);
   const searchBox = useRef<HTMLInputElement>(null);
   const returnHash = useRef<string | undefined>(undefined);
+  const unavailable = useRef<HTMLParagraphElement>(null);
   const tagging = Boolean(tagRow);
   useLayoutEffect(() => {
+    if (draft && !tagging) {
+      // A retired account must never expose private edits in another library.
+      setDraft(undefined);
+      show(t("personalStickers.libraryChanged"));
+      (searchBox.current ?? unavailable.current)?.focus();
+    }
     onTagEditing?.(tagging);
     if (!tagging && returnHash.current) {
       const input = searchBox.current;
-      input?.focus();
+      (input ?? unavailable.current)?.focus();
       const target = input
         ?.closest("[data-personal-grid]")
         ?.querySelector(`[data-sticker-hash="${returnHash.current}"]`);
@@ -214,19 +228,14 @@ export function PersonalStickerGrid({
       else returnHash.current = undefined;
     }
     return () => onTagEditing?.(false);
-  }, [tagging, onTagEditing]);
-  if (!lib)
-    return (
-      <p role="alert" className="p-3 text-sm">
-        {t("personalStickers.libraryChanged")}
-      </p>
-    );
-  if (tagRow)
+  }, [tagging, onTagEditing, draft, t]);
+  if (tagRow && draft)
     return (
       <StickerTagEditor
-        lib={lib}
+        lib={draft.lib}
         row={tagRow}
         unavailable={
+          draft.lib !== lib ||
           !rows.some((r) => r.hash === tagRow.hash && r.rank != null)
         }
         close={() => {
@@ -234,6 +243,12 @@ export function PersonalStickerGrid({
           setDraft(undefined);
         }}
       />
+    );
+  if (!lib)
+    return (
+      <p ref={unavailable} tabIndex={-1} role="alert" className="p-3 text-sm">
+        {t("personalStickers.libraryChanged")}
+      </p>
     );
   const run = async (work: () => Promise<unknown>) => {
     if (busy) return;

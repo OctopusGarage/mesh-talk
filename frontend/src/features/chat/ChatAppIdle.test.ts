@@ -13,6 +13,8 @@ const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
   language: "en",
 }));
+// The idle shell never opens Help. Avoid loading the workspace manifest in jsdom.
+vi.mock("@/features/help/metadata", () => ({ HELP_VERSION: "test" }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 vi.mock("react-i18next", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react-i18next")>()),
@@ -65,7 +67,10 @@ vi.mock("./AccountProtectionNotice", () => ({
 vi.mock("./DeliveryRecoveryProvider", () => ({
   DeliveryRecoveryProvider: ({ children }: { children: ReactNode }) => children,
 }));
-vi.mock("@/lib/motion", () => ({ useMotionOK: () => false, ease: "linear" }));
+vi.mock(import("@/lib/motion"), async (original) => ({
+  ...(await original()),
+  useMotionOK: () => false,
+}));
 
 let root: Root;
 let host: HTMLDivElement;

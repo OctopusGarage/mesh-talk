@@ -195,7 +195,7 @@ fn registered_hide_keeps_real_multi_device_delivery_and_restart_history() {
     let deleted_online = invoke(
         "delete_contact",
         serde_json::json!({
-            "owner":"alice", "expectedAccount":alice_account, "account":bob_account, "clearHistory":false,
+            "owner":"alice", "expectedAccount":alice_account, "account":bob_account,
         }),
     )
     .unwrap();
@@ -543,7 +543,7 @@ fn registered_hide_keeps_real_multi_device_delivery_and_restart_history() {
     *nodes.0.blocking_write() = Some(restarted);
     let deleted = invoke(
         "delete_contact",
-        serde_json::json!({ "owner": "alice", "expectedAccount":alice_account, "account": bob_account }),
+        serde_json::json!({ "owner": "alice", "expectedAccount":alice_account, "account": bob_account, "clearHistory": true }),
     )
     .unwrap();
     assert_eq!(deleted.deleted, vec![bob_account.clone()]);

@@ -29,6 +29,35 @@ const bundledLabels: Record<string, { name: string; key: string }> = {
   "nba-teams": { name: "NBA teams", key: "avatar.tabNbaTeams" },
 };
 
+function GalleryImage({
+  src,
+  onError,
+  ...props
+}: React.ImgHTMLAttributes<HTMLImageElement>) {
+  const { t } = useTranslation();
+  const [failed, setFailed] = useState<string>();
+  if (src && src === failed)
+    return (
+      <span
+        role="img"
+        aria-label={t("avatar.broken")}
+        className="grid size-full place-items-center overflow-hidden text-center text-[10px] leading-tight text-muted-foreground"
+      >
+        {t("avatar.broken")}
+      </span>
+    );
+  return (
+    <img
+      {...props}
+      src={src}
+      onError={(event) => {
+        setFailed(src);
+        onError?.(event);
+      }}
+    />
+  );
+}
+
 function PackCover({
   id,
   selected,
@@ -57,7 +86,7 @@ function PackCover({
       className="block size-12 shrink-0 overflow-hidden rounded-lg bg-muted"
     >
       {src && (
-        <img
+        <GalleryImage
           src={src}
           alt=""
           decoding="async"
@@ -86,6 +115,7 @@ export function AvatarGallery({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
+  const [broken, setBroken] = useState<Set<string>>(() => new Set());
   const [managing, setManaging] = useState(false);
   const [activeTab, setActiveTab] = useState<string>("");
   const [failed, setFailed] = useState(false);
@@ -108,6 +138,7 @@ export function AvatarGallery({
 
   const cancelSelection = () => {
     selection.current = null;
+    setBroken(new Set());
     setBusy(null);
     setFailed(false);
   };
@@ -151,7 +182,7 @@ export function AvatarGallery({
           <DialogDescription>{t("avatar.galleryHint")}</DialogDescription>
           {failed && (
             <p role="alert" className="text-sm text-destructive">
-              {t("avatar.saveFailed")}
+              {t("avatar.presetFailed")}
             </p>
           )}
           <button
@@ -183,6 +214,7 @@ export function AvatarGallery({
                   type="button"
                   aria-pressed={currentTab?.id === tab.id}
                   onClick={() => {
+                    if (currentTab?.id === tab.id) return;
                     cancelSelection();
                     setActiveTab(tab.id);
                   }}
@@ -236,13 +268,16 @@ export function AvatarGallery({
                     type="button"
                     aria-busy={busy?.url === p.url}
                     onClick={() => void choose(p.url)}
-                    disabled={busy !== null}
-                    title={p.label}
+                    disabled={busy !== null || broken.has(p.url)}
+                    title={broken.has(p.url) ? t("avatar.broken") : p.label}
                     className="flex min-w-0 flex-col items-center gap-2 rounded-xl border border-transparent bg-muted/45 p-2.5 text-center outline-none transition-colors hover:border-border hover:bg-accent/70 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-popover disabled:opacity-50"
                   >
                     <div className="relative aspect-square w-full max-w-16 rounded-[28%] ring-1 ring-border/70 sm:max-w-[76px]">
-                      <img
+                      <GalleryImage
                         src={p.url}
+                        onError={() =>
+                          setBroken((previous) => new Set(previous).add(p.url))
+                        }
                         alt=""
                         loading="lazy"
                         decoding="async"

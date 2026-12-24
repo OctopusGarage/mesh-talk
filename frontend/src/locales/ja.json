@@ -97,8 +97,8 @@
     "history": "直前のメッセージ数",
     "historyNotice": "個別チャットでは片方向の翻訳でも双方の過去の発言をこの AI に送信します。追加料金が発生する場合があります。",
     "groupHistoryNotice": "このグループのみ。片方向の翻訳でも複数のメンバーの過去の発言をこの AI に送信します。追加料金が発生する場合があります。",
-    "groupHistoryOnce": "直前のグループ発言を最大5件 AI に送り今回だけ翻訳",
-    "historyOnce": "双方の直前の発言を最大5件使って今回だけ翻訳",
+    "groupHistoryOnce": "今回のみ複数のグループメンバーの過去のメッセージを最大5件 AI と共有して翻訳",
+    "historyOnce": "今回の翻訳に限り、双方の過去のメッセージを最大 5 件この AI サービスに送信",
     "historyWindow": "時間が空いても直前の指定件数が対象です。除外したメッセージも件数に含みます。返信では範囲内の返信先だけを送信します。",
     "historyUsed": "添付した過去のメッセージ · {{n}} / {{limit}}",
     "inputMode": "入力文の翻訳",
@@ -123,7 +123,7 @@
     "model": "モデル（任意）",
     "relayProbe": "テスト送信先 · {{host}}",
     "relayError_storage": "保存できません。空き容量と書き込み権限を確認してください。",
-    "relayError_echo": "テスト文がそのまま返されました。モデルを確認してください。",
+    "relayError_echo": "「Hello」の翻訳結果を中国語の挨拶として認識できませんでした。モデルを確認して再試行してください。",
     "relayError_session": "セッションまたは中継設定が変わりました。設定を開き直してください。",
     "relayError_endpoint": "認証情報、クエリ、フラグメントを含まない HTTPS またはローカル HTTP の URL を入力してください。",
     "relayDefault": "既定のモデル",
@@ -149,7 +149,12 @@
     "download": "言語をダウンロード",
     "retry": "再試行",
     "installed": "利用可能",
-    "direction": "対象"
+    "direction": "対象",
+    "unsafeDraft": "翻訳でリンク、メンション、段落が変わりました。下書きは変更していません。原文を確認するか別のサービスをお試しください。",
+    "selectionActions": "選択範囲の操作",
+    "retryWithoutHistory": "履歴なしで再試行",
+    "selectionRecipient": "{{host}} で選択範囲を自動翻訳",
+    "blindRetry": "再試行には一度だけ共有したメッセージは含まれません。"
   },
   "personalStatus": {
     "changed": "ステータスが変わりました。保存すると上書きし、キャンセルすると最新の状態を保持します。",
@@ -229,7 +234,7 @@
   },
   "workspace": {
     "previousRecipient": "ファイルが変更されました。宛先を再選択してください。前の宛先",
-    "resizeHint": "左右キーで幅を調整します。Esc でドラッグを中止するか、チャットに戻ります。",
+    "resizeHint": "左矢印で右ペインを広げ、右矢印で狭めます。Esc でドラッグをキャンセルするかチャットに戻ります。",
     "renameScopeChanged": "権限が変更されました。名前変更を開き直して公開範囲を確認してください。",
     "latestMoments": "最新の投稿に戻る",
     "showList": "会話リストを表示",
@@ -283,7 +288,8 @@
     "split": "チャットと並べて表示",
     "sync": "投稿を検索中…",
     "sources": "接続可能な端末 · {{count}}",
-    "wait": "接続可能な端末を待っています"
+    "wait": "接続可能な端末を待っています",
+    "fixedSplit": "ウィンドウを広げると幅を調整できます。Esc でチャットに戻ります。"
   },
   "nearby": {
     "checkCopy": "保存したコピーの状態を確認",
@@ -371,7 +377,9 @@
     "emptySaved": "保存した投稿はありません。",
     "versions": "同時編集を確認",
     "noConflict": "競合する版はありません。",
-    "merge": "統合した版を保存"
+    "merge": "統合した版を保存",
+    "backToReader": "投稿に戻る",
+    "receiptFailed": "オフラインでの利用可否を確認できませんでした。保存済みの投稿を確認してください。"
   },
   "meshDrive": {
     "audienceSearch": "共有範囲を検索",
@@ -511,7 +519,10 @@
     "choose": "送信先を選択",
     "group": "グループ",
     "queued": "「{{file}}」を {{recipient}} とのチャットの送信待ちに追加しました。",
-    "saved": "保存しました"
+    "saved": "保存しました",
+    "waitForPeer": "デバイスを再接続するか、別のソースを選んでください。再接続後にファイルを自動更新します。",
+    "newSources": "新しいデバイスがあります。更新してファイルを確認してください。",
+    "resumeTop": "最初の結果へ"
   },
   "personalStickers": {
     "refreshInstalled": "追加しました。一覧を更新してください。",
@@ -585,15 +596,17 @@
     "keys": "矢印キーでカーソルを移動し、Shift を押しながらで大きく移動します。Enter で描画の開始・終了または文字の配置、Esc で描画の取り消しができます。",
     "retention": "スケッチの破棄、アプリのロック、次の通話の前に保存または送信してください。",
     "full": "描画は1人128件までです。自分の描画を取り消してから追加してください。",
-    "export": "PNG をプレビューして書き出す"
+    "export": "PNG をプレビューして書き出す",
+    "unplaced": "未配置のテキストは自分だけに表示されます。閉じる前にコピーしてください。",
+    "unsentStroke": "この線は未共有です。再試行または破棄してから描画、折りたたみ、終了してください。",
+    "localStroke": "最後の線はこの画面だけに表示されます。共有されず、エクスポートにも含まれません。"
   },
   "contactDeletion": {
     "title": "連絡先を削除しますか？",
     "description": "リンク済みのすべてのデバイスからこの連絡先を削除します。相手のブロックや相手の履歴の削除は行いません。 リンク済みデバイスには同期時に反映されます。古いアプリは更新が必要な場合があります。",
     "delete": "連絡先を削除",
-    "online": "この連絡先はオンラインです。削除できるのはオフラインの連絡先のみです。",
-    "error": "連絡先を削除できませんでした。もう一度お試しください。",
-    "clearHistory": "すべてのリンク済みデバイスのチャット履歴も削除する",
+    "error": "削除を確認できませんでした。一部の変更は適用済みの可能性があります。連絡先とチャット履歴を確認してから再試行してください。",
+    "clearHistory": "すべてのリンク済みデバイスのチャット履歴も削除する — このチャットの未送信の下書きも削除されます。",
     "historyHint": "選択しなければ、チャットを再び開くと履歴を確認できます。お気に入りと書き出したファイルは残ります。"
   },
   "privacy": {
@@ -625,7 +638,8 @@
     "revokeTitle": "返信の許可を取り消しますか？",
     "revokeHelp": "非表示中、このアカウントは直接連絡できなくなります。履歴と共有グループへのアクセスは保持します。再び連絡すると返信を許可します。",
     "loadError": "設定を読み込めませんでした。操作は無効のままです。再試行してください。",
-    "saveError": "変更を保存できませんでした。以前の許可が維持されます。再試行してください。"
+    "saveError": "変更を保存できませんでした。以前の許可が維持されます。再試行してください。",
+    "lastKnown": "前回取得した設定です。再試行して現在のアクセス権を確認してください。"
   },
   "contactVisibility": {
     "section": "連絡先",
@@ -633,7 +647,7 @@
     "settingsDesc": "選択した連絡先を一覧から非表示にします。",
     "manage": "管理",
     "hidden": "非表示",
-    "add": "連絡先を追加",
+    "add": "連絡先を非表示",
     "search": "名前またはアカウント ID で検索",
     "hide": "連絡先を非表示",
     "restore": "表示を戻す",
@@ -646,7 +660,9 @@
     "loadError": "表示設定を読み込めませんでした。再試行して連絡先を安全に表示してください。",
     "saveError": "保存できませんでした。保存済みの表示設定は変更されていません。",
     "retry": "再試行",
-    "allHidden": "すべての連絡先が非表示です。設定で表示を戻せます。"
+    "allHidden": "すべての連絡先が非表示です。非表示の連絡先の管理から復元できます。",
+    "initializing": "アカウントの準備が整うまでお待ちください。",
+    "restored": "連絡先を再表示しました。"
   },
   "earlyAccess": {
     "paused": "この端末ではドライブの共有を一時停止しています。設定から再開できます。",
@@ -693,7 +709,11 @@
   },
   "windowControls": {
     "minimize": "最小化",
-    "maximize": "最大化"
+    "maximize": "最大化または元に戻す",
+    "failed": "ウィンドウ操作に失敗しました。もう一度お試しください。",
+    "restore": "ウィンドウを元に戻す",
+    "expand": "最大化",
+    "hideFailed": "ウインドウを隠せませんでした。トレイの「Hide」で再試行してください。"
   },
   "avatar": {
     "privateContact": "自分だけに表示される写真",
@@ -724,7 +744,10 @@
       "zoomLabel": "ズーム",
       "previewLabel": "プレビュー",
       "viewportLabel": "ドラッグまたは矢印キーで写真の位置を調整。Shift キーを押すと大きく移動します"
-    }
+    },
+    "broken": "プレビューなし",
+    "decodeFailed": "画像を開けません。別のファイルを選んでください。",
+    "presetFailed": "写真を開けません。再試行するか、別の写真を選んでください。"
   },
   "login": {
     "invalidCredentials": "ユーザー名またはパスワードが正しくありません",
@@ -770,7 +793,12 @@
     "retrySave": "ログイン情報の保存を再試行",
     "savingCredential": "保存中…",
     "protectLater": "後で行う",
-    "newUsernamePlaceholder": "ローカルユーザー名を設定"
+    "newUsernamePlaceholder": "ローカルユーザー名を設定",
+    "retryWhenReady": "チャットの準備ができたらログイン情報の保存を再試行できます。",
+    "trayUnlock": "Mesh Talk のロックを解除し、メニュー項目をもう一度選んでください。",
+    "traySignIn": "サインインしてからメニュー項目をもう一度選んでください。",
+    "trayUnavailable": "サイドバーのメニューを使うか、再試行後にトレイから操作を選び直してください。",
+    "trayEntryFailed": "トレイを利用できません。再試行後、トレイから操作を選び直してください。"
   },
   "sidebar": {
     "collapsePersonal": "自分用チャットを折りたたむ",
@@ -830,7 +858,8 @@
     "unmuteGroup": "グループ通知のミュートを解除",
     "muteFailed": "通知設定を保存できませんでした",
     "groupMuted": "グループ通知をミュート",
-    "mutedUnread": "未読 {{count}} 件（ミュート中）"
+    "mutedUnread": "未読 {{count}} 件（ミュート中）",
+    "mutedIndicator": "グループ通知はミュート中です"
   },
   "recovery": {
     "simpleIntro": "アカウントとメッセージ履歴のコピーを保存します。バックアップは操作したときだけ実行されます。",
@@ -875,7 +904,7 @@
     "previewTitle": "検証済みバックアップ",
     "snapshotDate": "作成日時: {{date}}",
     "previewCounts": "メッセージ {{messages}} 件 · グループ {{channels}} 件 · ファイルカード {{files}} 件",
-    "missingMedia": "カードのみ復元されるファイル：{{count}} 件",
+    "missingMedia": "内容のないファイルカード：{{count}}",
     "newerMissing": "バックアップ後のメッセージは欠けている場合があります。他の端末との同期では、バックアップにないグループメッセージを復元できません。",
     "oldDeviceRisk": "古い端末を紛失した、または他人の手に渡った可能性があります。",
     "compromiseWarning": "復元しても古いアカウント識別情報は維持され、古い端末は無効化できません。不正使用の恐れがある場合は新しい識別情報を作成し、連絡先に再確認を依頼してください。",
@@ -892,7 +921,10 @@
     "statusUnavailable": "前回のバックアップを読み込めませんでした：{{error}}",
     "restoreHint": "バックアップを復元するには、サインアウトしてサインイン画面で復元を選択してください。",
     "favoriteCounts": "お気に入り {{favorites}} 件 · 保持した添付ファイル {{files}} 件",
-    "missingFavoriteFiles": "保持されたデータがないお気に入りのファイル：{{count}} 件"
+    "missingFavoriteFiles": "保持されたデータがないお気に入りのファイル：{{count}} 件",
+    "archiveChanged": "バックアップが変更されました。もう一度選択して確認してください。",
+    "resetHint": "バックアップやキーを変更すると新しいログイン情報が消去されます。",
+    "verificationCanceled": "認証がキャンセルされ、バックアップは作成されませんでした。もう一度お試しください。"
   },
   "conversation": {
     "archivedChannel": "アーカイブ済みグループ",
@@ -925,6 +957,7 @@
     "list": "会話",
     "dropToSend": "ドロップして {{name}} に送信",
     "clearHistory": "履歴を消去",
+    "clearHistoryFailed": "履歴を消去できませんでした。もう一度お試しください。",
     "clearHistoryConfirm": "この端末のこの会話のメッセージを完全に消去します。元に戻せません。相手の端末には影響しません。",
     "noPeersHint": "Mesh-Talk はローカルネットワーク上の相手を探します。両方の端末を同じ LAN に接続してください。",
     "earlierMessages": "以前のメッセージを受信",
@@ -1000,14 +1033,18 @@
     "pending": "相手の同意を待っています",
     "incoming": "相手から期限なしの送信取消の申請が届きました",
     "syncing": "設定を確認中…",
-    "failed": "設定を確認できません。タップして再試行してください。",
+    "failed": "取り消しルールを確認できません。取り消し設定で再試行してください。",
     "error": "変更に失敗したか設定が変わりました。状態を確認して再試行してください。",
     "request": "申請する",
     "accept": "同意して開始",
     "decline": "拒否",
     "cancel": "申請を取り消す",
     "stop": "停止",
-    "enable": "グループで開始"
+    "enable": "グループで開始",
+    "lastKnown": "前回確認したルール：{{notice}}",
+    "retryCheck": "取り消しルールを確認できませんでした。「再試行」を選択してください。",
+    "windowClosed": "取り消し期限の 2 分を過ぎました。",
+    "unavailable": "このメッセージは取り消せません。"
   },
   "message": {
     "source": {
@@ -1096,7 +1133,13 @@
     "reactionsEmpty": "リアクションはありません",
     "reactionsStart": "最初から表示",
     "reactionsNext": "次のページ",
-    "reactionsMore": "その他のリアクション"
+    "reactionsMore": "その他のリアクション",
+    "reactionMine": "{{emoji}} · あなたを含む {{count}} 人",
+    "reactionTotal": "{{emoji}} · {{count}} 人、あなたは未反応です",
+    "reactionsPrivacy": "✓ は自分のリアクションです。他の人の名前は表示されません。",
+    "extraTimesUnavailable": "一部の追加日時を取得できません。",
+    "recallDescription": "このチャットの全員に対して削除をリクエストしますか？コピーが残る場合があります。",
+    "recallFailed": "取り消しをリクエストできませんでした。再試行するかキャンセルしてください。"
   },
   "transfer": {
     "preparing": "ファイルを準備中…",
@@ -1127,7 +1170,12 @@
     "custom": "カスタム (MiB)",
     "hint": "空欄ではシステムの種類を使用します。初期設定では自分の連携端末にのみ表示されます。",
     "limitHint": "添付ファイル同期時の自分宛てのファイルに適用されます。大きなファイルは手動で取得できます。",
-    "error": "端末の設定に失敗しました。再試行してください。"
+    "error": "端末の設定に失敗しました。再試行してください。",
+    "currentLimit": "現在の上限：{{value}}",
+    "limitRange": "1 ～ 1048576 MiB の整数を入力してください。",
+    "savedLimit": "現在の上限は {{limit}} です。保存後に変更が適用されます。",
+    "unsavedLimit": "ダウンロード上限の変更は保存されていません。",
+    "savingLimit": "ダウンロード上限を保存中…"
   },
   "direct": {
     "wholeFile": "ファイル全体を検証",
@@ -1169,7 +1217,12 @@
     "cancelled": "キャンセル済み",
     "sent": "相手が保存しました",
     "saved": "保存しました",
-    "failed": "直接転送に失敗しました。接続、アプリのバージョン、保存先を確認してください。"
+    "failed": "直接転送に失敗しました。接続、アプリのバージョン、保存先を確認してください。",
+    "actionFailed": "操作に失敗しました。もう一度お試しください。",
+    "refreshFailed": "転送一覧を更新できませんでした。表示内容が古い可能性があります。",
+    "chooseDevice": "受信端末を選択してください",
+    "queued": "暗号化ダウンロード待ち",
+    "probeFailed": "すべてのダウンロード元を確認できませんでした。"
   },
   "composer": {
     "expireAfterSend": "送信後に削除",
@@ -1208,7 +1261,22 @@
     "cancelReply": "返信をキャンセル",
     "tools": "メッセージツール",
     "queuing": "メッセージを保存中…",
-    "cameraMenu": "カメラ"
+    "cameraMenu": "カメラ",
+    "recoverFirst": "新しいテキストを送る前に、以前のメッセージを下書きに追加するか閉じてください。",
+    "filesFirst": "先にファイルを送信します。テキストは下書きに残ります。",
+    "sendFiles": "ファイルを送信",
+    "pasteFull": "貼り付け上限（全チャットで64件または2 GiB）です。送信または削除するか、添付ボタンを使用してください。",
+    "appendRecalled": "下書きの末尾に追加",
+    "confirmFilePolicy": "現在の設定と異なる場合も、各ファイルに表示された保護と有効期限を使用します。",
+    "staging": "添付ファイルを準備中…",
+    "preferencesFailed": "チャット設定を読み込めませんでした。再試行して入力を続けてください。",
+    "replyUnavailable": "元のメッセージを表示できません。読み込みを待つか、返信を解除して引用なしで送信してください。",
+    "replyLimit": "32 件のチャットで返信が未完了です。先にいずれかを送信またはキャンセルしてください。",
+    "pasteTooLarge": "貼り付けられるファイルは 64 MiB 以下です。大きなファイルには添付を使用してください。",
+    "pickerHandoff": "ファイルやフォルダを確定するとすぐに送信が始まります。",
+    "fileNotQueued": "添付を準備できません。ファイルを確認して再試行してください。",
+    "previousMentions": "前の候補",
+    "nextMentions": "次の候補"
   },
   "screenshot": {
     "trigger": "スクリーンショット",
@@ -1222,9 +1290,9 @@
     "colorValue": "色 {{color}}",
     "strokeWidth": "線の太さ",
     "strokeValue": "{{width}} ピクセルの線",
-    "confirm": "完了してメッセージに追加",
+    "confirm": "クリップボードにコピーしてメッセージに追加",
     "editorTitle": "スクリーンショット",
-    "editorHint": "ドラッグして範囲を選択。Enter で完了 · Esc でキャンセル",
+    "editorHint": "ドラッグで選択、Ctrl/⌘+A で全選択。矢印で移動、Shift+矢印でサイズ変更。Enter で確定、Esc でキャンセル。",
     "editorHintSelected": "選択した範囲に注釈を付けて送信します。",
     "invalidImage": "キャプチャ画像を開けませんでした。もう一度お試しください。",
     "unavailable": "このデスクトップ環境では画面キャプチャを利用できません。",
@@ -1240,15 +1308,15 @@
     "send": "スクリーンショットを送信",
     "shortcuts": {
       "recording": "ショートカットを入力…",
-      "recordingHint": "修飾キーと英字、数字またはファンクションキーを押します。Esc で取消。",
+      "recordingHint": "Ctrl、Alt、⌘ のいずれかを押しながら英字、数字、F1〜F12 を押します。Esc でキャンセル。",
       "bindingHint": "クリックして変更。このデバイスにのみ保存します。",
       "unassigned": "未設定",
       "clear": "ショートカットを解除",
       "clearAction": "「{{action}}」のショートカットを解除",
-      "invalid": "修飾キーと英字、数字または F1–F12 を使用してください。",
+      "invalid": "Shift だけでは使えません。Ctrl、Alt、⌘ のいずれかと英字、数字、F1〜F12 を組み合わせてください。",
       "reserved": "編集やシステム操作用のキーです。別の組み合わせを選んでください。",
       "duplicate": "操作ごとに別のショートカットを選んでください。",
-      "empty": "グローバル機能を有効にする前にショートカットを設定してください。",
+      "empty": "スクリーンショットのショートカットを 1 つ以上残すか、先にグローバル設定をオフにしてください。",
       "globalTitle": "グローバル撮影ショートカット",
       "globalDescription": "他のアプリの使用中も利用できます。Mesh-Talk が起動し、ロック解除されている必要があります。",
       "checking": "グローバルショートカットを確認中…",
@@ -1259,8 +1327,14 @@
       "registrationFailed": "グローバル登録に失敗しました。キーを変更するか他のアプリの割り当てを解除して再試行してください。",
       "scopeApp": "アプリ内",
       "scopeGlobal": "グローバル",
-      "chooseConversation": "撮影する前に会話を選択してください。"
-    }
+      "chooseConversation": "撮影する前に会話を選択してください。",
+      "ready": "入力できます。グローバルショートカットは一時停止中です。"
+    },
+    "placeText": "クリックして文字を配置するか、入力欄で Enter を押して中央付近に配置してください。不要な文字は消してください。",
+    "drawKeys": "矢印で移動 · Shift で 10 px · スペースで描画開始・完了 · Esc で取消",
+    "stageFailed": "コピーしましたが添付できませんでした。再試行するかチャットに貼り付けてください。",
+    "copyFailed": "画像を作成またはコピーできません。クリップボードの権限を確認して再試行してください。",
+    "confirmAgain": "添付を中止しました。クリップボードを確認して再度確定してください。"
   },
   "settings": {
     "search": "設定を検索",
@@ -1308,7 +1382,7 @@
     "natureWallpapers": "風景の壁紙を選択",
     "downloadFolder": "ダウンロードフォルダ",
     "downloadFolderDesc": "別のフォルダーを選ぶまで、添付ファイルはシステムのダウンロードフォルダーに保存されます。",
-    "downloadFolderSet": "受信したファイルはここに自動保存されます。",
+    "downloadFolderSet": "受信ファイルの保存先です。受信設定は引き続き適用されます。",
     "chooseFolder": "フォルダを選択",
     "changeFolder": "変更",
     "sectionChat": "チャット履歴",
@@ -1577,7 +1651,19 @@
     "presetNotApplied": "選択したプリセットはまだ適用されていません。",
     "privacyEffectiveState": "以下のコントロールは、現在有効な保存済み設定を表示します。プリセットは選択しただけでは変更されず、適用する必要があります。ログイン情報の保存とローカルエージェント連携は個別に管理します。",
     "savedLoginEnabled": "ログイン状態の保持がオンです。自動ログインには、この端末への認証情報の保存が成功している必要もあります。",
-    "savedLoginDisabled": "ログイン情報の保存はオフです。次回起動時にログインが必要です。"
+    "savedLoginDisabled": "ログイン情報の保存はオフです。次回起動時にログインが必要です。",
+    "resolvePreset": "ロックとクリップボードの設定を変更するには、プリセットを適用またはキャンセルしてください。",
+    "originRequiresBridge": "先に郵便局経由の検出を有効にしてください。",
+    "sharersRequireFiles": "先にファイル支援を有効にしてください。",
+    "turnAlternateReset": "既定値を選ぶか予備を優先に変更すると、予備の選択が解除されます。",
+    "stopPreview": "試聴を停止",
+    "assistanceRequired": "メッセージを預かるには支援を有効にしてください。設定は保持されます。",
+    "callsRequired": "音声・ビデオ通話を有効にしてください。",
+    "turnRequires": "必要な設定 · {{items}}",
+    "stopHosting": "預かりを停止して保管済みメッセージを削除",
+    "savingFolder": "保存先を更新中…",
+    "savingReceive": "受信設定を保存中…",
+    "changeDownloadFolder": "ダウンロード先を変更"
   },
   "search": {
     "title": "メッセージを検索",
@@ -1596,7 +1682,7 @@
   "history": {
     "trigger": "トーク履歴",
     "title": "トーク履歴",
-    "description": "{{name}}との会話のすべてを検索・閲覧できます。",
+    "description": "{{name}} との最近のメッセージを検索します。",
     "searchPlaceholder": "この会話内を検索…",
     "tabAll": "すべて",
     "tabMedia": "メディア",
@@ -1606,8 +1692,8 @@
     "emptyMedia": "まだ写真や動画はありません。",
     "emptyFiles": "まだファイルはありません。",
     "emptyLinks": "まだリンクはありません。",
-    "noMatches": "この会話に一致するものがありません。",
-    "loadOlder": "Load older messages",
+    "noMatches": "検索した最近のローカルメッセージに一致するものはありません。",
+    "loadOlder": "過去のメッセージを同期",
     "retryRemote": "Retry history request",
     "remote_loading": "Fetching recent messages…",
     "remote_page": "Remote page received. Showing up to 500 local messages.",
@@ -1616,7 +1702,10 @@
     "remote_offline": "History source is offline. You can retry.",
     "remote_reset": "History scope changed. Retry to start fresh.",
     "remote_unsupported": "This peer does not support history paging.",
-    "retryRecent": "Retry recent messages"
+    "retryRecent": "Retry recent messages",
+    "localScope": "端末内の最新 {{count}} 件までを検索します。",
+    "remotePaused": "チャットの準備ができ次第、履歴の取得を再開します。",
+    "localPaused": "チャットの準備ができるとローカル履歴を更新します。"
   },
   "files": {
     "relayNotice": {
@@ -1710,6 +1799,11 @@
     "playVideo": "動画を再生",
     "imageUnsupported": "この画像はここではプレビューできません。「保存」して開いてください。",
     "description": "会話で共有された添付ファイルです。",
+    "allFiles": "すべて",
+    "pendingFiles": "承認待ち",
+    "failedFiles": "失敗",
+    "stopReceiving": "受信を停止",
+    "savedFiles": "保存済み",
     "searchPlaceholder": "ファイル名や送信者を検索…",
     "noMatches": "一致するファイルはありません。",
     "folderUnknown": "フォルダーを確認できません",
@@ -1729,7 +1823,8 @@
     "recognizingText": "文字を認識中…",
     "noTextFound": "文字が見つかりません",
     "textRecognitionFailed": "文字を認識できませんでした。もう一度お試しください。",
-    "copyAllText": "すべての文字をコピー"
+    "copyAllText": "すべての文字をコピー",
+    "videoPolicy": "ファイルが承認制でも動画には個別の設定が適用されます。連絡先ごとに確認する設定にすると、その相手の動画も自動受信しません。"
   },
   "linkDevice": {
     "phone": "スマートフォンを接続",
@@ -1775,14 +1870,14 @@
     "thisAccount": "この端末のアカウント：",
     "addDevice": "このデバイスのアカウントを維持する",
     "showCode": "別のデバイスで入力するコードを表示",
-    "showOnOther": "もう一方の端末のログイン画面、または既存アカウントから端末リンクを選び、このコードを入力してください。事前のアカウント作成は不要です。",
+    "showOnOther": "もう一方の端末のログイン画面で「別の端末のアカウントを使う」を選ぶか、既存のアカウントで「端末リンク」を選び、このコードを入力してください。",
     "qrHint": "このコードは別のデバイスで入力してください。この画面を開いたままにしてください。コードの有効期限は2分です。",
     "enterCodeHint": "下のコードを別の端末で入力してください。",
     "haveCode": "このデバイスを別のアカウントに切り替える",
     "pickDevice": "端末を選択…",
     "device": "端末",
     "pairingCode": "ペアリングコード",
-    "linked": "連携しました。両方の端末で同じログイン名とパスワードを使用してください。",
+    "linked": "連携しました。同じパスワードを使う前に、デバイス設定でログイン情報の同期を確認してください。",
     "linkFailed": "リンクに失敗しました：{{error}}",
     "lostDevice": "端末を紛失または侵害されましたか？",
     "rotateIdentity": "新しいアカウントIDに切り替えます。",
@@ -1840,7 +1935,14 @@
     "draftsUnmapped": "{{count}} 件の下書きをアカウントまたはグループに対応付けられないため、この端末に保持しました。",
     "documentsUpgrade": "下書き、既読状態、ライブラリを同期するには、両方の端末を更新してください。",
     "documentsDisabled": "いずれかの端末で追加のアカウントデータ同期がオフになっています。",
-    "documentsError": "追加のアカウントデータを同期できませんでした。両方のアプリを開いたまま再試行してください。"
+    "documentsError": "追加のアカウントデータを同期できませんでした。両方のアプリを開いたまま再試行してください。",
+    "codeExpired": "コードの表示期限が切れました。端末が未連携の場合は新しいコードを表示してください。",
+    "rekeyScope": "このパソコンのアカウント識別情報を更新します。他の端末には従来の識別情報とコピーが残ります。連絡先には新しいアカウントとして表示されます。信頼する端末を再連携してください。パソコン単体での解除はできません。",
+    "gatewayStillActive": "このスマートフォンにはまだアクセス権があります。取り消しを再試行してください。",
+    "gatewayRemoved": "このゲートウェイでアクセスを取り消しました。オフラインのパソコンは同期するまでこのスマートフォンのアクセスを許可する場合があります。",
+    "gatewayUnknown": "アクセスを確認できません。再読み込みしてください。",
+    "cancelCode": "ペアリングコードを取り消す",
+    "cancelFailed": "コードを取り消せませんでした。もう一度お試しください。"
   },
   "call": {
     "historyOutgoing": "発信",
@@ -1874,7 +1976,7 @@
     "windowSharing": "ウィンドウを共有中",
     "windowRequired": "共有するウィンドウを選んでください。",
     "shareFailed": "ウィンドウを共有できませんでした。画面収録の権限を確認して再試行してください。",
-    "restoreFailed": "共有を停止しました。カメラを復元できませんでした。",
+    "restoreFailed": "共有が停止しました。音声で続けるか、カメラを再度オンにしてください。",
     "cameraOff": "カメラをオフ",
     "cameraOn": "カメラをオン",
     "audioOnly": "音声のみ",
@@ -1891,7 +1993,7 @@
     "connectionHint": "両方のアプリを開いたまま、シグナリング経路と、相手端末または拠点の TURN サービスへの接続を確認してください。",
     "runtimeHint": "この環境のウェブエンジンは WebRTC に対応していないため、音声通話とビデオ通話を利用できません。",
     "captureHint": "マイクを使用できませんでした。システムの権限と機器の接続を確認して、再試行してください。",
-    "timeoutHint": "相手が時間内に応答しなかったか、メディア接続を確立できませんでした。接続を確認して再試行してください。",
+    "timeoutHint": "応答または接続前にタイムアウトしました。もう一度お試しください。",
     "checkConnection": "接続を確認",
     "retry": "再試行",
     "technicalDetails": "技術情報",
@@ -1901,7 +2003,12 @@
       "digital": "デジタル",
       "mesh": "Mesh コール",
       "marimba": "マリンバ"
-    }
+    },
+    "resumePlayback": "通話の音声と映像を再開",
+    "resumePreview": "プレビューを再開",
+    "shareUnavailable": "この通話ではウィンドウを共有できません。",
+    "reconnecting": "接続が切れました。再接続中…",
+    "restoreWaiting": "接続と共有操作の準備ができたらカメラを再試行できます。"
   },
   "diagnostics": {
     "resources": {
@@ -1909,7 +2016,7 @@
       "description": "有効かつ表示中に Mesh Talk 本体と識別できる子プロセスを計測します。",
       "start": "計測を開始",
       "stop": "計測を停止",
-      "unavailable": "プロセスの情報を取得できません。計測を停止してから再開してください。",
+      "unavailable": "プロセスカウンターを読み取れません。サンプリングを再開してください。",
       "cpu": "CPU（論理コア 1 個基準）",
       "memory": "常駐メモリ",
       "writes": "観測プロセスのディスク書き込み量",
@@ -2039,13 +2146,16 @@
     "troubleshootHint": "相手が表示されない場合、ファイアウォールがLAN検出をブロックしている可能性があります。UDP {{udp}}（マルチキャスト検出）と TCP {{tcp}}（このセッション）を許可してください。両方の端末が同じネットワークにあることを確認してください。",
     "macosFirewall": "システム設定 → ネットワーク → ファイアウォール：Mesh-Talk の受信接続を許可するか、信頼できるLANではファイアウォールをオフにしてください。",
     "rescan": "今すぐ通知",
-    "rescanned": "通知しました",
+    "rescanned": "通知をリクエストしました",
     "rescanHint": "この端末を再通知し、直ちにLANを再スキャンします。",
     "loading": "接続情報を読み込んでいます…",
     "networkLoadFailed": "ネットワーク情報を読み込めませんでした: {{error}}",
     "environmentLoadFailed": "環境情報を読み込めませんでした: {{error}}",
     "peersLoadFailed": "ピアを更新できませんでした: {{error}}",
-    "actionFailed": "操作に失敗しました: {{error}}"
+    "actionFailed": "操作に失敗しました: {{error}}",
+    "summarySaved": "サポート用の概要を保存しました。",
+    "portsUnavailable": "ファイアウォールのコマンドには現在の UDP と TCP ポートが必要です。再取得してください。",
+    "samplingInterval": "3 秒ごとに測定します。モニターを隠すと観測カウンターがリセットされます。"
   },
   "verify": {
     "trigger": "安全番号を検証",
@@ -2066,7 +2176,8 @@
     "unknown": "不明",
     "previousFingerprint": "以前：{{fingerprint}}",
     "currentFingerprint": "現在：{{fingerprint}}",
-    "noDeviceChanges": "デバイス変更の記録はありません。"
+    "noDeviceChanges": "デバイス変更の記録はありません。",
+    "unavailable": "確認履歴を取得できませんでした。"
   },
   "members": {
     "rosterFailed": "メンバー一覧が古い可能性があります。",
@@ -2129,7 +2240,11 @@
     "detailsReconciling": "グループ情報を照合しています。最後に確認できたポリシーを表示しています。",
     "historyUnavailable": "グループの履歴ポリシーはまだ取得できていません。リンク済みの端末をオンラインにして、再試行してください。",
     "deleteLeaveHistory": "すべてのリンク済みデバイスの履歴も削除して一覧から除く",
-    "savedLeaveOptions": "退出処理中です。このリクエストに保存された設定を適用します。"
+    "savedLeaveOptions": "退出処理中です。このリクエストに保存された設定を適用します。",
+    "historyReadOnly": "閲覧のみです。履歴の共有設定を変更するにはグループ所有者の権限が必要です。",
+    "sharingMembership": "共有設定は参加済みの端末で利用できます。チャットの招待を確認するか、参加済みの端末で設定を開いてください。",
+    "inviteAction": "グループに招待",
+    "sharingPermissionError": "一時的なファイル共有を変更できません。再試行してください。"
   },
   "temporary": {
     "settings": "一時チャット設定",
@@ -2150,7 +2265,10 @@
     "end": "今すぐ終了",
     "confirm": "全員のチャットを終了しますか？オフライン端末は通知を受け取ると履歴を削除します。保存済みのコピーは残る場合があります。元に戻せません。",
     "idleRule": "新着なしで {{duration}}",
-    "expires": "{{date}} に終了"
+    "expires": "{{date}} に終了",
+    "titleConflict": "名前が「{{title}}」に変更されました。保存前に下書きを確認してください。",
+    "keepDraft": "下書きの編集を続ける",
+    "titleBeforeChat": "メンバーに連絡する前に名前を保存または破棄してください。"
   },
   "createChannel": {
     "trigger": "新しいチャンネル",
@@ -2227,7 +2345,8 @@
       "finishTransfers": "ファイル転送が完了してから更新してください。",
       "saveDraftsFailed": "下書きを保存できませんでした。再起動する前にもう一度お試しください。",
       "automaticWindowsHelp": "Windows のインストーラーが {{appName}} を終了し、更新後に再起動します。インストールをキャンセルした場合は、{{appName}} を開き直してください。"
-    }
+    },
+    "sourceFailed": "リンクを開けません。再試行するかアドレスをコピーしてください。"
   },
   "offlineConnect": {
     "trigger": "Wi-Fiなしで接続",
@@ -2239,15 +2358,18 @@
     "hostWin": "Windows：設定 → ネットワークとインターネット → モバイルホットスポット。",
     "hostLinux": "Linux：ネットワークメニュー → Wi-Fiホットスポットをオン。",
     "joinTitle": "もう片方がそれに接続",
-    "joinBody": "2台目をそのホットスポットに接続し、Mesh-Talk を開き直します。数秒でお互いの一覧に表示されます——またはネットワーク診断を開いて「再スキャン」をタップしてください。",
+    "joinBody": "もう一台の端末をそのホットスポットに接続し、Mesh-Talk を開き直します。表示されない場合は両方の端末で「{{action}}」を選んでください。",
     "wiredNote": "Wi-Fiが全くない場合は、2台をLANケーブルやUSBテザリングでつないでも同じように動作します。",
     "gotIt": "OK",
     "manualTitle": "アドレスで接続",
-    "manualBody": "VPN などの到達可能なネットワークを利用中ですか？相手の IP アドレスまたはホスト名を入力してください。Mesh-Talk が接続前に本人確認します。",
+    "manualBody": "相手の IP アドレスまたはホスト名を入力します。検出ポートを指定する場合は host:port または [IPv6]:port を使います。VPN などの経路が必要です。",
     "manualAddress": "デバイスの IP アドレスまたはホスト名",
     "manualPlaceholder": "100.x.x.x または device.example",
     "manualProbe": "デバイスを探す",
-    "manualSent": "探索要求を送信しました。応答と本人確認が完了するとデバイスが表示されます。"
+    "manualSent": "検出要求をキューに追加しました。応答後に本人確認が済むとデバイスが表示されます。",
+    "probeFailed": "アドレスとネットワーク接続を確認して再試行してください。",
+    "probeBlocked": "検出がブロックされました。非表示モード、検出範囲、ネットワーク権限を確認してください。",
+    "probeInvalid": "IP アドレスかホスト名を入力してください。URL やパスは不要です。ポートは 1～65535 です。"
   },
   "profile": {
     "discard": "破棄",
@@ -2284,7 +2406,7 @@
     "connectIntro": "Mesh-Talk は同じローカルネットワーク上の人を見つけます。両方の端末でアプリを開き、ネットワークに接続してください。",
     "sameNetworkTitle": "同じネットワークを使う",
     "sameNetworkBody": "両方の端末を同じ Wi-Fi または有線ネットワークに接続し、この端末を通知して今すぐ探します。",
-    "announceFeedback": "この端末を通知しました。見つかるまで両方の端末で Mesh-Talk を開いておいてください。",
+    "announceFeedback": "探索をリクエストしました。両方の端末で Mesh-Talk を開いたままにしてください。",
     "noSharedNetwork": "共有ネットワークがありませんか？",
     "emptyConversation": "メッセージを送って会話を始めましょう。",
     "settingsNav": "設定のカテゴリー",
@@ -2363,7 +2485,13 @@
     "wrongType": "このZIPは別の種類のライブラリです。",
     "listingMismatch": "ダウンロードしたパックはマーケットの掲載内容と一致しません。",
     "rightsPending": "画像の権利を確認中",
-    "idConflict": "別の種類のライブラリがこのパックIDを使用しています。"
+    "idConflict": "別の種類のライブラリがこのパックIDを使用しています。",
+    "versionUnknown": "バージョン不明",
+    "emptyThemes": "これらの配信元に利用可能なテーマはありません。",
+    "confirmRemoveSource": "削除を確定",
+    "openMarketWebsite": "マーケットサイトを開く ↗",
+    "applyThemeHint": "「外観と言語 → テーマ」でインストール済みのテーマを選択します。",
+    "installing": "インストール中…"
   },
   "memberProfile": {
     "registrationOrigin": "登録先のポストオフィス",
@@ -2474,7 +2602,14 @@
     "workdayScheduleDescription": "Automatically allow control only during this local time window.",
     "scheduleStart": "Start time",
     "scheduleEnd": "End time",
-    "scheduleWorkdays": "Applies to selected days in this computer's local time zone."
+    "scheduleWorkdays": "Applies to selected days in this computer's local time zone.",
+    "restartWindow": "再起動後の許可には「{{window}}」を選んでください。保存した権限は取り消すまで有効です。",
+    "revoking": "保存した許可を取り消しています…",
+    "revokeFailed": "共有は停止しました。再ログイン後に権限が復元される可能性があります。取り消しを再試行してください。",
+    "allDisplays": "現在のすべての画面を含めます。1画面だけなら上の一時アクセスを使ってください。",
+    "scheduleDayError": "曜日を1つ以上選択してください。予定は変更されていません。",
+    "scheduleTimeError": "開始は終了より前にしてください。保存済み時刻は変更されていません。",
+    "unchanged": "元の画面を引き続き共有しています。"
   },
   "personal": {
     "ownSafetyNumber": "自分の安全番号を表示",
@@ -2490,7 +2625,8 @@
     "linkedDevice": "リンク済みデバイス",
     "noOtherDevices": "他のリンク済みデバイスはまだありません",
     "devicesLoading": "リンク済みデバイスを読み込み中…",
-    "devicesFailed": "リンク済みデバイスを読み込めませんでした。まもなく再試行します。"
+    "devicesFailed": "リンク済みデバイスを読み込めませんでした。まもなく再試行します。",
+    "inactiveDevices": "一部の非アクティブな端末は非表示ですが、連携は継続しています。"
   },
   "help": {
     "title": "ヘルプ",
@@ -2505,7 +2641,8 @@
     "openSettings": "{{category}}を開く",
     "openDiagnostics": "接続診断を開く",
     "online": "オンラインで読む",
-    "linkFailed": "リンクを開けませんでした。再試行するか、ブラウザーでオンラインマニュアルを開いてください。"
+    "linkFailed": "リンクを開けませんでした。再試行するか、ブラウザーでオンラインマニュアルを開いてください。",
+    "external": "ブラウザーで {{host}} を開きます"
   },
   "permissions": {
     "more": "その他のオプション",
@@ -2605,7 +2742,10 @@
     "activityEmpty": "最近受け付けたリクエストはありません。",
     "activityFailed": "最近の利用履歴を読み込めませんでした。更新して再試行してください。",
     "activityAccepted": "受け付け済み",
-    "activityRetried": "再試行"
+    "activityRetried": "再試行",
+    "clearScope": "アクセスをオフにしてすべての選択を解除",
+    "accessChanges": "アクセスをオフにしても選択は残ります。オンの間は変更がすぐに反映されます。",
+    "unconfirmed": "現在のアクセス権は不明です。変更前に再試行して権限を確認してください。"
   },
   "lanReview": {
     "title": "LAN 確認リンクを共有",
@@ -2680,14 +2820,20 @@
       "card_only": "ファイルカードのみ",
       "expired": "期限切れ",
       "failed": "コピーに失敗しました"
-    }
+    },
+    "replaceSaved": "保存済みのタイトル、説明、メモを下書きで置き換える",
+    "savedCopy": "保存済みのコピー",
+    "noCopy": "コピーを停止しました。ファイルカードのみ保存されています。オフライン保存を再試行できます。",
+    "searchByName": "ファイル名で検索"
   },
   "drafts": {
     "label": "[下書き]",
     "loading": "下書きを読み込み中…",
     "loadFailed": "下書きを読み込めませんでした。再試行してください。",
     "saveFailed": "下書きを保存できませんでした。入力内容はこのウィンドウに残っています。",
-    "retry": "再試行"
+    "retry": "再試行",
+    "conflict": "別の端末でも同じ下書きが編集されました。この端末の内容を保存すると上書きされます。",
+    "keepLocal": "この端末の内容を保存"
   },
   "drive": {
     "checkingConnection": "Google ドライブの接続を確認中…",
@@ -2714,7 +2860,14 @@
     "reconnect": "接続を解除 / Google アカウントを変更",
     "loading": "バックアップを読み込んでいます…",
     "selected": "選択したバックアップ",
-    "source": "バックアップの場所"
+    "source": "バックアップの場所",
+    "progressUnavailable": "進捗を取得できません。転送は続いている可能性があります。",
+    "cancelled": "キャンセルしました。",
+    "cancelWarning": "キャンセルするとキーが消去され、この転送が切断されます。",
+    "forgetFailed": "接続を確認できません。保存したアクセス権の削除を再試行してください。",
+    "cancelOutcome": "キャンセルを要求しました。アップロードの完了は確認できません。再試行前にドライブを確認してください。",
+    "lateComplete": "キャンセル前にアップロードが完了しました。暗号化されたバックアップは Google ドライブにあります。",
+    "recordUnavailable": "Google ドライブへのバックアップは完了しましたが、ローカルの履歴はまだ更新されていません。再確認してください。"
   },
   "protectedMessage": {
     "localLabel": "非表示のメッセージ",
@@ -2735,7 +2888,9 @@
     "image": "保護された画像",
     "unsupported": "保護できるのはテキストと画像のみです。動画、ファイル、ステッカーは通常を選んで送信してください。",
     "imageNotAccepted": "画像を送信できませんでした。保護設定は保持されます。",
-    "imageTooLarge": "保護された画像は16 MiB以下にしてください。"
+    "imageTooLarge": "保護された画像は16 MiB以下にしてください。",
+    "expired": "このメッセージは期限切れです。",
+    "unavailable": "ロックを解除してチャットを開き、メッセージの読み込みをお待ちください。"
   },
   "accountProfile": {
     "details": "プロフィール",
@@ -2785,7 +2940,9 @@
     "link": "連携してサインイン",
     "finding": "端末を検索しています…",
     "linking": "この端末を連携しています…両方のアプリを開いたままにしてください。",
-    "failed": "端末を連携できませんでした。連携元のアプリを開いたまま、新しいコードでお試しください。"
+    "failed": "端末を連携できませんでした。連携元のアプリを開いたまま、新しいコードでお試しください。",
+    "cancelHint": "連携してサインインする前ならキャンセルできます。その後は連携が完了するまで両方の端末でアプリを開いたままにしてください。",
+    "codeFormat": "32 文字（0–9、A–F）を入力してください。"
   },
   "securityVerification": {
     "title": "本人確認",
@@ -2813,11 +2970,13 @@
     "committed": "アカウントの操作が完了しました。",
     "upgrade": "この操作を続けるには、リンク済みデバイスを更新してください。",
     "actionRequired": "この操作を続けるには、グループへのアクセスを確認してください。",
-    "cleaningHistory": "退出しました。履歴を削除しています…"
+    "cleaningHistory": "退出しました。履歴を削除しています…",
+    "unknownRecall": "元のメッセージを表示できません · 操作 {{id}}",
+    "cancelUnconfirmed": "キャンセルは未確認です。再試行前に状況を確認してください。"
   },
   "conversationDeletion": {
     "title": "チャットを削除しますか？",
-    "description": "リンク済みのすべてのデバイスから、このチャットと履歴を完全に削除します。元に戻せません。他のメンバーの履歴、お気に入り、書き出したファイルは残ります。 リンク済みデバイスには同期時に反映されます。古いアプリは更新が必要な場合があります。",
+    "description": "リンク済みのすべてのデバイスから、このチャットと履歴を完全に削除します。元に戻せません。他のメンバーの履歴、お気に入り、書き出したファイルは残ります。 リンク済みデバイスには同期時に反映されます。古いアプリは更新が必要な場合があります。 このチャットの未送信の下書きも削除されます。",
     "delete": "チャットを削除",
     "error": "チャットを削除できませんでした。もう一度お試しください。"
   },
@@ -2843,7 +3002,9 @@
     "showMore": "さらに表示",
     "refresh": "更新",
     "refreshing": "更新中…",
-    "markAllRead": "すべて既読にする"
+    "markAllRead": "すべて既読にする",
+    "refreshFailed": "更新できませんでした。再試行してください。",
+    "clearFilter": "検索をクリアするとすべての会話を既読にできます。"
   },
   "groupMetadata": {
     "settings": "グループ情報",
@@ -2882,7 +3043,15 @@
     "changePrivate": "自分用画像を変更…",
     "followGroup": "グループ画像を使う",
     "viewCurrent": "現在のお知らせを見る",
-    "waiting": "権限のあるメンバーからのグループ情報を待っています…"
+    "waiting": "権限のあるメンバーからのグループ情報を待っています…",
+    "reviewDraft": "この版と下書きを確認",
+    "readOnly": "閲覧のみです。グループの写真とお知らせを変更できるのは所有者だけです。",
+    "resume": "お知らせの下書きを再開",
+    "changed": "お知らせが変更されました。最新版を確認してください。",
+    "removePrompt": "全員のグループ写真を削除しますか？",
+    "keepUntilSwitch": "チャットを切り替えるまで保持",
+    "unpublished": "未公開の下書き",
+    "finishEditing": "編集を終え、保存が完了してからグループを解散してください。"
   },
   "mediaCheck": {
     "audioMeterUnavailable": "マイクにはアクセスできましたが、入力レベルを監視できません。",
@@ -2951,7 +3120,12 @@
     "selectMessages": "メッセージを選択",
     "selected": "{{count}} 件選択済み",
     "cancel": "キャンセル",
-    "favorite": "お気に入りに追加"
+    "favorite": "お気に入りに追加",
+    "recipientLimit": "宛先を {{count}} 件選択中（最大 5 件）",
+    "retryPreview": "プレビューを再読み込み",
+    "backToDraft": "転送の下書きに戻る",
+    "unconfirmed": "転送状況は未確認です。",
+    "unavailableRecipients": "送信できない宛先を削除してください。"
   },
   "voiceCapture": {
     "languageHint": "Puedes cambiar el idioma de una grabación sin modificar esta opción.",
@@ -3093,10 +3267,15 @@
       "continuity": "iPhone のカメラを使用",
       "external": "通常のカメラ映像"
     },
-    "disconnected": "カメラが切断されました。再接続して再試行するか、写真を選んでください。"
+    "disconnected": "カメラが切断されました。再接続して再試行するか、写真を選んでください。",
+    "requesting": "カメラを開いています。確認が表示されたらカメラへのアクセスを許可してください。",
+    "videoReview": "動画を確認してください。送信するまで入力欄に残ります。",
+    "mode": "撮影モード",
+    "reviewFailed": "プレビューできません。撮り直すかキャンセルしてください。",
+    "cancelTimer": "タイマーをキャンセル"
   },
   "groupVoice": {
-    "startHint": "グループ音声通話を開始（右クリックでその他のオプション）",
+    "startHint": "グループ通話を開始 · 右クリックまたは Shift+F10 でオプションを表示",
     "distributed": "グループ通話を開始 · 最大8台",
     "compatible": "旧バージョン対応の通話 · 最大4台",
     "shareMedia": "自分の回線で音声を中継",
@@ -3109,7 +3288,7 @@
     "relayReady": "必要に応じて中継します",
     "relayPaused": "中継できる状態を待っています",
     "relayActive": "暗号化音声を中継中",
-    "noPeers": "直接接続できる他のメンバーの端末がありません。他のメンバーがオンラインになり、直接接続できる状態で再試行してください。",
+    "noPeers": "他の端末に接続できません。メンバーが直接または中継経由で接続したら再試行してください。",
     "starting": "グループ通話を開始しています…",
     "waiting": "他のメンバーの参加を待っています…",
     "title": "グループ音声通話",
@@ -3128,11 +3307,14 @@
     "expired": "招待の有効期限が切れました。",
     "denied": "参加リクエストが承認されませんでした。",
     "unreachable": "会議に接続できませんでした。",
-    "failed": "参加者との音声接続に失敗しました。"
+    "failed": "参加者との音声接続に失敗しました。",
+    "inAnotherCall": "先に現在の通話を終了してください。",
+    "callsOff": "設定で通話を有効にしてください。"
   },
   "smartAssistant": {
+    "syncFailed": "フローティングボタンを更新できませんでした。設定と実際の状態が異なる可能性があります。",
     "title": "スマートアシスタント",
-    "description": "WeChat などでテキストを選択するとフローティングボタンを表示し、ワンクリックでアシスタントパネルを開きます。",
+    "description": "フローティングボタンをクリックすると自動翻訳し、オンラインサービスには選択したテキストを送信します。他のアプリではOptionクリックでこのMacでApple翻訳をプレビューします。確認後にのみ選択範囲を置き換えます。 ボタン表示中のショートカット ⌃⇧⌘T",
     "ariaAction": "スマートアシスタントの操作",
     "permissionReady": "権限の準備ができました",
     "permissionGuideTitle": "権限設定を完了してください",
@@ -3146,7 +3328,9 @@
     "checkNow": "今すぐ確認",
     "checkingNow": "確認中…",
     "openedSettingsHint": "システム設定を開きました。権限を許可した後、ここに戻って「今すぐ確認」を押してください。",
-    "openSettingsFailed": "システム設定を自動で開けませんでした。手動で「システム設定 → プライバシーとセキュリティ → アクセシビリティ」を開いてください。"
+    "openSettingsFailed": "システム設定を自動で開けませんでした。手動で「システム設定 → プライバシーとセキュリティ → アクセシビリティ」を開いてください。",
+    "disableHint": "オフにすると翻訳パネルが閉じ、編集中の内容が消えます。先にコピーしてください。",
+    "disable": "オフにして編集を破棄"
   },
   "codeBlock": {
     "compose": "コードブロック",

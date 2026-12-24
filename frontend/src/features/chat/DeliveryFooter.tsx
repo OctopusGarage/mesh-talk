@@ -3,7 +3,6 @@ import { useLayoutEffect, useRef } from "react";
 import { DeliveryDetails, MessageTimes } from "./DeliveryDetails";
 import { useAuth } from "@/store/auth";
 import {
-  Check,
   Clock,
   Copy,
   Inbox,
@@ -103,14 +102,6 @@ export function DeliveryFooter({
       { duration: 160 },
     );
   }, [detailsKey, delivery]);
-  const label = delivery
-    ? t(
-        `message.delivery.${message.file ? (delivery === "delivered" ? "fileDelivered" : "fileAwaiting") : delivery}`,
-      )
-    : "";
-  const detail = delivery
-    ? t(`message.delivery.${message.file ? "fileHelp" : "help"}`)
-    : "";
   const custody =
     message.fromMe &&
     isChannel &&
@@ -235,7 +226,7 @@ export function DeliveryFooter({
       )}
       {showSource && (
         <MessageStatus
-          key={`${detailsKey}:source:${source}`}
+          key={`${detailsKey}:source`}
           testId="message-source"
           label={t(`message.source.${source}`)}
           icon={<SourceIcon className="h-3 w-3" aria-hidden="true" />}
@@ -259,27 +250,12 @@ export function DeliveryFooter({
           {t(message.file ? "personal.fileCardSaved" : "personal.saved")}
         </span>
       )}
-      {delivery === "awaiting" && (
-        <DeliveryDetails key={detailsKey} message={message} />
-      )}
-      {delivery === "delivered" && (
-        <MessageStatus
-          key={`${detailsKey}:delivered`}
-          label={label}
-          delivery={delivery}
-          icon={<Check ref={receipt} className="h-3 w-3" aria-hidden="true" />}
-        >
-          {() => (
-            <>
-              <MessageTimes message={message} />
-              <p>{detail}</p>
-            </>
-          )}
-        </MessageStatus>
+      {(delivery === "awaiting" || delivery === "delivered") && (
+        <DeliveryDetails key={detailsKey} message={message} receipt={receipt} />
       )}
       {custody !== undefined && (
         <MessageStatus
-          key={`${detailsKey}:custody:${custody}:${postOfficeOnly}`}
+          key={`${detailsKey}:custody:${custody === "unknown" ? "unknown" : "known"}`}
           label={custodyLabel}
           custody={custody}
           icon={

@@ -130,11 +130,13 @@ function EmptyTab({ icon, label }: { icon: React.ReactNode; label: string }) {
   );
 }
 
-export function ConversationHistoryDialog({
-  conversation,
-}: {
+export function ConversationHistoryDialog(props: {
   conversation: Conversation;
 }) {
+  const session = useAuth((s) => JSON.stringify([s.user?.id, s.generation]));
+  return <SessionHistory key={session} {...props} />;
+}
+function SessionHistory({ conversation }: { conversation: Conversation }) {
   const { t } = useTranslation();
   const packs = usePacks((s) => s.packs);
   const ready = useChat((s) => s.ready);
@@ -152,20 +154,41 @@ export function ConversationHistoryDialog({
   const [refresh, setRefresh] = useState(0);
   const [remote, setRemote] = useState<{
     status: string;
+    interrupted?: boolean;
     cursor: string | null;
     busy: boolean;
     hasGaps: boolean;
   } | null>(null);
+  const continuation = useRef<{
+    channel: string;
+    resume: boolean;
+    cursor: string | null;
+    hasGaps: boolean;
+  } | null>(null);
   const requestRemote = useRef<((cursor: string | null) => void) | null>(null);
   useEffect(() => {
+    if (
+      !open ||
+      conversation.kind === "account" ||
+      continuation.current?.channel !== conversation.id
+    ) {
+      continuation.current = null;
+      setRemote(null);
+    }
     if (!open || !ready || conversation.kind === "account") return;
     const lease = captureChatOwnership();
     let alive = true;
     let busy = false;
-    let hasGaps = false;
+    let hasGaps = continuation.current?.hasGaps ?? false;
     const request = async (cursor: string | null) => {
       if (busy || !alive || !lease.current()) return;
       busy = true;
+      continuation.current = {
+        channel: conversation.id,
+        cursor,
+        hasGaps,
+        resume: true,
+      };
       setRemote((previous) => ({
         status: previous?.status ?? "loading",
         cursor,
@@ -180,6 +203,12 @@ export function ConversationHistoryDialog({
         if (!alive || !lease.current()) return;
         if (page.status === "blocked") hasGaps = true;
         else if (cursor === null && page.status === "page") hasGaps = false;
+        continuation.current = {
+          channel: conversation.id,
+          resume: false,
+          cursor: page.status === "reset" ? null : page.cursor,
+          hasGaps,
+        };
         setRemote({
           hasGaps,
           status: page.status,
@@ -189,16 +218,22 @@ export function ConversationHistoryDialog({
         if (page.status === "page") setRefresh((value) => value + 1);
       } catch {
         if (alive && lease.current())
-          setRemote({ status: "offline", cursor, busy: false, hasGaps });
+          setRemote({
+            status: "offline",
+            interrupted: true,
+            cursor,
+            busy: false,
+            hasGaps,
+          });
       } finally {
         busy = false;
       }
     };
-    setRemote(null);
     requestRemote.current = (cursor) => {
       void request(cursor);
     };
-    void request(null);
+    if (!continuation.current || continuation.current.resume)
+      void request(continuation.current?.cursor ?? null);
     return () => {
       alive = false;
       requestRemote.current = null;
@@ -245,7 +280,11 @@ export function ConversationHistoryDialog({
   // Load the full conversation history when the dialog opens (and re-load if the active
   // conversation changed under it). Re-scoping is automatic: a new `key` re-runs this.
   useEffect(() => {
-    if (!open || !ready) return;
+    if (!open) {
+      setHistory(null);
+      return;
+    }
+    if (!ready) return;
     const lease = captureChatOwnership();
     let alive = true;
     setHistory((previous) => ({
@@ -288,7 +327,12 @@ export function ConversationHistoryDialog({
   }, [open, key]);
 
   // Partition once; the per-tab arrays are newest-first (history is oldest-first).
-  const { all, media, files, links } = useMemo(() => {
+  const {
+    all,
+    media: allMedia,
+    files: allFiles,
+    links: allLinks,
+  } = useMemo(() => {
     const media: ChatMessage[] = [];
     const files: ChatMessage[] = [];
     const links: ChatMessage[] = [];
@@ -315,15 +359,32 @@ export function ConversationHistoryDialog({
     !message.recalled &&
     !!message.file &&
     originals.has(message.file.fileConv);
-  const showOriginal = (id: string) =>
-    withOriginal(id, captureChatOwnership(), revealItemInDir, () =>
-      setHistory((previous) =>
-        previous?.key === key
-          ? { ...previous, error: t("files.originalUnavailable") }
-          : previous,
-      ),
+  const [fileError, setFileError] = useState<{
+    id: string;
+    message: string;
+  } | null>(null);
+  const fileAction = useRef<symbol | null>(null);
+  useEffect(() => {
+    setFileError(null);
+    return () => {
+      fileAction.current = null;
+    };
+  }, [open, key]);
+  const reportFileFailure = (id: string) => {
+    const action = Symbol();
+    fileAction.current = action;
+    setFileError(null);
+    return (message: string) => {
+      if (action === fileAction.current) setFileError({ id, message });
+    };
+  };
+  const showOriginal = (id: string) => {
+    const fail = reportFileFailure(id);
+    return withOriginal(id, captureChatOwnership(), revealItemInDir, () =>
+      fail(t("files.originalUnavailable")),
     );
-  const historyFileKeys = files
+  };
+  const historyFileKeys = allFiles
     .map((m) => m.file?.fileConv)
     .filter((fileConv) => fileConv && !savedPaths[fileConv])
     .filter(Boolean)
@@ -337,7 +398,11 @@ export function ConversationHistoryDialog({
     return () => stop.forEach((unwatch) => unwatch());
   }, [open, historyFileKeys]);
 
-  // "All" tab is searchable; the result list filters this conversation's messages.
+  // Search every category without resubscribing to file status on each keystroke.
+  const matches = (message: ChatMessage) => matchesQuery(message, query, packs);
+  const media = query.trim() ? allMedia.filter(matches) : allMedia;
+  const files = query.trim() ? allFiles.filter(matches) : allFiles;
+  const links = query.trim() ? allLinks.filter(matches) : allLinks;
   const allFiltered = useMemo(
     () => all.filter((m) => matchesQuery(m, query, packs)),
     [all, query, packs],
@@ -350,29 +415,23 @@ export function ConversationHistoryDialog({
       !useFileAvailability.getState().statuses[file.fileConv]?.ready
     )
       return;
+    const fail = reportFileFailure(file.fileConv);
     try {
       await saveAttachment(file, lease, {
         mode: isDirectoryAttachment(file.mime) ? "default" : "as",
       });
     } catch (e) {
       if (lease.current() && markUnavailableFileError(file.fileConv, e)) return;
-      if (lease.current())
-        setHistory((previous) =>
-          previous?.key === key
-            ? { ...previous, error: errorMessage(e) }
-            : previous,
-        );
+      if (lease.current()) fail(errorMessage(e));
     }
   };
 
-  const revealFile = (file: NonNullable<ChatMessage["file"]>) =>
-    revealSavedAttachment(file, captureChatOwnership(), (error) =>
-      setHistory((previous) =>
-        previous?.key === key
-          ? { ...previous, error: errorMessage(error) }
-          : previous,
-      ),
+  const revealFile = (file: NonNullable<ChatMessage["file"]>) => {
+    const fail = reportFileFailure(file.fileConv);
+    return revealSavedAttachment(file, captureChatOwnership(), (error) =>
+      fail(errorMessage(error)),
     );
+  };
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -394,22 +453,33 @@ export function ConversationHistoryDialog({
             <div className="min-w-0">
               <DialogTitle>{t("history.title")}</DialogTitle>
               <DialogDescription>
-                {t("history.description", { name: conversation.name })}
+                {t("history.description", { name: conversation.name })}{" "}
+                {t("history.localScope", { count: FULL_HISTORY_LIMIT })}
               </DialogDescription>
             </div>
             {/* Clearing wipes this conversation's local history; close this dialog after. */}
-            <ClearHistoryButton withLabel onCleared={() => setOpen(false)} />
+            <ClearHistoryButton
+              withLabel
+              onCleared={() => {
+                setHistory(null);
+                setOpen(false);
+              }}
+            />
           </div>
         </DialogHeader>
 
         {conversation.kind !== "account" && remote && (
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <span>
-              {t(
-                `history.remote_${remote.hasGaps ? "blocked" : remote.status}`,
-              )}
+            <span role="status">
+              {!ready && (remote.busy || remote.interrupted)
+                ? t("history.remotePaused")
+                : remote.busy
+                  ? t("common.loading")
+                  : t(
+                      `history.remote_${remote.hasGaps && remote.status === "page" ? "blocked" : remote.status}`,
+                    )}
             </span>
-            {!remote.busy &&
+            {remote.status !== "loading" &&
               remote.status !== "unsupported" &&
               (remote.cursor !== null ||
                 remote.status !== "page" ||
@@ -417,6 +487,7 @@ export function ConversationHistoryDialog({
                 <Button
                   variant="secondary"
                   size="sm"
+                  disabled={!ready || remote.busy}
                   onClick={() => requestRemote.current?.(remote.cursor)}
                 >
                   {t(
@@ -431,14 +502,26 @@ export function ConversationHistoryDialog({
               )}
           </div>
         )}
-        {error && <p className="text-xs text-destructive">{error}</p>}
+        {error && (
+          <div role="alert" className="text-xs text-destructive break-words">
+            {error}{" "}
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!ready || loading}
+              onClick={() => setRefresh((n) => n + 1)}
+            >
+              {t("common.retry")}
+            </Button>
+          </div>
+        )}
 
         <Tabs defaultValue="all" className="w-full">
           <TabsList className="grid w-full grid-cols-4">
             <TabsTrigger value="all" data-testid="history-tab-all">
               {t("history.tabAll")}
               <Badge className="ml-1.5 bg-muted text-muted-foreground">
-                {all.length}
+                {allFiltered.length}
               </Badge>
             </TabsTrigger>
             <TabsTrigger value="media" data-testid="history-tab-media">
@@ -461,223 +544,244 @@ export function ConversationHistoryDialog({
             </TabsTrigger>
           </TabsList>
 
-          {loading && (
-            <p className="py-8 text-center text-sm text-muted-foreground">
-              {t("common.loading")}
+          {(loading || !ready) && (
+            <p
+              role="status"
+              className="py-8 text-center text-sm text-muted-foreground"
+            >
+              {t(ready ? "common.loading" : "history.localPaused")}
             </p>
           )}
 
-          {!loading && (
-            <div className="mt-2 max-h-[60vh] overflow-y-auto overscroll-contain scroll-pt-12 pr-0.5">
-              {/* All — searchable chronological list */}
-              <TabsContent value="all" className="space-y-1">
-                <div className="sticky top-0 z-10 mb-2 bg-popover py-1">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                  <Input
-                    data-testid="history-search-input"
-                    placeholder={t("history.searchPlaceholder")}
-                    type="search"
-                    autoComplete="off"
-                    spellCheck={false}
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    className="pl-9"
-                    aria-label={t("history.searchPlaceholder")}
-                  />
-                </div>
-                {all.length === 0 ? (
-                  <EmptyTab
-                    icon={<History className="h-7 w-7" />}
-                    label={t("history.emptyAll")}
-                  />
-                ) : allFiltered.length === 0 ? (
-                  <EmptyTab
-                    icon={<SearchX className="h-7 w-7" />}
-                    label={t("history.noMatches")}
-                  />
-                ) : (
-                  allFiltered.map((m, i) => (
-                    <div
-                      key={m.id ?? i}
-                      data-testid="history-row"
-                      className="rounded-lg px-2.5 py-2 hover:bg-accent/50"
-                    >
-                      <RowMeta m={m} />
-                      <div className="break-words text-sm text-foreground/90">
-                        {m.file && categorize(m) === "media" ? (
-                          // Images/videos render like the chat (no filename), but read-only.
-                          <div className="mt-1 max-w-[16rem]">
-                            <HistoryMedia message={m} />
-                            {messageSticker(m, packs) && (
-                              <p className="mt-2 text-xs text-muted-foreground">
-                                {messageSummary(m, t, packs)}
-                              </p>
-                            )}
-                          </div>
-                        ) : m.file ? (
-                          <span className="inline-flex items-center gap-1.5">
-                            {fileGlyph(m.file.name, m.file.mime)}
-                            <HighlightedText
-                              text={attachmentLabel(
-                                m.file.name,
-                                m.file.mime,
-                                m.file,
-                                t("message.sticker"),
-                              )}
-                              term={query}
-                            />
-                          </span>
-                        ) : (
+          <div className="sticky top-0 z-10 mb-2 bg-popover py-1">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              data-testid="history-search-input"
+              placeholder={t("history.searchPlaceholder")}
+              type="search"
+              autoComplete="off"
+              spellCheck={false}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              className="pl-9"
+              aria-label={t("history.searchPlaceholder")}
+            />
+          </div>
+          <div
+            aria-busy={loading}
+            className="mt-2 max-h-[60vh] overflow-y-auto overscroll-contain scroll-pt-12 pr-0.5"
+          >
+            {/* All — searchable chronological list */}
+            <TabsContent value="all" className="space-y-1">
+              {(loading || error) && !all.length ? null : all.length === 0 ? (
+                <EmptyTab
+                  icon={<History className="h-7 w-7" />}
+                  label={t("history.emptyAll")}
+                />
+              ) : allFiltered.length === 0 ? (
+                <EmptyTab
+                  icon={<SearchX className="h-7 w-7" />}
+                  label={t("history.noMatches")}
+                />
+              ) : (
+                allFiltered.map((m, i) => (
+                  <div
+                    key={m.id ?? i}
+                    data-testid="history-row"
+                    className="rounded-lg px-2.5 py-2 hover:bg-accent/50"
+                  >
+                    <RowMeta m={m} />
+                    <div className="break-words text-sm text-foreground/90">
+                      {m.file && categorize(m) === "media" ? (
+                        // Images/videos render like the chat (no filename), but read-only.
+                        <div className="mt-1 max-w-[16rem]">
+                          <HistoryMedia message={m} />
+                          {messageSticker(m, packs) && (
+                            <p className="mt-2 text-xs text-muted-foreground">
+                              {messageSummary(m, t, packs)}
+                            </p>
+                          )}
+                        </div>
+                      ) : m.file ? (
+                        <span className="inline-flex items-center gap-1.5">
+                          {fileGlyph(m.file.name, m.file.mime)}
                           <HighlightedText
-                            text={messageSummary(m, t, packs)}
-                            term={query}
-                          />
-                        )}
-                      </div>
-                    </div>
-                  ))
-                )}
-              </TabsContent>
-
-              {/* Media — grid of image/video thumbnails (lazy bytes via MediaPreview) */}
-              <TabsContent value="media">
-                {media.length === 0 ? (
-                  <EmptyTab
-                    icon={<ImageIcon className="h-7 w-7" />}
-                    label={t("history.emptyMedia")}
-                  />
-                ) : (
-                  <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
-                    {media.map(
-                      (m, i) =>
-                        m.file && (
-                          <div
-                            key={m.id ?? i}
-                            data-testid="history-media-item"
-                            className={
-                              messageSticker(m, packs)
-                                ? "flex aspect-square items-center justify-center overflow-hidden rounded-lg bg-muted/20 p-2 [&_img]:max-h-full [&_img]:object-contain"
-                                : "aspect-square overflow-hidden rounded-lg border bg-muted/40 [&_img]:h-full [&_img]:rounded-none [&_img]:object-cover [&_video]:h-full"
-                            }
-                            title={attachmentLabel(
+                            text={attachmentLabel(
                               m.file.name,
                               m.file.mime,
                               m.file,
                               t("message.sticker"),
                             )}
-                          >
-                            <HistoryMedia message={m} />
-                          </div>
-                        ),
-                    )}
+                            term={query}
+                          />
+                        </span>
+                      ) : (
+                        <HighlightedText
+                          text={messageSummary(m, t, packs)}
+                          term={query}
+                        />
+                      )}
+                    </div>
                   </div>
-                )}
-              </TabsContent>
+                ))
+              )}
+            </TabsContent>
 
-              {/* Files — non-media file list with a Save action */}
-              <TabsContent value="files" className="space-y-1">
-                {files.length === 0 ? (
-                  <EmptyTab
-                    icon={<FileX className="h-7 w-7" />}
-                    label={t("history.emptyFiles")}
-                  />
-                ) : (
-                  files.map(
+            {/* Media — grid of image/video thumbnails (lazy bytes via MediaPreview) */}
+            <TabsContent value="media">
+              {(loading || error) && !media.length ? null : media.length ===
+                0 ? (
+                <EmptyTab
+                  icon={<ImageIcon className="h-7 w-7" />}
+                  label={t(
+                    query.trim() ? "history.noMatches" : "history.emptyMedia",
+                  )}
+                />
+              ) : (
+                <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+                  {media.map(
                     (m, i) =>
                       m.file && (
                         <div
                           key={m.id ?? i}
-                          data-testid="history-file-item"
-                          className="flex items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-accent/50"
+                          data-testid="history-media-item"
+                          className={
+                            messageSticker(m, packs)
+                              ? "flex aspect-square items-center justify-center overflow-hidden rounded-lg bg-muted/20 p-2 [&_img]:max-h-full [&_img]:object-contain"
+                              : "aspect-square overflow-hidden rounded-lg border bg-muted/40 [&_img]:h-full [&_img]:rounded-none [&_img]:object-cover [&_video]:h-full"
+                          }
+                          title={attachmentLabel(
+                            m.file.name,
+                            m.file.mime,
+                            m.file,
+                            t("message.sticker"),
+                          )}
                         >
-                          {fileGlyph(m.file.name, m.file.mime)}
-                          <div className="min-w-0 flex-1">
-                            <div className="truncate text-sm">
-                              {attachmentLabel(
-                                m.file.name,
-                                m.file.mime,
-                                m.file,
-                                t("message.sticker"),
-                              )}
+                          <HistoryMedia message={m} />
+                        </div>
+                      ),
+                  )}
+                </div>
+              )}
+            </TabsContent>
+
+            {/* Files — non-media file list with a Save action */}
+            <TabsContent value="files" className="space-y-1">
+              {(loading || error) && !files.length ? null : files.length ===
+                0 ? (
+                <EmptyTab
+                  icon={<FileX className="h-7 w-7" />}
+                  label={t(
+                    query.trim() ? "history.noMatches" : "history.emptyFiles",
+                  )}
+                />
+              ) : (
+                files.map(
+                  (m, i) =>
+                    m.file && (
+                      <div
+                        key={m.id ?? i}
+                        data-testid="history-file-item"
+                        className="flex items-center gap-2 rounded-lg px-2.5 py-2 hover:bg-accent/50"
+                      >
+                        {fileGlyph(m.file.name, m.file.mime)}
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-sm">
+                            {attachmentLabel(
+                              m.file.name,
+                              m.file.mime,
+                              m.file,
+                              t("message.sticker"),
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                            <span className="font-mono">
+                              {humanSize(m.file.size)}
+                            </span>
+                            <span aria-hidden>·</span>
+                            <span>{formatDay(m.wallClock)}</span>
+                          </div>
+                          {fileError?.id === m.file.fileConv && (
+                            <div
+                              role="alert"
+                              className="break-words text-xs text-destructive"
+                            >
+                              {fileError.message}
                             </div>
-                            <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                              <span className="font-mono">
-                                {humanSize(m.file.size)}
-                              </span>
-                              <span aria-hidden>·</span>
-                              <span>{formatDay(m.wallClock)}</span>
-                            </div>
-                            <AttachmentTransferModeLabel
-                              mode={
-                                m.file.transferMode ??
-                                statuses[m.file.fileConv]?.transfer_mode
-                              }
-                            />
-                            {!savedPaths[m.file.fileConv] &&
-                              !statuses[m.file.fileConv]?.ready && (
-                                <PostOfficeCustodyDeadline
-                                  status={statuses[m.file.fileConv]}
-                                />
-                              )}
-                            {!savedPaths[m.file.fileConv] && (
-                              <ReceiveProgress
+                          )}
+                          <AttachmentTransferModeLabel
+                            mode={
+                              m.file.transferMode ??
+                              statuses[m.file.fileConv]?.transfer_mode
+                            }
+                          />
+                          {!savedPaths[m.file.fileConv] &&
+                            !statuses[m.file.fileConv]?.ready && (
+                              <PostOfficeCustodyDeadline
                                 status={statuses[m.file.fileConv]}
                               />
                             )}
-                          </div>
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            className="h-7"
-                            disabled={
-                              !hasOriginal(m) &&
-                              !savedPaths[m.file.fileConv] &&
-                              !statuses[m.file.fileConv]?.ready
-                            }
-                            onClick={() =>
-                              void (hasOriginal(m)
-                                ? showOriginal(m.file!.fileConv)
-                                : savedPaths[m.file!.fileConv]
-                                  ? revealFile(m.file!)
-                                  : saveFile(m.file!))
-                            }
-                          >
-                            {hasOriginal(m)
-                              ? t(originalLocationLabel())
-                              : savedPaths[m.file.fileConv]
-                                ? t("files.reveal")
-                                : t("common.save")}
-                          </Button>
+                          {!savedPaths[m.file.fileConv] && (
+                            <ReceiveProgress
+                              status={statuses[m.file.fileConv]}
+                            />
+                          )}
                         </div>
-                      ),
-                  )
-                )}
-              </TabsContent>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          className="h-7"
+                          disabled={
+                            !hasOriginal(m) &&
+                            !savedPaths[m.file.fileConv] &&
+                            !statuses[m.file.fileConv]?.ready
+                          }
+                          onClick={() =>
+                            void (hasOriginal(m)
+                              ? showOriginal(m.file!.fileConv)
+                              : savedPaths[m.file!.fileConv]
+                                ? revealFile(m.file!)
+                                : saveFile(m.file!))
+                          }
+                        >
+                          {hasOriginal(m)
+                            ? t(originalLocationLabel())
+                            : savedPaths[m.file.fileConv]
+                              ? t("files.reveal")
+                              : t("common.save")}
+                        </Button>
+                      </div>
+                    ),
+                )
+              )}
+            </TabsContent>
 
-              {/* Links — messages containing URLs, linkified (opened in the OS browser) */}
-              <TabsContent value="links" className="space-y-1">
-                {links.length === 0 ? (
-                  <EmptyTab
-                    icon={<LinkIcon className="h-7 w-7" />}
-                    label={t("history.emptyLinks")}
-                  />
-                ) : (
-                  links.map((m, i) => (
-                    <div
-                      key={m.id ?? i}
-                      data-testid="history-link-item"
-                      className="rounded-lg px-2.5 py-2 hover:bg-accent/50"
-                    >
-                      <RowMeta m={m} />
-                      <p className="break-words text-sm text-foreground/90">
-                        {renderWithMentions(m.text)}
-                      </p>
-                    </div>
-                  ))
-                )}
-              </TabsContent>
-            </div>
-          )}
+            {/* Links — messages containing URLs, linkified (opened in the OS browser) */}
+            <TabsContent value="links" className="space-y-1">
+              {(loading || error) && !links.length ? null : links.length ===
+                0 ? (
+                <EmptyTab
+                  icon={<LinkIcon className="h-7 w-7" />}
+                  label={t(
+                    query.trim() ? "history.noMatches" : "history.emptyLinks",
+                  )}
+                />
+              ) : (
+                links.map((m, i) => (
+                  <div
+                    key={m.id ?? i}
+                    data-testid="history-link-item"
+                    className="rounded-lg px-2.5 py-2 hover:bg-accent/50"
+                  >
+                    <RowMeta m={m} />
+                    <p className="break-words text-sm text-foreground/90">
+                      {renderWithMentions(m.text)}
+                    </p>
+                  </div>
+                ))
+              )}
+            </TabsContent>
+          </div>
         </Tabs>
       </DialogContent>
     </Dialog>

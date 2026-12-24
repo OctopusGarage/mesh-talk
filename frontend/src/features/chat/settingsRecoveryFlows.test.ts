@@ -17,7 +17,13 @@ const mocks = vi.hoisted(() => ({
   status: vi.fn(),
   create: vi.fn(),
   save: vi.fn(),
-  state: { generation: 0, runEpoch: 0, identityEpoch: 0, ready: true },
+  state: {
+    myAccountId: "alice",
+    generation: 0,
+    runEpoch: 0,
+    identityEpoch: 0,
+    ready: true,
+  },
   dialog: { change: null as null | ((open: boolean) => void) },
 }));
 vi.mock("react-i18next", () => ({
@@ -50,10 +56,12 @@ vi.mock("@/features/recovery/GoogleDriveConnection", () => ({
   GoogleDriveConnection: ({
     connectionId,
     onConnected,
+    onDisconnecting,
     onDisconnected,
   }: {
     connectionId: string;
-    onConnected: () => void;
+    onConnected: (source: "connect" | "resume") => void;
+    onDisconnecting: () => void;
     onDisconnected: () => void;
   }) => {
     if (!mocks.driveConnections.includes(connectionId))
@@ -61,7 +69,17 @@ vi.mock("@/features/recovery/GoogleDriveConnection", () => ({
     return createElement(
       "div",
       null,
-      createElement("button", { onClick: onConnected }, "connect-drive"),
+      createElement(
+        "button",
+        { onClick: () => onConnected("connect") },
+        "connect-drive",
+      ),
+      createElement(
+        "button",
+        { onClick: () => onConnected("resume") },
+        "resume-drive",
+      ),
+      createElement("button", { onClick: onDisconnecting }, "start-removal"),
       createElement("button", { onClick: onDisconnected }, "disconnect-drive"),
     );
   },
@@ -142,7 +160,13 @@ let host: HTMLDivElement;
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.resetAllMocks();
-  mocks.state = { generation: 0, runEpoch: 0, identityEpoch: 0, ready: true };
+  mocks.state = {
+    myAccountId: "alice",
+    generation: 0,
+    runEpoch: 0,
+    identityEpoch: 0,
+    ready: true,
+  };
   mocks.driveConnections = [];
   mocks.driveDisconnect.mockResolvedValue(undefined);
   mocks.policy.mockResolvedValue({ global_auto: false, contact_auto: null });
@@ -156,10 +180,12 @@ beforeEach(() => {
   mocks.setDestination.mockResolvedValue(undefined);
   mocks.status.mockResolvedValue(null);
   host = document.createElement("div");
+  document.body.append(host);
   root = createRoot(host);
 });
 afterEach(async () => {
   await act(async () => root.unmount());
+  host.remove();
   vi.unstubAllGlobals();
 });
 const render = async (component: ReactNode) => {
@@ -207,6 +233,24 @@ it("persists video reception separately and preserves the preference on failure"
   expect(select().value).toBe("ask");
   expect(mocks.global).not.toHaveBeenCalled();
 });
+it("waits for a retired editor's write before reading consent on reopen", async () => {
+  const pending = deferred<void>();
+  mocks.global.mockReturnValueOnce(pending.promise);
+  await render(createElement(AttachmentReceiveSettings));
+  await act(async () => {
+    select().value = "auto";
+    select().dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await render(createElement("div"));
+  const reads = mocks.policy.mock.calls.length;
+  await render(createElement(AttachmentReceiveSettings));
+  expect(select().disabled).toBe(true);
+  expect(mocks.policy).toHaveBeenCalledTimes(reads);
+  mocks.policy.mockResolvedValueOnce({ global_auto: true, contact_auto: null });
+  await act(async () => pending.resolve());
+  expect(select().value).toBe("auto");
+  expect(mocks.policy).toHaveBeenCalledTimes(reads + 1);
+});
 it("ignores contact save completions across an account ABA transition", async () => {
   const pending = deferred<void>();
   mocks.contact.mockReturnValueOnce(pending.promise);
@@ -239,6 +283,51 @@ it("admits one picker synchronously and does not export after ownership changes"
   mocks.state.generation++;
   await act(async () => pending.resolve("/tmp/stale.mtbackup"));
   expect(mocks.create).not.toHaveBeenCalled();
+});
+it("checks the cloud receipt again when the backup dialog reopens", async () => {
+  const cloud = { account_id: "alice", created_at_ms: 20 };
+  mocks.status.mockResolvedValueOnce(null).mockResolvedValueOnce({
+    preview: cloud,
+    destination: "Google Drive / current",
+  });
+  await render(createElement(DataRecoverySettings, { cloud, open: true }));
+  expect(host.textContent).toContain("drive.recordUnavailable");
+  await click("contactVisibility.retry");
+  expect(host.textContent).toContain("recovery.lastBackup");
+});
+it("reports canceled verification and keeps retry available", async () => {
+  mocks.driveCreate.mockRejectedValueOnce({
+    kind: "authentication-canceled",
+    message: "canceled",
+  });
+  await openBackup();
+  await chooseDrive();
+  await act(async () => exportButton().click());
+  expect(document.activeElement?.textContent).toBe(
+    "recovery.verificationCanceled",
+  );
+  expect(exportButton().disabled).toBe(false);
+  expect(host.textContent).not.toContain("drive.complete");
+});
+it("does not present stale local history after a confirmed cloud backup", async () => {
+  const cloud = { account_id: "alice", created_at_ms: 20 };
+  mocks.status
+    .mockResolvedValueOnce({
+      preview: { ...cloud, created_at_ms: 10 },
+      destination: "old",
+    })
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce({
+      preview: cloud,
+      destination: "Google Drive / current",
+    });
+  await render(createElement(BackupStatusSummary, { cloud }));
+  expect(host.textContent).toContain("drive.recordUnavailable");
+  expect(host.textContent).not.toContain("recovery.lastBackup");
+  await click("contactVisibility.retry");
+  expect(host.textContent).not.toContain("recovery.noBackup");
+  await click("contactVisibility.retry");
+  expect(host.textContent).toContain("recovery.lastBackup");
 });
 it("reads backup status on the history page without preparing a key", async () => {
   await render(createElement(BackupStatusSummary));
@@ -503,6 +592,29 @@ async function chooseDrive() {
   });
   await click("connect-drive");
 }
+it("offers transfer cancellation only after the native upload workflow starts", async () => {
+  await openBackup();
+  await chooseDrive();
+  const preparation = deferred<void>(),
+    upload = deferred<unknown>();
+  mocks.setDestination.mockReturnValueOnce(preparation.promise);
+  mocks.driveCreate.mockReturnValueOnce(upload.promise);
+  await act(async () => exportButton().click());
+  expect(button("drive.cancel")).toBeUndefined();
+  await act(async () => preparation.resolve());
+  expect(button("drive.cancel")).toBeDefined();
+  await act(async () => upload.reject(new Error("offline")));
+});
+it("blocks backup from the instant grant removal starts", async () => {
+  await openBackup();
+  await chooseDrive();
+  await act(async () => {
+    button("start-removal").click();
+    exportButton().click();
+  });
+  expect(exportButton().disabled).toBe(true);
+  expect(mocks.driveCreate).not.toHaveBeenCalled();
+});
 it("exports to Drive with the native saved key and reports completion to history", async () => {
   const onBackupCreated = vi.fn();
   mocks.setup.mockResolvedValue({
@@ -519,11 +631,16 @@ it("exports to Drive with the native saved key and reports completion to history
   );
   expect(exportButton().disabled).toBe(true);
   await click("connect-drive");
+  expect(document.activeElement).toBe(exportButton());
   await act(async () => exportButton().click());
+  expect(document.activeElement?.textContent).toContain("drive.complete");
   expect(mocks.driveCreate).toHaveBeenCalledWith(expect.any(String));
   expect(mocks.confirmKey).not.toHaveBeenCalled();
   expect(mocks.save).not.toHaveBeenCalled();
   expect(host.textContent).toContain("drive.complete");
+  expect(
+    host.querySelector('[data-testid="backup-status-summary"]'),
+  ).toBeNull();
   expect(onBackupCreated).toHaveBeenCalledOnce();
   await click("common.done");
 });
@@ -557,6 +674,40 @@ it("rolls back a failed destination save and allows selecting Drive again", asyn
   await chooseDrive();
   expect(select().value).toBe("drive");
   expect(exportButton().disabled).toBe(false);
+});
+it("keeps focus during resume and moves it on explicit authorization and failure", async () => {
+  await openBackup();
+  await act(async () => {
+    select().value = "drive";
+    select().dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  select().focus();
+  await click("resume-drive");
+  expect(document.activeElement).toBe(select());
+  await click("disconnect-drive");
+  await click("connect-drive");
+  expect(document.activeElement).toBe(
+    host.querySelector('[data-testid="recovery-key-saved"]'),
+  );
+  mocks.driveCreate.mockRejectedValueOnce(new Error("upload failed"));
+  await act(async () => exportButton().click());
+  expect(document.activeElement?.textContent).toBe("upload failed");
+});
+it("retires the focused cancellation notice on a successful switch to local", async () => {
+  const pending = deferred<unknown>();
+  mocks.driveCreate.mockReturnValueOnce(pending.promise);
+  await openBackup();
+  await chooseDrive();
+  await act(async () => exportButton().click());
+  await click("drive.cancel");
+  await act(async () => pending.reject(new Error("cancelled")));
+  expect(document.activeElement?.textContent).toBe("drive.cancelOutcome");
+  await act(async () => {
+    select().value = "local";
+    select().dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(host.textContent).not.toContain("drive.cancelOutcome");
+  expect(host.textContent).not.toContain("drive.complete");
 });
 it("waits for a cancelled Drive snapshot to settle before creating a reconnect view", async () => {
   const pending = deferred<unknown>();

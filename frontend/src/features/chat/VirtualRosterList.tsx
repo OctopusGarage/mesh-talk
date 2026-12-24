@@ -11,7 +11,7 @@ interface VirtualRosterListProps<T> {
   maxHeight: number;
   className: string;
   itemKey: (item: T) => string;
-  renderItem: (item: T, index: number) => ReactNode;
+  renderItem: (item: T, index: number, virtualized: boolean) => ReactNode;
   rowHeight?: number;
   focusSelector?: string;
   searchText?: (item: T) => string;
@@ -87,7 +87,7 @@ function RosterRows<T>({
     return (
       <div className={className} style={{ maxHeight }}>
         {items.map((item, index) => (
-          <div key={itemKey(item)}>{renderItem(item, index)}</div>
+          <div key={itemKey(item)}>{renderItem(item, index, false)}</div>
         ))}
       </div>
     );
@@ -142,7 +142,7 @@ function RosterRows<T>({
         computeItemKey={(_, item) => itemKey(item)}
         rangeChanged={focusPending}
         itemContent={(index, item) => (
-          <div data-virtual-index={index}>{renderItem(item, index)}</div>
+          <div data-virtual-index={index}>{renderItem(item, index, true)}</div>
         )}
       />
     </div>

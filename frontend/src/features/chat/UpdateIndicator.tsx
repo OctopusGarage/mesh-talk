@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { ArrowDownToLine, RefreshCw } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
@@ -6,6 +6,7 @@ import {
   PopoverTrigger,
   PopoverContent,
 } from "@/components/ui/popover";
+import { useAppDisplayName } from "@/lib/appIconTheme";
 import { UpdatePanel } from "./UpdatePanel";
 import { Button } from "@/components/ui/button";
 import { isTauri } from "@/lib/platform";
@@ -34,6 +35,8 @@ function canPrepare() {
 
 export function UpdateIndicator() {
   const { t } = useTranslation();
+  const appName = useAppDisplayName();
+  const [open, setOpen] = useState(false);
   const { mode, phase, progress, release, download } = useUpdates();
   useEffect(() => {
     if (isTauri() && !useUpdates.getState().mode)
@@ -72,17 +75,26 @@ export function UpdateIndicator() {
     };
   }, [mode]);
 
-  if (!release?.is_newer || !release.package_name) return null;
+  if (!open && (!release?.is_newer || !release.package_name)) return null;
   const ready = download?.installable;
-  const label = ready
-    ? t("about.updates.readyToRestart")
-    : phase === "downloading"
-      ? progress?.total
-        ? `${Math.floor((100 * progress.downloaded) / progress.total)}%`
-        : t("about.updates.preparing")
-      : t("about.updates.available", { version: release.latest_version });
+  const label =
+    phase === "installing"
+      ? t("about.updates.installing")
+      : phase === "restarting"
+        ? t("about.updates.restarting", { appName })
+        : ready
+          ? t("about.updates.readyToRestart")
+          : phase === "downloading"
+            ? progress?.total
+              ? `${Math.floor((100 * progress.downloaded) / progress.total)}%`
+              : t("about.updates.preparing")
+            : release?.is_newer
+              ? t("about.updates.available", {
+                  version: release.latest_version,
+                })
+              : t("about.updates.title");
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button
           variant="ghost"

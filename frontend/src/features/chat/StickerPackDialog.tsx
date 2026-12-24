@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useId,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import {
   Dialog,
@@ -53,7 +60,11 @@ export function StickerPackDialog({
   const entry = usePacks((s) => s.packs.find((p) => p.id === packId));
   const local = usePackRequest(packId, !retired && entry?.kind === "sticker");
   const [image, setImage] = useState<Artwork>();
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<"library" | "media">();
+  const disclosure = useId();
+  const warning = useId();
+  const hasFile = !!file;
+  const conflict = entry && entry.kind !== "sticker";
   const [attempt, retry] = useState(0);
   const [selected, select] = useState("");
   const [busy, setBusy] = useState(false);
@@ -70,27 +81,30 @@ export function StickerPackDialog({
     const owner = captureRuntimeOwner();
     let live = true;
     let preview: string | undefined;
+    let stage: "library" | "media" = "library";
     void (async () => {
       await usePacks.getState().load();
       if (!live || !owner.current()) return;
-      if (!mime || !conv) {
+      stage = "media";
+      if (!hasFile) {
         setImage({});
         return;
       }
+      if (!mime || !conv) throw new Error("Incomplete sticker media");
       const bytes = new Uint8Array(await chat.readMedia(conv));
       if (!live || !owner.current()) return;
       if (bytes.length !== size) throw new Error();
       preview = URL.createObjectURL(new Blob([bytes], { type: mime }));
       setImage({ ...splitOrigin(bytes, mime), preview });
     })().catch(() => {
-      if (live) setFailed(true);
+      if (live && owner.current()) setFailed(stage);
     });
     return () => {
       live = false;
       task.current?.abort();
       if (preview) URL.revokeObjectURL(preview);
     };
-  }, [conv, mime, size, attempt, scope, retired]);
+  }, [hasFile, conv, mime, size, attempt, scope, retired]);
   const origin = image?.origin;
   const registry = useMarketplaceSources(
     !retired && image && !origin ? scope?.owner : undefined,
@@ -105,6 +119,9 @@ export function StickerPackDialog({
   const store = usePacks.getState();
   const from = store.marketplaceOrigin(packId);
   const pack = local.pack?.kind === "sticker" ? local.pack : undefined;
+  const revealSticker = useCallback((node: HTMLImageElement | null) => {
+    node?.scrollIntoView?.({ block: "nearest" });
+  }, []);
   const installed = useMemo(() => {
     if (
       !pack ||
@@ -232,17 +249,20 @@ export function StickerPackDialog({
   const safeAction = useRef<HTMLButtonElement>(null);
   const phase = refresh
     ? "refresh"
-    : failed || local.error
-      ? "retry"
-      : !image || local.loading
-        ? "loading"
-        : installed
-          ? "installed"
-          : confirm === key
-            ? "confirm"
-            : "install";
+    : conflict
+      ? "conflict"
+      : failed || local.error
+        ? "retry"
+        : !image || local.loading
+          ? "loading"
+          : installed
+            ? "installed"
+            : confirm === key
+              ? "confirm"
+              : "install";
   useEffect(() => {
-    if (!retired && !busy) safeAction.current?.focus();
+    if (!retired && !busy)
+      safeAction.current?.focus({ preventScroll: phase === "install" });
   }, [phase, retired, busy]);
   if (retired) return null;
   return (
@@ -298,10 +318,21 @@ export function StickerPackDialog({
               {t("packs.marketRefresh")}
             </button>
           </>
+        ) : conflict ? (
+          <>
+            <p role="alert" className="[overflow-wrap:anywhere]">
+              {t("packs.idConflict")} {entry.name}
+            </p>
+            <button ref={safeAction} type="button" onClick={close}>
+              {t("common.close")}
+            </button>
+          </>
         ) : failed || local.error ? (
           <>
             <p role="alert">
-              {t(failed ? "files.unavailable" : "common.loadFailed")}
+              {t(
+                failed === "media" ? "files.unavailable" : "common.loadFailed",
+              )}
             </p>
             <button
               ref={safeAction}
@@ -309,7 +340,7 @@ export function StickerPackDialog({
                 setImage(undefined);
                 setConfirm(undefined);
                 setError("");
-                setFailed(false);
+                setFailed(undefined);
                 retry(attempt + 1);
                 local.retry();
               }}
@@ -334,10 +365,9 @@ export function StickerPackDialog({
                   src={s.url}
                   alt={s.label ?? s.fallback}
                   loading="lazy"
-                  ref={(node) => {
-                    if (node && id === `pack:${packId}:${s.id}`)
-                      node.scrollIntoView?.({ block: "nearest" });
-                  }}
+                  ref={
+                    id === `pack:${packId}:${s.id}` ? revealSticker : undefined
+                  }
                   className={
                     "aspect-square rounded-lg object-contain p-1 " +
                     (id === `pack:${packId}:${s.id}`
@@ -389,13 +419,17 @@ export function StickerPackDialog({
                 ))}
               </select>
             )}
-            <p className="break-all text-sm text-muted-foreground">
+            <p
+              id={disclosure}
+              className="break-all text-sm text-muted-foreground"
+            >
               {t("personalStickers.connect", { url: source.url })}
             </p>
             {confirm === key && (
-              <div role="alert" className="break-all">
+              <div id={warning} role="alert" className="break-all">
                 <p>
-                  {entry?.name} · {entry?.version} → {packId} {origin?.version}
+                  {entry?.name} · {entry?.version} → {packId}{" "}
+                  {origin?.version ?? t("packs.versionUnknown")}
                 </p>
                 {t("packs.marketReplacingFrom", {
                   origin: from?.url ?? t("packs.marketUnknownSource"),
@@ -421,6 +455,7 @@ export function StickerPackDialog({
                 <button
                   type="button"
                   disabled={busy}
+                  aria-describedby={`${disclosure} ${warning}`}
                   className="rounded-md bg-destructive p-2 text-destructive-foreground"
                   onClick={(e) => {
                     if (e.detail <= 1) void install(true);
@@ -436,6 +471,7 @@ export function StickerPackDialog({
                 ref={safeAction}
                 type="button"
                 disabled={busy}
+                aria-describedby={disclosure}
                 className="rounded-md bg-primary p-2 text-primary-foreground disabled:opacity-60"
                 onClick={() => void install()}
               >

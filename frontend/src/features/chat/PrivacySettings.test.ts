@@ -133,6 +133,10 @@ it("offers a policy retry after a load error", async () => {
   expect(document.querySelector('[role="alert"]')?.textContent).toBe(
     "privacy.loadError",
   );
+  expect(document.body.textContent).toContain("privacy.lastKnown");
+  expect(
+    host.querySelector<HTMLButtonElement>("#invisible-switch")!.disabled,
+  ).toBe(true);
   const retry = [
     ...document.querySelectorAll<HTMLButtonElement>("button"),
   ].find((b) => b.textContent === "privacy.retry")!;
@@ -182,5 +186,23 @@ it("merges blocked contacts already present in the roster and supports legacy po
     expect(document.body.textContent).not.toContain("privacy.unblock");
   } finally {
     fixture.privacy.snapshot.blocked_accounts = blocked;
+  }
+});
+
+it("retires the open exception list immediately when authentication changes", async () => {
+  await render();
+  await click('[data-testid="manage-privacy"]');
+  expect(document.body.textContent).toContain("Bob");
+  try {
+    fixture.auth.user.id = "other";
+    await render();
+    expect(document.body.textContent).not.toContain("Bob");
+    expect(document.querySelector('[data-testid="privacy-dialog"]')).toBeNull();
+    expect(
+      host.querySelector<HTMLButtonElement>('[data-testid="manage-privacy"]')!
+        .disabled,
+    ).toBe(true);
+  } finally {
+    fixture.auth.user.id = "alice";
   }
 });

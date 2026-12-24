@@ -291,7 +291,7 @@ export function FavoriteStoragePanel({
                   disabled={busy}
                   onClick={() => onBack(file.name)}
                 >
-                  {t("common.manage")}
+                  {t("messageFavorites.searchByName")}
                 </Button>
               </li>
             ))}

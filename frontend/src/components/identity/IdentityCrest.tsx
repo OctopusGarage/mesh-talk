@@ -62,7 +62,7 @@ export function IdentityCrest({
       seed={avatarId ?? id}
       size={glyphSize}
       verified={verified}
-      title={name}
+      title={name || id}
       className={statusLabel ? "pointer-events-none" : undefined}
     />
   );
@@ -73,7 +73,9 @@ export function IdentityCrest({
           <AvatarEditMenu
             contact
             id={editAvatarId}
-            ariaLabel={editAvatarLabel ?? name}
+            ariaLabel={
+              editAvatarLabel || [t("avatar.change"), name || id].join(" ")
+            }
             category="personal"
           >
             {glyph}
@@ -100,7 +102,7 @@ export function IdentityCrest({
       <div className="min-w-0">
         <div className="flex items-center gap-1.5">
           <span
-            title={name}
+            title={name || id}
             className={cn(
               "min-w-0 font-display font-semibold",
               wrapName ? "[overflow-wrap:anywhere]" : "truncate",
@@ -111,7 +113,7 @@ export function IdentityCrest({
                   : "text-sm tracking-tight",
             )}
           >
-            {name}
+            {name || id}
           </span>
           {verified && (
             <ShieldCheck
@@ -125,7 +127,7 @@ export function IdentityCrest({
         </div>
         {statusLabel && (
           <span
-            aria-hidden="true"
+            aria-hidden={status ? true : undefined}
             className="block truncate text-xs text-muted-foreground"
           >
             {statusLabel}

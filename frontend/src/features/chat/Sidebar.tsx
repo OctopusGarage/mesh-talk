@@ -181,13 +181,16 @@ function PersonalShortcut({ row }: { row: ConversationListRow }) {
 
 export function Sidebar({
   onForum,
+  utilitiesHost,
   rail,
 }: {
   onForum?: () => void;
   rail?: boolean;
+  utilitiesHost?: (node: HTMLDivElement | null) => void;
 }) {
   const { t } = useTranslation();
   const [deletingChat, setDeletingChat] = useState<{
+    scope: string;
     id: string;
     name: string;
   } | null>(null);
@@ -221,6 +224,8 @@ export function Sidebar({
   const renameChannel = useChat((s) => s.renameChannel);
   const myId = useChat((s) => s.myId);
   const myAccountId = useChat((s) => s.myAccountId);
+  const dialogScope = JSON.stringify([owner, generation, runtime, myAccountId]);
+  if (deletingChat && deletingChat.scope !== dialogScope) setDeletingChat(null);
   const ready = useChat((s) => s.ready);
   // Known online people — distinct OTHER accounts that are presence-ONLINE (the same
   // signal the conversation-row dots use, so the count always matches the visible green dots).
@@ -394,6 +399,27 @@ export function Sidebar({
     scope: string;
     failed: boolean;
   } | null>(null);
+  const restoringChannel = useRef<{ id: string; scope: string } | null>(null);
+  useLayoutEffect(() => {
+    const pending = restoringChannel.current;
+    if (!pending || hiddenChannels.some((row) => row.id === pending.id)) return;
+    restoringChannel.current = null;
+    if (
+      pending.scope !== dialogScope ||
+      document.activeElement !== document.body
+    )
+      return;
+    const sidebar = document.querySelector('[data-testid="sidebar"]');
+    const row = Array.from(
+      sidebar?.querySelectorAll<HTMLElement>("[data-conv-option]") ?? [],
+    ).find((item) => item.dataset.testid === "conversation-row-" + pending.id);
+    (
+      row ??
+      sidebar?.querySelector<HTMLElement>(
+        '[data-testid="direct-messages-toggle"]',
+      )
+    )?.focus({ preventScroll: true });
+  }, [hiddenChannels, dialogScope]);
   const save = personalSave?.scope === sessionScope ? personalSave : null;
   const toggleRef = useRef<HTMLButtonElement>(null);
   const restoreToggleFocus = useRef<string | null>(null);
@@ -494,7 +520,7 @@ export function Sidebar({
     onHide: setChannelHidden,
     onDelete: (id: string, name: string) => {
       returnId.current = id;
-      setDeletingChat({ id, name });
+      setDeletingChat({ id, name, scope: dialogScope });
     },
   };
 
@@ -755,7 +781,19 @@ export function Sidebar({
                     aria-label={
                       t("sidebar.restoreChannel") + " · " + row.conv.name
                     }
-                    onClick={() => void setChannelHidden(row.id, false)}
+                    onClick={(event) => {
+                      const button = event.currentTarget;
+                      const request = { id: row.id, scope: dialogScope };
+                      if (document.activeElement === button)
+                        restoringChannel.current = request;
+                      void setChannelHidden(row.id, false).finally(() => {
+                        if (
+                          restoringChannel.current === request &&
+                          useChat.getState().favorites[row.id]?.hidden
+                        )
+                          restoringChannel.current = null;
+                      });
+                    }}
                   >
                     {t("sidebar.restoreChannel")}
                   </button>
@@ -900,7 +938,11 @@ export function Sidebar({
               mode="shortcut"
             />
           )}
-          <SidebarUtilities />
+          {utilitiesHost ? (
+            <div className="contents" ref={utilitiesHost} />
+          ) : (
+            <SidebarUtilities />
+          )}
         </div>
         <div className="mt-0.5 flex items-center gap-1.5 px-1">
           {ssid ? (
@@ -1047,7 +1089,7 @@ export function Sidebar({
           </div>
         </DialogContent>
       </Dialog>
-      {deletingChat && (
+      {deletingChat?.scope === dialogScope && (
         <DeleteChatDialog
           key={`${owner}:${generation}:${deletingChat.id}`}
           onCloseAutoFocus={restoreConversation}

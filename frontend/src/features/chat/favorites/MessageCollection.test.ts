@@ -24,7 +24,7 @@ function Harness({ scope }: { scope: string }) {
   return null;
 }
 afterEach(() => vi.clearAllMocks());
-it.each(["escape", "conversation round trip"])(
+it.each(["escape", "conversation round trip", "selection change"])(
   "pending collect cannot reopen after %s",
   async (mode) => {
     let finish!: (value: {
@@ -56,7 +56,18 @@ it.each(["escape", "conversation round trip"])(
           },
         ]);
       });
-      if (mode === "escape")
+      if (mode === "selection change") {
+        await act(async () =>
+          current.toggle({
+            id: "m2",
+            fromMe: false,
+            who: "Bob",
+            text: "new",
+            wallClock: 2,
+            replyTo: null,
+          }),
+        );
+      } else if (mode === "escape")
         await act(async () =>
           document.dispatchEvent(
             new KeyboardEvent("keydown", { key: "Escape", cancelable: true }),
@@ -75,6 +86,8 @@ it.each(["escape", "conversation round trip"])(
         await pending;
       });
       expect(current.draft).toBeNull();
+      if (mode === "selection change")
+        expect(current.selected[0]?.id).toBe("m2");
       expect(current.inspecting).toBe(false);
     } finally {
       await act(async () => root.unmount());

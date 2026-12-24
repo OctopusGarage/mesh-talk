@@ -196,3 +196,12 @@
     font-size: 1.25rem;
   }
 }
+
+.help-article a[href^="https://" i]::after {
+  content: " ↗" / "";
+}
+
+.help-result:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: -2px;
+}

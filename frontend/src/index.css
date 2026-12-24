@@ -1266,6 +1266,16 @@ html[data-os="macos"] {
     0 2px 8px -4px hsl(var(--foreground) / 0.1);
 }
 
+/* Fractional available heights feed back into collision measurements. */
+@supports (max-height: round(down, 1px, 1px)) {
+  .popover-surface.translation-options {
+    max-height: min(
+      70vh,
+      round(down, var(--radix-popover-content-available-height), 1px)
+    );
+  }
+}
+
 .popover-surface {
   transform-origin: var(--radix-popover-content-transform-origin);
 }
@@ -1487,6 +1497,15 @@ html[data-os="macos"] {
   }
 }
 
+/* A background WebView may suspend exit animations. Retire the hit area
+   as soon as the navigation menu closes, including its positioning wrapper. */
+[data-radix-popper-content-wrapper]:has(
+  > [data-navigation-menu][data-state="closed"]
+),
+[data-navigation-menu][data-state="closed"] {
+  pointer-events: none;
+}
+
 /* Motion follows real presentation state; Radix retains closed surfaces for exit. */
 @media (prefers-reduced-motion: no-preference) {
   .popover-surface[data-state="closed"] {
@@ -1534,6 +1553,11 @@ html[data-os="macos"] {
   }
 }
 
+/* A foreground lock check covers both the shell and body-level portals. */
+body[data-checking-lock] {
+  opacity: 0;
+}
+
 /* A menu can focus its first control on open. Show the active row with
    its surface colors, including after the nested picker restores focus. */
 @media (forced-colors: none) {
@@ -1548,6 +1572,10 @@ html[data-os="macos"] {
     box-shadow: none;
     background-color: hsl(var(--accent));
     color: hsl(var(--accent-foreground));
+  }
+  .disclosure-summary:focus-visible:active,
+  .popover-surface .ghost-action:enabled:focus-visible:active {
+    box-shadow: inset 0 0 0 2px currentColor;
   }
   .settings-category[aria-current="page"]:focus-visible,
   .help-result[aria-current]:focus-visible,
@@ -1787,7 +1815,6 @@ select.app-select:disabled {
   }
 }
 
-/* State changes stay local. No timeline row animates simply because it mounted. */
 /* Shared state feedback recipes. They are opt-in so mounting a row never
    causes an unrelated animation. */
 @media (prefers-reduced-motion: no-preference) {
@@ -1810,22 +1837,52 @@ select.app-select:disabled {
 }
 
 @keyframes motion-badge-in {
-  from { opacity: 0; transform: translate3d(5px, -3px, 0) scale(0.72); }
-  70% { transform: translate3d(-1px, 0, 0) scale(1.06); }
-  to { opacity: 1; transform: none; }
+  from {
+    opacity: 0;
+    transform: translate3d(5px, -3px, 0) scale(0.72);
+  }
+  70% {
+    transform: translate3d(-1px, 0, 0) scale(1.06);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
-@keyframes motion-button-spin { to { transform: rotate(360deg); } }
+@keyframes motion-button-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
 @keyframes motion-error-shake {
-  0%, 100% { transform: translateX(0); }
-  25% { transform: translateX(-4px); }
-  50% { transform: translateX(4px); }
-  75% { transform: translateX(-2px); }
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-4px);
+  }
+  50% {
+    transform: translateX(4px);
+  }
+  75% {
+    transform: translateX(-2px);
+  }
 }
 @keyframes motion-chip-enter {
-  from { opacity: 0; transform: translate3d(0, 4px, 0) scale(0.96); filter: blur(2px); }
-  to { opacity: 1; transform: none; filter: blur(0); }
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0) scale(0.96);
+    filter: blur(2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: blur(0);
+  }
 }
 
+/* State changes stay local. No timeline row animates simply because it mounted. */
 @media (prefers-reduced-motion: no-preference) {
   .reply-context,
   .workspace-feedback > *,

@@ -7,6 +7,7 @@ import "@/lib/i18n";
 const state = vi.hoisted(() => ({
   online: false,
   ready: true,
+  myAccountId: "mine",
   deleteContact: vi.fn(),
 }));
 vi.mock("@/store/chat", () => ({
@@ -100,7 +101,7 @@ it("keeps the dialog open and offers retry when deletion fails", async () => {
   await act(async () => button("delete-contact-confirm").click());
   expect(onClose).not.toHaveBeenCalled();
   expect(document.querySelector('[role="alert"]')?.textContent).toContain(
-    "Try again",
+    "Check your contacts and chat history before retrying",
   );
   expect(button("delete-contact-confirm").disabled).toBe(false);
 });

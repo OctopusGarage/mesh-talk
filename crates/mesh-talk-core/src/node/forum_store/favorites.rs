@@ -129,14 +129,36 @@ impl ForumStore {
         Ok(())
     }
 
-    pub(crate) fn saved_posts(&self, offset: usize) -> Result<Vec<SavedPost>> {
+    pub(crate) fn saved_posts(&self, offset: usize) -> Result<Vec<(SavedPost, bool)>> {
         self.read(|db| {
-            let mut stmt=db.prepare_cached("SELECT latest,saved,device_id FROM nearby_forum_favorite WHERE account=?1 ORDER BY rowid DESC LIMIT 33 OFFSET ?2")?;
-            let rows=stmt.query_map(params![self.account,offset.min(MAX_FAVORITES) as i64],|r| Ok((r.get::<_,Vec<u8>>(0)?,r.get::<_,Option<Vec<u8>>>(1)?,r.get(2)?)))?;
-            rows.map(|row| {
-                let (latest,saved,device)=row?;
-                Ok(SavedPost{latest:decode(&latest)?,saved:saved.as_deref().map(decode).transpose()?,body:None,device,note:String::new()})
-            }).collect()
+            // Match saved_carry_enabled for other authors without loading bodies
+            // or opening a separate read for each entry on the page.
+            let mut stmt = db.prepare_cached(
+                "SELECT f.latest, f.saved, f.device_id, coalesce(c.enabled, 0)
+                 FROM nearby_forum_favorite f
+                 LEFT JOIN nearby_forum_carry c
+                   ON c.account=f.account AND c.device=?3 AND c.author=f.author
+                   AND c.id=f.id AND f.author<>f.account
+                 WHERE f.account=?1 ORDER BY f.rowid DESC LIMIT 33 OFFSET ?2",
+            )?;
+            let mut rows = stmt.query(params![
+                self.account,
+                offset.min(MAX_FAVORITES) as i64,
+                self.device
+            ])?;
+            let mut page = Vec::new();
+            while let Some(row) = rows.next()? {
+                let saved = row.get::<_, Option<Vec<u8>>>(1)?;
+                let post = SavedPost {
+                    latest: decode(&row.get::<_, Vec<u8>>(0)?)?,
+                    saved: saved.as_deref().map(decode).transpose()?,
+                    body: None,
+                    device: row.get(2)?,
+                    note: String::new(),
+                };
+                page.push((post, row.get(3)?));
+            }
+            Ok(page)
         })
     }
 

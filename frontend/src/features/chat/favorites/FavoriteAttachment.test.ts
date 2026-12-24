@@ -278,11 +278,13 @@ it("parks hidden file invalidations across distinct attachments until restoratio
 });
 
 it("requires verified import, reports mismatch and recovers on retry", async () => {
+  let imports = 0;
   let status = "corrupted";
   bridge.invoke.mockImplementation(async (command, args) => {
     if (command === "owner_favorite_file_status") return status;
     if (command === "owner_retain_favorite_file") {
-      if (args.importLocal) throw new Error("Digest mismatch");
+      if (args.importLocal && ++imports === 1)
+        throw new Error("Digest mismatch");
       status = "retained";
       return status;
     }
@@ -298,7 +300,9 @@ it("requires verified import, reports mismatch and recovers on retry", async () 
   });
   expect(host.textContent).toContain("Digest mismatch");
   expect(saveButton().disabled).toBe(true);
-  await press("Retry");
+  expect(host.textContent).toContain("Keep offline");
+  await press("Retry · Choose matching file");
+  expect(imports).toBe(2);
   expect(host.textContent).not.toContain("Digest mismatch");
   expect(saveButton().disabled).toBe(false);
 });
@@ -323,6 +327,7 @@ it("cancels an active copy and stops progress reads after settlement", async () 
     cancel: true,
   });
   expect(host.querySelector("progress")).toBeNull();
+  expect(host.textContent).toContain("Copy stopped");
   expect(saveButton().disabled).toBe(true);
   const calls = bridge.invoke.mock.calls.length;
   await act(async () => vi.advanceTimersByTimeAsync(60_000));

@@ -36,6 +36,7 @@ export function GeneralSettings({
   const features = readFeatures(s?.optional_features);
   const initiator = useRef<HTMLElement | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const [submitted, setSubmitted] = useState(false);
   const [pending, setPending] = useState<OptionalFeatures>();
   // A failed readback retires the snapshot even when the native write succeeded.
   useEffect(() => {
@@ -45,12 +46,12 @@ export function GeneralSettings({
     if (await c.update({ optional_features: next }, "general"))
       setPending(undefined);
   };
-  const change = (next: OptionalFeatures) => {
-    initiator.current =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
-    c.clearError("general");
+  const change = (
+    next: OptionalFeatures,
+    trigger: HTMLButtonElement | null,
+  ) => {
+    initiator.current = trigger;
+    setSubmitted(false);
     if (!next.drive) next.driveSharing = false;
     if (
       earlyAccessTargets.some(
@@ -211,7 +212,7 @@ export function GeneralSettings({
                       </p>
                     ) : null;
                   })}
-                  {c.errors.general?.kind === "save" && (
+                  {submitted && c.errors.general?.kind === "save" && (
                     <p role="alert">
                       {t("settings.saveFailed", {
                         error: c.errors.general.detail,
@@ -230,7 +231,10 @@ export function GeneralSettings({
                     <Button
                       size="sm"
                       disabled={c.saving}
-                      onClick={() => saveFeatures(pending)}
+                      onClick={() => {
+                        setSubmitted(true);
+                        void saveFeatures(pending);
+                      }}
                     >
                       <span role="status">
                         {t(
@@ -254,7 +258,9 @@ export function GeneralSettings({
                   c.saving ||
                   !earlyAccessTargets.some(({ feature }) => features[feature])
                 }
-                onClick={() => change({ ...disabledFeatures })}
+                onClick={(e) =>
+                  change({ ...disabledFeatures }, e.currentTarget)
+                }
               >
                 {t("earlyAccess.off")}
               </Button>
@@ -268,11 +274,14 @@ export function GeneralSettings({
                       features[feature] === defaultFeatures[feature],
                   )
                 }
-                onClick={() =>
-                  change({
-                    ...defaultFeatures,
-                    driveSharing: features.driveSharing,
-                  })
+                onClick={(e) =>
+                  change(
+                    {
+                      ...defaultFeatures,
+                      driveSharing: features.driveSharing,
+                    },
+                    e.currentTarget,
+                  )
                 }
               >
                 {t("earlyAccess.reset")}
@@ -295,9 +304,11 @@ function EarlyAccessRow({
 }: (typeof earlyAccessTargets)[number] & {
   features: OptionalFeatures;
   disabled: boolean;
-  change: (next: OptionalFeatures) => void;
+  change: (next: OptionalFeatures, trigger: HTMLButtonElement | null) => void;
 }) {
   const { t } = useTranslation();
+  const toggle = useRef<HTMLButtonElement>(null);
+  const sharing = useRef<HTMLButtonElement>(null);
   const { label, hint, content } = useStageHint(feature);
   return (
     <ControlHint content={content}>
@@ -314,6 +325,7 @@ function EarlyAccessRow({
           </span>
           <span className="ms-auto" />
           <Switch
+            ref={toggle}
             aria-label={t(entry.title)}
             aria-description={[
               label,
@@ -323,7 +335,9 @@ function EarlyAccessRow({
             ].join(" · ")}
             checked={features[feature]}
             disabled={disabled}
-            onCheckedChange={(on) => change({ ...features, [feature]: on })}
+            onCheckedChange={(on) =>
+              change({ ...features, [feature]: on }, toggle.current)
+            }
           />
         </div>
         <p className="ms-[1.375rem] mt-1 text-xs leading-relaxed text-muted-foreground">
@@ -339,6 +353,7 @@ function EarlyAccessRow({
           <div className="ms-[1.375rem] mt-2 flex items-center justify-between gap-2 text-xs">
             {t("earlyAccess.sharing")}
             <Switch
+              ref={sharing}
               aria-label={t("earlyAccess.sharing")}
               aria-description={
                 features.driveSharing ? undefined : t("earlyAccess.resume")
@@ -346,7 +361,7 @@ function EarlyAccessRow({
               disabled={disabled}
               checked={features.driveSharing}
               onCheckedChange={(on) =>
-                change({ ...features, driveSharing: on })
+                change({ ...features, driveSharing: on }, sharing.current)
               }
             />
           </div>

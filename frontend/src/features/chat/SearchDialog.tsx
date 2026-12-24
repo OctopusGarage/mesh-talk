@@ -167,7 +167,11 @@ export function SearchDialog() {
     setOpening(false);
     navigation.current++;
     const lease = captureRuntimeOwner();
-    if (!dialogOpen || !ready || !lease.current()) return;
+    if (!dialogOpen || !ready || !lease.current()) {
+      setSearching(false);
+      setSearchError(dialogOpen);
+      return;
+    }
     if (!query.trim()) {
       setHits([]);
       setSearching(false);
@@ -353,9 +357,10 @@ export function SearchDialog() {
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
+              setSearching(ready && !!e.target.value.trim());
               setHits([]);
               setActiveIdx(0);
-              setSearchError(false);
+              setSearchError(!ready);
             }}
             onKeyDown={onKeyDown}
             className="pl-9"
@@ -405,6 +410,7 @@ export function SearchDialog() {
               <Button
                 variant="outline"
                 size="sm"
+                disabled={!ready}
                 onClick={() => setRetryTick((n) => n + 1)}
               >
                 {t("common.retry")}
@@ -419,7 +425,7 @@ export function SearchDialog() {
               </p>
             </div>
           )}
-          {!searching && !query.trim() && (
+          {!searching && !searchError && !query.trim() && (
             <div className="flex flex-col items-center gap-2 py-8 text-center">
               <Search className="h-7 w-7 text-muted-foreground/40" />
               <p className="text-sm text-muted-foreground">

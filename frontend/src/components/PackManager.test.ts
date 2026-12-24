@@ -321,11 +321,20 @@ it("binds cross-market replacement to the previewed content and rejects modified
     const remove = host.querySelector<HTMLButtonElement>(
       '[aria-label="packs.remove Example"]',
     )!;
-    state.remove.mockRejectedValueOnce(new Error("Access denied"));
+    const confirmRemoval = async () => {
+      const confirm = [...host.querySelectorAll("button")].find((b) =>
+        b.textContent?.includes("packs.confirmRemoveSource"),
+      )!;
+      await act(async () => confirm.click());
+    };
+    state.remove.mockClear().mockRejectedValueOnce(new Error("Access denied"));
     await act(async () => remove.click());
+    expect(state.remove).not.toHaveBeenCalled();
+    await confirmRemoval();
     expect(host.textContent).toContain("Access denied");
     state.refresh.mockClear();
     await act(async () => remove.click());
+    await confirmRemoval();
     expect(state.remove).toHaveBeenLastCalledWith(listing.id);
     expect(state.refresh).toHaveBeenCalledOnce();
   } finally {
@@ -334,7 +343,6 @@ it("binds cross-market replacement to the previewed content and rejects modified
     await act(async () => root.unmount());
   }
 });
-
 
 it("replaces a same-source pack without a second confirmation click", async () => {
   const { listing, sha256, origin, bytes, fetchPack, finishDownload } =
@@ -467,6 +475,10 @@ it("adds two independent markets, keeps same-ID listings visible, and removes on
     expect(select.selectedOptions[0].textContent).toBe(
       "https://second.example/catalog.json",
     );
+    expect(
+      host.querySelector<HTMLInputElement>('input[type="url"]')?.value,
+    ).toBe("https://second.example/catalog.json");
+    await click("packs.marketCancel");
     await click("packs.marketChangeLink");
     await preview("https://updated.example/catalog.json");
     expect(host.textContent).toContain("packs.marketPreviousLink");
@@ -503,11 +515,13 @@ it("adds two independent markets, keeps same-ID listings visible, and removes on
 
     state.replaceFailure = new Error("source changed before removal");
     await click("packs.marketRemoveSource");
+    expect(select.options).toHaveLength(4);
+    await click("packs.confirmRemoveSource");
     expect(host.querySelector('[role="alert"]')?.textContent).toBe(
       "source changed before removal",
     );
     expect(select.options).toHaveLength(4);
-    await click("packs.marketRemoveSource");
+    await click("packs.confirmRemoveSource");
     expect(select.options).toHaveLength(3);
     expect(
       localStorage.getItem("mesh-talk:marketplaces:market-test"),

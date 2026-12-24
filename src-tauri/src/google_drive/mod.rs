@@ -113,6 +113,12 @@ impl Connection {
         }
         Ok(Job(self.clone()))
     }
+    fn begin_transfer(self: &Arc<Self>) -> Result<Job, CommandError> {
+        let job = self.begin()?;
+        // Token refresh and key lookup can suspend before the first progress wake.
+        self.phase("connecting", 0, 0);
+        Ok(job)
+    }
     async fn run<T>(
         &self,
         future: impl Future<Output = Result<T, CommandError>>,
@@ -457,7 +463,7 @@ pub(crate) async fn google_drive_create_backup<R: tauri::Runtime>(
     password: Option<String>,
 ) -> Result<BackupCreated, CommandError> {
     let connection = state.get(&connection_id)?;
-    let job = connection.begin()?;
+    let job = connection.begin_transfer()?;
     connection.access_token().await?;
     let lease = app_state
         .session()
@@ -542,7 +548,7 @@ pub(crate) async fn google_drive_download<R: tauri::Runtime>(
     file_id: String,
 ) -> Result<(), CommandError> {
     let connection = state.get(&connection_id)?;
-    let _job = connection.begin()?;
+    let _job = connection.begin_transfer()?;
     let token = connection.access_token().await?;
     *connection.archive.lock().await = None;
     let wake = progress_wake(app, &connection_id);
@@ -702,6 +708,23 @@ mod tests {
             assert!(task.is_finished());
             assert!(task.await.unwrap().is_err());
         }
+    }
+
+    #[test]
+    fn retry_resets_partial_progress_only_after_admission() {
+        let connection = Arc::new(Connection::new(
+            SessionState::default(),
+            crate::app_lock::AppLock::default(),
+        ));
+        let job = connection.begin_transfer().unwrap();
+        connection.phase("uploading", 37, 100);
+        assert!(connection.begin_transfer().is_err());
+        assert_eq!(connection.progress.lock().unwrap().transferred, 37);
+        drop(job);
+        let _retry = connection.begin_transfer().unwrap();
+        let progress = connection.progress.lock().unwrap();
+        assert_eq!(progress.phase, "connecting");
+        assert_eq!((progress.transferred, progress.total), (0, 0));
     }
 
     #[tokio::test]

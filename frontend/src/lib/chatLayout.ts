@@ -107,7 +107,7 @@ export function rememberWorkspaceRow(
     );
   else pendingRow.delete(region);
 }
-export function resumeWorkspaceRow(list: HTMLElement) {
+export function resumeWorkspaceRow(list: HTMLElement, partial = false) {
   const region = list.closest<HTMLElement>('[data-active-workspace="true"]');
   if (
     !region ||
@@ -116,15 +116,17 @@ export function resumeWorkspaceRow(list: HTMLElement) {
     return;
   const saved = pendingRow.get(region);
   if (!saved) return;
-  pendingRow.delete(region);
+  if (!partial) pendingRow.delete(region);
   const focused = document.activeElement;
   if (
     focused !== region &&
     focused !== list &&
     focused !==
       region.querySelector("[data-forum-surface], [data-workspace-panel]")
-  )
+  ) {
+    pendingRow.delete(region);
     return;
+  }
   const id = CSS.escape(saved.key);
   const row = list.querySelector<HTMLElement>(
     `[data-workspace-row="${id}"],[data-forum-focus="${id}"]`,
@@ -135,6 +137,7 @@ export function resumeWorkspaceRow(list: HTMLElement) {
     !row.closest("[inert],[hidden]") &&
     visibleInPane(row, region)
   ) {
+    pendingRow.delete(region);
     row.focus({ preventScroll: true });
     if (
       row instanceof HTMLInputElement &&
@@ -147,4 +150,39 @@ export function resumeWorkspaceRow(list: HTMLElement) {
         saved.direction ?? undefined,
       );
   }
+}
+
+// Capture one visible row without measuring every loaded entry on scroll.
+export function workspacePosition(pane: HTMLElement) {
+  const top = pane.scrollTop;
+  const bounds = pane.getBoundingClientRect();
+  const row = pane.ownerDocument
+    .elementFromPoint?.(
+      bounds.left + pane.clientWidth / 2,
+      bounds.top + Math.min(12, pane.clientHeight / 2),
+    )
+    ?.closest<HTMLElement>("[data-reading-row]");
+  if (!row || !pane.contains(row) || !row.dataset.readingRow) return { top };
+  return {
+    top,
+    id: row.dataset.readingRow,
+    delta: row.getBoundingClientRect().top - bounds.top,
+  };
+}
+export function restoreWorkspacePosition(
+  pane: HTMLElement,
+  position: ReturnType<typeof workspacePosition>,
+) {
+  const row =
+    position.id &&
+    pane.querySelector<HTMLElement>(
+      `[data-reading-row="${CSS.escape(position.id)}"]`,
+    );
+  pane.scrollTop =
+    row && position.delta !== undefined
+      ? pane.scrollTop +
+        row.getBoundingClientRect().top -
+        pane.getBoundingClientRect().top -
+        position.delta
+      : position.top;
 }

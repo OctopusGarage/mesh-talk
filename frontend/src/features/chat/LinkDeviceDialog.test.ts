@@ -21,7 +21,7 @@ import {
   setPushStateSupport,
 } from "@/lib/syncInvalidation";
 import { useChat } from "@/store/chat";
-import { LinkDeviceDialog } from "./LinkDeviceDialog";
+import { PairingFeedbackProvider, LinkDeviceDialog } from "./LinkDeviceDialog";
 
 vi.mock("@/lib/api/accountDocuments", async (original) => ({
   ...(await original<typeof import("@/lib/api/accountDocuments")>()),
@@ -126,7 +126,13 @@ afterEach(async () => {
 const dialog = () =>
   document.querySelector<HTMLElement>('[data-testid="link-device-dialog"]');
 async function render() {
-  await act(async () => root.render(createElement(LinkDeviceDialog)));
+  await act(async () =>
+    root.render(
+      createElement(PairingFeedbackProvider, {
+        children: createElement(LinkDeviceDialog),
+      }),
+    ),
+  );
 }
 async function open() {
   const trigger = host.querySelector<HTMLButtonElement>(
@@ -330,8 +336,77 @@ it("authenticates source sync expansion before publishing snapshots", async () =
       ?.querySelector('[data-testid="pairing-code"]')
       ?.textContent?.replace(/ /g, ""),
   ).toBe("new-code");
+  const sync = dialog()!.querySelector<HTMLInputElement>("#link-sync-all")!;
+  expect(sync.disabled).toBe(true);
+  await act(async () => sync.click());
+  expect(sync.checked).toBe(true);
+  const cancel = Array.from(dialog()!.querySelectorAll("button")).find(
+    (b) => b.textContent === "Cancel pairing code",
+  );
+  vi.mocked(chat.stopLinking).mockRejectedValueOnce(new Error("offline"));
+  await act(async () => cancel!.click());
+  expect(dialog()!.querySelector('[data-testid="pairing-code"]')).toBeTruthy();
+  expect(
+    dialog()!.querySelector('[role="alert"]:not([inert] *)')?.textContent,
+  ).toContain("Could not cancel");
+  await act(async () => cancel!.click());
+  expect(chat.stopLinking).toHaveBeenCalledTimes(2);
+  expect(dialog()!.querySelector('[data-testid="pairing-code"]')).toBeNull();
+  expect(sync.disabled).toBe(false);
+  expect(document.activeElement).toBe(
+    dialog()!.querySelector('[data-testid="link-show-code"]'),
+  );
 });
 
+it("requires an explicit decision before changing account identity", async () => {
+  const rotate = vi
+    .spyOn(chat, "rekeyAccount")
+    .mockResolvedValue("replacement");
+  await render();
+  await open();
+  const review = dialog()!.querySelector<HTMLButtonElement>(
+    '[data-testid="review-rekey"]',
+  )!;
+  await act(async () => review.click());
+  expect(document.activeElement?.id).toBe("cancel-rekey");
+  await act(async () => document.getElementById("cancel-rekey")!.click());
+  expect(rotate).not.toHaveBeenCalled();
+  await act(async () => review.click());
+  await act(async () =>
+    document
+      .querySelector<HTMLButtonElement>('[data-testid="confirm-rekey"]')!
+      .click(),
+  );
+  expect(rotate).toHaveBeenCalledOnce();
+});
+it("hides the desktop pairing code at its original deadline, including snapshot time", async () => {
+  await render();
+  await open();
+  vi.useFakeTimers();
+  try {
+    const pending = deferred<void>();
+    vi.mocked(publishContactsBeforeLink).mockReturnValueOnce(pending.promise);
+    await showCode();
+    await act(async () => vi.advanceTimersByTimeAsync(60000));
+    await act(async () => pending.resolve());
+    expect(
+      dialog()?.querySelector('[data-testid="pairing-code"]'),
+    ).toBeTruthy();
+    Array.from(dialog()!.querySelectorAll("button"))
+      .find((b) => b.textContent === "Cancel pairing code")!
+      .focus();
+    await act(async () => vi.advanceTimersByTimeAsync(60000));
+    expect(document.activeElement).toBe(
+      dialog()!.querySelector('[data-testid="link-show-code"]'),
+    );
+    expect(dialog()?.querySelector('[data-testid="pairing-code"]')).toBeNull();
+    expect(
+      dialog()?.querySelector('[data-testid="link-show-code"]'),
+    ).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
+});
 it("conceals the authenticated source code until all snapshots are ready", async () => {
   const pending = deferred<void>();
   vi.mocked(publishContactsBeforeLink).mockReturnValue(pending.promise);
@@ -1253,15 +1328,23 @@ it("loads LAN access on demand and disables only this owner's listener on restar
     panel.dispatchEvent(new Event("toggle"));
   });
   expect(settings).toHaveBeenCalledWith("owner-a", undefined);
-  const buttons = panel.querySelectorAll("button");
-  await act(async () => buttons[buttons.length - 1].click());
+  const buttons = Array.from(panel.querySelectorAll("button"));
+  expect(
+    buttons.some(
+      (button) => button.textContent === i18n.t("contactVisibility.retry"),
+    ),
+  ).toBe(true);
+  const disable = buttons.find(
+    (button) => button.textContent === i18n.t("linkDevice.gatewayOff"),
+  )!;
+  await act(async () => disable.click());
   expect(settings).toHaveBeenLastCalledWith("owner-a", ["", ""]);
   expect(panel.textContent).toContain(i18n.t("linkDevice.gatewayRestart"));
 });
 
 it("requires confirmation before revoking a launcher-managed phone", async () => {
   const device = "ac".repeat(16);
-  vi.spyOn(chat, "phoneGatewaySettings").mockResolvedValue({
+  const inventory = vi.spyOn(chat, "phoneGatewaySettings").mockResolvedValue({
     managed: true,
     phones: [device],
     host: "",
@@ -1283,6 +1366,35 @@ it("requires confirmation before revoking a launcher-managed phone", async () =>
     act(async () => panel.querySelector("button")!.click());
   await click();
   expect(revoke).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(
+    panel.querySelector("[data-cancel-revoke]"),
+  );
+  await act(async () => {
+    document.activeElement!.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  expect(document.activeElement).toBe(
+    panel.querySelector("[data-revoke-device]"),
+  );
+  await click();
+  revoke.mockResolvedValueOnce(false);
+  await click();
+  expect(panel.textContent).toContain(device);
+  expect(panel.textContent).toContain(i18n.t("linkDevice.gatewayStillActive"));
+  inventory.mockResolvedValue({
+    managed: true,
+    phones: [],
+    host: "",
+    origin: "",
+    enabled: true,
+    running: true,
+  });
+  await click();
   await click();
   expect(revoke).toHaveBeenCalledWith("owner-a", device);
   expect(panel.textContent).not.toContain(device);

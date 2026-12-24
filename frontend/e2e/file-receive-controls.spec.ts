@@ -18,15 +18,20 @@ test("an incomplete attachment shows progress and cannot be saved from chat or t
         ) => Promise<unknown>;
       };
     };
+    let consent = "accepted";
     win.__transferReady = false;
     win.__transferSaves = 0;
     const original = win.__TAURI_INTERNALS__.invoke;
     win.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+      if (cmd === "decide_attachment") {
+        consent = args.accept ? "accepted" : "declined";
+        return null;
+      }
       if (cmd === "file_statuses") {
         return (args.fileConvs as string[]).map((file_conv) => ({
           file_conv,
           done: win.__transferReady ? 4 : 2,
-          consent: "accepted",
+          consent,
           receive_space_shortfall: document.body.dataset.lowSpace
             ? 1048577
             : undefined,
@@ -162,6 +167,13 @@ test("an incomplete attachment shows progress and cannot be saved from chat or t
     tray.getByRole("button", { name: "Loading…", exact: true }),
   ).toBeDisabled();
   await expect(tray.getByRole("button", { name: "Save as…" })).toHaveCount(0);
+  await tray.getByRole("button", { name: "Stop receiving" }).click();
+  await expect(tray.getByText("You declined this attachment.")).toBeVisible();
+  await tray.getByRole("button", { name: "Receive", exact: true }).click();
+  await expect(tray.getByRole("progressbar")).toHaveAttribute(
+    "aria-valuenow",
+    "50",
+  );
   expect(
     await page.evaluate(
       () => (window as unknown as { __transferSaves: number }).__transferSaves,

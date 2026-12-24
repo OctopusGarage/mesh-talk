@@ -178,9 +178,40 @@ function AccessStatus() {
   );
 }
 
+function RevocationNotice({
+  owner,
+  pending,
+}: {
+  owner: string;
+  pending: boolean;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="shrink-0 border-b bg-accent px-4 py-2">
+      {pending ? (
+        <p role="status">{t("linkedView.revoking")}</p>
+      ) : (
+        <>
+          <p role="alert">{t("linkedView.revokeFailed")}</p>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void desktopPolicy(owner, "forget")}
+          >
+            {t("linkedView.revoke")}
+          </Button>
+        </>
+      )}
+    </div>
+  );
+}
+
 export function PreparedViewBanner({ owner }: { owner: string }) {
   const enabled = useSettings((s) => s.owner === owner && s.callsEnabled);
   const active = usePreparedView((s) => s.status !== null);
+  const revocation = useDesktopPolicy((s) =>
+    s.owner === owner ? s.revocation : undefined,
+  );
   const ready = useChat((s) => s.ready);
   const runtime = useChat(runtimeKey);
   useLayoutEffect(() => {
@@ -193,6 +224,10 @@ export function PreparedViewBanner({ owner }: { owner: string }) {
       detachDesktop();
     };
   }, [owner, enabled, ready, runtime]);
+  if (revocation)
+    return (
+      <RevocationNotice owner={owner} pending={revocation === "pending"} />
+    );
   if (!active) return null;
   return (
     <div className="shrink-0 border-b bg-accent px-4 py-2">
@@ -223,7 +258,10 @@ const WEEKDAY_ORDER = [1, 2, 3, 4, 5, 6, 0] as const;
 
 function weekdayLabel(day: number, locale: string) {
   const date = new Date(Date.UTC(2023, 0, 1 + day));
-  return new Intl.DateTimeFormat(locale, { weekday: "short" }).format(date);
+  return new Intl.DateTimeFormat(locale, {
+    weekday: "short",
+    timeZone: "UTC",
+  }).format(date);
 }
 
 function formatTime(minutes: number) {
@@ -287,6 +325,8 @@ function AccessSetup({
   const policy = useDesktopPolicy();
   const [devices, setDevices] = useState<Record<string, string> | null>(null);
   const [peer, setPeer] = useState("");
+  const [allDisplays, setAllDisplays] = useState(false);
+  const [allowRestart, setAllowRestart] = useState(false);
   const [limits, setLimits] = useState<LinkedLimits>(defaultLimits);
   const [failure, setFailure] = useState<PreparationFailure>();
   const [busy, setBusy] = useState(false);
@@ -296,6 +336,9 @@ function AccessSetup({
       saving: false,
       update: async () => false,
     };
+  const [scheduleError, setScheduleError] = useState<
+    "scheduleDayError" | "scheduleTimeError"
+  >();
   const schedule =
     controls.settings?.remote_access_schedule ?? DEFAULT_REMOTE_SCHEDULE;
   const scheduleDays =
@@ -337,6 +380,8 @@ function AccessSetup({
     snapshot.current = null;
     setDevices(null);
     setPeer("");
+    setAllDisplays(false);
+    setAllowRestart(false);
     setLimits(defaultLimits);
     setBusy(false);
   }
@@ -411,7 +456,12 @@ function AccessSetup({
       {policy.owner === owner && policy.error && (
         <p role="alert">{t("linkedView.policyError")}</p>
       )}
-      {active ? (
+      {policy.owner === owner && policy.revocation ? (
+        <RevocationNotice
+          owner={owner}
+          pending={policy.revocation === "pending"}
+        />
+      ) : active ? (
         <AccessStatus />
       ) : policy.owner === owner && policy.saved ? (
         <div className="space-y-2">
@@ -464,6 +514,8 @@ function AccessSetup({
                 aria-label={t("personal.devices")}
                 onChange={(e) => {
                   setPeer(e.target.value);
+                  setAllDisplays(false);
+                  setAllowRestart(false);
                   setLimits(defaultLimits);
                   setFailure(undefined);
                 }}
@@ -495,6 +547,8 @@ function AccessSetup({
                           className={SELECT_CLASS + " w-full"}
                           value={limits[field]}
                           onChange={(e) => {
+                            setAllDisplays(false);
+                            setAllowRestart(false);
                             const value = Number(e.target.value);
                             if (values.some((v) => v === value))
                               setLimits((prev) => ({
@@ -546,13 +600,53 @@ function AccessSetup({
                     })
                   : t("linkedView.longControl")}
               </Button>
-              <p className="text-xs">{t("linkedView.rememberHint")}</p>
+              <label className="flex items-start gap-2 text-xs">
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={allDisplays}
+                  disabled={busy || limits.windowHours !== 0}
+                  onChange={(event) => {
+                    setAllDisplays(event.target.checked);
+                    setAllowRestart(false);
+                  }}
+                />
+                {t("linkedView.allDisplays")}
+              </label>
+              <label className="flex items-start gap-2 text-xs">
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={allowRestart}
+                  disabled={!allDisplays || busy || limits.windowHours !== 0}
+                  onChange={(event) => setAllowRestart(event.target.checked)}
+                />
+                <span className="break-all">
+                  {limits.windowHours !== 0 &&
+                    t("linkedView.restartWindow", {
+                      window: t("linkedView.untilStop"),
+                    })}{" "}
+                  {t("linkedView.rememberHint")} · {devices?.[peer]} · {peer}
+                </span>
+              </label>
               <Button
                 variant="outline"
                 size="sm"
-                disabled={busy}
+                disabled={
+                  busy ||
+                  limits.windowHours !== 0 ||
+                  !allDisplays ||
+                  !allowRestart
+                }
                 onClick={() => {
-                  if (!current() || !devices || devices !== snapshot.current)
+                  if (
+                    !allDisplays ||
+                    !allowRestart ||
+                    limits.windowHours !== 0 ||
+                    !current() ||
+                    !devices ||
+                    devices !== snapshot.current
+                  )
                     return;
                   discard();
                   void desktopPolicy(owner, {
@@ -679,6 +773,11 @@ function AccessSetup({
               )}
               {showScheduleFields && (
                 <div className="space-y-2">
+                  {scheduleError && (
+                    <p role="alert" className="text-xs text-destructive">
+                      {t(`linkedView.${scheduleError}`)}
+                    </p>
+                  )}
                   <div className="flex flex-wrap gap-2">
                     {WEEKDAY_ORDER.map((day) => {
                       const active = scheduleDays[day] ?? false;
@@ -703,7 +802,11 @@ function AccessSetup({
                                 boolean,
                               ];
                               nextDays[day] = event.target.checked;
-                              if (!nextDays.some(Boolean)) return;
+                              if (!nextDays.some(Boolean)) {
+                                setScheduleError("scheduleDayError");
+                                return;
+                              }
+                              setScheduleError(undefined);
                               void controls.update(
                                 {
                                   remote_access_schedule: {
@@ -731,9 +834,14 @@ function AccessSetup({
                         disabled={controls.saving}
                         onChange={(event) => {
                           const minutes = parseTime(event.target.value);
-                          if (minutes === undefined) return;
-                          const end = schedule.workday_end_minutes;
-                          if (minutes >= end) return;
+                          if (
+                            minutes === undefined ||
+                            minutes >= schedule.workday_end_minutes
+                          ) {
+                            setScheduleError("scheduleTimeError");
+                            return;
+                          }
+                          setScheduleError(undefined);
                           void controls.update(
                             {
                               remote_access_schedule: {
@@ -756,9 +864,14 @@ function AccessSetup({
                         disabled={controls.saving}
                         onChange={(event) => {
                           const minutes = parseTime(event.target.value);
-                          if (minutes === undefined) return;
-                          const start = schedule.workday_start_minutes;
-                          if (minutes <= start) return;
+                          if (
+                            minutes === undefined ||
+                            minutes <= schedule.workday_start_minutes
+                          ) {
+                            setScheduleError("scheduleTimeError");
+                            return;
+                          }
+                          setScheduleError(undefined);
                           void controls.update(
                             {
                               remote_access_schedule: {

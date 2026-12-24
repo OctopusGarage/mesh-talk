@@ -70,11 +70,12 @@ function AccountTotpSession() {
         }
       } else {
         if (action === "cancel") {
+          await accountTotp.cancel(lease.owner);
+          if (!current()) return;
           setSetup(null);
           setCode("");
           setStep(1);
           setSaved(false);
-          await accountTotp.cancel(lease.owner);
         } else if (action !== "status") {
           const result =
             action === "retry"
@@ -293,6 +294,14 @@ function AccountTotpSession() {
               <Input
                 id="account-totp-confirm"
                 ref={codeInput}
+                readOnly={busy}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter" || event.nativeEvent.isComposing)
+                    return;
+                  event.preventDefault();
+                  if (!busy && !event.repeat && /^\d{6}$/.test(code))
+                    void run("confirm");
+                }}
                 aria-invalid={invalidCode || undefined}
                 aria-describedby={
                   invalidCode

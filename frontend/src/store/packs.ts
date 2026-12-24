@@ -122,7 +122,7 @@ function catalogRow(row: StoredPack): PackCatalogRow {
 }
 function catalogContentToken(
   id: string,
-  row: PackCatalogRow | undefined,
+  row: PackCatalogRow | StoredPack | undefined,
   publicVersion: string | undefined,
 ): string {
   return JSON.stringify(
@@ -693,12 +693,8 @@ export function createPacksStore(
         if (wasLoaded && !descriptor) return undefined;
         // No inactive cache: callers own only the visible payload. Every read is
         // fenced against deletion/replacement as well as account retirement.
-        const key = JSON.stringify([
-          epoch,
-          id,
-          revision,
-          get().contentToken(id),
-        ]);
+        const expected = get().contentToken(id);
+        const key = JSON.stringify([epoch, id, revision, expected]);
         const demand = () => lease.current() && (!current || current());
         const existing = reads.get(key);
         if (existing) {
@@ -733,6 +729,13 @@ export function createPacksStore(
             : io.publicGet
               ? await io.publicGet(id)
               : (await io.publicPacks()).find((pack) => pack.id === id);
+          // A different window can replace the durable row before the
+          // catalog notification reaches this window. Never mix generations.
+          if (
+            wasLoaded &&
+            catalogContentToken(id, row, pack?.version) !== expected
+          )
+            return undefined;
           return lease.current() &&
             revisions.get(id) === revision &&
             (!wasLoaded ||
@@ -858,7 +861,11 @@ export function createPacksStore(
             await reload();
           } catch {
             lease.requireCurrent();
-            set({ loaded: false });
+            rowsSnapshot.delete(pack.id);
+            set({
+              loaded: false,
+              packs: get().packs.filter((row) => row.id !== pack.id),
+            });
             throw new PackRefreshError(async () => {
               lease.requireCurrent();
               await reload();

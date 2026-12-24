@@ -58,7 +58,6 @@ it("rechecks on return, ignores stale reads and never grants on navigation", asy
   expect(invoke).toHaveBeenCalledTimes(3);
 });
 
-
 it("refreshes permissions when System Settings returns without a focus event", async () => {
   const host = document.createElement("div");
   const root = createRoot(host);
@@ -79,6 +78,7 @@ it("refreshes permissions when System Settings returns without a focus event", a
   expect(host.textContent).toContain("notificationPermission.granted");
   await act(async () => root.unmount());
 });
+
 const events = vi.hoisted(() => ({ changed: () => {}, stop: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({
   listen: async (_: string, changed: () => void) => {
@@ -133,9 +133,11 @@ it("keeps Accessibility granted when remote input is unconfirmed", async () => {
   await act(async () => root.render(createElement(DevicePermissions)));
   expect(host.querySelector("[data-review]")).toBeNull();
   expect(
-    host.querySelector<HTMLButtonElement>("#permission-accessibility")?.textContent,
+    host.querySelector<HTMLButtonElement>("#permission-accessibility")
+      ?.textContent,
   ).toBe("permissions.manage");
   expect(host.textContent).toContain("notificationPermission.granted");
+  expect(host.textContent).not.toContain("permissions.remoteInput");
   await act(async () => root.unmount());
   host.remove();
 });
@@ -245,6 +247,7 @@ it("includes notifications in review without requesting them on skip", async () 
 
 it("opens the selection guide once and replaces the action after grant", async () => {
   const host = document.createElement("div");
+  document.body.append(host);
   const root = createRoot(host);
   const previous = useSelectionOverlayPermission.getState();
   const permission = {
@@ -267,6 +270,15 @@ it("opens the selection guide once and replaces the action after grant", async (
   });
   expect(invoke).toHaveBeenCalledTimes(1);
   expect(invoke).toHaveBeenCalledWith("open_selection_overlay_settings");
+  expect(host.textContent).toContain("smartAssistant.checkNow");
+  expect(host.textContent).toContain("smartAssistant.openedSettingsHint");
+  invoke.mockRejectedValueOnce(new Error("unavailable"));
+  await act(async () => host.querySelector("button")!.click());
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+    "smartAssistant.openSettingsFailed",
+  );
+  expect(host.textContent).toContain("notificationPermission.checkAgain");
+  host.querySelectorAll("button")[1].focus();
   await act(async () =>
     useSelectionOverlayPermission.setState({
       permission: { ...permission, status: "granted" },
@@ -274,7 +286,9 @@ it("opens the selection guide once and replaces the action after grant", async (
   );
   expect(host.querySelector("button")).toBeNull();
   expect(host.textContent).toContain("smartAssistant.permissionReady");
+  expect(document.activeElement).toBe(host.querySelector('[role="status"]'));
   await act(async () => root.unmount());
+  host.remove();
   useSelectionOverlayPermission.setState(previous);
 });
 
@@ -516,7 +530,6 @@ it("counts the shared Accessibility pane once and keeps both probes independent"
   invoke.mockResolvedValueOnce({ accessibility: "granted", input: "granted" });
   await act(async () => events.changed());
   expect(button.textContent).toBe("permissions.manage");
-  expect(host.textContent).not.toContain("permissions.remoteInput");
   await act(async () => root.unmount());
 });
 
@@ -544,3 +557,62 @@ it("uses Enable for local network without inventing a grant or a prompt", async 
   expect(button.textContent).toBe("permissions.enable");
   await act(async () => root.unmount());
 });
+
+it.each(["cancel", "escape", "disable"])(
+  "focuses Cancel before disabling the selection assistant and restores focus after %s",
+  async (action) => {
+    const { SmartAssistantSettings } =
+      await import("./settings/SmartAssistantSettings");
+    const { setExternalSelectionEnabled, isExternalSelectionEnabled } =
+      await import("@/lib/externalSelection");
+    const previous = isExternalSelectionEnabled();
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      invoke.mockReset().mockResolvedValue({
+        status: "granted",
+        platform: "macos",
+        can_open_settings: true,
+        can_drag: true,
+      });
+      setExternalSelectionEnabled(true);
+      await act(async () =>
+        root.render(createElement(SmartAssistantSettings, { saving: false })),
+      );
+      await act(async () =>
+        host.querySelector<HTMLButtonElement>('[role="switch"]')!.click(),
+      );
+      expect(document.activeElement?.textContent).toBe("common.cancel");
+      await act(async () => {
+        if (action === "escape")
+          document.activeElement!.dispatchEvent(
+            new KeyboardEvent("keydown", {
+              key: "Escape",
+              bubbles: true,
+              cancelable: true,
+            }),
+          );
+        else if (action === "disable")
+          Array.from(
+            document.querySelectorAll<HTMLButtonElement>(
+              '[role="dialog"] button',
+            ),
+          )
+            .find((b) => b.textContent === "smartAssistant.disable")!
+            .click();
+        else (document.activeElement as HTMLButtonElement).click();
+      });
+      await vi.waitFor(() =>
+        expect(document.activeElement).toBe(
+          host.querySelector('[role="switch"]'),
+        ),
+      );
+      expect(isExternalSelectionEnabled()).toBe(action !== "disable");
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      setExternalSelectionEnabled(previous);
+    }
+  },
+);

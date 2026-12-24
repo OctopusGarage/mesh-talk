@@ -26,7 +26,7 @@ export function CallWhiteboardEntry({
     );
   if (phase === "active")
     return (
-      <Button variant="secondary" onClick={reopen}>
+      <Button data-board-action="reopen" variant="secondary" onClick={reopen}>
         <Presentation />
         {t("whiteboard.reopen")}
       </Button>
@@ -45,7 +45,9 @@ export function CallWhiteboardEntry({
   if (phase === "invited")
     return (
       <>
-        <span className="text-sm">{t("whiteboard.invitation", { name })}</span>
+        <span role="status" className="text-sm">
+          {t("whiteboard.invitation", { name })}
+        </span>
         <Button
           size="sm"
           data-testid="whiteboard-accept"

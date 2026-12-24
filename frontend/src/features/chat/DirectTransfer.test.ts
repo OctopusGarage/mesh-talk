@@ -133,8 +133,16 @@ it("never sends to a different device when the selected route disappears in the 
   ).toBe(true);
   expect(document.querySelector('[role="alert"]')).not.toBeNull();
   await act(async () => host.querySelector("button")!.click());
-  expect(host.querySelector("select")).toBeNull();
   expect(host.querySelector("button")!.disabled).toBe(false);
+  const target = host.querySelector("select")!;
+  expect(target.value).toBe("");
+  expect(target.options[0].disabled).toBe(true);
+  expect(target.options[2].value).toBe("other");
+  await act(async () => {
+    target.value = "other";
+    target.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(host.textContent).not.toContain("Direct transfer failed");
 });
 it("requires an explicit local destination and unsubscribes on logout", async () => {
   const stop = vi.fn();
@@ -198,16 +206,59 @@ it("shows speed and ETA from progress events and clears them on completion", asy
   row.done = 50500;
   await act(async () => notify());
   expect(host.textContent).toContain("1s left");
+  expect(host.querySelector("progress")!.getAttribute("aria-label")).toBe(
+    "test",
+  );
   expect(host.querySelector("progress")!.value).toBe(50500);
   await act(async () => host.querySelector("button")!.click());
   expect(invoke).toHaveBeenLastCalledWith("owner_direct_file", {
     owner: "me",
     action: { kind: "cancel", id: "tx" },
   });
+  invoke.mockRejectedValueOnce(new Error("offline"));
+  await act(async () => host.querySelector("button")!.click());
+  expect(host.querySelector('[role="alert"]')).not.toBeNull();
   row.phase = "cancelled";
   await act(async () => notify());
   expect(host.querySelector("progress")).toBeNull();
+  expect(host.querySelector('[role="alert"]')).toBeNull();
   expect(host.textContent).not.toContain("/s");
+});
+it("recovers subscription and list errors without losing the last offer", async () => {
+  let notify!: () => void;
+  listen
+    .mockRejectedValueOnce(new Error("subscribe"))
+    .mockImplementation(async (_, cb) => {
+      notify = cb;
+      return vi.fn();
+    });
+  invoke
+    .mockResolvedValueOnce([
+      {
+        id: "one",
+        name: "one.txt",
+        phase: "offer",
+        size: 10,
+        device: "abc",
+        incoming: true,
+      },
+    ])
+    .mockRejectedValueOnce(new Error("list"))
+    .mockResolvedValueOnce([]);
+  await act(async () =>
+    root.render(createElement(DirectTransfers, { owner: "me" })),
+  );
+  const retry = async () =>
+    act(async () =>
+      host.querySelector<HTMLButtonElement>('[role="alert"] button')!.click(),
+    );
+  await retry();
+  expect(host.textContent).toContain("one.txt");
+  await act(async () => notify());
+  expect(host.textContent).toContain("one.txt");
+  expect(host.querySelectorAll("section button:disabled")).toHaveLength(2);
+  await retry();
+  expect(host.textContent).toBe("");
 });
 it("allows declining an encrypted offer without opening a save dialog", async () => {
   listen.mockResolvedValue(vi.fn());
@@ -233,7 +284,10 @@ it("allows declining an encrypted offer without opening a save dialog", async ()
     owner: "me",
     action: { kind: "answer", id: "rx", path: null },
   });
-  expect(host.textContent).toContain("Direct transfer failed");
+  expect(host.textContent).toContain("Incoming encrypted");
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+    "Action failed",
+  );
 });
 it("keeps the picker closed if the route lookup no longer returns devices", async () => {
   invoke

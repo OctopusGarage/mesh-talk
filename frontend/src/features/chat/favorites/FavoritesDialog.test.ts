@@ -588,7 +588,7 @@ it("keeps the query on Back and searches by filename when managing a stored copy
   await textClick("Back");
   expect(search().value).toBe("original");
   await textClick("Favorite storage");
-  await textClick("Manage");
+  await textClick("Search by filename");
   expect(search().value).toBe("📎".repeat(200));
 });
 
@@ -625,6 +625,27 @@ it("only requests attachment status for the visible detail page", async () => {
   expect(document.querySelector('[aria-current="page"]')?.textContent).toBe(
     "2",
   );
+  await act(async () => {
+    useMessageFavorites.setState({
+      items: [
+        {
+          ...item,
+          revision: item.revision + 1,
+          messages: messages.map((message, index) =>
+            index === 0
+              ? {
+                  ...message,
+                  file: null,
+                  text: "First message after refresh",
+                }
+              : message,
+          ),
+        },
+      ],
+    });
+  });
+  expect(document.querySelector('[aria-current="page"]')).toBeNull();
+  expect(document.body.textContent).toContain("First message after refresh");
 });
 
 it("requires confirmation, then retains the favorite when removal fails and allows retry", async () => {
@@ -657,7 +678,7 @@ it("keeps detail open when inspection fails or the source disappears", async () 
   await textClick("Edit notes");
   expect(document.body.textContent).toContain("cannot inspect");
   bridge.invoke.mockResolvedValueOnce({ existing: null });
-  await textClick("Edit notes");
+  await textClick("Retry");
   expect(document.body.textContent).toContain(
     "Message content is no longer available",
   );

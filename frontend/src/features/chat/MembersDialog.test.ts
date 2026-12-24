@@ -1150,7 +1150,9 @@ it("keeps unknown cost explicit and sends an owner-bound exception without claim
     expect(container.textContent).not.toContain(
       "Automatic attachment sharing is temporarily allowed",
     );
-    expect(container.textContent).toContain("Could not update sharing");
+    expect(container.textContent).toContain(
+      "Could not change temporary file sharing",
+    );
     expect(channelApi.setChannelReplicaEnabled).not.toHaveBeenCalled();
   } finally {
     await act(async () => root.unmount());

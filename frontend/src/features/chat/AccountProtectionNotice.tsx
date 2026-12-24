@@ -12,7 +12,11 @@ const DataRecoverySettings = deferredView<
 >(async () => (await import("./DataRecoverySettings")).DataRecoverySettings);
 
 /** Session-local guidance. Password storage and portable recovery are separate promises. */
-export function AccountProtectionNotice() {
+export function AccountProtectionNotice({
+  onReturnToChat,
+}: {
+  onReturnToChat?: () => void;
+}) {
   const { t } = useTranslation();
   const newAccount = useAuth((s) => s.newAccount);
   const saved = useAuth((s) => s.savedSession);
@@ -24,7 +28,13 @@ export function AccountProtectionNotice() {
   const [backupCompleted, setBackupCompleted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [retryError, setRetryError] = useState(false);
-  if (!newAccount && saved !== "failed") return null;
+  const [retried, setRetried] = useState(false);
+  if (!newAccount && saved !== "failed")
+    return retried && saved === "saved" ? (
+      <p className="sr-only" role="status">
+        {t("login.savedOnDevice")}
+      </p>
+    ) : null;
   const failed = saved === "failed";
   return (
     <section
@@ -56,6 +66,11 @@ export function AccountProtectionNotice() {
               {t("login.backupGuidance")}
             </p>
           )}
+          {failed && !ready && (
+            <p role="status" className="text-xs">
+              {t("login.retryWhenReady")}
+            </p>
+          )}
           {retryError && (
             <p role="alert" className="text-sm text-destructive">
               {t("login.retrySaveFailed")}
@@ -67,11 +82,22 @@ export function AccountProtectionNotice() {
                 variant="outline"
                 size="sm"
                 disabled={busy || !ready}
-                onClick={async () => {
+                onClick={async (event) => {
+                  const restore =
+                    event.currentTarget === document.activeElement;
                   setBusy(true);
                   setRetryError(false);
                   try {
-                    setRetryError(!(await retry()));
+                    const success = await retry();
+                    setRetryError(!success);
+                    setRetried(success);
+                    if (
+                      success &&
+                      restore &&
+                      !newAccount &&
+                      document.activeElement === document.body
+                    )
+                      onReturnToChat?.();
                   } catch {
                     setRetryError(true);
                   } finally {
@@ -100,7 +126,11 @@ export function AccountProtectionNotice() {
               variant="ghost"
               size="sm"
               disabled={busy}
-              onClick={dismiss}
+              onClick={(event) => {
+                const restore = document.activeElement === event.currentTarget;
+                dismiss();
+                if (restore) onReturnToChat?.();
+              }}
             >
               {t(newAccount ? "login.protectLater" : "common.dismiss")}
             </Button>

@@ -97,8 +97,8 @@
     "history": "Mensajes anteriores",
     "historyNotice": "En chats privados se envían mensajes anteriores de ambos participantes a esta IA, incluso al traducir en un solo sentido. Puede tener un coste adicional.",
     "groupHistoryNotice": "Solo para este grupo. Se envían mensajes anteriores de varios miembros a esta IA incluso al traducir en un solo sentido. Puede tener un coste adicional.",
-    "groupHistoryOnce": "Traducir una vez enviando a la IA hasta 5 mensajes anteriores del grupo",
-    "historyOnce": "Traducir una vez con hasta 5 mensajes anteriores de ambos",
+    "groupHistoryOnce": "Traducir una vez compartiendo con la IA hasta 5 mensajes anteriores de varios miembros del grupo",
+    "historyOnce": "Enviar hasta 5 mensajes anteriores de ambas partes a este servicio de IA para una traducción",
     "historyWindow": "El límite se mantiene tras una pausa e incluye los mensajes omitidos. En las respuestas solo se adjunta el mensaje citado si está dentro del límite.",
     "historyUsed": "Mensajes anteriores incluidos · {{n}} / {{limit}}",
     "inputMode": "Traducción del borrador",
@@ -123,7 +123,7 @@
     "model": "Modelo (opcional)",
     "relayProbe": "Destino de prueba · {{host}}",
     "relayError_storage": "No se pudo guardar. Comprueba el espacio en disco y los permisos.",
-    "relayError_echo": "El relé devolvió el texto sin traducir. Comprueba el modelo.",
+    "relayError_echo": "El servicio no tradujo «Hello» a un saludo en chino reconocido. Revisa el modelo y vuelve a intentarlo.",
     "relayError_session": "La sesión o el relé ha cambiado. Vuelve a abrir los ajustes.",
     "relayError_endpoint": "Usa HTTPS o HTTP local sin credenciales, consulta ni fragmento.",
     "relayDefault": "Modelo predeterminado",
@@ -149,7 +149,12 @@
     "download": "Descargar idiomas",
     "retry": "Reintentar",
     "installed": "Disponible",
-    "direction": "Mensajes"
+    "direction": "Mensajes",
+    "unsafeDraft": "La traducción cambió enlaces, menciones o párrafos. Tu borrador sigue intacto. Revísalo o prueba otro servicio.",
+    "selectionActions": "Acciones de selección",
+    "retryWithoutHistory": "Reintentar sin historial",
+    "selectionRecipient": "Traducir automáticamente la selección con {{host}}",
+    "blindRetry": "El reintento no incluirá mensajes compartidos solo una vez."
   },
   "personalStatus": {
     "changed": "El estado cambió. Guarda para reemplazarlo o cancela para conservar el actual.",
@@ -229,7 +234,7 @@
   },
   "workspace": {
     "previousRecipient": "El archivo cambió. Vuelve a elegir el destinatario. Selección anterior",
-    "resizeHint": "Usa las flechas izquierda y derecha para ajustar el tamaño. Esc cancela el arrastre o vuelve al chat.",
+    "resizeHint": "Izquierda amplía el panel derecho y Derecha lo reduce. Esc cancela el arrastre o vuelve al chat.",
     "renameScopeChanged": "Los permisos cambiaron. Vuelve a abrir Renombrar para confirmar quién verá el cambio.",
     "latestMoments": "Volver a las publicaciones recientes",
     "showList": "Mostrar conversaciones",
@@ -283,7 +288,8 @@
     "split": "Mostrar junto al chat",
     "sync": "Buscando publicaciones…",
     "sources": "Dispositivos accesibles · {{count}}",
-    "wait": "Esperando un dispositivo accesible"
+    "wait": "Esperando un dispositivo accesible",
+    "fixedSplit": "Amplía la ventana para cambiar los paneles. Esc vuelve al chat."
   },
   "nearby": {
     "checkCopy": "Comprobar estado de la copia guardada",
@@ -371,7 +377,9 @@
     "emptySaved": "Aún no hay publicaciones guardadas.",
     "versions": "Revisar ediciones simultáneas",
     "noConflict": "No hay versiones en conflicto.",
-    "merge": "Guardar versión combinada"
+    "merge": "Guardar versión combinada",
+    "backToReader": "Volver a la publicación",
+    "receiptFailed": "No se pudo verificar la disponibilidad sin conexión. Revisa las publicaciones guardadas."
   },
   "meshDrive": {
     "audienceSearch": "Buscar opciones de acceso",
@@ -511,7 +519,10 @@
     "choose": "Elegir destinatario",
     "group": "Grupo",
     "queued": "«{{file}}» está en cola para el chat con {{recipient}}.",
-    "saved": "Copia guardada"
+    "saved": "Copia guardada",
+    "waitForPeer": "Reconecta el dispositivo o elige otra fuente. Los archivos se actualizarán al reconectar.",
+    "newSources": "Hay dispositivos nuevos. Actualiza para consultar sus archivos.",
+    "resumeTop": "Ir al primer resultado"
   },
   "personalStickers": {
     "refreshInstalled": "Paquete instalado. Actualiza la biblioteca para verlo.",
@@ -585,15 +596,17 @@
     "keys": "Mueve el cursor con las flechas. Mantén Mayús para avanzar más. Intro inicia o termina un trazo o coloca texto. Esc cancela el trazo.",
     "retention": "Guarda o envía el dibujo antes de descartarlo, bloquear la aplicación o iniciar otra llamada.",
     "full": "Cada persona puede añadir 128 marcas. Deshaz una de las tuyas para añadir otra.",
-    "export": "Previsualizar y exportar PNG"
+    "export": "Previsualizar y exportar PNG",
+    "unplaced": "Texto sin colocar. Solo tú lo ves. Cópialo antes de cerrar.",
+    "unsentStroke": "El trazo no se compartió. Reintenta o descártalo antes de dibujar, contraer o cerrar la pizarra.",
+    "localStroke": "Este último trazo solo es visible aquí. No se compartió ni se incluye en las exportaciones."
   },
   "contactDeletion": {
     "title": "¿Eliminar contacto?",
     "description": "Elimina este contacto de tus dispositivos vinculados. No lo bloquea ni modifica sus copias. Se aplica a los dispositivos vinculados cuando sincronizan; las apps antiguas pueden necesitar una actualización.",
     "delete": "Eliminar contacto",
-    "online": "Este contacto está en línea. Solo se pueden eliminar contactos sin conexión.",
-    "error": "No se pudo eliminar el contacto. Inténtalo de nuevo.",
-    "clearHistory": "Eliminar también el historial en todos los dispositivos vinculados",
+    "error": "No se pudo confirmar la eliminación. Es posible que algunos cambios ya se hayan aplicado. Revisa tus contactos y el historial antes de reintentar.",
+    "clearHistory": "Eliminar también el historial en todos los dispositivos vinculados — Esto también descarta el borrador sin enviar de este chat.",
     "historyHint": "Sin marcar, el historial se conserva para cuando abras el chat. Se conservan Favoritos y los archivos exportados."
   },
   "privacy": {
@@ -625,7 +638,8 @@
     "revokeTitle": "¿Revocar el permiso de respuesta?",
     "revokeHelp": "En modo invisible, esta cuenta pierde el acceso directo. El historial y el acceso a grupos compartidos se mantienen. Contactarla de nuevo vuelve a permitir respuestas.",
     "loadError": "No se pudo cargar la privacidad. Los controles siguen desactivados; reintenta leer la configuración guardada.",
-    "saveError": "No se pudo guardar el cambio. Sigue vigente el permiso anterior; reinténtalo."
+    "saveError": "No se pudo guardar el cambio. Sigue vigente el permiso anterior; reinténtalo.",
+    "lastKnown": "Se muestra la última configuración conocida. Vuelve a intentarlo para comprobar el acceso actual."
   },
   "contactVisibility": {
     "section": "Contactos",
@@ -633,7 +647,7 @@
     "settingsDesc": "Oculta de las listas los contactos que elijas.",
     "manage": "Gestionar",
     "hidden": "Ocultos",
-    "add": "Añadir contacto",
+    "add": "Ocultar contactos",
     "search": "Buscar nombre o ID de cuenta",
     "hide": "Ocultar contacto",
     "restore": "Mostrar",
@@ -646,7 +660,9 @@
     "loadError": "No se pudo cargar la visibilidad. Reintenta para mostrar los contactos de forma segura.",
     "saveError": "No se pudo guardar. La visibilidad guardada no ha cambiado.",
     "retry": "Reintentar",
-    "allHidden": "Todos los contactos están ocultos. Muéstralos en Ajustes."
+    "allHidden": "Todos los contactos están ocultos. Abre la gestión de contactos ocultos para restaurarlos.",
+    "initializing": "Esperando a que tu cuenta esté lista.",
+    "restored": "Contacto restaurado."
   },
   "earlyAccess": {
     "paused": "El uso compartido de Drive está en pausa en este dispositivo. Puedes reanudarlo en Ajustes.",
@@ -693,7 +709,11 @@
   },
   "windowControls": {
     "minimize": "Minimizar",
-    "maximize": "Maximizar"
+    "maximize": "Maximizar o restaurar",
+    "failed": "Error en la ventana. Inténtalo de nuevo.",
+    "restore": "Restaurar ventana",
+    "expand": "Maximizar",
+    "hideFailed": "No se pudo ocultar la ventana. Elige Hide en la bandeja para reintentar."
   },
   "avatar": {
     "privateContact": "Foto personal · Solo para mi cuenta",
@@ -724,7 +744,10 @@
     "tabCatAcrylic": "Gatos acrílicos",
     "tabFootballClubs": "Clubes",
     "tabNbaTeams": "Equipos NBA",
-    "tabCities": "Ciudades pintadas"
+    "tabCities": "Ciudades pintadas",
+    "broken": "Sin vista previa",
+    "decodeFailed": "No se pudo abrir esta imagen. Elige otro archivo.",
+    "presetFailed": "No se pudo abrir la foto. Inténtalo de nuevo o elige otra."
   },
   "login": {
     "invalidCredentials": "Nombre de usuario o contraseña incorrectos",
@@ -770,7 +793,12 @@
     "retrySave": "Reintentar guardar credenciales",
     "savingCredential": "Guardando credenciales…",
     "protectLater": "Lo haré más tarde",
-    "newUsernamePlaceholder": "Elige un nombre de usuario local"
+    "newUsernamePlaceholder": "Elige un nombre de usuario local",
+    "retryWhenReady": "Puedes volver a guardar tu inicio de sesión cuando el chat esté listo.",
+    "trayUnlock": "Desbloquea Mesh Talk y vuelve a elegir la opción del menú.",
+    "traySignIn": "Inicia sesión y vuelve a elegir la opción del menú.",
+    "trayUnavailable": "Usa el menú lateral o reintenta y vuelve a elegir la acción en la bandeja.",
+    "trayEntryFailed": "Bandeja no disponible. Reintenta y vuelve a elegir la acción en la bandeja."
   },
   "sidebar": {
     "collapsePersonal": "Contraer el chat personal",
@@ -830,7 +858,8 @@
     "unmuteGroup": "Activar notificaciones del grupo",
     "muteFailed": "No se pudo guardar la preferencia",
     "groupMuted": "Silenciar notificaciones del grupo",
-    "mutedUnread": "{{count}} sin leer (silenciado)"
+    "mutedUnread": "{{count}} sin leer (silenciado)",
+    "mutedIndicator": "Notificaciones del grupo silenciadas"
   },
   "recovery": {
     "simpleIntro": "Guarda una copia de tu cuenta y tus mensajes. Las copias solo se crean cuando tú lo decides.",
@@ -875,7 +904,7 @@
     "previewTitle": "Copia verificada",
     "snapshotDate": "Creada el {{date}}",
     "previewCounts": "{{messages}} mensajes · {{channels}} canales · {{files}} tarjetas de archivo",
-    "missingMedia": "Tarjetas de archivo restauradas sin contenido: {{count}}",
+    "missingMedia": "Fichas de archivos sin contenido: {{count}}",
     "newerMissing": "Pueden faltar mensajes posteriores a esta copia. La sincronización con otros miembros no recupera los mensajes de canal ausentes de la copia.",
     "oldDeviceRisk": "Un dispositivo anterior puede estar perdido o en manos de otra persona.",
     "compromiseWarning": "Restaurar conserva la identidad anterior y no revoca el dispositivo antiguo. Si pudo quedar comprometido, crea una identidad nueva y pide a tus contactos que la verifiquen.",
@@ -892,7 +921,10 @@
     "statusUnavailable": "No se pudo cargar la última copia de seguridad: {{error}}",
     "restoreHint": "Para restaurar una copia de seguridad, cierra la sesión y elige la recuperación en la pantalla de inicio de sesión.",
     "favoriteCounts": "{{favorites}} favoritos · {{files}} archivos de favoritos retenidos",
-    "missingFavoriteFiles": "Archivos de favoritos sin contenido retenido: {{count}}"
+    "missingFavoriteFiles": "Archivos de favoritos sin contenido retenido: {{count}}",
+    "archiveChanged": "La copia ha cambiado. Selecciona una copia y verifícala de nuevo.",
+    "resetHint": "Cambiar la copia o la clave borra los nuevos datos de acceso.",
+    "verificationCanceled": "Verificación cancelada. No se creó la copia. Puedes volver a intentarlo."
   },
   "conversation": {
     "archivedChannel": "Canal archivado",
@@ -925,6 +957,7 @@
     "list": "Conversaciones",
     "dropToSend": "Suelta para enviar a {{name}}",
     "clearHistory": "Borrar historial",
+    "clearHistoryFailed": "No se pudo borrar el historial. Inténtalo de nuevo.",
     "clearHistoryConfirm": "Esto borra permanentemente los mensajes de esta conversación en este dispositivo. No se puede deshacer y no afecta la copia de la otra persona.",
     "noPeersHint": "Mesh-Talk busca en tu red local. Mantén ambos dispositivos en la misma red LAN.",
     "earlierMessages": "Se recibieron mensajes anteriores",
@@ -1000,14 +1033,18 @@
     "pending": "Esperando la aprobación de la otra persona",
     "incoming": "La otra persona solicita la retirada sin límite",
     "syncing": "Comprobando las reglas…",
-    "failed": "No se pudieron verificar las reglas. Pulsa para reintentar.",
+    "failed": "No se pudieron verificar las reglas de retirada. Reintenta desde la configuración de retirada.",
     "error": "Error o cambio de reglas. Revisa el estado y vuelve a intentarlo.",
     "request": "Solicitar activación",
     "accept": "Aceptar y activar",
     "decline": "Rechazar",
     "cancel": "Cancelar solicitud",
     "stop": "Desactivar",
-    "enable": "Activar para el grupo"
+    "enable": "Activar para el grupo",
+    "lastKnown": "Última regla verificada — {{notice}}",
+    "retryCheck": "No se pudieron verificar las reglas de retirada. Selecciona Reintentar.",
+    "windowClosed": "Ha terminado el plazo de dos minutos para retirar el mensaje.",
+    "unavailable": "Ya no se puede retirar este mensaje."
   },
   "message": {
     "source": {
@@ -1096,7 +1133,13 @@
     "reactionsEmpty": "Sin reacciones",
     "reactionsStart": "Volver al inicio",
     "reactionsNext": "Página siguiente",
-    "reactionsMore": "Más reacciones"
+    "reactionsMore": "Más reacciones",
+    "reactionMine": "{{emoji}} · {{count}}, tú incluido",
+    "reactionTotal": "{{emoji}} · {{count}}, no has reaccionado",
+    "reactionsPrivacy": "✓ indica tus reacciones. No se muestran otros nombres.",
+    "extraTimesUnavailable": "Algunas marcas de tiempo adicionales no están disponibles.",
+    "recallDescription": "¿Solicitar que se elimine para todos en este chat? Puede que otros conserven copias.",
+    "recallFailed": "No se pudo solicitar la retirada. Reinténtalo o cancela."
   },
   "transfer": {
     "preparing": "Preparando archivo…",
@@ -1127,7 +1170,12 @@
     "custom": "Personalizado (MiB)",
     "hint": "Déjalo vacío para usar el tipo de sistema. Por defecto solo lo ven tus dispositivos vinculados.",
     "limitHint": "Para mensajes a ti mismo con sincronización de adjuntos. Los archivos más grandes se descargan manualmente.",
-    "error": "Error de configuración del dispositivo. Inténtalo de nuevo."
+    "error": "Error de configuración del dispositivo. Inténtalo de nuevo.",
+    "currentLimit": "Límite actual: {{value}}",
+    "limitRange": "Introduce un número entero entre 1 y 1048576 MiB.",
+    "savedLimit": "Límite actual: {{limit}}. Los cambios se aplican al guardar.",
+    "unsavedLimit": "No se ha guardado el límite de descarga personalizado.",
+    "savingLimit": "Guardando el límite de descarga…"
   },
   "direct": {
     "wholeFile": "Verificar el archivo completo",
@@ -1169,7 +1217,12 @@
     "cancelled": "Cancelado",
     "sent": "Guardado por el destinatario",
     "saved": "Archivo guardado",
-    "failed": "Error de transferencia. Comprueba la conexión, las versiones y el destino."
+    "failed": "Error de transferencia. Comprueba la conexión, las versiones y el destino.",
+    "actionFailed": "Error en la acción. Vuelve a intentarlo.",
+    "refreshFailed": "No se pudieron actualizar las transferencias. Los datos pueden estar desactualizados.",
+    "chooseDevice": "Elige un dispositivo receptor",
+    "queued": "En cola para descarga cifrada",
+    "probeFailed": "No se pudieron comprobar todas las fuentes de descarga."
   },
   "composer": {
     "expireAfterSend": "Caducar tras enviar",
@@ -1208,7 +1261,22 @@
     "cancelReply": "Cancelar respuesta",
     "tools": "Herramientas de mensaje",
     "queuing": "Guardando mensaje…",
-    "cameraMenu": "Cámara"
+    "cameraMenu": "Cámara",
+    "recoverFirst": "Añade un mensaje anterior al borrador o descártalo para enviar más texto.",
+    "filesFirst": "Se enviarán primero los archivos. El texto quedará en el borrador.",
+    "sendFiles": "Enviar archivos",
+    "pasteFull": "Se alcanzó el límite entre chats (64 archivos o 2 GiB). Envía o quita archivos, o usa Adjuntar.",
+    "appendRecalled": "Añadir al borrador",
+    "confirmFilePolicy": "Usar la protección y caducidad de cada archivo aunque difieran de mis ajustes actuales.",
+    "staging": "Preparando archivos adjuntos…",
+    "preferencesFailed": "No se pudo cargar la configuración del chat. Reintenta para seguir escribiendo.",
+    "replyUnavailable": "Mensaje original no disponible. Espera a que cargue o cancela la respuesta para enviar sin citar.",
+    "replyLimit": "Hay respuestas pendientes en 32 chats. Envía o cancela una antes de iniciar otra.",
+    "pasteTooLarge": "Los archivos pegados admiten hasta 64 MiB. Usa Adjuntar para archivos más grandes.",
+    "pickerHandoff": "Al confirmar el archivo o la carpeta, se inicia el envío.",
+    "fileNotQueued": "No se pudo preparar el adjunto. Comprueba el archivo y vuelve a intentarlo.",
+    "previousMentions": "Sugerencias anteriores",
+    "nextMentions": "Sugerencias siguientes"
   },
   "screenshot": {
     "trigger": "Captura de pantalla",
@@ -1222,9 +1290,9 @@
     "colorValue": "Color {{color}}",
     "strokeWidth": "Grosor del trazo",
     "strokeValue": "Trazo de {{width}} píxeles",
-    "confirm": "Listo: añadir al mensaje",
+    "confirm": "Copiar al portapapeles y añadir al mensaje",
     "editorTitle": "Captura de pantalla",
-    "editorHint": "Arrastra para seleccionar. Intro para terminar · Esc para cancelar",
+    "editorHint": "Arrastra o pulsa Ctrl/⌘+A para seleccionar todo. Flechas para mover, Mayús+flechas para ajustar. Enter confirma, Esc cancela.",
     "editorHintSelected": "Anota el área seleccionada y envíala.",
     "invalidImage": "No se pudo abrir la captura. Inténtalo de nuevo.",
     "unavailable": "La captura de pantalla no está disponible en esta sesión de escritorio.",
@@ -1240,15 +1308,15 @@
     "send": "Enviar captura",
     "shortcuts": {
       "recording": "Pulsa un atajo…",
-      "recordingHint": "Pulsa un modificador y una letra, número o tecla de función. Esc cancela.",
+      "recordingHint": "Mantén Ctrl, Alt o ⌘ y pulsa una letra, un número o F1–F12. Esc cancela.",
       "bindingHint": "Haz clic para cambiar. Solo se guarda en este dispositivo.",
       "unassigned": "Sin asignar",
       "clear": "Borrar atajo",
       "clearAction": "Borrar atajo para {{action}}",
-      "invalid": "Usa un modificador con una letra, número o F1–F12.",
+      "invalid": "Mayús no basta. Usa Ctrl, Alt o ⌘ con una letra, número o F1–F12.",
       "reserved": "Este atajo está reservado para edición o acciones del sistema. Elige otro.",
       "duplicate": "Elige un atajo distinto para cada acción.",
-      "empty": "Asigna al menos un atajo antes de activar el uso global.",
+      "empty": "Mantén un atajo de captura o desactiva primero los atajos globales.",
       "globalTitle": "Usar atajos de captura globales",
       "globalDescription": "Permite usar estos atajos desde otras aplicaciones. Mesh-Talk debe estar abierto y desbloqueado.",
       "checking": "Comprobando atajos globales…",
@@ -1259,8 +1327,14 @@
       "registrationFailed": "No se pudieron registrar los atajos globales. Cambia la combinación o libérala en la otra aplicación y reintenta.",
       "scopeApp": "En la aplicación",
       "scopeGlobal": "Global",
-      "chooseConversation": "Elige una conversación antes de tomar una captura."
-    }
+      "chooseConversation": "Elige una conversación antes de tomar una captura.",
+      "ready": "Listo para grabar. Los atajos globales están en pausa."
+    },
+    "placeText": "Haz clic para colocar el texto, pulsa Enter en el campo para situarlo cerca del centro o borra el texto.",
+    "drawKeys": "Flechas para mover · Mayús mueve 10 px · Espacio inicia o termina la marca · Esc cancela",
+    "stageFailed": "Se copió al portapapeles, pero no se pudo adjuntar. Reinténtalo o pega la captura en el chat.",
+    "copyFailed": "No se pudo preparar o copiar la captura. Comprueba los permisos del portapapeles y reintenta.",
+    "confirmAgain": "Se detuvo el adjunto. Revisa el portapapeles y confirma de nuevo para adjuntarlo."
   },
   "settings": {
     "search": "Buscar ajustes",
@@ -1308,7 +1382,7 @@
     "natureWallpapers": "Elegir un paisaje",
     "downloadFolder": "Carpeta de descargas",
     "downloadFolderDesc": "Los archivos adjuntos se guardan en Descargas, salvo que elijas otra carpeta.",
-    "downloadFolderSet": "Los archivos recibidos se guardan aquí automáticamente.",
+    "downloadFolderSet": "Destino de los archivos recibidos. Se respetan tus ajustes de recepción.",
     "chooseFolder": "Elegir carpeta",
     "changeFolder": "Cambiar",
     "sectionChat": "Historial de chat",
@@ -1577,7 +1651,19 @@
     "presetNotApplied": "El preajuste seleccionado aún no se ha aplicado.",
     "privacyEffectiveState": "Los controles siguientes muestran la configuración guardada que está en vigor. Elegir un preajuste no cambia nada hasta que lo apliques. La sesión guardada y el acceso de agentes locales se gestionan por separado.",
     "savedLoginEnabled": "Mantener la sesión está activado. El inicio automático también requiere que las credenciales se hayan guardado correctamente en este dispositivo.",
-    "savedLoginDisabled": "La sesión guardada está desactivada: tendrás que iniciar sesión la próxima vez."
+    "savedLoginDisabled": "La sesión guardada está desactivada: tendrás que iniciar sesión la próxima vez.",
+    "resolvePreset": "Aplica o cancela el preajuste para editar el bloqueo y el portapapeles.",
+    "originRequiresBridge": "Activa primero el descubrimiento por oficina postal.",
+    "sharersRequireFiles": "Activa primero la asistencia de archivos.",
+    "turnAlternateReset": "Al elegir el valor predeterminado o usar la alternativa como principal, se borra la selección alternativa.",
+    "stopPreview": "Detener vista previa",
+    "assistanceRequired": "Activa la asistencia para almacenar mensajes. Tus preferencias se conservan.",
+    "callsRequired": "Activa las llamadas de voz y vídeo.",
+    "turnRequires": "Ajustes necesarios · {{items}}",
+    "stopHosting": "Dejar de alojar y borrar los mensajes almacenados",
+    "savingFolder": "Guardando la carpeta de descargas…",
+    "savingReceive": "Guardando ajustes de recepción…",
+    "changeDownloadFolder": "Cambiar carpeta de descargas"
   },
   "search": {
     "title": "Buscar mensajes",
@@ -1596,7 +1682,7 @@
   "history": {
     "trigger": "Historial del chat",
     "title": "Historial del chat",
-    "description": "Busca y explora todo en tu conversación con {{name}}.",
+    "description": "Busca mensajes recientes con {{name}}.",
     "searchPlaceholder": "Buscar en esta conversación…",
     "tabAll": "Todo",
     "tabMedia": "Multimedia",
@@ -1606,8 +1692,8 @@
     "emptyMedia": "Aún no hay fotos ni vídeos.",
     "emptyFiles": "Aún no hay archivos.",
     "emptyLinks": "Aún no hay enlaces.",
-    "noMatches": "Sin resultados en esta conversación.",
-    "loadOlder": "Load older messages",
+    "noMatches": "Sin coincidencias en los mensajes locales recientes consultados.",
+    "loadOlder": "Sincronizar mensajes anteriores",
     "retryRemote": "Retry history request",
     "remote_loading": "Fetching recent messages…",
     "remote_page": "Remote page received. Showing up to 500 local messages.",
@@ -1616,7 +1702,10 @@
     "remote_offline": "History source is offline. You can retry.",
     "remote_reset": "History scope changed. Retry to start fresh.",
     "remote_unsupported": "This peer does not support history paging.",
-    "retryRecent": "Retry recent messages"
+    "retryRecent": "Retry recent messages",
+    "localScope": "Se buscan hasta {{count}} mensajes locales recientes.",
+    "remotePaused": "El historial se reanudará cuando el chat esté listo.",
+    "localPaused": "El historial local se actualizará cuando el chat esté listo."
   },
   "files": {
     "relayNotice": {
@@ -1710,6 +1799,11 @@
     "playVideo": "Reproducir vídeo",
     "imageUnsupported": "Esta imagen no se puede previsualizar aquí; usa Guardar para abrirla.",
     "description": "Archivos adjuntos compartidos contigo en conversaciones.",
+    "allFiles": "Todos",
+    "pendingFiles": "Por aprobar",
+    "failedFiles": "Fallidos",
+    "stopReceiving": "Detener recepción",
+    "savedFiles": "Guardados",
     "searchPlaceholder": "Buscar archivos o remitentes…",
     "noMatches": "No hay archivos que coincidan.",
     "folderUnknown": "Carpeta no disponible",
@@ -1729,7 +1823,8 @@
     "recognizingText": "Reconociendo texto…",
     "noTextFound": "No se encontró texto",
     "textRecognitionFailed": "No se pudo reconocer el texto. Inténtalo de nuevo.",
-    "copyAllText": "Copiar todo el texto"
+    "copyAllText": "Copiar todo el texto",
+    "videoPolicy": "Los vídeos tienen su propio ajuste aunque los archivos requieran aprobación. Pedir permiso para un contacto también impide recibir sus vídeos automáticamente."
   },
   "linkDevice": {
     "phone": "Vincular un teléfono",
@@ -1775,14 +1870,14 @@
     "thisAccount": "Cuenta de este dispositivo:",
     "addDevice": "Conservar la cuenta de este dispositivo",
     "showCode": "Mostrar el código para el otro dispositivo",
-    "showOnOther": "En el otro dispositivo, elige Vincular dispositivo en la pantalla de inicio de sesión o en su cuenta actual e introduce este código. No necesitas crear una cuenta primero.",
+    "showOnOther": "En el otro dispositivo, elige «Usar una cuenta de otro dispositivo» al iniciar sesión o «Vincular dispositivo» en una cuenta existente. Introduce este código.",
     "qrHint": "Introduce este código en el otro dispositivo. Mantén abierto este diálogo; el código caduca en dos minutos.",
     "enterCodeHint": "Introduce este código en tu otro dispositivo, abajo.",
     "haveCode": "Cambiar este dispositivo a otra cuenta",
     "pickDevice": "Elige el dispositivo…",
     "device": "Dispositivo",
     "pairingCode": "código de emparejamiento",
-    "linked": "¡Vinculado! Usa el mismo nombre de inicio de sesión y contraseña en ambos dispositivos.",
+    "linked": "¡Vinculado! Comprueba la sincronización del inicio de sesión en los ajustes del dispositivo antes de usar la misma contraseña.",
     "linkFailed": "Error al vincular: {{error}}",
     "lostDevice": "¿Dispositivo perdido o comprometido?",
     "rotateIdentity": "Cambia a una identidad de cuenta nueva.",
@@ -1840,7 +1935,14 @@
     "draftsUnmapped": "No se pudieron asociar {{count}} borradores a una cuenta o grupo; se conservaron en este dispositivo.",
     "documentsUpgrade": "Actualiza ambos dispositivos para sincronizar borradores, lecturas y bibliotecas.",
     "documentsDisabled": "La sincronización de datos adicionales de la cuenta está desactivada en uno de los dispositivos.",
-    "documentsError": "No se pudieron sincronizar los datos adicionales. Mantén ambas aplicaciones abiertas e inténtalo de nuevo."
+    "documentsError": "No se pudieron sincronizar los datos adicionales. Mantén ambas aplicaciones abiertas e inténtalo de nuevo.",
+    "codeExpired": "El código ha dejado de mostrarse. Si el dispositivo no se vinculó, muestra un código nuevo.",
+    "rekeyScope": "Este equipo tendrá una nueva identidad. Los demás conservan la anterior y sus copias. Tus contactos verán una cuenta nueva. Vuelve a vincular cada dispositivo de confianza. No se puede revocar un solo equipo.",
+    "gatewayStillActive": "Este teléfono conserva el acceso. Vuelve a revocarlo.",
+    "gatewayRemoved": "Acceso revocado en esta puerta de enlace. Los equipos sin conexión podrían seguir permitiendo el acceso hasta sincronizarse.",
+    "gatewayUnknown": "No se pudo verificar el acceso. Actualiza para comprobarlo.",
+    "cancelCode": "Cancelar código de vinculación",
+    "cancelFailed": "No se pudo cancelar el código. Inténtalo de nuevo."
   },
   "call": {
     "historyOutgoing": "Saliente",
@@ -1874,7 +1976,7 @@
     "windowSharing": "Compartiendo una ventana",
     "windowRequired": "Elige una ventana para compartir.",
     "shareFailed": "No se pudo compartir la ventana. Comprueba el permiso de captura e inténtalo otra vez.",
-    "restoreFailed": "Se dejó de compartir. No se pudo restaurar la cámara.",
+    "restoreFailed": "Se dejó de compartir. Continúa con el audio o vuelve a encender la cámara.",
     "cameraOff": "Apagar cámara",
     "cameraOn": "Encender cámara",
     "audioOnly": "Solo audio",
@@ -1891,7 +1993,7 @@
     "connectionHint": "Mantén ambas aplicaciones abiertas. Comprueba la señalización y la conexión WebRTC al otro dispositivo o al servicio TURN del sitio.",
     "runtimeHint": "El motor web de esta instalación carece de compatibilidad con WebRTC para llamadas de voz y vídeo.",
     "captureHint": "No se pudo usar el micrófono. Comprueba sus permisos del sistema y la conexión del dispositivo, e inténtalo de nuevo.",
-    "timeoutHint": "El contacto no respondió a tiempo o no se pudo establecer la conexión multimedia. Comprueba la conexión e inténtalo de nuevo.",
+    "timeoutHint": "La llamada caducó antes de responder o conectar. Inténtalo de nuevo.",
     "checkConnection": "Comprobar conexión",
     "retry": "Reintentar",
     "technicalDetails": "Detalles técnicos",
@@ -1901,7 +2003,12 @@
       "digital": "Digital",
       "mesh": "Llamada Mesh",
       "marimba": "Marimba"
-    }
+    },
+    "resumePlayback": "Reanudar audio y vídeo de la llamada",
+    "resumePreview": "Reanudar vista previa",
+    "shareUnavailable": "No se pueden compartir ventanas en esta llamada.",
+    "reconnecting": "Conexión perdida. Reconectando…",
+    "restoreWaiting": "Espera a que la conexión y los controles estén listos para reactivar la cámara."
   },
   "diagnostics": {
     "resources": {
@@ -1909,7 +2016,7 @@
       "description": "Muestrea el proceso de Mesh Talk y sus procesos secundarios identificables mientras está activado y visible.",
       "start": "Iniciar muestreo",
       "stop": "Detener muestreo",
-      "unavailable": "Contadores no disponibles. Detén y reinicia el muestreo para reintentar.",
+      "unavailable": "Contadores no disponibles. Vuelve a iniciar el muestreo.",
       "cpu": "CPU (un núcleo lógico)",
       "memory": "Memoria residente",
       "writes": "Bytes escritos en disco por los procesos observados",
@@ -2039,13 +2146,16 @@
     "troubleshootHint": "Si no aparecen los contactos, tu cortafuegos puede estar bloqueando el descubrimiento en la red local. Permite UDP {{udp}} (descubrimiento multidifusión) y TCP {{tcp}} (esta sesión). Asegúrate de que ambos dispositivos estén en la misma red.",
     "macosFirewall": "Ajustes del Sistema → Red → Cortafuegos: permite las conexiones entrantes para Mesh-Talk, o desactiva el cortafuegos en una red local de confianza.",
     "rescan": "Anunciar ahora",
-    "rescanned": "Anunciado",
+    "rescanned": "Anuncio solicitado",
     "rescanHint": "Vuelve a anunciar este dispositivo y reescanea la red local inmediatamente.",
     "loading": "Cargando detalles de conexión…",
     "networkLoadFailed": "No se pudo cargar la red: {{error}}",
     "environmentLoadFailed": "No se pudo cargar el entorno: {{error}}",
     "peersLoadFailed": "No se pudieron actualizar los contactos: {{error}}",
-    "actionFailed": "La acción falló: {{error}}"
+    "actionFailed": "La acción falló: {{error}}",
+    "summarySaved": "Resumen de soporte guardado.",
+    "portsUnavailable": "Los comandos del cortafuegos necesitan los puertos UDP y TCP actuales. Vuelve a consultarlos.",
+    "samplingInterval": "Muestras cada 3 segundos. Ocultar el monitor reinicia los contadores de observación."
   },
   "verify": {
     "trigger": "Verificar número de seguridad",
@@ -2066,7 +2176,8 @@
     "unknown": "desconocida",
     "previousFingerprint": "Anterior: {{fingerprint}}",
     "currentFingerprint": "Actual: {{fingerprint}}",
-    "noDeviceChanges": "No hay cambios de dispositivo registrados."
+    "noDeviceChanges": "No hay cambios de dispositivo registrados.",
+    "unavailable": "No se pudo consultar el historial de verificación."
   },
   "members": {
     "rosterFailed": "La lista de miembros puede estar desactualizada.",
@@ -2129,7 +2240,11 @@
     "detailsReconciling": "Se están conciliando los datos del grupo. Se muestra la última política confirmada.",
     "historyUnavailable": "La política del historial del grupo aún no está disponible. Mantén un dispositivo vinculado conectado y vuelve a intentarlo.",
     "deleteLeaveHistory": "Eliminar también el historial y quitarlo de todos los dispositivos vinculados",
-    "savedLeaveOptions": "La salida está en curso. Se aplicarán las opciones guardadas de esta solicitud."
+    "savedLeaveOptions": "La salida está en curso. Se aplicarán las opciones guardadas de esta solicitud.",
+    "historyReadOnly": "Solo lectura. Se requieren permisos de propietario para cambiar cómo se comparte el historial.",
+    "sharingMembership": "Para compartir, revisa tu invitación en el chat o abre los ajustes en un dispositivo que ya esté en el grupo.",
+    "inviteAction": "Invitar al grupo",
+    "sharingPermissionError": "No se pudo cambiar el uso compartido temporal. Reintenta."
   },
   "temporary": {
     "settings": "Ajustes del chat temporal",
@@ -2150,7 +2265,10 @@
     "end": "Finalizar ahora",
     "confirm": "¿Finalizar el chat para todos? Los dispositivos sin conexión lo borrarán al recibir el aviso. Las copias guardadas pueden permanecer. No se puede deshacer.",
     "idleRule": "{{duration}} sin mensajes nuevos",
-    "expires": "Caduca el {{date}}"
+    "expires": "Caduca el {{date}}",
+    "titleConflict": "El nombre cambió a «{{title}}». Revisa tu borrador antes de guardar.",
+    "keepDraft": "Seguir editando mi borrador",
+    "titleBeforeChat": "Guarda o descarta el título antes de chatear con un miembro."
   },
   "createChannel": {
     "trigger": "Nuevo canal",
@@ -2227,7 +2345,8 @@
       "finishTransfers": "Espera a que terminen las transferencias de archivos antes de actualizar.",
       "saveDraftsFailed": "No se pudieron guardar los borradores. Inténtalo de nuevo antes de reiniciar.",
       "automaticWindowsHelp": "El instalador de Windows cerrará {{appName}} y lo reiniciará después de actualizar. Si cancelas la instalación, vuelve a abrir {{appName}} para intentarlo de nuevo."
-    }
+    },
+    "sourceFailed": "No se pudo abrir el enlace. Vuelve a intentarlo o copia la dirección."
   },
   "offlineConnect": {
     "trigger": "Conectar sin Wi-Fi",
@@ -2239,15 +2358,18 @@
     "hostWin": "Windows: Configuración → Red e Internet → Zona con cobertura inalámbrica móvil.",
     "hostLinux": "Linux: menú de red → Activar zona Wi-Fi.",
     "joinTitle": "El otro dispositivo se conecta",
-    "joinBody": "Conecta el segundo dispositivo a esa zona Wi-Fi y vuelve a abrir Mesh-Talk. Apareceréis en la lista del otro en segundos, o abre el diagnóstico de red y pulsa Reescanear.",
+    "joinBody": "Conecta el segundo dispositivo al punto de acceso y abre de nuevo Mesh-Talk. Si no aparecen, selecciona «{{action}}» en ambos dispositivos.",
     "wiredNote": "¿Sin Wi-Fi? Un cable Ethernet o el anclaje por USB entre los dos dispositivos funciona igual.",
     "gotIt": "Entendido",
     "manualTitle": "Conectar por dirección",
-    "manualBody": "¿Ya usas una VPN u otra red accesible? Introduce la IP o el nombre del otro dispositivo. Mesh-Talk verificará su identidad antes de conectarse.",
+    "manualBody": "Introduce la IP o el nombre de host. Usa host:puerto o [IPv6]:puerto para otro puerto de descubrimiento. Se necesita una ruta, por ejemplo una VPN.",
     "manualAddress": "IP o nombre del dispositivo",
     "manualPlaceholder": "100.x.x.x o device.example",
     "manualProbe": "Buscar dispositivo",
-    "manualSent": "Consulta enviada. El dispositivo aparecerá cuando responda y se verifique su identidad."
+    "manualSent": "Consulta de descubrimiento en cola. El dispositivo solo aparecerá cuando responda y se verifique su identidad.",
+    "probeFailed": "Comprueba la dirección y la red e inténtalo de nuevo.",
+    "probeBlocked": "Descubrimiento bloqueado. Comprueba el modo invisible, el alcance y los permisos de red.",
+    "probeInvalid": "Introduce una IP o un nombre de host sin protocolo ni ruta. Puerto opcional de 1 a 65535."
   },
   "profile": {
     "discard": "Descartar",
@@ -2284,7 +2406,7 @@
     "connectIntro": "Mesh-Talk encuentra personas en una red local compartida. Ambos dispositivos deben estar abiertos y conectados.",
     "sameNetworkTitle": "En la misma red",
     "sameNetworkBody": "Conecta ambos dispositivos a la misma red Wi-Fi o por cable y anuncia este dispositivo para que se encuentren ahora.",
-    "announceFeedback": "Este dispositivo se ha anunciado. Mantén Mesh-Talk abierto en ambos dispositivos mientras se detectan.",
+    "announceFeedback": "Búsqueda solicitada. Mantén Mesh-Talk abierto en ambos dispositivos mientras se buscan.",
     "noSharedNetwork": "¿Sin red compartida?",
     "emptyConversation": "Inicia la conversación con un mensaje.",
     "settingsNav": "Categorías de ajustes",
@@ -2363,7 +2485,13 @@
     "wrongType": "Este ZIP es de otro tipo de biblioteca.",
     "listingMismatch": "El paquete descargado no coincide con su ficha en la tienda.",
     "rightsPending": "Derechos de las imágenes pendientes de revisión",
-    "idConflict": "Otro tipo de biblioteca ya usa este ID de paquete."
+    "idConflict": "Otro tipo de biblioteca ya usa este ID de paquete.",
+    "versionUnknown": "Versión desconocida",
+    "emptyThemes": "No hay temas disponibles en estas fuentes.",
+    "confirmRemoveSource": "Confirmar eliminación",
+    "openMarketWebsite": "Abrir el sitio del mercado ↗",
+    "applyThemeHint": "Elige el tema instalado en Apariencia e idioma → Tema.",
+    "installing": "Instalando…"
   },
   "memberProfile": {
     "registrationOrigin": "Oficina de registro",
@@ -2474,7 +2602,14 @@
     "workdayScheduleDescription": "Automatically allow control only during this local time window.",
     "scheduleStart": "Start time",
     "scheduleEnd": "End time",
-    "scheduleWorkdays": "Applies to selected days in this computer's local time zone."
+    "scheduleWorkdays": "Applies to selected days in this computer's local time zone.",
+    "restartWindow": "Para permitir el acceso tras reiniciar, selecciona «{{window}}». El permiso guardado dura hasta revocarlo.",
+    "revoking": "Revocando el acceso guardado…",
+    "revokeFailed": "Se detuvo la sesión. El acceso podría volver al iniciar sesión. Intenta revocarlo de nuevo.",
+    "allDisplays": "Incluir todas las pantallas actuales. Para una sola, usa el acceso temporal de arriba.",
+    "scheduleDayError": "Selecciona al menos un día. No se cambió el horario.",
+    "scheduleTimeError": "El inicio debe ser anterior al fin. No se cambiaron las horas.",
+    "unchanged": "Se sigue compartiendo la pantalla anterior."
   },
   "personal": {
     "ownSafetyNumber": "Ver mi número de seguridad",
@@ -2490,7 +2625,8 @@
     "linkedDevice": "Dispositivo vinculado",
     "noOtherDevices": "Todavía no hay otros dispositivos vinculados",
     "devicesLoading": "Cargando dispositivos vinculados…",
-    "devicesFailed": "No se pudieron cargar los dispositivos vinculados. Se volverá a intentar en breve."
+    "devicesFailed": "No se pudieron cargar los dispositivos vinculados. Se volverá a intentar en breve.",
+    "inactiveDevices": "Algunos dispositivos inactivos están ocultos, pero siguen vinculados."
   },
   "help": {
     "title": "Ayuda",
@@ -2505,7 +2641,8 @@
     "openSettings": "Abrir {{category}}",
     "openDiagnostics": "Abrir Conexión",
     "online": "Leer en línea",
-    "linkFailed": "No se pudo abrir el enlace. Inténtalo de nuevo o abre el manual en tu navegador."
+    "linkFailed": "No se pudo abrir el enlace. Inténtalo de nuevo o abre el manual en tu navegador.",
+    "external": "Abre {{host}} en tu navegador"
   },
   "permissions": {
     "more": "Más opciones",
@@ -2605,7 +2742,10 @@
     "activityEmpty": "No hay solicitudes aceptadas recientes.",
     "activityFailed": "No se pudo cargar la actividad reciente. Actualiza para reintentarlo.",
     "activityAccepted": "Aceptada",
-    "activityRetried": "Reintentada"
+    "activityRetried": "Reintentada",
+    "clearScope": "Desactivar el acceso y borrar la selección",
+    "accessChanges": "Desactivar el acceso conserva la selección. Con el acceso activo, los cambios se aplican de inmediato.",
+    "unconfirmed": "Se desconoce el acceso actual. Vuelve a comprobar los permisos antes de cambiarlos."
   },
   "lanReview": {
     "title": "Compartir un enlace de revisión en la red local",
@@ -2680,14 +2820,20 @@
       "card_only": "Solo tarjeta",
       "expired": "Caducado",
       "failed": "Error al copiar"
-    }
+    },
+    "replaceSaved": "Reemplazar el título, la descripción y las notas guardados con mi borrador",
+    "savedCopy": "Copia guardada",
+    "noCopy": "Copia detenida. Solo se guardó la ficha. Puedes volver a guardarlo sin conexión.",
+    "searchByName": "Buscar por nombre de archivo"
   },
   "drafts": {
     "label": "[Borrador]",
     "loading": "Cargando borradores…",
     "loadFailed": "No se pudieron cargar los borradores. Reintenta para continuar.",
     "saveFailed": "No se pudieron guardar los borradores. El texto sigue en esta ventana.",
-    "retry": "Reintentar"
+    "retry": "Reintentar",
+    "conflict": "Otro dispositivo editó los mismos borradores. Guardar las versiones locales reemplazará esos cambios.",
+    "keepLocal": "Guardar versiones locales"
   },
   "drive": {
     "checkingConnection": "Comprobando la conexión con Google Drive…",
@@ -2714,7 +2860,14 @@
     "reconnect": "Desconectar / cambiar cuenta de Google",
     "loading": "Cargando copias…",
     "selected": "Copia seleccionada",
-    "source": "Origen de la copia"
+    "source": "Origen de la copia",
+    "progressUnavailable": "Progreso no disponible. La transferencia puede seguir en curso.",
+    "cancelled": "Cancelado.",
+    "cancelWarning": "Cancelar borra la clave e interrumpe esta transferencia.",
+    "forgetFailed": "No se pudo confirmar la conexión. Vuelve a eliminar el acceso guardado.",
+    "cancelOutcome": "Cancelación solicitada. No se confirmó la subida. Revisa Drive antes de reintentar.",
+    "lateComplete": "La subida terminó antes de la cancelación. La copia cifrada está en Google Drive.",
+    "recordUnavailable": "La copia en Google Drive terminó, pero el historial local aún no se ha actualizado. Vuelve a consultar."
   },
   "protectedMessage": {
     "localLabel": "Mensaje oculto",
@@ -2735,7 +2888,9 @@
     "image": "Imagen protegida",
     "unsupported": "Los mensajes protegidos solo admiten texto e imágenes. Elige Normal para enviar vídeos, archivos o stickers.",
     "imageNotAccepted": "Imagen no aceptada. La protección sigue igual.",
-    "imageTooLarge": "Las imágenes protegidas deben ocupar como máximo 16 MiB."
+    "imageTooLarge": "Las imágenes protegidas deben ocupar como máximo 16 MiB.",
+    "expired": "Este mensaje ha caducado.",
+    "unavailable": "Desbloquea y abre el chat. Espera a que se cargue el mensaje."
   },
   "accountProfile": {
     "details": "Datos del perfil",
@@ -2785,7 +2940,9 @@
     "link": "Vincular e iniciar sesión",
     "finding": "Buscando dispositivos…",
     "linking": "Vinculando este dispositivo… Mantén abiertas ambas aplicaciones.",
-    "failed": "No se pudo vincular este dispositivo. Mantén abierta la aplicación de origen y usa un código nuevo."
+    "failed": "No se pudo vincular este dispositivo. Mantén abierta la aplicación de origen y usa un código nuevo.",
+    "cancelHint": "Puedes cancelar antes de vincular e iniciar sesión. Después, mantén la aplicación abierta en ambos dispositivos hasta que termine el enlace.",
+    "codeFormat": "Introduce 32 caracteres (0–9, A–F)."
   },
   "securityVerification": {
     "title": "Verifica tu identidad",
@@ -2813,11 +2970,13 @@
     "committed": "La acción de la cuenta se completó.",
     "upgrade": "Actualiza un dispositivo vinculado para continuar esta acción.",
     "actionRequired": "Revisa el acceso al grupo para continuar esta acción.",
-    "cleaningHistory": "Has salido del grupo. Borrando el historial…"
+    "cleaningHistory": "Has salido del grupo. Borrando el historial…",
+    "unknownRecall": "Mensaje original no disponible · Operación {{id}}",
+    "cancelUnconfirmed": "Cancelación sin confirmar. Comprueba el estado antes de reintentar."
   },
   "conversationDeletion": {
     "title": "¿Eliminar chat?",
-    "description": "Elimina este chat y su historial de todos tus dispositivos vinculados. No se puede deshacer. Se conservan las copias de otros miembros, Favoritos y los archivos exportados. Se aplica a los dispositivos vinculados cuando sincronizan; las apps antiguas pueden necesitar una actualización.",
+    "description": "Elimina este chat y su historial de todos tus dispositivos vinculados. No se puede deshacer. Se conservan las copias de otros miembros, Favoritos y los archivos exportados. Se aplica a los dispositivos vinculados cuando sincronizan; las apps antiguas pueden necesitar una actualización. Esto también descarta el borrador sin enviar de este chat.",
     "delete": "Eliminar chat",
     "error": "No se pudo eliminar el chat. Inténtalo de nuevo."
   },
@@ -2843,7 +3002,9 @@
     "showMore": "Mostrar más",
     "refresh": "Actualizar",
     "refreshing": "Actualizando…",
-    "markAllRead": "Marcar todo como leído"
+    "markAllRead": "Marcar todo como leído",
+    "refreshFailed": "No se pudo actualizar. Inténtalo de nuevo.",
+    "clearFilter": "Borra la búsqueda para marcar todas las conversaciones como leídas."
   },
   "groupMetadata": {
     "settings": "Información del grupo",
@@ -2882,7 +3043,15 @@
     "changePrivate": "Cambiar mi foto del grupo…",
     "followGroup": "Usar foto del grupo",
     "viewCurrent": "Ver anuncio actual",
-    "waiting": "Esperando la información de un miembro autorizado…"
+    "waiting": "Esperando la información de un miembro autorizado…",
+    "reviewDraft": "Revisar mi borrador con esta versión",
+    "readOnly": "Solo lectura. Solo el propietario puede cambiar la foto o el anuncio del grupo.",
+    "resume": "Retomar borrador del anuncio",
+    "changed": "El anuncio cambió. Revisa la última versión antes de continuar.",
+    "removePrompt": "¿Quitar la foto del grupo para todos?",
+    "keepUntilSwitch": "Conservar hasta cambiar de chat",
+    "unpublished": "Borrador sin publicar",
+    "finishEditing": "Termina de editar y espera a que se guarden los cambios antes de disolver el grupo."
   },
   "mediaCheck": {
     "audioMeterUnavailable": "El acceso al micrófono funciona, pero la supervisión del nivel de entrada no está disponible.",
@@ -2951,7 +3120,12 @@
     "selectMessages": "Seleccionar mensajes",
     "selected": "{{count}} seleccionados",
     "cancel": "Cancelar",
-    "favorite": "Añadir a Favoritos"
+    "favorite": "Añadir a Favoritos",
+    "recipientLimit": "Destinatarios seleccionados: {{count}} de 5",
+    "retryPreview": "Volver a cargar la vista previa",
+    "backToDraft": "Volver al borrador de reenvío",
+    "unconfirmed": "Estado del reenvío sin confirmar.",
+    "unavailableRecipients": "Elimina los destinatarios no disponibles antes de enviar."
   },
   "voiceCapture": {
     "languageHint": "録音ごとに言語を変更しても既定値は変わりません。",
@@ -3093,10 +3267,15 @@
       "continuity": "Usar la cámara del iPhone",
       "external": "Vista normal de la cámara"
     },
-    "disconnected": "Cámara desconectada. Vuelve a conectarla e inténtalo de nuevo o elige una foto."
+    "disconnected": "Cámara desconectada. Vuelve a conectarla e inténtalo de nuevo o elige una foto.",
+    "requesting": "Abriendo la cámara. Permite el acceso si se solicita.",
+    "videoReview": "Revisa el vídeo. Quedará en el editor hasta que lo envíes.",
+    "mode": "Modo de captura",
+    "reviewFailed": "Vista previa no disponible. Repite la captura o cancela.",
+    "cancelTimer": "Cancelar temporizador"
   },
   "groupVoice": {
-    "startHint": "Iniciar llamada de grupo · Clic derecho para ver más opciones",
+    "startHint": "Iniciar llamada de grupo · Clic derecho o Mayús+F10 para opciones",
     "distributed": "Llamada de grupo · Hasta 8 dispositivos",
     "compatible": "Para versiones anteriores · Hasta 4 dispositivos",
     "shareMedia": "Compartir mi conexión",
@@ -3109,7 +3288,7 @@
     "relayReady": "Disponible cuando sea necesario",
     "relayPaused": "Esperando condiciones adecuadas",
     "relayActive": "Reenviando audio cifrado",
-    "noPeers": "No hay dispositivos de otros miembros accesibles. Inténtalo cuando otro miembro esté en línea y tenga conexión directa.",
+    "noPeers": "No hay otros dispositivos del grupo disponibles. Reintenta cuando alguien se conecte directamente o por un relé.",
     "starting": "Iniciando la llamada de grupo…",
     "waiting": "Esperando a que se unan los demás…",
     "title": "Voz de grupo",
@@ -3128,11 +3307,14 @@
     "expired": "La invitación ha caducado.",
     "denied": "La reunión no ha aceptado tu solicitud.",
     "unreachable": "No se pudo conectar con la reunión.",
-    "failed": "Falló la conexión de audio de un participante."
+    "failed": "Falló la conexión de audio de un participante.",
+    "inAnotherCall": "Finaliza la llamada actual primero.",
+    "callsOff": "Activa las llamadas en Ajustes."
   },
   "smartAssistant": {
+    "syncFailed": "No se pudo actualizar el botón flotante. Su estado puede diferir de este ajuste.",
     "title": "Asistente inteligente",
-    "description": "Muestra un botón flotante tras seleccionar texto en apps como WeChat y abre el panel del asistente con un clic.",
+    "description": "El botón flotante traduce automáticamente. Los servicios en línea reciben el texto seleccionado. En otras apps, Opción + clic muestra una vista previa local con Apple. Confirma para reemplazar la selección. Atajo cuando el botón está visible ⌃⇧⌘T",
     "ariaAction": "Acciones del asistente inteligente",
     "permissionReady": "Permiso listo",
     "permissionGuideTitle": "Completa la configuración de permisos",
@@ -3146,7 +3328,9 @@
     "checkNow": "Comprobar ahora",
     "checkingNow": "Comprobando…",
     "openedSettingsHint": "Se abrieron los ajustes del sistema. Concede el permiso y vuelve para pulsar «Comprobar ahora».",
-    "openSettingsFailed": "No se pudieron abrir los ajustes automáticamente. Abre manualmente Ajustes del sistema → Privacidad y seguridad → Accesibilidad."
+    "openSettingsFailed": "No se pudieron abrir los ajustes automáticamente. Abre manualmente Ajustes del sistema → Privacidad y seguridad → Accesibilidad.",
+    "disableHint": "Al desactivar esta opción se cierra el panel y se borran los cambios. Cópialos primero.",
+    "disable": "Desactivar y descartar cambios"
   },
   "codeBlock": {
     "compose": "Bloque de código",

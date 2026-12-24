@@ -39,6 +39,7 @@ type Intent = Snapshot &
     selection: Range;
     revision: number;
     follow: boolean;
+    review?: boolean;
     serial: number;
   };
 type Undo = Snapshot & Range & { original: string; revision: number };
@@ -84,7 +85,11 @@ export function useDraftEditor({
   const [dismissed, dismiss] = useState<Snapshot>();
   const [range, select] = useState<Range & { text: string }>();
   const selection = range?.text === text ? range : undefined;
-  const [invalid, reject] = useState(false);
+  const [rejected, setRejected] = useState<Snapshot>();
+  const invalid =
+    !!rejected && rejected.scope === scope && rejected.text === text;
+  const reject = (failed: boolean) =>
+    setRejected(failed && scope ? { scope, text } : undefined);
   const [composing, compose] = useState(false);
   const undo = useRef<Undo | undefined>(undefined);
   const serial = useRef(0);
@@ -192,14 +197,21 @@ export function useDraftEditor({
         undo.current.revision !== revision.current)
     )
       undo.current = undefined;
+    if (rejected && !invalid) setRejected(undefined);
     if (range && !selection) select(undefined);
     if (dismissed && !suppressed) dismiss(undefined);
     if (intent && (!active || revision.current !== intent.revision)) {
       setIntent(undefined);
       return;
     }
+    // Following an existing preview does not authorize replacing the draft.
+    if (active?.follow && result) {
+      setIntent(undefined);
+      return;
+    }
     if (
       active &&
+      !active.review &&
       ready &&
       el === document.activeElement &&
       document.hasFocus() &&
@@ -241,9 +253,9 @@ export function useDraftEditor({
         }
       }
     }
+    const full = start === 0 && end === text.length;
     reject(false);
     focus();
-    const full = start === 0 && end === text.length;
     if (full && !active && ready) {
       replace({ start, end }, value);
       return;
@@ -256,7 +268,8 @@ export function useDraftEditor({
       end,
       revision: revision.current,
       selection: { start: el.selectionStart, end: el.selectionEnd },
-      follow: full && !active && !!tx.pending,
+
+      follow: full && !!context?.preview && !result,
       serial: ++serial.current,
     });
   }
@@ -311,8 +324,13 @@ export function useDraftEditor({
     if (
       plain &&
       e.key === "Tab" &&
+      editor.current &&
+      (editor.current.selectionStart === editor.current.selectionEnd ||
+        (editor.current.selectionStart === 0 &&
+          editor.current.selectionEnd === text.length)) &&
       ready &&
-      !active &&
+      (!active ||
+        (active.review && active.start === 0 && active.end === text.length)) &&
       !invalid &&
       !suppressed &&
       !tx.downloading &&
@@ -408,8 +426,28 @@ export function useDraftEditor({
       </p>
     ) : scope && !suppressed && !composing ? (
       <DraftTranslation
+        showTab={
+          (!selection ||
+            (selection.start === 0 && selection.end === text.length)) &&
+          (!active ||
+            !!(
+              active.review &&
+              active.start === 0 &&
+              active.end === text.length
+            )) &&
+          !invalid &&
+          !suppressed &&
+          !tx.downloading &&
+          !tx.pending
+        }
         text={input}
-        tx={tx}
+        tx={{
+          ...tx,
+          request: (show) => {
+            if (active && show) setIntent({ ...active, review: true });
+            tx.request(show);
+          },
+        }}
         focusEditor={focus}
         apply={() => replace(active ?? { start: 0, end: text.length }, value)}
         unsafe={result?.status === 0 && !safe}

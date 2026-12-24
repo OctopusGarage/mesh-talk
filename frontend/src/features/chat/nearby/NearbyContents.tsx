@@ -561,23 +561,21 @@ export default function NearbyContents({
       // The bookmark record may exist before its offline body is available.
       const saved = await readWithDeadline(() =>
         c.api.favorite(p.author, p.id),
-      ).catch(() => null);
-      if (
-        valid() &&
-        saved &&
-        saved.post.id === p.id &&
-        saved.post.author === p.author
-      )
-        setNotice(
-          saved.withdrawn
-            ? "nearby.removedByAuthor"
-            : saved.saved_revision == null || saved.body == null
-              ? "nearby.savedPending"
-              : saved.current === false ||
-                  saved.saved_revision !== saved.post.revision
-                ? "nearby.olderCopy"
-                : "nearby.savedComplete",
-        );
+      ).catch(() => undefined);
+      if (!valid()) return;
+      if (saved === null) return setNotice("nearby.savedGone");
+      if (!saved || saved.post.id !== p.id || saved.post.author !== p.author)
+        return setNotice("nearby.receiptFailed");
+      setNotice(
+        saved.withdrawn
+          ? "nearby.removedByAuthor"
+          : saved.saved_revision == null || saved.body == null
+            ? "nearby.savedPending"
+            : saved.current === false ||
+                saved.saved_revision !== saved.post.revision
+              ? "nearby.olderCopy"
+              : "nearby.savedComplete",
+      );
     });
   const browse = (
     author: string | null,
@@ -633,6 +631,8 @@ export default function NearbyContents({
       const result = await context.api
         .read(post.device, post.id, post.author)
         .catch((e: unknown) => {
+          if (context.current())
+            focusAfterRead.current = post.author + ":" + post.id;
           if (!unavailablePost(errorMessage(e))) throw e;
           if (context.current()) setFailedRead(post.author + ":" + post.id);
           return null;
@@ -789,6 +789,8 @@ export default function NearbyContents({
     receiptVersion.current++;
     setNotice((old) =>
       [
+        "nearby.savedGone",
+        "nearby.receiptFailed",
         "nearby.savedPending",
         "nearby.savedComplete",
         "nearby.olderCopy",
@@ -889,7 +891,7 @@ export default function NearbyContents({
     screen === "reader"
       ? selected?.post.author + ":" + selected?.post.id
       : screen;
-  const position = useRef({ list: 0, panel: 0, key: "" });
+  const position = useRef({ list: 0, panel: 0, key: "", anchor: "", inset: 0 });
   const restorePosition = useRef(false);
   const restoreList = useRef(false);
   const beforeSaved = useRef<typeof position.current | null>(null);
@@ -900,7 +902,18 @@ export default function NearbyContents({
       return;
     }
     if (restoreList.current && list.current?.clientHeight) {
-      list.current.scrollTop = position.current.list;
+      const pane = list.current;
+      const row =
+        position.current.anchor &&
+        Array.from(
+          pane.querySelectorAll<HTMLElement>("[data-forum-focus]"),
+        ).find((el) => el.dataset.forumFocus === position.current.anchor);
+      pane.scrollTop = row
+        ? pane.scrollTop +
+          row.getBoundingClientRect().top -
+          pane.getBoundingClientRect().top -
+          position.current.inset
+        : position.current.list;
       // The loading panel becomes display:contents when the list arrives.
       // Transfer fallback focus before Chromium drops it onto document.body.
       if (
@@ -928,6 +941,17 @@ export default function NearbyContents({
       editorSelection.current = null;
     }
   }, [draft]);
+  const focusAfterRead = useRef("");
+  useLayoutEffect(() => {
+    if (busy || !focusAfterRead.current) return;
+    const key = focusAfterRead.current;
+    focusAfterRead.current = "";
+    if (document.activeElement !== document.body || !list.current) return;
+    const row = Array.from(
+      list.current.querySelectorAll<HTMLElement>("[data-forum-focus]"),
+    ).find((el) => el.dataset.forumFocus === key);
+    (row ?? list.current).focus({ preventScroll: true });
+  }, [busy, failedRead]);
   const previousScreen = useRef<string>("");
   const returnTarget = useRef("");
   useEffect(() => {
@@ -1184,6 +1208,7 @@ export default function NearbyContents({
           {savedOpen && view.current && (
             <Activity mode={connected ? "visible" : "hidden"}>
               <NearbySavedPanel
+                returnToReader={!!(selected && post)}
                 posts={board?.posts}
                 onStopped={({ author, id }) => {
                   const stop = (p: NearbyPost) =>
@@ -1647,8 +1672,20 @@ export default function NearbyContents({
           <div
             ref={list}
             onScroll={(event) => {
-              if (event.currentTarget.clientHeight)
-                position.current.list = event.currentTarget.scrollTop;
+              const pane = event.currentTarget;
+              if (!pane.clientHeight) return;
+              position.current.list = pane.scrollTop;
+              const bounds = pane.getBoundingClientRect();
+              const row = Array.from(
+                pane.querySelectorAll<HTMLElement>("[data-forum-focus]"),
+              ).find((el) => {
+                const rect = el.getBoundingClientRect();
+                return rect.bottom > bounds.top && rect.top < bounds.bottom;
+              });
+              position.current.anchor = row?.dataset.forumFocus ?? "";
+              position.current.inset = row
+                ? row.getBoundingClientRect().top - bounds.top
+                : 0;
             }}
             tabIndex={-1}
             className={

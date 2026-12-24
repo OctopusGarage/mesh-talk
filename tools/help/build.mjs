@@ -2,7 +2,7 @@ import { mkdir, writeFile, copyFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { loadHelp, helpCategories } from "./load.mjs";
-import { renderMarkdown, escapeHtml as e } from "./render.mjs";
+import { articleSections, renderMarkdown, escapeHtml as e } from "./render.mjs";
 import {
   publicationBase,
   sitemap,
@@ -19,47 +19,6 @@ function navigation(data, id) {
         : "";
     })
     .join("");
-}
-// Derive section anchors from already escaped renderer output. Duplicate titles
-// receive stable suffixes, and existing inline formatting stays intact.
-function articleSections(body) {
-  const used = new Set();
-  const sections = [];
-  const entities = {
-    "&amp;": "&",
-    "&lt;": "<",
-    "&gt;": ">",
-    "&quot;": '"',
-    "&#39;": "'",
-  };
-  const html = body.replace(/<h([23])>(.*?)<\/h\1>/g, (_, level, label) => {
-    // Remove only formatting emitted by our renderer, then escape the visible
-    // label at its output boundary. Tag removal is not an HTML sanitizer.
-    const text = label.replace(
-      /<\/?(?:strong|code)>|<a href="[^"]*">|<\/a>/g,
-      "",
-    );
-    const visible = text.replace(
-      /&(?:amp|lt|gt|quot|#39);/g,
-      (entity) => entities[entity],
-    );
-    const slug =
-      text
-        .replace(/&[^;]+;/g, "-")
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-|-$/g, "") || "section";
-    let id = slug,
-      suffix = 2;
-    while (used.has(id)) id = `${slug}-${suffix++}`;
-    used.add(id);
-    if (level === "2") sections.push(`<a href="#${id}">${e(visible)}</a>`);
-    return `<h${level} id="${id}">${label}</h${level}>`;
-  });
-  const contents = sections.length
-    ? `<nav class="article-contents" aria-label="On this page"><p>On this page</p>${sections.join("")}</nav>`
-    : "";
-  return { html, contents };
 }
 function page(
   data,

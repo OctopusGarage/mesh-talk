@@ -95,7 +95,13 @@ it("loads local notices on request, retries failures, and returns focus to About
     expect(entry.getAttribute("aria-expanded")).toBe("false");
     await click(entry);
     expect(dialog().textContent).toContain(catalog.texts[0]);
+    openUrl.mockRejectedValueOnce(new Error("offline"));
     await click(button("https://example.org"));
+    expect(dialog().querySelector('[role="alert"]')?.textContent).toContain(
+      "https://example.org",
+    );
+    await click(button("Retry"));
+    expect(dialog().querySelector('[role="alert"]')).toBeNull();
     expect(openUrl).toHaveBeenCalledWith("https://example.org");
     await click(entry);
     expect(dialog().textContent).not.toContain(catalog.texts[0]);

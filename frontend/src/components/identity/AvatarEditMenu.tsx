@@ -45,18 +45,19 @@ export function AvatarEditMenu({
   const [open, setOpen] = useState(false);
   const [cropFile, setCropFile] = useState<File | null>(null);
   const [gallery, setGallery] = useState(false);
-  const [saveFailed, setSaveFailed] = useState(false);
+  const [pickFailed, setPickFailed] = useState(false);
   const [failedChoice, setFailedChoice] = useState<{
     dataUrl: string | null;
   } | null>(null);
   const attempt = useRef(0);
+  const saveAttempt = useRef(0);
   const viewLifetime = useRef({ active: true });
   const currentId = useRef(id);
   currentId.current = id;
   useEffect(() => {
     const lifetime = { active: true };
     viewLifetime.current = lifetime;
-    setSaveFailed(false);
+    setPickFailed(false);
     setFailedChoice(null);
     setCropFile(null);
     setGallery(false);
@@ -79,25 +80,25 @@ export function AvatarEditMenu({
   const setAvatar = useAvatars((s) => s.setAvatar);
 
   const save = async (dataUrl: string | null) => {
-    const request = ++attempt.current;
+    attempt.current++;
+    const request = ++saveAttempt.current;
     const lifetime = viewLifetime.current;
     const lease = captureRuntimeOwner();
     const target = id;
-    setSaveFailed(false);
+    setPickFailed(false);
     setFailedChoice(null);
     setOpen(false);
     try {
       await setAvatar(target, dataUrl);
     } catch {
       if (
-        request !== attempt.current ||
+        request !== saveAttempt.current ||
         !lifetime.active ||
         !lease.current() ||
         currentId.current !== target
       )
         return;
       setFailedChoice({ dataUrl });
-      setSaveFailed(true);
       setOpen(true);
     }
   };
@@ -106,8 +107,7 @@ export function AvatarEditMenu({
     const lifetime = viewLifetime.current;
     const lease = captureRuntimeOwner();
     const target = id;
-    setSaveFailed(false);
-    setFailedChoice(null);
+    setPickFailed(false);
     setOpen(false);
     try {
       const file = await pickImageFile();
@@ -126,7 +126,7 @@ export function AvatarEditMenu({
         lease.current() &&
         currentId.current === target
       ) {
-        setSaveFailed(true);
+        setPickFailed(true);
         setOpen(true);
       }
     }
@@ -191,8 +191,7 @@ export function AvatarEditMenu({
               type="button"
               onClick={() => {
                 attempt.current++;
-                setSaveFailed(false);
-                setFailedChoice(null);
+                setPickFailed(false);
                 setOpen(false);
                 setGallery(true);
               }}
@@ -222,20 +221,23 @@ export function AvatarEditMenu({
               )}
             </button>
           )}
-          {saveFailed && (
+          {pickFailed && (
+            <p role="alert" className="px-2.5 py-2 text-xs text-destructive">
+              {t("avatar.decodeFailed")}
+            </p>
+          )}
+          {failedChoice && (
             <div className="border-t border-border px-2.5 py-2">
               <p role="alert" className="text-xs text-destructive">
                 {t("avatar.saveFailed")}
               </p>
-              {failedChoice && (
-                <button
-                  type="button"
-                  className="mt-2 text-xs font-medium underline"
-                  onClick={() => void save(failedChoice.dataUrl)}
-                >
-                  {t("privacy.retry")}
-                </button>
-              )}
+              <button
+                type="button"
+                className="mt-2 text-xs font-medium underline"
+                onClick={() => void save(failedChoice.dataUrl)}
+              >
+                {t("privacy.retry")}
+              </button>
             </div>
           )}
         </PopoverContent>

@@ -151,6 +151,7 @@ export function DriveNetwork({
   const failedPages = useEffectEvent(() => failed);
   const [restoring, setRestoring] = useState(false);
   const [sharingOff, setSharingOff] = useState(false);
+  const [unscanned, setUnscanned] = useState(false);
   const [sourceCount, setSourceCount] = useState(0);
   const [pending, setPending] = useState(0);
   const [running, setRunning] = useState(false);
@@ -168,6 +169,7 @@ export function DriveNetwork({
   const session = useRef<{
     owner: string;
     epoch: number;
+    initial: Set<string>;
     queue: Cursor[];
     disabled: Map<string, string>;
     files: Map<string, Row>;
@@ -184,9 +186,27 @@ export function DriveNetwork({
     let active = true;
     let reading = false;
     const pane = heading.current?.parentElement;
-    function userScroll() {
+    let scrollOrigin: number | undefined;
+    function commitScroll() {
+      if (scrollOrigin === undefined || pane?.scrollTop === scrollOrigin)
+        return;
+      scrollOrigin = undefined;
       anchor.current = null;
       scroll.current = 0;
+    }
+    function userScroll(event?: Event) {
+      if (
+        event?.type === "pointerdown" &&
+        (event.target !== pane ||
+          !pane ||
+          !(event instanceof PointerEvent) ||
+          event.clientX <
+            pane.getBoundingClientRect().left +
+              pane.clientLeft +
+              pane.clientWidth)
+      )
+        return;
+      scrollOrigin = pane?.scrollTop;
     }
     function scrollKey(event: KeyboardEvent) {
       if (
@@ -202,6 +222,7 @@ export function DriveNetwork({
       )
         userScroll();
     }
+    pane?.addEventListener("scroll", commitScroll);
     pane?.addEventListener("wheel", userScroll, { passive: true });
     pane?.addEventListener("touchmove", userScroll, { passive: true });
     pane?.addEventListener("pointerdown", userScroll);
@@ -213,6 +234,7 @@ export function DriveNetwork({
       session.current = {
         owner,
         epoch,
+        initial: new Set(available.map(originKey)),
         queue: available,
         disabled: new Map(),
         files: new Map(),
@@ -234,6 +256,9 @@ export function DriveNetwork({
     }
     setSharingOff(disabled.size > 0);
     setSourceCount(eligible.size);
+    setUnscanned(
+      available.some((c) => !session.current!.initial.has(originKey(c))),
+    );
     const reconcile = (c: Cursor) => {
       const current = eligible.get(c.device);
       return current?.source === c.source
@@ -288,6 +313,7 @@ export function DriveNetwork({
     setRestoring(queue.some((c) => c.recheck));
     setPending(queue.length);
     setRunning(false);
+    stalled.current = undefined;
     setWaiting(false);
 
     // Recover only an interrupted or failed first page. Never admit a new
@@ -343,6 +369,10 @@ export function DriveNetwork({
       // Capture the retirement, not the mutable membership of the next visit.
       setRows((old) => old.filter((row) => !retired.has(row.origin.device)));
       setFailed((old) => old.filter((c) => !retired.has(c.device)));
+      if (stalled.current && retired.has(stalled.current.device)) {
+        stalled.current = undefined;
+        setWaiting(false);
+      }
       setPending(queue.length);
       setRestoring(queue.some((c) => c.recheck));
       selectSource((old) =>
@@ -429,6 +459,7 @@ export function DriveNetwork({
           if (previous) await readWithDeadline(() => previous);
         } catch {
           if (!active) return;
+          if (retry && !valid(retry)) break;
           stalled.current = retry;
           setWaiting(true);
           break;
@@ -436,6 +467,7 @@ export function DriveNetwork({
         while (active && !isRefreshVisible())
           await waitForDriveWindow(windowWait.signal);
         if (!active) return;
+        stalled.current = undefined;
         setWaiting(false);
         const cursor = retry ?? queue[0];
         if (!cursor || !valid(cursor)) break;
@@ -511,11 +543,14 @@ export function DriveNetwork({
       unsubscribe();
       cancelPublish?.();
       windowWait.abort();
+      pane?.removeEventListener("scroll", commitScroll);
       pane?.removeEventListener("wheel", userScroll);
       pane?.removeEventListener("touchmove", userScroll);
       pane?.removeEventListener("pointerdown", userScroll);
       pane?.removeEventListener("keydown", scrollKey);
-      if (pane) {
+      // A second suspension may occur before the original page returns.
+      // Preserve that row until revalidation finishes or the user navigates.
+      if (pane && !anchor.current) {
         scroll.current = pane.scrollTop;
         const top = pane.getBoundingClientRect().top;
         const first = Array.from(
@@ -533,12 +568,25 @@ export function DriveNetwork({
   }, [owner, epoch, t]);
   useLayoutEffect(() => {
     const pane = heading.current?.parentElement;
-    if (!pane || running || !rows.length || busy) return;
+    if (!pane || running || busy || waiting) return;
+    if (!rows.length) {
+      resumeWorkspaceRow(pane, !!failed.length);
+      return;
+    }
     if (anchor.current) {
       const row = Array.from(
         pane.querySelectorAll<HTMLElement>("[data-drive-file]"),
       ).find((row) => row.dataset.driveFile === anchor.current?.key);
-      if (!row && session.current?.queue.some((c) => c.recheck)) return;
+      if (
+        !row &&
+        (session.current?.queue.some((c) => c.recheck) ||
+          failed.some(
+            (c) =>
+              JSON.stringify([c.source, c.device, c.offset]) ===
+              anchor.current?.page,
+          ))
+      )
+        return;
       if (row)
         pane.scrollTop +=
           row.getBoundingClientRect().top -
@@ -548,8 +596,11 @@ export function DriveNetwork({
       if (!session.current?.queue.some((c) => c.recheck)) anchor.current = null;
     } else if (scroll.current) pane.scrollTop = scroll.current;
     scroll.current = 0;
-    resumeWorkspaceRow(pane);
-  }, [running, rows, busy]);
+    resumeWorkspaceRow(
+      pane,
+      !!failed.length || session.current?.queue.some((c) => c.recheck),
+    );
+  }, [running, rows, busy, failed, waiting]);
   const label = useCallback(
     (o: Origin) =>
       o.source === own ? t("meshDrive.linked") + " · " + o.label : o.label,
@@ -651,6 +702,7 @@ export function DriveNetwork({
         </Button>
         <Input
           autoFocus
+          data-workspace-row="network-search"
           className="col-span-2 row-start-2 min-w-0 @[520px]:col-auto @[520px]:row-auto"
           type="search"
           aria-label={t("meshDrive.findLoaded")}
@@ -760,6 +812,7 @@ export function DriveNetwork({
         </Button>
       )}
       <div role="status" className="text-sm text-muted-foreground">
+        {unscanned && <p>{t("meshDrive.newSources")}</p>}
         {!sourceCount && sharingOff
           ? null
           : !copies.count && !pending && !running
@@ -775,6 +828,7 @@ export function DriveNetwork({
             variant="outline"
             size="sm"
             disabled={busy}
+            data-restore-results=""
             onClick={() => launch.current()}
           >
             {t("meshDrive.resumeListing")}
@@ -787,7 +841,13 @@ export function DriveNetwork({
           {t("meshDrive.listingBusy")}{" "}
           <Button
             disabled={busy || running}
-            onClick={() => launch.current(stalled.current)}
+            data-restore-results=""
+            onClick={() => {
+              heading.current
+                ?.closest<HTMLElement>('[data-active-workspace="true"]')
+                ?.focus({ preventScroll: true });
+              launch.current(stalled.current);
+            }}
           >
             {t("common.retry")}
           </Button>
@@ -807,6 +867,30 @@ export function DriveNetwork({
           <DisclosureSummary className="cursor-pointer font-medium">
             {t("meshDrive.failedListings", { count: failed.length })}
           </DisclosureSummary>
+          {!!rows.length && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                const pane = heading.current?.parentElement;
+                if (!pane) return;
+                anchor.current = null;
+                scroll.current = 0;
+                resumeWorkspaceRow(pane, false);
+                const row =
+                  pane.querySelector<HTMLElement>("[data-drive-file]");
+                row?.scrollIntoView({ block: "nearest" });
+                (
+                  row?.querySelector<HTMLElement>(
+                    "button:not(:disabled),a[href]",
+                  ) ??
+                  pane.closest<HTMLElement>('[data-active-workspace="true"]')
+                )?.focus({ preventScroll: true });
+              }}
+            >
+              {t("meshDrive.resumeTop")}
+            </Button>
+          )}
           {failed.map((c) => (
             <div
               key={JSON.stringify([c.source, c.device, c.offset])}
@@ -814,8 +898,11 @@ export function DriveNetwork({
             >
               <SourceAvatar source={c.source} device={c.device} />
               <div className="min-w-0 flex-1 basis-32">
-                <div className="truncate font-medium" title={label(c)}>
-                  {failed.length === 1 && c.peerName ? c.peerName : label(c)}
+                <div
+                  className="font-medium [overflow-wrap:anywhere]"
+                  title={label(c)}
+                >
+                  {label(c)}
                 </div>
                 <p className="text-muted-foreground">
                   {t("meshDrive." + c.issue)}
@@ -825,7 +912,15 @@ export function DriveNetwork({
                 variant="outline"
                 size="sm"
                 disabled={running || busy}
-                onClick={() => launch.current(c)}
+                data-restore-results=""
+                onClick={(event) => {
+                  const trigger = event.currentTarget;
+                  if (document.activeElement === trigger)
+                    trigger
+                      .closest<HTMLElement>('[data-active-workspace="true"]')
+                      ?.focus({ preventScroll: true });
+                  launch.current(c);
+                }}
                 aria-label={
                   t("common.retry") +
                   " · " +
@@ -845,6 +940,7 @@ export function DriveNetwork({
       )}
       {!running &&
         !matches.length &&
+        !unscanned &&
         !waiting &&
         !error &&
         !failed.length &&
@@ -944,7 +1040,9 @@ export function DriveNetwork({
                           source={r.origin.source}
                           device={r.origin.device}
                         />{" "}
-                        <span className="truncate">{label(r.origin)}</span>
+                        <span className="min-w-0 [overflow-wrap:anywhere]">
+                          {label(r.origin)}
+                        </span>
                       </button>
                       {r.file.name !== file.name && (
                         <bdi className="min-w-0 max-w-full [overflow-wrap:anywhere]">

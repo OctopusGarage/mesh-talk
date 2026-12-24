@@ -20,7 +20,34 @@ test("replaces reaction pages and removes an owned reaction outside the inline p
   await expect(
     dialog.getByRole("button", { name: /Add reaction-/ }),
   ).toHaveCount(128);
+  await page.evaluate(() => {
+    const ipc = (
+      window as unknown as {
+        __TAURI_INTERNALS__: {
+          invoke: (
+            cmd: string,
+            args: Record<string, unknown>,
+          ) => Promise<unknown>;
+        };
+      }
+    ).__TAURI_INTERNALS__;
+    const invoke = ipc.invoke;
+    ipc.invoke = (cmd, args) => {
+      if (cmd === "owner_reaction_summaries" && args?.cursor === "mock:128") {
+        ipc.invoke = invoke;
+        return Promise.reject(new Error("Page temporarily unavailable"));
+      }
+      return invoke.call(ipc, cmd, args);
+    };
+  });
   await dialog.getByRole("button", { name: "Next page", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toContainText(
+    "Page temporarily unavailable",
+  );
+  await expect(
+    dialog.getByRole("button", { name: "Start over" }),
+  ).toBeEnabled();
+  await dialog.getByRole("button", { name: "Retry", exact: true }).click();
   await expect(
     dialog.getByRole("button", { name: /Add reaction-/ }),
   ).toHaveCount(71);
@@ -79,6 +106,9 @@ test("exact search context permits reaction inspection and paging without mutati
     .getByTestId("message-bubble")
     .filter({ hasText: "hey, welcome to the mesh" });
   // This is a read-only exact context within an otherwise writable chat.
+  const inline = bubble.getByTestId("reaction-chip").first();
+  await expect(inline).toBeDisabled();
+  await expect(inline).toHaveAccessibleName(/reaction-.*you haven’t reacted/);
   await bubble.locator("[data-context-menu]").click({ button: "right" });
   await expect(page.getByTestId("msg-react")).toHaveAttribute(
     "data-disabled",
@@ -89,7 +119,9 @@ test("exact search context permits reaction inspection and paging without mutati
   );
   await page.getByTestId("msg-more-reactions").click();
   const dialog = page.getByTestId("reaction-summary-dialog");
-  const additions = dialog.getByRole("button", { name: /Add reaction-/ });
+  const additions = dialog.getByRole("button", {
+    name: /reaction-.*you haven’t reacted/,
+  });
   await expect(additions).toHaveCount(128);
   const next = dialog.getByRole("button", { name: "Next page", exact: true });
   await expect(next).toBeEnabled();
@@ -101,7 +133,7 @@ test("exact search context permits reaction inspection and paging without mutati
   await expect(additions.first()).toBeDisabled();
   await expect(
     dialog.getByRole("button", {
-      name: "Remove your reaction-199 reaction",
+      name: "reaction-199 · 2, including you",
       exact: true,
     }),
   ).toBeDisabled();
@@ -121,4 +153,34 @@ test("exact search context permits reaction inspection and paging without mutati
     "data-disabled",
   );
   await page.keyboard.press("Escape");
+});
+
+test("group counts open without changing participation or listing names", async ({
+  page,
+}) => {
+  await enterChat(page, "reaction-counts", "/?data=reactions-paged");
+  await page.getByTestId("conversation-row-chan_team_dddd4444").click();
+  const count = page.getByTestId("reaction-count");
+  await expect(count).toHaveAccessibleName("👍 · 3, including you");
+  await count.focus();
+  await page.keyboard.press("Enter");
+  const dialog = page.getByTestId("reaction-summary-dialog");
+  const mine = dialog.getByRole("button", { name: "Remove your 👍 reaction" });
+  await expect(mine).toHaveAttribute("aria-pressed", "true");
+  await expect(mine).toHaveAccessibleDescription("3");
+  await expect(dialog).not.toContainText(/bob|carol|device_|acc_/i);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(count).toBeFocused();
+  await expect(count).toHaveText("3");
+  await count.click();
+  await mine.click();
+  const add = dialog.getByRole("button", { name: "Add 👍 reaction" });
+  await expect(add).toHaveAttribute("aria-pressed", "false");
+  await expect(add).toHaveAccessibleDescription("2");
+  await page.keyboard.press("Escape");
+  await expect(count).toHaveAccessibleName("👍 · 2, you haven’t reacted");
+  await page.getByTestId("conversation-row-acc_bob_bbbb2222").click();
+  await expect(page.getByTestId("reaction-count").first()).toHaveText("1");
+  await expect(dialog).toBeHidden();
 });

@@ -73,7 +73,10 @@ const click = async (label: string) =>
     [...host.querySelectorAll("button")]
       .find(
         (b) =>
-          b.textContent === label || b.getAttribute("aria-label") === label,
+          b.textContent === label ||
+          (label === "groupVoice.play" &&
+            b.textContent?.startsWith(label + " · ")) ||
+          b.getAttribute("aria-label") === label,
       )!
       .click(),
   );
@@ -131,6 +134,7 @@ it("keeps a visible join action from starting another meeting at expiry", async 
     expect(f.join).toHaveBeenCalledWith(invite, "me", "owner", []);
     expect(f.start).not.toHaveBeenCalled();
     await act(async () => vi.advanceTimersByTime(1000));
+    expect(host.textContent).toContain("groupVoice.expired");
     expect(host.querySelector("button")?.getAttribute("aria-label")).toBe(
       "groupVoice.start",
     );

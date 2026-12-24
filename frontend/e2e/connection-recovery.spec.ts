@@ -132,19 +132,19 @@ test("manual endpoint discovery retries after failure and submits a trimmed addr
   await findDevice.click();
   await expect(dialog.getByRole("alert")).toHaveCount(0);
   await expect(dialog.getByRole("status")).toContainText(
-    "Discovery query sent",
+    "Discovery query queued",
   );
   await address.fill("2001:db8::1");
   await expect(dialog.getByRole("status")).toHaveCount(0);
   await findDevice.click();
   await expect(dialog.getByRole("status")).toContainText(
-    "Discovery query sent",
+    "Discovery query queued",
   );
 
   await address.fill("[2001:db8::2]:47500");
   await findDevice.click();
   await expect(dialog.getByRole("status")).toContainText(
-    "Discovery query sent",
+    "Discovery query queued",
   );
 
   const probedEndpoints = await page.evaluate(

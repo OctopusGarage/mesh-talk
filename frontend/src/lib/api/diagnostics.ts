@@ -71,9 +71,20 @@ export const diag = {
     const qualified =
       /^\[([^\]]+)\](?::([0-9]{1,5}))?$/u.exec(address) ??
       /^([^:]+):([0-9]{1,5})$/u.exec(address);
+    const host = qualified?.[1] ?? address;
+    const port =
+      qualified?.[2] === undefined ? undefined : Number(qualified[2]);
+    if (
+      !host ||
+      /[\s/\\]/u.test(host) ||
+      (port !== undefined && (port < 1 || port > 65535)) ||
+      (!qualified && /^[^:]+:[^:]*$/u.test(address))
+    ) {
+      return Promise.reject(new Error("Invalid discovery address or port"));
+    }
     return invoke<void>("probe_peer_endpoint", {
-      host: qualified?.[1] ?? address,
-      port: qualified?.[2] === undefined ? undefined : Number(qualified[2]),
+      host,
+      port,
     });
   },
 };

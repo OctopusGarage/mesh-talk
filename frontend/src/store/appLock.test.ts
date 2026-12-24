@@ -16,6 +16,12 @@ import { useContactPolicy } from "./contactPolicy";
 import { usePrivacy } from "./privacy";
 import { auth } from "@/lib/api/auth";
 
+it("keeps chat locked when a foreground lock check fails", async () => {
+  invoke.mockRejectedValueOnce(new Error("offline"));
+  await useAppLock.getState().refresh();
+  expect(useAppLock.getState().locked).toBe(true);
+  expect(useChat.getState().active).toBeNull();
+});
 it("bounds the lock-status observation used before automatic login", async () => {
   vi.useFakeTimers();
   let finish!: (value: unknown) => void;
@@ -96,6 +102,18 @@ beforeEach(() => {
   invoke.mockResolvedValue(undefined);
 });
 
+it("never unlocks a different native account from a stale renderer", async () => {
+  invoke.mockImplementation(async (command) =>
+    command === "lock_status" ? { id: "replacement" } : undefined,
+  );
+  await useAppLock.getState().refresh();
+  expect(useAppLock.getState().locked).toBe(true);
+  await useAppLock.getState().unlock("password");
+  expect(useAppLock.getState().locked).toBe(true);
+  expect(invoke.mock.calls.some(([command]) => command === "unlock_app")).toBe(
+    false,
+  );
+});
 it("clears session chat and file metadata when locking", async () => {
   await useAppLock.getState().lock();
   const chat = useChat.getState();
@@ -156,4 +174,17 @@ it("keeps a late roster response from restoring locked session data", async () =
   expect(useAppLock.getState().locked).toBe(true);
   expect(useChat.getState().peers).toEqual([]);
   expect(useChat.getState().ready).toBe(false);
+});
+
+it("keeps content covered when the native lock fails and retries before unlocking", async () => {
+  invoke.mockImplementation(async (command: string) => {
+    if (command === "lock_app") throw new Error("lock unavailable");
+  });
+  await useAppLock.getState().lock();
+  expect(useAppLock.getState().locked).toBe(true);
+  await useAppLock.getState().unlock("password");
+  expect(useAppLock.getState().locked).toBe(true);
+  expect(invoke.mock.calls.some(([command]) => command === "unlock_app")).toBe(
+    false,
+  );
 });

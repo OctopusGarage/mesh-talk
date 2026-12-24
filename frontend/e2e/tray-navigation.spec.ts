@@ -9,6 +9,29 @@ for (const [action, dialog] of [
   ["about", "about-dialog"],
   ["help", "help-dialog"],
 ] as const) {
+  test(`tray ${action} opens over a single-pane Forum and returns to it`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 780, height: 650 });
+    await enterChat(page);
+    const forum = page.getByRole("button", { name: "Forum", exact: true });
+    await forum.click();
+    const surface = page.getByRole("main", { name: "Forum" });
+    await expect(surface).toBeVisible();
+    await forum.focus();
+    await page.evaluate(
+      (payload) =>
+        (
+          window as unknown as { __mockEmit: (e: string, p: unknown) => void }
+        ).__mockEmit("tray-navigate", [payload, 81]),
+      action,
+    );
+    await expect(page.getByTestId(dialog)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId(dialog)).not.toBeVisible();
+    await expect(surface).toBeVisible();
+    await expect(forum).toBeFocused();
+  });
   test(`tray ${action} opens its existing dialog`, async ({ page }) => {
     await enterChat(page);
     await page.evaluate((payload) => {
@@ -31,6 +54,7 @@ test("About opens before sign-in and returns to the login screen", async ({
 }) => {
   await page.goto("/");
   await expect(page.getByTestId("login-help")).toBeVisible();
+  await page.getByTestId("login-help").focus();
   await page.evaluate(() => {
     (
       window as unknown as {
@@ -44,6 +68,7 @@ test("About opens before sign-in and returns to the login screen", async ({
   ).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(about).toBeHidden();
+  await expect(page.getByTestId("login-help")).toBeFocused();
   await expect(page.getByTestId("login-help")).toBeVisible();
 });
 
@@ -244,4 +269,52 @@ test("tray diagnostics releases resource sampling when closed", async ({
     })
     .toBe("stop:7");
   expect((await calls()).slice(0, 2)).toEqual(["start", "sample:7:false"]);
+});
+test("tray reuses settings already opened from the sidebar", async ({
+  page,
+}) => {
+  await enterChat(page);
+  await page.getByTestId("sidebar-overflow").click();
+  await page.getByTestId("sidebar-nav-settings").click();
+  const settings = page.getByTestId("settings-dialog");
+  await expect(settings).toBeVisible();
+  await page.evaluate(() =>
+    (
+      window as unknown as {
+        __mockEmit: (name: string, target: string) => void;
+      }
+    ).__mockEmit("tray-navigate", "settings"),
+  );
+  await expect(settings).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(settings).toHaveCount(0);
+  await expect(page.getByTestId("sidebar-overflow")).toBeFocused();
+});
+
+test("a rejected hide keeps the editor usable and announces the tray retry path", async ({
+  page,
+}) => {
+  await enterChat(page);
+  const menu = page.getByTestId("sidebar-overflow");
+  await menu.focus();
+  const result = (ok: boolean) =>
+    page.evaluate(
+      (value) =>
+        (
+          window as unknown as {
+            __mockEmit: (event: string, value: boolean) => void;
+          }
+        ).__mockEmit("main-window-hide-result", value),
+      ok,
+    );
+  await result(false);
+  const error = page.getByRole("alert").filter({ hasText: "Couldn’t hide" });
+  await expect(error).toContainText("Choose Hide");
+  await error.getByRole("button").click();
+  await expect(error).toHaveCount(0);
+  await expect(menu).toBeVisible();
+  await result(false);
+  await expect(error).toBeVisible();
+  await result(true);
+  await expect(error).toHaveCount(0);
 });

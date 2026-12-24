@@ -421,7 +421,7 @@ export function PermissionsPage({ controller }: SettingsPageProps) {
               key={target}
               id={"permission-" + target}
               title={t("permissions." + target)}
-              desc={t("permissions.off")}
+              desc={t("notificationPermission.unknown")}
               control={
                 <PermissionLink target={target} compact status="unknown" />
               }

@@ -104,8 +104,22 @@ test("publishes Markdown with selected and pasted images and opens its saved cop
         case "nearby_clear_cache":
           remote = null;
           return;
-        case "nearby_favorites":
-          return [saved ? [{ ...saved, body: null, images: [] }] : [], false];
+        case "nearby_favorites": {
+          if (!saved) return [[], false];
+          const copy = { ...saved, body: null, images: [] };
+          const fillers = Array.from(
+            { length: args.offset ? 16 : 32 },
+            (_, index) => ({
+              ...copy,
+              post: {
+                ...copy.post,
+                id: "page-" + args.offset + "-" + index,
+                preview: "Other saved post " + index,
+              },
+            }),
+          );
+          return args.offset ? [[...fillers, copy], false] : [fillers, true];
+        }
         case "nearby_favorite":
           if (!remote && rejectFirstOfflineRead) {
             rejectFirstOfflineRead = false;
@@ -292,6 +306,7 @@ test("publishes Markdown with selected and pasted images and opens its saved cop
   await dialog
     .getByRole("button", { name: "Saved posts", exact: true })
     .click();
+  await dialog.getByRole("button", { name: "Next page", exact: true }).click();
   const savedRow = dialog.getByRole("button", { name: /Published by peer/ });
   await expect(savedRow).toBeVisible();
   expect(
@@ -305,6 +320,18 @@ test("publishes Markdown with selected and pasted images and opens its saved cop
     dialog.getByRole("heading", { name: "Image journal" }),
   ).toBeVisible();
   await expect(dialog.getByRole("img", { name: "red.png" })).toBeVisible();
+  await dialog
+    .getByRole("button", { name: "Saved posts", exact: true })
+    .click();
+  await expect(savedRow).toBeFocused();
+  await expect(savedRow).toBeInViewport();
+  await expect(
+    dialog.getByRole("button", { name: "Previous page", exact: true }),
+  ).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(
+    dialog.getByRole("heading", { name: "Image journal" }),
+  ).toBeVisible();
   const note = dialog.locator("textarea");
   const longNote = "Keep this local note".repeat(50);
   await note.fill(longNote);
@@ -448,6 +475,8 @@ test("Forum preserves its two-pane reader and collapses cleanly on narrow screen
         .evaluate((el) => el.contains(document.activeElement)),
     )
     .toBe(true);
+  // Escape goes to the list immediately after leaving the trigger, even
+  // when its hint was still animating during the keyboard transition.
   await page.keyboard.press("Escape");
   await expect(listToggle).toBeFocused();
   await listToggle.click();
@@ -682,11 +711,24 @@ test("split file drops reach only the pane under the pointer", async ({
       { path, cover },
     );
   }
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.evaluate(() =>
+    (
+      window as unknown as {
+        __mockEmit: (name: string, payload: unknown) => void;
+      }
+    ).__mockEmit("tauri://drag-drop", {
+      paths: ["/fixture/no-position.png"],
+      position: {},
+    }),
+  );
   await drop(divider, "/fixture/divider.png");
   await drop(editor, "/fixture/covered.png", true);
   await drop(chat, "/fixture/covered.txt", true);
   await drop(editor, "/fixture/forum.png");
   await drop(chat, "/fixture/chat.txt");
+  expect(errors).toEqual([]);
   await expect
     .poll(() =>
       page.evaluate(() => (window as unknown as { drops: string[] }).drops),

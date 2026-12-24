@@ -11,7 +11,8 @@ const work = vi.hoisted(() => ({
 vi.mock("../../../../tools/help/search.mjs", () => ({
   searchHelp: work.search,
 }));
-vi.mock("../../../../tools/help/render.mjs", () => ({
+vi.mock("../../../../tools/help/render.mjs", async (original) => ({
+  ...(await original<typeof import("../../../../tools/help/render.mjs")>()),
   renderMarkdown: work.render,
 }));
 vi.mock("./helpReaderLoader", () => ({ loadHelpReader: work.load }));
@@ -139,4 +140,46 @@ it("ignores completion after the owning presentation unmounts", async () => {
   await act(async () => resolve(await import("./HelpReader")));
   expect(work.render).not.toHaveBeenCalled();
   expect(document.querySelector('[data-testid="help-dialog"]')).toBeNull();
+});
+
+it("distinguishes external destinations while keeping a no-results article keyboard reachable", async () => {
+  work.render.mockReturnValueOnce(
+    '<a href="first-run.md">Local</a><a href="https://example.org/guide">Guide</a>',
+  );
+  const ui = mount();
+  try {
+    await ui.render(true);
+    const article = document.querySelector<HTMLElement>(
+      '[data-testid="help-article"]',
+    )!;
+    expect(article.tabIndex).toBe(0);
+    const [local, external] = article.querySelectorAll("a");
+    expect(local.hasAttribute("aria-description")).toBe(false);
+    expect(external.getAttribute("aria-description")).toContain("example.org");
+  } finally {
+    await ui.close();
+  }
+});
+
+it("focuses the requested duplicate section without leaving the help dialog", async () => {
+  work.render.mockReturnValue(
+    '<a href="#setup-2">Jump</a><h2>Setup</h2><h2>Setup</h2>',
+  );
+  const ui = mount();
+  const scrollIntoView = vi.fn();
+  try {
+    await ui.render(true);
+    const section = document.querySelector<HTMLElement>(
+      "#help-section-setup-2",
+    )!;
+    section.scrollIntoView = scrollIntoView;
+    await act(async () =>
+      document.querySelector<HTMLAnchorElement>('a[href="#setup-2"]')!.click(),
+    );
+    expect(document.activeElement).toBe(section);
+    expect(scrollIntoView).toHaveBeenCalledOnce();
+  } finally {
+    work.render.mockReturnValue("");
+    await ui.close();
+  }
 });

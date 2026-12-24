@@ -53,9 +53,25 @@ static void fixturePost(pid_t pid, CGEventRef event) {
 }
 #define CGEventPostToPid fixturePost
 
-static int reads;
+static int reads, axWrites;
+static BOOL exerciseAXWrite;
+static AXError fixtureSettable(AXUIElementRef target, CFStringRef key, Boolean *writable) {
+    *writable=exerciseAXWrite && CFEqual(key,kAXSelectedTextAttribute);
+    return kAXErrorSuccess;
+}
+static AXError fixtureWrite(AXUIElementRef target, CFStringRef key, CFTypeRef value) {
+    assert(exerciseAXWrite && CFEqual(key,kAXSelectedTextAttribute) && editSelected==editLine.length);
+    editLine=[(__bridge NSString *)value copy];
+    editSelected=0;
+    axWrites++;
+    return kAXErrorSuccess;
+}
+#define AXUIElementIsAttributeSettable fixtureSettable
+#define AXUIElementSetAttributeValue fixtureWrite
 static AXError fixtureAttribute(AXUIElementRef obj, CFStringRef key, CFTypeRef *value) {
-    if (CFEqual(key,kAXFocusedUIElementAttribute)) *value=CFRetain(obj);
+    if (exerciseAXWrite && CFEqual(key,kAXSelectedTextAttribute)) *value=CFBridgingRetain(editLine);
+    else if (exerciseAXWrite && CFEqual(key,kAXFocusedWindowAttribute)) *value=changedWindow ? CFBridgingRetain(@"other") : CFRetain(obj);
+    else if (CFEqual(key,kAXFocusedUIElementAttribute)) *value=CFRetain(obj);
     else if (CFEqual(key,kAXRoleAttribute)) *value=CFBridgingRetain(@"AXTextArea");
     else if (editLine && CFEqual(key,kAXWindowAttribute)) *value=changedWindow ? CFBridgingRetain(@"changed") : CFRetain(obj);
     else if (editLine && CFEqual(key,kAXInsertionPointLineNumberAttribute)) *value=CFBridgingRetain(@3);
@@ -145,6 +161,26 @@ static NSUInteger fixtureButtons;
 @end
 #define pressedMouseButtons meshFixtureButtons
 #define CGWindowListCopyWindowInfo fixtureWindows
+static dispatch_semaphore_t observerAttempt;
+static int observerFailures;
+void mesh_selection_menu_unavailable(void) {observerFailures++;}
+static BOOL createObserver, rejectNotification;
+static AXError fakeNotification(AXObserverRef ref, AXUIElementRef target, CFStringRef name, void *context) {
+    return rejectNotification ? kAXErrorFailure : kAXErrorSuccess;
+}
+#define AXObserverAddNotification fakeNotification
+static AXError fakeObserver(pid_t pid, AXObserverCallback callback, AXObserverRef *ref) {
+    assert(pid==12345 && callback);
+    dispatch_semaphore_signal(observerAttempt);
+    if (createObserver) return AXObserverCreate(getpid(),callback,ref);
+    return kAXErrorFailure;
+}
+#define AXObserverCreate fakeObserver
+static AXError fixtureHit(AXUIElementRef app,float x,float y,AXUIElementRef *hit) {
+    *hit=(AXUIElementRef)CFRetain(app);
+    return kAXErrorSuccess;
+}
+#define AXUIElementCopyElementAtPosition fixtureHit
 #import "SelectionOverlay.m"
 static NSString *rexDragText(id focus, CGPoint start, CGPoint end) {
     CFRange span;
@@ -155,13 +191,17 @@ bool mesh_open_accessibility_guide(void) { guides++; return true; }
 #include <assert.h>
 bool mesh_selection_unlocked(void){return true;}
 static int requests, replacements, terminalRequests;
+static BOOL failSave;
 static dispatch_semaphore_t saved;
 bool mesh_selection_remember(const char *value) {
     assert(strstr(value,"relay2") && strstr(value,"rev2") && !strstr(value,"等等等"));
+    BOOL ok = !failSave;
     dispatch_semaphore_signal(saved);
-    return true;
+    return ok;
 }
+static BOOL requireLocalTranslation;
 void mesh_selection_translate(uint64_t request, const char *value, const char *target, uint8_t mode, const char *service){
+ if(requireLocalTranslation) assert(!service);
  if(mockCells) {
     assert(request==translationID && !strcmp(value,"text") && !strcmp(target,"zh-Hans") && mode==0);
     terminalRequests++;
@@ -186,6 +226,17 @@ void mesh_selection_translate(uint64_t request, const char *value, const char *t
 @implementation DelayedEditor
 - (NSString *)bundleIdentifier {return @"fixture.editor";}
 @end
+@interface MenuFixture : OpaqueEditor
+@end
+@implementation MenuFixture
+- (pid_t)processIdentifier {return 12345;}
+- (BOOL)isActive {return YES;}
+@end
+@interface WeChatEditor : OpaqueEditor
+@end
+@implementation WeChatEditor
+- (NSString *)bundleIdentifier {return @"com.tencent.xinWeChat";}
+@end
 @interface RexEditor : OpaqueEditor
 @end
 @implementation RexEditor
@@ -205,6 +256,11 @@ static NSEvent *terminalKey(unsigned short code, NSUInteger flags, NSTimeInterva
 }
 static int offers;
 static BOOL simulateVisible;
+@interface FocusedButton : MeshSelectionButton
+@end
+@implementation FocusedButton
+- (BOOL)isAccessibilityFocused {return YES;}
+@end
 @interface HiddenBubble : NSPanel
 @end
 @implementation HiddenBubble
@@ -219,7 +275,7 @@ static BOOL simulateVisible;
 // Intercept the paste boundary so the test never posts input on the desktop.
 - (void)replace:(id)sender {
     assert(self.applyButton.enabled && self.resultView.string.length);
-    if (rexDraft) { [super replace:sender]; return; }
+    if (rexDraft || !trusted || (self.previousDraft.length && sender != self.discardButton)) { [super replace:sender]; return; }
     replacements++;
 }
 - (BOOL)isVisible {return YES;}
@@ -413,9 +469,47 @@ int main(void) {
     assert(NSEqualSizes(bubble.frame.size, NSMakeSize(32,32)));
     bubble = [[HiddenBubble alloc] initWithContentRect:NSMakeRect(0,0,32,32)
         styleMask:NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
+    FocusedButton *focusedButton=[FocusedButton new];
+    [bubble.contentView addSubview:focusedButton];
+    simulateVisible=YES;
+    uint64_t focusedTicket=generation;
+    expireBubble(focusedTicket);
+    assert(generation==focusedTicket);
+    simulateVisible=NO;
+    [focusedButton removeFromSuperview];
     [bubble.contentView addSubview:button];
+    serviceOptions=@{@"choices":@[
+        @{@"label":@"Work",@"host":@"example.test",@"request":@{@"online":@{@"purpose":@{@"selection":@{@"provider":@"relay2"}}}}},
+        @{@"label":@"Home",@"host":@"example.test",@"request":@{@"online":@{@"purpose":@{@"selection":@{@"provider":@"relay3"}}}}}]};
+    preferredService=@"relay2";
+    prepareBubble();
+    assert(needsSelectionReview() && [button.toolTip containsString:@"Review"]);
+    assert([button.toolTip containsString:@"Work · example.test"]);
+    preferredService=@"relay3";
+    prepareBubble();
+    assert([button.toolTip containsString:@"Home · example.test"] && [button.accessibilityLabel isEqual:button.toolTip]);
+    NSString *prefix=[@"a" stringByPaddingToLength:96 withString:@"a" startingAtIndex:0];
+    serviceOptions=@{@"choices":@[
+        @{@"label":[prefix stringByAppendingString:@"work"],@"host":@"example.test"},
+        @{@"label":[prefix stringByAppendingString:@"home"],@"host":@"example.test"}]};
+    HiddenPanel *profilePanel=[HiddenPanel new];
+    [profilePanel loadServices];
+    [profilePanel.service selectItemAtIndex:1];
+    assert([profilePanel.service.accessibilityValue hasSuffix:@"work"]);
+    [profilePanel.service selectItemAtIndex:2];
+    assert([profilePanel.service.accessibilityValue hasSuffix:@"home"]);
+    assert([profilePanel.service.title containsString:@"example.test"]);
+    preferredService=nil;
+    serviceOptions=nil;
     testDelayedPlacement();
+    source=(NSRunningApplication *)[WeChatEditor new];
+    offer(NSMakePoint(100,100));
+    assert(offerNeedsReview && copyOnly && !requests && [button.toolTip containsString:@"Review"]);
+    dismiss();
+    offers=0;
     source=(NSRunningApplication *)[OpaqueEditor new];
+    assert(editorAtPoint(@"editorA",@"editorA",NSMakePoint(53,200),900));
+    assert(!editorAtPoint(@"editorA",@"editorB",NSMakePoint(-500,200),900));
     lastEditorPID=getpid();
     lastEditorPoint=NSMakePoint(NSMidX(NSScreen.mainScreen.frame),NSMidY(NSScreen.mainScreen.frame));
     offerSelectionAction(nil,YES);
@@ -555,7 +649,9 @@ int main(void) {
     assert(!rexDragText(focus,a,CGPointMake(50000,33)));
     mockCells=NO;
     // Exercise the icon click with no AXSelectedText and no clipboard copy.
-    // A click authorizes one translation, even when only the visible cells resolve.
+    // A cell estimate needs explicit review even after selecting an online service.
+    serviceOptions=@{@"scope":@"session",@"preferred":@"google",@"choices":@[@{@"label":@"Google",@"host":@"Google",@"request":@{@"online":@{@"purpose":@{@"selection":@{@"provider":@"google"}}}}}],@"languages":@{}};
+    preferredService=@"google";
     mockCells=YES;
     source=(NSRunningApplication *)[RexEditor new];
     assistant=[HiddenPanel new];
@@ -568,9 +664,17 @@ int main(void) {
     while (busy && deadline.timeIntervalSinceNow > 0)
         [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:deadline];
     assert(!busy && [assistant.inputView.string isEqual:@"text"] && !requests);
-    assert(assistant.applyButton.hidden && !assistant.runButton.enabled && !reviewCapture);
+    assert(assistant.applyButton.hidden && assistant.runButton.enabled && reviewCapture);
+    assert([assistant.language.accessibilityHelp containsString:@"zh-Hans"]);
+    [assistant changeTarget:nil];
+    assert(!terminalRequests && assistant.pendingReview && assistant.service.indexOfSelectedItem==1);
+    [assistant run:nil];
     assert(assistant.inputView.editable && terminalRequests==1 && reads==readsBeforeClick);
+    uint64_t reviewedRequest=translationID;
     dismiss();
+    mesh_selection_translated(reviewedRequest,0,"late Google response");
+    drainReplies();
+    preferredService=nil;
     source=(NSRunningApplication *)[RexEditor new];
     rememberTerminalDrag(NSMakePoint(right.x,down.y),100,board);
     [(MeshSelectionButton *)button openSelection:nil];
@@ -580,6 +684,18 @@ int main(void) {
         [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:deadline];
     assert(!busy && terminalRequests==1 && !original && !assistant.inputView.string.length);
     dismiss();
+    // A save completing between activation and inspection cannot change recipients.
+    source=(NSRunningApplication *)[RexEditor new];
+    preferredService=nil;
+    rememberTerminalDrag(NSMakePoint(right.x,down.y),100,board);
+    [(MeshSelectionButton *)button openSelection:nil];
+    assert(busy);
+    preferredService=@"google";
+    deadline=[NSDate dateWithTimeIntervalSinceNow:3];
+    while (busy && deadline.timeIntervalSinceNow>0)
+        [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:deadline];
+    assert(!busy && assistant.service.indexOfSelectedItem==0 && terminalRequests==1);
+    dismiss();
     // Exercise a real click through the hidden panel with a mapped prompt,
     // an isolated clipboard and a fake Rex that echoes tagged key pairs.
     editLine=@"text";
@@ -588,20 +704,53 @@ int main(void) {
     editBoard=board;
     source=(NSRunningApplication *)[RexEditor new];
     rememberTerminalDrag(NSMakePoint(right.x,down.y),100,board);
-    [(MeshSelectionButton *)button openSelection:nil];
+    preferredService=@"google";
+    prepareBubble();
+    assert([((MeshSelectionButton *)button).displayedRecipient isEqual:currentRecipient()]);
+    simulateVisible=YES;
+    observe([NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
+        modifierFlags:NSEventModifierFlagControl|NSEventModifierFlagShift|NSEventModifierFlagOption|NSEventModifierFlagCommand
+        timestamp:0 windowNumber:0 context:nil characters:@"t" charactersIgnoringModifiers:@"t" isARepeat:NO keyCode:17]);
+    simulateVisible=NO;
+    assert(busy && assistant.service.indexOfSelectedItem==0 && [preferredService isEqual:@"google"]);
     deadline=[NSDate dateWithTimeIntervalSinceNow:3];
     while (busy && deadline.timeIntervalSinceNow>0)
         [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:deadline];
+    assert(assistant.pendingReview && terminalRequests==1);
+    [assistant run:nil];
     assert(rexDraft && !assistant.applyButton.hidden && !assistant.applyButton.enabled);
     mesh_selection_translated(translationID,0,"translated");
     drainReplies();
-    assert(assistant.applyButton.enabled && !editKeys.count && !replaceRequest);
+    assert(assistant.applyButton.enabled && !editKeys.count);
     [assistant replace:nil];
     deadline=[NSDate dateWithTimeIntervalSinceNow:3];
     while (busy && deadline.timeIntervalSinceNow>0)
         [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:deadline];
     assert(!busy && !rexDraft && [editLine isEqual:@"translated"]);
     assert(([editKeys isEqual:@[@32,@9]]));
+    source=(NSRunningApplication *)[RexEditor new];
+    assistant.edited=YES;
+    assistant.resultView.string=@"keep interrupted edit";
+    MeshRexEdit *interruptedEdit=[MeshRexEdit new];
+    interruptedEdit.draft=@{@"text":@"original line"};
+    rexDraft=interruptedEdit.draft;
+    interruptedEdit.done=^(BOOL ok){assert(!ok);};
+    busy=YES;
+    uint64_t scrollTicket=generation;
+    CGEventRef interruption=CGEventCreateScrollWheelEvent(NULL,kCGScrollEventUnitLine,1,1);
+    observe([NSEvent eventWithCGEvent:interruption]);
+    CFRelease(interruption);
+    assert(generation!=scrollTicket && busy && rexDraft==interruptedEdit.draft && editKeys.count==2);
+    uint64_t oldTicket=generation;
+    assert(refreshEditedPanel(@{@"scope":@"session",@"choices":@[],@"languages":@{}}));
+    assert(generation!=oldTicket && busy && rexDraft==interruptedEdit.draft && assistant.suspended);
+    observe(terminalKey(123,0,0));
+    [interruptedEdit finish:NO];
+    assert(editKeys.count==2);
+    assert(!busy && !rexDraft && copyOnly && !assistant.applyButton.enabled);
+    assert([assistant.resultView.string isEqual:@"keep interrupted edit"] &&
+           [assistant.previousDraft isEqual:@"original line"]);
+    dismiss();
     assistant=nil;
     mockCells=NO;
     testRexReplacement(board,focus);
@@ -610,7 +759,34 @@ int main(void) {
     original=@"old selection";
     [(MeshSelectionButton *)button openSelection:nil];
     assert(guides==1 && !assistant && !original && !busy && !requests);
+    monitor=[NSObject new];
+    observerAttempt=dispatch_semaphore_create(0);
+    watchMenus((NSRunningApplication *)[MenuFixture new]);
+    assert(awaitingMenuPermission && !menuObserver);
     trusted=true;
+    assert(mesh_selection_trusted(false));
+    drainReplies();
+    assert(!awaitingMenuPermission && dispatch_semaphore_wait(observerAttempt,dispatch_time(DISPATCH_TIME_NOW,3*NSEC_PER_SEC))==0);
+    deadline=[NSDate dateWithTimeIntervalSinceNow:3];
+    while ((observerFailures<1) && deadline.timeIntervalSinceNow>0)
+        [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:deadline];
+    assert(menuUnavailable && observerFailures==1);
+    createObserver=rejectNotification=YES;
+    watchMenus((NSRunningApplication *)[MenuFixture new]);
+    assert(dispatch_semaphore_wait(observerAttempt,dispatch_time(DISPATCH_TIME_NOW,3*NSEC_PER_SEC))==0);
+    deadline=[NSDate dateWithTimeIntervalSinceNow:3];
+    while ((observerFailures<2) && deadline.timeIntervalSinceNow>0)
+        [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:deadline];
+    assert(menuUnavailable && !menuObserver && observerFailures==2);
+    rejectNotification=NO;
+    watchMenus((NSRunningApplication *)[MenuFixture new]);
+    assert(dispatch_semaphore_wait(observerAttempt,dispatch_time(DISPATCH_TIME_NOW,3*NSEC_PER_SEC))==0);
+    deadline=[NSDate dateWithTimeIntervalSinceNow:3];
+    while ((!menuObserver && observerFailures==2) && deadline.timeIntervalSinceNow>0)
+        [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:deadline];
+    assert(!menuUnavailable && menuObserver && observerFailures==2);
+    watchMenus(nil);
+    monitor=nil;
     loadPalette(@{@"primary":@"163 42% 61%",@"background":@"176 13% 9%"});
     assert(palette[@"primary"].brightnessComponent > 0.7);
     assert(palette[@"background"].brightnessComponent < 0.11);
@@ -625,17 +801,129 @@ int main(void) {
     showAssistant(nil, NO);
     assert([replacementText(@"  hello\t",@" 你好 ") isEqual:@"  你好\t"]);
     assert(requests==1 && [assistant.inputView.string isEqual:original]);
+    NSUInteger openedGeneration = generation;
+    observe([NSEvent keyEventWithType:NSEventTypeKeyUp location:NSZeroPoint
+        modifierFlags:NSEventModifierFlagCommand|NSEventModifierFlagShift|NSEventModifierFlagControl
+        timestamp:0 windowNumber:0 context:nil characters:@"t"
+        charactersIgnoringModifiers:@"t" isARepeat:NO keyCode:17]);
+    assert(generation==openedGeneration && [assistant.inputView.string isEqual:original]);
     assert(!assistant.applyButton.enabled);
     mesh_selection_translated(translationID,0,"Wait, wait, wait.");
     drainReplies();
     assert([assistant.resultView.string isEqual:@"Wait, wait, wait."] && assistant.applyButton.enabled);
+    [board clearContents];
+    assert([board setString:@"prior" forType:NSPasteboardTypeString]);
+    assert(!writeCopy(board,^BOOL{ return NO; }));
+    assert([[board stringForType:NSPasteboardTypeString] isEqual:@"prior"]);
+    assert(!writeCopy(board,^BOOL{
+        [board clearContents];
+        [board setString:@"newer" forType:NSPasteboardTypeString];
+        return NO;
+    }));
+    assert([[board stringForType:NSPasteboardTypeString] isEqual:@"newer"]);
+    editBoard=board;
+    [assistant copyResult:nil];
+    assert([[board stringForType:NSPasteboardTypeString] isEqual:assistant.resultView.string]);
+    assert([assistant.statusLine.stringValue isEqual:label(@"Copied",@"已复制")]);
+    editBoard=nil;
+    [assistant copyResult:nil];
+    assert([assistant.statusLine.stringValue isEqual:label(@"Copy failed. Select the result and try again.",@"复制失败，请选中结果后重试。")]);
+    [assistant textDidChange:[NSNotification notificationWithName:NSTextDidChangeNotification object:assistant.resultView]];
+    assert(!assistant.statusLine.stringValue.length);
+    assistant.download=YES;
+    [assistant textDidChange:[NSNotification notificationWithName:NSTextDidChangeNotification object:assistant.resultView]];
+    assert(!assistant.download && [assistant.runButton.title isEqual:label(@"Translate  ↩",@"翻译  ↩")]);
+    assistant.lastInteraction=NSProcessInfo.processInfo.systemUptime-121;
+    expireAssistant(generation);
+    assert(assistant.edited && assistant.resultView.string.length);
+    for (NSNumber *modifier in @[@56,@58]) {
+        observe([NSEvent keyEventWithType:NSEventTypeFlagsChanged location:NSZeroPoint
+            modifierFlags:0 timestamp:0 windowNumber:0 context:nil characters:@""
+            charactersIgnoringModifiers:@"" isARepeat:NO keyCode:modifier.unsignedShortValue]);
+        assert(assistant.edited && [assistant.resultView.string isEqual:@"Wait, wait, wait."]);
+    }
+    [assistant cancelOperation:nil];
+    assert(!assistant.keepButton.hidden && assistant.applyButton.hidden && assistant.resultView.string.length);
+    assert(!assistant.service.enabled && !assistant.language.enabled && !assistant.runButton.enabled);
+    uint64_t closedRequest=translationID;
+    [assistant changeService:nil];
+    [assistant changeTarget:nil];
+    [assistant run:nil];
+    assert(translationID==closedRequest && assistant.resultView.string.length);
+    uint64_t beforeClose = generation;
+    [assistant makeFirstResponder:assistant.resultView];
+    [assistant sendEvent:terminalKey(36,NSEventModifierFlagOption,0)];
+    assert(!replacements && generation == beforeClose && !assistant.replacingSelection && !assistant.keepButton.hidden);
+    [assistant cancelOperation:nil];
+    assert(assistant.keepButton.hidden && !assistant.applyButton.hidden && assistant.resultView.string.length);
+    serviceOptions=@{@"scope":@"session",@"choices":@[],@"languages":@{}};
+    assert(!refreshEditedPanel(@{@"scope":@"another"}));
+    assert(refreshEditedPanel(serviceOptions));
+    assert([assistant.resultView.string isEqual:@"Wait, wait, wait."]);
+    CGEventRef scroll=CGEventCreateScrollWheelEvent(NULL,kCGScrollEventUnitLine,1,1);
+    observe([NSEvent eventWithCGEvent:scroll]);
+    CFRelease(scroll);
+    assert([assistant.resultView.string isEqual:@"Wait, wait, wait."]);
+    [assistant makeFirstResponder:assistant.resultView];
+    assert(assistant.firstResponder==assistant.resultView);
+    [assistant sendEvent:terminalKey(36,0,0)];
+    assert([assistant.resultView.string containsString:@"\n"] && requests==1);
+    assistant.resultView.string=@"Wait, wait, wait.";
+    NSDictionary *local=serviceOptions;
+    NSDictionary *profile=@{@"label":@"Work",@"host":@"example.test",@"request":@{}};
+    serviceOptions=@{@"scope":@"session",@"choices":@[profile],@"languages":@{}};
+    [assistant loadServices];
+    [assistant.service selectItemAtIndex:1];
+    uint64_t inflightID=translationID;
+    assistant.runButton.enabled=NO;
+    assert(refreshEditedPanel(serviceOptions) && assistant.service.indexOfSelectedItem==1);
+    assert(translationID==inflightID && !assistant.runButton.enabled);
+    assistant.runButton.enabled=YES;
+    assert(refreshEditedPanel(local) && refreshEditedPanel(local));
+    assert([assistant.service.title containsString:@"Work"]);
+    assert(!assistant.applyButton.enabled && !assistant.runButton.enabled && assistant.clipboardButton.enabled);
+    assert([assistant.resultView.string isEqual:@"Wait, wait, wait."] && requests==1);
+    assistant.edited=YES;
+    assistant.resultEdited=NO;
+    NSString *editedSource=assistant.inputView.string;
+    assistant.previousDraft=@"earlier edit";
+    assert(refreshEditedPanel(local));
+    assert([assistant.inputView.string isEqual:editedSource] && [assistant.previousDraft isEqual:@"earlier edit"]);
+    assistant.previousDraft=nil;
+    assert(assistant.service.indexOfSelectedItem==0 && !assistant.resultView.string.length && requests==1);
+    assistant.resultView.string=@"Wait, wait, wait.";
+    assistant.edited=assistant.resultEdited=YES;
+    serviceOptions=nil;
+    [assistant loadServices];
+    assistant.language.enabled=YES;
+    CFRange selected=CFRangeMake(2,5);
+    id selection=CFBridgingRelease(AXValueCreate(kAXValueCFRangeType,&selected));
+    editLine=@"result";
+    editSelected=0;
+    assert(insertedTextMatches(focus,selection,@"result"));
+    assert(!insertedTextMatches(focus,selection,@"denied"));
+    editSelected=1;
+    assert(!insertedTextMatches(focus,selection,@"result"));
+    editLine=nil;
+    editSelected=0;
+    editBoard=board;
     copyOnly=YES;
     [assistant updateButtons];
     assert(!assistant.applyButton.enabled && assistant.clipboardButton.enabled);
     copyOnly=NO;
     [assistant updateButtons];
     assert(replacements == 0);
+    source=(NSRunningApplication *)[OpaqueEditor new];
+    assistant.previousDraft=@"retained";
     [assistant.applyButton performClick:nil];
+    assert(assistant.confirmingReplacement && !assistant.inputView.editable && !assistant.resultView.editable);
+    assert(!assistant.service.enabled && !assistant.language.enabled && !assistant.runButton.enabled);
+    [assistant keepEditing:nil];
+    assert(assistant.inputView.editable && assistant.resultView.editable && assistant.service.enabled);
+    [assistant.applyButton performClick:nil];
+    assert(assistant.confirmingReplacement);
+    [assistant discardEdits:nil];
+    hideAssistant();
     assert(replacements == 1);
     showAssistant(nil, YES);
     mesh_selection_translated(translationID, 3, "");
@@ -644,17 +932,40 @@ int main(void) {
     showAssistant(nil, YES);
     mesh_selection_translated(translationID, 0, "Please wait.");
     drainReplies();
+    assert(replacements == 1 && assistant.applyButton.enabled && assistant.service.indexOfSelectedItem==0);
+    [assistant.applyButton performClick:nil];
     assert(replacements == 2);
     showAssistant(nil, YES);
     uint64_t apple=translationID;
     saved=dispatch_semaphore_create(0);
-    serviceOptions=@{@"choices":@[@{@"label":@"Google",@"host":@"Google",@"request":@{@"owner":@"local",@"account":@"acct",@"online":@{@"purpose":@{@"selection":@{@"provider":@"google"}}}}},
+    failSave=YES;
+    serviceOptions=@{@"scope":@"retry",@"choices":@[@{@"label":@"Google",@"host":@"Google",@"request":@{@"owner":@"local",@"account":@"acct",@"online":@{@"purpose":@{@"selection":@{@"provider":@"google"}}}}},
         @{@"label":@"AI",@"host":@"example.test",@"request":@{@"online":@{@"purpose":@{@"selection":@{@"provider":@"relay2"}},@"relay_revision":@"rev2"}}}],@"languages":@{@"de":@"Deutsch"}};
     [assistant loadServices];
     int before=requests;
     [assistant.service selectItemAtIndex:2];
+    preferredService=@"google";
     [assistant changeService:nil];
+    assert([preferredService isEqual:@"google"]); // no speculative recipient on reopening
     assert(dispatch_semaphore_wait(saved,dispatch_time(DISPATCH_TIME_NOW,3*NSEC_PER_SEC))==0);
+    assistant.suspended=YES;
+    ++generation;
+    assert(refreshEditedPanel(serviceOptions));
+    drainReplies();
+    assistant.suspended=NO;
+    assistant.ticket=generation;
+    assert(!assistant.retrySave.hidden && assistant.heading.hidden && [assistant.retrySave.title containsString:@"Unsaved"]);
+    assert(!NSIntersectsRect(assistant.retrySave.frame, assistant.service.frame));
+    assert(assistant.retrySave.enabled && assistant.service.enabled);
+    NSRect retryFrame=assistant.retrySave.frame;
+    assert([assistant.contentView hitTest:NSMakePoint(NSMidX(retryFrame),NSMidY(retryFrame))]==assistant.retrySave);
+    failSave=NO;
+    assert([assistant makeFirstResponder:assistant.retrySave]);
+    [assistant.retrySave performClick:nil];
+    assert(assistant.firstResponder==assistant.service);
+    assert(dispatch_semaphore_wait(saved,dispatch_time(DISPATCH_TIME_NOW,3*NSEC_PER_SEC))==0);
+    drainReplies();
+    assert(assistant.retrySave.hidden && [serviceOptions[@"preferred"] isEqual:@"relay2"] && [preferredService isEqual:@"relay2"] && !unsavedProvider);
     assert(assistant.language.numberOfItems==8 && [assistant.statusLine.stringValue containsString:@"example.test"]);
     assert(requests==before+1);
     mesh_selection_translated(apple,0,"obsolete");
@@ -692,13 +1003,150 @@ int main(void) {
     preferredService=@"relay10";
     showAssistant(nil,NO);
     assert(assistant.service.indexOfSelectedItem==0);
+    assistant.resultView.string=@"edited before revocation";
+    assistant.resultEdited=YES;
+    [assistant updateButtons];
+    trusted=false;
+    [assistant replace:nil];
+    assert(copyOnly && !assistant.applyButton.enabled && assistant.clipboardButton.enabled);
+    assert([assistant.resultView.string isEqual:@"edited before revocation"] && guides==1);
+    trusted=true;
+    [assistant updateButtons];
+    assert(!assistant.applyButton.enabled);
+    uint64_t lease=generation;
+    source=(NSRunningApplication *)[RexEditor new];
+    assistant.edited=NO;
+    assistant.replacingSelection=YES;
+    assert(interruptSelectionReplacement() && assistant.clipboardButton.enabled && copyOnly);
+    assert([assistant.resultView.string isEqual:@"edited before revocation"]);
+    assistant.edited=assistant.replacingSelection=YES;
+    busy=YES;
+    observe(terminalKey(0,0,0));
+    assert(generation!=lease && !assistant.replacingSelection && copyOnly);
+    observe(terminalKey(124,0,0));
+    observe(terminalKey(125,0,0));
+    assert(assistant.clipboardButton.enabled && busy && copyOnly);
+    suspendEditedPanel();
+    assert(assistant.suspended && assistant.ticket==generation && [assistant.resultView.string isEqual:@"edited before revocation"]);
+    assert(assistant.clipboardButton.enabled && copyOnly && !assistant.applyButton.enabled);
+    assistant.suspended=NO;
+    assert([assistant.resultView.string isEqual:@"edited before revocation"] && !assistant.applyButton.enabled);
+    busy=NO;
+    source=(NSRunningApplication *)[RexEditor new];
+    for (unsigned short code=123;code<=126;code++) {
+        copyOnly=NO;
+        observe(terminalKey(code,0,0));
+        observe([NSEvent keyEventWithType:NSEventTypeKeyUp location:NSZeroPoint modifierFlags:0
+            timestamp:0 windowNumber:0 context:nil characters:@"x" charactersIgnoringModifiers:@"x"
+            isARepeat:NO keyCode:code]);
+        assert([assistant.resultView.string isEqual:@"edited before revocation"] && assistant.edited);
+        assert(copyOnly && assistant.applyButton.hidden && assistant.clipboardButton.enabled);
+    }
+    source=(NSRunningApplication *)[RexEditor new];
+    assistant.inputView.string=@"retry me";
+    assistant.runButton.enabled=NO;
+    suspendEditedPanel();
+    assert(assistant.suspended && assistant.interruptedTranslation);
+    retireSelectionSource(source);
+    assert(!assistant.suspended && !source && copyOnly && !assistant.applyButton.enabled);
+    assert(assistant.runButton.enabled && assistant.statusLine.stringValue.length &&
+           [assistant.statusLine.toolTip isEqual:assistant.statusLine.stringValue]);
+    assert([assistant.resultView.string isEqual:@"edited before revocation"]);
+    [assistant resetTranslation];
+    assistant.resultView.string=@"another edit";
+    assistant.resultEdited=YES;
+    [assistant resetTranslation];
+    assert([assistant.previousDraft containsString:@"edited before revocation"] && [assistant.previousDraft hasSuffix:@"another edit"]);
+    observe([NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:NSZeroPoint modifierFlags:0
+        timestamp:0 windowNumber:0 context:nil eventNumber:1 clickCount:1 pressure:1]);
+    assert([assistant.previousDraft containsString:@"edited before revocation"] && [assistant.previousDraft hasSuffix:@"another edit"]);
+    assistant.resultView.string=[@"x" stringByPaddingToLength:32000 withString:@"x" startingAtIndex:0];
+    assistant.resultEdited=YES;
+    [assistant resetTranslation];
+    NSString *history=assistant.previousDraft;
+    assistant.resultView.string=@"new draft";
+    [assistant textDidChange:[NSNotification notificationWithName:NSTextDidChangeNotification object:assistant.resultView]];
+    [assistant resetTranslation];
+    assert(assistant.resultView.editable && [assistant.resultView.string isEqual:@"new draft"]);
+    assert(!assistant.runButton.enabled && assistant.clipboardButton.enabled && assistant.previousDraft==history);
+    assert([assistant.sourceLabel.stringValue containsString:@"Copy both"] && [assistant.inputView.accessibilityHelp containsString:@"reopen"]);
     uint64_t stale=translationID;
     dismiss();
+    assert(!assistant.previousDraft);
     mesh_selection_translated(stale,0,"stale");
     drainReplies();
     assert(!assistant.resultView.string.length && !assistant.inputView.string.length && !original);
     assert(replacements == 2);
+    original=@"等等等";
+    preferredService=@"google";
+    copyOnly=YES;
+    requireLocalTranslation=YES;
+    showAssistant(nil,YES);
+    assert(assistant.service.indexOfSelectedItem==0);
+    assert([preferredService isEqual:@"google"]);
+    prepareAssistant(YES,YES);
+    assert(assistant.service.indexOfSelectedItem==0 && !assistant.runButton.enabled);
+    dismiss();
+    serviceOptions = nil;
+    NSDictionary *fresh = monitorMetadata("{\"scope\": \"fresh\", \"preferred\": \"google\", \"choices\": [{\"label\": \"Google\", \"host\": \"Google\", \"request\": {}}], \"languages\": {\"de\": \"German\"}}");
+    offeredText=@"same";
+    element=@"editor";
+    windowRef=@"window";
+    rangeRef=@"first";
+    assert(verifiedOffer(@"editor",@"first"));
+    rangeRef=nil;
+    assert(matchesOffer(@"same",@"editor",@"window",@"second") && !verifiedOffer(@"editor",@"second"));
+    rangeRef=@"first";
+    assert(matchesOffer(@"same",@"editor",@"window",@"first"));
+    assert(!matchesOffer(@"same",@"editor",@"window",@"second"));
+    assert(!matchesOffer(@"changed",@"editor",@"window",@"first"));
+    dismiss();
+    installMonitorMetadata(fresh);
+    assert([serviceOptions[@"scope"] isEqual:@"fresh"] && [preferredService isEqual:@"google"]);
+    assert([serviceOptions[@"choices"] count] == 1 && [serviceOptions[@"languages"][@"de"] isEqual:@"German"]);
+    installMonitorMetadata(nil);
+    assert(!serviceOptions && !preferredService);
+    // Run the production asynchronous AX guard and read-back path, without
+    // posting input to another process or mutating the user's clipboard.
+    exerciseAXWrite=YES;
+    source=(NSRunningApplication *)[DelayedEditor new];
+    editLine=offeredText=@"hello";
+    editSelected=5;
+    element=focus;
+    CFRange oldRange=CFRangeMake(40,5);
+    rangeRef=CFBridgingRelease(AXValueCreate(kAXValueCFRangeType,&oldRange));
+    int beforeStale=requests;
+    [(MeshSelectionButton *)button openSelection:nil];
+    deadline=[NSDate dateWithTimeIntervalSinceNow:3];
+    while (busy && deadline.timeIntervalSinceNow>0)
+        [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:deadline];
+    assert(!busy && copyOnly && !original && requests==beforeStale && !axWrites);
+    assert([assistant.statusLine.stringValue containsString:@"Select text again"] && !assistant.applyButton.enabled);
+    for (int trial=0; trial<4; trial++) {
+        dismiss();
+        source=(NSRunningApplication *)[DelayedEditor new];
+        original=editLine=@"hello";
+        editSelected=editLine.length;
+        element=windowRef=focus;
+        CFRange snapshot=CFRangeMake(2,5);
+        rangeRef=CFBridgingRelease(AXValueCreate(kAXValueCFRangeType,&snapshot));
+        __block BOOL finished=NO, replaced=NO;
+        applySelection(generation,@"bonjour",^(BOOL ok){replaced=ok;finished=YES;});
+        if(trial==0) changedWindow=YES;
+        if(trial==1) editSelected=3;
+        if(trial==2) ++generation;
+        deadline=[NSDate dateWithTimeIntervalSinceNow:3];
+        while (!finished && deadline.timeIntervalSinceNow>0)
+            [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:deadline];
+        assert(finished && !busy && replaced==(trial==3));
+        assert(axWrites==(trial==3) && [editLine isEqual:trial==3 ? @"bonjour" : @"hello"]);
+        changedWindow=NO;
+    }
+    exerciseAXWrite=NO;
+    editLine=nil;
+    assert(mesh_selection_monitor(false,NULL));
+    assert(!monitor && !activation && !termination && !menuObserver && !assistant && !original);
     assert(front==NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier);
-    puts("PASS: verified Codex line and suffix edits, no submit, stale and stalled edits, Rex inward recovery, wide glyphs, exact multi-line drag, reverse selection, early and delayed terminal copy, 273 panel and 572 icon placements, nonactivating style, translate on open, explicit apply, quick replace, failure, stale reply, no foreground change");
+    puts("PASS: verified Codex line and suffix edits, no submit, stale and stalled edits, Rex inward recovery, wide glyphs, exact multi-line drag, reverse selection, early and delayed terminal copy, 273 panel and 572 icon placements, nonactivating style, translate on open, explicit apply, local preview, AX write and read-back, failure, stale reply, no foreground change");
  }
 }

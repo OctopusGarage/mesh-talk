@@ -135,6 +135,10 @@ export async function submitGroupControlIntent(
   return coordinator(set, get).submit({
     group,
     kind: controlKind(operation),
+    ...(operation.kind === "recall" ? { recallTarget: operation.target } : {}),
+    ...(operation.kind === "set_history_policy"
+      ? { requestedHistory: operation.policy }
+      : {}),
     ...(operation.kind === "leave_account" &&
     operation.delete_history !== undefined
       ? { deleteHistory: operation.delete_history }

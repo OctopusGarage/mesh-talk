@@ -815,7 +815,11 @@ async fn forum_carry_requires_both_choices_and_propagates_signed_changes() {
             .carry,
         Some(true)
     );
+    let (page, _) = b.nearby_favorites(0).unwrap();
+    assert_eq!(page[0].post.carry, Some(true));
+    assert!(page[0].body.is_none());
     b.nearby_stop_saved_carry(&a.account_id(), id).unwrap();
+    assert!(b.nearby_favorites(0).unwrap().0[0].post.carry.is_none());
     assert!(b.forum_store.carry_offers(&b.identity).unwrap().is_empty());
     let saved = b.nearby_favorite(&a.account_id(), id).unwrap().unwrap();
     assert_eq!(saved.body.as_deref(), Some(updated.as_str()));

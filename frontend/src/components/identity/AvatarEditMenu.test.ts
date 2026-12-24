@@ -119,6 +119,9 @@ it("shows a failed cropped photo and retries its original bytes", async () => {
   await act(async () => button("Change photo…").click());
   await act(async () => button("Confirm crop").click());
   expect(document.querySelector('[role="alert"]')).not.toBeNull();
+  mocks.pick.mockResolvedValueOnce(null);
+  await act(async () => button("Change photo…").click());
+  await open();
   await act(async () => button("Retry").click());
   expect(mocks.save.mock.calls).toEqual([
     ["contact", "chosen-photo"],
@@ -154,6 +157,27 @@ it("does not expose a retired session's failure", async () => {
   mocks.current = false;
   await act(async () => fail(new Error("old failure")));
   expect(document.querySelector('[role="alert"]')).toBeNull();
+});
+
+it("keeps a failed save retryable when the next file picker is cancelled", async () => {
+  let fail!: (error: Error) => void;
+  mocks.save.mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        fail = reject;
+      }),
+  );
+  await render();
+  await open();
+  await act(async () => button("Remove photo").click());
+  await open();
+  await act(async () => button("Change photo…").click());
+  await act(async () => fail(new Error("storage")));
+  await act(async () => button("Retry").click());
+  expect(mocks.save.mock.calls).toEqual([
+    ["contact", null],
+    ["contact", null],
+  ]);
 });
 
 it("keeps a newer successful choice visible when an earlier action fails", async () => {

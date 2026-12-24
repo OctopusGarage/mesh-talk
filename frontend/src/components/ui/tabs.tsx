@@ -68,7 +68,7 @@ const TabsList = React.forwardRef<
         else if (ref) ref.current = node;
       }}
       className={cn(
-        "motion-tabs relative isolate inline-flex h-9 items-center justify-center rounded-md bg-muted p-0.5 text-muted-foreground",
+        "motion-tabs relative isolate inline-flex h-9 [@media(hover:none)]:min-h-12 items-center justify-center rounded-md bg-muted p-0.5 text-muted-foreground",
         className,
       )}
       data-pointer-motion={pointer || undefined}
@@ -103,7 +103,7 @@ const TabsTrigger = React.forwardRef<
   <TabsPrimitive.Trigger
     ref={ref}
     className={cn(
-      "inline-flex items-center justify-center whitespace-nowrap rounded px-3 py-1.5 text-[13px] font-medium transition-[background-color,color,box-shadow] duration-150 ease-out disabled:pointer-events-none disabled:opacity-50 data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm",
+      "inline-flex [@media(hover:none)]:min-h-11 items-center justify-center whitespace-nowrap rounded px-3 py-1.5 text-[13px] font-medium transition-[background-color,color,box-shadow] duration-150 ease-out disabled:pointer-events-none disabled:opacity-50 data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm",
       className,
     )}
     {...props}

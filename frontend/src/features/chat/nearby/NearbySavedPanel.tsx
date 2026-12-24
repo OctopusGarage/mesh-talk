@@ -19,10 +19,12 @@ import { ForumBody } from "./ForumBody";
 export function NearbySavedPanel({
   api,
   posts,
+  returnToReader,
   onStopped,
   onClose,
 }: {
   api: ReturnType<typeof nearbyApi>;
+  returnToReader?: boolean;
   onStopped?: (post: NearbyFavorite["post"]) => void;
   posts?: NearbyFavorite["post"][];
   onClose: () => void;
@@ -55,6 +57,7 @@ export function NearbySavedPanel({
   const [more, setMore] = useState(false);
   const [selected, select] = useState<NearbyFavorite | null>(null);
   const [error, setError] = useState("");
+  const [pageError, setPageError] = useState("");
   const [gone, setGone] = useState(false);
   const [failedItem, failed] = useState<NearbyFavorite | null>(null);
   const [changedNote, warnNote] = useState(false);
@@ -109,6 +112,7 @@ export function NearbySavedPanel({
         indexed.id,
         indexed.revision,
         indexed.digest,
+        indexed.stale,
         indexed.cached,
         indexed.carry,
       ].join(":")
@@ -127,6 +131,7 @@ export function NearbySavedPanel({
         previous !== null ||
         (indexed &&
           (indexed.revision !== selected.post.revision ||
+            indexed.stale !== selected.post.stale ||
             indexed.cached !== selected.post.cached ||
             indexed.carry !== selected.post.carry ||
             indexed.digest !== selected.post.digest))
@@ -149,6 +154,7 @@ export function NearbySavedPanel({
             current.author,
             current.revision,
             current.digest,
+            current.stale,
             current.cached,
             current.carry,
           ].join(":")
@@ -205,6 +211,7 @@ export function NearbySavedPanel({
     let active = true;
     const requested = requestedPage.current;
     failedPage.current = null;
+    setPageError("");
     let redirect = false;
     setBusy(false);
     setLoading(true);
@@ -230,7 +237,7 @@ export function NearbySavedPanel({
         if (active) {
           failedPage.current = requested;
           request(confirmedPage.current);
-          setError(errorMessage(e));
+          setPageError(errorMessage(e));
         }
       })
       .finally(() => {
@@ -436,9 +443,16 @@ export function NearbySavedPanel({
         onClick={leave}
       >
         <ArrowLeft size={16} />
-        {t(selected ? "nearby.saved" : "nearby.back")}
+        {t(
+          selected
+            ? "nearby.saved"
+            : returnToReader
+              ? "nearby.backToReader"
+              : "nearby.back",
+        )}
       </Button>
       {error && <p role="alert">{error}</p>}
+      {!selected && pageError && <p role="alert">{pageError}</p>}
 
       {selected ? (
         <>
@@ -452,22 +466,16 @@ export function NearbySavedPanel({
                   : status(selected, true),
             )}
           </p>
-          {(unavailable ||
-            selected.saved_revision == null ||
-            selected.body == null ||
-            selected.current === false ||
-            selected.saved_revision !== selected.post.revision) && (
-            <Button
-              disabled={rechecking || busy || confirm || discard}
-              onClick={() => {
-                setError("");
-                check(true);
-                retry((v) => v + 1);
-              }}
-            >
-              {t(unavailable ? "common.retry" : "nearby.checkCopy")}
-            </Button>
-          )}{" "}
+          <Button
+            disabled={rechecking || busy || confirm || discard}
+            onClick={() => {
+              setError("");
+              check(true);
+              retry((v) => v + 1);
+            }}
+          >
+            {t(unavailable ? "common.retry" : "nearby.checkCopy")}
+          </Button>
           {!unavailable && selected.post.carry && (
             <Button
               disabled={busy || rechecking}
@@ -624,7 +632,7 @@ export function NearbySavedPanel({
         <>
           {loading ? (
             <p role="status">{t("common.loading")}</p>
-          ) : error ? (
+          ) : error || pageError ? (
             <Button
               data-retry-page=""
               disabled={busy}
@@ -657,6 +665,15 @@ export function NearbySavedPanel({
                 <PostSummary preview={item.post.preview} />
                 <small className="break-all text-muted-foreground">
                   {authorLabel(item.post)} · {t(status(item))}
+                  {item.post.carry && (
+                    <>
+                      {" "}
+                      ·{" "}
+                      {t(
+                        item.post.owned ? "nearby.mayRelay" : "nearby.helping",
+                      )}
+                    </>
+                  )}
                 </small>
               </button>
             ))}

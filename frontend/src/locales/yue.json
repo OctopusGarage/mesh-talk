@@ -97,8 +97,8 @@
     "history": "上文訊息數目",
     "historyNotice": "私聊會將雙方之前嘅訊息傳送畀呢個 AI 服務，即使只翻譯單一方向。可能會額外收費。",
     "groupHistoryNotice": "只適用於呢個群組。即使只翻譯單一方向，都會傳送多位成員之前嘅訊息畀呢個 AI 服務，可能額外收費。",
-    "groupHistoryOnce": "傳送最近最多 5 則群組訊息畀 AI 翻譯一次",
-    "historyOnce": "參考雙方最近 5 則訊息翻譯一次",
+    "groupHistoryOnce": "今次翻譯會同 AI 分享多位群組成員最多 5 則舊訊息",
+    "historyOnce": "將雙方最多 5 則之前嘅訊息傳送畀呢個 AI 服務，只供今次翻譯",
     "historyWindow": "按最近訊息數量揀選，唔限時間間隔。略過嘅訊息仍計入上限。回覆只會附上範圍內引述嘅訊息。",
     "historyUsed": "已附上之前嘅訊息 · {{n}} / {{limit}}",
     "inputMode": "輸入翻譯",
@@ -107,7 +107,7 @@
     "apply": "使用譯文",
     "listen": "讀出譯文",
     "inherited": "跟本機設定",
-    "reset": "跟本機設定",
+    "reset": "還原本機預設設定",
     "on": "開",
     "local": "譯文得你睇到。",
     "provider": "翻譯服務",
@@ -123,7 +123,7 @@
     "model": "模型（選填）",
     "relayProbe": "測試目標 · {{host}}",
     "relayError_storage": "儲存唔到，請檢查磁碟空間同寫入權限。",
-    "relayError_echo": "中轉直接傳返原文，請檢查模型再試。",
+    "relayError_echo": "服務冇將「Hello」譯成可識別嘅中文問候語，請檢查模型再試。",
     "relayError_session": "登入狀態或中轉設定有變，請重新開啟設定再試。",
     "relayError_endpoint": "請用 HTTPS 或本機 HTTP 網址，移除帳密、查詢參數同片段。",
     "relayDefault": "預設模型",
@@ -149,7 +149,12 @@
     "download": "下載語言包",
     "retry": "重試",
     "installed": "可用",
-    "direction": "翻譯範圍"
+    "direction": "翻譯範圍",
+    "unsafeDraft": "譯文改咗連結、提及或分段。草稿冇變，請檢查原文或轉用其他服務。",
+    "selectionActions": "所選文字操作",
+    "retryWithoutHistory": "唔帶聊天記錄再試",
+    "selectionRecipient": "用 {{host}} 自動翻譯所選文字",
+    "blindRetry": "重試唔會包括只授權一次嘅歷史訊息。"
   },
   "personalStatus": {
     "changed": "狀態已經改咗。儲存會覆蓋目前狀態，取消就保留最新狀態。",
@@ -229,7 +234,7 @@
   },
   "workspace": {
     "previousRecipient": "檔案有變，請重新揀收件人。上次選擇",
-    "resizeHint": "撳左右方向鍵調整闊度。撳 Esc 取消拖動或返去聊天。",
+    "resizeHint": "向左鍵加闊右邊面板，向右鍵收窄。Esc 取消拖動或返回聊天。",
     "renameScopeChanged": "權限有變，請重新開啟改名視窗，確認邊個會睇到修改。",
     "latestMoments": "返回最新動態",
     "showList": "展開對話列表",
@@ -283,7 +288,8 @@
     "split": "同聊天並排顯示",
     "sync": "搵緊帖子…",
     "sources": "可連線裝置 · {{count}}",
-    "wait": "等緊可連線嘅裝置"
+    "wait": "等緊可連線嘅裝置",
+    "fixedSplit": "拉闊視窗後可調整分欄。按 Esc 返回聊天。"
   },
   "nearby": {
     "checkCopy": "檢查收藏副本狀態",
@@ -371,7 +377,9 @@
     "emptySaved": "仲未收藏帖子。",
     "versions": "睇同時編輯嘅版本",
     "noConflict": "冇衝突版本。",
-    "merge": "儲存合併版本"
+    "merge": "儲存合併版本",
+    "backToReader": "返回帖文",
+    "receiptFailed": "未能確認離線狀態，請查看已收藏嘅帖子。"
   },
   "meshDrive": {
     "audienceSearch": "搜尋可授權對象",
@@ -511,7 +519,10 @@
     "choose": "揀收件人",
     "group": "群組",
     "queued": "「{{file}}」已加入傳送畀「{{recipient}}」嘅對話佇列。",
-    "saved": "已儲存副本"
+    "saved": "已儲存副本",
+    "waitForPeer": "請重新連接裝置或揀其他來源。裝置上線後會自動更新檔案。",
+    "newSources": "有新裝置可用，請重新整理睇下檔案。",
+    "resumeTop": "去第一個結果"
   },
   "personalStickers": {
     "refreshInstalled": "已安裝，請重新整理貼圖庫。",
@@ -585,15 +596,17 @@
     "keys": "用方向鍵移動游標，撳住 Shift 可以行遠啲。撳 Enter 開始或完成繪畫、擺放文字，撳 Esc 取消筆畫。",
     "retention": "捨棄草圖、鎖定程式或者開始下一個通話之前，請先儲存或傳送草圖。",
     "full": "每人最多可以加 128 個標記。請先復原自己嘅一個標記。",
-    "export": "預覽同匯出 PNG"
+    "export": "預覽同匯出 PNG",
+    "unplaced": "未放置嘅文字，只有你睇到。請喺關閉前複製。",
+    "unsentStroke": "呢一筆未分享。請再試或捨棄後先再畫、收起或結束白板。",
+    "localStroke": "最後一筆只喺呢度睇到，未分享，亦唔會匯出。"
   },
   "contactDeletion": {
     "title": "刪除聯絡人？",
     "description": "從所有已連結裝置的聯絡人清單移除。這不會封鎖對方，也不影響對方的記錄。 已連結裝置同步後先會套用；舊版應用程式可能需要更新。",
     "delete": "刪除聯絡人",
-    "online": "呢位聯絡人已經上線，只可以刪除離線聯絡人。",
-    "error": "無法刪除聯絡人，請重試。",
-    "clearHistory": "同時刪除所有已連結裝置的聊天記錄",
+    "error": "未能確認刪除結果。部分更改可能已生效，請先檢查聯絡人同聊天記錄再試。",
+    "clearHistory": "同時刪除所有已連結裝置的聊天記錄 — 亦會刪除呢個對話未傳送嘅草稿。",
     "historyHint": "不勾選便會保留記錄，再次開啟聊天時可以查看。收藏和已匯出的檔案會保留。"
   },
   "privacy": {
@@ -625,7 +638,8 @@
     "revokeTitle": "撤銷回覆權限？",
     "revokeHelp": "隱身時，呢個帳號會失去直接存取權限。歷史紀錄會保留，共同群組唔受影響。再次主動聯絡會重新允許回覆。",
     "loadError": "讀取唔到網絡私隱設定，控制項保持停用。請再試以讀取已儲存嘅設定。",
-    "saveError": "儲存唔到變更，原本嘅權限仍然有效。請再試。"
+    "saveError": "儲存唔到變更，原本嘅權限仍然有效。請再試。",
+    "lastKnown": "而家顯示嘅係上次取得嘅設定。請重試以確認現時權限。"
   },
   "contactVisibility": {
     "section": "聯絡人",
@@ -633,7 +647,7 @@
     "settingsDesc": "喺列表隱藏唔想見到嘅聯絡人。",
     "manage": "管理",
     "hidden": "已隱藏",
-    "add": "新增聯絡人",
+    "add": "隱藏聯絡人",
     "search": "搜尋名稱或帳號 ID",
     "hide": "隱藏聯絡人",
     "restore": "恢復顯示",
@@ -646,7 +660,9 @@
     "loadError": "載入唔到聯絡人顯示設定，請重試後查看聯絡人。",
     "saveError": "儲存失敗，已儲存嘅聯絡人顯示設定冇改變。",
     "retry": "重試",
-    "allHidden": "所有聯絡人都已隱藏，可以喺設定恢復顯示。"
+    "allHidden": "所有聯絡人都隱藏咗。開啟「管理隱藏嘅聯絡人」就可以恢復。",
+    "initializing": "等緊帳戶準備好。",
+    "restored": "已還原聯絡人。"
   },
   "earlyAccess": {
     "paused": "呢部機已暫停所有網盤分享。可以喺設定嘅功能嘗鮮中恢復。",
@@ -693,7 +709,11 @@
   },
   "windowControls": {
     "minimize": "最小化",
-    "maximize": "最大化"
+    "maximize": "最大化或還原",
+    "failed": "視窗操作失敗，請再試。",
+    "restore": "還原視窗",
+    "expand": "最大化",
+    "hideFailed": "隱藏唔到視窗。請喺托盤揀「Hide」再試。"
   },
   "avatar": {
     "privateContact": "自訂頭像 · 得自己睇到",
@@ -724,7 +744,10 @@
       "zoomLabel": "縮放",
       "previewLabel": "預覽",
       "viewportLabel": "拖曳或者用方向鍵調整相片位置。撳住 Shift 鍵可以移動得快啲"
-    }
+    },
+    "broken": "冇預覽",
+    "decodeFailed": "開唔到呢張相，請揀另一個檔案。",
+    "presetFailed": "開唔到呢張相，請再試或者揀另一張。"
   },
   "login": {
     "invalidCredentials": "用戶名或密碼錯誤",
@@ -770,7 +793,12 @@
     "retrySave": "重試儲存登入憑證",
     "savingCredential": "儲存緊…",
     "protectLater": "遲啲處理",
-    "newUsernamePlaceholder": "設定本機用戶名"
+    "newUsernamePlaceholder": "設定本機用戶名",
+    "retryWhenReady": "等聊天服務準備好，就可以再試儲存登入資料。",
+    "trayUnlock": "請先解鎖 Mesh Talk，再揀一次選單項目。",
+    "traySignIn": "請先登入，再揀一次選單項目。",
+    "trayUnavailable": "請用側欄選單，或者重試後喺托盤再揀操作。",
+    "trayEntryFailed": "托盤暫時用唔到。重試後請喺托盤再揀操作。"
   },
   "sidebar": {
     "collapsePersonal": "收起「傳訊息畀自己」",
@@ -830,7 +858,8 @@
     "unmuteGroup": "恢復群組訊息提醒",
     "muteFailed": "儲存唔到通知設定",
     "groupMuted": "群組訊息免打擾",
-    "mutedUnread": "{{count}} 則未讀訊息（免打擾）"
+    "mutedUnread": "{{count}} 則未讀訊息（免打擾）",
+    "mutedIndicator": "群組通知已靜音"
   },
   "recovery": {
     "simpleIntro": "儲存帳號同訊息記錄嘅副本。備份只會喺你手動操作嗰陣進行。",
@@ -875,7 +904,7 @@
     "previewTitle": "備份已驗證",
     "snapshotDate": "建立於 {{date}}",
     "previewCounts": "{{messages}} 則訊息 · {{channels}} 個群組 · {{files}} 個檔案卡片",
-    "missingMedia": "只還原卡片、冇檔案內容：{{count}} 個",
+    "missingMedia": "冇內容嘅檔案卡片：{{count}}",
     "newerMissing": "備份之後嘅訊息可能缺失。同其他成員同步都唔可以還原備份入面冇嘅群組訊息。",
     "oldDeviceRisk": "舊裝置可能遺失或者落入其他人手中。",
     "compromiseWarning": "復原後仍用舊帳號身分，無法撤銷舊裝置。如果舊裝置可能被控制，請建立新身分並叫聯絡人重新驗證。",
@@ -892,7 +921,10 @@
     "statusUnavailable": "載入唔到上次備份：{{error}}",
     "restoreHint": "要還原備份，請先登出，再喺登入畫面揀還原。",
     "favoriteCounts": "{{favorites}} 項收藏 · {{files}} 個已保留嘅收藏附件",
-    "missingFavoriteFiles": "冇保留檔案內容嘅收藏附件：{{count}} 個"
+    "missingFavoriteFiles": "冇保留檔案內容嘅收藏附件：{{count}} 個",
+    "archiveChanged": "揀咗嘅備份已經改變，請再揀同驗證。",
+    "resetHint": "更換備份或者密鑰會清除新登入資料。",
+    "verificationCanceled": "已取消驗證，未建立備份。你可以再試。"
   },
   "conversation": {
     "archivedChannel": "已封存群組",
@@ -924,6 +956,7 @@
     "list": "對話",
     "dropToSend": "拖放至這裡即可發送給 {{name}}",
     "clearHistory": "清除聊天記錄",
+    "clearHistoryFailed": "清除唔到歷史記錄，請再試。",
     "clearHistoryConfirm": "此操作將永久刪除本地端此對話的訊息，無法恢復，亦不會影響對方的記錄。",
     "noPeersHint": "Mesh-Talk 會搜尋本地網絡。請將兩部裝置連接到同一個區域網絡。",
     "messageChannel": "發送訊息至 #{{name}}",
@@ -1000,14 +1033,18 @@
     "pending": "正在等候對方同意自由撤回",
     "incoming": "對方申請開啟自由撤回，撳入去查看",
     "syncing": "正在同步撤回規則…",
-    "failed": "無法確認撤回規則，撳入去重試",
+    "failed": "驗證唔到收回規則。請喺收回設定重試。",
     "error": "變更失敗或規則已更新，請確認目前狀態後重試。",
     "request": "申請開啟",
     "accept": "同意並開啟",
     "decline": "拒絕",
     "cancel": "取消申請",
     "stop": "停止自由撤回",
-    "enable": "確認在群組中開啟"
+    "enable": "確認在群組中開啟",
+    "lastKnown": "上次驗證嘅規則：{{notice}}",
+    "retryCheck": "未能驗證收回規則。請撳「重試」再檢查。",
+    "windowClosed": "已經過咗兩分鐘嘅收回時限。",
+    "unavailable": "呢則訊息已經收唔返。"
   },
   "message": {
     "source": {
@@ -1096,7 +1133,13 @@
     "reactionsEmpty": "未有回應",
     "reactionsStart": "由頭睇",
     "reactionsNext": "下一頁",
-    "reactionsMore": "更多回應"
+    "reactionsMore": "更多回應",
+    "reactionMine": "{{emoji}} · 共 {{count}} 人，包括你",
+    "reactionTotal": "{{emoji}} · 共 {{count}} 人，你未回應",
+    "reactionsPrivacy": "✓ 代表你回應過。唔會顯示其他人嘅名。",
+    "extraTimesUnavailable": "部分額外時間資料暫時睇唔到。",
+    "recallDescription": "要為成個對話收回呢則訊息？其他人可能仲有副本。",
+    "recallFailed": "未能要求收回，請重試或取消。"
   },
   "transfer": {
     "preparing": "準備緊檔案…",
@@ -1127,7 +1170,12 @@
     "custom": "自訂 (MiB)",
     "hint": "留空就用系統類型。預設得自己嘅關聯裝置睇到。",
     "limitHint": "開啟附件同步後，套用到「傳送畀自己」。大過上限嘅檔案可以手動下載。",
-    "error": "裝置設定失敗，請再試。"
+    "error": "裝置設定失敗，請再試。",
+    "currentLimit": "目前限制：{{value}}",
+    "limitRange": "請輸入 1 至 1048576 之間嘅整數，單位係 MiB。",
+    "savedLimit": "目前限制係 {{limit}}，儲存後先生效。",
+    "unsavedLimit": "自訂下載上限未儲存。",
+    "savingLimit": "儲存緊下載上限…"
   },
   "direct": {
     "wholeFile": "驗證完整檔案",
@@ -1169,7 +1217,12 @@
     "cancelled": "已取消",
     "sent": "對方已儲存",
     "saved": "檔案已儲存",
-    "failed": "直傳失敗，請檢查雙方連線、應用程式版本同儲存位置。"
+    "failed": "直傳失敗，請檢查雙方連線、應用程式版本同儲存位置。",
+    "actionFailed": "操作失敗，請再試。",
+    "refreshFailed": "更新唔到傳輸清單，資料可能已經過時。",
+    "chooseDevice": "請揀接收裝置",
+    "queued": "已加入加密下載隊列",
+    "probeFailed": "未能檢查所有下載來源。"
   },
   "composer": {
     "expireAfterSend": "傳送後到期",
@@ -1208,7 +1261,22 @@
     "cancelReply": "取消回覆",
     "tools": "訊息工具",
     "queuing": "儲存緊訊息…",
-    "cameraMenu": "相機"
+    "cameraMenu": "相機",
+    "recoverFirst": "請先將一則舊訊息加落草稿或關閉，再傳送新文字。",
+    "filesFirst": "先傳送檔案，文字會留喺草稿。",
+    "sendFiles": "傳送檔案",
+    "pasteFull": "各聊天暫存嘅貼上檔案已達上限（64 個或 2 GiB）。請傳送或移除檔案，或者用附件掣。",
+    "appendRecalled": "加到草稿尾",
+    "confirmFilePolicy": "照每個檔案顯示嘅保護同到期設定傳送，即使同依家嘅選擇唔同。",
+    "staging": "準備緊附件…",
+    "preferencesFailed": "載入唔到聊天設定，請再試過繼續編輯。",
+    "replyUnavailable": "原訊息暫時用唔到。請等載入，或者取消回覆再單獨傳送。",
+    "replyLimit": "已有 32 個聊天等緊回覆，請先傳送或者取消一個回覆。",
+    "pasteTooLarge": "貼上嘅檔案唔可以超過 64 MiB，大檔案請用「附件」傳送。",
+    "pickerHandoff": "揀好檔案或資料夾並確認後會即刻傳送。",
+    "fileNotQueued": "準備唔到附件，請檢查檔案再試。",
+    "previousMentions": "上一頁建議",
+    "nextMentions": "下一頁建議"
   },
   "screenshot": {
     "trigger": "截圖",
@@ -1222,9 +1290,9 @@
     "colorValue": "顏色 {{color}}",
     "strokeWidth": "線條粗幼",
     "strokeValue": "{{width}} 像素線條",
-    "confirm": "完成並加入訊息",
+    "confirm": "複製到剪貼簿並加到訊息",
     "editorTitle": "截圖",
-    "editorHint": "拖曳揀選範圍。Enter 完成 · Esc 取消",
+    "editorHint": "拖曳選取，或按 Ctrl/⌘+A 全選。方向鍵移動，Shift+方向鍵調整大小。Enter 確認，Esc 取消。",
     "editorHintSelected": "喺揀好嘅範圍加標註，再傳送。",
     "invalidImage": "開唔到截取嘅圖片，請再試。",
     "unavailable": "呢個桌面工作階段用唔到截圖功能。",
@@ -1240,15 +1308,15 @@
     "send": "傳送截圖",
     "shortcuts": {
       "recording": "請按快捷鍵…",
-      "recordingHint": "請按修飾鍵加字母、數字或功能鍵；Esc 取消。",
+      "recordingHint": "撳住 Ctrl、Alt 或 ⌘，再撳字母、數字或 F1–F12。撳 Esc 取消。",
       "bindingHint": "撳一下修改，只儲存喺呢部裝置。",
       "unassigned": "未設定",
       "clear": "清除快捷鍵",
       "clearAction": "清除「{{action}}」嘅快捷鍵",
-      "invalid": "請用修飾鍵加字母、數字或 F1–F12。",
+      "invalid": "唔可以淨係用 Shift。請用 Ctrl、Alt 或 ⌘ 加字母、數字或 F1–F12。",
       "reserved": "呢個快捷鍵用於編輯或系統操作，請揀另一個組合。",
       "duplicate": "每個操作請用唔同嘅快捷鍵。",
-      "empty": "請先設定至少一個快捷鍵，再開啟全域觸發。",
+      "empty": "請保留最少一個截圖快捷鍵，或者先關閉全域快捷鍵。",
       "globalTitle": "容許全域截圖快捷鍵",
       "globalDescription": "用緊其他應用程式都可以觸發。Mesh-Talk 要保持執行同已解鎖。",
       "checking": "檢查緊全域快捷鍵…",
@@ -1259,8 +1327,14 @@
       "registrationFailed": "註冊唔到全域快捷鍵。請改按鍵，或者解除其他應用程式佔用之後重試。",
       "scopeApp": "應用程式內",
       "scopeGlobal": "全域",
-      "chooseConversation": "請先揀聊天，再用截圖。"
-    }
+      "chooseConversation": "請先揀聊天，再用截圖。",
+      "ready": "可以錄製喇。全域快捷鍵已暫停。"
+    },
+    "placeText": "撳選區放置文字，或者喺輸入框撳 Enter 放喺中間附近。唔需要就清空文字。",
+    "drawKeys": "方向鍵移動 · Shift 移動 10 像素 · 空白鍵開始或完成標註 · Esc 取消標註",
+    "stageFailed": "已複製到剪貼簿，但加唔到截圖。請重試或者貼去聊天度。",
+    "copyFailed": "整唔到或者複製唔到截圖。請檢查剪貼簿權限再試。",
+    "confirmAgain": "已停止加入附件。請檢查剪貼簿，再確認加入。"
   },
   "settings": {
     "search": "搜尋設定",
@@ -1308,7 +1382,7 @@
     "natureWallpapers": "揀風景背景",
     "downloadFolder": "下載資料夾",
     "downloadFolderDesc": "除非你揀其他資料夾，否則附件會儲存喺系統嘅下載資料夾。",
-    "downloadFolderSet": "接收的檔案將自動儲存至此。",
+    "downloadFolderSet": "收到嘅檔案會儲存喺呢度，會唔會先問你就睇接收設定。",
     "chooseFolder": "選擇資料夾",
     "changeFolder": "更改",
     "sectionChat": "聊天記錄",
@@ -1577,7 +1651,19 @@
     "presetNotApplied": "揀咗嘅預設仲未套用。",
     "privacyEffectiveState": "下面嘅控制項顯示目前已儲存同生效嘅設定。揀選預設唔會即時改動設定，要套用先會生效。登入儲存同本機 Agent 接入會分開管理。",
     "savedLoginEnabled": "已開啟保持登入。下次自動登入亦需要成功將登入憑證儲存喺呢部裝置。",
-    "savedLoginDisabled": "已關閉登入儲存，下次開啟時需要重新登入。"
+    "savedLoginDisabled": "已關閉登入儲存，下次開啟時需要重新登入。",
+    "resolvePreset": "請先套用或取消預設，再改鎖定同剪貼簿設定。",
+    "originRequiresBridge": "請先開啟透過郵局探索裝置。",
+    "sharersRequireFiles": "請先開啟檔案協助。",
+    "turnAlternateReset": "揀預設值或者將後備郵局設為主要郵局，會清除後備選擇。",
+    "stopPreview": "停止試聽",
+    "assistanceRequired": "開啟協助先至可以代存訊息。原有設定已保留。",
+    "callsRequired": "請先開啟語音同視像通話。",
+    "turnRequires": "需要開啟 · {{items}}",
+    "stopHosting": "停止代存並清除已代存嘅訊息",
+    "savingFolder": "儲存緊下載資料夾…",
+    "savingReceive": "儲存緊接收設定…",
+    "changeDownloadFolder": "更改下載資料夾"
   },
   "search": {
     "title": "搜尋訊息",
@@ -1596,7 +1682,7 @@
   "history": {
     "trigger": "對話記錄",
     "title": "對話記錄",
-    "description": "搜尋並查看你與 {{name}} 的完整對話內容。",
+    "description": "搜尋同 {{name}} 嘅近期訊息。",
     "searchPlaceholder": "在此對話中搜尋…",
     "tabAll": "全部",
     "tabMedia": "媒體",
@@ -1606,8 +1692,8 @@
     "emptyMedia": "尚無圖片或影片。",
     "emptyFiles": "尚無檔案。",
     "emptyLinks": "尚無連結。",
-    "noMatches": "在此對話中找不到符合的結果。",
-    "loadOlder": "載入更早訊息",
+    "noMatches": "今次搜尋嘅近期本機訊息冇符合結果。",
+    "loadOlder": "同步早啲嘅訊息",
     "retryRemote": "重試歷史記錄請求",
     "remote_loading": "攞緊最近訊息…",
     "remote_page": "收到一頁歷史記錄。最多顯示 500 則本機訊息。",
@@ -1616,7 +1702,10 @@
     "remote_offline": "歷史記錄來源已離線，可以手動再試。",
     "remote_reset": "歷史記錄範圍變咗，請再試以重新開始。",
     "remote_unsupported": "呢個節點唔支援歷史記錄分頁。",
-    "retryRecent": "重新攞最近訊息"
+    "retryRecent": "重新攞最近訊息",
+    "localScope": "只搜尋本機最近 {{count}} 則訊息。",
+    "remotePaused": "等聊天服務準備好就會再載入記錄。",
+    "localPaused": "聊天準備好之後會重新整理本機記錄。"
   },
   "files": {
     "relayNotice": {
@@ -1710,6 +1799,11 @@
     "playVideo": "播放影片",
     "imageUnsupported": "無法在此檢視圖片，請使用「儲存」開啟。",
     "description": "喺對話中同你分享嘅附件。",
+    "allFiles": "全部",
+    "pendingFiles": "待批准",
+    "failedFiles": "失敗",
+    "stopReceiving": "停止接收",
+    "savedFiles": "已儲存",
     "searchPlaceholder": "搜尋檔案或傳送者…",
     "noMatches": "搵唔到符合嘅檔案。",
     "folderUnknown": "無法取得資料夾",
@@ -1729,7 +1823,8 @@
     "recognizingText": "正在辨識文字…",
     "noTextFound": "未發現文字",
     "textRecognitionFailed": "文字辨識失敗，請重試",
-    "copyAllText": "複製全部文字"
+    "copyAllText": "複製全部文字",
+    "videoPolicy": "影片有獨立設定，即使檔案要確認都適用。為個別聯絡人設定先詢問，就唔會自動接收對方嘅影片。"
   },
   "linkDevice": {
     "phone": "連接手機",
@@ -1775,14 +1870,14 @@
     "thisAccount": "此裝置的帳戶：",
     "addDevice": "保留本機帳號，畀另一部裝置加入",
     "showCode": "顯示代碼，喺另一部裝置輸入",
-    "showOnOther": "喺另一部裝置嘅登入頁或者現有帳號揀「關聯裝置」，輸入呢度嘅驗證碼，就可以用呢部裝置嘅帳號，唔使先開帳號。",
+    "showOnOther": "喺另一部裝置嘅登入頁揀「使用另一部裝置嘅帳號」，或者喺現有帳號揀「關聯裝置」，再輸入呢度嘅驗證碼。",
     "qrHint": "請喺另一部裝置輸入呢個代碼。保持呢個視窗開住，代碼兩分鐘後到期。",
     "enterCodeHint": "在你的另一部裝置上，輸入下方的密碼。",
     "haveCode": "本機改用另一部裝置嘅帳號",
     "pickDevice": "選擇裝置…",
     "device": "裝置",
     "pairingCode": "配對碼",
-    "linked": "連結成功！兩部裝置會用相同嘅登入名稱同密碼。",
+    "linked": "已連結！用相同密碼之前，請喺裝置設定檢查登入資料同步狀態。",
     "linkFailed": "無法連結：{{error}}",
     "lostDevice": "裝置遺失或被入侵了？",
     "rotateIdentity": "切換至全新的帳戶身份。",
@@ -1840,7 +1935,14 @@
     "draftsUnmapped": "有 {{count}} 則本機草稿對應唔到帳號或者群組，已留喺本機。",
     "documentsUpgrade": "請更新兩部裝置，以同步草稿、已讀狀態同資源庫。",
     "documentsDisabled": "其中一部裝置已關閉額外帳戶資料同步。",
-    "documentsError": "額外帳戶資料暫時未同步成功。請保持兩邊應用程式開啟後再試。"
+    "documentsError": "額外帳戶資料暫時未同步成功。請保持兩邊應用程式開啟後再試。",
+    "codeExpired": "配對碼顯示時間已過。如果裝置未連結，請產生新碼。",
+    "rekeyScope": "呢部電腦會用新帳戶身分。其他裝置保留舊身分同已有副本，聯絡人會見到新帳戶。請重新連結信任嘅裝置。唔可以單獨撤銷一部電腦。",
+    "gatewayStillActive": "呢部手機仲有存取權，請再試撤銷。",
+    "gatewayRemoved": "已喺呢個閘道撤銷授權。離線電腦同步前仍可能畀呢部手機存取。",
+    "gatewayUnknown": "未能確認手機存取權，請重新整理。",
+    "cancelCode": "取消配對碼",
+    "cancelFailed": "取消唔到配對碼，請再試。"
   },
   "call": {
     "historyOutgoing": "已撥",
@@ -1874,7 +1976,7 @@
     "windowSharing": "分享緊視窗",
     "windowRequired": "請揀一個視窗分享。",
     "shareFailed": "未能分享視窗。請檢查擷取權限再試。",
-    "restoreFailed": "已停止分享，未能恢復鏡頭。",
+    "restoreFailed": "已停止分享。可以繼續語音通話，或者再開鏡頭試下。",
     "cameraOff": "閂鏡頭",
     "cameraOn": "開鏡頭",
     "audioOnly": "凈係語音",
@@ -1891,7 +1993,7 @@
     "connectionHint": "請保持雙方應用程式開啟，檢查通話信令同 WebRTC 去對方裝置或站點 TURN 服務嘅連線。",
     "runtimeHint": "呢個安裝版本嘅網頁引擎唔支援 WebRTC，無法進行語音或視像通話。",
     "captureHint": "用唔到咪高峰。請檢查系統權限同裝置連接，再試一次。",
-    "timeoutHint": "對方未及時接聽，或者媒體連線建立唔到。請檢查連線再試。",
+    "timeoutHint": "通話喺接聽或連線之前逾時，請再試。",
     "checkConnection": "檢查連線",
     "retry": "重試",
     "technicalDetails": "技術詳情",
@@ -1901,7 +2003,12 @@
       "digital": "電子鈴聲",
       "mesh": "尋呼",
       "marimba": "馬林巴"
-    }
+    },
+    "resumePlayback": "恢復通話聲畫",
+    "resumePreview": "恢復預覽",
+    "shareUnavailable": "今次通話未能分享視窗。",
+    "reconnecting": "連線中斷，重新連線中…",
+    "restoreWaiting": "連線同分享功能準備好後就可以重試相機。"
   },
   "diagnostics": {
     "resources": {
@@ -1909,7 +2016,7 @@
       "description": "啟用同顯示嗰陣，會取樣 Mesh Talk 主程序同可辨識嘅子程序。",
       "start": "開始取樣",
       "stop": "停止取樣",
-      "unavailable": "讀唔到程序計數。可以停止再重新取樣。",
+      "unavailable": "讀唔到程序計數器。請重新開始取樣。",
       "cpu": "CPU（以一個邏輯核心計）",
       "memory": "常駐記憶體",
       "writes": "觀測程序嘅磁碟寫入位元組",
@@ -2039,13 +2146,16 @@
     "troubleshootHint": "如果看不見對方，可能是防火牆封鎖了區域網絡發現。請允許 UDP {{udp}}（多播發現）和 TCP {{tcp}}（此次工作階段），並確認兩部裝置在同一網絡。",
     "macosFirewall": "系統設定 → 網絡 → 防火牆：允許 Mesh-Talk 接收傳入連線，或在可信的區域網絡中關閉防火牆。",
     "rescan": "立即宣告",
-    "rescanned": "已宣告",
+    "rescanned": "已要求廣播",
     "rescanHint": "立即重新宣告此裝置，並立即重新掃描區域網絡。",
     "loading": "載入連線資料中…",
     "networkLoadFailed": "載入網絡資料失敗：{{error}}",
     "environmentLoadFailed": "載入環境資料失敗：{{error}}",
     "peersLoadFailed": "更新節點失敗：{{error}}",
-    "actionFailed": "操作失敗：{{error}}"
+    "actionFailed": "操作失敗：{{error}}",
+    "summarySaved": "已儲存支援摘要。",
+    "portsUnavailable": "防火牆指令需要目前嘅 UDP 同 TCP 連接埠。請再試讀取。",
+    "samplingInterval": "每 3 秒取樣一次。隱藏監視器會重設觀察計數。"
   },
   "verify": {
     "trigger": "驗證安全碼",
@@ -2066,7 +2176,8 @@
     "unknown": "未知",
     "previousFingerprint": "之前：{{fingerprint}}",
     "currentFingerprint": "而家：{{fingerprint}}",
-    "noDeviceChanges": "冇已記錄嘅裝置變更。"
+    "noDeviceChanges": "冇已記錄嘅裝置變更。",
+    "unavailable": "讀唔到驗證記錄。"
   },
   "members": {
     "rosterFailed": "成員名單可能已經過時。",
@@ -2129,7 +2240,11 @@
     "detailsReconciling": "正在核對群組資料，目前顯示最後確認嘅政策。",
     "historyUnavailable": "暫時未取得群組歷史記錄政策。請保持一部已關聯裝置在線，再試一次。",
     "deleteLeaveHistory": "同時刪除聊天記錄並從所有已連結裝置的清單移除",
-    "savedLeaveOptions": "退出正在處理中，將使用本次要求儲存的選項。"
+    "savedLeaveOptions": "退出正在處理中，將使用本次要求儲存的選項。",
+    "historyReadOnly": "只可以睇。要有群主權限先可以改記錄分享設定。",
+    "sharingMembership": "分享選項只限已加入嘅本機成員。請查看聊天邀請，或喺已加入嘅裝置重開設定。",
+    "inviteAction": "邀請入群",
+    "sharingPermissionError": "改唔到臨時檔案分享權限，請再試。"
   },
   "temporary": {
     "settings": "臨時聊天設定",
@@ -2150,7 +2265,10 @@
     "end": "即刻結束對話",
     "confirm": "確定為所有人結束對話？離線裝置收到通知後會清理記錄。另存嘅副本可能保留，呢個操作無法復原。",
     "idleRule": "連續 {{duration}} 冇新訊息",
-    "expires": "{{date}} 到期"
+    "expires": "{{date}} 到期",
+    "titleConflict": "名稱已改做「{{title}}」。請核對草稿再儲存。",
+    "keepDraft": "繼續編輯我嘅草稿",
+    "titleBeforeChat": "私聊前請先儲存或放棄群組名稱修改。"
   },
   "createChannel": {
     "trigger": "建立新頻道",
@@ -2227,7 +2345,8 @@
       "finishTransfers": "請先完成目前檔案傳輸，再安裝更新。",
       "saveDraftsFailed": "儲存唔到草稿。請重試後再重新啟動。",
       "automaticWindowsHelp": "Windows 安裝程式會關閉 {{appName}}，更新後再開啟。取消安裝後，請重新開啟 {{appName}} 再試。"
-    }
+    },
+    "sourceFailed": "開唔到連結，請再試或者複製網址。"
   },
   "offlineConnect": {
     "trigger": "無網絡直連教學",
@@ -2239,15 +2358,18 @@
     "hostWin": "Windows：設定 → 網絡和互聯網 → 流動熱點。",
     "hostLinux": "Linux：網絡選單 → 開啟 Wi-Fi 熱點。",
     "joinTitle": "另一部裝置連接此熱點",
-    "joinBody": "將第二部裝置連接至此熱點，然後重新啟動 Mesh-Talk。數秒內雙方即會出現在彼此的列表中——或開啟網絡診斷並點選「重新掃描」。",
+    "joinBody": "用第二部裝置連接熱點，再開 Mesh-Talk。若然未見到裝置，請喺兩部裝置揀「{{action}}」。",
     "wiredNote": "完全沒有 Wi-Fi？兩部裝置之間使用網絡線或 USB 網絡共享，同樣可行。",
     "gotIt": "明白了",
     "manualTitle": "用位址連接",
-    "manualBody": "已經連上 VPN 或其他可連到對方嘅網絡？輸入對方裝置嘅 IP 位址或主機名稱。Mesh-Talk 會先驗證裝置身分，再建立連線。",
+    "manualBody": "輸入對方裝置嘅 IP 地址或主機名。自訂探索連接埠請用 主機:連接埠 或 [IPv6]:連接埠。要先有可用路由，例如 VPN。",
     "manualAddress": "裝置 IP 位址或主機名稱",
     "manualPlaceholder": "100.x.x.x 或 device.example",
     "manualProbe": "搵裝置",
-    "manualSent": "已送出探索查詢。對方回應並通過身分驗證後，就會顯示喺裝置列表。"
+    "manualSent": "探索要求已排隊。裝置回應同通過身分驗證先會顯示。",
+    "probeFailed": "請檢查地址同網絡連線再試。",
+    "probeBlocked": "搵裝置嘅要求被封鎖。請檢查隱身模式、探索範圍同網絡權限。",
+    "probeInvalid": "請輸入 IP 地址或者主機名，唔好加網址協定或路徑。可選連接埠範圍係 1–65535。"
   },
   "profile": {
     "discard": "放棄修改",
@@ -2284,7 +2406,7 @@
     "connectIntro": "Mesh-Talk 會搵同一個本地網絡嘅人。兩部裝置都要開住程式同連上網絡。",
     "sameNetworkTitle": "連上同一個網絡",
     "sameNetworkBody": "將兩部裝置連去同一個 Wi-Fi 或有線網絡，再即刻廣播呢部裝置去搵對方。",
-    "announceFeedback": "呢部裝置已經廣播。請喺兩部裝置保持 Mesh-Talk 開住，等佢哋搵到對方。",
+    "announceFeedback": "已要求搜尋裝置。請喺兩部裝置保持 Mesh-Talk 開啟，等佢哋互相搵到。",
     "noSharedNetwork": "冇共用網絡？",
     "emptyConversation": "傳送訊息，開始對話。",
     "settingsNav": "設定分類",
@@ -2363,7 +2485,13 @@
     "wrongType": "呢個 ZIP 係另一種資源庫。",
     "listingMismatch": "下載嘅資源包同市集條目唔一致。",
     "rightsPending": "圖片使用權等緊審核",
-    "idConflict": "另一種資源庫已經用咗呢個資源包 ID。"
+    "idConflict": "另一種資源庫已經用咗呢個資源包 ID。",
+    "versionUnknown": "版本未明",
+    "emptyThemes": "目前來源冇可用嘅主題。",
+    "confirmRemoveSource": "確認移除",
+    "openMarketWebsite": "開啟市集網站 ↗",
+    "applyThemeHint": "請去「外觀與語言 → 主題」揀已安裝嘅主題。",
+    "installing": "安裝緊…"
   },
   "memberProfile": {
     "registrationOrigin": "註冊郵局",
@@ -2474,7 +2602,14 @@
     "workdayScheduleDescription": "Automatically allow control only during this local time window.",
     "scheduleStart": "Start time",
     "scheduleEnd": "End time",
-    "scheduleWorkdays": "Applies to selected days in this computer's local time zone."
+    "scheduleWorkdays": "Applies to selected days in this computer's local time zone.",
+    "restartWindow": "要重啟後繼續存取，請先揀「{{window}}」。儲存後要手動撤銷。",
+    "revoking": "撤銷緊已儲存嘅授權…",
+    "revokeFailed": "已停止分享。再登入後授權可能恢復，請再試撤銷。",
+    "allDisplays": "包括依家所有顯示器。只分享一部請用上面嘅臨時授權。",
+    "scheduleDayError": "請最少揀一日。排程冇改。",
+    "scheduleTimeError": "開始時間要早過結束時間，已儲存嘅時間冇改。",
+    "unchanged": "仍然分享緊原本嘅螢幕。"
   },
   "personal": {
     "ownSafetyNumber": "睇我嘅安全碼",
@@ -2490,7 +2625,8 @@
     "linkedDevice": "已連結裝置",
     "noOtherDevices": "暫時未有其他已連結裝置",
     "devicesLoading": "載入緊已連結裝置…",
-    "devicesFailed": "載入唔到已連結裝置，稍後會自動再試。"
+    "devicesFailed": "載入唔到已連結裝置，稍後會自動再試。",
+    "inactiveDevices": "有啲長期離線嘅裝置喺度隱藏咗，仍然連結緊。"
   },
   "help": {
     "title": "使用說明",
@@ -2505,7 +2641,8 @@
     "openSettings": "開啟{{category}}",
     "openDiagnostics": "開啟連線診斷",
     "online": "上網閱讀",
-    "linkFailed": "開唔到連結。請再試，或者用瀏覽器開啟線上手冊。"
+    "linkFailed": "開唔到連結。請再試，或者用瀏覽器開啟線上手冊。",
+    "external": "喺瀏覽器開啟 {{host}}"
   },
   "permissions": {
     "more": "更多選項",
@@ -2605,7 +2742,10 @@
     "activityEmpty": "最近冇已接受嘅請求。",
     "activityFailed": "載入唔到最近活動，請重新整理再試。",
     "activityAccepted": "已接受",
-    "activityRetried": "已重試"
+    "activityRetried": "已重試",
+    "clearScope": "關閉存取並清除所有選擇",
+    "accessChanges": "關閉存取會保留已選對話。開啟期間，變更會即時生效。",
+    "unconfirmed": "未能確認目前權限，請重試確認後再更改。"
   },
   "lanReview": {
     "title": "分享區域網絡查閱連結",
@@ -2680,14 +2820,20 @@
       "card_only": "淨係保留檔案卡片",
       "expired": "已過期",
       "failed": "複製失敗"
-    }
+    },
+    "replaceSaved": "用我嘅草稿取代已儲存嘅標題、描述同備註",
+    "savedCopy": "收藏副本",
+    "noCopy": "複製已停止，只儲存咗檔案卡片。可以再試離線儲存。",
+    "searchByName": "按檔名搜尋"
   },
   "drafts": {
     "label": "[草稿]",
     "loading": "載入草稿中…",
     "loadFailed": "載入唔到草稿，請重試後繼續輸入。",
     "saveFailed": "草稿儲存失敗，文字仍然保留喺目前視窗。",
-    "retry": "重試"
+    "retry": "重試",
+    "conflict": "其他裝置都改過呢啲草稿。儲存本機版本會覆蓋嗰啲修改。",
+    "keepLocal": "儲存本機版本"
   },
   "drive": {
     "checkingConnection": "檢查緊 Google 雲端硬碟連線…",
@@ -2714,7 +2860,14 @@
     "reconnect": "中斷連線 / 更換 Google 帳號",
     "loading": "載入緊備份…",
     "selected": "揀選咗嘅備份",
-    "source": "備份來源"
+    "source": "備份來源",
+    "progressUnavailable": "讀取唔到進度，可能仲傳送緊。",
+    "cancelled": "已取消。",
+    "cancelWarning": "取消會清除密鑰同中斷今次傳送。",
+    "forgetFailed": "確認唔到連線狀態，請再試移除已儲存嘅授權。",
+    "cancelOutcome": "已要求取消，未確認上載成功。重試前請檢查雲端硬碟。",
+    "lateComplete": "取消生效前已上載完成。加密備份已儲存到 Google 雲端硬碟。",
+    "recordUnavailable": "Google 雲端硬碟備份已完成，但本機紀錄未更新。請重試。"
   },
   "protectedMessage": {
     "localLabel": "內容已隱藏",
@@ -2735,7 +2888,9 @@
     "image": "受保護嘅圖片",
     "unsupported": "只支援保護文字同圖片。傳送影片、檔案或貼圖前請揀一般模式。",
     "imageNotAccepted": "圖片未被接受，保護設定已保留。",
-    "imageTooLarge": "受保護嘅圖片唔可以超過 16 MiB。"
+    "imageTooLarge": "受保護嘅圖片唔可以超過 16 MiB。",
+    "expired": "呢條訊息已過期。",
+    "unavailable": "請解鎖再開啟對話，等訊息載入。"
   },
   "accountProfile": {
     "details": "個人資料",
@@ -2785,7 +2940,9 @@
     "link": "連結並登入",
     "finding": "正喺度搵裝置…",
     "linking": "正連結呢部裝置…請保持兩邊應用程式開住。",
-    "failed": "連結唔到呢部裝置。請保持來源應用程式開住，並使用新嘅配對碼。"
+    "failed": "連結唔到呢部裝置。請保持來源應用程式開住，並使用新嘅配對碼。",
+    "cancelHint": "撳連結同登入之前可以取消。之後請保持兩部裝置嘅程式開啟，直到連結完成。",
+    "codeFormat": "請輸入 32 個字元（0–9、A–F）。"
   },
   "securityVerification": {
     "title": "驗證身分",
@@ -2813,11 +2970,13 @@
     "committed": "帳號操作已完成。",
     "upgrade": "請更新關聯裝置先可以繼續呢個操作。",
     "actionRequired": "請先檢查群組存取權限再繼續呢個操作。",
-    "cleaningHistory": "已退出，正在清理記錄…"
+    "cleaningHistory": "已退出，正在清理記錄…",
+    "unknownRecall": "原訊息未能顯示 · 操作 {{id}}",
+    "cancelUnconfirmed": "未確認係咪已取消。請先檢查狀態再試。"
   },
   "conversationDeletion": {
     "title": "刪除聊天？",
-    "description": "從所有已連結裝置移除此聊天及其記錄，無法復原。不影響其他群組成員，收藏和已匯出的檔案會保留。 已連結裝置同步後先會套用；舊版應用程式可能需要更新。",
+    "description": "從所有已連結裝置移除此聊天及其記錄，無法復原。不影響其他群組成員，收藏和已匯出的檔案會保留。 已連結裝置同步後先會套用；舊版應用程式可能需要更新。 亦會刪除呢個對話未傳送嘅草稿。",
     "delete": "刪除聊天",
     "error": "無法刪除聊天，請重試。"
   },
@@ -2843,7 +3002,9 @@
     "showMore": "顯示更多",
     "refresh": "重新整理",
     "refreshing": "重新整理緊…",
-    "markAllRead": "全部標記已讀"
+    "markAllRead": "全部標記已讀",
+    "refreshFailed": "更新唔到，請再試。",
+    "clearFilter": "清除搜尋後可以將所有對話標為已讀。"
   },
   "groupMetadata": {
     "settings": "群組資料",
@@ -2882,7 +3043,15 @@
     "changePrivate": "更換我嘅群組頭像…",
     "followGroup": "恢復使用群組封面",
     "viewCurrent": "睇目前公告",
-    "waiting": "等緊授權成員同步群組資料…"
+    "waiting": "等緊授權成員同步群組資料…",
+    "reviewDraft": "對照呢個版本檢查草稿",
+    "readOnly": "只可以睇。只有群主可以改群組相片同公告。",
+    "resume": "繼續編輯公告草稿",
+    "changed": "公告有改動，請先睇最新版本。",
+    "removePrompt": "要移除所有成員見到嘅群組相片嗎？",
+    "keepUntilSwitch": "保留到切換對話為止",
+    "unpublished": "未發佈草稿",
+    "finishEditing": "請先處理草稿同等候儲存完成，再解散群組。"
   },
   "mediaCheck": {
     "audioMeterUnavailable": "咪高峰存取正常，但暫時監測唔到輸入音量。",
@@ -2951,7 +3120,12 @@
     "selectMessages": "多選",
     "selected": "揀咗 {{count}} 則",
     "cancel": "取消",
-    "favorite": "加入收藏夾"
+    "favorite": "加入收藏夾",
+    "recipientLimit": "已揀 {{count}} 位接收者，最多 5 位",
+    "retryPreview": "重新載入預覽",
+    "backToDraft": "返去轉發草稿",
+    "unconfirmed": "轉發狀態仲未確認。",
+    "unavailableRecipients": "請先移除用唔到嘅收件人再傳送。"
   },
   "voiceCapture": {
     "languageHint": "可以為今次錄音轉語言，唔影響預設值。",
@@ -3093,10 +3267,15 @@
       "continuity": "用 iPhone 鏡頭",
       "external": "普通取景 · 影鏡頭前嘅畫面"
     },
-    "disconnected": "相機已斷線。請重新連線再試，或者揀相。"
+    "disconnected": "相機已斷線。請重新連線再試，或者揀相。",
+    "requesting": "開緊相機。如有提示，請允許使用相機。",
+    "videoReview": "預覽影片。確認後會加入輸入框，傳送前仍可以移除。",
+    "mode": "拍攝模式",
+    "reviewFailed": "預覽唔到，請重新拍攝或者取消。",
+    "cancelTimer": "取消倒數"
   },
   "groupVoice": {
-    "startHint": "開啟群組語音，撳右鍵睇更多選項",
+    "startHint": "開始群組語音 · 按右鍵或 Shift+F10 睇選項",
     "distributed": "開啟多人語音 · 最多 8 部裝置",
     "compatible": "兼容舊版程式 · 最多 4 部裝置",
     "shareMedia": "分享我嘅網絡轉發語音",
@@ -3109,7 +3288,7 @@
     "relayReady": "已允許，有需要時轉發",
     "relayPaused": "等網絡同裝置狀態合適",
     "relayActive": "轉發緊加密語音",
-    "noPeers": "暫時冇其他群組成員嘅裝置可以直連。等其他成員上線並可以直連之後再試。",
+    "noPeers": "暫時連唔到其他群組裝置。等成員直接或者經中繼連線後再試。",
     "starting": "開緊群組語音…",
     "waiting": "等緊其他成員加入…",
     "title": "群組語音",
@@ -3128,11 +3307,14 @@
     "expired": "群組語音邀請已經過期。",
     "denied": "群組語音會議未接受你嘅加入要求。",
     "unreachable": "連接唔到群組語音會議。",
-    "failed": "有參加者嘅聲音連接失敗。"
+    "failed": "有參加者嘅聲音連接失敗。",
+    "inAnotherCall": "請先結束而家嘅通話。",
+    "callsOff": "請喺設定開啟通話。"
   },
   "smartAssistant": {
+    "syncFailed": "更新唔到浮動按鈕，實際狀態可能同設定唔同。",
     "title": "智能助手",
-    "description": "喺微信等應用揀中文本後會顯示懸浮掣，一按就可以打開助手面板。",
+    "description": "撳浮動按鈕就會自動翻譯，網上服務會收到所選文字。喺其他程式撳住 Option 點按會喺本機預覽 Apple 翻譯，確認取代先會改原文。 按鈕顯示時嘅快捷鍵 ⌃⇧⌘T",
     "ariaAction": "智能助手操作",
     "permissionReady": "權限已就緒",
     "permissionGuideTitle": "請完成權限設定",
@@ -3146,7 +3328,9 @@
     "checkNow": "立即檢查",
     "checkingNow": "檢查中…",
     "openedSettingsHint": "已開啟系統設定，授權後返嚟再撳「立即檢查」。",
-    "openSettingsFailed": "未能自動開啟系統設定，請手動打開：系統設定 → 私隱與安全性 → 輔助使用。"
+    "openSettingsFailed": "未能自動開啟系統設定，請手動打開：系統設定 → 私隱與安全性 → 輔助使用。",
+    "disableHint": "關閉功能會關埋翻譯面板同清走未儲存嘅修改，請先複製譯文。",
+    "disable": "關閉並放棄修改"
   },
   "codeBlock": {
     "compose": "代碼區塊",

@@ -1,8 +1,9 @@
+import { create } from "zustand";
 const ENABLED_EVENT_NAME = "external-selection-enabled";
 const ENABLED_KEY = "mesh-talk.external-selection.enabled";
 function readEnabledValue(): boolean {
   if (typeof window === "undefined") return false;
-  return window.localStorage.getItem(ENABLED_KEY) !== "0";
+  return window.localStorage.getItem(ENABLED_KEY) === "1";
 }
 
 export function isExternalSelectionEnabled(): boolean {
@@ -35,3 +36,8 @@ export function watchExternalSelectionEnabled(
     window.removeEventListener("storage", handleStorage);
   };
 }
+
+// Session-only feedback for the native monitor. The preference remains the user's intent.
+export const useSelectionMonitor = create<{ failed: boolean; retry: number }>(
+  () => ({ failed: false, retry: 0 }),
+);

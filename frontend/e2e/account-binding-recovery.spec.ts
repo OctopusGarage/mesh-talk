@@ -141,6 +141,9 @@ test("recipient reviews exact account changes and accepts one device without ver
       .soft(recovery)
       .toHaveScreenshot(reference, { animations: "disabled" });
   }
+  await expect(
+    recovery.getByTestId("accept-account-change").first(),
+  ).toHaveAccessibleDescription(/Safety-number verification/);
   await recovery.getByTestId("accept-account-change").first().click();
   await expect(recovery.getByTestId("accept-account-change")).toHaveCount(1);
   await expect(recovery).toContainText(second.device_id);
@@ -211,6 +214,7 @@ test("recipient cannot accept a proposal that changed after opening the dialog",
   await expect(recovery.getByRole("alert")).toContainText(
     "This account change is no longer current",
   );
+  await expect(recovery.getByTestId("accept-account-change")).toHaveCount(0);
   expect(
     await page.evaluate(
       () =>

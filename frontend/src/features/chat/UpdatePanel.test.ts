@@ -146,7 +146,14 @@ it("keeps channel selection disabled during checks and verified downloads, then 
     "nightly",
   );
   expect(select().disabled).toBe(true);
+  const cancel = button("Cancel download");
+  cancel.focus();
   await act(async () => progress({ downloaded: 5242880, total: 10485760 }));
+  expect(document.activeElement).toBe(cancel);
+  await act(async () => useUpdates.setState({ canceling: true }));
+  expect(cancel.textContent).toContain("Canceling…");
+  expect(cancel.disabled).toBe(true);
+  await act(async () => useUpdates.setState({ canceling: false }));
   expect(host.querySelector("progress")?.value).toBe(5242880);
   expect(host.textContent).toContain("50% · 5.24 MB / 10.49 MB");
   await act(async () =>
@@ -186,6 +193,8 @@ it("keeps channel selection disabled during checks and verified downloads, then 
   expect(host.querySelector('[role="alert"]')?.textContent).toContain(
     "Downloads unavailable",
   );
+  await click("Show in Downloads");
+  expect(host.textContent).not.toContain("Downloads unavailable");
 });
 
 it("opens the chosen release and a manual Stable return, surfacing opener failures", async () => {
@@ -202,6 +211,8 @@ it("opens the chosen release and a manual Stable return, surfacing opener failur
   expect(host.querySelector('[role="alert"]')?.textContent).toContain(
     "Browser unavailable",
   );
+  await click("Download Stable manually");
+  expect(host.textContent).not.toContain("Browser unavailable");
 });
 
 it("reports a retryable check failure and an up-to-date installed identity", async () => {
@@ -255,6 +266,25 @@ it("requires explicit restart only for eligible signed releases and shows native
   await act(async () => finish());
 });
 
+it("announces installation and restart ahead of an already verified download", async () => {
+  await act(async () => {
+    useUpdates.setState({
+      release: candidate,
+      download: {
+        path: "/private/payload",
+        file_name: "app.tar.gz",
+        installable: true,
+      },
+      phase: "installing",
+    });
+    root.render(createElement(UpdateIndicator));
+  });
+  const indicator = host.querySelector('[data-testid="sidebar-update"]')!;
+  expect(indicator.getAttribute("aria-label")).toContain("Installing update");
+  await act(async () => useUpdates.setState({ phase: "restarting" }));
+  expect(indicator.getAttribute("aria-label")).toContain("Restarting");
+});
+
 it("keeps native install failures recoverable with retry and a manual release link", async () => {
   mocks.check.mockResolvedValue({ ...candidate, automatic_install: true });
   mocks.prepare.mockResolvedValue({
@@ -262,11 +292,20 @@ it("keeps native install failures recoverable with retry and a manual release li
     file_name: "app.tar.gz",
     installable: true,
   });
-  mocks.install.mockRejectedValue(new Error("Authorization canceled"));
+  let rejectInstall!: (e: Error) => void;
+  mocks.install.mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        rejectInstall = reject;
+      }),
+  );
   await click("Check for updates");
   await click("Download update");
   expect(mocks.install).not.toHaveBeenCalled();
+  button("Restart to update").focus();
   await click("Restart to update");
+  await act(async () => rejectInstall(new Error("Authorization canceled")));
+  expect(document.activeElement).toBe(button("Restart to update"));
   expect(button("Restart to update").disabled).toBe(false);
   expect(host.textContent).toContain("Authorization canceled");
   expect(host.textContent).not.toContain("DEB or RPM");
@@ -430,4 +469,29 @@ it("skips background work while offline and drops a late check after unmount", a
     online.mockRestore();
     vi.useRealTimers();
   }
+});
+
+it("announces a compact retry and follows keyboard focus to the download", async () => {
+  let finish!: (candidate: UpdateCheck) => void;
+  mocks.check.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  await act(async () => {
+    useUpdates.setState({ error: "offline" });
+    root.render(
+      createElement<{ compact: boolean }>(UpdatePanel, { compact: true }),
+    );
+  });
+  const retry = host.querySelector<HTMLButtonElement>("[role=alert] button")!;
+  retry.focus();
+  await act(async () => retry.click());
+  expect(host.querySelector("[role=status]")?.textContent).toBe(
+    i18n.t("about.updates.checking"),
+  );
+  await act(async () => finish(candidate));
+  expect(document.activeElement).toBe(
+    host.querySelector("[data-testid=download-update]"),
+  );
 });

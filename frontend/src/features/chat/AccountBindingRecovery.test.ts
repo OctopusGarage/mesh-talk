@@ -99,6 +99,10 @@ it("keeps unrelated devices awaiting separate explicit review", async () => {
   expect(
     host.querySelectorAll('[data-testid="accept-account-change"]'),
   ).toHaveLength(1);
+  api.acceptBindingChange.mockRejectedValueOnce(new Error("offline"));
+  await accept();
+  expect(host.querySelector('[role="status"]')).toBeNull();
+  expect(host.querySelector('[role="alert"]')).not.toBeNull();
 });
 
 it("discards inspection from a previous contact and owner generation", async () => {
@@ -112,6 +116,9 @@ it("discards inspection from a previous contact and owner generation", async () 
     )
     .mockResolvedValueOnce({ owner: "recipient-owner", changes: [] });
   await render();
+  expect(host.querySelector('[role="status"]')?.textContent).toContain(
+    "Checking device account bindings",
+  );
   await render("another-contact");
   await act(async () =>
     finish({ owner: "recipient-owner", changes: [change] }),
@@ -152,6 +159,13 @@ it("shows failed acceptance and lets the recipient refresh the proposal", async 
   expect(host.querySelector('[role="alert"]')?.textContent).toContain(
     "This account change is no longer current",
   );
+  expect(
+    host.querySelector('[data-testid="accept-account-change"]'),
+  ).toBeNull();
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('[role="alert"] button')!.click(),
+  );
+  expect(api.bindingChanges).toHaveBeenCalledTimes(2);
   expect(
     host.querySelector<HTMLButtonElement>(
       '[data-testid="accept-account-change"]',

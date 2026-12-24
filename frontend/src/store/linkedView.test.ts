@@ -141,6 +141,15 @@ it("expires waiting and rejects late approval", async () => {
   });
   expect(vi.getTimerCount()).toBe(0);
 });
+it("treats an aborted display picker as cancellation without offering permission repair", async () => {
+  const view = host();
+  view.start();
+  frame();
+  picker.mockRejectedValueOnce(new DOMException("closed", "AbortError"));
+  await view.approve();
+  expect(update).toHaveBeenLastCalledWith({ phase: "ended" });
+  expect(calls.iceServers).not.toHaveBeenCalled();
+});
 it("stops a late picker result after runtime replacement without disturbing the new host", async () => {
   const view = host();
   view.start();
@@ -1928,6 +1937,31 @@ it("restores only the selected peer, captures the requested display on demand an
   expect(useDesktopPolicy.getState().saved).toBeUndefined();
   await vi.advanceTimersByTimeAsync(500);
   expect(frame).toHaveBeenCalledOnce();
+  detachDesktop();
+});
+it("blocks restore until a failed revocation is retried and confirmed", async () => {
+  const read = vi
+    .spyOn(desktops, "saved")
+    .mockRejectedValueOnce(new Error("busy"))
+    .mockResolvedValueOnce({
+      available: true,
+      peer: "viewer",
+      count: 1,
+      minutes: 10,
+    })
+    .mockResolvedValue(null);
+  const pending = desktopPolicy("owner", "forget");
+  expect(useDesktopPolicy.getState().revocation).toBe("pending");
+  await desktopPolicy("owner", "forget");
+  await pending;
+  await desktopPolicy("owner", "restore");
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(useDesktopPolicy.getState().revocation).toBe("failed");
+  await desktopPolicy("owner", "forget");
+  expect(usePreparedView.getState().status).toBeNull();
+  expect(useDesktopPolicy.getState().revocation).toBe("failed");
+  await desktopPolicy("owner", "forget");
+  expect(useDesktopPolicy.getState().revocation).toBeUndefined();
   detachDesktop();
 });
 it("cannot restore a retired runtime from a late keychain read", async () => {

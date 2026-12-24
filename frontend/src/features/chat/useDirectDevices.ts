@@ -75,6 +75,7 @@ export function useDirectDevices(owner?: string, account?: string) {
   const [snapshot, setSnapshot] = useState<{
     request: typeof request;
     rows: Device[];
+    failed?: boolean;
   }>();
   useEffect(() => {
     if (!owner || !account) {
@@ -82,17 +83,21 @@ export function useDirectDevices(owner?: string, account?: string) {
       return;
     }
     let active = true;
-    void directDevices(owner, account)
-      .catch(() => [])
-      .then((rows) => {
+    void directDevices(owner, account).then(
+      (rows) => {
         if (active) setSnapshot({ request, rows });
-      });
+      },
+      () => {
+        if (active) setSnapshot({ request, rows: [], failed: true });
+      },
+    );
     return () => {
       active = false;
     };
   }, [owner, account, request]);
   return {
     scope,
+    failed: snapshot?.request === request && !!snapshot.failed,
     devices: snapshot?.request === request ? snapshot.rows : undefined,
     // Presentation only. Do not collapse open controls during a route check.
     displayDevices:

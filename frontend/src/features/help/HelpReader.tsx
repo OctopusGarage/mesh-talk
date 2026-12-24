@@ -4,7 +4,10 @@ import { useTranslation } from "react-i18next";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Button } from "@/components/ui/button";
 import { searchHelp } from "../../../../tools/help/search.mjs";
-import { renderMarkdown } from "../../../../tools/help/render.mjs";
+import {
+  articleSections,
+  renderMarkdown,
+} from "../../../../tools/help/render.mjs";
 import { HELP_LANGUAGE, HELP_URL, helpTopics } from "./content";
 
 export function HelpReader({
@@ -29,24 +32,57 @@ export function HelpReader({
   const results = useRef<HTMLDivElement>(null);
   const topic = helpTopics.find(({ id }) => id === selected) ?? helpTopics[0];
   const matches = useMemo(() => searchHelp(helpTopics, query), [query]);
-  const html = useMemo(() => renderMarkdown(topic.body), [topic]);
-  const showArticle = (id: string) => {
+  const html = useMemo(
+    () => articleSections(renderMarkdown(topic.body), "help-section-").html,
+    [topic],
+  );
+  const fragment = useRef<string | undefined>(undefined);
+  const linkRequest = useRef(0);
+  const focusSection = () => {
+    const node = article.current;
+    if (!node) return;
+    const section =
+      fragment.current &&
+      node.querySelector<HTMLElement>("#help-section-" + fragment.current);
+    fragment.current = undefined;
+    if (section) {
+      section.tabIndex = -1;
+      section.focus({ preventScroll: true });
+      section.scrollIntoView({ block: "start" });
+    } else {
+      node.focus();
+      node.scrollTo({ top: 0 });
+    }
+  };
+  const showArticle = (id: string, anchor?: string) => {
     if (!helpTopics.some((entry) => entry.id === id)) return;
-    setSelected(id);
+    linkRequest.current++;
     setLinkFailed(false);
-    // Also focus when selecting the already-open article.
-    article.current?.focus();
-    article.current?.scrollTo({ top: 0 });
+    fragment.current = anchor ?? "";
+    if (selected === id) focusSection();
+    else setSelected(id);
   };
   useLayoutEffect(() => {
     search.current?.focus();
   }, []);
   useLayoutEffect(() => {
-    article.current?.scrollTo({ top: 0 });
-  }, [selected]);
+    if (fragment.current !== undefined) focusSection();
+    else article.current?.scrollTo({ top: 0 });
+    for (const link of article.current?.querySelectorAll<HTMLAnchorElement>(
+      'a[href^="https://" i]',
+    ) ?? []) {
+      const label = t("help.external", { host: link.host });
+      link.setAttribute("aria-description", label);
+      link.title = label;
+    }
+  }, [selected, t]);
   const externalLink = (url: string) => {
+    const request = ++linkRequest.current;
+    setLinkFailed(false);
     if ("__TAURI_INTERNALS__" in window) {
-      void openUrl(url).catch(() => setLinkFailed(true));
+      void openUrl(url).catch(() => {
+        if (request === linkRequest.current) setLinkFailed(true);
+      });
     } else window.open(url, "_blank", "noopener,noreferrer");
   };
   return (
@@ -154,7 +190,7 @@ export function HelpReader({
         )}
         <article
           ref={article}
-          tabIndex={-1}
+          tabIndex={0}
           lang="en"
           data-testid="help-article"
           aria-label={topic.title}
@@ -165,9 +201,13 @@ export function HelpReader({
             if (!link) return;
             const href = link.getAttribute("href") ?? "";
             event.preventDefault();
-            const internal = href.match(/^([a-z0-9-]+)\.md$/);
-            if (internal) showArticle(internal[1]);
-            else if (href.startsWith("https://")) externalLink(href);
+            const internal = href.match(
+              /^(?:([a-z0-9-]+)\.md)?(?:#([a-z0-9-]+))?$/,
+            );
+            if (internal && href)
+              showArticle(internal[1] ?? topic.id, internal[2]);
+            else if (link.protocol === "https:" && /^https:\/\//i.test(href))
+              externalLink(href);
           }}
           dangerouslySetInnerHTML={{ __html: html }}
         />

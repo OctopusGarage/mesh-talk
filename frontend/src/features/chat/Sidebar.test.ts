@@ -1248,3 +1248,25 @@ it("skips roster renewals but publishes changed labels and offline folds", async
     await act(async () => root.unmount());
   }
 });
+
+it("restores the reading row after inserts above it and falls back to pixels after removal", async () => {
+  const { workspacePosition, restoreWorkspacePosition } =
+    await import("@/lib/chatLayout");
+  const pane = document.createElement("div");
+  const row = document.createElement("div");
+  row.dataset.readingRow = "file-42";
+  pane.append(row);
+  pane.scrollTop = 140;
+  const owner = document.implementation.createHTMLDocument();
+  owner.body.append(pane);
+  Object.defineProperty(owner, "elementFromPoint", { value: () => row });
+  let top = -8;
+  row.getBoundingClientRect = () => new DOMRect(0, top, 100, 44);
+  const saved = workspacePosition(pane);
+  top += 90;
+  restoreWorkspacePosition(pane, saved);
+  expect(pane.scrollTop).toBe(230);
+  row.remove();
+  restoreWorkspacePosition(pane, saved);
+  expect(pane.scrollTop).toBe(140);
+});

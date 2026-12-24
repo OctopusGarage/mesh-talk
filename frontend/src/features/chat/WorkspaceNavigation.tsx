@@ -53,7 +53,7 @@ function size(): "touch" | "small" | "large" {
   if (!window.matchMedia?.(fine).matches) return "touch";
   return window.matchMedia(small).matches ? "small" : "large";
 }
-function NavigationError() {
+function NavigationError({ restoreFocus }: { restoreFocus?: () => void } = {}) {
   const { t } = useTranslation();
   const error = useSettings((s) => s.navigationError);
   const pending = useSettings((s) => s.navigationSaving);
@@ -101,7 +101,10 @@ function NavigationError() {
       <Button
         size="icon"
         variant="ghost"
-        onClick={dismiss}
+        onClick={() => {
+          dismiss();
+          restoreFocus?.();
+        }}
         aria-label={t("common.dismiss")}
       >
         <X />
@@ -331,7 +334,9 @@ export function WorkspaceNavigation({
       hidden !== (next === "hidden") &&
       (open || !!rail.current?.contains(document.activeElement));
     close();
-    void save({ workspace_navigation: next });
+    void save({ workspace_navigation: next }).then((ok) => {
+      if (!ok) restore.current = false;
+    });
   }
   useLayoutEffect(() => {
     if (restore.current) {
@@ -369,7 +374,11 @@ export function WorkspaceNavigation({
       restore.current =
         !!rail.current?.contains(document.activeElement) || open;
       setOpen(false);
-      void save({ workspace_navigation: hidden ? previous.current : "hidden" });
+      void save({
+        workspace_navigation: hidden ? previous.current : "hidden",
+      }).then((ok) => {
+        if (!ok) restore.current = false;
+      });
     }
     document.addEventListener("keydown", shortcut);
     return () => document.removeEventListener("keydown", shortcut);
@@ -445,6 +454,7 @@ export function WorkspaceNavigation({
           </PopoverTrigger>
           <PopoverContent
             data-navigation-menu=""
+            inert={!open}
             aria-label={menuLabel}
             side={hidden ? "bottom" : "right"}
             align={hidden ? "start" : "end"}
@@ -572,7 +582,9 @@ export function WorkspaceNavigation({
         )}
       </nav>
       <div className="workspace-feedback absolute inset-x-8 top-11 z-40 mx-auto w-fit max-w-md empty:hidden">
-        <NavigationError />
+        <NavigationError
+          restoreFocus={() => trigger.current?.focus({ preventScroll: true })}
+        />
       </div>
     </>
   );

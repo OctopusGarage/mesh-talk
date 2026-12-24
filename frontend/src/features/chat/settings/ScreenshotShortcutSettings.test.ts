@@ -65,12 +65,12 @@ async function record(
 it("records a custom binding without starting a screenshot and saves only the candidate", async () => {
   await render();
   await click("#setting-screenshot-capture");
-  expect((await record("KeyB")).defaultPrevented).toBe(true);
+  expect((await record("KeyJ")).defaultPrevented).toBe(true);
   expect(update).toHaveBeenCalledWith(
     {
       screenshot_shortcuts: {
         ...DEFAULT_SCREENSHOT_SHORTCUTS,
-        capture: "CommandOrControl+Shift+KeyB",
+        capture: "CommandOrControl+Shift+KeyJ",
       },
     },
     "shortcuts",
@@ -143,11 +143,19 @@ it("waits for native key ownership to be released before recording an existing g
   await render();
   await click("#setting-screenshot-capture");
   expect(pause).toHaveBeenCalledWith("alice");
+  expect(host.querySelector('[aria-live="polite"]')?.textContent).toContain(
+    "Checking global shortcuts",
+  );
+  expect(host.textContent).not.toContain("Hold Ctrl");
   expect(useSettings.getState().screenshotRecording).toBe(true);
-  await record("KeyB");
+  await record("KeyJ");
   expect(update).not.toHaveBeenCalled();
   await act(async () => release());
-  await record("KeyB");
+  expect(host.querySelector('[aria-live="polite"]')?.textContent).toContain(
+    "Ready to record",
+  );
+  expect(host.textContent).toContain("Hold Ctrl");
+  await record("KeyJ");
   expect(update).toHaveBeenCalledOnce();
   expect(useSettings.getState().screenshotRecording).toBe(false);
 });
@@ -194,9 +202,9 @@ it("records and clears a composer-only shortcut, rejecting capture conflicts", a
   expect(host.querySelector('[role="alert"]')?.textContent).toContain(
     "different shortcut",
   );
-  await record("KeyB");
+  await record("KeyJ");
   expect(update).toHaveBeenCalledWith(
-    { draft_translation_shortcut: "CommandOrControl+Shift+KeyB" },
+    { draft_translation_shortcut: "CommandOrControl+Shift+KeyJ" },
     "shortcuts",
   );
   await click('[data-testid="clear-draft-translation"]');
@@ -214,9 +222,9 @@ it("keeps Mac hold shortcuts independent from translation", async () => {
   await click("#setting-speech-shortcut");
   await record("KeyL", { metaKey: true, shiftKey: true });
   expect(update).not.toHaveBeenCalled();
-  await record("KeyB", { metaKey: true, shiftKey: true });
+  await record("KeyJ", { metaKey: true, shiftKey: true });
   expect(update).toHaveBeenCalledWith(
-    { speech_shortcut: "CommandOrControl+Shift+KeyB" },
+    { speech_shortcut: "CommandOrControl+Shift+KeyJ" },
     "shortcuts",
   );
 });

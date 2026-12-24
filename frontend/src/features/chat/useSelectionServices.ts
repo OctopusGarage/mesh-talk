@@ -32,12 +32,16 @@ type Choice = {
 type Options = {
   scope: string;
   preferred: Service;
+  loadFailed?: boolean;
   choices: Choice[];
   languages: Record<string, string>;
 };
 
 // The mounted native bridge needs the new preference even when the composer closes.
 const nativeBridges = new Set<() => void>();
+export function refreshSelectionRecipients() {
+  nativeBridges.forEach((refresh) => refresh());
+}
 let saving = Promise.resolve();
 export function rememberSelectionService(options: Options, choice?: Choice) {
   const { owner, account } = options.choices[0].request;
@@ -64,7 +68,7 @@ export function rememberSelectionService(options: Options, choice?: Choice) {
 export function useSelectionServices(
   enabled = true,
   nativeBridge = false,
-  theme?: string,
+  recipientOnly = false,
 ) {
   const { t, i18n } = useTranslation();
   const owner = useAuth((s) => s.user?.id);
@@ -73,9 +77,11 @@ export function useSelectionServices(
   const locale = i18n.language;
   const scope =
     enabled && isTauri() && owner && account
-      ? JSON.stringify([owner, account, generation, locale, theme])
+      ? JSON.stringify([owner, account, generation])
       : "";
   const [options, setOptions] = useState<Options>();
+  // A new activation must resolve the current profile inventory before observation.
+  if (options && options.scope !== scope) setOptions(undefined);
   useEffect(() => {
     if (!scope || !owner || !account) return;
     let revision = 0;
@@ -101,14 +107,16 @@ export function useSelectionServices(
           "conversation_translation",
           args,
         ).catch(() => null),
-        invoke<[number, string]>("translate_message", {
-          owner,
-          account,
-          online: google,
-          mode: 1,
-          text: "",
-          target: "en",
-        }).catch(() => null),
+        recipientOnly
+          ? null
+          : invoke<[number, string]>("translate_message", {
+              owner,
+              account,
+              online: google,
+              mode: 1,
+              text: "",
+              target: "en",
+            }).catch(() => null),
       ]);
       if (ticket !== revision) return;
       if (inventory?.[0] === 0) {
@@ -141,6 +149,7 @@ export function useSelectionServices(
         choices,
         languages,
         preferred: profiles?.selection_provider ?? "system",
+        loadFailed: !profiles,
       });
     };
     const refresh = (changed = false) => {
@@ -148,14 +157,16 @@ export function useSelectionServices(
     };
     void load();
     refreshDefaults.add(refresh);
-    if (nativeBridge) nativeBridges.add(load);
+    if (nativeBridge || recipientOnly) nativeBridges.add(load);
     return () => {
       ++revision;
       refreshDefaults.delete(refresh);
       nativeBridges.delete(load);
     };
-  }, [owner, account, scope, t, locale, nativeBridge]);
+  }, [owner, account, scope, t, locale, nativeBridge, recipientOnly]);
   return {
+    retry: () => refreshDefaults.forEach((refresh) => refresh(true)),
+    scope,
     options: options?.scope === scope ? options : undefined,
     loading: !!scope && options?.scope !== scope,
   };

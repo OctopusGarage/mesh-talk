@@ -19,9 +19,9 @@ Choose which account to keep before entering a code. The device displaying the
 code keeps its account. The device entering that code switches to that account.
 
 1. On the computer whose account you want to keep, open **More → Link a device → Keep this device’s account**, then choose **Show code for the other device**. Keep this dialog open.
-2. On a new computer, choose **Link an existing account** from the sign-in screen. You do not need to create a temporary account. If already signed in, open **More → Link a device → Switch this device to another account**.
+2. On a new computer, choose **Use an account from another device** from the sign-in screen. You do not need to create a temporary account. If already signed in, open **More → Link a device → Switch this device to another account**.
 3. Select the computer showing the code. Review the source device and the current-to-target account IDs, then enter its code within two minutes.
-4. Confirm that **this joining device** will switch to the selected device’s account, then choose **Use …’s account on this device**. The source computer keeps its account, login name and password. The joining computer now uses that same login name and password; its previous login no longer works. The kept computer shows its login name and nickname separately before issuing its code.
+4. Confirm that **this joining device** will switch to the selected device’s account, then choose **Use …’s account on this device**. The source computer keeps its account, login name and password. Check login sync on the joining computer before relying on the shared login name and password. Once the shared login is active, its previous login no longer works. The kept computer shows its login name and nickname separately before issuing its code.
 
 If the source login name already belongs to another local user on the joining
 computer, linking fails without replacing that user. Resolve the name conflict
@@ -38,7 +38,18 @@ changes remain respected. Turn the option off to retain explicit category choice
 Device-specific permissions, paths and settings remain local; this option does
 not promise synchronization of every installation setting or draft.
 
+Choose the sync options before generating the code. To change them while a desktop code is active, choose **Cancel pairing code**, adjust the options and generate a new code.
+
 Treat a linking code as sensitive. Do not share it with someone who should not join your account.
+
+### If you lose a linked computer
+
+Linked computers share one account identity. You cannot revoke just one
+computer. On a trusted computer, open **Link a device** and review **Re-key**.
+Confirming creates a new identity on that computer. Your contacts will see a
+new account. Link each trusted device again. Other computers retain the old
+identity and their existing copies. A phone has its own access grant that you
+can revoke separately.
 
 ## Connection tips
 

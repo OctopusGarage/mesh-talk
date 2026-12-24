@@ -3,6 +3,7 @@ import { act, createElement, useContext } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import "@/lib/i18n";
+import { TrayDestination } from "@/lib/trayNavigation";
 function deferred() {
   let resolve!: () => void;
   const promise = new Promise<void>((done) => {
@@ -20,17 +21,27 @@ const probes = vi.hoisted(() => ({
     wallpaper: string | null;
   }>,
   invoke: vi.fn(),
-  listenHandlers: [] as Array<(event: { payload: string }) => void>,
+  trayHandled: vi.fn(async () => {}),
+  listenHandlers: [] as Array<
+    (event: { payload: string | [string, number] }) => void
+  >,
   listenResult: null as Promise<() => void> | null,
   listenUnlisten: vi.fn(),
+}));
+vi.mock("@/features/help/HelpDialog", () => ({
+  HelpDialog: () => createElement("div", { "data-testid": "help-dialog" }),
 }));
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: probes.invoke,
   isTauri: () => false,
 }));
 vi.mock("@tauri-apps/api/event", () => ({
+  emit: probes.trayHandled,
   listen: vi.fn(
-    (event: string, handler: (event: { payload: string }) => void) => {
+    (
+      event: string,
+      handler: (event: { payload: string | [string, number] }) => void,
+    ) => {
       if (event === "tray-navigate") probes.listenHandlers.push(handler);
       return probes.listenResult ?? Promise.resolve(probes.listenUnlisten);
     },
@@ -40,10 +51,15 @@ vi.mock("@tauri-apps/api/event", () => ({
 vi.mock("@/features/chat/ChatApp", () => ({
   ChatApp() {
     const session = useContext(SessionContext);
+    const tray = useContext(TrayDestination);
     return session
       ? createElement(
           "output",
-          { "data-testid": "session-owner" },
+          {
+            "data-testid": "session-owner",
+            "data-destination": tray?.target,
+            onClick: tray?.acknowledge,
+          },
           [session.owner, session.account, session.generation].join("/"),
         )
       : null;
@@ -61,7 +77,7 @@ vi.mock("@/features/chat/AboutDialog", () => ({
       ? createElement(
           "button",
           {
-            "data-testid": "entry-about-dialog",
+            "data-testid": "about-dialog",
             onClick: () => onOpenChange?.(false),
           },
           "About",
@@ -308,13 +324,12 @@ it("updates the window title, handles entry-screen About navigation, and reflect
       for (const handler of probes.listenHandlers) handler({ payload });
     });
   await emitTray("other");
-  expect(host.querySelector('[data-testid="entry-about-dialog"]')).toBeNull();
+  expect(host.querySelector('[data-testid="about-dialog"]')).toBeNull();
   await emitTray("about");
-  expect(
-    host.querySelector('[data-testid="entry-about-dialog"]'),
-  ).not.toBeNull();
+  expect(host.querySelector('[data-testid="about-dialog"]')).not.toBeNull();
   await emitTray("help");
-  expect(host.querySelector('[data-testid="entry-about-dialog"]')).toBeNull();
+  expect(host.querySelector('[data-testid="help-dialog"]')).not.toBeNull();
+  expect(host.querySelector('[data-testid="about-dialog"]')).toBeNull();
 
   await act(async () => {
     useAuth.setState({
@@ -326,9 +341,7 @@ it("updates the window title, handles entry-screen About navigation, and reflect
     host.querySelector('[data-testid="lock-screen"]')?.textContent,
   ).toContain("Ball Talk is locked");
   await emitTray("about");
-  expect(
-    host.querySelector('[data-testid="entry-about-dialog"]'),
-  ).not.toBeNull();
+  expect(host.querySelector('[data-testid="about-dialog"]')).not.toBeNull();
 
   await act(async () => useAppBrand.setState({ text: null }));
   expect(document.title).toBe("Mesh-Talk");
@@ -382,6 +395,36 @@ it("account metadata refresh cannot postpone the actual inactivity deadline", as
   expect(useAppLock.getState().lock).toHaveBeenCalledOnce();
 });
 
+it("covers the shell through overlapping focus checks without remounting chat", async () => {
+  let release!: () => void;
+  const refresh = vi.fn(
+    () =>
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+  );
+  await act(async () => useAppLock.setState({ refresh }));
+  window.dispatchEvent(new Event("focus"));
+  window.dispatchEvent(new Event("focus"));
+  expect(refresh).toHaveBeenCalledTimes(1);
+  expect(document.body.inert).toBe(true);
+  await act(async () => release());
+  expect(refresh).toHaveBeenCalledTimes(2);
+  expect(document.body.hasAttribute("data-checking-lock")).toBe(true);
+  await act(async () => release());
+  expect(document.body.inert).toBe(false);
+  expect(document.body.hasAttribute("data-checking-lock")).toBe(false);
+});
+it("does not postpone inactivity locking for a completed call", async () => {
+  await act(async () => {
+    useCalls.setState({ phase: "ended" });
+    useSettings.setState((s) => ({
+      privacy: { ...s.privacy, auto_lock_seconds: 5 },
+    }));
+  });
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  expect(useAppLock.getState().lock).toHaveBeenCalledOnce();
+});
 it("a real input renews the inactivity deadline", async () => {
   await act(async () => {
     useSettings.setState((state) => ({
@@ -429,46 +472,85 @@ it("holds native presentation until the matching device profile restores its sel
   expect(acknowledgements()).toHaveLength(1);
 });
 
-it("updates the window title, handles entry-screen About navigation, and reflects brand text when locked", async () => {
-  await act(async () => {
-    useAuth.setState({ user: null });
-    useAppBrand.setState({ text: "Ball Talk" });
-  });
-  expect(document.title).toBe("Ball Talk");
-  expect(probes.listenHandlers.length).toBeGreaterThan(0);
-  const emitTray = (payload: string) =>
+it("keeps only the latest unhandled tray destination within the same unlocked session", async () => {
+  const emit = (payload: string | [string, number]) =>
     act(async () => {
       for (const handler of probes.listenHandlers) handler({ payload });
     });
-  await emitTray("other");
-  expect(host.querySelector('[data-testid="entry-about-dialog"]')).toBeNull();
-  await emitTray("about");
-  expect(
-    host.querySelector('[data-testid="entry-about-dialog"]'),
-  ).not.toBeNull();
-  await emitTray("help");
-  expect(host.querySelector('[data-testid="entry-about-dialog"]')).toBeNull();
+  const current = () =>
+    host.querySelector<HTMLElement>('[data-testid="session-owner"]')!;
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  await act(async () => useAuth.setState({ generation: 8 }));
+  probes.trayHandled.mockClear();
+  await emit(["diagnostics", 10]);
+  await emit(["settings", 11]);
+  await emit("unknown");
+  expect(current().dataset.destination).toBe("settings");
+  expect(probes.trayHandled).not.toHaveBeenCalled();
+  await act(async () => current().click());
+  expect(probes.trayHandled).toHaveBeenCalledExactlyOnceWith("tray-handled", [
+    "settings",
+    11,
+  ]);
+  expect(current().dataset.destination).toBeUndefined();
+  await emit("about");
+  await act(async () =>
+    useAuth.setState((s) => ({ generation: s.generation + 1 })),
+  );
+  expect(current().dataset.destination).toBeUndefined();
+  await emit("help");
+  await act(async () => useAppLock.setState({ locked: true }));
+  await act(async () => useAppLock.setState({ locked: false }));
+  expect(current().dataset.destination).toBeUndefined();
+});
 
+it("retries a failed tray receipt without requesting another destination", async () => {
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  await act(async () => useAuth.setState({ generation: 9 }));
+  probes.trayHandled.mockClear().mockRejectedValueOnce(new Error("offline"));
+  await act(async () => {
+    for (const handler of probes.listenHandlers)
+      handler({ payload: ["about", 17] });
+  });
+  await act(async () =>
+    host.querySelector<HTMLElement>('[data-testid="session-owner"]')!.click(),
+  );
+  const retry = host.querySelector<HTMLButtonElement>('[role="alert"] button');
+  expect(retry).not.toBeNull();
+  await act(async () => retry!.click());
+  expect(probes.trayHandled).toHaveBeenCalledTimes(2);
+  expect(probes.trayHandled).toHaveBeenLastCalledWith("tray-handled", [
+    "about",
+    17,
+  ]);
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+});
+it("explains unavailable tray actions without opening account data before unlock", async () => {
+  const emit = (payload: string) =>
+    act(async () => {
+      for (const handler of probes.listenHandlers) handler({ payload });
+    });
+  const notice = () => host.querySelector('[data-testid="tray-entry-notice"]');
+  await act(async () => useAuth.setState({ user: null }));
+  await emit("settings");
+  expect(notice()?.textContent).toContain("Sign in");
+  await emit("help");
+  expect(notice()).toBeNull();
   await act(async () => {
     useAuth.setState({
       user: { id: "alice", username: "alice", display_name: "Alice" },
     });
     useAppLock.setState({ locked: true });
   });
-  expect(
-    host.querySelector('[data-testid="lock-screen"]')?.textContent,
-  ).toContain("Ball Talk is locked");
-  await emitTray("about");
-  expect(
-    host.querySelector('[data-testid="entry-about-dialog"]'),
-  ).not.toBeNull();
-
-  await act(async () => useAppBrand.setState({ text: null }));
-  expect(document.title).toBe("Mesh-Talk");
-  await act(async () => root.unmount());
-  mounted = false;
-  await emitTray("about");
-  expect(probes.listenUnlisten).toHaveBeenCalled();
+  for (const target of ["settings", "diagnostics", "help"]) {
+    await emit(target);
+    expect(notice()?.textContent).toContain("Unlock Mesh Talk");
+    await act(async () => notice()!.querySelector("button")!.click());
+    expect(notice()).toBeNull();
+    expect(
+      document.activeElement?.closest('[data-testid="lock-screen"]'),
+    ).not.toBeNull();
+  }
 });
 
 it("owns translations above the page boundary only while unlocked", async () => {

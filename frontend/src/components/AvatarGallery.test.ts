@@ -80,6 +80,13 @@ it("reads visible covers on demand, picks from the selected pack and restores it
     await act(async () => observe([{ isIntersecting: false }]));
     expect(button("Custom").querySelector("img")).toBeNull();
     await act(async () => button("Custom").click());
+    const unavailable = button("custom portrait");
+    await act(async () => {
+      unavailable.querySelector("img")!.dispatchEvent(new Event("error"));
+    });
+    await act(async () => button("Custom").click());
+    expect(unavailable.disabled).toBe(true);
+    expect(unavailable.title).toBe("avatar.broken");
     await act(async () => button("packs.libraries").click());
     expect(document.body.textContent).toContain("manage libraries");
     await act(async () => button("common.back").click());
@@ -89,7 +96,7 @@ it("reads visible covers on demand, picks from the selected pack and restores it
     );
     await act(async () => button("custom portrait").click());
     expect(document.querySelector('[role="alert"]')?.textContent).toContain(
-      "avatar.saveFailed",
+      "avatar.presetFailed",
     );
     expect(pick).not.toHaveBeenCalled();
     await act(async () => button("custom portrait").click());

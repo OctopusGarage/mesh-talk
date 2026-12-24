@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 type CopyStatus = "copied" | "failed" | null;
 
@@ -8,12 +8,12 @@ export function useCopyFeedback() {
   const timeout = useRef<ReturnType<typeof setTimeout> | null>(null);
   const generation = useRef(0);
 
-  const reset = () => {
+  const reset = useCallback(() => {
     generation.current++;
     if (timeout.current !== null) clearTimeout(timeout.current);
     timeout.current = null;
     setStatus(null);
-  };
+  }, []);
 
   useEffect(() => {
     const pending = timeout;

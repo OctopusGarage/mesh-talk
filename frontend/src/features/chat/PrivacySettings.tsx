@@ -19,14 +19,20 @@ import { shortId } from "@/lib/format";
 
 /** The switch acknowledges the backend's durable policy, never optimistic local state. */
 export function PrivacySettings() {
+  const session = useAuth((s) => JSON.stringify([s.user?.id, s.generation]));
+  return <SessionPrivacy key={session} />;
+}
+function SessionPrivacy() {
   const { t } = useTranslation();
   const owner = useAuth((s) => s.user?.id);
   const policyOwner = usePrivacy((s) => s.owner);
-  const snapshot = usePrivacy((s) => s.snapshot);
-  const loaded = usePrivacy((s) => s.loaded);
+  const snapshot = usePrivacy((s) =>
+    owner && s.owner === owner ? s.snapshot : null,
+  );
+  const loaded = usePrivacy((s) => s.owner === owner && s.loaded);
   const loading = usePrivacy((s) => s.loading);
   const busy = usePrivacy((s) => s.busy);
-  const error = usePrivacy((s) => s.error);
+  const error = usePrivacy((s) => (s.owner === owner ? s.error : null));
   const accounts = useChat((s) => s.accounts);
   const ownAccount = useChat((s) => s.myAccountId);
   const [manage, setManage] = useState(false);
@@ -39,7 +45,13 @@ export function PrivacySettings() {
   useEffect(() => {
     if (owner) void usePrivacy.getState().load(owner);
   }, [owner, manage]);
-  const enabled = loaded && policyOwner === owner && !loading && !busy;
+  const enabled =
+    !!owner &&
+    loaded &&
+    error !== "load" &&
+    policyOwner === owner &&
+    !loading &&
+    !busy;
   const contacts = useMemo(() => {
     const merged = new Map<
       string,
@@ -88,6 +100,9 @@ export function PrivacySettings() {
         <p role="alert" className="text-sm text-destructive">
           {t(`privacy.${error}Error`)}
         </p>
+      )}
+      {error === "load" && snapshot && (
+        <p role="status">{t("privacy.lastKnown")}</p>
       )}
       {error === "load" && (
         <Button
@@ -157,7 +172,7 @@ export function PrivacySettings() {
         )}
         {errors}
         <Dialog
-          open={manage}
+          open={manage && policyOwner === owner}
           onOpenChange={(open) => {
             if (!busy) setManage(open);
           }}
@@ -165,6 +180,7 @@ export function PrivacySettings() {
           <DialogTrigger asChild>
             <Button
               variant="outline"
+              id="manage-privacy"
               data-testid="manage-privacy"
               disabled={!enabled}
               className="disabled:opacity-75"
@@ -172,7 +188,11 @@ export function PrivacySettings() {
               {t("privacy.manage")}
             </Button>
           </DialogTrigger>
-          <DialogContent data-testid="privacy-dialog" className="max-w-lg">
+          <DialogContent
+            closeDisabled={busy}
+            data-testid="privacy-dialog"
+            className="max-w-lg"
+          >
             <DialogHeader>
               <DialogTitle>{t("privacy.manage")}</DialogTitle>
               <DialogDescription>
@@ -237,7 +257,7 @@ export function PrivacySettings() {
                       size="sm"
                       disabled={!enabled}
                       data-testid={`privacy-${contact.allowed ? "revoke" : "allow"}-${contact.id}`}
-                      aria-label={`${t(contact.allowed ? "privacy.revoke" : "privacy.allow")} ${contact.name}`}
+                      aria-label={`${t(contact.allowed ? "privacy.revoke" : "privacy.allow")} ${contact.name} · ${shortId(contact.id, 12)}`}
                       onClick={(event) => {
                         if (contact.allowed) {
                           revokeTrigger.current = event.currentTarget;
@@ -259,7 +279,9 @@ export function PrivacySettings() {
                         blocked
                           ? "privacy.unblockAccount"
                           : "privacy.blockAccount",
-                        { name: contact.name },
+                        {
+                          name: contact.name + " · " + shortId(contact.id, 12),
+                        },
                       )}
                       onClick={() => {
                         if (owner)

@@ -1,7 +1,7 @@
 import { stickerPackId } from "@/lib/stickerPacks";
 import { StickerPackDialog } from "./StickerPackDialog";
 import { useSettings } from "@/store/settings";
-import { profileLabel } from "./translationSession";
+import { profile, profileLabel } from "./translationSession";
 import { CompareDialog, ComparisonResults } from "./TranslationComparison";
 import { languageName, translationRestricted } from "./translationQueue";
 import {
@@ -167,6 +167,45 @@ function OwnedAttachmentReceipts(props: ReceiptProps) {
   );
 }
 
+type RevealDeadline = { wall: number; monotonic: number };
+function revealRemaining(deadline: RevealDeadline) {
+  return Math.max(
+    0,
+    Math.min(
+      deadline.wall - Date.now(),
+      deadline.monotonic - performance.now(),
+    ),
+  );
+}
+function ConcealCountdown({
+  deadline,
+  close,
+}: {
+  deadline: RevealDeadline;
+  close: () => void;
+}) {
+  const { t } = useTranslation();
+  const [remaining, tick] = useState(() => revealRemaining(deadline));
+  useEffect(() => {
+    let timer: number;
+    const update = () => {
+      const time = revealRemaining(deadline);
+      if (time <= 0) {
+        close();
+        return;
+      }
+      tick(time);
+      if (time > 0) timer = window.setTimeout(update, Math.min(1000, time));
+    };
+    update();
+    return () => window.clearTimeout(timer);
+  }, [deadline, close]);
+  return (
+    <span className="text-xs tabular-nums text-muted-foreground">
+      {t("protectedMessage.remaining", { count: Math.ceil(remaining / 1000) })}
+    </span>
+  );
+}
 function AttachmentReceipts({
   direct,
   fileConv,
@@ -178,43 +217,64 @@ function AttachmentReceipts({
   const [checkedAt, setCheckedAt] = useState<Date>();
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [stale, setStale] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [failed, setFailed] = useState(false);
   const pending = useRef(false);
+  const laterPage = useRef(false);
+  const restart = useRef(false);
+  const panel = useRef<HTMLDetailsElement>(null);
   const retryCursor = useRef<string | null>(null);
   const visibleCursor = useRef<string | null>(null);
 
   const load = useCallback(
-    async (cursor: string | null, background = false) => {
+    async function read(
+      cursor: string | null,
+      background = false,
+    ): Promise<void> {
       const lease = captureChatOwnership();
       const owner = lease.owner;
       if (!owner || !lease.current() || pending.current) return;
       pending.current = true;
+      laterPage.current = cursor !== null || background;
+      restart.current = false;
       if (background) {
         setRefreshing(true);
       } else {
         retryCursor.current = cursor;
+        if (cursor === null) {
+          setPage(undefined);
+          setCheckedAt(undefined);
+          setFailed(false);
+          setStale(false);
+        }
         setLoading(true);
-        setFailed(false);
       }
       const { result, settled } = startTrackedRead(() =>
         chat.groupAttachmentReceipts(owner, fileConv, manifest, cursor, direct),
       );
       try {
         const receipts = await result;
-        if (lease.current()) {
+        if (lease.current() && !restart.current) {
           visibleCursor.current = cursor;
+          setFailed(false);
+          setStale(false);
           setPage(receipts);
           setCheckedAt(new Date());
         }
       } catch {
-        if (!background && lease.current()) setFailed(true);
+        if (lease.current() && !restart.current) {
+          retryCursor.current = cursor;
+          if (background) setStale(true);
+          else setFailed(true);
+        }
       } finally {
         await settled;
         pending.current = false;
         if (lease.current()) {
           if (background) setRefreshing(false);
           else setLoading(false);
+          if (restart.current && panel.current?.open) void read(null);
         }
       }
     },
@@ -256,6 +316,7 @@ function AttachmentReceipts({
   const Icon = direct ? Monitor : UsersRound;
   return (
     <details
+      ref={panel}
       name={panelGroup}
       className={cn(
         "group/panel max-w-full break-words text-xs",
@@ -263,7 +324,15 @@ function AttachmentReceipts({
       )}
       onToggle={(event) => {
         setOpen(event.currentTarget.open);
-        if (event.currentTarget.open) void load(null);
+        if (event.currentTarget.open) {
+          if (pending.current && laterPage.current) {
+            restart.current = true;
+            setPage(undefined);
+            setFailed(false);
+            setStale(false);
+            setLoading(true);
+          } else void load(null);
+        }
       }}
     >
       <summary
@@ -278,20 +347,20 @@ function AttachmentReceipts({
       </summary>
       <p className="py-1 font-medium">{label}</p>
       {loading && !failed && <p role="status">{t("common.loading")}</p>}
-      {failed && (
+      {(failed || stale) && (
         <p role="alert">
           {t("files.groupReceiptsFailed")}{" "}
           <button
             type="button"
             className="underline"
-            disabled={loading}
-            onClick={() => void load(retryCursor.current)}
+            disabled={loading || refreshing}
+            onClick={() => void load(retryCursor.current, stale)}
           >
             {t("common.retry")}
           </button>
         </p>
       )}
-      {page && !failed && (
+      {page && !failed && !stale && (
         <>
           {page.entries.length ? (
             <ul className="divide-y divide-current/10 border-y border-current/10">
@@ -327,7 +396,13 @@ function AttachmentReceipts({
                           {new Intl.NumberFormat(i18n.language, {
                             style: "percent",
                           }).format(
-                            receipt.progress.done / receipt.progress.total,
+                            receipt.progress.done < receipt.progress.total
+                              ? Math.min(
+                                  0.99,
+                                  receipt.progress.done /
+                                    receipt.progress.total,
+                                )
+                              : 1,
                           )}
                         </span>
                       )}
@@ -896,6 +971,14 @@ function ReactionCount({ count, mine }: { count: number; mine: boolean }) {
   );
 }
 
+function translationHost(endpoint?: string) {
+  try {
+    return endpoint ? new URL(endpoint).host : "";
+  } catch {
+    return "";
+  }
+}
+
 export function MessageBubble({
   readHistory,
   layout = DEFAULT_CHAT_LAYOUT,
@@ -915,6 +998,7 @@ export function MessageBubble({
   onViewAuthor,
   fresh,
   mentioned,
+  mentionRoster,
   reactions,
   onMoreReactions,
   selfReactionId,
@@ -965,8 +1049,9 @@ export function MessageBubble({
   fresh?: boolean;
   /** True when this channel message mentions the current user. */
   mentioned?: boolean;
+  mentionRoster?: Map<string, string[]>;
   reactions: ReactionInfo[];
-  onMoreReactions?: () => void;
+  onMoreReactions?: (trigger: HTMLElement | null) => void;
   // Kept with the presentation identity; ownership comes from the native summary.
   selfReactionId: string;
   myName: string;
@@ -998,29 +1083,61 @@ export function MessageBubble({
     m.id,
   );
   const revealKey = JSON.stringify([key, generation]);
+  const [revealDeadline, setRevealDeadline] = useState<RevealDeadline>({
+    wall: 0,
+    monotonic: 0,
+  });
   const [revealed, setRevealed] = useState("");
-  const showing = hidden && revealed === revealKey;
+  const concealControl = useRef<HTMLButtonElement>(null);
+  const returnConcealFocus = useRef(false);
+  const concealExpired = useChat(
+    (s) =>
+      m.expiresAtMs != null &&
+      Math.max(Date.now(), s.expiryNow) >= m.expiresAtMs,
+  );
+  const showing = hidden && !concealExpired && revealed === revealKey;
+  useLayoutEffect(() => {
+    if (returnConcealFocus.current) {
+      returnConcealFocus.current = false;
+      concealControl.current?.focus({ preventScroll: true });
+    }
+  }, [showing]);
+  const closeReveal = useCallback(() => {
+    if (
+      document.activeElement === concealControl.current &&
+      document.hasFocus()
+    )
+      returnConcealFocus.current = true;
+    setRevealed("");
+  }, []);
   const masked = hidden && !showing && !m.protection;
   useLayoutEffect(() => {
     if (!showing) {
       setRevealed("");
       return;
     }
-    const close = () => setRevealed("");
+    const close = closeReveal;
     const visibility = () => {
       if (document.hidden) close();
     };
-    const timer = window.setTimeout(close, 30_000);
+    const wall = Math.min(revealDeadline.wall, m.expiresAtMs ?? Infinity);
+    const remaining = revealRemaining({ ...revealDeadline, wall });
+    if (wall < revealDeadline.wall)
+      setRevealDeadline({ wall, monotonic: performance.now() + remaining });
+    if (remaining <= 0) {
+      close();
+      return;
+    }
+
     window.addEventListener("blur", close);
     window.addEventListener("protected-message-reveal", close);
     document.addEventListener("visibilitychange", visibility);
     return () => {
-      clearTimeout(timer);
       window.removeEventListener("blur", close);
       window.removeEventListener("protected-message-reveal", close);
       document.removeEventListener("visibilitychange", visibility);
     };
-  }, [showing]);
+  }, [showing, m.expiresAtMs, revealDeadline, closeReveal]);
   const displayedText = m.protection ? t("protectedMessage.label") : m.text;
   const codeBlock = useMemo(
     () => decodeCodeBlock(displayedText),
@@ -1065,6 +1182,7 @@ export function MessageBubble({
     hidden ||
     restricted ||
     m.recalled ||
+    (mine && (m.pending || m.failed || !m.id)) ||
     isSticker ||
     isFile ||
     codeBlock ||
@@ -1254,6 +1372,29 @@ export function MessageBubble({
     !m.pending &&
     (m.unlimitedRecall === true || menuNow - m.wallClock <= RECALL_WINDOW_MS);
 
+  const rowHadFocus = useRef(false);
+  const expiredNotice = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    if (
+      concealExpired &&
+      rowHadFocus.current &&
+      document.hasFocus() &&
+      document.activeElement === document.body
+    )
+      expiredNotice.current?.focus({ preventScroll: true });
+  }, [concealExpired]);
+  if (concealExpired)
+    return (
+      <p
+        ref={expiredNotice}
+        tabIndex={-1}
+        role="status"
+        className="px-4 py-1 text-center text-xs text-muted-foreground"
+      >
+        {t("protectedMessage.expired")}
+      </p>
+    );
+
   // A recalled message is a centered system line ("X recalled a message") — no bubble,
   // actions or reactions. Deleting it locally is still offered via the context menu.
   if (m.recalled) {
@@ -1305,7 +1446,7 @@ export function MessageBubble({
         </ContextMenu>
         {/* Re-edit: only for our own recalled TEXT messages (WeChat). Drops the original
             text back into the composer. */}
-        {mine && m.recalledText && !m.protection && !readOnly && (
+        {mine && m.recalledText && !hidden && !m.protection && !readOnly && (
           <button
             type="button"
             data-testid="msg-reedit"
@@ -1323,6 +1464,13 @@ export function MessageBubble({
     <motion.div
       role="article"
       data-testid="message-bubble"
+      onFocusCapture={() => {
+        rowHadFocus.current = true;
+      }}
+      onBlurCapture={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget))
+          rowHadFocus.current = false;
+      }}
       data-outgoing-file={
         mine && m.file && m.pending && !m.failed ? "pending" : undefined
       }
@@ -1506,11 +1654,25 @@ export function MessageBubble({
               >
                 {masked ? (
                   <button
+                    ref={concealControl}
+                    disabled={concealExpired}
                     className="rounded px-2 py-1 underline"
                     onClick={() => {
+                      if (
+                        m.expiresAtMs != null &&
+                        m.expiresAtMs <= Date.now()
+                      ) {
+                        setError(t("protectedMessage.expired"));
+                        return;
+                      }
+                      returnConcealFocus.current = true;
                       window.dispatchEvent(
                         new Event("protected-message-reveal"),
                       );
+                      setRevealDeadline({
+                        wall: Date.now() + 30_000,
+                        monotonic: performance.now() + 30_000,
+                      });
                       setRevealed(revealKey);
                     }}
                   >
@@ -1520,6 +1682,7 @@ export function MessageBubble({
                 ) : m.protection ? (
                   <ProtectedMessage
                     id={m.id}
+                    expiresAtMs={m.expiresAtMs}
                     protection={m.protection}
                     image={!!m.file}
                     mime={m.file?.mime}
@@ -1596,7 +1759,10 @@ export function MessageBubble({
                         !hidden && !restricted && !m.recalled ? "" : undefined
                       }
                     >
-                      {renderWithMentions(displayedText, { ownBubble: mine })}
+                      {renderWithMentions(displayedText, {
+                        ownBubble: mine,
+                        names: mentionRoster,
+                      })}
                     </span>
                     {comparison.dialog && (
                       <CompareDialog
@@ -1675,10 +1841,14 @@ export function MessageBubble({
                               aria-label={t(
                                 translated.status === 2
                                   ? "translation.download"
-                                  : "translation.retry",
+                                  : translation.oneTimeHistory
+                                    ? "translation.retryWithoutHistory"
+                                    : "translation.retry",
                               )}
                               data-language-recovery={
-                                translated.status === 2 ? "" : undefined
+                                translated.status === 2
+                                  ? translation.target
+                                  : undefined
                               }
                               onClick={retryTranslation}
                             >
@@ -1691,6 +1861,8 @@ export function MessageBubble({
                           )}
                         {(translation.manual ||
                           translated?.status === 0 ||
+                          (translated?.status === 1 &&
+                            !!translation.historyWindow) ||
                           translated?.status === 4) && (
                           <span
                             role={translation.manual ? "status" : undefined}
@@ -1726,7 +1898,8 @@ export function MessageBubble({
                             ) : (
                               t("translation.failed")
                             )}
-                            {translated?.status === 0 &&
+                            {(translated?.status === 0 ||
+                              translated?.status === 1) &&
                               !!translation.historyWindow && (
                                 <span className="block text-xs opacity-75">
                                   {t("translation.historyUsed", {
@@ -1756,14 +1929,18 @@ export function MessageBubble({
                               type="button"
                               className="text-xs underline"
                               data-language-recovery={
-                                translated.status === 2 ? "" : undefined
+                                translated.status === 2
+                                  ? translation.target
+                                  : undefined
                               }
                               onClick={retryTranslation}
                             >
                               {t(
                                 translated.status === 2
                                   ? "translation.download"
-                                  : "translation.retry",
+                                  : translation.oneTimeHistory
+                                    ? "translation.retryWithoutHistory"
+                                    : "translation.retry",
                               )}
                             </button>
                           )}
@@ -1850,17 +2027,35 @@ export function MessageBubble({
                       {t("translation.hide")}
                     </ContextMenuItem>
                   )}
+                  {translation.available &&
+                    translation.withHistory &&
+                    translation.relaySlot &&
+                    translation.source && (
+                      <ContextMenuItem
+                        onSelect={translation.withHistory}
+                        className="flex-col items-start"
+                      >
+                        <span className="break-all text-xs">
+                          {profileLabel(
+                            translation.source,
+                            translation.relaySlot,
+                            t,
+                          )}{" "}
+                          ·{" "}
+                          {translationHost(
+                            profile(translation.source, translation.relaySlot)
+                              ?.endpoint ?? "",
+                          )}
+                        </span>
+                        {t(
+                          isChannel
+                            ? "translation.groupHistoryOnce"
+                            : "translation.historyOnce",
+                        )}
+                      </ContextMenuItem>
+                    )}
                   {translation.available && !comparison.active && (
                     <>
-                      {translation.withHistory && (
-                        <ContextMenuItem onSelect={translation.withHistory}>
-                          {t(
-                            isChannel
-                              ? "translation.groupHistoryOnce"
-                              : "translation.historyOnce",
-                          )}
-                        </ContextMenuItem>
-                      )}
                       {translated?.text && (
                         <ContextMenuItem
                           onSelect={() => void copyText(translated.text)}
@@ -1880,7 +2075,9 @@ export function MessageBubble({
                           </ContextMenuItem>
                         )}
                       {translated &&
-                        (translated.status !== 1 || translation.manual) && (
+                        (translated.status !== 1 ||
+                          translation.manual ||
+                          !!translation.historyWindow) && (
                           <ContextMenuItem
                             onSelect={() => translation.request(false)}
                           >
@@ -1910,7 +2107,11 @@ export function MessageBubble({
                             {translated?.status === 2
                               ? t("translation.download")
                               : translated && translated.status > 1
-                                ? t("translation.retry")
+                                ? t(
+                                    translation.oneTimeHistory
+                                      ? "translation.retryWithoutHistory"
+                                      : "translation.retry",
+                                  )
                                 : t("translation.translate", {
                                     language: languageName(
                                       translation.target ?? "en",
@@ -1952,7 +2153,12 @@ export function MessageBubble({
                   {onMoreReactions && (
                     <ContextMenuItem
                       data-testid="msg-more-reactions"
-                      onSelect={() => setTimeout(() => onMoreReactions(), 0)}
+                      onSelect={() =>
+                        setTimeout(
+                          () => onMoreReactions(messageMenu.current),
+                          0,
+                        )
+                      }
                     >
                       <Ellipsis className="h-3.5 w-3.5 opacity-70" />
                       {t("message.reactionsMore")}
@@ -2030,10 +2236,16 @@ export function MessageBubble({
                     )}
                 </>
               )}
-              {key && !m.recalled && (
+              {key && !m.recalled && !m.protection && (
                 <ContextMenuItem
                   onSelect={async () => {
                     try {
+                      if (
+                        m.expiresAtMs != null &&
+                        m.expiresAtMs <=
+                          Math.max(Date.now(), useChat.getState().expiryNow)
+                      )
+                        return;
                       await setConcealed(key, !hidden);
                       window.dispatchEvent(
                         new Event("protected-message-reveal"),
@@ -2051,27 +2263,38 @@ export function MessageBubble({
                   )}
                 </ContextMenuItem>
               )}
-              {!masked && (
+              {(!masked || canRecall) && (
                 <>
                   <ContextMenuSeparator />
                   {canRecall && (
                     <ContextMenuItem
                       data-testid="msg-recall"
-                      onSelect={() => onRecall(m)}
+                      onSelect={() => {
+                        if (
+                          !m.unlimitedRecall &&
+                          Date.now() - m.wallClock > RECALL_WINDOW_MS
+                        ) {
+                          setError(t("recallMode.windowClosed"));
+                          return;
+                        }
+                        onRecall(m);
+                      }}
                     >
                       <Undo2 className="h-3.5 w-3.5 opacity-70" />
                       {t("message.recall")}
                     </ContextMenuItem>
                   )}
-                  <ContextMenuItem
-                    data-testid="msg-delete"
-                    className="text-destructive focus:text-destructive"
-                    disabled={!m.id && !(m.failed && m.clientId)}
-                    onSelect={() => onDelete(m)}
-                  >
-                    <Trash2 className="h-3.5 w-3.5 opacity-70" />
-                    {t("message.deleteLocalAction")}
-                  </ContextMenuItem>
+                  {!masked && (
+                    <ContextMenuItem
+                      data-testid="msg-delete"
+                      className="text-destructive focus:text-destructive"
+                      disabled={!m.id && !(m.failed && m.clientId)}
+                      onSelect={() => onDelete(m)}
+                    >
+                      <Trash2 className="h-3.5 w-3.5 opacity-70" />
+                      {t("message.deleteLocalAction")}
+                    </ContextMenuItem>
+                  )}
                 </>
               )}
             </ContextMenuContent>
@@ -2094,7 +2317,16 @@ export function MessageBubble({
         </div>
 
         {showing && (
-          <button onClick={() => setRevealed("")}>
+          <ConcealCountdown deadline={revealDeadline} close={closeReveal} />
+        )}
+        {showing && (
+          <button
+            ref={concealControl}
+            onClick={() => {
+              returnConcealFocus.current = true;
+              setRevealed("");
+            }}
+          >
             {t("protectedMessage.hide")}
           </button>
         )}
@@ -2140,27 +2372,67 @@ export function MessageBubble({
             {reactions.map((r) => {
               const me = reactionFromMe(r, selfReactionId);
               return (
-                <button
+                <span
                   key={`${r.target}:${r.emoji}`}
-                  type="button"
-                  data-testid="reaction-chip"
-                  aria-description={String(r.count)}
-                  aria-label={t(
-                    me ? "message.reactionRemove" : "message.reactionAdd",
-                    { emoji: r.emoji },
-                  )}
-                  onClick={() => m.id && onReact(m.id, r.emoji)}
-                  disabled={readOnly}
-                  className={cn(
-                    "reaction-chip flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                    me
-                      ? "border-signal bg-signal/15 text-signal"
-                      : "border-border bg-muted/50 hover:bg-muted",
-                  )}
+                  className="inline-flex max-w-full items-stretch"
                 >
-                  <span>{r.emoji}</span>
-                  <ReactionCount count={r.count} mine={me} />
-                </button>
+                  <button
+                    type="button"
+                    data-testid="reaction-chip"
+                    aria-pressed={me}
+                    aria-description={String(r.count)}
+                    aria-label={
+                      readOnly
+                        ? t(
+                            me
+                              ? "message.reactionMine"
+                              : "message.reactionTotal",
+                            { emoji: r.emoji, count: r.count },
+                          )
+                        : t(
+                            me
+                              ? "message.reactionRemove"
+                              : "message.reactionAdd",
+                            { emoji: r.emoji },
+                          )
+                    }
+                    onClick={() => m.id && onReact(m.id, r.emoji)}
+                    disabled={readOnly}
+                    className={cn(
+                      "reaction-chip flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      onMoreReactions &&
+                        "rounded-r-none border-r-0 min-w-6 justify-center",
+                      me
+                        ? "border-signal bg-signal/15 text-signal"
+                        : "border-border bg-muted/50 hover:bg-muted",
+                    )}
+                  >
+                    <span>{r.emoji}</span>
+                    {!onMoreReactions && (
+                      <ReactionCount count={r.count} mine={me} />
+                    )}
+                  </button>
+                  {onMoreReactions && (
+                    <button
+                      type="button"
+                      data-testid="reaction-count"
+                      aria-haspopup="dialog"
+                      aria-label={t(
+                        me ? "message.reactionMine" : "message.reactionTotal",
+                        { emoji: r.emoji, count: r.count },
+                      )}
+                      onClick={(event) => onMoreReactions(event.currentTarget)}
+                      className={cn(
+                        "min-h-6 min-w-6 rounded-r-full border px-1.5 text-xs hover:underline focus-visible:ring-2 focus-visible:ring-ring",
+                        me
+                          ? "border-signal bg-signal/15 text-signal"
+                          : "border-border bg-muted/50 hover:bg-muted",
+                      )}
+                    >
+                      <ReactionCount count={r.count} mine={me} />
+                    </button>
+                  )}
+                </span>
               );
             })}
           </div>

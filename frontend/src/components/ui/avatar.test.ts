@@ -49,3 +49,25 @@ it("keeps a mounted identity stable across parent renders and changes with its s
     await act(() => root.unmount());
   }
 });
+
+it("falls back on decoding failure and tries a replacement photo", async () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const draw = (src: string) =>
+    act(() =>
+      root.render(
+        createElement(Avatar, { id: "alice", name: "Alice", src, size: 42 }),
+      ),
+    );
+  try {
+    await draw("broken.png");
+    await act(() => {
+      host.querySelector("img")!.dispatchEvent(new Event("error"));
+    });
+    expect(host.querySelector("svg")?.getAttribute("width")).toBe("42");
+    await draw("new.png");
+    expect(host.querySelector("img")?.getAttribute("src")).toBe("new.png");
+  } finally {
+    await act(() => root.unmount());
+  }
+});

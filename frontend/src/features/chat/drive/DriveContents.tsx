@@ -6,7 +6,12 @@ import { SourceAvatar } from "./DriveAvatar";
 import { DriveNetwork, type Origin } from "./DriveNetwork";
 import { listRemote, type Entry } from "./driveRemote";
 import { readWithDeadline } from "@/lib/readDeadline";
-import { visibleInPane, resumeWorkspaceRow } from "@/lib/chatLayout";
+import {
+  workspacePosition,
+  restoreWorkspacePosition,
+  visibleInPane,
+  resumeWorkspaceRow,
+} from "@/lib/chatLayout";
 import { useSettings } from "@/store/settings";
 import { WorkspacePanel } from "../WorkspacePanel";
 import { FeatureStage } from "../FeatureStage";
@@ -337,15 +342,21 @@ export default function Contents({
         active === document.body ||
         active?.closest("[data-workspace=drive]") ===
           listing.current?.closest("[data-workspace=drive]")
-      )
-        (returnToLink.current
+      ) {
+        const target = returnToLink.current
           ? openLinkTrigger.current
           : returnToFolder.current
             ? folderTrigger.current
             : (selectedRow.current ??
               namesMenu.current ??
-              folderTrigger.current)
-        )?.focus();
+              folderTrigger.current);
+        if (target && !target.matches(":disabled")) target.focus();
+        else
+          (
+            namesMenu.current ??
+            listing.current?.closest<HTMLElement>('[data-workspace="drive"]')
+          )?.focus({ preventScroll: true });
+      }
     }
     returnToLink.current = false;
   }, [editor, linkMode]);
@@ -376,6 +387,21 @@ export default function Contents({
     [page?.protection],
   );
   const parent = trail[trail.length - 1]?.id ?? "";
+  const readingScope = JSON.stringify([
+    owner,
+    remote,
+    group,
+    archive,
+    myShares,
+    parent,
+    query,
+    trash,
+    offset,
+  ]);
+  const readingRow = useRef<{
+    scope: string;
+    position: ReturnType<typeof workspacePosition>;
+  } | null>(null);
   const locationLabel = (id: string) =>
     [page?.folders?.[id] || trail.find((f) => f.id === id)?.name, "#" + id]
       .filter(Boolean)
@@ -397,6 +423,8 @@ export default function Contents({
       return;
     }
     if (missingPeer) {
+      if (retryScroll.current === null && rows.current)
+        retryScroll.current = rows.current.scrollTop;
       captureFile();
       select(undefined);
       setPage(undefined);
@@ -422,6 +450,11 @@ export default function Contents({
                   : { op: "list", parent, query, trash, offset },
             }),
       );
+    function applyListing(result: Page) {
+      if (result.trail)
+        setTrail(result.trail.map(([id, name]) => ({ id, name })));
+      setPage(result);
+    }
     readPage(offset)
       .then(async (result) => {
         if (!active) return;
@@ -511,9 +544,7 @@ export default function Contents({
         }
         setChecking(false);
         failListing("");
-        if (result.trail)
-          setTrail(result.trail.map(([id, name]) => ({ id, name })));
-        setPage(result);
+        applyListing(result);
         const updatedId = versionTarget.current;
         versionTarget.current = null;
         select((previous) => {
@@ -572,7 +603,7 @@ export default function Contents({
               }),
             );
             if (active) {
-              setPage(updated);
+              applyListing(updated);
               select(
                 (previous) =>
                   previous &&
@@ -647,17 +678,14 @@ export default function Contents({
     }
   }, [checking, page, selected, editor, linkMode, t, value]);
   useLayoutEffect(() => {
-    if (
-      editor ||
-      !page ||
-      checking ||
-      retryScroll.current === null ||
-      !rows.current
-    )
-      return;
-    rows.current.scrollTop = retryScroll.current;
+    if (editor || !page || checking || !rows.current) return;
+    if (readingRow.current?.scope === readingScope)
+      restoreWorkspacePosition(rows.current, readingRow.current.position);
+    else if (retryScroll.current !== null)
+      rows.current.scrollTop = retryScroll.current;
+    if (readingRow.current?.scope !== readingScope) readingRow.current = null;
     retryScroll.current = null;
-  }, [page, checking, editor]);
+  }, [page, checking, editor, readingScope]);
   useLayoutEffect(() => {
     if (!checking && !busy && page && returnToList.current && listing.current) {
       returnToList.current = false;
@@ -1652,7 +1680,7 @@ export default function Contents({
         {listingError && !page && moving && (
           <Button onClick={cancelMove}>{t("meshDrive.cancel")}</Button>
         )}
-        {error && !page && (editor || selected || moving) && (
+        {error && !missingPeer && !page && (editor || selected || moving) && (
           <Button
             disabled={checking}
             onClick={() => {
@@ -2078,12 +2106,20 @@ export default function Contents({
           )}
           <div
             ref={rows}
+            onScroll={(event) => {
+              if (page && !checking && event.currentTarget.clientHeight)
+                readingRow.current = {
+                  scope: readingScope,
+                  position: workspacePosition(event.currentTarget),
+                };
+            }}
             className="max-h-[42dvh] min-h-32 overflow-auto rounded-lg border bg-background/40"
           >
             {page?.entries.map((entry) => (
               <button
                 type="button"
                 key={entry.id}
+                data-reading-row={entry.id}
                 data-workspace-row={"file:" + entry.id + ":" + entry.revision}
                 ref={entry.id === selected?.id ? selectedRow : null}
                 disabled={
@@ -2172,8 +2208,11 @@ export default function Contents({
             {!page?.entries.length && (
               <div className="grid min-h-32 place-content-center justify-items-center gap-2 text-sm text-muted-foreground">
                 {page && !error && <Folder size={24} aria-hidden="true" />}
-                {error
-                  ? !page && (
+                {error ? (
+                  missingPeer ? (
+                    <p role="status">{t("meshDrive.waitForPeer")}</p>
+                  ) : (
+                    !page && (
                       <Button
                         size="sm"
                         variant="outline"
@@ -2182,21 +2221,24 @@ export default function Contents({
                         {t("common.retry")}
                       </Button>
                     )
-                  : t(
-                      !page
-                        ? "meshDrive.loading"
-                        : page.sharing_disabled
-                          ? "meshDrive.sharingOff"
-                          : !myShares &&
-                              !remote &&
-                              !archive &&
-                              !trash &&
-                              !query &&
-                              !moving &&
-                              !offset
-                            ? "meshDrive.emptyStart"
-                            : "meshDrive.empty",
-                    )}
+                  )
+                ) : (
+                  t(
+                    !page
+                      ? "meshDrive.loading"
+                      : page.sharing_disabled
+                        ? "meshDrive.sharingOff"
+                        : !myShares &&
+                            !remote &&
+                            !archive &&
+                            !trash &&
+                            !query &&
+                            !moving &&
+                            !offset
+                          ? "meshDrive.emptyStart"
+                          : "meshDrive.empty",
+                  )
+                )}
               </div>
             )}
           </div>

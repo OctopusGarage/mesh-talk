@@ -48,7 +48,11 @@ export const iconSwap: Variants = {
 export const buttonState: Variants = {
   idle: { opacity: 1, scale: 1 },
   busy: { opacity: 0.88, scale: 0.98, transition: { duration: 0.1, ease } },
-  success: { opacity: 1, scale: [1, 1.04, 1], transition: { duration: 0.3, ease } },
+  success: {
+    opacity: 1,
+    scale: [1, 1.04, 1],
+    transition: { duration: 0.3, ease },
+  },
 };
 
 /** A short, snappy transition for hover/tap micro-interactions. */

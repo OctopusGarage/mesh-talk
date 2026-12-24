@@ -154,6 +154,7 @@ function RelaySettings({
   useLayoutEffect(() => {
     if (newProfile) name.current?.focus();
   }, [newProfile]);
+  const failedRemoval = useRef(false);
   const restoreRemove = useRef(false);
   const cancelRemoval = () => {
     restoreRemove.current = true;
@@ -179,8 +180,9 @@ function RelaySettings({
   }, [selected]);
   useEffect(() => {
     if (!error || testing || !open) return;
-    const input =
-      error === "name"
+    const input = failedRemoval.current
+      ? removeButton.current
+      : error === "name"
         ? name.current
         : error === "endpoint" || !url.current?.value.trim()
           ? url.current
@@ -196,6 +198,7 @@ function RelaySettings({
   }, [error, testing, open, modelError]);
   async function submit(clear: boolean) {
     if (testing || !secret.current) return;
+    failedRemoval.current = false;
     setKeyCleared(false);
     const change: RelayChange = clear
       ? { action: "remove" }
@@ -223,6 +226,7 @@ function RelaySettings({
       await configure(change);
       if (clear && secret.current) secret.current.value = "";
     } catch (e) {
+      failedRemoval.current = clear;
       if (e === "model" && change.action === "save" && change.model) {
         fail("rejectedModel");
         return;

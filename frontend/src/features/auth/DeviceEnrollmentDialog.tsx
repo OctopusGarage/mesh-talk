@@ -43,6 +43,8 @@ export function DeviceEnrollmentDialog() {
   const [sources, setSources] = useState<EnrollmentSourceInfo[]>([]);
   const [sourceId, setSourceId] = useState("");
   const [targets, setTargets] = useState("");
+  const retryAddresses = useRef<string[]>([]);
+  const codeOwner = useRef("");
   const [code, setCode] = useState("");
   const [consent, setConsent] = useState(false);
   const [includeHistory, setIncludeHistory] = useState(true);
@@ -96,9 +98,7 @@ export function DeviceEnrollmentDialog() {
     setSources([]);
     setSourceId("");
     setConsent(false);
-    setCode("");
     setError(null);
-    setIncludeHistory(true);
     // Reopening waits for the prior attempt's late begin/cancellation, so it
     // cannot borrow a pending provisional node or cancel a replacement attempt.
     const started = cleanup.current.then(() =>
@@ -108,7 +108,7 @@ export function DeviceEnrollmentDialog() {
       .then(async (ticket) => {
         if (!ticket || !current(flow)) return;
         flow.id = ticket.id;
-        await probe(flow, []);
+        await probe(flow, retryAddresses.current);
       })
       .catch((cause) => {
         if (current(flow)) {
@@ -131,6 +131,8 @@ export function DeviceEnrollmentDialog() {
   const busy = phase !== "idle";
   const publishing = phase === "linking";
   const normalizedCode = code.replace(/\s+/g, "");
+  const invalidCode =
+    !!normalizedCode && !/^[a-f0-9]{32}$/i.test(normalizedCode);
   const link = async () => {
     const flow = attempt.current;
     if (
@@ -153,12 +155,19 @@ export function DeviceEnrollmentDialog() {
         .enrollDevice(flow.id, selected.id, normalizedCode, includeHistory);
       if (accepted) {
         flow.published = true;
-        if (current(flow)) setOpen(false);
-      } else if (current(flow))
+        if (current(flow)) {
+          setTargets("");
+          setCode("");
+          setOpen(false);
+        }
+      } else if (current(flow)) {
+        setCode("");
+        setConsent(false);
         setError(
           useAuth.getState().error ||
             translate.current("deviceEnrollment.failed"),
         );
+      }
     } finally {
       flow.completing = false;
       if (current(flow)) setPhase("idle");
@@ -167,11 +176,26 @@ export function DeviceEnrollmentDialog() {
   const scan = () => {
     const flow = attempt.current;
     if (!flow || !current(flow) || busy) return;
-    if (!flow.id) setRestart((value) => value + 1);
-    else void probe(flow, targets.split(/[\s,]+/).filter(Boolean));
+    if (!flow.id) {
+      retryAddresses.current = targets.split(/[\s,]+/).filter(Boolean);
+      setRestart((value) => value + 1);
+    } else {
+      void probe(flow, targets.split(/[\s,]+/).filter(Boolean));
+    }
   };
   const changeOpen = (next: boolean) => {
     if (!next && attempt.current?.completing) return;
+    if (!next) {
+      setTargets("");
+      setCode("");
+      setSources([]);
+      setConsent(false);
+    }
+    if (next) {
+      codeOwner.current = "";
+      retryAddresses.current = [];
+      setIncludeHistory(true);
+    }
     setOpen(next);
   };
 
@@ -190,7 +214,7 @@ export function DeviceEnrollmentDialog() {
       </DialogTrigger>
       <DialogContent
         data-testid="device-enrollment-dialog"
-        className={publishing ? "[&>button:last-child]:hidden" : undefined}
+        className={`max-h-[90dvh] overflow-y-auto break-words ${publishing ? "[&>button:last-child]:hidden" : ""}`}
         onEscapeKeyDown={(event) => {
           if (attempt.current?.completing) event.preventDefault();
         }}
@@ -205,7 +229,8 @@ export function DeviceEnrollmentDialog() {
           </DialogDescription>
         </DialogHeader>
         <p className="text-sm leading-relaxed">
-          {t("deviceEnrollment.sourceInstructions")}
+          {t("deviceEnrollment.sourceInstructions")}{" "}
+          {t("deviceEnrollment.cancelHint")}
         </p>
         <div className="space-y-2">
           <Label htmlFor="enrollment-source">
@@ -217,6 +242,9 @@ export function DeviceEnrollmentDialog() {
             disabled={busy || !sources.length}
             className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
             onChange={(event) => {
+              if (codeOwner.current && codeOwner.current !== event.target.value)
+                setCode("");
+              codeOwner.current = event.target.value;
               setSourceId(event.target.value);
               setConsent(false);
               setError(null);
@@ -291,13 +319,19 @@ export function DeviceEnrollmentDialog() {
             spellCheck={false}
             autoCapitalize="none"
             className="font-mono tracking-wider"
+            aria-invalid={invalidCode || undefined}
             aria-describedby="enrollment-code-hint"
           />
           <p
             id="enrollment-code-hint"
             className="text-xs leading-relaxed text-muted-foreground"
           >
-            {t("linkDevice.codeHint")}
+            {t("linkDevice.codeHint")}{" "}
+            {invalidCode && (
+              <span role="status" className="text-destructive">
+                {t("deviceEnrollment.codeFormat")}
+              </span>
+            )}
           </p>
         </div>
         <label

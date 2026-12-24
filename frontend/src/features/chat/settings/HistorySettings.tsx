@@ -61,6 +61,10 @@ export function HistorySettings({
   };
   const [backupOpen, setBackupOpen] = useState(false);
   const [refresh, setRefresh] = useState(0);
+  const [cloud, setCloud] = useState<{
+    account_id: string;
+    created_at_ms: number;
+  }>();
   const cancelRef = useRef<HTMLButtonElement>(null);
   return (
     <>
@@ -172,16 +176,20 @@ export function HistorySettings({
           desc={t("recovery.exportIntro")}
           control={
             <DataRecoverySettings
+              cloud={cloud}
               open={backupOpen}
               onOpenChange={setBackupOpen}
-              onBackupCreated={() => setRefresh((value) => value + 1)}
+              onBackupCreated={(receipt) => {
+                setCloud(receipt);
+                setRefresh((value) => value + 1);
+              }}
             />
           }
         />
-        <BackupStatusSummary refreshToken={refresh} />
+        <BackupStatusSummary cloud={cloud} refreshToken={refresh} />
       </div>
       <Dialog
-        open={pending !== null}
+        open={pending !== null && !backupOpen}
         onOpenChange={(open) => {
           if (!open && !c.saving) setPending(null);
         }}
@@ -219,7 +227,6 @@ export function HistorySettings({
               variant="outline"
               disabled={c.saving}
               onClick={() => {
-                setPending(null);
                 setBackupOpen(true);
               }}
             >

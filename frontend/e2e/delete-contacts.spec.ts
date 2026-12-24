@@ -160,7 +160,9 @@ test("failed deletion preserves the row and allows retry", async ({ page }) => {
     ).__mockFailNext("delete_contact"),
   );
   await page.getByTestId("delete-contact-confirm").click();
-  await expect(page.getByRole("alert")).toContainText("Try again");
+  await expect(page.getByRole("alert")).toContainText(
+    "Check your contacts and chat history before retrying",
+  );
   await expect(page.getByTestId(`conversation-row-${carol}`)).toBeVisible();
   await page.getByTestId("delete-contact-confirm").click();
   await expect(page.getByTestId(`conversation-row-${carol}`)).toHaveCount(0);

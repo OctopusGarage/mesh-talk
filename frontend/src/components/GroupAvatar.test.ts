@@ -265,6 +265,14 @@ it("lets an explicit channel avatar replace the member montage", () => {
   }
 });
 
+it("identifies groups independently while accepted members are unavailable", () => {
+  const render = (channelId: string) =>
+    renderToStaticMarkup(createElement(GroupAvatar, { channelId }));
+  const a = render("first");
+  expect(a).toContain('aria-label="first"');
+  expect(a).toBe(render("first"));
+  expect(a.replace("first", "second")).not.toBe(render("second"));
+});
 it("keeps the same account artwork when sibling device order changes", () => {
   const members = [
     { user_id: "messi-win", name: "Messi", account_id: "messi-account" },

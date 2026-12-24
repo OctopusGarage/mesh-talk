@@ -2,7 +2,11 @@ import { AppSelect } from "@/components/ui/app-select";
 import { ChevronDown, Store } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { MarketplaceSourceFilter } from "@/components/usePackMarketplaces";
+import {
+  MarketplaceDrafts,
+  MarketplaceSourceFilter,
+  type SourceDraft,
+} from "@/components/usePackMarketplaces";
 import { PackManager } from "@/components/PackManager";
 import { SELECT_CLASS } from "./primitives";
 
@@ -17,6 +21,7 @@ export type AppearanceMarketCategory = (typeof categories)[number][0];
 
 function BrowserSession({ children }: { children: ReactNode }) {
   const filter = useState("");
+
   return (
     <MarketplaceSourceFilter.Provider value={filter}>
       {children}
@@ -38,6 +43,7 @@ export function AppearanceMarketplace({
     "personal",
   );
   const open = category !== null;
+  const [drafts] = useState(() => new Map<string, SourceDraft>());
   return (
     <section
       id="appearance-marketplace"
@@ -63,59 +69,63 @@ export function AppearanceMarketplace({
         />
       </button>
       <div id="appearance-marketplace-content" hidden={!open}>
-        {category && (
-          <BrowserSession>
-            <div className="space-y-4 py-2">
-              <div
-                role="group"
-                aria-label={t("packs.marketCategory")}
-                className="flex flex-wrap items-center gap-1"
-              >
-                {categories
-                  .filter(
-                    ([key]) => key !== "app-icon" || iconMarketplace != null,
-                  )
-                  .map(([key, label]) => (
-                    <button
-                      type="button"
-                      key={key}
-                      aria-pressed={key === category}
-                      className="min-h-9 rounded-md px-3 text-sm text-muted-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring aria-pressed:bg-secondary aria-pressed:font-medium aria-pressed:text-secondary-foreground"
-                      onClick={() => onCategoryChange(key)}
-                    >
-                      {t(label)}
-                    </button>
-                  ))}
-              </div>
-              {category === "avatar" && (
-                <AppSelect
-                  className={SELECT_CLASS}
-                  aria-label={t("packs.marketAvatars")}
-                  value={avatarKind}
-                  onChange={(event) =>
-                    setAvatarKind(
-                      event.target.value === "group" ? "group" : "personal",
-                    )
-                  }
+        <MarketplaceDrafts.Provider value={drafts}>
+          {category && (
+            <BrowserSession>
+              <div className="space-y-4 py-2">
+                <div
+                  role="group"
+                  aria-label={t("packs.marketCategory")}
+                  className="flex flex-wrap items-center gap-1"
                 >
-                  <option value="personal">
-                    {t("packs.marketPersonalAvatars")}
-                  </option>
-                  <option value="group">{t("packs.marketGroupAvatars")}</option>
-                </AppSelect>
-              )}
-              {category === "app-icon" ? (
-                iconMarketplace
-              ) : (
-                <PackManager
-                  key={category === "avatar" ? avatarKind : category}
-                  kind={category}
-                  category={category === "avatar" ? avatarKind : undefined}
-                />
-              )}
-            </div>
-          </BrowserSession>
-        )}
+                  {categories
+                    .filter(
+                      ([key]) => key !== "app-icon" || iconMarketplace != null,
+                    )
+                    .map(([key, label]) => (
+                      <button
+                        type="button"
+                        key={key}
+                        aria-pressed={key === category}
+                        className="min-h-9 rounded-md px-3 text-sm text-muted-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring aria-pressed:bg-secondary aria-pressed:font-medium aria-pressed:text-secondary-foreground"
+                        onClick={() => onCategoryChange(key)}
+                      >
+                        {t(label)}
+                      </button>
+                    ))}
+                </div>
+                {category === "avatar" && (
+                  <AppSelect
+                    className={SELECT_CLASS}
+                    aria-label={t("packs.marketAvatars")}
+                    value={avatarKind}
+                    onChange={(event) =>
+                      setAvatarKind(
+                        event.target.value === "group" ? "group" : "personal",
+                      )
+                    }
+                  >
+                    <option value="personal">
+                      {t("packs.marketPersonalAvatars")}
+                    </option>
+                    <option value="group">
+                      {t("packs.marketGroupAvatars")}
+                    </option>
+                  </AppSelect>
+                )}
+                {category === "app-icon" ? (
+                  iconMarketplace
+                ) : (
+                  <PackManager
+                    key={category === "avatar" ? avatarKind : category}
+                    kind={category}
+                    category={category === "avatar" ? avatarKind : undefined}
+                  />
+                )}
+              </div>
+            </BrowserSession>
+          )}
+        </MarketplaceDrafts.Provider>
       </div>
     </section>
   );

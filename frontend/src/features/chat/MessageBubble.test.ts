@@ -195,6 +195,8 @@ it("keeps inline reactions read-only without adding a summary button", () => {
   const chip = html.match(/<button[^>]*data-testid="reaction-chip"[^>]*>/)?.[0];
   expect(chip).toBeDefined();
   expect(chip).toMatch(/\sdisabled(?:=|\s|>)/);
+  expect(chip).toContain("👍 · 1, including you");
+  expect(chip).not.toContain("Remove your");
   expect(html).not.toContain('aria-label="More reactions"');
   expect(html).not.toContain("lucide-smile-plus");
 });
@@ -435,6 +437,22 @@ it("keeps the recall marker on eligible history and clears it on tombstones", ()
   expect(render({ unlimitedRecall: true, recalled: true })).not.toContain(
     marker,
   );
+});
+
+it("does not offer the original of a concealed recall to the composer", () => {
+  const render = () =>
+    renderReactions([], false, undefined, "private original", {
+      fromMe: true,
+      recalled: true,
+      recalledText: "private original",
+    });
+  expect(render()).toContain("msg-reedit");
+  try {
+    concealment.hidden = true;
+    expect(render()).not.toContain("msg-reedit");
+  } finally {
+    concealment.hidden = false;
+  }
 });
 
 it("reports a recall request without claiming remote removal or exposing the original", () => {

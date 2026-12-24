@@ -1077,13 +1077,13 @@ lease gaps with and without an intervening observation, a fresh directory
 masking direct loss, and a first lease that expires before work is consumed.
 Use `online_retry_edges_` to verify that coalescing preserves pending work
 without letting stale evidence authorize it.
-Compare the prior public deadline with current private evidence before
-installing a refreshed public lease. The sibling availability tests pair
-`refreshed_same_endpoint_after_public_expiry_pulls_without_tick` with
 When multiple workers depend on route repair, preserve independent wakeups.
 Exercise a failed transfer followed by recovery at the same address before
 the first retry timer. Verify the saved bytes as in
 `file_producer_retries_accepted_download_on_same_address_recovery`.
+Compare the prior public deadline with current private evidence before
+installing a refreshed public lease. The sibling availability tests pair
+`refreshed_same_endpoint_after_public_expiry_pulls_without_tick` with
 `continuous_same_endpoint_heartbeats_do_not_restart_history_after_original_lease`
 to cover recovery and steady-state work on the same address.
 
@@ -2020,6 +2020,13 @@ that callback before publishing the staged file. Exercise reactivation at
 publication and disabled access to a single-use link in
 [the Drive loopback test](../crates/mesh-talk-core/src/node/drive/tests.rs)
 (`loopback_lists_only_granted_files_and_rechecks_on_download`).
+
+Clipboard feedback and fallback focus belong to one open surface, one value
+revision and the latest request. Identical text can recur in another message
+or a later reveal. Invalidate success, failure and reset timers on replacement
+or dismissal. Exercise denial after success and late completion after reopening
+in the [recovery key test](../frontend/src/features/recovery/BackupRecoveryKey.test.ts)
+and [phone enrollment fixture](../scripts/e2e-pwa-enrollment.mjs).
 
 Keep explicit navigation choices authoritative during asynchronous rendering.
 The public language owner in `site/i18n.js` carries the requested URL language
@@ -3690,6 +3697,14 @@ revision, independent of temporary visibility and service availability. Bind
 pending replacements and retries to the original selection as well. Verify that
 moving the selection after a failure retires Retry without sending text. Native
 language installation must never restart an online draft request. See the [translation navigation test](../frontend/e2e/minimum-window.spec.ts).
+
+When a write returns a newer version and a conflict, distinguish learning the
+version from permission to replace it. Verify implicit saves after navigation,
+idle expiry and unrelated edits before exercising the explicit retry. The
+[desktop draft store tests](../frontend/src/store/drafts.test.ts) cover this
+boundary. A staged batch must also report the exact handed-off prefix on
+interruption. Check [attachment intake](../frontend/src/features/chat/attachments/conversationIntake.test.ts)
+across reads, staging and a return to the original conversation.
 
 Test connectivity recovery with the observer absent during the transition
 and with the first request after reconnection failing. Browser online state

@@ -17,6 +17,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
+  type ComparisonVote,
   TranslationContext,
   useMessageTranslation,
 } from "./useConversationTranslation";
@@ -284,8 +285,8 @@ type Props = {
   once: boolean;
   blindOrder?: Service[];
   grouped?: boolean;
-  restoredVote?: Service[];
-  saveVote: (names: Service[]) => void;
+  restoredVote?: ComparisonVote;
+  saveVote: (vote: ComparisonVote) => void;
   shuffle: (order?: Service[]) => void;
   correctTarget: () => void;
 };
@@ -331,10 +332,17 @@ function Results(props: Props & { copy: (text: string) => void }) {
   // Each explicit confirmation owns a fresh selection, even if unchanged.
   // Reset only the vote so reconfirming cannot restart translation requests.
   const round = props.once ? extra : undefined;
-  const [preference, pick] = useState({ round, names: props.restoredVote });
-  const vote = preference.round === round ? preference.names : undefined;
+  const [preference, pick] = useState({ round, vote: props.restoredVote });
   const rows = [tx, first, second];
   const list = [primary, ...extra];
+  const vote =
+    preference.round === round &&
+    list.every((service, i) => {
+      const result = rows[i].result;
+      return result && preference.vote?.participants.get(result) === service;
+    })
+      ? preference.vote?.names
+      : undefined;
   const ready = rows
     .slice(0, list.length)
     .every((r) => r.result?.status === 0 || r.result?.status === 1);
@@ -374,6 +382,24 @@ function Results(props: Props & { copy: (text: string) => void }) {
       className="relative mt-2 block space-y-2.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-signal whitespace-normal border-t border-current/15 pt-2 [overflow-wrap:anywhere]"
       onClick={(e) => e.stopPropagation()}
     >
+      {/* Only the primary can receive history. A row label or an early
+          disclosure during streaming would identify the primary service. */}
+      {blind &&
+        !!tx.historyWindow &&
+        (tx.result?.status === 0 || tx.result?.status === 1) &&
+        rows.slice(0, list.length).every((row) => row.result) && (
+          <span className="block text-xs opacity-75">
+            {t("translation.historyUsed", {
+              n: tx.historyCount,
+              limit: tx.historyWindow,
+            })}
+          </span>
+        )}
+      {blind &&
+        tx.oneTimeHistory &&
+        groups.some(({ row }) => row.result?.status === 3) && (
+          <span className="block text-xs">{t("translation.blindRetry")}</span>
+        )}
       {groups.map(({ names, row }, i) => {
         const result = row.result;
         const recovery = t(
@@ -383,7 +409,9 @@ function Results(props: Props & { copy: (text: string) => void }) {
               ? "translation.target"
               : result?.status === 5
                 ? "translation.relaySetup"
-                : "translation.retry",
+                : !blind && row.oneTimeHistory
+                  ? "translation.retryWithoutHistory"
+                  : "translation.retry",
         );
         // Streaming duplicates can remove a preceding row. Keep the original
         // anonymous slot until reveal. Post-completion shuffles use group order.
@@ -415,7 +443,19 @@ function Results(props: Props & { copy: (text: string) => void }) {
                         ) : s === "google" ? (
                           "Google"
                         ) : (
-                          <ServiceName service={s} source={source} />
+                          <Popover>
+                            <PopoverTrigger asChild>
+                              <button
+                                type="button"
+                                className="underline decoration-dotted underline-offset-2 focus-visible:outline-2"
+                              >
+                                <ServiceName service={s} source={source} />
+                              </button>
+                            </PopoverTrigger>
+                            <PopoverContent className="max-w-[calc(100vw-2rem)] text-xs [overflow-wrap:anywhere]">
+                              {relayDetail(source, s)}
+                            </PopoverContent>
+                          </Popover>
                         )}
                         {vote?.includes(s) ? " ✓" : ""}
                       </span>
@@ -433,6 +473,25 @@ function Results(props: Props & { copy: (text: string) => void }) {
                 </button>
               )}
             </span>
+            {!blind &&
+              names.map((service) => {
+                const original = rows[list.indexOf(service)];
+                if (
+                  !original.historyWindow ||
+                  (original.result?.status !== 0 &&
+                    original.result?.status !== 1)
+                )
+                  return null;
+                return (
+                  <span key={service} className="block text-xs opacity-75">
+                    {serviceName(service, t, source)} ·{" "}
+                    {t("translation.historyUsed", {
+                      n: original.historyCount,
+                      limit: original.historyWindow,
+                    })}
+                  </span>
+                );
+              })}
             <span
               role="status"
               aria-atomic="true"
@@ -448,7 +507,7 @@ function Results(props: Props & { copy: (text: string) => void }) {
                       ? "translation.unchanged"
                       : result.status === 2 && !blind
                         ? "translation.pack"
-                        : result.status === 4
+                        : result.status === 4 && !blind
                           ? "translation.unsupported"
                           : result.status === 5 && !blind
                             ? "translation.relayError_rejectedModel"
@@ -462,7 +521,9 @@ function Results(props: Props & { copy: (text: string) => void }) {
                 <button
                   type="button"
                   className={action}
-                  data-language-recovery={result.status === 2 ? "" : undefined}
+                  data-language-recovery={
+                    result.status === 2 ? row.target : undefined
+                  }
                   aria-label={recovery + " · " + label}
                   onClick={() => {
                     panel.current?.focus({ preventScroll: true });
@@ -481,8 +542,14 @@ function Results(props: Props & { copy: (text: string) => void }) {
                 aria-pressed={!!vote?.includes(names[0])}
                 className={action}
                 onClick={() => {
-                  pick({ round, names });
-                  props.saveVote(names);
+                  const participants = new WeakMap<object, Service>();
+                  list.forEach((service, i) => {
+                    const result = rows[i].result;
+                    if (result) participants.set(result, service);
+                  });
+                  const vote = { names, participants };
+                  pick({ round, vote });
+                  props.saveVote(vote);
                 }}
               >
                 {vote?.includes(names[0]) ? "✓ " : ""}
@@ -498,7 +565,9 @@ function Results(props: Props & { copy: (text: string) => void }) {
             type="button"
             className={action}
             data-language-recovery={
-              groups.some((g) => g.row.result?.status === 2) ? "" : undefined
+              groups.some((g) => g.row.result?.status === 2)
+                ? tx.target
+                : undefined
             }
             onClick={() => {
               panel.current?.focus({ preventScroll: true });
@@ -541,7 +610,7 @@ function Results(props: Props & { copy: (text: string) => void }) {
                   className="h-auto min-h-9 w-full justify-start whitespace-normal text-left"
                   onClick={() => {
                     showActions(false);
-                    pick({ round, names: undefined });
+                    pick({ round, vote: undefined });
                     panel.current?.focus({ preventScroll: true });
                     shuffle(
                       shuffled(groups.map((group) => group.names)).flat(),

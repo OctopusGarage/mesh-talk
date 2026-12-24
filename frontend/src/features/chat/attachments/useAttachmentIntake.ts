@@ -37,6 +37,7 @@ export interface VoiceTake {
 }
 interface AttachmentSendOptions extends ProtectionPolicy {
   captureProtection?: () => ProtectionPolicy;
+  expiryDurationMs?: number | null;
   expiresAtSend?: () => number | null;
   transferMode?: AttachmentTransferMode;
 }
@@ -110,7 +111,7 @@ export function useAttachmentIntake(
     const current = options.current;
     return { ...current, ...current.captureProtection?.() };
   }
-  function capture(retained = false): Current {
+  function capture(retained: boolean | "retry" = false): Current {
     const lease = captureChatOwnership();
     const active = useChat.getState().active;
     const key = active ? convKey(active) : null;
@@ -118,7 +119,9 @@ export function useAttachmentIntake(
     const view = viewEpoch.current;
     return () =>
       mounted.current &&
-      epoch === conversationEpoch.current &&
+      // Only an explicit retry may cross navigation. Its fresh capture()
+      // still fences every asynchronous read and native staging operation.
+      (retained === "retry" || epoch === conversationEpoch.current) &&
       (retained || view === viewEpoch.current) &&
       lease.current() &&
       writable() &&
@@ -413,7 +416,12 @@ export function useAttachmentIntake(
   }
   async function pasteFiles(files: File[]) {
     const current = capture();
-    if (!current()) return;
+    const interrupted = (count: number) =>
+      new AttachmentBatchError(
+        new Error("Attachment intake interrupted"),
+        count,
+      );
+    if (!current()) throw interrupted(0);
     const policy = snapshot();
     // Capture at first submission. A refused remainder keeps its original policy
     // and conversation owner even if the composer mode changes before retry.
@@ -422,32 +430,37 @@ export function useAttachmentIntake(
       if (!submission) {
         submission = {
           policy: screenshotPolicies.current.get(file) ?? policy,
-          current: capture(true),
+          current: capture("retry"),
         };
-        submittedPolicies.current.set(file, submission);
       }
       return { file, ...submission };
     });
-    if (
-      submissions.some(
-        ({ file, policy }) => policy.protection && !isProtectedImage(file.name),
-      )
-    )
-      throw new AttachmentBatchError(
-        new Error(t("protectedMessage.unsupported")),
-        0,
-      );
+    // Reject incompatible batches before binding a new paste to a policy.
+    // Previously attempted files and captures retain their original authority.
+    for (const [index, { file, policy }] of submissions.entries()) {
+      const reason =
+        policy.protection && !isProtectedImage(file.name)
+          ? "protectedMessage.unsupported"
+          : policy.protection && file.size > IMAGE_INLINE_CAP
+            ? "protectedMessage.imageTooLarge"
+            : file.size > BYTE_LIMIT
+              ? "composer.pasteTooLarge"
+              : null;
+      if (reason) {
+        const error = new Error(t(reason));
+        report(error, current);
+        throw new AttachmentBatchError(error, 0, reason, index);
+      }
+    }
+    for (const { file, policy, current } of submissions)
+      submittedPolicies.current.set(file, { policy, current });
     let handedOffCount = 0;
     let allAccepted = true;
     for (const { file, policy, current: sourceCurrent } of submissions) {
-      if (!current() || !sourceCurrent()) return;
+      if (!current() || !sourceCurrent()) throw interrupted(handedOffCount);
       try {
-        if (policy.protection && file.size > IMAGE_INLINE_CAP)
-          throw new Error(t("protectedMessage.imageTooLarge"));
-        if (file.size > BYTE_LIMIT)
-          throw new Error("Copied file exceeds 64 MB; use Attach instead");
         const bytes = new Uint8Array(await file.arrayBuffer());
-        if (!current() || !sourceCurrent()) return;
+        if (!current() || !sourceCurrent()) throw interrupted(handedOffCount);
         const ext =
           file.name.split(".").pop() || file.type.split("/")[1] || "bin";
         const accepted = await stage(
@@ -464,11 +477,12 @@ export function useAttachmentIntake(
             file.type.startsWith("video/"),
           file,
         );
-        if (accepted === undefined) return;
+        if (accepted === undefined) throw interrupted(handedOffCount);
         handedOffCount++;
         allAccepted &&= accepted;
         submittedPolicies.current.delete(file);
       } catch (error) {
+        if (error instanceof AttachmentBatchError) throw error;
         report(error, current);
         throw new AttachmentBatchError(error, handedOffCount);
       }
@@ -596,22 +610,19 @@ export function useAttachmentIntake(
     const unlisten = getCurrentWebview().onDragDropEvent((event) => {
       if (!listening) return;
       const payload = event.payload;
-      const side = document.querySelector<HTMLElement>(
-        '[data-active-workspace="true"]',
-      );
+
       if (
         document.querySelector(
           "[data-nearby-board]:not([data-workspace] [data-nearby-board])",
         )
       )
         return;
-      if (
-        (payload.type === "over" || payload.type === "drop") &&
-        (payload.position ||
-          side ||
-          document.querySelector('[data-chat-pane][data-list="overlay"]'))
-      ) {
-        if (!payload.position) {
+      if (payload.type === "over" || payload.type === "drop") {
+        if (
+          !payload.position ||
+          !Number.isFinite(payload.position.x) ||
+          !Number.isFinite(payload.position.y)
+        ) {
           setDragOver(false);
           return;
         }
@@ -822,6 +833,17 @@ export function useAttachmentIntake(
     attachDirectory: (mode?: AttachmentTransferMode) => pick("directory", mode),
     pickMedia: () => pick("media"),
     pickPhotoLibrary: () => pick("library"),
+    retainedPolicy(file: File) {
+      const policy =
+        submittedPolicies.current.get(file)?.policy ??
+        screenshotPolicies.current.get(file);
+      return (
+        policy && {
+          protection: policy.protection,
+          expiryDurationMs: policy.expiryDurationMs ?? null,
+        }
+      );
+    },
     pasteFiles,
     captureScreenshot,
     sendScreenshot,

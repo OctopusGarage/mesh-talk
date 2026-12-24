@@ -976,6 +976,8 @@
     {
       "id": "frontend-conversation-drafts",
       "paths": [
+        "frontend/src/features/chat/Composer.tsx",
+        "frontend/e2e/paste-files.spec.ts",
         "frontend/src/store/drafts.ts",
         "frontend/src/store/drafts.test.ts",
         "frontend/src/lib/api/drafts.ts",
@@ -996,6 +998,10 @@
           {
             "name": "Ten-second idle saves send only dirty conversation patches; retired sessions and stale versions cannot overwrite a newer account draft",
             "reference": "docs/architecture/module-boundaries.md#coordinated-state-owners"
+          },
+          {
+            "name": "Session-only paste and rejection recovery stays scoped to the conversation. Handed-off files and retired admissions cannot replace a newer draft.",
+            "reference": "docs/performance-requirements.md#session-only-composer-recovery"
           },
           {
             "name": "Protected text and policy restore atomically; accepted sends clear only their originating revision and rejected sends preserve their sole draft retry owner",
@@ -1071,6 +1077,7 @@
       "paths": [
         "frontend/e2e/helpers/screenshot-confirmation.ts",
         "frontend/src/features/chat/ScreenshotEditor.tsx",
+        "frontend/src/features/chat/screenshot/encode.worker.ts",
         "frontend/src/features/chat/ScreenshotEditor.test.ts",
         "frontend/src/features/chat/Composer.tsx",
         "frontend/src/features/chat/ComposerScreenshot.test.ts",
@@ -1543,6 +1550,7 @@
         "frontend/src/App.tsx",
         "frontend/src/main.tsx",
         "frontend/src/lib/desktopScroll.ts",
+        "frontend/src/lib/trayNavigation.ts",
         "frontend/src/index.css",
         "frontend/src/vite-env.d.ts",
         "frontend/src/components/ErrorBoundary.tsx",
@@ -2174,6 +2182,7 @@
         "frontend/src/lib/api/recovery.test.ts"
       ],
       "frontend": [
+        "src/features/recovery/BackupRecoveryKey.test.ts",
         "src/features/recovery/GoogleDriveProgress.test.ts",
         "src/features/recovery/GoogleDriveConnection.test.ts",
         "src/features/chat/settingsRecoveryFlows.test.ts",
@@ -2739,6 +2748,7 @@
         "frontend/src/features/auth/SensitiveVerificationDialog.test.ts",
         "frontend/src/features/chat/settings/SecuritySettings.tsx",
         "frontend/src/features/chat/settings/SecuritySettings.test.ts",
+        "frontend/e2e/security-levels.spec.ts",
         "frontend/src/features/chat/LinkDeviceDialog.tsx",
         "frontend/src/features/chat/LinkDeviceDialog.test.ts",
         "frontend/src/lib/api/settings.ts",
@@ -2993,6 +3003,7 @@
         "frontend/src/features/chat/SettingsDialog.tsx",
         "frontend/src/features/chat/Composer.tsx",
         "frontend/src/features/chat/ScreenshotEditor.tsx",
+        "frontend/src/features/chat/screenshot/encode.worker.ts",
         "frontend/src/features/chat/screenshot/ScreenshotToolbar.tsx",
         "frontend/src/features/chat/attachments/useAttachmentIntake.ts",
         "frontend/e2e/screenshot-shortcuts.spec.ts",
@@ -3321,6 +3332,9 @@
         "frontend/src/lib/imageDimensions.ts",
         "frontend/src/lib/savedDownloads.ts",
         "frontend/src/lib/savedDownloads.test.ts",
+        "frontend/e2e/attachment-approval.spec.ts",
+        "frontend/e2e/files-tray-attachments-only.spec.ts",
+        "frontend/src/features/chat/FilesTray.tsx",
         "frontend/e2e/download-remembered.spec.ts",
         "frontend/src/features/chat/ConversationView.tsx",
         "frontend/src/features/chat/MediaPreview.tsx",
@@ -4016,6 +4030,17 @@
   ],
   "prScenarios": [
     {
+      "id": "frontend-conversation-draft-recovery",
+      "paths": [
+        "frontend/src/store/drafts.ts",
+        "frontend/src/features/chat/Composer.tsx",
+        "frontend/src/features/chat/ConversationView.tsx",
+        "frontend/e2e/conversation-drafts.spec.ts",
+        "frontend/e2e/paste-files.spec.ts"
+      ],
+      "browser": ["e2e/conversation-drafts.spec.ts", "e2e/paste-files.spec.ts"]
+    },
+    {
       "id": "frontend-device-settings-acceptance",
       "paths": [
         "frontend/src/features/chat/settings/FileSettings.tsx",
@@ -4073,9 +4098,12 @@
         "frontend/src/features/chat/PrivacySettings.tsx",
         "frontend/src/lib/api/privacy.ts",
         "frontend/src/store/privacy.ts",
+        "frontend/src/features/chat/settings/SecuritySettings.tsx",
+        "frontend/src/features/chat/SettingsDialog.tsx",
+        "frontend/e2e/security-levels.spec.ts",
         "frontend/e2e/privacy.spec.ts"
       ],
-      "browser": ["e2e/privacy.spec.ts"],
+      "browser": ["e2e/privacy.spec.ts", "e2e/security-levels.spec.ts"],
       "native": ["host"]
     },
     {
@@ -4111,6 +4139,7 @@
       "paths": [
         "frontend/e2e/helpers/screenshot-confirmation.ts",
         "frontend/src/features/chat/ScreenshotEditor.tsx",
+        "frontend/src/features/chat/screenshot/encode.worker.ts",
         "frontend/src/features/chat/ScreenshotEditor.test.ts",
         "frontend/src/features/chat/Composer.tsx",
         "frontend/src/features/chat/ComposerScreenshot.test.ts",
@@ -4815,6 +4844,8 @@
         "frontend/e2e/fixtures/video-metadata.json",
         "frontend/e2e/media-message-presentation.spec.ts",
         "frontend/e2e/screenshot-portable.spec.ts",
+        "frontend/e2e/attachment-approval.spec.ts",
+        "frontend/e2e/files-tray-attachments-only.spec.ts",
         "frontend/e2e/download-remembered.spec.ts",
         "frontend/src/features/chat/FilesTray.tsx",
         "frontend/e2e/automatic-delivery.spec.ts"
@@ -4828,6 +4859,8 @@
         "e2e/ui-visual-regression.spec.ts",
         "e2e/image-receiving.spec.ts",
         "e2e/file-receive-controls.spec.ts",
+        "e2e/attachment-approval.spec.ts",
+        "e2e/files-tray-attachments-only.spec.ts",
         "e2e/download-remembered.spec.ts",
         "e2e/video-player-layout.spec.ts",
         "e2e/media-message-presentation.spec.ts",
@@ -4917,6 +4950,7 @@
     {
       "id": "frontend-selected-reactions-acceptance",
       "paths": [
+        "frontend/src/features/chat/ConversationView.tsx",
         "frontend/src/store/conversationReactions.ts",
         "frontend/src/features/chat/ReactionSummaryDialog.tsx",
         "frontend/src/features/chat/MessageBubble.tsx",

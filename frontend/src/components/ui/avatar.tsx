@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { cn } from "@/lib/utils";
 import { IdentityGlyph } from "@/components/identity/IdentityGlyph";
 
@@ -21,10 +22,12 @@ export function Avatar({
   verified?: boolean;
   className?: string;
 }) {
-  if (src) {
+  const [broken, setBroken] = useState<string>();
+  if (src && broken !== src) {
     return (
       <img
         src={src}
+        onError={() => setBroken(src)}
         alt={name || id}
         width={size}
         height={size}

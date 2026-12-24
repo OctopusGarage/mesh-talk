@@ -9,6 +9,7 @@ import "@/lib/i18n";
 const owner = vi.hoisted(() => ({
   current: true,
   save: vi.fn(),
+  edit: vi.fn(),
   invoke: vi.fn(),
 }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: owner.invoke }));
@@ -26,7 +27,7 @@ vi.mock("@/store/packs", () => ({
 }));
 vi.mock("@/store/messageFavorites", () => ({
   useMessageFavorites: {
-    getState: () => ({ edit: vi.fn(), save: owner.save }),
+    getState: () => ({ edit: owner.edit, save: owner.save }),
   },
 }));
 import { FavoriteEditor, type FavoriteDraft } from "./FavoriteEditor";
@@ -117,6 +118,114 @@ it("withholds original content when its explicit deadline passes in an open edit
   } finally {
     await act(async () => root.unmount());
     container.remove();
+  }
+});
+it("restores the save action after a rejected write", async () => {
+  const root = createRoot(document.createElement("div"));
+  owner.save.mockRejectedValueOnce(new Error("save unavailable"));
+  try {
+    await act(async () =>
+      root.render(
+        createElement(FavoriteEditor, {
+          draft: {
+            source: { ...draft.source, message_ids: ["m1", "m2"] },
+            messages: [
+              ...draft.messages,
+              { ...draft.messages[0], id: "m2", text: "second" },
+            ],
+          },
+          onClose: vi.fn(),
+        }),
+      ),
+    );
+    const notes = Array.from(
+      document.querySelectorAll<HTMLTextAreaElement>(
+        '[data-testid^="favorite-note-"]',
+      ),
+    );
+    expect(notes).toHaveLength(2);
+    for (const [i, note] of notes.entries()) {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(
+          HTMLTextAreaElement.prototype,
+          "value",
+        )!.set!.call(note, "note " + i);
+        note.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    }
+    const save = document.querySelector<HTMLButtonElement>(
+      '[data-testid="favorite-save"]',
+    )!;
+    await act(async () => {
+      save.focus();
+      save.click();
+    });
+    expect(document.body.textContent).toContain("save unavailable");
+    expect(document.activeElement).toBe(save);
+    expect(
+      Array.from(
+        document.querySelectorAll<HTMLTextAreaElement>(
+          '[data-testid^="favorite-note-"]',
+        ),
+        (note) => note.value,
+      ),
+    ).toEqual(["note 0", "note 1"]);
+    expect(save.disabled).toBe(false);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+it("requires explicit replacement after finding different notes at save time", async () => {
+  const root = createRoot(document.createElement("div"));
+  const saved = {
+    metadata: {
+      title: "Existing title",
+      description: "Saved description",
+      notes: { m1: "Existing remark" },
+    },
+    revision: 7,
+  };
+  owner.save.mockResolvedValueOnce(saved);
+  try {
+    await act(async () =>
+      root.render(createElement(FavoriteEditor, { draft, onClose: vi.fn() })),
+    );
+    const button = document.querySelector<HTMLButtonElement>(
+      '[data-testid="favorite-save"]',
+    )!;
+    const input = document.querySelector<HTMLInputElement>(
+      '[data-testid="favorite-title"]',
+    )!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(input, "My new title");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => button.click());
+    expect(button.disabled).toBe(true);
+    expect(input.value).toBe("My new title");
+    expect(document.body.textContent).toContain("Existing remark");
+    expect(document.body.textContent).toContain("Saved description");
+    await act(async () =>
+      input.form!.dispatchEvent(
+        new Event("submit", { bubbles: true, cancelable: true }),
+      ),
+    );
+    expect(owner.edit).not.toHaveBeenCalled();
+    await act(async () =>
+      input
+        .form!.querySelector<HTMLInputElement>('input[type="checkbox"]')!
+        .click(),
+    );
+    await act(async () => button.click());
+    expect(owner.edit).toHaveBeenCalledWith(
+      saved,
+      expect.objectContaining({ title: "My new title" }),
+    );
+  } finally {
+    await act(async () => root.unmount());
   }
 });
 it("prefills overall and per-message remarks when editing an existing exact selection", async () => {

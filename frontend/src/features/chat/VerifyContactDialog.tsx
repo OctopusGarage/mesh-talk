@@ -55,6 +55,8 @@ export function VerifyContactDialog({
   const owner = useAuth((s) => s.user?.id);
   const sessionGeneration = useAuth((s) => s.generation);
   const requestGeneration = useRef(0);
+  const [trustFailed, setTrustFailed] = useState(false);
+  const [refresh, setRefresh] = useState(0);
   const motionOK = useMotionOK();
   const peers = useChat((s) => s.peers);
   const presence = usePresenceFor(accountId);
@@ -93,19 +95,23 @@ export function VerifyContactDialog({
       ? safetyState.value
       : null;
   const [busy, setBusy] = useState(false);
+  const writing = useRef(false);
   const [err, setErr] = useState<string | null>(null);
 
   // Load persisted trust history even when the contact has no current device (and refresh
   // when the dialog opens), so the header shield reflects an already-verified contact
   // WITHOUT having to open the dialog first. (`open` is a dep only to refresh on open.)
   useEffect(() => {
-    if (!owner) return;
+    if (!owner || writing.current) return;
     const lease = captureRuntimeOwner();
     let active = true;
+    const current = () => active && lease.current();
+    setTrustFailed(false);
+    if (open) setTrustState(null);
     void chat
       .getTrust(owner, accountId, fingerprint)
       .then((tr) => {
-        if (active && lease.current())
+        if (current())
           setTrustState({
             owner,
             sessionGeneration,
@@ -114,14 +120,19 @@ export function VerifyContactDialog({
             value: tr,
           });
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!current()) return;
+        setTrustState(null);
+        setTrustFailed(true);
+      });
     return () => {
       active = false;
     };
-  }, [owner, sessionGeneration, accountId, fingerprint, open]);
+  }, [owner, sessionGeneration, accountId, fingerprint, open, refresh]);
 
   // The safety number is only shown inside the open dialog, so fetch it lazily.
   useEffect(() => {
+    setSafetyState(null);
     if (!open || !fingerprint || !owner) return;
     const lease = captureRuntimeOwner();
     let active = true;
@@ -138,29 +149,35 @@ export function VerifyContactDialog({
     return () => {
       active = false;
     };
-  }, [open, owner, sessionGeneration, fingerprint]);
+  }, [open, owner, sessionGeneration, accountId, fingerprint, refresh]);
 
   useEffect(() => {
     const epoch = ++requestGeneration.current;
     setBusy(false);
     setErr(null);
     return () => {
+      writing.current = false;
       requestGeneration.current = epoch + 1;
     };
-  }, [owner, sessionGeneration, accountId, fingerprint, open]);
+  }, [owner, sessionGeneration, accountId, fingerprint]);
   const verify = async () => {
     const lease = captureRuntimeOwner();
     const epoch = requestGeneration.current;
     const current = () =>
       lease.current() && epoch === requestGeneration.current;
-    if (!fingerprint || !owner) return;
+    if (!fingerprint || !sn || !trust || busy || !owner) return;
+    // The write owns the readback across close and reopen for this contact.
+    writing.current = true;
     setBusy(true);
     setErr(null);
     try {
       await chat.markVerified(owner, accountId, fingerprint);
       if (!current()) return;
+      setTrustState(null);
+      setTrustFailed(true);
       const value = await chat.getTrust(owner, accountId, fingerprint);
       if (!current()) return;
+      setTrustFailed(false);
       setTrustState({
         owner,
         sessionGeneration,
@@ -171,7 +188,10 @@ export function VerifyContactDialog({
     } catch (e) {
       if (current()) setErr(errorMessage(e));
     } finally {
-      if (current()) setBusy(false);
+      if (current()) {
+        writing.current = false;
+        setBusy(false);
+      }
     }
   };
 
@@ -191,7 +211,13 @@ export function VerifyContactDialog({
           variant="ghost"
           data-testid="verify-trigger"
           data-trust={
-            changed ? "changed" : verified ? "verified" : "unverified"
+            trustFailed
+              ? "unknown"
+              : changed
+                ? "changed"
+                : verified
+                  ? "verified"
+                  : "unverified"
           }
           aria-label={trustLabel}
           size={changed ? "default" : actions ? "sm" : "icon"}
@@ -257,6 +283,7 @@ export function VerifyContactDialog({
             </div>
           ) : trusted ? (
             <div
+              role="status"
               data-testid="verify-verified-banner"
               className="flex items-center gap-2 rounded-lg border border-verified/40 bg-verified/10 px-3 py-2 text-sm font-medium text-verified"
             >
@@ -294,9 +321,31 @@ export function VerifyContactDialog({
             </motion.div>
           )}
 
+          {trustFailed && !busy && (
+            <p role="alert">
+              {t("verify.unavailable")}{" "}
+              <Button
+                variant="outline"
+                onClick={() => setRefresh((n) => n + 1)}
+              >
+                {t("common.retry")}
+              </Button>
+            </p>
+          )}
           {err && (
-            <p className="text-sm text-destructive [overflow-wrap:anywhere]">
+            <p
+              role="alert"
+              className="text-sm text-destructive [overflow-wrap:anywhere]"
+            >
               {err}
+              {!sn && !trustFailed && (
+                <Button
+                  variant="outline"
+                  onClick={() => setRefresh((n) => n + 1)}
+                >
+                  {t("common.retry")}
+                </Button>
+              )}
             </p>
           )}
 
@@ -368,10 +417,9 @@ export function VerifyContactDialog({
           <p className="text-xs text-muted-foreground">{t("moments.verify")}</p>
           <div className="flex justify-end">
             <Button
-              autoFocus
               data-testid="verify-mark-button"
               variant={changed ? "destructive" : "default"}
-              disabled={!fingerprint || busy}
+              disabled={!fingerprint || !sn || !trust || busy}
               onClick={verify}
             >
               {busy && <Loader2 className="h-4 w-4 animate-spin" />}

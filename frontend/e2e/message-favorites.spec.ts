@@ -368,7 +368,9 @@ test("storage distinguishes a retained copy from backup evidence and finds its f
   await dialog.getByRole("button", { name: "Favorite storage" }).click();
   await expect(dialog).toContainText("Files retained 1 / 1");
   await expect(dialog).toContainText("Backup unconfirmed");
-  await dialog.getByRole("button", { name: "Manage", exact: true }).click();
+  await dialog
+    .getByRole("button", { name: "Search by filename", exact: true })
+    .click();
   await expect(page.getByTestId("favorites-search")).toHaveValue(
     "field-photo.png",
   );

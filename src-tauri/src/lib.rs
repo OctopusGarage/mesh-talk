@@ -411,7 +411,7 @@ pub fn run_tauri_configured(
                     .unwrap_or(true);
                 if hide {
                     api.prevent_close();
-                    let _ = crate::window_visibility::hide(window);
+                    crate::tray::hide_main(window.app_handle());
                 }
             }
         })

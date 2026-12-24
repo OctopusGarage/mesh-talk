@@ -1,6 +1,6 @@
 import { AppSelect } from "@/components/ui/app-select";
 import { useAppDisplayName } from "@/lib/appIconTheme";
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
   ArrowDownToLine,
@@ -42,29 +42,58 @@ export function UpdatePanel({ compact = false }: { compact?: boolean } = {}) {
     startDownload,
     install,
     cancel,
-    setError,
   } = useUpdates();
 
   useEffect(() => {
     void loadChannel();
   }, [loadChannel]);
 
+  const primary = useRef<HTMLButtonElement>(null);
+  const checkButton = useRef<HTMLButtonElement>(null);
+  const currentNotice = useRef<HTMLParagraphElement>(null);
+  const followAction = useRef<"check" | "primary" | null>(null);
+  const rememberFocus = () => {
+    followAction.current =
+      document.activeElement === primary.current ? "primary" : null;
+  };
+  useEffect(() => {
+    if (!followAction.current) return;
+    if (document.activeElement === document.body) {
+      const target =
+        followAction.current === "check"
+          ? (checkButton.current ?? primary.current ?? currentNotice.current)
+          : primary.current;
+      if (!target || target.matches(":disabled")) {
+        if (
+          phase === "installing" ||
+          phase === "restarting" ||
+          phase === "checking" ||
+          canceling
+        )
+          return;
+      } else target.focus({ preventScroll: true });
+    }
+    followAction.current = null;
+  }, [phase, download, canceling]);
+  const [openerError, setOpenerError] = useState("");
+  const opener = useRef(0);
+  const openTarget = async (action: () => Promise<void>) => {
+    const request = ++opener.current;
+    setOpenerError("");
+    try {
+      await action();
+    } catch (cause) {
+      if (request === opener.current) setOpenerError(errorMessage(cause));
+    }
+  };
   const reveal = async () => {
     if (!download) return;
-    try {
-      await revealItemInDir(download.path);
-    } catch (cause) {
-      setError(errorMessage(cause));
-    }
+    await openTarget(() => revealItemInDir(download.path));
   };
 
   const openRelease = async (url = release?.release_url) => {
     if (!url) return;
-    try {
-      await openUrl(url);
-    } catch (cause) {
-      setError(errorMessage(cause));
-    }
+    await openTarget(() => openUrl(url));
   };
 
   const installing = phase === "installing" || phase === "restarting";
@@ -109,7 +138,12 @@ export function UpdatePanel({ compact = false }: { compact?: boolean } = {}) {
             <Button
               size="sm"
               variant="outline"
-              onClick={() => void check()}
+              ref={checkButton}
+              onClick={(e) => {
+                followAction.current =
+                  document.activeElement === e.currentTarget ? "check" : null;
+                void check();
+              }}
               disabled={busy || download?.installable}
               data-testid="check-for-updates"
             >
@@ -188,6 +222,9 @@ export function UpdatePanel({ compact = false }: { compact?: boolean } = {}) {
           </div>
         </>
       )}
+      {compact && phase === "checking" && (
+        <p role="status">{t("about.updates.checking")}</p>
+      )}
       {release && (
         <div
           className={
@@ -197,7 +234,12 @@ export function UpdatePanel({ compact = false }: { compact?: boolean } = {}) {
           }
         >
           {!release.is_newer ? (
-            <p role="status" className="flex items-center gap-2 text-sm">
+            <p
+              ref={currentNotice}
+              tabIndex={-1}
+              role="status"
+              className="flex items-center gap-2 text-sm"
+            >
               <CheckCircle2 className="h-4 w-4 text-emerald-600" />
               {t("about.updates.current", { version: release.current_version })}
             </p>
@@ -255,36 +297,50 @@ export function UpdatePanel({ compact = false }: { compact?: boolean } = {}) {
                       ? ` · ${readableSize(release.package_size)}`
                       : ""}
                   </p>
-                  {phase === "downloading" && progress && (
+                  {phase === "downloading" && (
                     <div role="status" aria-live="polite">
-                      <div className="mb-1 flex flex-wrap justify-between gap-x-2 text-xs tabular-nums text-muted-foreground">
+                      {progress ? (
+                        <>
+                          <div className="mb-1 flex flex-wrap justify-between gap-x-2 text-xs tabular-nums text-muted-foreground">
+                            <span>{progressLabel}</span>
+                            <span>
+                              {percent !== null
+                                ? `${percent}% · ${readableSize(progress.downloaded)} / ${readableSize(progress.total)}`
+                                : preparing
+                                  ? ""
+                                  : readableSize(progress.downloaded)}
+                            </span>
+                          </div>
+                          <progress
+                            className="h-2 w-full accent-primary"
+                            aria-label={progressLabel}
+                            max={progress.total || 1}
+                            value={
+                              !preparing && progress.total
+                                ? Math.min(progress.downloaded, progress.total)
+                                : undefined
+                            }
+                          />
+                        </>
+                      ) : (
                         <span>{progressLabel}</span>
-                        <span>
-                          {percent !== null
-                            ? `${percent}% · ${readableSize(progress.downloaded)} / ${readableSize(progress.total)}`
-                            : preparing
-                              ? ""
-                              : readableSize(progress.downloaded)}
-                        </span>
-                      </div>
-                      <progress
-                        className="h-2 w-full accent-primary"
-                        aria-label={progressLabel}
-                        max={progress.total || 1}
-                        value={
-                          !preparing && progress.total
-                            ? Math.min(progress.downloaded, progress.total)
-                            : undefined
-                        }
-                      />
+                      )}
                       <Button
                         size="sm"
                         variant="ghost"
                         className="mt-2"
-                        onClick={() => void cancel()}
+                        ref={primary}
+                        onClick={() => {
+                          rememberFocus();
+                          void cancel();
+                        }}
                         disabled={canceling}
                       >
-                        {t("about.updates.cancel")}
+                        {t(
+                          canceling
+                            ? "workspace.canceling"
+                            : "about.updates.cancel",
+                        )}
                       </Button>
                     </div>
                   )}
@@ -319,9 +375,12 @@ export function UpdatePanel({ compact = false }: { compact?: boolean } = {}) {
                       </p>
                       <Button
                         size="sm"
-                        onClick={() =>
-                          void (download.installable ? install() : reveal())
-                        }
+                        ref={primary}
+                        disabled={download.installable && channelPending}
+                        onClick={() => {
+                          if (download.installable) rememberFocus();
+                          void (download.installable ? install() : reveal());
+                        }}
                       >
                         {t(
                           download.installable
@@ -333,7 +392,11 @@ export function UpdatePanel({ compact = false }: { compact?: boolean } = {}) {
                   ) : phase !== "downloading" ? (
                     <Button
                       size="sm"
-                      onClick={() => void startDownload()}
+                      ref={primary}
+                      onClick={() => {
+                        rememberFocus();
+                        void startDownload();
+                      }}
                       disabled={busy}
                       data-testid="download-update"
                     >
@@ -351,6 +414,11 @@ export function UpdatePanel({ compact = false }: { compact?: boolean } = {}) {
           )}
         </div>
       )}
+      {openerError && (
+        <p role="alert" className="mt-3 break-words text-xs text-destructive">
+          {openerError}
+        </p>
+      )}
       {error && (
         <p
           className="mt-3 text-xs leading-relaxed text-destructive"
@@ -358,6 +426,23 @@ export function UpdatePanel({ compact = false }: { compact?: boolean } = {}) {
           data-testid="update-error"
         >
           {t("about.updates.failed", { error })}
+          {compact && !download?.installable && (
+            <Button
+              size="sm"
+              variant="link"
+              disabled={busy}
+              ref={checkButton}
+              onClick={(event) => {
+                followAction.current =
+                  document.activeElement === event.currentTarget
+                    ? "check"
+                    : null;
+                void check();
+              }}
+            >
+              {t("about.updates.check")}
+            </Button>
+          )}
         </p>
       )}
       <div className="mt-3">

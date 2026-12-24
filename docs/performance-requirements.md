@@ -427,6 +427,17 @@ The hidden native fixture checks 24 locale/layout combinations using mock
 assets. Measure actual library latency, peak memory, cloud retrieval and
 return to idle separately on a signed Mac build.
 
+### Session-only composer recovery
+
+Keep pasted file references in the active draft session. Bound clipboard
+admission across chats to 64 files and 2 GiB of declared file sizes. Never
+read file contents to count them. Keep up to four rejected edits per chat.
+Remove handed-off entries by identity, release capture previews on editor
+retirement and drop recovery state on conversation discard or session reset.
+This adds no timers, persistence, sync or startup reads. Verify chat switching
+and handoff in `paste-files.spec.ts` and admission replacement in
+`drafts.test.ts`. Declared sizes do not measure WebView resident memory.
+
 ### Camera recording
 
 Open the camera only from the composer. Request 720p at up to 30 fps for
@@ -1085,6 +1096,22 @@ zero changed rows and no source wake. Measure actual latency and disk I/O
 separately on a populated profile.
 
 ## Design and review rules
+
+Keep recording time independent of optional visualization. During a visible
+recording allow at most one waveform sampler at 80 ms intervals. Release the
+sampler and its AudioContext when hidden, when reduced motion is requested or
+when the take ends. The [voice capture test](../frontend/src/features/chat/VoiceCaptureDialog.test.ts)
+checks zero additional paints during each one-second suspension and continued
+elapsed time. Fake timers do not measure native microphone energy use.
+
+Screenshot confirmation owns at most one PNG encoder. Create it only after
+a valid crop is confirmed. Transfer the bitmap to the worker, close it and
+terminate the worker on success, failure, cancellation or editor teardown.
+The worker has a 15-second failure watchdog. The separate interaction budget
+in [the desktop overlay scenarios](../frontend/e2e/screenshot-portable.spec.ts)
+is five seconds for dismissal at both tested Retina sizes. Retain the canvas
+fallback on WebViews without worker encoding. Check clipboard rejection and
+retry separately. Headless Chromium does not measure native clipboard latency.
 
 1. **Trigger work from meaning.** Prefer committed changes, scoped invalidations,
    user navigation and foreground activation. Schedule the next actual expiry or
@@ -2098,6 +2125,13 @@ repeat work but must never bridge a gap. In
 and one append after an excluded row and 48 acknowledged rows must produce
 zero repeated probes of those 48 rows. Recheck explicit targets and allow
 newly eligible rows. This bound covers probes, not selection scan time.
+Repeat after deleting an unrelated conversation and appending a new row.
+Require zero repeat probes for the 48 acknowledged rows and successful
+publication of the append. The epoch change still discards the old completion.
+Keep at most one attempt-local set of prior ranks under the existing receipt
+limits until the first remote page. Add no persistent records or idle work.
+Exercise source and epoch rollback, session and scope mismatch in
+`publication_rejection_distinguishes_stale_proof_from_unreadable_bytes`.
 
 Exercise `interrupted_publication_keeps_contiguous_dispatch_across_append`
 with a break after 19 acknowledgements, completion, cache eviction and one

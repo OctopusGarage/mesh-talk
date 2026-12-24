@@ -20,17 +20,20 @@ export function AnnouncementDetails({
   channelId,
   open,
   onOpenChange,
+  returnToComposer = false,
 }: {
   channelId: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  returnToComposer?: boolean;
 }) {
   const { t } = useTranslation();
-  const pending = useChat(
-    (s) =>
-      s.channels.find((c) => c.channel_id === channelId)?.metadata
-        ?.announcement_pending,
-  );
+  const pending = useChat((s) => {
+    const metadata = s.channels.find(
+      (c) => c.channel_id === channelId,
+    )?.metadata;
+    return metadata?.query_pending || metadata?.announcement_pending;
+  });
   const value = useChat(
     (s) =>
       s.channels.find((c) => c.channel_id === channelId)?.metadata
@@ -39,11 +42,22 @@ export function AnnouncementDetails({
   const publisherName = useAnnouncementAuthor(value?.author);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent
+        onCloseAutoFocus={(event) => {
+          if (!returnToComposer) return;
+          const input = document.querySelector<HTMLElement>(
+            '[data-testid="composer-input"]',
+          );
+          if (input) {
+            event.preventDefault();
+            input.focus();
+          }
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{t("groupMetadata.announcement")}</DialogTitle>
           <DialogDescription>
-            {value?.content
+            {!pending && value?.content
               ? t("groupMetadata.publishedBy", {
                   author: publisherName,
                   time: new Date(value.authored_at).toLocaleString(),
@@ -52,8 +66,9 @@ export function AnnouncementDetails({
           </DialogDescription>
         </DialogHeader>
         <p className="whitespace-pre-wrap break-words text-sm leading-relaxed [overflow-wrap:anywhere]">
-          {value?.content ??
-            t(pending ? "groupMetadata.waiting" : "groupMetadata.empty")}
+          {pending
+            ? t("groupMetadata.waiting")
+            : (value?.content ?? t("groupMetadata.empty"))}
         </p>
       </DialogContent>
     </Dialog>
@@ -89,7 +104,7 @@ export function ChannelAnnouncementStrip({ channelId }: { channelId: string }) {
               setOpen(true);
             }}
           >
-            <span className="shrink-0 font-medium">
+            <span className="min-w-0 max-w-[75%] break-words font-medium">
               {t("groupMetadata.newAnnouncement")}
             </span>
             <span className="truncate text-muted-foreground">
@@ -99,7 +114,12 @@ export function ChannelAnnouncementStrip({ channelId }: { channelId: string }) {
           <button
             type="button"
             aria-label={t("groupMetadata.dismiss")}
-            onClick={acknowledge}
+            onClick={() => {
+              acknowledge();
+              document
+                .querySelector<HTMLElement>('[data-testid="composer-input"]')
+                ?.focus();
+            }}
             className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <X className="h-4 w-4" />
@@ -107,6 +127,7 @@ export function ChannelAnnouncementStrip({ channelId }: { channelId: string }) {
         </div>
       )}
       <AnnouncementDetails
+        returnToComposer
         channelId={channelId}
         open={open}
         onOpenChange={setOpen}
@@ -126,11 +147,11 @@ export function AnnouncementPublication({
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const dismiss = useDismissAnnouncement(channelId);
-  const current = useChat(
-    (s) =>
-      s.channels.find((c) => c.channel_id === channelId)?.metadata
-        ?.announcement,
+  const metadata = useChat(
+    (s) => s.channels.find((c) => c.channel_id === channelId)?.metadata,
   );
+  const pending = metadata?.query_pending || metadata?.announcement_pending;
+  const current = pending ? undefined : metadata?.announcement;
   return (
     <div
       data-testid="announcement-publication"
@@ -149,11 +170,13 @@ export function AnnouncementPublication({
           {t("groupMetadata.announcement")}
         </span>
         <span className="block whitespace-pre-wrap break-words text-muted-foreground [overflow-wrap:anywhere]">
-          {value.content === null
-            ? t("groupMetadata.removed")
-            : current?.revision === value.revision
-              ? value.content
-              : t("groupMetadata.earlier")}
+          {pending
+            ? t("groupMetadata.waiting")
+            : value.content === null
+              ? t("groupMetadata.removed")
+              : current?.revision === value.revision
+                ? value.content
+                : t("groupMetadata.earlier")}
         </span>
         <span className="block text-xs text-muted-foreground">
           {new Date(value.authored_at).toLocaleString()} ·{" "}

@@ -77,7 +77,7 @@ export function DeleteChatDialog({
             {t("conversationDeletion.error")}
           </p>
         )}
-        <div className="flex justify-end gap-2">
+        <div className="flex flex-wrap justify-end gap-2">
           <Button
             disabled={busy}
             id="delete-chat-cancel"

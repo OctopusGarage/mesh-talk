@@ -67,6 +67,9 @@ export function useConversationTranslation(scope: Scope | null) {
       displays.delete(key);
       if (
         !value.enabled ||
+        // A historical result cannot be restored until the live policy
+        // and the visible preceding messages have both been revalidated.
+        (isRelay(value.provider) && !!value.history_limit) ||
         (isRelay(value.provider)
           ? !profile(value, value.provider)
           : value.provider !== "google" && value.native_available === false)
@@ -147,6 +150,7 @@ export function useConversationTranslation(scope: Scope | null) {
             set({ ...value, scope: key });
           } else {
             displays?.delete(key);
+            set(null);
             setLoadError(key);
           }
         })
@@ -154,6 +158,7 @@ export function useConversationTranslation(scope: Scope | null) {
           if (revision === lifetime.current) {
             save(false);
             displays?.delete(key);
+            set(null);
             setLoadError(key);
           }
         });
@@ -380,6 +385,13 @@ export function nativeRequest(
         text,
         mode,
       });
+      if (
+        !Array.isArray(result) ||
+        result.length !== 2 ||
+        !Number.isInteger(result[0]) ||
+        typeof result[1] !== "string"
+      )
+        result = [3, ""];
     } catch {
       result = [3, ""];
     }
@@ -467,6 +479,11 @@ export function useMessageTranslation(
       show(null);
     };
   }, [observe, row, anchorVisible]);
+  // A completed response is display-only. It must never reconstitute a request.
+  const [completedOnce, rememberOnce] = useState<{
+    snapshot: string;
+    value: Result;
+  }>();
   const [single, setSingle] = useState<string>();
   const canReadHistory = !!(
     context &&
@@ -479,8 +496,20 @@ export function useMessageTranslation(
     id
   );
   const limit = canReadHistory ? context?.history_limit : undefined;
+  // Keep a completed manual result dormant while offscreen. Recompute the
+  // exact key from visible history before displaying it again.
+  const dormant = !!(
+    !visible &&
+    limit &&
+    choice?.show &&
+    result?.key === choice.key &&
+    result.status === 0
+  );
   const candidates =
-    visible && canReadHistory && (limit || single) && eligibleText(text)
+    visible &&
+    canReadHistory &&
+    (limit || single || completedOnce) &&
+    eligibleText(text)
       ? readHistory(limit || 5)
       : [];
   const singleKey = (lines: ReturnType<NonNullable<typeof readHistory>>) =>
@@ -488,17 +517,39 @@ export function useMessageTranslation(
   // A click cannot authorize a different snapshot after an edit, recall or scroll.
   const singleActive =
     !!single &&
+    !!context?.visible &&
     !limit &&
-    candidates.length > 0 &&
+    visible &&
+    canReadHistory &&
+    eligibleText(text) &&
     single === singleKey(candidates);
   useEffect(() => {
     if (single && !singleActive) setSingle(undefined);
   }, [single, singleActive]);
+  const previousOnce =
+    completedOnce &&
+    !single &&
+    !limit &&
+    canReadHistory &&
+    visible &&
+    context?.visible &&
+    completedOnce.snapshot === singleKey(candidates)
+      ? completedOnce.value
+      : undefined;
+  if (
+    completedOnce &&
+    (!canReadHistory ||
+      limit ||
+      (visible &&
+        context?.visible &&
+        completedOnce.snapshot !== singleKey(candidates)))
+  )
+    rememberOnce(undefined);
   const lines = limit || singleActive ? candidates : [];
   const history = lines.length
     ? JSON.stringify({ once: singleActive, outgoing: mine, lines })
     : undefined;
-  const identity =
+  const identityFor = (includeOnce: boolean) =>
     kind !== "restricted" &&
     source &&
     (relay ? !!relayRevision : online || context?.native_available !== false) &&
@@ -511,9 +562,10 @@ export function useMessageTranslation(
           mine,
           kind,
           id,
-          ...(limit || singleActive ? [limit, history] : []),
+          ...(limit || (includeOnce && singleActive) ? [limit, history] : []),
         ])
       : "";
+  const identity = identityFor(true);
   const savedKey =
     kind === "message" && identity
       ? (context?.cache ?? restore?.cache)?.keyFor(identity, text)
@@ -553,10 +605,11 @@ export function useMessageTranslation(
   // One manual request belongs to one exact message, provider and target.
   // Returning to a previous combination must not resurrect permission to send.
   useEffect(() => {
+    if (dormant) return;
     choose((previous) => (previous?.key === key ? previous : undefined));
     if (draft)
       setPendingDraft((previous) => (previous === key ? previous : ""));
-  }, [key, draft]);
+  }, [key, draft, dormant]);
   // Carry an explicit retry across a target correction only for the initiating
   // message. A new service, edit, dismissal or chat change retires the intent.
   const correcting = useRef<{
@@ -592,8 +645,16 @@ export function useMessageTranslation(
     kind === "message" && id && key && wanted ? context?.cache : undefined;
   const cached = cache?.get(key);
   useEffect(() => {
-    set(cache?.get(key));
-  }, [key, wanted, cache]);
+    if (dormant) return;
+    const stored = cache?.get(key);
+    set(
+      (previous) =>
+        stored ??
+        (wanted && previous?.key === key && previous.status === 0
+          ? previous
+          : undefined),
+    );
+  }, [key, wanted, cache, dormant]);
   const markMissing = context?.markMissing;
   const installation = online ? undefined : context?.installation;
   const prepared = context?.prepared;
@@ -646,7 +707,10 @@ export function useMessageTranslation(
             choose((previous) =>
               previous?.download === download ? { key, show: true } : previous,
             );
-          set({ key, status, text: value, installation });
+          const response = { key, status, text: value, installation };
+          if (singleActive && single && status === 0)
+            rememberOnce({ snapshot: single, value: response });
+          set(response);
         },
         manual || draft || once,
         online
@@ -690,6 +754,8 @@ export function useMessageTranslation(
     };
   }, [
     key,
+    singleActive,
+    single,
     history,
     cache,
     identity,
@@ -720,7 +786,7 @@ export function useMessageTranslation(
     scope,
     visible,
     entry: cached ?? restored,
-    wanted: !!lookup && !!wanted,
+    wanted: !!previousOnce || (!!lookup && !!wanted),
     automatic: !!enabled,
     setupRelay: () =>
       context?.editRelay(true, undefined, relay ? provider : undefined),
@@ -751,27 +817,27 @@ export function useMessageTranslation(
     downloading: !!download && !current,
     target,
     manual,
-    result: key && wanted ? current : restored,
-    historyCount: lines.length,
-    historyWindow: singleActive ? 5 : limit,
+    result: previousOnce ?? (key && wanted ? current : restored),
+    historyCount: previousOnce ? candidates.length : lines.length,
+    oneTimeHistory: singleActive,
+    historyWindow: singleActive || previousOnce ? 5 : limit,
     withHistory:
-      canReadHistory && !limit && !singleActive && visible
+      canReadHistory && context?.visible && !limit && !singleActive && visible
         ? () => {
             const selected = readHistory(5);
-            if (!selected.length) {
-              choose({ key, show: true });
-              return;
-            }
             context.cache?.setHidden(context.scope, id, false);
+            rememberOnce(undefined);
             setSingle(singleKey(selected));
           }
         : undefined,
     request: (show: boolean) => {
-      if (!show) setSingle(undefined);
+      rememberOnce(undefined);
+      // Only withHistory can consent to a new contextual request.
+      setSingle(undefined);
       if (!draft && id && context)
         context.cache?.setHidden(context.scope, id, !show);
       choose({
-        key,
+        key: singleActive ? JSON.stringify([identityFor(false), text]) : key,
         show,
         download:
           show && current?.status === 2 && !online ? Symbol() : undefined,
@@ -783,9 +849,14 @@ export function useMessageTranslation(
 
 // Presentation lives only as long as the exact unlocked result. No source
 // text, manual grant or draft can be restored from this table.
+export type ComparisonVote = {
+  names: Service[];
+  // Keep only identities, never retain the translated text on another result.
+  participants: WeakMap<object, Service>;
+};
 const blindViews = new WeakMap<
   object,
-  { signature: string; order: Service[]; vote?: Service[] }
+  { signature: string; order: Service[]; vote?: ComparisonVote }
 >();
 export function useComparison(
   tx: ReturnType<typeof useMessageTranslation>,
@@ -923,8 +994,8 @@ export function useComparison(
             blindOrder,
             grouped,
             restoredVote: view?.vote,
-            saveVote: (names: Service[]) => {
-              if (view) view.vote = names;
+            saveVote: (vote: ComparisonVote) => {
+              if (view) view.vote = vote;
             },
             shuffle: (blindOrder?: Service[]) => {
               if (entry) {

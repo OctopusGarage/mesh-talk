@@ -134,12 +134,22 @@ export function useMessageCollection(
     ...current,
     cancel,
     collect,
-    toggle: (message: ChatMessage) =>
-      update({ selected: toggleSelection(current.selected, message) }),
-    start: (message: ChatMessage) =>
+    toggle: (message: ChatMessage) => {
+      inspection.current++;
       update({
+        inspecting: false,
+        error: null,
+        selected: toggleSelection(current.selected, message),
+      });
+    },
+    start: (message: ChatMessage) => {
+      inspection.current++;
+      update({
+        inspecting: false,
+        error: null,
         selecting: true,
         selected: canCollect(message) ? [message] : [],
-      }),
+      });
+    },
   };
 }

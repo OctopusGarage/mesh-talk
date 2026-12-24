@@ -73,7 +73,7 @@ const isAtBottom = (scroller: HTMLElement) =>
 
 /** Movement and restoration for the rendered virtual list, scoped by conversation. */
 export function useConversationViewport(
-  key: string,
+  conversationKey: string,
   messages: ChatMessage[],
   loading: boolean,
   historyError: boolean,
@@ -87,7 +87,11 @@ export function useConversationViewport(
   const gestureDeadline = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [highlightedKey, setHighlightedKey] = useState<string | null>(null);
   const [searchMiss, setSearchMiss] = useState(false);
-  const exactSearch = searchTarget?.key === key && "reference" in searchTarget;
+  const exactSearch =
+    searchTarget?.key === conversationKey && "reference" in searchTarget;
+  // Search uses a separate virtual list. Its measurements must not replace
+  // the ordinary reading position when the reader switches conversations.
+  const key = exactSearch ? `search:${conversationKey}` : conversationKey;
   const virtuosoRef = useRef<VirtuosoHandle>(null);
   const scrollerRef = useRef<HTMLElement | null>(null);
   const scrollPositions = useRef(new Map<string, number>());
@@ -215,7 +219,7 @@ export function useConversationViewport(
         document.hasFocus()
       )
         viewedRef.current?.(
-          key,
+          conversationKey,
           visible
             .filter((row) => {
               // Date separators belong to the anchor geometry, but seeing only a
@@ -228,7 +232,7 @@ export function useConversationViewport(
             .map((row) => row.dataset.messageId!),
         );
     },
-    [key, loading, historyError],
+    [conversationKey, key, loading, historyError],
   );
 
   const latestMeasureRows = useRef(measureRows);
@@ -242,7 +246,7 @@ export function useConversationViewport(
       !anchor ||
       loading ||
       historyError ||
-      (searchTarget?.key === key &&
+      (searchTarget?.key === conversationKey &&
         handledSearch.current !== searchTarget.request)
     )
       return;
@@ -282,6 +286,7 @@ export function useConversationViewport(
     loading,
     historyError,
     searchTarget,
+    conversationKey,
     layout,
     restoreVisibleAnchor,
   ]);
@@ -450,7 +455,12 @@ export function useConversationViewport(
   }, [key, loading, messages.length]);
 
   useEffect(() => {
-    if (!searchTarget || searchTarget.key !== key || loading || historyError)
+    if (
+      !searchTarget ||
+      searchTarget.key !== conversationKey ||
+      loading ||
+      historyError
+    )
       return;
     const index = messages.findIndex((message) =>
       "reference" in searchTarget
@@ -482,7 +492,7 @@ export function useConversationViewport(
       handledSearch.current = searchTarget.request;
     });
     return () => cancelAnimationFrame(frame);
-  }, [searchTarget, key, loading, historyError, messages]);
+  }, [searchTarget, conversationKey, key, loading, historyError, messages]);
 
   useEffect(() => {
     if (!highlightedKey) return;
@@ -493,7 +503,7 @@ export function useConversationViewport(
   // initialTopMostItemIndex is an initial condition, not a reactive scroll target.
   // Later ledger updates or row measurements must not change it mid-mount.
   const searchRequest =
-    searchTarget?.key === key && "reference" in searchTarget
+    searchTarget?.key === conversationKey && "reference" in searchTarget
       ? searchTarget.request
       : null;
   if (messages.length === 0) initialList.current = null;
@@ -503,7 +513,7 @@ export function useConversationViewport(
   ) {
     const anchor = anchors.current.get(key);
     const searchIndex =
-      searchTarget?.key === key && "reference" in searchTarget
+      searchTarget?.key === conversationKey && "reference" in searchTarget
         ? messages.findIndex(
             (message) =>
               message.id !== null &&
@@ -751,9 +761,13 @@ export function useConversationViewport(
       userInteractionUntil.current = 0;
       pendingUserAnchor.current = false;
       pendingScrollIntent.current = false;
-      atBottom.current.set(key, true);
-      anchors.current.delete(key);
-      if (restoringScroll.current === key) restoringScroll.current = null;
+      // An explicit return from search targets the remounted recent list.
+      atBottom.current.set(conversationKey, true);
+      anchors.current.delete(conversationKey);
+      exactScrollPositions.current.delete(conversationKey);
+      scrollPositions.current.delete(conversationKey);
+      if (restoringScroll.current === conversationKey)
+        restoringScroll.current = null;
       jumpToLatest(() => virtuosoRef.current);
     },
   };

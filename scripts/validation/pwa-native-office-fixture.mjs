@@ -1138,13 +1138,61 @@ export async function verifyNativeOffice({
     console.log(
       "Passed automatic second-office failover after reload and authenticated PC return.",
     );
-    // Drop connectivity between selecting the backup and committing its route.
+    // A denied computer read must not switch to either configured office.
     await page.locator("#close").click();
     await page.waitForFunction(
       () =>
         history.state?.view === "chat" &&
         !document.querySelector("#refresh").disabled,
     );
+    const savedRoute = () =>
+      page.evaluate(async () => {
+        const { localPreference } = await import("./outbox.js");
+        const peer = await localPreference("last-recipient");
+        const route = await localPreference(
+          "route/" + peer.account + "/" + peer.device,
+        );
+        return [
+          route.office?.url ?? null,
+          route.backup?.url,
+          route.backups.map((entry) => entry.url),
+        ];
+      });
+    const beforeDenial = await savedRoute();
+    assert.equal(beforeDenial[2].length, 2);
+    await page.evaluate(() => {
+      const original = window.fetch;
+      let denied = 0;
+      window.fetch = (input, ...args) => {
+        const url = new URL(input.url ?? input, location.href);
+        if (url.pathname === "/v1/account-chat") {
+          denied++;
+          return Promise.resolve(Response.json({}, { status: 403 }));
+        }
+        return original.call(window, input, ...args);
+      };
+      window.endDeniedRead = () => {
+        window.fetch = original;
+        delete window.endDeniedRead;
+        return denied;
+      };
+      document.querySelector("#refresh").click();
+    });
+    let deniedReads;
+    try {
+      await page.waitForFunction(() => !document.querySelector("#refresh").disabled);
+      assert.match(
+        await page.locator("#nodes li.current strong").innerText(),
+        /Same-account PC/,
+      );
+      assert.deepEqual(await savedRoute(), beforeDenial);
+    } finally {
+      deniedReads = await page.evaluate(() => window.endDeniedRead());
+    }
+    assert.ok(deniedReads > 0, "Expected a rejected computer chat read");
+    console.log("Passed rejected desktop read without changing the active or saved route.");
+
+    // Drop connectivity between selecting the backup and committing its route.
     await page.evaluate(() => {
       const put = IDBObjectStore.prototype.put;
       const fetch = window.fetch;

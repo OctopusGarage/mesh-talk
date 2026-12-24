@@ -1,9 +1,10 @@
 import { AppSelect } from "@/components/ui/app-select";
+import { isGroupOperationComplete } from "@/store/accountGroupOperations";
 import { useChat } from "@/store/chat";
 import { useGroupControlOperation } from "./useGroupControlOperation";
 import { GroupControlStatus } from "./GroupControlStatus";
 import { canManageChannel } from "./channelPermissions";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useLayoutEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { chat } from "@/lib/api";
@@ -55,8 +56,33 @@ function HistoryPolicyControl({
   const id = useId();
   const [info, setInfo] = useState<ChannelMembersInfo | null>(null);
   const [error, setError] = useState(false);
-  const operation = useGroupControlOperation(channelId);
-  const busy = operation.busy;
+  const operation = useGroupControlOperation(channelId, {
+    observeLeave: false,
+  });
+  const pending = useChat((s) =>
+    Object.values(s.groupOperations ?? {}).find(
+      (ticket) =>
+        ticket.account_id === s.myAccountId &&
+        ticket.group === channelId &&
+        ticket.kind === "history_policy" &&
+        !ticket.admissionFailure &&
+        !isGroupOperationComplete(ticket.status),
+    ),
+  );
+  const leaving = useChat((s) =>
+    Object.values(s.groupOperations ?? {}).some(
+      (ticket) =>
+        ticket.account_id === s.myAccountId &&
+        ticket.group === channelId &&
+        ticket.kind === "leave_account" &&
+        !ticket.admissionFailure &&
+        !isGroupOperationComplete(ticket.status),
+    ),
+  );
+  const busy = operation.busy || !!pending;
+  const [requested, setRequested] = useState<ChannelHistoryPolicy>();
+  const savingPolicy =
+    pending?.requestedHistory ?? (operation.busy ? requested : undefined);
   const setPolicy = useChat((s) => s.setChannelHistoryPolicy);
   const policyRevision = useChat((s) =>
     Object.values(s.groupOperations ?? {})
@@ -81,6 +107,7 @@ function HistoryPolicyControl({
   }, [lifetime]);
   useEffect(() => {
     let live = true;
+    setInfo(null);
     setError(false);
     void chat.channelMembers(channelId).then(
       (value) => {
@@ -105,9 +132,19 @@ function HistoryPolicyControl({
     (info?.account_access !== undefined
       ? info.account_access?.role === "owner"
       : !!self && !self.pending);
+  const restorePolicy = useRef(false);
+  useLayoutEffect(() => {
+    if (!restorePolicy.current || !info || busy) return;
+    const trigger = document.getElementById(id);
+    if (document.activeElement === document.body) trigger?.focus();
+    restorePolicy.current = false;
+  }, [info, busy, id]);
   const save = async (policy: ChannelHistoryPolicy) => {
-    if (!editable || busy || !info || !policies.includes(policy)) return;
+    if (leaving || !editable || busy || !info || !policies.includes(policy))
+      return;
     setError(false);
+    restorePolicy.current = true;
+    setRequested(policy);
     await operation.run(
       () => setPolicy(channelId, policy),
       () => {
@@ -126,7 +163,7 @@ function HistoryPolicyControl({
         {t("members.historyTitle")}
       </label>
       <p className="text-xs text-muted-foreground">
-        {t("members.historyHelp")}
+        {t("members.historyHelp")} {editable && t("settings.saveImmediately")}
       </p>
       {info?.directory_reconciling && (
         <p role="status" className="text-xs text-muted-foreground">
@@ -151,7 +188,7 @@ function HistoryPolicyControl({
           <AppSelect
             id={id}
             value={info.history_policy}
-            disabled={busy}
+            disabled={busy || leaving}
             onChange={(e) => void save(e.target.value as ChannelHistoryPolicy)}
             className="min-h-11 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
           >
@@ -164,6 +201,15 @@ function HistoryPolicyControl({
         ) : (
           <p className="text-sm">
             {t(`members.historyPolicy.${info.history_policy}`)}
+            <span className="block text-xs text-muted-foreground">
+              {t(
+                dissolved
+                  ? "conversation.dissolvedChannelHint"
+                  : !selfAccepted || self?.pending
+                    ? "members.pendingAcceptance"
+                    : "members.historyReadOnly",
+              )}
+            </span>
           </p>
         )
       ) : (
@@ -179,7 +225,8 @@ function HistoryPolicyControl({
       />
       {busy && (
         <p role="status" className="text-xs text-muted-foreground">
-          {t("members.historySaving")}
+          {t("members.historySaving")}{" "}
+          {savingPolicy && t(`members.historyPolicy.${savingPolicy}`)}
         </p>
       )}
       {error && (

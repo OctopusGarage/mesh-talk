@@ -173,9 +173,27 @@ export function CameraCaptureDialog({
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [mirrored, setMirrored] = useState(false);
+  const [acquiring, setAcquiring] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [review, setReview] = useState<File | null>(null);
   const [reviewUrl, setReviewUrl] = useState<string | null>(null);
+  const [loadedReview, setLoadedReview] = useState<string | null>(null);
+  const captureButton = useRef<HTMLButtonElement>(null);
+  const countdownButton = useRef<HTMLButtonElement>(null);
+  const restoreCapture = useRef(false);
+  useEffect(() => {
+    if (running) captureButton.current?.focus();
+    else if (remaining && !restoreCapture.current) {
+      restoreCapture.current = true;
+      countdownButton.current?.focus();
+    } else if (!remaining && restoreCapture.current) {
+      restoreCapture.current = false;
+      if (!busy) captureButton.current?.focus();
+    }
+  }, [remaining, running, busy]);
+  const reviewHeading = useRef<HTMLParagraphElement>(null);
+  const cancelLive = useRef<HTMLButtonElement>(null);
+  const returningToLive = useRef(false);
   // Incremented to trigger a fresh acquisition attempt.
   const [attempt, setAttempt] = useState(0);
 
@@ -194,6 +212,7 @@ export function CameraCaptureDialog({
     const token = ++generation.current;
     let alive = true;
     setReady(false);
+    setAcquiring(true);
     setError(null);
     void (async () => {
       try {
@@ -283,6 +302,7 @@ export function CameraCaptureDialog({
           return;
         }
 
+        setAcquiring(false);
         stream.current = acquired;
         const activeTrack = acquired.getVideoTracks()[0];
         setMirrored(activeTrack?.getSettings().facingMode === "user");
@@ -293,6 +313,8 @@ export function CameraCaptureDialog({
             "ended",
             () => {
               if (!alive || token !== generation.current) return;
+              generation.current++;
+              encoding.current = false;
               release();
               setReady(false);
               setBusy(false);
@@ -307,20 +329,20 @@ export function CameraCaptureDialog({
           video.current.srcObject = acquired;
           await video.current.play();
         }
-        if (!alive) return;
+        if (!alive || token !== generation.current) return;
 
         // ⑤ Re-enumerate after permission grant: device labels are hidden until
         //    after the first successful getUserMedia on most browsers.
         const labelledInputs = await navigator.mediaDevices
           .enumerateDevices()
           .catch(() => preInputs);
-        if (!alive) return;
+        if (!alive || token !== generation.current) return;
         const videoDevices = labelledInputs
           .filter((d) => d.kind === "videoinput")
           .map(classifyDevice);
         setDevices(videoDevices);
       } catch (failure) {
-        if (!alive) return;
+        if (!alive || token !== generation.current) return;
         release();
         const name =
           failure && typeof failure === "object" && "name" in failure
@@ -347,9 +369,12 @@ export function CameraCaptureDialog({
   // ── Review URL lifecycle ─────────────────────────────────────────────────────
   useEffect(() => {
     if (!review) {
+      if (returningToLive.current) cancelLive.current?.focus();
+      returningToLive.current = false;
       setReviewUrl(null);
       return;
     }
+    reviewHeading.current?.focus();
     const url = URL.createObjectURL(review);
     setReviewUrl(url);
     return () => URL.revokeObjectURL(url);
@@ -381,8 +406,8 @@ export function CameraCaptureDialog({
       context.drawImage(source, 0, 0, canvas.width, canvas.height);
       canvas.toBlob(
         (blob) => {
-          encoding.current = false;
           if (token !== generation.current) return;
+          encoding.current = false;
           setBusy(false);
           if (!blob) {
             setError("captureFailed");
@@ -472,20 +497,27 @@ export function CameraCaptureDialog({
         <DialogTitle className="sr-only">
           {t("cameraCapture.device")}
         </DialogTitle>
-        <DialogDescription className="sr-only">
+        <DialogDescription
+          ref={reviewHeading}
+          data-testid="camera-instructions"
+          tabIndex={-1}
+          className={review ? "pe-10 text-sm" : "sr-only"}
+        >
           {t(
-            videoMode
-              ? "cameraCapture.videoHint"
-              : review
-                ? "cameraCapture.review"
+            review
+              ? videoMode
+                ? "cameraCapture.videoReview"
+                : "cameraCapture.review"
+              : videoMode
+                ? "cameraCapture.videoHint"
                 : "cameraCapture.hint",
           )}
         </DialogDescription>
-        {allowVideo && !review ? (
+        {review ? null : allowVideo ? (
           <div
             className="mx-auto flex rounded-full bg-muted p-1"
             role="group"
-            aria-label={t("cameraCapture.device")}
+            aria-label={t("cameraCapture.mode")}
           >
             {[false, true].map((mode) => {
               const Icon = mode ? Video : Camera;
@@ -591,15 +623,24 @@ export function CameraCaptureDialog({
               data-testid="camera-playback"
               controls
               playsInline
-              preload="metadata"
+              preload="auto"
+              onLoadedData={() => setLoadedReview(reviewUrl)}
               src={reviewUrl}
               aria-label={t("cameraCapture.video")}
-              onError={() => setError("recordFailed")}
+              onError={() => {
+                setLoadedReview(null);
+                setError("recordFailed");
+              }}
               className="h-full w-full object-contain"
             />
           ) : review && reviewUrl ? (
             <img
               data-testid="camera-photo"
+              onLoad={() => setLoadedReview(reviewUrl)}
+              onError={() => {
+                setLoadedReview(null);
+                setError("captureFailed");
+              }}
               src={reviewUrl}
               alt={t("cameraCapture.photoAlt")}
               className="h-full w-full object-contain"
@@ -613,7 +654,7 @@ export function CameraCaptureDialog({
               aria-label={t("cameraCapture.preview")}
               onLoadedData={() => setReady(true)}
               className={cn(
-                "h-full w-full object-contain transition-transform duration-200 ease-out",
+                "h-full w-full object-contain transition-transform duration-200 ease-out motion-reduce:transition-none",
                 mirrored && "-scale-x-100",
               )}
             />
@@ -622,7 +663,7 @@ export function CameraCaptureDialog({
           {!review && !busy && !error && (
             <button
               type="button"
-              aria-label={t("cameraCapture.shutterTimer")}
+              aria-label={`${t("cameraCapture.shutterTimer")} · ${delay}s`}
               title={t("cameraCapture.shutterTimer")}
               data-testid="camera-delay"
               className="absolute left-3 top-3 flex h-9 items-center gap-1 rounded-full bg-black/60 px-3 text-sm text-white"
@@ -636,8 +677,9 @@ export function CameraCaptureDialog({
           {!!remaining && (
             <button
               type="button"
+              ref={countdownButton}
               data-testid="camera-countdown"
-              aria-label={t("common.cancel")}
+              aria-label={t("cameraCapture.cancelTimer")}
               className="absolute inset-0 bg-black/25 text-6xl font-semibold text-white"
               onClick={stopCountdown}
             >
@@ -648,7 +690,11 @@ export function CameraCaptureDialog({
           {/* Loading state */}
           {!review && !ready && !error && (
             <p role="status" className="absolute px-6 text-center text-sm">
-              {t("cameraCapture.starting")}
+              {t(
+                acquiring
+                  ? "cameraCapture.requesting"
+                  : "cameraCapture.starting",
+              )}
             </p>
           )}
 
@@ -688,9 +734,12 @@ export function CameraCaptureDialog({
         {/* ── Error banner ─────────────────────────────────────────────────── */}
         {error && (
           <p role="alert" className="text-sm text-destructive">
-            {t(`cameraCapture.${error}`, {
-              defaultValue: t("cameraCapture.unavailable"),
-            })}
+            {t(
+              review ? "cameraCapture.reviewFailed" : `cameraCapture.${error}`,
+              {
+                defaultValue: t("cameraCapture.unavailable"),
+              },
+            )}
           </p>
         )}
 
@@ -702,12 +751,31 @@ export function CameraCaptureDialog({
         )}
         {/* ── Action row ───────────────────────────────────────────────────── */}
         <div className="flex flex-wrap items-center justify-end gap-2">
+          {!review && (
+            <Button
+              variant="ghost"
+              ref={cancelLive}
+              data-testid="camera-cancel-live"
+              onClick={onCancel}
+            >
+              {t("common.cancel")}
+            </Button>
+          )}
           {review ? (
             <>
+              <Button
+                variant="ghost"
+                data-testid="camera-cancel-review"
+                onClick={onCancel}
+              >
+                {t("common.cancel")}
+              </Button>
               <Button
                 variant="outline"
                 data-testid="camera-retake"
                 onClick={() => {
+                  returningToLive.current = true;
+                  setLoadedReview(null);
                   setReview(null);
                   setError(null);
                   setAttempt((value) => value + 1);
@@ -720,7 +788,7 @@ export function CameraCaptureDialog({
                 data-testid={
                   videoMode ? "camera-use-video" : "camera-use-photo"
                 }
-                disabled={!!error}
+                disabled={!!error || !reviewUrl || loadedReview !== reviewUrl}
                 onClick={() => onConfirm(review)}
               >
                 {t(
@@ -731,8 +799,9 @@ export function CameraCaptureDialog({
               </Button>
             </>
           ) : videoMode && !error ? (
-            <div className="flex w-full justify-center">
+            <div className="flex flex-1 justify-center">
               <Button
+                ref={captureButton}
                 data-testid={running ? "camera-stop" : "camera-record"}
                 variant="destructive"
                 disabled={!canRecord || !ready || (busy && !running)}
@@ -746,7 +815,7 @@ export function CameraCaptureDialog({
                 )}
                 {t(
                   remaining
-                    ? "common.cancel"
+                    ? "cameraCapture.cancelTimer"
                     : running
                       ? "cameraCapture.stop"
                       : busy
@@ -772,13 +841,17 @@ export function CameraCaptureDialog({
               {error && (
                 <Button
                   variant="outline"
-                  onClick={() => setAttempt((value) => value + 1)}
+                  onClick={() => {
+                    cancelLive.current?.focus();
+                    setAttempt((value) => value + 1);
+                  }}
                 >
                   {t("cameraCapture.retry")}
                 </Button>
               )}
               {!videoMode && (
                 <Button
+                  ref={captureButton}
                   data-testid="camera-shutter"
                   disabled={!ready || busy || !!error}
                   onClick={shutter}
@@ -786,7 +859,7 @@ export function CameraCaptureDialog({
                   <Camera className="h-4 w-4" />
                   {t(
                     remaining
-                      ? "common.cancel"
+                      ? "cameraCapture.cancelTimer"
                       : busy
                         ? "cameraCapture.capturing"
                         : "cameraCapture.title",

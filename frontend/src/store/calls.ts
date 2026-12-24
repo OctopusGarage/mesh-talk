@@ -117,6 +117,7 @@ interface CallState {
   localStream: MediaStream | null;
   remoteStream: MediaStream | null;
   sharedWindow: MediaStream | null;
+  reconnecting: boolean;
   windowShareAvailable: boolean;
   windowShareBusy: boolean;
   windowShareError:
@@ -320,6 +321,7 @@ export function gatherComplete(
 }
 
 export const useCalls = create<CallState>((set, get) => {
+  let failedCameraSender: RTCRtpSender | null = null;
   let share: {
     sender: RTCRtpSender;
     camera: MediaStreamTrack;
@@ -373,9 +375,12 @@ export const useCalls = create<CallState>((set, get) => {
         connectTimer = null;
         set({
           phase: "connected",
+          reconnecting: false,
           windowShareAvailable:
             !lacksSystemWindowPicker() && !!windowSender(conn),
         });
+      } else if (s === "disconnected" && get().phase === "connected") {
+        set({ reconnecting: true, windowShareAvailable: false });
       } else if (s === "failed") {
         end("failed", "failed");
       }
@@ -557,6 +562,7 @@ export const useCalls = create<CallState>((set, get) => {
       stopBoardOwnerWatch?.();
       stopBoardOwnerWatch = null;
     }
+    failedCameraSender = null;
     releaseWindow();
     if (connectTimer) clearTimeout(connectTimer);
     connectTimer = null;
@@ -607,10 +613,11 @@ export const useCalls = create<CallState>((set, get) => {
       peerAccountId: null,
       peerName: "",
       callId: null,
-      video: true,
+      video: reason === "failed" ? get().video : true,
       localStream: null,
       remoteStream: null,
       sharedWindow: null,
+      reconnecting: false,
       windowShareAvailable: false,
       windowShareBusy: false,
       windowShareError: null,
@@ -661,6 +668,7 @@ export const useCalls = create<CallState>((set, get) => {
     windowShareBusy: false,
     windowShareError: null,
     micOn: true,
+    reconnecting: false,
     camOn: true,
     hasVideo: false,
     endedReason: null,
@@ -710,6 +718,8 @@ export const useCalls = create<CallState>((set, get) => {
           if (!signal.aborted) end("failed", "failed");
           return;
         }
+        if (!get().micOn)
+          for (const track of stream.getAudioTracks()) track.enabled = false;
         set({ localStream: stream, hasVideo, camOn: hasVideo });
         // Preparation has the same bounded owner as ringing. Its retirement
         // aborts an unfinished native ICE wait and releases captured media.
@@ -857,8 +867,8 @@ export const useCalls = create<CallState>((set, get) => {
       pendingOffer = null;
       if (!canPrepareMedia()) return;
       const signal = beginPreparation();
+      set({ phase: "connecting" });
       if (offer.selectBeforeMedia) {
-        set({ phase: "connecting" });
         if (!(await requestPickup(peerId, callId)) || signal.aborted) return;
         armConnectTimeout("answer preparation");
       }
@@ -874,6 +884,8 @@ export const useCalls = create<CallState>((set, get) => {
           stopStream(stream);
           return;
         }
+        if (!get().micOn)
+          for (const track of stream.getAudioTracks()) track.enabled = false;
         set({
           localStream: stream,
           hasVideo,
@@ -949,9 +961,14 @@ export const useCalls = create<CallState>((set, get) => {
 
     toggleMic: () => {
       const { localStream, micOn } = get();
-      if (!localStream) return;
+      if (
+        !localStream &&
+        get().phase !== "connecting" &&
+        get().phase !== "outgoing"
+      )
+        return;
       const next = !micOn;
-      for (const t of localStream.getAudioTracks()) t.enabled = next;
+      for (const t of localStream?.getAudioTracks() ?? []) t.enabled = next;
       set({ micOn: next });
     },
 
@@ -962,6 +979,7 @@ export const useCalls = create<CallState>((set, get) => {
       if (
         !conn ||
         !currentConnection(conn) ||
+        get().reconnecting ||
         !hasVideo ||
         windowShareBusy ||
         share ||
@@ -979,8 +997,10 @@ export const useCalls = create<CallState>((set, get) => {
           video: { displaySurface: "window", frameRate: { max: 15 } },
           audio: false,
         });
-        if (!currentConnection(conn)) {
+        if (!currentConnection(conn) || get().reconnecting) {
           stopStream(stream);
+          if (currentConnection(conn))
+            set({ windowShareError: "shareNotStarted" });
           return;
         }
         const track = stream.getVideoTracks()[0];
@@ -1037,8 +1057,13 @@ export const useCalls = create<CallState>((set, get) => {
       });
       try {
         await previous.sender.replaceTrack(previous.camera);
+        if (currentConnection(conn)) failedCameraSender = null;
       } catch {
-        if (currentConnection(conn)) set({ windowShareError: "restoreFailed" });
+        if (currentConnection(conn)) {
+          previous.camera.enabled = false;
+          failedCameraSender = previous.sender;
+          set({ windowShareError: "restoreFailed", camOn: false });
+        }
       } finally {
         if (currentConnection(conn)) set({ windowShareBusy: false });
       }
@@ -1048,6 +1073,38 @@ export const useCalls = create<CallState>((set, get) => {
       const { localStream, camOn, hasVideo } = get();
       if (!localStream || !hasVideo) return;
       const next = !camOn;
+      if (failedCameraSender) {
+        const sender = failedCameraSender;
+        const camera = localStream.getVideoTracks()[0];
+        const conn = pc;
+        if (
+          !conn ||
+          !currentConnection(conn) ||
+          !camera ||
+          get().reconnecting ||
+          get().windowShareBusy ||
+          share
+        )
+          return;
+        set({ windowShareBusy: true });
+        void sender
+          .replaceTrack(camera)
+          .then(() => {
+            if (!currentConnection(conn) || sender !== failedCameraSender)
+              return;
+            failedCameraSender = null;
+            camera.enabled = true;
+            set({ camOn: true, windowShareError: null });
+          })
+          .catch(() => {
+            if (currentConnection(conn))
+              set({ windowShareError: "restoreFailed" });
+          })
+          .finally(() => {
+            if (currentConnection(conn)) set({ windowShareBusy: false });
+          });
+        return;
+      }
       for (const t of localStream.getVideoTracks()) t.enabled = next;
       set({ camOn: next });
     },

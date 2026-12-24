@@ -132,7 +132,7 @@ pub async fn delete_contact(
                 .delete_account_contact_if(
                     &expected_account,
                     &account,
-                    clear_history.unwrap_or(true),
+                    clear_history.unwrap_or(false),
                     |commit| commit(),
                 )
                 .map_err(|error| error.to_string())?;

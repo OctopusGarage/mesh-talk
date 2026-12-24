@@ -31,11 +31,11 @@ function deferred<T>() {
   });
   return { promise, resolve };
 }
-async function mount() {
+async function mount(observeLeave = true) {
   const root = createRoot(document.createElement("div"));
   let operation!: ReturnType<typeof useGroupControlOperation>;
   function Harness() {
-    operation = useGroupControlOperation("group");
+    operation = useGroupControlOperation("group", { observeLeave });
     return null;
   }
   const render = () => act(async () => root.render(createElement(Harness)));
@@ -161,6 +161,10 @@ it("rebinds an unresolved Leave after remount and preserves its cancellation req
   const invoke = vi.fn();
   let h: Awaited<ReturnType<typeof mount>> | undefined;
   try {
+    h = await mount(false);
+    expect(h.get().id).toBeUndefined();
+    expect(h.get().outcome).toBeUndefined();
+    await h.stop();
     h = await mount();
     expect(h.get().id).toBe(status.id);
     expect(h.get().busy).toBe(true);

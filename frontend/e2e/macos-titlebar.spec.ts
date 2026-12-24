@@ -4,10 +4,9 @@ import { expectVisibleFocus } from "./helpers/ui-audit";
 import { openSidebarMenuAction } from "./helpers/sidebar-actions";
 
 // With default macOS WebKit settings Option+Tab includes buttons.
-function tabKey(reverse = false) {
+function tabKey(browserName: string, reverse = false) {
   return (
-    (test.info().project.use.browserName === "webkit" ? "Alt+" : "") +
-    (reverse ? "Shift+Tab" : "Tab")
+    (browserName === "webkit" ? "Alt+" : "") + (reverse ? "Shift+Tab" : "Tab")
   );
 }
 
@@ -71,6 +70,7 @@ test.describe("macOS overlay titlebar", () => {
 
   test("compact navigation separates the app title from the two action groups", async ({
     page,
+    browserName,
   }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await seedTheme(page, "light");
@@ -191,9 +191,9 @@ test.describe("macOS overlay titlebar", () => {
     };
     await checkTargets();
     await hide.focus();
-    await page.keyboard.press(tabKey());
+    await page.keyboard.press(tabKey(browserName));
     await expect(focus).toBeFocused();
-    await page.keyboard.press(tabKey());
+    await page.keyboard.press(tabKey(browserName));
     await expect(label).toBeFocused();
     await expect(page.getByRole("tooltip")).toContainText(longName);
     for (const action of [
@@ -202,7 +202,7 @@ test.describe("macOS overlay titlebar", () => {
       button("New channel"),
       header.getByTestId("sidebar-action-search"),
     ]) {
-      await page.keyboard.press(tabKey());
+      await page.keyboard.press(tabKey(browserName));
       await expect(action).toBeFocused();
       await action.press("Enter");
       await expect(page.getByRole("dialog")).toBeVisible();
@@ -361,6 +361,7 @@ test.describe("macOS overlay titlebar", () => {
 
   test("Forum and Moments keep the same layout button when switching pages", async ({
     page,
+    browserName,
   }) => {
     await page.setViewportSize({ width: 760, height: 520 });
     await page.emulateMedia({ reducedMotion: "reduce" });
@@ -437,11 +438,11 @@ test.describe("macOS overlay titlebar", () => {
           await button(compose).evaluate((el) => el === document.activeElement)
         )
           break;
-        await page.keyboard.press(tabKey());
+        await page.keyboard.press(tabKey(browserName));
       }
       await expect(button(compose)).toBeFocused();
-      await page.keyboard.press(tabKey());
-      await page.keyboard.press(tabKey(true));
+      await page.keyboard.press(tabKey(browserName));
+      await page.keyboard.press(tabKey(browserName, true));
       await expect(button(compose)).toBeFocused();
       await page.keyboard.press("Enter");
       await expect(button("Cancel")).toBeVisible();
@@ -642,6 +643,7 @@ test.describe("macOS overlay titlebar", () => {
 
   test("Drive and Favorites preserve independent searches across all workspace buttons", async ({
     page,
+    browserName,
   }) => {
     await page.setViewportSize({ width: 760, height: 520 });
     await page.emulateMedia({ reducedMotion: "reduce" });
@@ -798,7 +800,7 @@ test.describe("macOS overlay titlebar", () => {
       const target = flyout.getByRole("button", { name, exact: true });
       await expect(target).toBeInViewport({ ratio: 1 });
       await expect(flyout.locator('[aria-current="page"]')).toBeFocused();
-      await page.keyboard.press(tabKey(name === "My drive"));
+      await page.keyboard.press(tabKey(browserName, name === "My drive"));
       await expect(target).toBeFocused();
       await page.keyboard.press("Enter");
       await expect(flyout).toBeHidden();
@@ -818,19 +820,94 @@ test.describe("macOS overlay titlebar", () => {
     const width = await divider.getAttribute("aria-valuenow");
     const splitControl = await focus.boundingBox();
     expect(splitControl!.y).toBeGreaterThanOrEqual(4);
-    for (const name of ["My drive", "Favorites"]) {
+    for (const name of ["Forum", "Moments", "My drive", "Favorites"]) {
       await shortcut(name).press("Enter");
       const region = page.getByRole("region", { name, exact: true });
-      await expect(region.locator("[data-page-heading] > h2")).toBeInViewport({
+      await expect(
+        region.locator(":is([data-forum-heading], [data-page-heading]) > h2"),
+      ).toBeInViewport({
         ratio: 1,
       });
       expect(await focus.boundingBox()).toEqual(splitControl);
+      const title = await region
+        .locator(":is([data-forum-heading], [data-page-heading]) > h2")
+        .boundingBox();
+      await test.info().attach(name + "-split-bounds", {
+        body: JSON.stringify({ title, focus: splitControl }),
+        contentType: "application/json",
+      });
+      expect(
+        Math.abs(
+          title!.y +
+            title!.height / 2 -
+            (splitControl!.y + splitControl!.height / 2),
+        ),
+      ).toBeLessThan(1);
       await focus.press("Enter");
       await expect(divider).toBeHidden();
       await button("Exit focus mode").press("Enter");
       await expect(divider).toHaveAttribute("aria-valuenow", width!);
+      await page.setViewportSize({ width: 1440, height: 800 });
+      await divider.focus();
+      const initial = Number(await divider.getAttribute("aria-valuenow"));
+      const grip = await divider.boundingBox();
+      await page.mouse.move(grip!.x + 2, grip!.y + 100);
+      await page.mouse.down();
+      await page.mouse.move(grip!.x + 45, grip!.y + 100);
+      await expect(divider).not.toHaveAttribute(
+        "aria-valuenow",
+        String(initial),
+      );
+      await page.keyboard.press("ArrowLeft");
+      await page.keyboard.press("Escape");
+      await page.mouse.up();
+      await expect(divider).toHaveAttribute("aria-valuenow", String(initial));
+      await divider.press("ArrowLeft");
+      await expect(divider).toHaveAttribute(
+        "aria-valuenow",
+        String(initial + 2),
+      );
+      await divider.press("ArrowRight");
+      await expect(divider).toHaveAttribute("aria-valuenow", String(initial));
+      await page.setViewportSize({ width: 760, height: 600 });
+      await expect(divider).toBeHidden();
+      await expect(region).toBeVisible();
+      await expect
+        .poll(() => region.evaluate((r) => r.contains(document.activeElement)))
+        .toBe(true);
+      await page.setViewportSize({ width: 1040, height: 720 });
+      await expect(divider).toHaveAttribute("aria-valuenow", width!);
     }
     await expect(favorites).toContainText("Keep for the field report");
+  });
+
+  test("a paused navigation exit cannot intercept the next pointer action", async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await enterChat(page);
+    await page.addStyleTag({
+      content:
+        '[data-navigation-menu][data-state="closed"] { animation-play-state: paused !important; }',
+    });
+    const trigger = page.locator("[data-navigation-trigger]");
+    await trigger.press("Enter");
+    const menu = page.locator("[data-navigation-menu]");
+    await expect(menu).toHaveAttribute("data-state", "open");
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveAttribute("data-state", "closed");
+    expect(
+      await menu.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const hit = document.elementFromPoint(
+          r.x + r.width / 2,
+          r.y + r.height / 2,
+        );
+        return (
+          !!hit && !el.parentElement?.contains(hit) && (el as HTMLElement).inert
+        );
+      }),
+    ).toBe(true);
   });
 
   test("Drive and Favorites in the overflow menu return focus to the trigger", async ({

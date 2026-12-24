@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useCopyFeedback } from "../chat/useCopyFeedback";
+import { useLayoutEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 
@@ -14,8 +15,11 @@ export function BackupRecoveryKey({
 }) {
   const { t } = useTranslation();
   const [revealed, setRevealed] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const [copyError, setCopyError] = useState(false);
+  const { status, copy, reset } = useCopyFeedback();
+  useLayoutEffect(() => {
+    setRevealed(false);
+    reset();
+  }, [recoveryKey, confirmed, reset]);
   const visible = !confirmed || revealed;
   return (
     <div className="space-y-3">
@@ -39,21 +43,17 @@ export function BackupRecoveryKey({
             variant="outline"
             size="sm"
             disabled={disabled}
-            onClick={() => {
-              setCopyError(false);
-              void (async () => {
-                try {
-                  await navigator.clipboard.writeText(recoveryKey);
-                  setCopied(true);
-                } catch {
-                  setCopyError(true);
-                }
-              })();
-            }}
+            onClick={() =>
+              void copy(() => navigator.clipboard.writeText(recoveryKey))
+            }
           >
-            {t(copied ? "recovery.keyCopied" : "recovery.copyKey")}
+            <span role="status">
+              {t(
+                status === "copied" ? "recovery.keyCopied" : "recovery.copyKey",
+              )}
+            </span>
           </Button>
-          {copyError && (
+          {status === "failed" && (
             <p role="alert" className="text-xs text-destructive">
               {t("recovery.keyCopyFailed")}
             </p>
@@ -65,7 +65,10 @@ export function BackupRecoveryKey({
           variant="ghost"
           size="sm"
           disabled={disabled}
-          onClick={() => setRevealed(!revealed)}
+          onClick={() => {
+            reset();
+            setRevealed(!revealed);
+          }}
         >
           {t(revealed ? "recovery.hideKey" : "recovery.viewKey")}
         </Button>

@@ -39,7 +39,7 @@ export function historyReader(
     search.placeholder = t("Search earlier messages", "搜索本机较早消息");
     search.setAttribute("aria-label", search.placeholder);
     dialog.showModal();
-    async function read(page: number, selected?: Refs) {
+    async function read(page: number, selected?: Refs, term = "") {
       const token = ++visit;
       const valid = () => token === visit && dialog.open && owner === current();
       list.replaceChildren();
@@ -49,7 +49,6 @@ export function historyReader(
         const db = await borrowDatabase();
         try {
           const key = await storageKey(db);
-          const term = search.value.trim().normalize().toLocaleLowerCase();
           if (!selected && term) {
             selected = [];
             for (
@@ -108,7 +107,11 @@ export function historyReader(
     }
     form.onsubmit = (e) => {
       e.preventDefault();
-      void read(0);
+      void read(
+        0,
+        undefined,
+        search.value.trim().normalize().toLocaleLowerCase(),
+      );
     };
     search.oninput = () => {
       if (!search.value) void read(0);

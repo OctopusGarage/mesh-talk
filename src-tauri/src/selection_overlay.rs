@@ -83,13 +83,20 @@ pub async fn open_selection_overlay_settings<R: Runtime>(
 }
 
 #[tauri::command]
-pub fn selection_overlay_set_active(
+pub async fn selection_overlay_set_active(
     app: tauri::AppHandle,
     active: bool,
     options: Option<String>,
 ) -> CommandResult<()> {
     #[cfg(target_os = "macos")]
-    platform::monitor(app, active, options)?;
+    {
+        let installed = platform::monitor(app, active, options)?;
+        if !installed.await.unwrap_or(false) {
+            return Err(CommandError::Internal(
+                "Selection monitor unavailable".into(),
+            ));
+        }
+    }
     #[cfg(not(target_os = "macos"))]
     let _ = (app, active, options);
     Ok(())
@@ -107,12 +114,12 @@ mod platform {
         ffi::{CStr, CString, c_char},
         sync::OnceLock,
     };
-    use tauri::Manager;
+    use tauri::{Emitter, Manager};
 
     static APP: OnceLock<tauri::AppHandle> = OnceLock::new();
     unsafe extern "C" {
         fn mesh_selection_trusted(request: bool) -> bool;
-        fn mesh_selection_monitor(enable: bool, options: *const c_char);
+        fn mesh_selection_monitor(enable: bool, options: *const c_char) -> bool;
         fn mesh_selection_translated(request: u64, status: i32, result: *const c_char);
     }
     pub(super) fn observe_permission<R: Runtime>(
@@ -152,6 +159,13 @@ mod platform {
         online: crate::translation::OnlineRequest,
     }
 
+    #[unsafe(no_mangle)]
+    extern "C" fn mesh_selection_menu_unavailable() {
+        if let Some(app) = APP.get().filter(|_| mesh_selection_unlocked()) {
+            let _ = app.emit("selection-menu-unavailable", ());
+        }
+    }
+
     // Called on the panel's serial preference queue, never on the AppKit thread.
     #[unsafe(no_mangle)]
     extern "C" fn mesh_selection_remember(value: *const c_char) -> bool {
@@ -169,7 +183,7 @@ mod platform {
         else {
             return false;
         };
-        tauri::async_runtime::block_on(crate::translation::conversation_translation(
+        let saved = tauri::async_runtime::block_on(crate::translation::conversation_translation(
             app.state(),
             app.state(),
             change.owner,
@@ -180,7 +194,12 @@ mod platform {
             None,
             Some(change.selection),
         ))
-        .is_ok()
+        .is_ok();
+        if saved {
+            // Invalidate only. The active renderer reads its own scoped preferences.
+            let _ = app.emit("selection-preference-changed", ());
+        }
+        saved
     }
 
     // AppKit lends strings for the synchronous callback only. A null service
@@ -241,11 +260,16 @@ mod platform {
         app: tauri::AppHandle,
         active: bool,
         options: Option<String>,
-    ) -> CommandResult<()> {
+    ) -> CommandResult<tokio::sync::oneshot::Receiver<bool>> {
         APP.get_or_init(|| app.clone());
         let options = CString::new(options.unwrap_or_default()).unwrap_or_default();
-        app.run_on_main_thread(move || unsafe { mesh_selection_monitor(active, options.as_ptr()) })
-            .map_err(|_| CommandError::Internal("Selection monitor unavailable".into()))
+        let (reply, installed) = tokio::sync::oneshot::channel();
+        app.run_on_main_thread(move || {
+            let ok = unsafe { mesh_selection_monitor(active, options.as_ptr()) };
+            let _ = reply.send(ok);
+        })
+        .map_err(|_| CommandError::Internal("Selection monitor unavailable".into()))?;
+        Ok(installed)
     }
 }
 

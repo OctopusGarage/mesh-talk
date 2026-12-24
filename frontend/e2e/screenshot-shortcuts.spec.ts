@@ -23,6 +23,15 @@ for (const viewport of [
     );
     const binding = page.locator("#setting-screenshot-capture");
     await binding.click();
+    await expect(binding).toHaveAttribute("aria-busy", "false");
+    await page.keyboard.press("Shift+B");
+    await expect(dialog.getByRole("alert")).toContainText(
+      "Shift alone is not enough",
+    );
+    await page.keyboard.press("Escape");
+    await expect(binding).toHaveAttribute("aria-pressed", "false");
+    await binding.click();
+    await expect(binding).toHaveAttribute("aria-busy", "false");
     const primary = await page.evaluate(() =>
       /Macintosh|Mac OS X/i.test(navigator.userAgent) ? "Meta" : "Control",
     );

@@ -27,17 +27,20 @@ import {
 
 export function MemberProfileDialog({
   target,
+  restoreFocus,
   onOpenChange,
   onMessage,
 }: {
   target: MemberProfileTarget | null;
   onOpenChange: (open: boolean) => void;
+  restoreFocus?: () => void;
   onMessage?: (accountId: string, name: string) => void;
 }) {
   if (!target) return null;
   return (
     <MemberProfileContent
       target={target}
+      restoreFocus={restoreFocus}
       onOpenChange={onOpenChange}
       onMessage={onMessage}
     />
@@ -46,11 +49,13 @@ export function MemberProfileDialog({
 
 function MemberProfileContent({
   target,
+  restoreFocus,
   onOpenChange,
   onMessage,
 }: {
   target: MemberProfileTarget;
   onOpenChange: (open: boolean) => void;
+  restoreFocus?: () => void;
   onMessage?: (accountId: string, name: string) => void;
 }) {
   const { t } = useTranslation();
@@ -90,6 +95,12 @@ function MemberProfileContent({
   return (
     <Dialog open onOpenChange={onOpenChange}>
       <DialogContent
+        onCloseAutoFocus={(event) => {
+          if (restoreFocus) {
+            event.preventDefault();
+            restoreFocus();
+          }
+        }}
         className="max-h-[85dvh] max-w-sm overflow-y-auto"
         data-testid="member-profile-dialog"
       >

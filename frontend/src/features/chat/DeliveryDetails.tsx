@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
+import { type Ref, useEffect, useRef, useState } from "react";
 import { chat } from "@/lib/api/chat";
 import { savedDownloadTime, useSavedDownloadPath } from "@/lib/savedDownloads";
 import { useChat } from "@/store/chat";
 import { captureChatOwner } from "@/store/ownership";
-import { Clock, Inbox, Mailbox } from "lucide-react";
+import { Check, Clock, Inbox, Mailbox } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { MessageStatus } from "./MessageStatus";
 import { useDeliveryRecovery } from "./deliveryRecovery";
@@ -45,6 +45,9 @@ export function MessageTimes({ message: m }: { message: ChatMessage }) {
   const [others, setOthers] = useState<
     NonNullable<ChatMessage["deliveryTiming"]>[]
   >([]);
+  const times = useRef<HTMLDListElement>(null);
+  const [retry, reload] = useState(0);
+  const [unavailable, setUnavailable] = useState(false);
   const [saved, setSaved] = useState<number>();
   const file = m.file?.fileConv;
   const path = useSavedDownloadPath(file ?? "");
@@ -54,12 +57,18 @@ export function MessageTimes({ message: m }: { message: ChatMessage }) {
     const lease = captureChatOwner(useChat.getState);
     const active = useChat.getState().active;
     let alive = true;
+    setOthers([]);
+    setSaved(undefined);
+    setUnavailable(false);
+    const failed = () => {
+      if (alive && lease.current()) setUnavailable(true);
+    };
     if (file && path)
       void savedDownloadTime(file)
         .then((at) => {
           if (alive && lease.current()) setSaved(at);
         })
-        .catch(() => {});
+        .catch(failed);
     if (delivered && id && active?.kind === "account" && lease.owner)
       void chat
         .deliveryStatuses(lease.owner, active.id, [id])
@@ -68,11 +77,11 @@ export function MessageTimes({ message: m }: { message: ChatMessage }) {
           if (alive && lease.current() && row?.other_confirmations)
             setOthers(row.other_confirmations.slice(0, 7));
         })
-        .catch(() => {});
+        .catch(failed);
     return () => {
       alive = false;
     };
-  }, [file, path, id, delivered]);
+  }, [file, path, id, delivered, retry]);
   const fmt = new Intl.DateTimeFormat(i18n.language, {
     dateStyle: "medium",
     timeStyle: "medium",
@@ -110,7 +119,7 @@ export function MessageTimes({ message: m }: { message: ChatMessage }) {
     [t("message.delivery.savedTime"), path ? saved : undefined],
   ] as const;
   return (
-    <dl className="grid gap-1.5">
+    <dl ref={times} tabIndex={-1} className="grid gap-1.5">
       {rows.map(([label, ms]) =>
         typeof ms === "number" &&
         Number.isSafeInteger(ms) &&
@@ -125,6 +134,23 @@ export function MessageTimes({ message: m }: { message: ChatMessage }) {
             </dd>
           </div>
         ) : null,
+      )}
+      {unavailable && (
+        <div>
+          <dt role="alert">{t("message.extraTimesUnavailable")}</dt>
+          <dd>
+            <button
+              type="button"
+              className="underline"
+              onClick={() => {
+                times.current?.focus();
+                reload((n) => n + 1);
+              }}
+            >
+              {t("common.retry")}
+            </button>
+          </dd>
+        </div>
       )}
       {others.map((item, i) =>
         valid(item.confirmed_at) && valid(item.receipt_received_at) ? (
@@ -178,9 +204,40 @@ export function MessageTimes({ message: m }: { message: ChatMessage }) {
   );
 }
 
-export function DeliveryDetails({ message }: { message: ChatMessage }) {
+export function DeliveryDetails({
+  message,
+  receipt,
+}: {
+  message: ChatMessage;
+  receipt?: Ref<SVGSVGElement>;
+}) {
   const { t, i18n } = useTranslation();
   const recover = useDeliveryRecovery();
+  if (message.delivery === "delivered")
+    return (
+      <MessageStatus
+        label={t(
+          message.file
+            ? "message.delivery.fileDelivered"
+            : "message.delivery.delivered",
+        )}
+        delivery="delivered"
+        icon={<Check ref={receipt} className="h-3 w-3" aria-hidden="true" />}
+      >
+        {() => (
+          <>
+            <MessageTimes message={message} />
+            <p>
+              {t(
+                message.file
+                  ? "message.delivery.fileHelp"
+                  : "message.delivery.help",
+              )}
+            </p>
+          </>
+        )}
+      </MessageStatus>
+    );
   const custody = message.deliveryCustody;
   const label =
     custody === "recipient_registered_office"
@@ -209,7 +266,13 @@ export function DeliveryDetails({ message }: { message: ChatMessage }) {
     >
       {({ close, trigger }) => {
         const age = observationAge(message.deliveryObservation, i18n.language);
-        const reason = age ? message.deliveryObservation?.reason : undefined;
+        const observation = message.deliveryObservation;
+        const reason =
+          observation &&
+          (observation.kind === "attempting" ||
+            observation.kind === "retry_scheduled")
+            ? observation.reason
+            : undefined;
         const reasonKey =
           reason === "post_office_disabled"
             ? "postOfficeDisabled"

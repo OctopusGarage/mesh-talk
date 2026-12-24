@@ -97,6 +97,56 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+it("retries the same failed stroke without replacing it on the next pointer press", async () => {
+  const canvas = surface();
+  commit.mockReturnValueOnce(false);
+  await act(async () => {
+    pointer(canvas, "pointerdown", 50, 50);
+    pointer(canvas, "pointerup", 200, 100);
+  });
+  await act(async () => {
+    pointer(canvas, "pointerdown", 80, 80);
+    pointer(canvas, "pointerup", 100, 120);
+  });
+  expect(commit).toHaveBeenCalledOnce();
+  for (const key of ["whiteboard.end", "whiteboard.collapse"]) {
+    expect(
+      Array.from(host.querySelectorAll("button")).find(
+        (button) => button.textContent === key,
+      )?.disabled,
+    ).toBe(true);
+  }
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[data-testid="retry-mark"]')!
+      .click(),
+  );
+  expect(commit).toHaveBeenCalledTimes(2);
+  expect(commit.mock.calls[0]).toEqual(commit.mock.calls[1]);
+  expect(host.querySelector('[data-testid="retry-mark"]')).toBeNull();
+});
+
+it("keeps a failed stroke separate from the export after remote finalization", async () => {
+  const canvas = surface();
+  commit.mockReturnValueOnce(false);
+  await act(async () => {
+    pointer(canvas, "pointerdown", 50, 50);
+    pointer(canvas, "pointerup", 120, 110);
+  });
+  await act(async () => useCallWhiteboard.setState({ phase: "ending" }));
+  await act(async () => useCallWhiteboard.setState({ phase: "ended" }));
+  expect(host.textContent).toContain("whiteboard.localStroke");
+  expect(
+    host.querySelector('[data-testid="local-only-stroke"]'),
+  ).not.toBeNull();
+  expect(
+    host.querySelector(
+      '[data-testid="whiteboard-canvas"] [data-testid="local-only-stroke"]',
+    ),
+  ).toBeNull();
+  expect(commit).toHaveBeenCalledOnce();
+});
+
 it("keeps long strokes bounded with their release point in board coordinates", async () => {
   const canvas = surface();
   await act(async () => {
@@ -228,6 +278,44 @@ it("places arrows and text using the selected tool", async () => {
     }),
   );
   expect(input.value).toBe("");
+});
+
+it("retires an active preview on finalization and requires a fresh export after edits", async () => {
+  await click("whiteboard.export");
+  await act(async () => useCallWhiteboard.setState({ phase: "ended" }));
+  expect(host.querySelector("img")).toBeNull();
+  expect(revoke).toHaveBeenCalledWith("blob:snapshot");
+  await click("whiteboard.export");
+  await click("whiteboard.save");
+  await click("whiteboard.back");
+  expect(host.textContent).toContain("whiteboard.close");
+  await act(async () =>
+    useCallWhiteboard.setState({
+      objects: [...useCallWhiteboard.getState().objects],
+    }),
+  );
+  expect(host.textContent).toContain("whiteboard.discard");
+});
+it("retains unplaced text and the selected tool across export preview", async () => {
+  await click("whiteboard.text");
+  const input = host.querySelector<HTMLInputElement>(
+    'input[aria-label="whiteboard.textInput"]',
+  )!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!.call(input, "Draft");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await click("whiteboard.export");
+  await click("whiteboard.back");
+  expect(
+    host.querySelector<HTMLInputElement>(
+      'input[aria-label="whiteboard.textInput"]',
+    )?.value,
+  ).toBe("Draft");
+  expect(commit).not.toHaveBeenCalled();
 });
 
 it("previews committed artwork, saves locally, and sends once on explicit confirmation", async () => {
@@ -449,6 +537,18 @@ it("renders committed and remote marks separately and only undoes local marks", 
   expect(undo).toHaveBeenCalledOnce();
 });
 
+it("cancels a pointer stroke on Escape before release", async () => {
+  const canvas = surface();
+  await act(async () => pointer(canvas, "pointerdown", 40, 20));
+  await act(async () =>
+    canvas.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    ),
+  );
+  await act(async () => pointer(canvas, "pointerup", 80, 40));
+  expect(commit).not.toHaveBeenCalled();
+  expect(preview).toHaveBeenLastCalledWith(null);
+});
 it("coalesces preview moves and clears the captured draft when the canvas unmounts", async () => {
   let frame!: FrameRequestCallback;
   const schedule = vi.fn((callback: FrameRequestCallback) => {
@@ -518,13 +618,25 @@ it("rejects unsized surfaces and leaves a failed text label available for retry"
       element.dispatchEvent(new Event("input", { bubbles: true }));
     }
   });
+  await act(async () => {
+    pointer(canvas, "pointerdown", 50, 22);
+    pointer(canvas, "pointercancel", 50, 22);
+  });
+  expect(commit).not.toHaveBeenCalled();
+  expect(input.value).toBe(" retry ");
   commit.mockReturnValueOnce(false);
-  await act(async () => pointer(canvas, "pointerdown", 50, 22));
+  await act(async () => {
+    pointer(canvas, "pointerdown", 50, 22);
+    pointer(canvas, "pointerup", 50, 22);
+  });
   expect(input.value).toBe(" retry ");
   expect(host.querySelector('[role="alert"]')?.textContent).toBe(
     "whiteboard.commitError",
   );
-  await act(async () => pointer(canvas, "pointerdown", 50, 22));
+  await act(async () => {
+    pointer(canvas, "pointerdown", 50, 22);
+    pointer(canvas, "pointerup", 50, 22);
+  });
   expect(commit).toHaveBeenLastCalledWith(
     expect.objectContaining({ text: "retry", color: "#ffaa44" }),
   );

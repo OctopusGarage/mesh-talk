@@ -227,6 +227,51 @@ it.each([
   },
 );
 
+it.each([false, true])(
+  "keeps mute failures after row retirement only in the same session (switch=%s)",
+  async (switched) => {
+    const auth = useAuth.getState();
+    const original = useSettings.getState().setGroupMuted;
+    let reject!: () => void;
+    try {
+      useAuth.setState({
+        user: { id: "me", username: "me", display_name: "Me" },
+      });
+      useChat.setState({ error: null });
+      useSettings.setState({
+        setGroupMuted: () =>
+          new Promise<void>((_, fail) => {
+            reject = () => fail(new Error("offline"));
+          }),
+      });
+      await render();
+      await act(async () =>
+        host
+          .querySelector<HTMLButtonElement>(
+            '[data-testid="conversation-actions-team"]',
+          )!
+          .click(),
+      );
+      const item = [
+        ...document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+      ].find(
+        (entry) => entry.textContent?.trim() === "Mute group notifications",
+      );
+      await act(async () => item!.click());
+      await act(async () => root.render(null));
+      if (switched) useAuth.setState({ generation: auth.generation + 1 });
+      await act(async () => reject());
+      expect(useChat.getState().error).toBe(
+        switched ? null : "Team — Could not save notification preference",
+      );
+    } finally {
+      useAuth.setState(auth);
+      useSettings.setState({ setGroupMuted: original });
+      useChat.setState({ error: null });
+    }
+  },
+);
+
 it("shows only mention attention in muted groups and a neutral dot for ordinary unread", async () => {
   useSettings.setState({ mutedGroups: ["team"] });
   await render();

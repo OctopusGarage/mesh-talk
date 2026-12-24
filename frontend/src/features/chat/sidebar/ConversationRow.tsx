@@ -2,6 +2,7 @@ import { useContactPreview } from "./useContactPreview";
 import { useConcealed } from "@/store/messageConcealment";
 import { GroupVoiceInviteIndicator } from "../GroupVoiceControls";
 import { useSettings } from "@/store/settings";
+import { captureRuntimeOwner } from "@/store/ownership";
 import { useState } from "react";
 import {
   BellOff,
@@ -78,7 +79,6 @@ export function ConversationRow({
   const muted = useSettings(
     (s) => conv.kind === "channel" && s.mutedGroups.includes(conv.id),
   );
-  const [muteError, setMuteError] = useState(false);
   const newAnnouncement = useNewGroupAnnouncement(channel ? conv.id : "");
   const packs = usePacks((s) => s.packs);
   const [actionsOpen, setActionsOpen] = useState(false);
@@ -187,11 +187,16 @@ export function ConversationRow({
       {channel && (
         <ContextMenuItem
           onSelect={() => {
-            setMuteError(false);
+            const lease = captureRuntimeOwner();
             void useSettings
               .getState()
               .setGroupMuted(conv.id, !muted)
-              .catch(() => setMuteError(true));
+              .catch(() => {
+                if (lease.current())
+                  useChat.setState({
+                    error: `${conv.name} — ${t("sidebar.muteFailed")}`,
+                  });
+              });
           }}
         >
           {muted
@@ -233,6 +238,10 @@ export function ConversationRow({
       className={cn(
         "conversation-row group relative flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left",
         !channel && !personal && "isolate",
+        !personal &&
+          (unread > 0 || muted) &&
+          "pr-10 [@media(hover:none)]:pr-12",
+        isActive && "forced-colors:border-l-4 forced-colors:border-[Highlight]",
         isActive || actionsOpen ? "bg-signal/10" : "hover:bg-accent/45",
       )}
     >
@@ -352,13 +361,8 @@ export function ConversationRow({
       {muted && (
         <BellOff
           className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
-          aria-label={t("sidebar.groupMuted")}
+          aria-label={t("sidebar.mutedIndicator")}
         />
-      )}
-      {muteError && (
-        <span role="alert">
-          {t("sidebar.muteFailed", "Could not save notification preference")}
-        </span>
       )}
       {unread > 0 && muted && !mentioned && (
         <span
@@ -367,7 +371,7 @@ export function ConversationRow({
         />
       )}
       {unread > 0 && (!muted || mentioned) && (
-        <Badge className="bg-signal font-mono text-[11px] text-primary-foreground group-hover:opacity-0 group-focus-within:opacity-0">
+        <Badge className="bg-signal font-mono text-[11px] text-primary-foreground">
           {muted ? Math.min(unread, mentionCount) : unread}
         </Badge>
       )}

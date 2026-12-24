@@ -89,6 +89,7 @@ export function chatTools(
   }
   localize();
   let offset = 0;
+  let matchedId: string | undefined;
   function match(rows: Iterable<Element>, scroll = false) {
     const term = query.value.trim().toLocaleLowerCase();
     const hits = [];
@@ -101,8 +102,16 @@ export function chatTools(
         hits.push(row);
     }
     const count = hits.length;
-    offset = Math.min(offset, Math.max(0, count - 1));
+    const prior =
+      !scroll && matchedId
+        ? hits.findIndex(
+            (row) => row.getAttribute("data-message") === matchedId,
+          )
+        : -1;
+    offset =
+      prior >= 0 ? count - 1 - prior : Math.min(offset, Math.max(0, count - 1));
     const current = hits[count - 1 - offset];
+    matchedId = current?.getAttribute("data-message") ?? undefined;
     current?.classList.add("match");
     if (scroll) current?.scrollIntoView({ block: "center" });
     $("matches").textContent = term
@@ -347,15 +356,23 @@ export function chatTools(
     },
     { passive: false },
   );
+  let copyGeneration = 0;
   $("copy-message").onclick = async () => {
     const text = selected;
-    if (text === undefined) return;
+    const owner = actionSource;
+    if (text === undefined || !owner || !actions.open) return;
+    const request = ++copyGeneration;
+    const current = () =>
+      actions.open &&
+      owner === actionSource &&
+      owner.chat === key &&
+      request === copyGeneration;
+    $("copy-result").textContent = "";
     try {
       await navigator.clipboard.writeText(text);
-      if (selected === text)
-        $("copy-result").textContent = t("Copied", "已复制");
+      if (current()) $("copy-result").textContent = t("Copied", "已复制");
     } catch {
-      if (selected !== text) return;
+      if (!current()) return;
       $("copy-result").textContent = t(
         "Select Copy from the system menu.",
         "请在系统菜单中选择“复制”。",
@@ -427,6 +444,7 @@ export function chatTools(
       event.target instanceof Element && event.target.closest("button");
     if (!bubble || !key) return;
     const id = bubble.closest("li")?.dataset.message;
+    $("copy-result").textContent = "";
     actionSource = { chat: key, bubble, id };
     selected = bubble.textContent;
     $("selection").value = selected;

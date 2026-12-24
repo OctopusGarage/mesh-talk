@@ -750,7 +750,7 @@ export async function deliverPending(
         attempted = row.eventId;
         // Run preflight under the same retry policy and lock as submission.
         // A transport outage can select the backup only before pinning.
-        if (!office && probe) {
+        if (!office && probe && row.fallbackKey) {
           if (!(await probe())) return delivered;
           probe = undefined;
         }

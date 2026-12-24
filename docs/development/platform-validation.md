@@ -147,7 +147,11 @@ behavior. For real WebView IPC sampling, pass `--hidden` after the three
 fixture arguments to `native-contact-eval`. This selects the app's existing
 hidden-start path. On macOS this mode leaves out the evaluation keyboard
 plugin, whose Focus event activates the app. Use direct WebDriver DOM or IPC
-calls for assertions that can run in a hidden WebView. Give each concurrent
+calls for assertions that can run in a hidden WebView. The read-only
+`native-contact-chrome` event resolves the main window by its Tauri handle,
+including when hidden. Compare its AppKit content bounds with the WebView
+viewport before checking button clearance. DOM focus in a hidden WebView does
+not establish native keyboard traversal or visible focus. Give each concurrent
 fixture a distinct parent directory, for example `sender-UUID/app` and
 `receiver-UUID/app`. The example derives its single-instance identifier from
 that parent. A collision can restore the first window even during hidden launch.

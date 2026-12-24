@@ -559,3 +559,53 @@ it("checks sibling protection before resuming an interrupted ordinary edit", asy
   expect(parked).toEqual({ ...draft, protected: true });
   retireDraft(scope, parked, id);
 });
+
+it("keeps a recovered copy protected when its source gains protection before Save", async () => {
+  await i18nReady;
+  await i18n.changeLanguage("en");
+  vi.useFakeTimers();
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const put = store();
+  const initial = await persist(scope, [], id, draft);
+  const locked = await persist(sibling, initial, id, {
+    ...draft,
+    protected: true,
+  });
+  put.mockClear();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const back = vi.fn();
+  const render = (rows: typeof initial) =>
+    root.render(
+      createElement(Editor, {
+        ...scope,
+        id: "f".repeat(32),
+        sourceId: id,
+        draft,
+        initial: rows,
+        recovered: true,
+        conflict: false,
+        accounts: [],
+        lock: vi.fn(),
+        back,
+      }),
+    );
+  try {
+    await act(async () => render(initial));
+    await act(async () => render(locked));
+    const save = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent === "Save",
+    )!;
+    await act(async () => save.click());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(put).toHaveBeenCalledOnce();
+    expect(
+      JSON.parse(new TextDecoder().decode(put.mock.calls[0][3])),
+    ).toMatchObject({ protected: true, body: draft.body });
+    expect(back).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

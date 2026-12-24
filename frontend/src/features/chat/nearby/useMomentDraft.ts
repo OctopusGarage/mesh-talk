@@ -17,6 +17,13 @@ function emptyDraft(): Draft {
 // The session owns the outcome even when the editor has been unmounted.
 // A later edit has its own request and cannot consume the old acknowledgement.
 export function useMomentDraft() {
+  const editorPosition = useRef<{
+    request: string;
+    start: number;
+    end: number;
+    top: number;
+    direction: HTMLTextAreaElement["selectionDirection"];
+  } | null>(null);
   const refreshCursor = useRef<RefreshCursor>({ current: "" });
   const [draft, setDraft] = useState(emptyDraft);
   const [interruptedImage, setInterruptedImage] = useState<{
@@ -44,6 +51,7 @@ export function useMomentDraft() {
   }
   return {
     ...draft,
+    editorPosition,
     refreshCursor,
     interruptedImage,
     setInterruptedImage,

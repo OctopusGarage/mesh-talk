@@ -205,6 +205,25 @@ it("retains invitation actions for a current pending group", () => {
   );
 });
 
+it.each(["unknown", "invited", "left", "dissolved"])(
+  "does not offer group voice to a %s account",
+  (role) => {
+    authState.user = { id: "local", display_name: "Local", username: "local" };
+    chatState.active = { kind: "channel", id: "group", name: "Group" };
+    chatState.channels = [
+      {
+        channel_id: "group",
+        name: "Group",
+        owner: "remote",
+        member_count: 3,
+        account_access: { role },
+      },
+    ] as typeof chatState.channels;
+    renderToStaticMarkup(createElement(ConversationView));
+    expect(voiceEntry).not.toHaveBeenCalled();
+  },
+);
+
 it("starts group voice with direct or office-reachable accepted member devices", () => {
   authState.user = { id: "local", display_name: "Local", username: "local" };
   chatState.active = { kind: "channel", id: "group", name: "Group" };
@@ -315,12 +334,24 @@ it("offers restoration when every contact is hidden", () => {
   expect(html).not.toContain(i18n.t("redesign.noPeersTitle"));
 });
 
+it("waits for an account before offering contact recovery", () => {
+  authState.user = null;
+  policyState.loaded = false;
+  policyState.error = "load";
+  const html = renderToStaticMarkup(createElement(ConversationView));
+  expect(html).toContain(i18n.t("contactVisibility.initializing"));
+  expect(html).not.toContain(i18n.t("contactVisibility.retry"));
+  expect(html).not.toContain(i18n.t("redesign.noPeersTitle"));
+});
+
 it("shows contact-policy failure before claiming no peers", () => {
+  authState.user = { id: "local", display_name: "Local", username: "local" };
   policyState.loaded = false;
   policyState.error = "load";
   const html = renderToStaticMarkup(createElement(ConversationView));
 
   expect(html).toContain(i18n.t("contactVisibility.loadError"));
+  expect(html).toContain(i18n.t("contactVisibility.retry"));
   expect(html).not.toContain(i18n.t("redesign.noPeersTitle"));
 });
 
@@ -442,7 +473,7 @@ it.each(["left", "dissolved", "unknown"] as const)(
 );
 
 it.each(["file", "reaction", "recall"] as const)(
-  "keeps pending %s operation controls out of the conversation",
+  "shows pending %s controls only for recalls in the conversation",
   (kind) => {
     chatState.active = { kind: "channel", id: "group", name: "Group" };
     chatState.channels = [
@@ -465,6 +496,7 @@ it.each(["file", "reaction", "recall"] as const)(
         account_id: "local-account",
         group: "group",
         kind,
+        recallTarget: kind === "recall" ? "target-12345678" : undefined,
         stage: "observed",
         observation: 1,
         status: {
@@ -480,6 +512,13 @@ it.each(["file", "reaction", "recall"] as const)(
       },
     };
     const html = renderToStaticMarkup(createElement(ConversationView));
+    if (kind === "recall") {
+      expect(html).toContain("Recall message");
+      expect(html).toContain("12345678");
+      expect(html).toContain("Waiting for one of your linked devices");
+      expect(html).toContain("Request cancellation");
+      return;
+    }
     expect(html).not.toContain("Recall message");
     expect(html).not.toContain("Waiting for one of your linked devices");
     expect(html).not.toContain("Request cancellation");

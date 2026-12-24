@@ -116,6 +116,9 @@ for (const direct of [true, null]) {
     await expect(
       page.getByRole("tab", { name: "Troubleshoot" }),
     ).toHaveAttribute("data-state", "active");
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("diagnostics-dialog")).toBeHidden();
+    await expect(page.getByTestId("call-retry")).toBeVisible();
   });
 }
 

@@ -39,7 +39,14 @@ vi.mock("@/lib/api", () => ({
     update: vi.fn().mockResolvedValue(undefined),
   },
 }));
-vi.mock("./RestoreBackup", () => ({ RestoreBackup: () => null }));
+vi.mock("./RestoreBackup", () => ({
+  RestoreBackup: ({ onRestored }: { onRestored: (user: string) => void }) =>
+    createElement(
+      "button",
+      { id: "restore-test", onClick: () => onRestored("restored") },
+      "Restore",
+    ),
+}));
 vi.mock("@/features/help/HelpDialog", () => ({
   HelpDialog: ({ open }: { open?: boolean }) =>
     open ? createElement("div", { "data-testid": "login-help-dialog" }) : null,
@@ -47,7 +54,11 @@ vi.mock("@/features/help/HelpDialog", () => ({
 
 function alertText() {
   const html = renderToStaticMarkup(createElement(LoginScreen));
-  return html.match(/<p role="alert"[^>]*>(.*?)<\/p>/)?.[1] ?? null;
+  return (
+    new DOMParser()
+      .parseFromString(html, "text/html")
+      .querySelector('[role="alert"]')?.textContent ?? null
+  );
 }
 
 afterEach(async () => {
@@ -192,6 +203,18 @@ it.each(["code", "retry"] as const)(
         " raw password ",
         undefined,
       );
+      await input("#totp", "123456");
+      await act(async () =>
+        host.querySelector<HTMLButtonElement>("#restore-test")!.click(),
+      );
+      expect(host.querySelector<HTMLInputElement>("#username")!.value).toBe(
+        "restored",
+      );
+      expect(host.querySelector<HTMLInputElement>("#password")!.value).toBe("");
+      expect(host.querySelector<HTMLInputElement>("#password")!.type).toBe(
+        "password",
+      );
+      expect(host.querySelector<HTMLInputElement>("#totp")!.value).toBe("");
     } finally {
       await act(async () => root.unmount());
       host.remove();
@@ -247,6 +270,49 @@ it("responds to tray help/about navigation, reflects brand text, and retires lat
   } finally {
     await act(async () => root.unmount());
     host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("ignores a stale device preference after a newer read and save", async () => {
+  const { settings } = await import("@/lib/api");
+  const read = vi.mocked(settings.get);
+  let settle!: (value: Awaited<ReturnType<typeof settings.get>>) => void;
+  read.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        settle = resolve;
+      }),
+  );
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  try {
+    await act(async () => root.render(createElement(LoginScreen)));
+    const stay = host.querySelector<HTMLInputElement>(
+      '[data-testid="login-stay-signed-in"]',
+    )!;
+    expect(stay.indeterminate).toBe(true);
+    await act(async () => {
+      await i18n.changeLanguage("es");
+    });
+    expect(stay.checked).toBe(true);
+    await act(async () => stay.click());
+    await act(async () =>
+      settle({ stay_signed_in: true } as Awaited<
+        ReturnType<typeof settings.get>
+      >),
+    );
+    expect(stay.checked).toBe(false);
+    expect(stay.disabled).toBe(false);
+  } finally {
+    await act(async () => root.unmount());
     vi.unstubAllGlobals();
   }
 });

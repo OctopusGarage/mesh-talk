@@ -5,7 +5,7 @@ import { useSettings } from "@/store/settings";
 import { isTauri } from "@tauri-apps/api/core";
 import { lacksSystemWindowPicker } from "@/lib/platform";
 import { DeviceName } from "./DeviceName";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, Monitor } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { SafetyNumber } from "@/components/identity";
@@ -108,7 +108,10 @@ function AccountDevices({
       setStatuses(next);
       setFailed(false);
     },
-    () => setFailed(true),
+    () => {
+      setStatuses(null);
+      setFailed(true);
+    },
     "state",
     (change) => isDeviceSyncInvalidation(change, owner),
   );
@@ -145,6 +148,13 @@ function AccountDevices({
     linked.length > 0 &&
     callsEnabled !== undefined &&
     isTauri();
+  const returnFromVisit = useRef(false);
+  useLayoutEffect(() => {
+    if (!selection && returnFromVisit.current) {
+      returnFromVisit.current = false;
+      trigger.current?.focus({ preventScroll: true });
+    }
+  }, [selection]);
   if (selection && !remote) setSelection(null);
   if (remote && selection)
     return (
@@ -158,6 +168,7 @@ function AccountDevices({
           linked.some((d) => d.device_id === selection.peer)
         }
         dismiss={() => {
+          returnFromVisit.current = true;
           setOpen(false);
           setSelection(null);
         }}
@@ -218,7 +229,7 @@ function AccountDevices({
             </div>
             <DeviceName
               device={deviceId}
-              compact
+              compact={!!hostnames[deviceId]}
               owner={owner}
               saved={(label) =>
                 setHostnames((prev) => ({ ...prev, [deviceId]: label }))
@@ -228,6 +239,12 @@ function AccountDevices({
           </li>
           {siblings.map((device) => {
             const peer = siblingPeer(device.device_id);
+            const targetName =
+              (hostnames[device.device_id] ||
+                peer?.name ||
+                t("personal.linkedDevice")) +
+              " · " +
+              device.device_id.slice(-6);
             const observed = seen?.get(device.device_id);
             // Public presence can expire independently of a retained route.
             // Older hosts omitted route flags, so keep their online gate.
@@ -272,6 +289,7 @@ function AccountDevices({
                       {t("linkedView.access")} <RemoteViewStage />
                     </div>
                     <Button
+                      aria-label={t("linkedView.view") + " · " + targetName}
                       size="sm"
                       variant="outline"
                       onClick={() =>
@@ -282,6 +300,9 @@ function AccountDevices({
                     </Button>
                     {isTauri() && (
                       <Button
+                        aria-label={
+                          t("linkedView.control") + " · " + targetName
+                        }
                         size="sm"
                         variant="outline"
                         onClick={() =>
@@ -299,6 +320,7 @@ function AccountDevices({
                       typeof navigator.mediaDevices?.getDisplayMedia ===
                         "function" && (
                         <Button
+                          aria-label={t("linkedView.host") + " · " + targetName}
                           size="sm"
                           variant="outline"
                           onClick={() =>
@@ -328,6 +350,10 @@ function AccountDevices({
         ) : linked.length === 0 ? (
           <p className="mt-3 text-xs text-muted-foreground">
             {t("personal.noOtherDevices")}
+          </p>
+        ) : siblings.length < linked.length ? (
+          <p className="mt-3 text-xs text-muted-foreground">
+            {t("personal.inactiveDevices")}
           </p>
         ) : null}
         {showAccess && (

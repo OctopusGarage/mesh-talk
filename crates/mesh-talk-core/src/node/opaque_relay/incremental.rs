@@ -923,6 +923,7 @@ pub(super) struct State {
     controls_initially_empty: bool,
     history_ids: VecDeque<(EventId, Option<EventId>)>,
     history_hints: Vec<(EventId, EventId)>,
+    prior_dispatch: Option<Box<PriorDispatch>>,
     dense_page: Option<DispatchedRanks>,
     sparse: Option<SparseDispatch>,
     pending_ranks: VecDeque<i64>,
@@ -964,6 +965,16 @@ struct CompletedUpload {
     revision: i64,
     targets: Vec<(EventId, EventId)>,
 }
+// Dispatch is a fact about immutable order ranks. It carries no authorization,
+// target pairs, receive cursor or evidence that the current history is complete.
+struct PriorDispatch {
+    remote: RemoteBinding,
+    upper: i64,
+    revision: i64,
+    dense: Option<DispatchedRanks>,
+    sparse: Option<SparseDispatch>,
+}
+
 impl CompletedUpload {
     fn accepts(&self, remote: &RemoteBinding, (upper, revision): (i64, i64)) -> bool {
         self.remote == *remote && self.upper <= upper && self.revision <= revision
@@ -2636,7 +2647,7 @@ impl Node {
                 entry.history_publication = p.intent == MailboxIntent::HistoryPublication;
                 (entry.receipt.clone(), entry.repair_reset_epoch)
             };
-            let receipt =
+            let (receipt, prior_dispatch) =
                 self.load_mailbox_receipt_with_runtime(&key, p.mailbox.id(), hot.clone())?;
             #[cfg(test)]
             self.trace_account_client(&p.recipient, || "mailbox_receipt_before_warm".into());
@@ -2681,6 +2692,7 @@ impl Node {
                 controls_initially_empty: false,
                 history_ids: VecDeque::new(),
                 history_hints: Vec::new(),
+                prior_dispatch,
                 dense_page: None,
                 sparse: None,
                 pending_ranks: VecDeque::new(),
@@ -2769,6 +2781,17 @@ impl Node {
             }
             if p.intent == MailboxIntent::HistoryPublication {
                 if state(p).remote.is_none() {
+                    // A local epoch change forces a fresh authorized selection.
+                    // As with an append, each page still verifies order job and count.
+                    if let Some(prior) = state_mut(p).prior_dispatch.take()
+                        && prior.remote == remote
+                        && prior.upper <= floor.0
+                        && prior.revision <= floor.1
+                    {
+                        let active = state_mut(p);
+                        active.dispatched = prior.dense;
+                        active.sparse = prior.sparse;
+                    }
                     let previous = &state(p).receipt;
                     if previous
                         .completed

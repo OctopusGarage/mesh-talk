@@ -1,15 +1,33 @@
 import { listen } from "@tauri-apps/api/event";
 import { useSerialPoll } from "@/features/chat/useSerialPoll";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { googleDrive, type DriveProgress } from "@/lib/api/googleDrive";
 type Props = { connectionId: string; operation: "backup" | "restore" };
 export function GoogleDriveProgress(props: Props) {
-  return <ConnectionProgress key={props.connectionId} {...props} />;
+  const [retry, setRetry] = useState(0);
+  const region = useRef<HTMLDivElement>(null);
+  return (
+    <div ref={region} tabIndex={-1}>
+      <ConnectionProgress
+        key={props.connectionId + ":" + retry}
+        {...props}
+        retry={() => {
+          region.current?.focus();
+          setRetry((n) => n + 1);
+        }}
+      />
+    </div>
+  );
 }
-function ConnectionProgress({ connectionId, operation }: Props) {
+function ConnectionProgress({
+  connectionId,
+  operation,
+  retry,
+}: Props & { retry: () => void }) {
   const { t } = useTranslation();
   const [progress, setProgress] = useState<DriveProgress | null>(null);
+  const [failed, setFailed] = useState(false);
   const subscribe = useCallback(
     (wake: () => void) =>
       listen(`drive-progress-${connectionId}`, wake, { target: "main" }),
@@ -19,10 +37,22 @@ function ConnectionProgress({ connectionId, operation }: Props) {
     true,
     500,
     () => googleDrive.progress(connectionId),
-    setProgress,
-    () => {},
+    (next) => {
+      setProgress(next);
+      setFailed(false);
+    },
+    () => setFailed(true),
     subscribe,
   );
+  if (failed)
+    return (
+      <div role="alert" className="text-xs text-destructive">
+        {t("drive.progressUnavailable")}{" "}
+        <button type="button" className="underline" onClick={retry}>
+          {t("contactVisibility.retry")}
+        </button>
+      </div>
+    );
   const phase = progress?.phase;
   if (phase === "downloaded" || phase === "complete") return null;
   const label =

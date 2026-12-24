@@ -59,6 +59,22 @@ test("verification cancellation and failure remain concealed, every reveal expir
   await expect(bubble).toBeVisible();
   await bubble.getByRole("button", { name: "Verify and view" }).click();
   await bubble.getByRole("button", { name: "Cancel" }).click();
+  await expect(
+    bubble.getByRole("button", { name: "Verify and view" }),
+  ).toBeFocused();
+  await bubble.getByRole("button", { name: "Verify and view" }).click();
+  const password = bubble.getByLabel("Password", { exact: true });
+  await password.fill("temporary");
+  await password.press("Escape");
+  const verify = bubble.getByRole("button", { name: "Verify and view" });
+  await expect(verify).toBeFocused();
+  await verify.click();
+  await expect(password).toBeEmpty();
+  await password.fill("discarded");
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("protected-message-reveal"));
+  });
+  await expect(bubble.getByLabel("Password", { exact: true })).toHaveCount(0);
   await expect(bubble.getByTestId("protected-message-body")).toHaveCount(0);
   await bubble.getByRole("button", { name: "Verify and view" }).click();
   await bubble.getByLabel("Password", { exact: true }).fill("incorrect");

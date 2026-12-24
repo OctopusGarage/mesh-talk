@@ -197,6 +197,17 @@ it("dispatches the ordered menu actions and conceals the original until a tempor
       button.click();
     });
   try {
+    await act(async () =>
+      root.render(
+        h(MessageBubble, {
+          ...props,
+          m: { ...m, text: "expired secret", expiresAtMs: Date.now() - 1 },
+        }),
+      ),
+    );
+    expect(el.textContent).not.toContain("expired secret");
+    expect(el.querySelector('[role="status"]')).not.toBeNull();
+    expect(el.querySelector("button")).toBeNull();
     for (const isChannel of [false, true]) {
       const failed = {
         ...m,
@@ -321,7 +332,29 @@ it("dispatches the ordered menu actions and conceals the original until a tempor
     await act(async () => window.dispatchEvent(new Event("blur")));
     expect(el.textContent).not.toContain(m.text);
     await reveal();
-    await act(async () => vi.advanceTimersByTime(30_000));
+    vi.setSystemTime(Date.now() + 60_000);
+    await act(async () => vi.advanceTimersByTime(1000));
+    expect(el.textContent).not.toContain(m.text);
+    expect(el.textContent).not.toContain("Hides in");
+    await reveal();
+    await act(async () => vi.advanceTimersByTime(19_000));
+    const wall = Date.now();
+    vi.setSystemTime(wall - 60_000);
+    await act(async () => vi.advanceTimersByTime(1000));
+    expect(el.textContent).toContain("Hides in 10s");
+    vi.setSystemTime(wall + 1000);
+    await act(async () =>
+      root.render(
+        h(MessageBubble, {
+          ...props,
+          m: { ...m, expiresAtMs: Date.now() + 60_000 },
+        }),
+      ),
+    );
+    expect(el.textContent).toContain(m.text);
+    await act(async () => vi.advanceTimersByTime(10_000));
+    expect(el.textContent).not.toContain(m.text);
+    await act(async () => root.render(h(MessageBubble, props)));
     expect(el.textContent).not.toContain(m.text);
     await reveal();
     await act(async () =>
@@ -339,6 +372,22 @@ it("dispatches the ordered menu actions and conceals the original until a tempor
       )!,
     );
     expect(el.textContent).not.toContain(m.text);
+    await act(async () =>
+      root.render(
+        h(MessageBubble, {
+          ...props,
+          m: { ...m, expiresAtMs: Date.now() + 500 },
+        }),
+      ),
+    );
+    await reveal();
+    expect(el.textContent).toContain(m.text);
+    await act(async () => vi.advanceTimersByTime(500));
+    expect(el.textContent).not.toContain(m.text);
+    expect(byText("Click to view")).toBeUndefined();
+    expect(byText("Remove local hiding")).toBeUndefined();
+    expect(el.querySelector('[role="status"]')).not.toBeNull();
+    await act(async () => root.render(h(MessageBubble, props)));
     await click(byText("Remove local hiding"));
     expect(el.textContent).toContain(m.text);
   } finally {
@@ -523,11 +572,14 @@ async function checkReceiptPage(isChannel: boolean) {
       isChannel ? "No receipts received yet" : "Awaiting approval",
     );
     await advance(isChannel ? 10_000 : 3_000);
-    expect(details.querySelector('[role="alert"]')).toBeNull();
-    expect(details.textContent).toContain(
+    expect(details.querySelector('[role="alert"]')?.textContent).toContain(
+      "Could not load receipts",
+    );
+    expect(details.textContent).not.toContain(
       isChannel ? "No receipts received yet" : "Awaiting approval",
     );
     await advance(isChannel ? 10_000 : 3_000);
+    expect(details.querySelector('[role="alert"]')).toBeNull();
     expect(details.textContent).toContain("Accepted");
     expect(details.textContent).toContain("Reader (");
     await advance(10_000);
@@ -570,6 +622,8 @@ async function checkReceiptPage(isChannel: boolean) {
 
     await toggle(true);
     expect(receiptCalls()).toHaveLength(count + 1);
+    expect(details.textContent).not.toContain("Declined");
+    expect(details.textContent).not.toContain("Last checked");
     await act(async () => useChat.setState({ runEpoch: chat.runEpoch + 1 }));
     await act(async () =>
       resolveRetired({

@@ -35,10 +35,16 @@ interface Vec {
 export function AvatarCropDialog({
   file,
   onConfirm,
+  confirmBlocked = false,
+  confirmError,
+  saving = false,
   onCancel,
 }: {
   /** The picked image; when null the dialog is closed. */
   file: File | null;
+  confirmBlocked?: boolean;
+  confirmError?: string | null;
+  saving?: boolean;
   /** Called with the cropped 256×256 JPEG data-URL on Confirm. */
   onConfirm: (dataUrl: string) => void;
   /** Called when the user cancels (button, Esc, or backdrop). */
@@ -235,7 +241,7 @@ export function AvatarCropDialog({
   }, [img, zoom, offset]);
 
   const confirm = () => {
-    if (!img) return;
+    if (!img || confirmBlocked || saving || busy) return;
     setBusy(true);
     try {
       const scale = baseScaleRef.current * zoom;
@@ -259,7 +265,7 @@ export function AvatarCropDialog({
     <Dialog
       open={file != null}
       onOpenChange={(o) => {
-        if (!o) onCancel();
+        if (!o && !saving) onCancel();
       }}
     >
       <DialogContent>
@@ -269,7 +275,7 @@ export function AvatarCropDialog({
         </DialogHeader>
         {failed && (
           <p role="alert" className="text-sm text-destructive">
-            {t("avatar.saveFailed")}
+            {t(img ? "avatar.saveFailed" : "avatar.decodeFailed")}
           </p>
         )}
 
@@ -304,9 +310,12 @@ export function AvatarCropDialog({
                   transform: `translate(${offset.x}px, ${offset.y}px)`,
                 }}
               />
-            ) : (
+            ) : failed ? null : (
               <div className="flex h-full w-full items-center justify-center">
-                <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+                <Loader2 className="h-6 w-6 motion-safe:animate-spin motion-reduce:hidden text-muted-foreground" />
+                <span role="status" className="motion-safe:sr-only">
+                  {t("common.loading")}
+                </span>
               </div>
             )}
             {/* Circular mask guide: dim everything outside the inscribed circle. */}
@@ -358,12 +367,18 @@ export function AvatarCropDialog({
           </div>
         </div>
 
-        <div className="flex justify-end gap-2">
-          <Button variant="ghost" onClick={onCancel}>
+        {confirmError && <p role="alert">{confirmError}</p>}
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button disabled={saving} variant="ghost" onClick={onCancel}>
             {t("common.cancel")}
           </Button>
-          <Button disabled={!img || busy} onClick={confirm}>
-            {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+          <Button
+            disabled={!img || busy || confirmBlocked || saving}
+            onClick={confirm}
+          >
+            {(busy || saving) && (
+              <Loader2 className="h-4 w-4 motion-safe:animate-spin" />
+            )}
             {t("avatar.crop.confirm")}
           </Button>
         </div>

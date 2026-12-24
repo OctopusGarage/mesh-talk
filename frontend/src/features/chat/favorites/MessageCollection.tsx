@@ -7,12 +7,14 @@ import { FavoriteEditor } from "./FavoriteEditor";
 
 export function CollectionToolbar({
   selected,
+  inspecting = false,
   onCancel,
   onCollect,
   onForward,
   forwardDisabled = false,
 }: {
   selected: ChatMessage[];
+  inspecting?: boolean;
   onCancel: () => void;
   onCollect: () => void;
   onForward?: () => void;
@@ -44,14 +46,19 @@ export function CollectionToolbar({
         <Button
           size="sm"
           onClick={onForward}
-          disabled={!selected.length || forwardDisabled}
+          disabled={inspecting || !selected.length || forwardDisabled}
         >
           {t("messageForwarding.forward")}
         </Button>
       )}
-      <Button size="sm" onClick={onCollect} disabled={selected.length === 0}>
+      <Button
+        size="sm"
+        onClick={onCollect}
+        disabled={inspecting || selected.length === 0}
+        aria-busy={inspecting}
+      >
         <Star className="mr-1 h-4 w-4" aria-hidden="true" />
-        {t("messageFavorites.collect")}
+        {t(inspecting ? "common.loading" : "messageFavorites.collect")}
       </Button>
     </div>
   );

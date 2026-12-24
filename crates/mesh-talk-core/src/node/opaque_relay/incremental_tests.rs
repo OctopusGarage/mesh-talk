@@ -3581,6 +3581,23 @@ async fn sparse_history_publication_reuses_only_acknowledged_selections() {
     let old = office.mailbox_delta_page(&mailbox, None, 64).unwrap().ids;
     assert_eq!(old.len(), 48);
     node.opaque_upload_cache.lock().unwrap().clear();
+    // An unrelated deletion invalidates authority, but leaves this order intact.
+    let unrelated = ConversationId::new([0xe6; 32]);
+    {
+        let mut log = node.log.lock().unwrap();
+        log.append_durable(Event::new(
+            &node.identity,
+            unrelated,
+            1,
+            vec![],
+            1,
+            0,
+            EventKind::Message,
+            vec![3; 32],
+        ))
+        .unwrap();
+        log.drop_conversation(&unrelated).unwrap();
+    }
     let added = append(50);
     let (_, probes, selected) = publish().await;
     assert!(selected.iter().any(|pair| pair.0 == added));
@@ -3600,6 +3617,12 @@ async fn sparse_history_publication_reuses_only_acknowledged_selections() {
         0,
         "an excluded rank must not force repeated HAVE for previously dispatched pages"
     );
+    // An ordinary append still reuses the renewed signed proof.
+    node.opaque_upload_cache.lock().unwrap().clear();
+    let next = append(51);
+    let (_, probes, selected) = publish().await;
+    assert!(selected.iter().any(|pair| pair.0 == next));
+    assert!(!probes.iter().any(|(_, outer, _)| old.contains(outer)));
     let (_, confirmed, _) = recorded_scope_exchange(
         &node,
         office.clone(),

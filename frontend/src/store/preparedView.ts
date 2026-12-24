@@ -150,8 +150,14 @@ class Preparation {
       this.ready = true;
       this.publish("ready");
       return "ready";
-    } catch {
-      return this.end();
+    } catch (error) {
+      return this.end(
+        !this.source &&
+          error instanceof DOMException &&
+          error.name === "AbortError"
+          ? "cancelled"
+          : "prepareFailed",
+      );
     }
   }
   // Offers, the picker and device events share a single roster read.
@@ -319,12 +325,14 @@ export const useDesktopPolicy = create<{
   owner?: string;
   saved?: SavedDesktop;
   error?: boolean;
+  revocation?: "pending" | "failed";
 }>(() => ({}));
 let policyEpoch = 0;
 export function detachDesktop() {
   ++policyEpoch;
   useDesktopPolicy.setState({
     owner: undefined,
+    revocation: undefined,
     saved: undefined,
     error: false,
   });
@@ -334,15 +342,30 @@ export async function desktopPolicy(
   owner: string,
   action: "restore" | "forget" | { peer: string; minutes: number },
 ) {
+  const policy = useDesktopPolicy.getState();
+  if (
+    policy.owner === owner &&
+    policy.revocation &&
+    (action !== "forget" || policy.revocation === "pending")
+  )
+    return;
   const epoch = ++policyEpoch;
-  if (action === "forget") revokePreparedView();
+  if (action === "forget") {
+    revokePreparedView();
+    useDesktopPolicy.setState({ owner, revocation: "pending", error: false });
+  }
   try {
     const saved =
       typeof action === "string"
         ? await desktops.saved(owner, action === "forget")
         : await desktops.remember(owner, action.peer, action.minutes);
     if (epoch !== policyEpoch) return;
+    if (action === "forget" && saved) {
+      useDesktopPolicy.setState({ owner, revocation: "failed" });
+      return;
+    }
     useDesktopPolicy.setState({
+      revocation: undefined,
       owner,
       saved: saved ?? undefined,
       error: false,
@@ -359,6 +382,10 @@ export async function desktopPolicy(
     await current.open();
   } catch {
     if (epoch === policyEpoch)
-      useDesktopPolicy.setState({ owner, error: true });
+      useDesktopPolicy.setState(
+        action === "forget"
+          ? { owner, revocation: "failed" }
+          : { owner, error: true },
+      );
   }
 }

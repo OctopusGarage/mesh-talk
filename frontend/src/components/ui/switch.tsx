@@ -1,6 +1,7 @@
 import { cn } from "@/lib/utils";
 
 interface SwitchProps {
+  ref?: React.Ref<HTMLButtonElement>;
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
   disabled?: boolean;

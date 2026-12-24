@@ -5,7 +5,7 @@ import {
   subscribeDocumentInvalidation,
   subscribeSyncInvalidation,
 } from "@/lib/syncInvalidation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Download, Eye } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -62,9 +62,16 @@ export function FavoriteAttachment({
   copying = false,
   trackCopy,
   reportCopy,
+  copyFailure,
 }: {
   copying?: boolean;
-  reportCopy?: (message: string) => void;
+  copyFailure?: { stopped: boolean; importLocal: boolean };
+  reportCopy?: (
+    fileId: string,
+    message: string,
+    stopped?: boolean,
+    importLocal?: boolean,
+  ) => void;
   trackCopy?: (id: string, pending: boolean) => void;
   file: NonNullable<FavoriteMessage["file"]>;
 }) {
@@ -85,6 +92,10 @@ export function FavoriteAttachment({
     };
   }, []);
   const [status, setStatus] = useState<FavoriteFileStatus | null>(null);
+  const statusBeforeRead = useRef<FavoriteFileStatus | null>(null);
+  useEffect(() => {
+    statusBeforeRead.current = status;
+  }, [status]);
   const [verified, setVerified] = useState(false);
   const ready = status === "retained";
   const [retaining, setRetaining] = useState(false);
@@ -93,6 +104,9 @@ export function FavoriteAttachment({
   const [availabilityError, setAvailabilityError] = useState<string | null>(
     null,
   );
+  const [retryImport, setRetryImport] = useState(false);
+  const clearCopyError = useEffectEvent(() => reportCopy?.(file.file_conv, ""));
+  const [stopped, setStopped] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [working, setBusy] = useState(false);
   const busy = working || copying;
@@ -119,6 +133,12 @@ export function FavoriteAttachment({
             const available = await read.result;
             if (active && lease.current() && observed === revision.current) {
               setVerified(false);
+              if (available !== "card_only") setStopped(false);
+              if (available === "retained") {
+                clearCopyError();
+                if (statusBeforeRead.current !== "retained")
+                  setActionError(null);
+              }
               setStatus(available);
               if (available !== "retained") {
                 revision.current++;
@@ -171,9 +191,12 @@ export function FavoriteAttachment({
   );
   const retain = async (importLocal: boolean) => {
     if (busy || !lease.current()) return;
+    setRetryImport(importLocal);
     transferring.current = true;
     setBusy(true);
     setRetaining(true);
+    setStopped(false);
+    reportCopy?.(file.file_conv, "");
     trackCopy?.(file.file_conv, true);
     setActionError(null);
     try {
@@ -186,13 +209,26 @@ export function FavoriteAttachment({
       if (lease.current()) {
         revision.current++;
         setStatus(result);
+        const interrupted = result === "card_only";
+        setStopped(interrupted && !reportCopy);
         setAvailabilityError(null);
+        reportCopy?.(
+          file.file_conv,
+          interrupted ? file.name + " · " + t("messageFavorites.noCopy") : "",
+          interrupted,
+          importLocal,
+        );
       }
       notifySyncInvalidation({ owner: lease.owner!, kind: "files" });
     } catch (e) {
       if (lease.current()) {
-        if (reportCopy) reportCopy(file.name + " · " + errorMessage(e));
-        else setActionError(errorMessage(e));
+        if (!reportCopy) setActionError(errorMessage(e));
+        reportCopy?.(
+          file.file_conv,
+          file.name + " · " + errorMessage(e),
+          false,
+          importLocal,
+        );
       }
     } finally {
       transferring.current = false;
@@ -280,6 +316,8 @@ export function FavoriteAttachment({
       if (current()) setBusy(false);
     }
   };
+  const copyFailed = copyFailure ? !copyFailure.stopped : !!actionError;
+  const retryLocal = copyFailure?.importLocal ?? retryImport;
   const error = actionError ?? availabilityError;
   return (
     <div className="space-y-2 rounded-md border p-3">
@@ -330,7 +368,11 @@ export function FavoriteAttachment({
                 status ? void retain(false) : retryRead.current()
               }
             >
-              {t(status && !actionError ? "workspace.retain" : "common.retry")}
+              {t(
+                status && (!copyFailed || retryLocal)
+                  ? "workspace.retain"
+                  : "common.retry",
+              )}
             </Button>
             <Button
               size="sm"
@@ -338,6 +380,7 @@ export function FavoriteAttachment({
               disabled={busy || !status}
               onClick={() => void retain(true)}
             >
+              {retryLocal && copyFailed && t("common.retry") + " · "}
               {t("messageFavorites.chooseFile")}
             </Button>
           </>
@@ -351,15 +394,16 @@ export function FavoriteAttachment({
           <Download className="mr-1 h-4 w-4" aria-hidden="true" />
           {t("common.save")}
         </Button>
-        {withinInlineCap(file.name, file.size) && !url && (
+        {withinInlineCap(file.name, file.size) && (
           <Button
             size="sm"
             variant="ghost"
             disabled={!ready || busy}
-            onClick={() => void preview()}
+            aria-expanded={!!url}
+            onClick={() => (url ? setUrl(null) : void preview())}
           >
             <Eye className="mr-1 h-4 w-4" aria-hidden="true" />
-            {t("messageFavorites.preview")}
+            {t(url ? "common.close" : "messageFavorites.preview")}
           </Button>
         )}
       </div>
@@ -397,6 +441,9 @@ export function FavoriteAttachment({
             className="max-h-80 max-w-full object-contain"
           />
         ))}
+      {stopped && !ready && status === "card_only" && (
+        <p role="status">{t("messageFavorites.noCopy")}</p>
+      )}
       {saved && (
         <p role="status" className="text-xs text-muted-foreground">
           {t("personal.saved")}

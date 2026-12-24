@@ -65,19 +65,28 @@ export function UnreadMessages({
     ],
   );
   const total = sources.reduce((sum, source) => sum + source.count, 0);
+  const sourceLabel = (source: (typeof sources)[number]) =>
+    source.id === ownAccount
+      ? t("personal.title")
+      : source.name ||
+        `${t(source.sender ? "unread.unknownSender" : "unread.unavailable")} · ${source.id.slice(0, 12)}`;
   const filtered = sources.filter((source) =>
-    `${source.name} ${source.id}`
+    `${sourceLabel(source)} ${source.id}`
       .toLocaleLowerCase()
       .includes(query.trim().toLocaleLowerCase()),
   );
+  const [refreshError, setRefreshError] = useState(false);
   const refresh = async () => {
     if (refreshing) return;
     const lease = captureChatOwnership();
     if (!lease.current()) return;
     setRefreshing(true);
+    setRefreshError(false);
     try {
       await useChat.getState().refreshRoster();
       if (lease.current()) retryBadge();
+    } catch {
+      if (lease.current()) setRefreshError(true);
     } finally {
       if (lease.current()) setRefreshing(false);
     }
@@ -141,6 +150,12 @@ export function UnreadMessages({
           <DialogTitle>{t("unread.title")}</DialogTitle>
           <DialogDescription>{t("unread.description")}</DialogDescription>
         </DialogHeader>
+        {refreshError && (
+          <p role="alert" className="px-5 text-xs text-destructive">
+            {t("unread.refreshFailed")}
+          </p>
+        )}
+
         {badgeError && (
           <div
             data-testid="unread-badge-error"
@@ -185,6 +200,7 @@ export function UnreadMessages({
         <div
           className="min-h-20 max-h-[min(50vh,24rem)] flex-auto overflow-y-auto border-y px-3"
           tabIndex={0}
+          data-unread-results=""
           aria-label={t("unread.title")}
         >
           {sources.length === 0 ? (
@@ -208,11 +224,7 @@ export function UnreadMessages({
           ) : (
             <ul className="divide-y">
               {filtered.slice(0, limit).map((source) => {
-                const name =
-                  source.id === ownAccount
-                    ? t("personal.title")
-                    : source.name ||
-                      `${t(source.sender ? "unread.unknownSender" : "unread.unavailable")} · ${source.id.slice(0, 12)}`;
+                const name = sourceLabel(source);
                 return (
                   <li key={source.key} className="flex items-center gap-2 py-2">
                     <div className="min-w-0 flex-1 px-2 py-1">
@@ -268,7 +280,22 @@ export function UnreadMessages({
                       data-testid={`clear-unread-${source.key}`}
                       title={t("unread.clearSource", { name })}
                       aria-label={t("unread.clearSource", { name })}
-                      onClick={() => {
+                      onClick={(event) => {
+                        const row = event.currentTarget.closest("li");
+                        const neighbor =
+                          row?.nextElementSibling ??
+                          row?.previousElementSibling;
+                        const dialog =
+                          event.currentTarget.closest('[role="dialog"]');
+                        const focus =
+                          neighbor?.querySelector<HTMLElement>(
+                            '[data-testid^="clear-unread-"]',
+                          ) ??
+                          dialog?.querySelector<HTMLElement>(
+                            "[data-unread-results]",
+                          ) ??
+                          dialog?.querySelector<HTMLElement>("button");
+                        focus?.focus();
                         if (source.sender)
                           useChat
                             .getState()
@@ -294,6 +321,11 @@ export function UnreadMessages({
             </Button>
           )}
         </div>
+        {query.trim() && sources.length > 0 && (
+          <p role="status" className="px-5 pt-2 text-xs text-muted-foreground">
+            {t("unread.clearFilter")}
+          </p>
+        )}
         <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3">
           <Button
             variant="ghost"
@@ -315,7 +347,7 @@ export function UnreadMessages({
           <Button
             variant="secondary"
             size="sm"
-            disabled={!canClear || total === 0}
+            disabled={!canClear || total === 0 || !!query.trim()}
             onClick={() => useChat.getState().markAllRead()}
           >
             {t("unread.markAllRead")}

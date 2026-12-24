@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
 import { calls, linkedInput } from "@/lib/api/calls";
 import { useSettings } from "@/store/settings";
-import { dispatchLinkedView } from "@/store/linkedView";
+import {
+  LinkedView,
+  dispatchLinkedView,
+  type ViewState,
+} from "@/store/linkedView";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -565,6 +569,66 @@ it.each(["recover", "hide", "offline", "expired", "unlinked"] as const)(
   },
 );
 
+it.each(["monitor", "retry"])(
+  "keeps a downgraded visit view-only on %s",
+  async (mode) => {
+    const requests: boolean[] = [];
+    let publish!: (state: ViewState) => void;
+    const start = vi
+      .spyOn(LinkedView.prototype, "start")
+      .mockImplementation(function (this: LinkedView) {
+        const visit = this as unknown as {
+          requestInput: boolean;
+          update: (state: ViewState) => void;
+        };
+        requests.push(visit.requestInput);
+        publish = visit.update;
+        return true;
+      });
+    const close = vi
+      .spyOn(LinkedView.prototype, "close")
+      .mockImplementation(() => {});
+    try {
+      await act(async () =>
+        root.render(
+          createElement(LinkedViewDialog, {
+            owner: "owner",
+            peer: "host",
+            host: false,
+            allowed: true,
+            requestInput: true,
+            dismiss: vi.fn(),
+          }),
+        ),
+      );
+      await act(async () =>
+        publish({ phase: "viewing", control: true, monitors: 2 }),
+      );
+      await act(async () =>
+        publish({ phase: "viewing", control: false, monitors: 2 }),
+      );
+      if (mode === "monitor") {
+        const selector = document.querySelector("select")!;
+        await act(async () => {
+          selector.value = "1";
+          selector.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+      } else {
+        await act(async () => publish({ phase: "failed" }));
+        await act(async () =>
+          Array.from(document.querySelectorAll("button"))
+            .find((button) => button.textContent === "Retry")!
+            .click(),
+        );
+      }
+      expect(requests).toEqual([true, false]);
+    } finally {
+      await act(async () => root.render(null));
+      start.mockRestore();
+      close.mockRestore();
+    }
+  },
+);
 async function checkViewerRetry(
   failure: "playback" | "disconnect",
   mode?: "recover" | "hide" | "offline" | "expired" | "unlinked",

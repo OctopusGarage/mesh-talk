@@ -45,6 +45,7 @@ export function LocalAgentSettings({
     lifetime.current = current;
     pending.current = false;
     reading.current = null;
+    setDuration("one_hour");
     setAccess(null);
     return () => {
       current.active = false;
@@ -61,8 +62,10 @@ export function LocalAgentSettings({
     setError(null);
     try {
       const next = await localAgentAccess.get(c.owner);
-      if (current.active && sequence === reads.current && !pending.current)
+      if (current.active && sequence === reads.current && !pending.current) {
+        if (!access) setDuration(next.enabled ? next.lifetime : "one_hour");
         setAccess(next);
+      }
     } catch (cause) {
       if (current.active && sequence === reads.current)
         setError(errorMessage(cause));
@@ -130,7 +133,9 @@ export function LocalAgentSettings({
               const next = await localAgentAccess.get(owner);
               if (current.active) setAccess(next);
             } catch {
-              /* The original failure remains the actionable error. */
+              // Neither the previous permission nor the attempted change
+              // is authoritative until the host can confirm current access.
+              if (current.active) setAccess(null);
             }
             if (current.active) setError(errorMessage(cause));
             throw cause;
@@ -199,6 +204,12 @@ export function LocalAgentSettings({
         policy.owner === c.owner && policy.loaded,
       ),
   );
+  const names = new Map(
+    availableDestinations.map(({ destination, label }) => [
+      destination.kind + ":" + destination.id,
+      label,
+    ]),
+  );
   return (
     <section className="min-w-0 space-y-3" data-testid="local-agent-settings">
       <SmartAssistantSettings saving={c.saving} />
@@ -206,7 +217,41 @@ export function LocalAgentSettings({
         id="setting-local-agent-access"
         icon={<Plug className="h-4 w-4" />}
         title={t("agentAccess.title")}
-        desc={t("agentAccess.description")}
+        desc={
+          <>
+            {t("agentAccess.description")} {t("agentAccess.accessChanges")}
+            {access && access.destinations.length > 0 && (
+              <span id="agent-grant-review" className="mt-2 block">
+                {t(
+                  (access.enabled ? access.lifetime : duration) === "persistent"
+                    ? "agentAccess.persistent"
+                    : "agentAccess.oneHour",
+                )}
+                <span
+                  id="agent-grant-scope"
+                  className="block max-h-32 overflow-y-auto break-words"
+                  tabIndex={0}
+                >
+                  {access.destinations.map(({ kind, id }) => {
+                    const key = kind + ":" + id;
+                    return (
+                      <span className="block" key={key}>
+                        {t(
+                          kind === "channel"
+                            ? "agentAccess.group"
+                            : "agentAccess.person",
+                        )}{" "}
+                        ·{" "}
+                        {names.get(key) ??
+                          t("agentAccess.unavailableConversation", { id })}
+                      </span>
+                    );
+                  })}
+                </span>
+              </span>
+            )}
+          </>
+        }
         reason={
           access && !access.enabled && access.destinations.length === 0
             ? t("agentAccess.selectFirst")
@@ -216,6 +261,11 @@ export function LocalAgentSettings({
           <Switch
             id="setting-local-agent-access"
             checked={access?.enabled ?? false}
+            aria-describedby={
+              access && !access.enabled && access.destinations.length
+                ? "agent-grant-review"
+                : undefined
+            }
             disabled={
               busy ||
               !access ||
@@ -244,6 +294,7 @@ export function LocalAgentSettings({
           className="my-2 space-y-2 text-[13px] text-destructive"
         >
           <p className="break-words">{error}</p>
+          {!access && <p>{t("agentAccess.unconfirmed")}</p>}
           <Button
             size="sm"
             variant="outline"
@@ -351,6 +402,11 @@ export function LocalAgentSettings({
                 variant="outline"
                 disabled={busy || !access.destinations.length}
                 data-testid="renew-agent-access"
+                aria-describedby={
+                  access.destinations.length
+                    ? "agent-renew-duration agent-grant-scope"
+                    : undefined
+                }
                 onClick={() =>
                   void save(true, access.destinations, {
                     lifetime: duration,
@@ -358,13 +414,30 @@ export function LocalAgentSettings({
                   })
                 }
               >
-                {t("agentAccess.renew")}
+                {t("agentAccess.renew")} ·{" "}
+                <span id="agent-renew-duration">
+                  {t(
+                    duration === "persistent"
+                      ? "agentAccess.persistent"
+                      : "agentAccess.oneHour",
+                  )}
+                </span>
               </Button>
             )}
             <p className="text-muted-foreground">
               {t("agentAccess.durationHint")}
             </p>
           </div>
+          {access.destinations.length > 0 && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() => void save(false, [])}
+            >
+              {t("agentAccess.clearScope")}
+            </Button>
+          )}
           <AgentConversationPicker
             key={c.identity}
             access={{

@@ -52,6 +52,7 @@ export type ViewState = {
   videoFailure?: "playbackStopped" | "playerUnsupported";
   control?: boolean;
   requested?: boolean;
+  canChangeDisplay?: boolean;
   stream?: MediaStream;
   route?: "direct" | "mapped" | "turn";
 };
@@ -417,6 +418,9 @@ export class LinkedView {
       ...(this.videoFailure && { videoFailure: this.videoFailure }),
       ...(this.route && connected ? { route: this.route } : {}),
       ...(control ? { control: true } : {}),
+      ...(phase === "sharing" && this.canChangeDisplay()
+        ? { canChangeDisplay: true }
+        : {}),
       ...(connected && this.monitors > 1 ? { monitors: this.monitors } : {}),
       ...(phase === "approve" && this.requested ? { requested: true } : {}),
     });
@@ -560,7 +564,13 @@ export class LinkedView {
         this.localToken = token;
       }
       await this.negotiate(track, this.localToken);
-    } catch {
+    } catch (error) {
+      if (
+        !this.capture &&
+        error instanceof DOMException &&
+        error.name === "AbortError"
+      )
+        return this.close("ended");
       this.close("failed", true, this.capture ? undefined : "prepareFailed");
     }
   }
@@ -569,19 +579,21 @@ export class LinkedView {
 
   // The local host may replace an attended, view-only track. The desktop
   // observer and the deadline still belong to this same visit.
+  private canChangeDisplay() {
+    return !!(
+      this.host &&
+      this.capture &&
+      !this.prepared &&
+      !this.localToken &&
+      !this.enabled &&
+      this.phase === "sharing" &&
+      this.current() &&
+      this.pc?.getTransceivers()[0]?.sender
+    );
+  }
   async changeDisplay() {
     const previous = this.capture;
-    if (
-      !this.host ||
-      !previous ||
-      this.prepared ||
-      this.localToken ||
-      this.enabled ||
-      this.switching ||
-      this.phase !== "sharing" ||
-      !this.current()
-    )
-      return;
+    if (!previous || this.switching || !this.canChangeDisplay()) return;
     const sender = this.pc?.getTransceivers()[0]?.sender;
     if (!sender) return;
     this.switching = true;
@@ -606,8 +618,14 @@ export class LinkedView {
       this.capture = next;
       next = undefined;
       releaseDisplay(previous);
+      return true;
     } catch {
       // Cancelling the picker or rejecting replaceTrack leaves the old source live.
+      return this.current() &&
+        this.capture === previous &&
+        liveDisplay(previous)
+        ? false
+        : undefined;
     } finally {
       this.abort.signal.removeEventListener("abort", abort);
       abort();

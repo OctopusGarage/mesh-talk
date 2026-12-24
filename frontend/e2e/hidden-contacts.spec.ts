@@ -315,7 +315,9 @@ test("hiding all contacts does not misreport a disconnected network", async ({
   await page.getByTestId(`hide-contact-menu-${carol}`).click();
   await page.getByTestId("hide-contact-confirm").click();
   await expect(
-    page.getByText("All contacts are hidden. Restore them in Settings."),
+    page.getByText(
+      "All contacts are hidden. Open Manage hidden contacts to restore them.",
+    ),
   ).toBeVisible();
   await page.clock.fastForward(25_000);
   await expect(page.getByTestId("stranded-prompt")).toHaveCount(0);

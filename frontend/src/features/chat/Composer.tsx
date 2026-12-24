@@ -1,3 +1,9 @@
+import {
+  useDrafts,
+  emptyRecovery,
+  retainRejected,
+  type ComposerRecovery,
+} from "@/store/drafts";
 import { Radio } from "@/components/ui/radio";
 import { AppSelect } from "@/components/ui/app-select";
 import { hasEditedCaption, captions } from "@/lib/voiceCaption";
@@ -226,6 +232,7 @@ export function Composer({
   onSend,
   admissionPending = false,
   initialDraft = "",
+  draftScope,
   initialProtection,
   acceptedClear,
   protectionReset,
@@ -239,6 +246,7 @@ export function Composer({
   onVoice,
   voicePanel,
   onAttachDirectory,
+  retainedPolicy,
   onPasteFiles,
   onScreenshot,
   screenshotAvailable = true,
@@ -247,6 +255,7 @@ export function Composer({
   onCaptureConsumed,
   placeholder,
   replyTo,
+  pendingReplyId,
   replyAuthorName,
   onCancelReply,
   mentionNames,
@@ -268,6 +277,7 @@ export function Composer({
   protectionReset?: { n: number; applyIf: () => boolean };
   acceptedClear?: { n: number; applyIf: () => boolean };
   initialDraft?: string;
+  draftScope?: readonly [string, number, string];
   initialProtection?: import("@/lib/types").MessageProtection;
   onProtectionChange?: (
     protection: import("@/lib/types").MessageProtection | undefined,
@@ -281,6 +291,12 @@ export function Composer({
   directRecipient?: { owner: string; account: string; name: string };
   onAttachDirectory?: (mode?: AttachmentTransferMode) => void;
   /** Send copied files after the user presses Enter or Send. */
+  retainedPolicy?: (file: File) =>
+    | {
+        protection?: import("@/lib/types").MessageProtection;
+        expiryDurationMs: number | null;
+      }
+    | undefined;
   onPasteFiles?: (files: File[]) => Promise<void>;
   /** Capture and edit a screenshot (hideWindow = hide the app first). */
   onScreenshot?: (hideWindow: boolean) => void;
@@ -290,6 +306,7 @@ export function Composer({
   captureActive?: boolean;
   onCaptureConsumed?: (file: File) => void;
   placeholder: string;
+  pendingReplyId?: string;
   replyTo?: ChatMessage | null;
   replyAuthorName?: string;
   onCancelReply?: () => void;
@@ -327,13 +344,68 @@ export function Composer({
       .filter(Boolean)
       .join(" · ");
   const motionOK = useMotionOK();
-  const [text, setText] = useState(initialDraft);
+  const [localText, setText] = useState(initialDraft);
+  // The store already merges linked-device refreshes with dirty local keys.
+  // Select just this editor's values so unrelated typing never repaints it.
+  const text = useDrafts((s) =>
+    draftScope &&
+    onDraftChange &&
+    s.loaded &&
+    s.owner === draftScope[0] &&
+    s.generation === draftScope[1]
+      ? (s.texts[draftScope[2]] ?? "")
+      : localText,
+  );
   const codeBlock = useMemo(() => decodeCodeBlock(text), [text]);
-  const [protection, setProtection] = useState<
+  const [localProtection, setProtection] = useState<
     import("@/lib/types").MessageProtection | undefined
   >(initialProtection);
+  const protection = useDrafts((s) =>
+    draftScope &&
+    onProtectionChange &&
+    s.loaded &&
+    s.owner === draftScope[0] &&
+    s.generation === draftScope[1]
+      ? s.protections[draftScope[2]]
+      : localProtection,
+  );
+  const [localRecovery, setLocalRecovery] = useState(emptyRecovery);
+  const recovery = useDrafts((s) =>
+    draftScope && s.owner === draftScope[0] && s.generation === draftScope[1]
+      ? (s.recovery.get(draftScope[2]) ?? emptyRecovery)
+      : localRecovery,
+  );
+  const updateRecovery = useCallback(
+    (edit: (previous: ComposerRecovery) => ComposerRecovery) => {
+      if (draftScope) useDrafts.getState().updateRecovery(...draftScope, edit);
+      else setLocalRecovery(edit);
+    },
+    [draftScope],
+  );
+  const { rejected: priorRejected, files: pendingFiles } = recovery;
+  const setPriorRejected = (
+    edit: (old: ComposerRecovery["rejected"]) => ComposerRecovery["rejected"],
+  ) => updateRecovery((old) => ({ ...old, rejected: edit(old.rejected) }));
+  const setPendingFiles = useCallback(
+    (edit: (old: ComposerRecovery["files"]) => ComposerRecovery["files"]) =>
+      updateRecovery((old) => {
+        const files = edit(old.files);
+        const failure = old.fileFailure;
+        return {
+          ...old,
+          files,
+          fileFailure:
+            failure && files.some((entry) => failure.keys.includes(entry.key))
+              ? failure
+              : undefined,
+        };
+      }),
+    [updateRecovery],
+  );
+  const mentionList = useId();
+  const [mentionIndex, setMentionIndex] = useState(0);
   const [sendRejected, setSendRejected] = useState<
-    boolean | "previous" | "partial"
+    false | { text: string } | "previous"
   >(false);
   const [screenshotMenuOpen, setScreenshotMenuOpen] = useState(false);
 
@@ -341,7 +413,14 @@ export function Composer({
   const [showTools, setShowTools] = useState(false);
   const [pendingSend, setPendingSend] = useState<"text" | "files" | null>(null);
   const queuing = pendingSend === "text";
-  const sendingFiles = pendingSend === "files";
+  const policyConsent = useRef<HTMLInputElement>(null);
+  const policies = pendingFiles.map(({ file }) => retainedPolicy?.(file));
+  const policyMismatch = policies.some(
+    (p) =>
+      p &&
+      (p.protection !== protection || p.expiryDurationMs !== expiryDurationMs),
+  );
+  const sendingFiles = pendingSend === "files" || !!recovery.transfer;
   const sendPendingRef = useRef(false);
   const sendEpoch = useRef(0);
   const draftRevision = useRef(0);
@@ -370,10 +449,22 @@ export function Composer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [protectionReset?.n]);
   // Each insertion owns its preview even if the clipboard repeats a File object.
-  const insertion = useRef(0);
-  const [pendingFiles, setPendingFiles] = useState<
-    { file: File; key: number }[]
-  >([]);
+  const insertion = useRef(pendingFiles[pendingFiles.length - 1]?.key ?? 0);
+  const [pasteFull, setPasteFull] = useState(false);
+  useEffect(() => setPasteFull(false), [pendingFiles]);
+  // Capture authorization ends with the keyed editor. Ordinary clipboard files
+  // may be restored, but camera and screenshot bytes must leave with their lease.
+  const [retireCapture] = useState(() => () => {
+    if (
+      draftScope &&
+      useDrafts
+        .getState()
+        .recovery.get(draftScope[2])
+        ?.files.some((f) => f.capture)
+    )
+      setPendingFiles((files) => files.filter((f) => !f.capture));
+  });
+  useEffect(() => retireCapture, [retireCapture]);
   const attachmentEditRevision = useRef(0);
   const observedAttachmentRevision = useRef(0);
   useEffect(() => {
@@ -405,15 +496,22 @@ export function Composer({
     hasCaptures.current = true;
     screenshotFiles.current.add(stagedScreenshot);
     attachmentEditRevision.current++;
-    const entry = { file: stagedScreenshot, key: ++insertion.current };
+    const entry = {
+      file: stagedScreenshot,
+      capture: true,
+      key: ++insertion.current,
+    };
     setPendingFiles((files) => [...files, entry]);
     onCaptureConsumed?.(stagedScreenshot);
     ref.current?.focus();
-  }, [captureActive, stagedScreenshot, onCaptureConsumed]);
+  }, [captureActive, stagedScreenshot, onCaptureConsumed, setPendingFiles]);
   const ref = useRef<HTMLTextAreaElement>(null);
-  const replyId = replyTo?.id ?? replyTo?.clientId;
+  const replyId = replyTo?.id ?? replyTo?.clientId ?? pendingReplyId;
+  const previousReply = useRef(replyId);
   useEffect(() => {
-    if (replyId) ref.current?.focus({ preventScroll: true });
+    if (replyId && previousReply.current !== replyId)
+      ref.current?.focus({ preventScroll: true });
+    previousReply.current = replyId;
   }, [replyId]);
   const [expressionTab, setExpressionTab] = useState<
     "emoji" | "stickers" | null
@@ -431,10 +529,21 @@ export function Composer({
   const [panelPointerMotion, setPanelPointerMotion] = useState(false);
   const panelMotion = { pointer: panelPointerMotion, reduced: !motionOK };
 
-  // Apply an external prefill (re-edit): replace the draft and focus, caret at the end.
+  // Recalled text must not overwrite an unsent draft. A guarded external
+  // restore has already checked the owning draft revision.
+  const [recalled, setRecalled] = useState<string | null>(null);
+  const appendButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (recalled) appendButton.current?.focus();
+  }, [recalled]);
   // Keyed on the bump counter so re-editing the same text twice still re-applies.
   useEffect(() => {
     if (!prefill || (prefill.applyIf && !prefill.applyIf())) return;
+    if (!prefill.applyIf && text && prefill.text && prefill.text !== text) {
+      setRecalled(prefill.text);
+      return;
+    }
+    setRecalled(null);
     setDraftText(prefill.text);
     onDraftChange?.(prefill.text);
     if (!prefill.text) return;
@@ -448,8 +557,17 @@ export function Composer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prefill?.n]);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  useLayoutEffect(() => {
+    if (localText === text && localProtection === protection) return;
+    draftRevision.current++;
+    setText(text);
+    setProtection(protection);
+    setMentionQuery(null);
+    setSendRejected(false);
+  }, [text, protection, localText, localProtection]);
   const composerRef = useRef<HTMLDivElement>(null);
   const translationBlocked = !!protection || expiryDurationMs != null;
+  const [authorizedRecipient, authorizeRecipient] = useState<string>();
   const [selectionPanelOpen, setSelectionPanelOpen] = useState(false);
   const [selectionAction, setSelectionAction] = useState<{
     visible: boolean;
@@ -521,10 +639,16 @@ export function Composer({
 
   const insertEmoji = (emoji: string) => {
     const el = ref.current;
-    const caret = el?.selectionStart ?? text.length;
-    const next = text.slice(0, caret) + emoji + text.slice(caret);
+    const source = codeBlock?.code ?? text;
+    const caret = el?.selectionStart ?? source.length;
+    const inserted =
+      source.slice(0, caret) + emoji + source.slice(el?.selectionEnd ?? caret);
+    const next = codeBlock
+      ? encodeCodeBlock(inserted, codeBlock.language)
+      : inserted;
     setDraftText(next);
     onDraftChange?.(next);
+    setMentionQuery(null);
     setPanelPointerMotion(false);
     setExpressionTab(null);
 
@@ -538,15 +662,28 @@ export function Composer({
   const suggestions = useMemo(() => {
     if (mentionQuery === null) return [];
     const q = mentionQuery.toLowerCase();
-    return mentionNames
-      .filter((n) => n && n.toLowerCase().startsWith(q) && n !== myName)
-      .slice(0, 6);
+    return [
+      ...new Set(
+        mentionNames.filter(
+          (n) => n && n.toLowerCase().startsWith(q) && n !== myName,
+        ),
+      ),
+    ];
   }, [mentionQuery, mentionNames, myName]);
 
+  const activeMention = mentionIndex < suggestions.length ? mentionIndex : 0;
+  useLayoutEffect(() => {
+    if (suggestions.length)
+      document
+        .getElementById(mentionList + "-" + activeMention)
+        ?.scrollIntoView?.({ block: "nearest" });
+  }, [activeMention, mentionList, suggestions]);
+  const mentionStart = Math.floor(activeMention / 6) * 6;
   const detectMention = (value: string, caret: number) => {
     const before = value.slice(0, caret);
-    const m = before.match(/@([\p{L}\p{N}_-]*)$/u);
-    setMentionQuery(m ? m[1] : null);
+    const m = before.match(/(?:^|[^\p{L}\p{N}_@])@([^@\r\n]*)$/u);
+    setMentionIndex(0);
+    setMentionQuery(m && !/https?:\/\/\S*$/iu.test(before) ? m[1] : null);
   };
 
   const applyMention = (name: string) => {
@@ -555,12 +692,15 @@ export function Composer({
     const caret = el.selectionStart ?? text.length;
     const before = text
       .slice(0, caret)
-      .replace(/@([\p{L}\p{N}_-]*)$/u, `@${name} `);
+      .replace(/@[^@\r\n]*$/u, () => `@${name} `);
     const next = before + text.slice(caret);
     setDraftText(next);
     onDraftChange?.(next);
     setMentionQuery(null);
-    queueMicrotask(() => el.focus());
+    queueMicrotask(() => {
+      el.focus();
+      el.setSelectionRange(before.length, before.length);
+    });
   };
 
   const voiceBlocked = !!(
@@ -618,7 +758,7 @@ export function Composer({
 
   const send = () => {
     if (draft.waiting || voice.confirming) return;
-    if (sendPendingRef.current || admissionPending) return;
+    if (sendPendingRef.current || admissionPending || sendingFiles) return;
     const epoch = sendEpoch.current;
     const active = () => sendEpoch.current === epoch;
     const pending = (kind: "text" | "files") => {
@@ -633,45 +773,75 @@ export function Composer({
     };
     if (pendingFiles.length && !voice.review) {
       if (!onPasteFiles) return;
+      if (policyMismatch && !policyConsent.current?.checked) {
+        policyConsent.current?.focus();
+        return;
+      }
+      if (policyConsent.current) policyConsent.current.checked = false;
       pending("files");
+      const ticket = Symbol();
+      updateRecovery((old) => ({
+        ...old,
+        transfer: ticket,
+        fileFailure: undefined,
+      }));
+      const retire = (count: number, failure?: AttachmentBatchError) => {
+        const affected =
+          failure?.invalidIndex === undefined
+            ? pendingFiles.slice(count)
+            : pendingFiles.slice(
+                failure.invalidIndex,
+                failure.invalidIndex + 1,
+              );
+        updateRecovery((old) =>
+          old.transfer !== ticket
+            ? old
+            : {
+                ...old,
+                transfer: undefined,
+                fileFailure: affected.some((entry) => old.files.includes(entry))
+                  ? {
+                      reason: failure?.reason,
+                      partial: count > 0,
+                      keys: affected.map((entry) => entry.key),
+                    }
+                  : undefined,
+                files: removeHandedOffFiles(old.files, pendingFiles, count),
+              },
+        );
+      };
       const submitFiles = async () =>
         onPasteFiles(pendingFiles.map((item) => item.file));
       void submitFiles()
         .then(
           () => {
+            retire(pendingFiles.length);
             if (!active()) return;
-            setPendingFiles((current) =>
-              removeHandedOffFiles(current, pendingFiles, pendingFiles.length),
-            );
             setSendRejected(false);
           },
           (error: unknown) => {
-            if (!active()) return;
-            if (error instanceof AttachmentBatchError) {
-              setPendingFiles((current) =>
-                removeHandedOffFiles(
-                  current,
-                  pendingFiles,
-                  error.handedOffCount,
-                ),
-              );
-            }
-            setSendRejected(
-              error instanceof AttachmentBatchError && error.handedOffCount > 0
-                ? "partial"
-                : true,
+            retire(
+              error instanceof AttachmentBatchError ? error.handedOffCount : 0,
+              error instanceof AttachmentBatchError ? error : undefined,
             );
           },
         )
         .finally(release);
       return;
     }
+    if (pendingReplyId || priorRejected.length >= 4) return;
     const candidate = text.trim();
     if (!candidate || (codeBlock && !codeBlock.code.trim())) return;
     const revision = draftRevision.current;
     const current = () => active() && draftRevision.current === revision;
     const rejected = () => {
-      if (active()) setSendRejected(current() ? true : "previous");
+      if (active()) {
+        if (current() && !protection && draftScope)
+          updateRecovery((old) => ({ ...old, sendFailed: true }));
+        if (!current())
+          setPriorRejected((old) => retainRejected(old, candidate, protection));
+        setSendRejected(current() ? { text: candidate } : "previous");
+      }
     };
     // Acceptance can clear the draft before the promise resolves.
     const sendingTranscript = voice.review && voice.isTranscript(voice.review);
@@ -741,9 +911,25 @@ export function Composer({
       e.preventDefault();
       return;
     }
-    if (suggestions.length > 0 && e.key === "Enter") {
+    if (
+      suggestions.length &&
+      ["ArrowUp", "ArrowDown", "Escape"].includes(e.key)
+    ) {
       e.preventDefault();
-      applyMention(suggestions[0]);
+      e.stopPropagation();
+      if (e.key === "Escape") setMentionQuery(null);
+      else
+        setMentionIndex(
+          (activeMention +
+            (e.key === "ArrowUp" ? -1 : 1) +
+            suggestions.length) %
+            suggestions.length,
+        );
+      return;
+    }
+    if (suggestions.length > 0 && e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      applyMention(suggestions[activeMention]);
       return;
     }
     if (e.key === "Enter" && !e.shiftKey) {
@@ -787,7 +973,17 @@ export function Composer({
     const files = clipboardFiles(e.clipboardData);
     if (!files.length) return;
     e.preventDefault();
-    draftRevision.current += 1;
+    const existing = draftScope
+      ? [...useDrafts.getState().recovery.values()].flatMap((row) =>
+          row.files.map((item) => item.file),
+        )
+      : pendingFiles.map((item) => item.file);
+    const full =
+      existing.length + files.length > 64 ||
+      [...existing, ...files].reduce((sum, file) => sum + file.size, 0) >
+        2 * 1024 ** 3;
+    setPasteFull(full);
+    if (full) return;
     attachmentEditRevision.current++;
     const entries = files.map((file) => ({ file, key: ++insertion.current }));
     setPendingFiles((current) => [...current, ...entries]);
@@ -840,7 +1036,7 @@ export function Composer({
       return;
     const start = textarea.selectionStart ?? 0;
     const end = textarea.selectionEnd ?? 0;
-    if (start === end) {
+    if (start === end || end - start > 4000) {
       if (!selectionPanelOpen)
         setSelectionAction((value) =>
           value.visible ? { ...value, visible: false } : value,
@@ -1029,18 +1225,27 @@ export function Composer({
           )}
         </div>
       )}
-      {replyTo && (
+      {(replyTo || pendingReplyId) && (
         <div
           data-testid="composer-reply-banner"
-          key={replyTo.id ?? replyTo.clientId}
+          key={replyId}
           className="reply-context mx-auto mb-2 flex max-w-[820px] items-center gap-2 rounded-md bg-muted px-3 py-1.5 text-[13px]"
         >
           <CornerUpLeft className="h-3.5 w-3.5 shrink-0 text-signal" />
           <span className="min-w-0 flex-1">
-            <span className="mb-0.5 block text-xs text-muted-foreground">
-              {t("composer.replyingTo")}
+            <span
+              role={pendingReplyId ? "status" : undefined}
+              className="mb-0.5 block text-xs text-muted-foreground"
+            >
+              {t(
+                pendingReplyId
+                  ? "composer.replyUnavailable"
+                  : "composer.replyingTo",
+              )}
             </span>
-            <ReplyPreview message={replyTo} authorName={replyAuthorName} />
+            {replyTo && (
+              <ReplyPreview message={replyTo} authorName={replyAuthorName} />
+            )}
           </span>
           <button
             onClick={() => {
@@ -1056,11 +1261,32 @@ export function Composer({
         </div>
       )}
 
+      {pasteFull && <p role="alert">{t("composer.pasteFull")}</p>}
       {pendingFiles.length > 0 && (
         <div
           data-testid="composer-pending-files"
-          className="mx-auto mb-2 flex max-w-[820px] flex-wrap gap-2"
+          className="mx-auto mb-2 flex max-h-[24vh] max-w-[820px] flex-wrap gap-2 overflow-y-auto"
         >
+          {!voice.review && text.trim() && (
+            <p role="status" className="w-full text-xs text-muted-foreground">
+              {t("composer.filesFirst")}
+            </p>
+          )}
+          {policyMismatch && !sendingFiles && (
+            <label className="flex w-full items-start gap-2 text-xs font-medium">
+              <input
+                type="checkbox"
+                ref={policyConsent}
+                key={JSON.stringify([
+                  pendingFiles.map((f) => f.key),
+                  protection,
+                  expiryDurationMs,
+                  policies,
+                ])}
+              />
+              {t("composer.confirmFilePolicy")}
+            </label>
+          )}
           {pendingFiles.map(({ file, key }, index) => (
             <motion.span
               key={key}
@@ -1081,9 +1307,36 @@ export function Composer({
               ) : (
                 <Paperclip className="h-3.5 w-3.5 shrink-0" />
               )}
-              <span className="truncate" title={file.name}>
+              <span
+                className="min-w-0 [overflow-wrap:anywhere]"
+                title={file.name}
+              >
                 {file.name}
+                {recovery.fileFailure?.reason &&
+                  recovery.fileFailure.keys.includes(key) && (
+                    <span className="block text-destructive">
+                      {t(recovery.fileFailure.reason)}
+                    </span>
+                  )}
               </span>
+              {policies[index] && (
+                <span className="min-w-0 [overflow-wrap:anywhere]">
+                  {t(
+                    policies[index].protection === "authenticate"
+                      ? "protectedMessage.modeVerify"
+                      : policies[index].protection === "click"
+                        ? "protectedMessage.open"
+                        : "protectedMessage.normal",
+                  )}{" "}
+                  ·{" "}
+                  {policies[index].expiryDurationMs === null
+                    ? t("composer.keep")
+                    : t("composer.expireAfterSend") +
+                      " " +
+                      policies[index].expiryDurationMs / 1000 +
+                      " s"}
+                </span>
+              )}
               <button
                 type="button"
                 disabled={sendingFiles}
@@ -1116,19 +1369,64 @@ export function Composer({
         {suggestions.length > 0 && (
           <div
             data-testid="mention-popover"
-            className="absolute bottom-full left-0 mb-2 w-56 overflow-hidden rounded-lg border bg-popover shadow-elevation"
+            className="absolute bottom-full left-0 mb-2 max-h-[35vh] w-56 max-w-full overflow-y-auto rounded-lg border bg-popover shadow-elevation"
           >
-            {suggestions.map((n) => (
-              <button
-                key={n}
-                data-testid={`mention-option-${n}`}
-                onClick={() => applyMention(n)}
-                className="menu-action block w-full px-3 py-2 text-left text-sm hover:bg-accent"
-              >
-                <span className="font-medium text-mention">@</span>
-                {n}
-              </button>
-            ))}
+            {suggestions.length > 6 && (
+              <div className="sticky top-0 flex items-center justify-between bg-popover">
+                {([-1, 1] as const).map((direction) => (
+                  <button
+                    key={direction}
+                    type="button"
+                    tabIndex={-1}
+                    className="menu-action px-3 py-2"
+                    aria-label={t(
+                      direction < 0
+                        ? "composer.previousMentions"
+                        : "composer.nextMentions",
+                    )}
+                    disabled={
+                      direction < 0
+                        ? !mentionStart
+                        : mentionStart + 6 >= suggestions.length
+                    }
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      setMentionIndex(mentionStart + 6 * direction);
+                      ref.current?.focus();
+                    }}
+                  >
+                    {direction < 0 ? "←" : "→"}
+                  </button>
+                ))}
+                <span className="pr-2 text-xs">
+                  {mentionStart + 1}–
+                  {Math.min(mentionStart + 6, suggestions.length)} /{" "}
+                  {suggestions.length}
+                </span>
+              </div>
+            )}
+            <div id={mentionList} role="listbox">
+              {suggestions
+                .slice(mentionStart, mentionStart + 6)
+                .map((n, index) => (
+                  <button
+                    key={n}
+                    id={`${mentionList}-${mentionStart + index}`}
+                    aria-posinset={mentionStart + index + 1}
+                    aria-setsize={suggestions.length}
+                    role="option"
+                    tabIndex={-1}
+                    onMouseDown={(e) => e.preventDefault()}
+                    aria-selected={mentionStart + index === activeMention}
+                    data-testid={`mention-option-${n}`}
+                    onClick={() => applyMention(n)}
+                    className="menu-action block w-full whitespace-normal [overflow-wrap:anywhere] px-3 py-2 text-left text-sm hover:bg-accent aria-selected:bg-accent"
+                  >
+                    <span className="font-medium text-mention">@</span>
+                    {n}
+                  </button>
+                ))}
+            </div>
           </div>
         )}
 
@@ -1367,6 +1665,11 @@ export function Composer({
                 data-composer-popover=""
                 aria-label={t("composer.cameraMenu")}
               >
+                {onImage && (
+                  <p className="px-3 py-2 text-xs text-muted-foreground">
+                    {t("composer.pickerHandoff")}
+                  </p>
+                )}
                 {onImage && (
                   <Button
                     variant="ghost"
@@ -1613,13 +1916,31 @@ export function Composer({
           {selectionAction.visible && (
             <SelectionActionButton
               data-testid="composer-selection-action"
-              aria-label="Selection actions"
+              onBlur={(event) => {
+                if (
+                  selectionPanelOpen ||
+                  event.relatedTarget === ref.current ||
+                  (event.relatedTarget instanceof Element &&
+                    event.relatedTarget.closest(
+                      '[data-testid="composer-selection-panel"]',
+                    ))
+                )
+                  return;
+                setSelectionAction((value) => ({ ...value, visible: false }));
+                draft.blur();
+              }}
+              aria-label={t("translation.selectionActions")}
               className="absolute z-40"
               style={{
                 left: selectionAction.x,
                 top: selectionAction.y,
               }}
-              onClick={() => {
+              onClick={(event) => {
+                authorizeRecipient(
+                  event.altKey
+                    ? "null"
+                    : (event.currentTarget.dataset.recipient ?? "null"),
+                );
                 setSelectionPanelOpen((open) => !open);
               }}
             />
@@ -1627,8 +1948,10 @@ export function Composer({
           {selectionPanelOpen && selectionAction.visible && (
             <SelectionPanel
               anchor={composerRef.current}
+              authorized={authorizedRecipient}
               initial={selectionAction.text}
               close={() => {
+                ref.current?.focus({ preventScroll: true });
                 setSelectionPanelOpen(false);
                 setSelectionAction((value) => ({ ...value, visible: false }));
               }}
@@ -1685,16 +2008,36 @@ export function Composer({
             ref={ref}
             rows={codeBlock ? 6 : 1}
             data-testid="composer-input"
+            aria-controls={suggestions.length ? mentionList : undefined}
+            aria-activedescendant={
+              suggestions.length ? `${mentionList}-${activeMention}` : undefined
+            }
             value={codeBlock ? codeBlock.code : text}
             onChange={onInput}
             onSelect={(event) => {
-              draft.selectionChanged(event.currentTarget);
+              const field = event.currentTarget;
+              if (
+                mentionQuery !== null &&
+                (field.selectionStart !== field.selectionEnd ||
+                  !field.value
+                    .slice(0, field.selectionStart)
+                    .endsWith("@" + mentionQuery))
+              )
+                setMentionQuery(null);
+              draft.selectionChanged(field);
               updateSelectionAction();
             }}
             onCopy={updateSelectionAction}
             onMouseUp={updateSelectionAction}
             onKeyUp={updateSelectionAction}
-            onBlur={() => {
+            onBlur={(event) => {
+              if (
+                event.relatedTarget instanceof HTMLElement &&
+                event.relatedTarget.dataset.testid ===
+                  "composer-selection-action"
+              )
+                return;
+              setMentionQuery(null);
               draft.blur();
               if (!selectionPanelOpen)
                 setSelectionAction((value) =>
@@ -1744,7 +2087,11 @@ export function Composer({
             size={voice.review ? "sm" : "icon"}
             data-testid="composer-send"
             data-motion-state={
-              sendingFiles || queuing || admissionPending || voice.confirming || draft.waiting
+              sendingFiles ||
+              queuing ||
+              admissionPending ||
+              voice.confirming ||
+              draft.waiting
                 ? "busy"
                 : "idle"
             }
@@ -1756,7 +2103,11 @@ export function Composer({
               draft.waiting
             }
             aria-label={t(
-              voice.review ? "voiceCapture.sendText" : "composer.send",
+              voice.review
+                ? "voiceCapture.sendText"
+                : pendingFiles.length
+                  ? "composer.sendFiles"
+                  : "composer.send",
             )}
             title={codeBlock ? t("codeBlock.hint") : t("redesign.keyboardHint")}
             className={cn(
@@ -1771,29 +2122,147 @@ export function Composer({
               sendingFiles ||
               queuing ||
               admissionPending ||
+              (!!pendingReplyId && !pendingFiles.length) ||
+              (priorRejected.length >= 4 && !pendingFiles.length) ||
               (!(codeBlock ? codeBlock.code.trim() : text.trim()) &&
                 (!!voice.review || pendingFiles.length === 0))
             }
             onClick={() => {
-              send();
               ref.current?.focus();
+              send();
             }}
           >
             <SendHorizontal className="h-4 w-4" />
             {voice.review && t("voiceCapture.sendText")}
           </Button>
         </div>
-        {sendRejected ? (
+        {recalled && (
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="max-h-16 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere]">
+              {recalled}
+            </span>
+            <Button
+              type="button"
+              size="sm"
+              ref={appendButton}
+              data-testid="append-recalled"
+              onClick={() => {
+                const next = text ? text + "\n" + recalled : recalled;
+                setDraftText(next);
+                onDraftChange?.(next);
+                setRecalled(null);
+                ref.current?.focus();
+              }}
+            >
+              {t("composer.appendRecalled")}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setRecalled(null);
+                ref.current?.focus();
+              }}
+            >
+              {t("common.cancel")}
+            </Button>
+          </div>
+        )}
+        {priorRejected.length >= 4 && (
+          <p role="alert">{t("composer.recoverFirst")}</p>
+        )}
+        {priorRejected.map((candidate) => (
+          <details
+            key={JSON.stringify([candidate.text, candidate.protection])}
+            className="max-h-28 overflow-y-auto text-xs"
+          >
+            <summary className="cursor-pointer">
+              {t("composer.previousNotQueued")} ·{" "}
+              {t(
+                candidate.protection === "authenticate"
+                  ? "protectedMessage.modeVerify"
+                  : candidate.protection === "click"
+                    ? "protectedMessage.open"
+                    : "protectedMessage.normal",
+              )}
+            </summary>
+            <textarea
+              readOnly
+              aria-label={t("composer.previousNotQueued")}
+              value={candidate.text}
+              className="w-full bg-background"
+              onFocus={(event) => event.currentTarget.select()}
+            />
+            <button
+              type="button"
+              className="mr-4 underline"
+              disabled={
+                !!codeBlock || !!voice.review || queuing || admissionPending
+              }
+              onClick={() => {
+                const next = text
+                  ? text + "\n" + candidate.text
+                  : candidate.text;
+                // Never weaken either draft when combining two messages.
+                if (
+                  candidate.protection &&
+                  (!protection || candidate.protection === "authenticate")
+                ) {
+                  setProtection(candidate.protection);
+                  onProtectionChange?.(candidate.protection);
+                }
+                setDraftText(next);
+                onDraftChange?.(next);
+                setPriorRejected((old) =>
+                  old.filter((value) => value !== candidate),
+                );
+                setSendRejected(false);
+                ref.current?.focus();
+              }}
+            >
+              {t("composer.appendRecalled")}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPriorRejected((old) =>
+                  old.filter((value) => value !== candidate),
+                );
+                if (priorRejected.length === 1 && sendRejected === "previous")
+                  setSendRejected(false);
+                ref.current?.focus();
+              }}
+            >
+              {t("common.dismiss")}
+            </button>
+          </details>
+        ))}
+        {sendingFiles ? (
+          <p
+            role="status"
+            className="mt-1.5 min-h-4 text-right text-[11px] text-muted-foreground"
+          >
+            {t("composer.staging")}
+          </p>
+        ) : (sendRejected &&
+            (sendRejected === "previous" ||
+              sendRejected.text === text.trim())) ||
+          recovery.sendFailed ||
+          recovery.fileFailure ? (
           <p
             role="alert"
             className="mt-1.5 min-h-4 text-right text-[11px] text-destructive"
           >
             {t(
-              sendRejected === "partial"
-                ? "composer.partialHandoff"
-                : sendRejected === "previous"
-                  ? "composer.previousNotQueued"
-                  : "composer.notQueued",
+              recovery.fileFailure?.reason ??
+                (recovery.fileFailure?.partial
+                  ? "composer.partialHandoff"
+                  : recovery.fileFailure
+                    ? "composer.fileNotQueued"
+                    : sendRejected === "previous"
+                      ? "composer.previousNotQueued"
+                      : "composer.notQueued"),
             )}
           </p>
         ) : queuing || admissionPending ? (
@@ -1991,6 +2460,9 @@ function AttachmentChoices({
               )}
             </div>
           )}
+          <p className="px-3 py-1 text-xs text-muted-foreground">
+            {t("composer.pickerHandoff")}
+          </p>
           {[
             {
               action: file,

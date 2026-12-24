@@ -1,11 +1,17 @@
+import type { AppSettings } from "@/lib/types";
 import type { ComponentType } from "react";
 import type { SettingsCategory } from "./model";
 import type { SettingsController } from "./useSettingsController";
 
 export type SettingsPageProps = {
   controller: SettingsController;
-  onDraftChange: (draft: boolean) => void;
+  limitDraft?: string;
+  onLimitSaving?: (saving: boolean) => void;
+  onLimitDraft?: (value: string | undefined) => void;
+  presetDraft: AppSettings["privacy_level"] | null;
+  onDraftChange: (draft: AppSettings["privacy_level"] | null) => void;
   onAgentSettings: () => void;
+  onVisibility: () => void;
   onNotifications: () => void;
 };
 type Page = ComponentType<SettingsPageProps>;

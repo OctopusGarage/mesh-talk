@@ -223,6 +223,27 @@ it("preserves call and ringtone controls in the notification page", async () => 
   expect(mocks.preview).toHaveBeenLastCalledWith("digital");
 });
 
+it("does not restart preview after Stop while a ringtone save is pending", async () => {
+  controller.settings!.calls_enabled = true;
+  const save = defer<boolean>();
+  mocks.update.mockReturnValueOnce(save.promise);
+  await render();
+  const select = host.querySelector<HTMLSelectElement>("#setting-ringtone")!;
+  await act(async () => {
+    select.value = "digital";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await act(async () =>
+    select
+      .parentElement!.querySelector<HTMLButtonElement>(
+        'button[aria-label="Stop preview"]',
+      )!
+      .click(),
+  );
+  await act(async () => save.resolve(true));
+  expect(mocks.preview).not.toHaveBeenCalled();
+});
+
 it("updates keep-awake and workday schedule preferences from remote access settings", async () => {
   vi.mocked(isLinuxDesktop).mockReturnValue(false);
   vi.mocked(supportsLinkedInputHost).mockReturnValue(true);
@@ -344,7 +365,21 @@ it("updates selected schedule weekdays from remote access settings", async () =>
     const saturday = host.querySelector<HTMLInputElement>(
       "#setting-remote-schedule-day-6",
     );
-    expect(saturday).not.toBeNull();
+    expect(saturday?.closest("label")?.textContent).toContain("Sat");
+    const start = host.querySelector<HTMLInputElement>(
+      "#setting-remote-schedule-start",
+    )!;
+    update.mockClear();
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(start, "20:00");
+      start.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(update).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("Start must be earlier");
+
     await act(async () => saturday!.click());
     expect(update).toHaveBeenLastCalledWith(
       {
@@ -431,6 +466,25 @@ it("renders no controls until account settings are known", async () => {
   await render();
   expect(host.textContent).toBe("");
   expect(mocks.check).not.toHaveBeenCalled();
+});
+
+it("stops ringtone preview without modifying the saved preference", async () => {
+  controller.settings!.calls_enabled = true;
+  const stop = vi.fn();
+  mocks.preview.mockReturnValueOnce(stop);
+  await render();
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('button[aria-label="Preview"]')!
+      .click(),
+  );
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('button[aria-label="Stop preview"]')!
+      .click(),
+  );
+  expect(stop).toHaveBeenCalledOnce();
+  expect(controller.update).not.toHaveBeenCalled();
 });
 
 it("stops a previous ringtone preview on replay and retires it on account change", async () => {
@@ -521,26 +575,6 @@ it("selects a built-in message tone and maps the original chime to the legacy em
     expect(select.value).toBe(id);
     expect(select.options).toHaveLength(9);
   }
-});
-
-it("previews a selected message tone before its preference save completes", async () => {
-  controller.settings!.notifications = true;
-  const save = defer<boolean>();
-  mocks.update.mockReturnValue(save.promise);
-  await render();
-  const select = host.querySelector<HTMLSelectElement>(
-    "#setting-message-tone",
-  )!;
-  await act(async () => {
-    select.value = "glass";
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-  });
-  expect(mocks.messagePlay).toHaveBeenLastCalledWith("glass", false);
-  expect(mocks.update).toHaveBeenLastCalledWith(
-    { message_tone: "glass" },
-    "notifications",
-  );
-  await act(async () => save.resolve(true));
 });
 
 it("switches local profiles without replacing an imported clip or changing calls", async () => {
@@ -730,6 +764,33 @@ it("explains a window-only selection and clears the alert on explicit retry", as
     });
     const [, windowSelect, visitSelect] = host.querySelectorAll("select");
     expect(windowSelect.value).toBe("8");
+    const duration = host.querySelectorAll("select")[1]!;
+    const remember = Array.from(host.querySelectorAll("button")).find(
+      (b) => b.textContent === "Allow control after restart",
+    )!;
+    const [displays, consent] = host.querySelectorAll<HTMLInputElement>(
+      'input[type="checkbox"]',
+    );
+    const setWindow = async (value: string) =>
+      act(async () => {
+        duration.value = value;
+        duration.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    expect(consent.disabled).toBe(true);
+    expect(remember.disabled).toBe(true);
+    await setWindow("0");
+    expect(remember.disabled).toBe(true);
+    expect(consent.disabled).toBe(true);
+    await act(async () => displays.click());
+    expect(remember.disabled).toBe(true);
+    expect(consent.disabled).toBe(false);
+    await act(async () => consent.click());
+    expect(remember.disabled).toBe(false);
+    await setWindow("24");
+    expect(displays.checked).toBe(false);
+    expect(consent.checked).toBe(false);
+    expect(remember.disabled).toBe(true);
+
     expect(visitSelect.value).toBe("10");
     await act(async () => {
       windowSelect.value = "24";

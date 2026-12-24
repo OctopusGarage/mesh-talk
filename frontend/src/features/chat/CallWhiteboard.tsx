@@ -8,7 +8,10 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
-import { useCallWhiteboard } from "@/store/callWhiteboard";
+import {
+  useCallWhiteboard,
+  type WhiteboardDrawing,
+} from "@/store/callWhiteboard";
 import { captureChatOwnership, useChat } from "@/store/chat";
 import { rosterProjection } from "@/lib/rosterProjection";
 import { shortId } from "@/lib/format";
@@ -23,10 +26,14 @@ import {
 } from "./attachments/whiteboardSnapshot";
 
 export function CallWhiteboard({
+  onStrokeChange,
+  pendingLabel,
   onCollapse,
   hidden,
   incomingControls,
 }: {
+  onStrokeChange?: (pending: boolean) => void;
+  pendingLabel?: { value: string; change: (value: string) => void };
   onCollapse: () => void;
   hidden?: boolean;
   incomingControls?: (saving: boolean) => ReactNode;
@@ -42,21 +49,36 @@ export function CallWhiteboard({
       (rosterProjection(s.peers).contactForAccount(peer)?.name ||
         shortId(peer, 12)),
   );
+  const objects = useCallWhiteboard((s) => s.objects);
   const ended = phase === "ended";
   const connectionLost = useCallWhiteboard((s) => s.connectionLost);
   const live = useRef(false);
   const busyRef = useRef(false);
+  const [unsentStroke, setUnsentStroke] = useState<WhiteboardDrawing | null>(
+    null,
+  );
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<
     "previewError" | "saveError" | "sendError" | "saved" | "sent" | null
   >(null);
   const [preview, setPreview] = useState<{
+    objects: typeof objects;
     blob: Blob;
     url: string;
     current: () => boolean;
   } | null>(null);
   const [savedPath, setSavedPath] = useState("");
   const [sent, setSent] = useState(false);
+  const [exported, setExported] = useState<typeof objects>();
+  const exportedMarks = exported === objects && (!!savedPath || sent);
+  const covered = exportedMarks && !pendingLabel?.value.trim() && !unsentStroke;
+  useEffect(() => {
+    setPreview(null);
+    setSavedPath("");
+    setSent(false);
+    setFeedback(null);
+    setExported(undefined);
+  }, [boardId, phase]);
   useEffect(() => {
     live.current = true;
     return () => {
@@ -70,7 +92,7 @@ export function CallWhiteboard({
     [preview],
   );
 
-  const run = async (action: "preview" | "send" | "save") => {
+  const run = async (action: "preview" | "send" | "save" | "savePrevious") => {
     if (busyRef.current) return;
     const lease = captureChatOwnership();
     const current = () =>
@@ -88,15 +110,23 @@ export function CallWhiteboard({
         const blob = await renderWhiteboardSnapshot(artwork);
         if (current()) {
           setSent(false);
-          setPreview({ blob, url: URL.createObjectURL(blob), current });
+          setPreview({
+            objects,
+            blob,
+            url: URL.createObjectURL(blob),
+            current,
+          });
         }
-      } else if (action === "save") {
+      } else if (action === "save" || action === "savePrevious") {
         const blob =
-          preview?.blob ??
+          (action === "save" ? preview?.blob : undefined) ??
           (artwork && (await renderWhiteboardSnapshot(artwork)));
         if (!blob || !current()) return;
         const path = await saveWhiteboardSnapshot(blob, current);
         if (path && current()) {
+          setExported(
+            action === "savePrevious" ? objects : (preview?.objects ?? objects),
+          );
           setSavedPath(path);
           setFeedback("saved");
         }
@@ -105,12 +135,14 @@ export function CallWhiteboard({
           (await sendWhiteboardSnapshot(preview.blob, peer, current)) &&
           current()
         ) {
+          setExported(preview.objects);
           setFeedback("sent");
           setSent(true);
-        }
+        } else if (current()) setFeedback("sendError");
       }
     } catch {
-      if (current()) setFeedback(`${action}Error`);
+      if (current())
+        setFeedback(action === "savePrevious" ? "saveError" : `${action}Error`);
     } finally {
       busyRef.current = false;
       if (live.current) setBusy(false);
@@ -125,6 +157,16 @@ export function CallWhiteboard({
         <CallWhiteboardPicture />
       </section>
     );
+  const unplaced = ended && pendingLabel?.value && (
+    <label className="block px-3 pb-2 text-xs">
+      {t("whiteboard.unplaced")}
+      <input
+        readOnly
+        className="mt-1 w-full rounded border bg-background p-2"
+        value={pendingLabel.value}
+      />
+    </label>
+  );
   const notice = feedback && (
     <p
       role={feedback.endsWith("Error") ? "alert" : "status"}
@@ -137,16 +179,18 @@ export function CallWhiteboard({
     <>
       {incomingControls && (
         <div className="space-y-2 p-4">
-          {!savedPath && !sent && (
+          {!covered && (
             <p className="text-sm">{t("whiteboard.incomingHint")}</p>
           )}
+          {unplaced}
+          {unsentStroke && <p role="alert">{t("whiteboard.localStroke")}</p>}
           {notice}
           <div className="flex flex-wrap items-center justify-center gap-2">
-            {!savedPath && !sent && (
+            {!exportedMarks && objects.length > 0 && (
               <Button
                 variant="secondary"
                 disabled={busy}
-                onClick={() => void run("save")}
+                onClick={() => void run("savePrevious")}
               >
                 <Download />
                 {t("whiteboard.savePrevious")}
@@ -172,19 +216,16 @@ export function CallWhiteboard({
               disabled={busy}
               onClick={useCallWhiteboard.getState().dismiss}
             >
-              {t(
-                sent || feedback === "saved"
-                  ? "whiteboard.close"
-                  : "whiteboard.discard",
-              )}
+              {t(covered ? "whiteboard.close" : "whiteboard.discard")}
             </Button>
           ) : (
             <>
               <Button
                 size="sm"
                 variant="ghost"
+                data-board-action="collapse"
                 onClick={onCollapse}
-                disabled={busy}
+                disabled={busy || !!unsentStroke}
               >
                 <ChevronDown />
                 {t("whiteboard.collapse")}
@@ -192,7 +233,7 @@ export function CallWhiteboard({
               <Button
                 size="sm"
                 variant="ghost"
-                disabled={busy}
+                disabled={busy || !!unsentStroke}
                 onClick={useCallWhiteboard.getState().end}
               >
                 {t("whiteboard.end")}
@@ -205,7 +246,7 @@ export function CallWhiteboard({
             {t("whiteboard.retention")}
           </p>
         )}
-        {preview ? (
+        {preview && (
           <>
             <img
               src={preview.url}
@@ -243,26 +284,38 @@ export function CallWhiteboard({
               </Button>
             </div>
           </>
-        ) : (
-          <>
-            <CallWhiteboardCanvas
-              svgRef={svg}
-              peerName={name || undefined}
-              readOnly={ended}
-            />
-            <div className="flex justify-end px-3 pb-2">
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={busy}
-                onClick={() => void run("preview")}
-              >
-                <ImageIcon />
-                {t("whiteboard.export")}
-              </Button>
-            </div>
-          </>
         )}
+        <div className={preview ? "hidden" : "contents"}>
+          <CallWhiteboardCanvas
+            pendingLabel={pendingLabel}
+            unsent={unsentStroke}
+            onUnsentStroke={(stroke) => {
+              setUnsentStroke(stroke);
+              onStrokeChange?.(!!stroke);
+            }}
+            key={boardId}
+            svgRef={svg}
+            peerName={name || undefined}
+            readOnly={ended}
+          />
+          <div className="flex justify-end px-3 pb-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={busy}
+              onClick={() => void run("preview")}
+            >
+              <ImageIcon />
+              {t("whiteboard.export")}
+            </Button>
+          </div>
+        </div>
+        {ended && unsentStroke && (
+          <p role="alert" className="px-3 py-2 text-sm">
+            {t("whiteboard.localStroke")}
+          </p>
+        )}
+        {!incomingControls && unplaced}
         {ended && connectionLost && (
           <p role="status" className="px-3 pb-2 text-sm">
             {t("whiteboard.lost")}

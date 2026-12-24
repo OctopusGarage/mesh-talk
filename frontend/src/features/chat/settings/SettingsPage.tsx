@@ -63,7 +63,12 @@ export function SettingsPage({
         <button
           type="button"
           className="underline"
-          onClick={() => setAttempt((n) => n + 1)}
+          onClick={(event) => {
+            event.currentTarget
+              .closest<HTMLElement>("#settings-category-panel")
+              ?.focus({ preventScroll: true });
+            setAttempt((n) => n + 1);
+          }}
         >
           {t("common.retry")}
         </button>

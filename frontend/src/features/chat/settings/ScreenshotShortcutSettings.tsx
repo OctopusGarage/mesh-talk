@@ -45,6 +45,7 @@ export function ScreenshotShortcutSettings({
   useEffect(() => {
     if (!recording) return;
     let current = true;
+    let paused = false;
     const lease = captureOwner();
     const owner = useSettings.getState().owner;
     const reconcileAbandonedPause = () => {
@@ -61,6 +62,7 @@ export function ScreenshotShortcutSettings({
     // Release OS ownership first, so recording an existing global chord reaches the field.
     void (owner ? screenshotShortcutsApi.pause(owner) : Promise.resolve()).then(
       () => {
+        paused = true;
         if (current) setRecordingReady(true);
         else reconcileAbandonedPause();
       },
@@ -75,6 +77,7 @@ export function ScreenshotShortcutSettings({
       current = false;
       if (useSettings.getState().owner === owner)
         useSettings.setState({ screenshotRecording: false });
+      if (paused) reconcileAbandonedPause();
     };
   }, [recording]);
 
@@ -187,7 +190,9 @@ export function ScreenshotShortcutSettings({
               title={title}
               desc={t(
                 active
-                  ? "screenshot.shortcuts.recordingHint"
+                  ? recordingReady
+                    ? "screenshot.shortcuts.recordingHint"
+                    : "screenshot.shortcuts.checking"
                   : speech
                     ? "voiceCapture.holdHint"
                     : draft
@@ -195,7 +200,7 @@ export function ScreenshotShortcutSettings({
                       : "screenshot.shortcuts.bindingHint",
               )}
               control={
-                <div className="flex max-w-full items-center gap-1">
+                <div className="flex max-w-full flex-wrap items-center justify-end gap-1">
                   <Button
                     id={id}
                     aria-describedby={`${id}-help`}
@@ -204,9 +209,10 @@ export function ScreenshotShortcutSettings({
                     disabled={c.saving || !c.settings}
                     data-shortcut-recording={active ? "" : undefined}
                     aria-pressed={active}
-                    className="min-w-32 border-input text-[12px] tabular-nums"
+                    className="h-auto min-h-8 min-w-0 max-w-full whitespace-normal break-words border-input text-[12px] tabular-nums"
                     aria-busy={active && !recordingReady}
-                    onClick={() => {
+                    onClick={(event) => {
+                      event.currentTarget.focus();
                       setRecordingReady(false);
                       setRecording(active ? null : action);
                       setProblem(null);
@@ -294,13 +300,17 @@ export function ScreenshotShortcutSettings({
       <div className="flex flex-wrap items-center justify-between gap-2 py-2">
         <p aria-live="polite" className="text-[12px] text-muted-foreground">
           {t(
-            value.global
-              ? pending
-                ? "screenshot.shortcuts.checking"
-                : registration.global_active
-                  ? "screenshot.shortcuts.globalActive"
-                  : "screenshot.shortcuts.globalInactive"
-              : "screenshot.shortcuts.appOnly",
+            recording
+              ? recordingReady
+                ? "screenshot.shortcuts.ready"
+                : "screenshot.shortcuts.checking"
+              : value.global
+                ? pending
+                  ? "screenshot.shortcuts.checking"
+                  : registration.global_active
+                    ? "screenshot.shortcuts.globalActive"
+                    : "screenshot.shortcuts.globalInactive"
+                : "screenshot.shortcuts.appOnly",
           )}
         </p>
         <Button

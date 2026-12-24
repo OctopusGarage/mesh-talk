@@ -271,6 +271,23 @@ it("preserves the original mutation error when canonical reload also fails", asy
     "Could not retire instructions",
   );
   expect(host.textContent).not.toContain("Node stopped");
+  expect(host.textContent).toContain(i18n.t("agentAccess.unconfirmed"));
+  expect(
+    host.querySelector<HTMLButtonElement>("#setting-local-agent-access")!
+      .disabled,
+  ).toBe(true);
+  expect(host.querySelector("#agent-grant-review")).toBeNull();
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[data-testid="retry-agent-access"]')!
+      .click(),
+  );
+  expect(
+    host
+      .querySelector("#setting-local-agent-access")!
+      .getAttribute("aria-checked"),
+  ).toBe("true");
+  expect(host.textContent).not.toContain(i18n.t("agentAccess.unconfirmed"));
 });
 
 it("discards mutation completion after the settings identity changes", async () => {
@@ -719,6 +736,9 @@ it("does not renew after a cancelled verification", async () => {
     expires_at_ms: 1,
   };
   await render();
+  expect(host.querySelector("#agent-grant-review")?.textContent).toContain(
+    "Release team",
+  );
   mocks.set.mockRejectedValueOnce({
     kind: "authentication-canceled",
     message: "Verification canceled",
@@ -750,6 +770,12 @@ it("does not apply a duration draft during retry or ordinary scope edits", async
     select.value = "persistent";
     select.dispatchEvent(new Event("change", { bubbles: true }));
   });
+  expect(host.querySelector("#agent-renew-duration")?.textContent).toBe(
+    i18n.t("agentAccess.persistent"),
+  );
+  expect(host.querySelector("#agent-grant-review")?.textContent).toContain(
+    i18n.t("agentAccess.oneHour"),
+  );
   const retry = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
     (button) => button.textContent === i18n.t("contactVisibility.retry"),
   )!;
@@ -828,4 +854,23 @@ it("counts listed conversations separately from the authorization limit", async 
       ?.textContent,
   ).toContain("0 / 2 selected");
   expect(host.textContent).toContain(i18n.t("agentAccess.scopeHint"));
+});
+it("distinguishes pausing access from clearing all grants", async () => {
+  access = {
+    ...access,
+    enabled: true,
+    running: true,
+    destinations: [destination],
+  };
+  await render();
+  expect(host.textContent).toContain(i18n.t("agentAccess.accessChanges"));
+  expect(host.textContent).toContain(i18n.t("agentAccess.scopeHint"));
+  const clear = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
+    (button) => button.textContent === i18n.t("agentAccess.clearScope"),
+  )!;
+  await act(async () => clear.click());
+  expect(mocks.set).toHaveBeenCalledWith("alice", false, []);
+  expect(
+    host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked,
+  ).toBe(false);
 });

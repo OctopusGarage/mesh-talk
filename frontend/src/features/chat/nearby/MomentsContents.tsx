@@ -83,6 +83,7 @@ function Recipient({ account, device }: { account: string; device: string }) {
 }
 
 export default function MomentsContents({
+  editorPosition,
   refreshCursor,
   text,
   images,
@@ -164,8 +165,28 @@ export default function MomentsContents({
     if (draft && enteringDraft.current && editor.current) {
       enteringDraft.current = false;
       editor.current.focus();
+      const saved = editorPosition.current;
+      if (saved && saved.request === request && request) {
+        editor.current.setSelectionRange(
+          saved.start,
+          saved.end,
+          saved.direction,
+        );
+        editor.current.scrollTop = saved.top;
+      }
     }
-  }, [draft]);
+    const area = editor.current;
+    return () => {
+      if (draft && area)
+        editorPosition.current = {
+          request,
+          start: area.selectionStart,
+          end: area.selectionEnd,
+          direction: area.selectionDirection,
+          top: area.scrollTop,
+        };
+    };
+  }, [draft, editorPosition, request]);
   const [sync, setSync] = useState(false);
   const [error, setError] = useState("");
   const privacy = usePrivacy((state) => state.snapshot);
@@ -225,8 +246,14 @@ export default function MomentsContents({
   const anchor = useRef<{ key: string; top: number } | null>(null);
   function rememberPost() {
     const pane = panel.current;
+    if (
+      !pane ||
+      awaitingFeed.current ||
+      !pane.querySelector("article[data-post]")
+    )
+      return;
     anchor.current = null;
-    if (!pane || !pane.scrollTop) return;
+    if (!pane.scrollTop) return;
     const top = pane.getBoundingClientRect().top;
     for (const post of pane.querySelectorAll<HTMLElement>(
       "article[data-post]",

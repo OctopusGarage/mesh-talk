@@ -56,7 +56,7 @@ function legacyChannel(): UpdateChannel | null {
 }
 
 let loading: Promise<boolean> | null = null;
-let cancelRequested = false;
+let activeDownload: { cancelled: boolean } | null = null;
 
 /** Keep a running download observable when About is closed and reopened. */
 export const useUpdates = create<UpdateState>((set, get) => ({
@@ -167,7 +167,8 @@ export const useUpdates = create<UpdateState>((set, get) => ({
       get().phase !== "ready"
     )
       return;
-    cancelRequested = false;
+    const attempt = { cancelled: false };
+    activeDownload = attempt;
     set({
       phase: "downloading",
       canceling: false,
@@ -179,18 +180,26 @@ export const useUpdates = create<UpdateState>((set, get) => ({
     try {
       const download = await (
         release.automatic_install ? updates.prepare : updates.download
-      )(release.latest_version, (progress) => set({ progress }), get().channel);
-      if (cancelRequested) {
+      )(
+        release.latest_version,
+        (progress) => {
+          if (activeDownload === attempt) set({ progress });
+        },
+        get().channel,
+      );
+      if (attempt.cancelled) {
         set({ phase: "ready", download: null, canceling: false, error: null });
         return;
       }
       set({ download, phase: "downloaded", canceling: false });
     } catch (cause) {
       set({
-        error: cancelRequested ? null : errorMessage(cause),
+        error: attempt.cancelled ? null : errorMessage(cause),
         phase: "ready",
         canceling: false,
       });
+    } finally {
+      if (activeDownload === attempt) activeDownload = null;
     }
   },
   install: async () => {
@@ -218,11 +227,14 @@ export const useUpdates = create<UpdateState>((set, get) => ({
   },
   cancel: async () => {
     if (get().phase !== "downloading" || get().canceling) return;
-    cancelRequested = true;
+    const attempt = activeDownload;
+    if (!attempt) return;
+    attempt.cancelled = true;
     set({ canceling: true });
     try {
       await updates.cancel();
     } catch (cause) {
+      if (attempt !== activeDownload) return;
       // The user's cancellation also withdraws permission to install, even if
       // the native cancellation request cannot be delivered.
       set({ error: errorMessage(cause), canceling: false });

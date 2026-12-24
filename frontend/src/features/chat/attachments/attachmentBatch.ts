@@ -5,6 +5,11 @@ export class AttachmentBatchError extends Error {
   constructor(
     readonly cause: unknown,
     readonly handedOffCount: number,
+    readonly reason?:
+      | "protectedMessage.unsupported"
+      | "protectedMessage.imageTooLarge"
+      | "composer.pasteTooLarge",
+    readonly invalidIndex?: number,
   ) {
     super(errorMessage(cause));
     this.name = "AttachmentBatchError";

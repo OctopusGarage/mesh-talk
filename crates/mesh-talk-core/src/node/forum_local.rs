@@ -521,7 +521,7 @@ impl Node {
         let more = crate::node::catalog::take_page(&mut rows, 32);
         Ok((
             rows.into_iter()
-                .map(Self::nearby_saved_projection)
+                .map(|(row, enabled)| Self::nearby_saved_projection(row, enabled))
                 .collect(),
             more,
         ))
@@ -537,8 +537,7 @@ impl Node {
         };
         let enabled =
             author != self.account_id() && self.forum_store.saved_carry_enabled(&row.latest)?;
-        let mut item = Self::nearby_saved_projection(row);
-        item.post.carry = enabled.then_some(true);
+        let mut item = Self::nearby_saved_projection(row, enabled);
         if item.markdown
             && let Some(body) = item.body.as_deref()
         {
@@ -547,7 +546,10 @@ impl Node {
         Ok(Some(item))
     }
 
-    fn nearby_saved_projection(row: super::forum_store::favorites::SavedPost) -> NearbyFavorite {
+    fn nearby_saved_projection(
+        row: super::forum_store::favorites::SavedPost,
+        enabled: bool,
+    ) -> NearbyFavorite {
         let markdown = row
             .saved
             .as_ref()
@@ -567,7 +569,7 @@ impl Node {
         };
         let mut post = NearbyPost::from(ForumEntry {
             carrier: None,
-            carry: None,
+            carry: enabled.then_some(true),
             markdown,
             summary,
             owned: false,

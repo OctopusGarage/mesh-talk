@@ -39,8 +39,11 @@ test("a channel can be hidden and restored locally", async ({ page }) => {
   await page.getByRole("menuitem", { name: "Hide channel" }).click();
   await expect(row).not.toBeVisible();
   await page.getByText("Hidden channels (1)").click();
-  await page.getByRole("button", { name: "Restore" }).click();
+  await page
+    .getByRole("button", { name: "Restore · team", exact: true })
+    .press("Enter");
   await expect(row).toBeVisible();
+  await expect(row).toBeFocused();
 });
 
 test("the owner transfers ownership before leaving", async ({ page }) => {
