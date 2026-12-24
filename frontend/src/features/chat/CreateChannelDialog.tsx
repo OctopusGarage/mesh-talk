@@ -29,6 +29,7 @@ import { channelInviteAccounts } from "./channelMemberProjection";
 import { peerAccountKey } from "@/lib/rosterProjection";
 import { displayIdentity } from "@/lib/displayIdentity";
 import { VirtualRosterList } from "./VirtualRosterList";
+import { CompatibilityNotice } from "./CompatibilityNotice";
 
 import {
   type Lifetime,
@@ -425,48 +426,28 @@ export function CreateChannelDialog({
             </Button>
           </div>
         )}
-        {createError && (
-          <div
-            role="alert"
-            data-testid="create-channel-error"
-            className={cn(
-              "space-y-2 rounded-md border p-3 text-xs",
-              compatibilityError
-                ? "border-amber-300/70 bg-amber-50 text-amber-950 dark:border-amber-700/60 dark:bg-amber-950/20 dark:text-amber-100"
-                : "border-destructive/30 text-destructive",
-            )}
-          >
-            <p className="break-words">{createError}</p>
-            {compatibilityError && (
-              <>
-                <p>{t("createChannel.compatibilityHelp")}</p>
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => {
-                      void refreshRoster();
-                    }}
-                  >
-                    {t("createChannel.refreshContacts")}
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => {
-                      setSelected({});
-                      inviteHeading.current?.focus();
-                    }}
-                  >
-                    {t("createChannel.chooseDifferentMembers")}
-                  </Button>
-                </div>
-              </>
-            )}
-          </div>
-        )}
+        {createError &&
+          (compatibilityError ? (
+            <CompatibilityNotice
+              message={createError}
+              help={t("createChannel.compatibilityHelp")}
+              refreshLabel={t("createChannel.refreshContacts")}
+              chooseLabel={t("createChannel.chooseDifferentMembers")}
+              onRefresh={() => void refreshRoster()}
+              onChoose={() => {
+                setSelected({});
+                inviteHeading.current?.focus();
+              }}
+            />
+          ) : (
+            <p
+              role="alert"
+              data-testid="create-channel-error"
+              className="break-words text-xs text-destructive"
+            >
+              {createError}
+            </p>
+          ))}
         <div className="flex justify-end gap-2">
           <Button variant="ghost" disabled={busy} onClick={requestClose}>
             {t("common.cancel")}
