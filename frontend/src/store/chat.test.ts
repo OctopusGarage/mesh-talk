@@ -41,6 +41,19 @@ import { useAvatars } from "./avatars";
 import { useDrafts } from "./drafts";
 import type { PersonalConversationState } from "@/lib/types";
 
+it("promotes compatibility errors passed through the shared chat error channel", () => {
+  useChat.setState({ compatibilityNotice: null });
+  useChat
+    .getState()
+    .setError(
+      "account invitation compatibility: capability unavailable; update the invited client",
+    );
+  expect(useChat.getState().compatibilityNotice).toMatchObject({
+    reason: "outdated",
+  });
+  useChat.setState({ compatibilityNotice: null, error: null });
+});
+
 function committedGroupMessage(
   id: string,
   group: string,

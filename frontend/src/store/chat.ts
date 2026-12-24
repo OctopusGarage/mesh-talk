@@ -56,6 +56,7 @@ import { createChannelRefresh } from "./channelRefresh";
 import { chat } from "@/lib/api/chat";
 import { contactPolicy, favorites as favoritesApi } from "@/lib/api/contacts";
 import { errorMessage } from "@/lib/error";
+import { clientCompatibilityIssue } from "@/lib/clientCompatibility";
 import { useSettings } from "./settings";
 import { createMessageAlert, bindActionSounds } from "@/lib/ringtones";
 import { subscribeNodeEvents } from "@/lib/events";
@@ -1151,7 +1152,13 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
         .reconcileCommitted(status)
         .catch(() => {});
   },
-  setError: (msg) => rawSet({ error: msg }),
+  setError: (msg) => {
+    const compatibility = clientCompatibilityIssue(msg);
+    rawSet({
+      error: msg,
+      ...(compatibility ? { compatibilityNotice: compatibility } : {}),
+    });
+  },
 
   resetForLock: () => {
     resetOutgoingMediaPreviews();
