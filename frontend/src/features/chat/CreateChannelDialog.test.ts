@@ -47,19 +47,11 @@ const state = vi.hoisted(() => ({
   setCompatibilityNotice: vi.fn(),
   setCompatibilityIssues: vi.fn(),
 }));
-const compatibilityProbe = vi.hoisted(() => ({
-  check: vi
-    .fn()
-    .mockResolvedValue([{ account_id: "einstein", status: "supported" }]),
-}));
 vi.mock("@/store/chat", () => ({
   useChat: (select: (s: typeof state) => unknown) => select(state),
 }));
 vi.mock("@/store/contactPolicy", () => ({
   useContactPolicy: (select: (s: unknown) => unknown) => select(state.policy),
-}));
-vi.mock("@/lib/api/chat", () => ({
-  chat: { checkChannelInviteCompatibility: compatibilityProbe.check },
 }));
 vi.mock("@/components/ui/dialog", () => {
   const Wrapper = ({ children }: { children: ReactNode }) =>
@@ -144,48 +136,77 @@ it.each([false, true])(
   },
 );
 
-it("blocks creation when the capability probe reports an outdated member", async () => {
-  const host = document.createElement("div");
-  document.body.append(host);
-  const root = createRoot(host);
-  try {
-    compatibilityProbe.check.mockResolvedValueOnce([
-      { account_id: "einstein", status: "outdated" },
-    ]);
-    state.createChannel.mockResolvedValue(true);
-    await act(async () => root.render(createElement(CreateChannelDialog)));
-    await act(async () =>
-      host
-        .querySelector<HTMLButtonElement>('button[aria-pressed="false"]')!
-        .click(),
-    );
-    const input = host.querySelector("input")!;
-    Object.getOwnPropertyDescriptor(
-      HTMLInputElement.prototype,
-      "value",
-    )!.set!.call(input, "Needs upgrade");
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-    await act(async () =>
-      [...host.querySelectorAll("button")]
-        .find((button) => button.textContent === "Create")!
-        .click(),
-    );
-    expect(state.createChannel).not.toHaveBeenCalled();
-    expect(state.setCompatibilityNotice).toHaveBeenCalledWith(
-      expect.objectContaining({ reason: "outdated" }),
-    );
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain(
-      "older client",
-    );
-  } finally {
-    compatibilityProbe.check.mockResolvedValue([
-      { account_id: "einstein", status: "supported" },
-    ]);
-    await act(async () => root.unmount());
-    host.remove();
-    state.createChannel.mockReset();
-  }
-});
+it.each([false, true])(
+  "preserves selection through a failed handshake and retry (multiple: %s)",
+  async (multiple) => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const peers = state.peers;
+    if (multiple)
+      state.peers = [
+        ...peers,
+        { ...peers[0], user_id: "second", account_id: "second" },
+      ];
+    state.setCompatibilityIssues.mockClear();
+    try {
+      state.createChannel
+        .mockRejectedValueOnce({
+          kind: "compatibility",
+          message: "account invitation compatibility: verification unavailable",
+        })
+        .mockResolvedValueOnce(true);
+      await act(async () => root.render(createElement(CreateChannelDialog)));
+      await act(async () => {
+        host
+          .querySelectorAll<HTMLButtonElement>('button[aria-pressed="false"]')
+          .forEach((button) => button.click());
+        const input = host.querySelector("input")!;
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )!.set!.call(input, "Team");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      const submit = () =>
+        act(async () => {
+          [...host.querySelectorAll("button")]
+            .find((button) => button.textContent === "Create")!
+            .click();
+        });
+      await submit();
+      expect(state.createChannel).toHaveBeenCalledOnce();
+      expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+        "could not be confirmed",
+      );
+      expect(host.querySelector('[role="alert"]')?.textContent).not.toMatch(
+        /update|older client/i,
+      );
+      expect(state.setCompatibilityNotice).not.toHaveBeenCalled();
+      if (multiple) expect(state.setCompatibilityIssues).not.toHaveBeenCalled();
+      else
+        expect(state.setCompatibilityIssues).toHaveBeenCalledWith(
+          ["einstein"],
+          expect.objectContaining({ reason: "temporarily_unavailable" }),
+        );
+      await submit();
+      expect(state.createChannel).toHaveBeenCalledTimes(2);
+      expect(state.createChannel.mock.calls[1]).toEqual(
+        state.createChannel.mock.calls[0],
+      );
+      expect(state.setCompatibilityIssues).toHaveBeenLastCalledWith(
+        state.createChannel.mock.calls[0][1],
+        null,
+      );
+      expect(host.querySelector('[role="alert"]')).toBeNull();
+    } finally {
+      state.peers = peers;
+      await act(async () => root.unmount());
+      host.remove();
+      state.createChannel.mockReset();
+    }
+  },
+);
 
 it("does not merge different accounts just because their nicknames match", () => {
   const peers = state.peers;

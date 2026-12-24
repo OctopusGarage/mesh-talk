@@ -1203,7 +1203,6 @@ function OwnedLinkDeviceDialog({
           {linkCompatibility && (
             <CompatibilityNotice
               message={t("linkDevice.credentialsUpgrade")}
-              help={t("createChannel.compatibilityHelp")}
               refreshLabel={t("linkDevice.refreshDevices")}
               onRefresh={() => void refreshDevices()}
               chooseLabel={t("createChannel.checkForUpdate")}

@@ -15,7 +15,7 @@ export function CompatibilityNotice({
   className,
 }: {
   message: string;
-  help: string;
+  help?: string;
   refreshLabel: string;
   chooseLabel?: string;
   onRefresh: () => void;
@@ -35,7 +35,7 @@ export function CompatibilityNotice({
       )}
     >
       <p className="break-words">{message}</p>
-      <p>{help}</p>
+      {help && <p>{help}</p>}
       <div className="flex flex-wrap gap-2">
         <Button variant="outline" size="sm" onClick={onRefresh}>
           {refreshLabel}

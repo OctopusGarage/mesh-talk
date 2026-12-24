@@ -2282,7 +2282,7 @@
     "compatibilityError": "No se pudo crear el canal porque un miembro necesita actualizar su cliente o no se pudo verificar ahora.",
     "compatibilityHelp": "Pide al miembro que actualice y abra el cliente, y vuelve a intentarlo. También puedes actualizar los contactos o elegir otros miembros.",
     "compatibility": {
-      "outdated": "No se pudo crear el canal porque un miembro usa un cliente antiguo.",
+      "outdated": "No se pudo crear el canal porque el cliente de un miembro no admite este formato de invitación.",
       "offline": "No se pudo crear el canal porque un miembro está temporalmente desconectado.",
       "unreachable": "No se pudo crear el canal porque no se puede contactar con un miembro ahora.",
       "identity_changed": "No se pudo crear el canal porque cambió la identidad de un miembro. Actualiza los contactos e inténtalo de nuevo.",

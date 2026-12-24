@@ -13,7 +13,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { IdentityCrest } from "@/components/identity";
 import { useChat } from "@/store/chat";
-import { peerCompatibilityStatus } from "@/lib/clientCompatibility";
+import { freshCompatibilityIssue } from "@/lib/clientCompatibility";
 import {
   presenceLabel,
   presenceStatus,
@@ -93,7 +93,9 @@ function MemberProfileContent({
   const registrationOrigins = memberRegistrationOrigins(presence);
   const name = identity.name;
   const accountId = identity.accountId;
-  const rosterPeer = peers.find((peer) => peer.account_id === accountId);
+  const issue = accountId
+    ? freshCompatibilityIssue(compatibilityByAccount[accountId])
+    : undefined;
 
   return (
     <Dialog open onOpenChange={onOpenChange}>
@@ -127,14 +129,9 @@ function MemberProfileContent({
           <p className="mt-2 pl-[68px] text-xs text-muted-foreground">
             {presenceLabel(presence, t)}
           </p>
-          {rosterPeer && (
+          {issue && (
             <p className="mt-1 pl-[68px] text-xs text-muted-foreground">
-              {t(
-                `compatibility.status.${peerCompatibilityStatus(
-                  rosterPeer,
-                  accountId ? compatibilityByAccount[accountId] : undefined,
-                )}`,
-              )}
+              {t(`compatibility.status.${issue.reason}`)}
             </p>
           )}
         </div>

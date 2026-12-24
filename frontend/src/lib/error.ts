@@ -68,23 +68,6 @@ export function errorKind(e: unknown): CommandErrorKind | null {
   return isCommandError(e) ? e.kind : null;
 }
 
-/** Errors which mean that an account cannot participate in the current protocol. */
-export function isClientCompatibilityError(e: unknown): boolean {
-  if (
-    errorKind(e) === "compatibility" ||
-    errorKind(e) === "link-upgrade-required"
-  )
-    return true;
-  const message = errorMessage(e).toLowerCase();
-  return (
-    message.includes("compatible client") ||
-    message.includes("updated client") ||
-    message.includes("account invitation verification") ||
-    message.includes("capability unavailable") ||
-    message.includes("history paging")
-  );
-}
-
 export function isVerificationCanceled(e: unknown): boolean {
   return errorKind(e) === "authentication-canceled";
 }

@@ -15,6 +15,8 @@ const presenceState = vi.hoisted(() => ({
 const { chatState, policyState, serialPoll } = vi.hoisted(() => ({
   serialPoll: vi.fn(),
   chatState: {
+    compatibilityNotice: null as
+      import("@/lib/clientCompatibility").ClientCompatibilityIssue | null,
     active: null as null | { kind: string; id: string; name: string },
     unread: { "account:alice": 2 },
     pendingUnknownUnread: {},
@@ -1269,4 +1271,28 @@ it("restores the reading row after inserts above it and falls back to pixels aft
   row.remove();
   restoreWorkspacePosition(pane, saved);
   expect(pane.scrollTop).toBe(140);
+});
+
+it("keeps a global route failure independent of channel creation and updates", () => {
+  chatState.compatibilityNotice = {
+    reason: "unreachable",
+    retryable: true,
+    canChooseDifferentMembers: true,
+  };
+  try {
+    const host = document.createElement("div");
+    host.innerHTML = renderToStaticMarkup(createElement(Sidebar));
+    const notice = host.querySelector('[data-testid="compatibility-summary"]')!;
+    expect(notice.textContent).toContain(
+      i18n.t("compatibility.status.unreachable"),
+    );
+    expect(notice.textContent).not.toContain(
+      i18n.t("createChannel.checkForUpdate"),
+    );
+    expect(notice.textContent).not.toContain(
+      i18n.t("createChannel.compatibility.unreachable"),
+    );
+  } finally {
+    chatState.compatibilityNotice = null;
+  }
 });

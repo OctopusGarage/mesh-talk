@@ -2,33 +2,23 @@ import { describe, expect, it } from "vitest";
 import {
   CLIENT_COMPATIBILITY_TTL_MS,
   clientCompatibilityIssue,
-  compatibilityIssueFromStatus,
   freshCompatibilityIssue,
   peerCompatibilityStatus,
 } from "./clientCompatibility";
 
 describe("client compatibility guidance", () => {
-  it("keeps the capability probe statuses actionable", () => {
-    expect(compatibilityIssueFromStatus("offline")).toMatchObject({
-      reason: "offline",
-      retryable: true,
-      canChooseDifferentMembers: true,
-    });
-    expect(compatibilityIssueFromStatus("outdated")).toMatchObject({
-      reason: "outdated",
-      retryable: true,
-      canChooseDifferentMembers: true,
-    });
-    expect(compatibilityIssueFromStatus("identity_changed")).toMatchObject({
-      reason: "identity_changed",
-      retryable: true,
-      canChooseDifferentMembers: false,
-    });
-    expect(compatibilityIssueFromStatus("unknown")).toMatchObject({
-      reason: "temporarily_unavailable",
-      retryable: true,
-      canChooseDifferentMembers: true,
-    });
+  it.each([
+    ["unsupported invitation version", "outdated"],
+    ["identity changed", "identity_changed"],
+    ["offline", "offline"],
+    ["unreachable", "unreachable"],
+  ])("maps the invitation failure %s", (message, reason) => {
+    expect(
+      clientCompatibilityIssue({
+        kind: "compatibility",
+        message: "account invitation compatibility: " + message,
+      }),
+    ).toMatchObject({ reason });
   });
 
   it("recognizes legacy capability failures from structured and plain errors", () => {
@@ -38,7 +28,7 @@ describe("client compatibility guidance", () => {
         message:
           "account invitation compatibility: capability unavailable; update the invited client",
       }),
-    ).toMatchObject({ reason: "outdated" });
+    ).toMatchObject({ reason: "temporarily_unavailable" });
     expect(
       clientCompatibilityIssue(
         new Error("remote history paging requires a newer client"),
@@ -48,7 +38,18 @@ describe("client compatibility guidance", () => {
       clientCompatibilityIssue(
         new Error("account invitation compatibility: offline or unreachable"),
       ),
-    ).toMatchObject({ reason: "offline" });
+    ).toMatchObject({ reason: "unreachable" });
+  });
+
+  it("requires explicit offline presence on every device of the account", () => {
+    expect(peerCompatibilityStatus([{ online: false }, { online: true }])).toBe(
+      "unknown",
+    );
+    expect(peerCompatibilityStatus([{ online: false }, {}])).toBe("unknown");
+    expect(peerCompatibilityStatus([])).toBe("unknown");
+    expect(
+      peerCompatibilityStatus([{ online: false }, { online: false }]),
+    ).toBe("offline");
   });
 
   it("expires roster observations without changing the peer fallback", () => {
@@ -72,14 +73,14 @@ describe("client compatibility guidance", () => {
     ).toBeUndefined();
     expect(
       peerCompatibilityStatus(
-        { account_id: "account", online: true },
+        [{ online: true }],
         { issue, observedAt },
         observedAt,
       ),
     ).toBe("outdated");
     expect(
       peerCompatibilityStatus(
-        { account_id: "account", online: false },
+        [{ online: false }],
         { issue, observedAt },
         observedAt + CLIENT_COMPATIBILITY_TTL_MS + 1,
       ),

@@ -26,10 +26,13 @@ parent-child ownership contract.
 
 Protocol capability failures use the stable `compatibility` command error and a
 shared renderer reason model. Feature modules surface the same compatibility
-notice and update entry point. The capability probe matrix distinguishes
-supported, offline, outdated, identity-changed and unknown results. Unknown
-capability is presented as unconfirmed, while offline and unreachable remain
-distinct. A UI observation never grants a protocol capability. New features
+notice with recovery actions appropriate to the operation. Account group
+creation authenticates all targets once inside the core's shared deadline.
+A missing route or an unanswered handshake cannot establish an old client.
+Only an authenticated incompatible reply warrants version guidance. Never
+attribute a batch failure to every selected account. Session observations
+are advisory and successful creation clears them for the selected accounts.
+New features
 must add their capability requirement to the shared model and provide an
 explicit oldest-supported-client regression before blocking or downgrading an
 operation. History paging rejection uses the same notice and update path, so

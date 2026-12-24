@@ -1505,6 +1505,13 @@
     {
       "id": "frontend-channel-actions",
       "paths": [
+        "frontend/src/features/chat/CreateChannelDialog.tsx",
+        "frontend/src/features/chat/CreateChannelDialog.test.ts",
+        "frontend/src/features/chat/CompatibilityNotice.tsx",
+        "frontend/src/lib/clientCompatibility.ts",
+        "frontend/src/lib/clientCompatibility.test.ts",
+        "frontend/src/lib/error.ts",
+        "frontend/src/lib/error.test.ts",
         "frontend/src/store/channelActions.ts",
         "frontend/src/store/channelActions.test.ts",
         "frontend/src/features/chat/MembersDialog.tsx",
@@ -1520,6 +1527,9 @@
         "frontend/src/lib/types.ts"
       ],
       "frontend": [
+        "src/features/chat/CreateChannelDialog.test.ts",
+        "src/lib/clientCompatibility.test.ts",
+        "src/lib/error.test.ts",
         "src/store/channelActions.test.ts",
         "src/features/chat/MembersDialog.test.ts",
         "src/features/chat/channelPermissions.test.ts",

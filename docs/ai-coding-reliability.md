@@ -850,6 +850,14 @@ expired preflight has no partial durable mutation. Examples live in
 [privacy runtime tests](../crates/mesh-talk-core/src/node/privacy_runtime_tests.rs)
 and [group invitation tests](../crates/mesh-talk-core/src/node/account_group/tests.rs).
 
+Keep required verification inside the operation's deadline. A renderer
+probe that repeats the same network work before submission bypasses that
+budget. Exercise a dropped handshake followed by a successful retry in
+`new_account_group_retries_a_dropped_handshake_without_claiming_an_old_client`.
+The [creation dialog tests](../frontend/src/features/chat/CreateChannelDialog.test.ts)
+check that a batch failure preserves the selection without assigning blame
+to every participant.
+
 For request/reply negotiation over periodically refreshed routes, budget each
 delivery leg and remote processing separately from media stall detection.
 Exercise a valid reply after both refresh waits. The group voice fanout browser

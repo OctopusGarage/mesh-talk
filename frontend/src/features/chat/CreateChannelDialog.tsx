@@ -18,11 +18,8 @@ import { cn } from "@/lib/utils";
 import { errorMessage } from "@/lib/error";
 import {
   clientCompatibilityIssue,
-  compatibilityIssueFromStatus,
-  compatibilityStatusMessage,
+  peerCompatibilityStatus,
 } from "@/lib/clientCompatibility";
-import { chat } from "@/lib/api/chat";
-import { peerCompatibilityStatus } from "@/lib/clientCompatibility";
 import {
   fadeSlideUp,
   listStagger,
@@ -33,7 +30,7 @@ import { useChat } from "@/store/chat";
 import { useContactPolicy } from "@/store/contactPolicy";
 import { visiblePeers } from "@/lib/contactVisibility";
 import { channelInviteAccounts } from "./channelMemberProjection";
-import { peerAccountKey } from "@/lib/rosterProjection";
+import { peerAccountKey, rosterProjection } from "@/lib/rosterProjection";
 import { displayIdentity } from "@/lib/displayIdentity";
 import { VirtualRosterList } from "./VirtualRosterList";
 import { CompatibilityNotice } from "./CompatibilityNotice";
@@ -109,7 +106,6 @@ export function CreateChannelDialog({
   const animatePeers = motionOK && peers.length <= MAX_STAGGER_ITEMS;
   const createChannel = useChat((s) => s.createChannel);
   const refreshRoster = useChat((s) => s.refreshRoster);
-  const setCompatibilityNotice = useChat((s) => s.setCompatibilityNotice);
   const setCompatibilityIssues = useChat((s) => s.setCompatibilityIssues);
 
   const [lifetime, setLifetime] = useState<Lifetime>(() =>
@@ -196,35 +192,17 @@ export function CreateChannelDialog({
     setCreateError(null);
     setBusy(true);
     try {
-      const probe = chat.checkChannelInviteCompatibility;
-      if (probe) {
-        try {
-          const checks = await probe(ids);
-          const failed = checks.find((check) => check.status !== "supported");
-          if (failed) {
-            const status =
-              failed.status === "supported" ? "unknown" : failed.status;
-            const issue = compatibilityIssueFromStatus(status);
-            setCompatibilityIssue(issue);
-            setCompatibilityNotice(issue);
-            setCompatibilityIssues([failed.account_id], issue);
-            throw new Error(compatibilityStatusMessage(status));
-          }
-        } catch (error) {
-          if (clientCompatibilityIssue(error)) throw error;
-          // Creation performs its own authoritative check when preflight is unavailable.
-        }
-      }
       const created = await (rule
         ? createChannel(title, ids, rule)
         : createChannel(title, ids));
       if (!created) return;
+      setCompatibilityIssues(ids, null);
       close();
     } catch (error) {
       const issue = clientCompatibilityIssue(error);
       setCompatibilityIssue(issue);
-      setCompatibilityNotice(issue);
-      if (issue) setCompatibilityIssues(ids, issue);
+      // An unscoped failure cannot identify one member of a larger selection.
+      if (issue && ids.length === 1) setCompatibilityIssues(ids, issue);
       setCreateError(
         issue
           ? t("createChannel.compatibilityError")
@@ -424,10 +402,10 @@ export function CreateChannelDialog({
                         <span className="block text-[11px] text-muted-foreground">
                           {t(
                             `createChannel.peerStatus.${peerCompatibilityStatus(
-                              p,
-                              p.account_id
-                                ? compatibilityByAccount[p.account_id]
-                                : undefined,
+                              rosterProjection(
+                                rawPeers,
+                              ).contactDevicesForAccount(key),
+                              compatibilityByAccount[key],
                             )}`,
                           )}
                         </span>
@@ -475,14 +453,18 @@ export function CreateChannelDialog({
                 `createChannel.compatibility.${compatibilityIssue.reason}`,
                 { defaultValue: createError },
               )}
-              help={t("createChannel.compatibilityHelp")}
+              help={
+                compatibilityIssue.reason === "outdated"
+                  ? t("createChannel.compatibilityHelp")
+                  : undefined
+              }
               refreshLabel={t("createChannel.refreshContacts")}
               chooseLabel={t("createChannel.chooseDifferentMembers")}
               onRefresh={() => void refreshRoster()}
               onChoose={
                 compatibilityIssue.canChooseDifferentMembers
                   ? () => {
-                      setSelected({});
+                      setCreateError(null);
                       inviteHeading.current?.focus();
                     }
                   : undefined

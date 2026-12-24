@@ -860,13 +860,13 @@ export function Sidebar({
       {compatibilityNotice && (
         <CompatibilityNotice
           testId="compatibility-summary"
-          message={t(
-            `createChannel.compatibility.${compatibilityNotice.reason}`,
-            { defaultValue: t("createChannel.compatibilityError") },
-          )}
-          help={t("createChannel.compatibilityHelp")}
+          message={t(`compatibility.status.${compatibilityNotice.reason}`)}
           refreshLabel={t("createChannel.refreshContacts")}
-          chooseLabel={t("createChannel.checkForUpdate")}
+          chooseLabel={
+            compatibilityNotice.reason === "outdated"
+              ? t("createChannel.checkForUpdate")
+              : undefined
+          }
           onRefresh={() => void refreshRoster()}
           onChoose={() =>
             window.dispatchEvent(new Event("mesh-talk:open-about"))

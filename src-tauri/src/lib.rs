@@ -591,7 +591,6 @@ pub fn run_tauri_configured(
                 crate::chat_commands::react_account,
                 crate::chat_commands::list_channels,
                 crate::chat_commands::create_channel,
-                crate::chat_commands::check_channel_invite_compatibility,
                 crate::chat_commands::add_channel_member,
                 crate::chat_commands::remove_channel_member,
                 crate::chat_commands::remove_channel_account_members,

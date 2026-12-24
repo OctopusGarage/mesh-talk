@@ -495,6 +495,16 @@ it("does not refresh or navigate after creation outlives the session", async () 
   expect(s.refreshRoster).not.toHaveBeenCalled();
   expect(s.open).not.toHaveBeenCalled();
 });
+it("discards a verification failure from a retired session", async () => {
+  const s = session();
+  s.commands.createChannel.mockRejectedValueOnce({
+    kind: "compatibility",
+    message: "unreachable",
+  });
+  const pending = s.actions.createChannel("New", ["device"]);
+  s.relogin();
+  expect(await pending).toBe(false);
+});
 it("reports a failed refresh without presenting creation as retryable", async () => {
   const s = session();
   s.refreshRoster.mockRejectedValueOnce(new Error("offline"));

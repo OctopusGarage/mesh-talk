@@ -45,8 +45,7 @@ it("promotes compatibility errors passed through the shared chat error channel",
   useChat.setState({ compatibilityNotice: null });
   useChat.getState().setError({
     kind: "compatibility",
-    message:
-      "account invitation compatibility: capability unavailable; update the invited client",
+    message: "account invitation compatibility: unsupported invitation version",
   });
   expect(useChat.getState().compatibilityNotice).toMatchObject({
     reason: "outdated",

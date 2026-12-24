@@ -151,15 +151,6 @@ pub(in crate::node) fn expected_invitation(
 }
 impl Node {
     /// One authenticated account-target resolver for creation and later invitations.
-    pub async fn check_account_invitation_target(
-        &self,
-        target_account_id: &str,
-    ) -> Result<(), NodeError> {
-        self.verified_account_invitation_target(target_account_id)
-            .await
-            .map(|_| ())
-    }
-
     pub(in crate::node) async fn verified_account_invitation_target(
         &self,
         target_account_id: &str,
@@ -180,12 +171,16 @@ impl Node {
         peers.sort_by_key(|peer| peer.public.user_id());
         if peers.is_empty() {
             return Err(NodeError::Channel(
-                "account invitation compatibility: offline or unreachable".into(),
+                "account invitation compatibility: unreachable".into(),
             ));
         }
-        let mut verified = None;
+        // No reply also covers timeouts and failed authentication. Only a
+        // verified reply can establish an identity or format mismatch.
+        let mut identity_changed = false;
+        let mut incompatible = false;
+        let mut unconfirmed = false;
         for peer in peers {
-            if let Some((
+            let Some((
                 crate::node::channel_account_bootstrap::AccountGroupResponse::Capability {
                     version,
                     ..
@@ -194,23 +189,28 @@ impl Node {
             )) = self
                 .query_account_groups_verified(&peer, AccountGroupRequest::Capability)
                 .await
-                && version == 1
-                && proof.public() == peer.public
-                && proof.valid_presence()
-                && !proof.post_office
-                && proof.account_id().as_deref() == Some(target_account_id)
-                && proof.account_cert.is_some()
-            {
-                verified = Some(proof);
-                break;
+            else {
+                unconfirmed = true;
+                continue;
+            };
+            if proof.post_office || proof.account_cert.is_none() {
+                unconfirmed = true;
+            } else if proof.account_id().as_deref() != Some(target_account_id) {
+                identity_changed = true;
+            } else if version != 1 {
+                incompatible = true;
+            } else {
+                return Ok(proof);
             }
         }
-        verified.ok_or_else(|| {
-            NodeError::Channel(
-                "account invitation compatibility: capability unavailable; update the invited client"
-                    .into(),
-            )
-        })
+        let message = if identity_changed {
+            "account invitation compatibility: identity changed; refresh contacts and retry"
+        } else if incompatible && !unconfirmed {
+            "account invitation compatibility: unsupported invitation version"
+        } else {
+            "account invitation compatibility: verification unavailable"
+        };
+        Err(NodeError::Channel(message.into()))
     }
     pub(in crate::node) async fn prepare_invitation_assets(
         &self,

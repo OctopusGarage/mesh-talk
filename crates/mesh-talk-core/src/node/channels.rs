@@ -2867,7 +2867,9 @@ impl Node {
             })
             .await
             .map_err(|_| {
-                NodeError::Channel("account invitation verification timed out".into())
+                NodeError::Channel(
+                    "account invitation compatibility: verification timed out".into(),
+                )
             })??;
         let own = self.own_group_proof();
         bindings.insert(self.account.public().ed25519_pub, own.clone());
@@ -3151,9 +3153,7 @@ impl Node {
                 .routing_peer(&new_member.user_id())
                 .filter(|peer| peer.public == new_member)
                 .ok_or_else(|| {
-                    NodeError::Channel(
-                        "account invitation compatibility: offline or unreachable".into(),
-                    )
+                    NodeError::Channel("account invitation compatibility: unreachable".into())
                 })?;
             let Some((
                 super::channel_account_bootstrap::AccountGroupResponse::Capability {
@@ -3169,8 +3169,7 @@ impl Node {
                 .await
             else {
                 return Err(NodeError::Channel(
-                    "the invited account needs a compatible client before joining this group"
-                        .into(),
+                    "account invitation compatibility: verification unavailable".into(),
                 ));
             };
             if peer.account_id != proof.account_id() {

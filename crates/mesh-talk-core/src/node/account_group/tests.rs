@@ -713,17 +713,53 @@ async fn new_group_invites_one_account_and_starts_with_account_owner_authority()
     }
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn new_account_group_retries_a_dropped_handshake_without_claiming_an_old_client() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = node(&dir.path().join("owner"), &Account::generate());
+    let peer = node(&dir.path().join("peer"), &Account::generate());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let privacy = dir.path().join("privacy");
+    std::fs::create_dir_all(&privacy).unwrap();
+    configure(&peer, &privacy, address.port());
+    owner.roster.lock().unwrap().update(
+        &peer.signed_announce("member", address.port()),
+        address.ip(),
+        &owner.user_id(),
+    );
+    let invite = || {
+        owner.create_account_channel_invited_if("Team", vec![peer.account_id()], |commit| commit())
+    };
+    let (result, _) = cold_account_setup(async {
+        tokio::join!(invite(), async { drop(listener.accept().await.unwrap()) })
+    })
+    .await
+    .expect("the invitation must dial the advertised route");
+    assert!(
+        matches!(result, Err(crate::node::NodeError::Channel(message)) if message == "account invitation compatibility: verification unavailable")
+    );
+    assert!(owner.list_channels().unwrap().is_empty());
+
+    let server = inbound_server(peer.clone(), listener);
+    let group = invite().await.unwrap();
+    assert_eq!(
+        owner.account_group_projection(group).unwrap().invited.len(),
+        1
+    );
+    server.abort();
+}
+
 #[tokio::test]
 async fn new_account_group_rejects_unknown_binding_and_retired_admission_before_creation() {
     let dir = tempfile::tempdir().unwrap();
     let owner = node(dir.path(), &Account::generate());
     let unknown = Account::generate().account_id();
-    assert!(
-        owner
-            .create_account_channel_invited_if("unknown", vec![unknown], |commit| commit())
-            .await
-            .is_err()
-    );
+    let error = owner
+        .create_account_channel_invited_if("unknown", vec![unknown], |commit| commit())
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("unreachable"), "{error}");
     assert!(
         owner
             .create_account_channel_invited_if("retired", vec![], |_| Err(
@@ -757,16 +793,15 @@ async fn new_account_group_rejects_a_route_whose_authenticated_account_changed()
         &owner.user_id(),
     );
     let server = inbound_server(peer, listener);
-    assert!(
-        owner
-            .create_account_channel_invited_if(
-                "Must not invite a replacement account",
-                vec![advertised_account.account_id()],
-                |commit| commit(),
-            )
-            .await
-            .is_err()
-    );
+    let error = owner
+        .create_account_channel_invited_if(
+            "Must not invite a replacement account",
+            vec![advertised_account.account_id()],
+            |commit| commit(),
+        )
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("identity changed"), "{error}");
     assert!(owner.list_channels().unwrap().is_empty());
     server.abort();
 }
@@ -807,7 +842,9 @@ async fn new_account_group_preflight_has_one_deadline_and_creates_no_partial_gro
     )
     .await
     .expect("all target verification must share one authentication deadline");
-    assert!(matches!(result, Err(crate::node::NodeError::Channel(_))));
+    assert!(
+        matches!(result, Err(crate::node::NodeError::Channel(message)) if message == "account invitation compatibility: verification timed out")
+    );
     assert!(
         !committed.get(),
         "expired verification must not enter host admission"
