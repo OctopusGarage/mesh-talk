@@ -17,6 +17,7 @@ import { IdentityCrest } from "@/components/identity";
 import { cn } from "@/lib/utils";
 import { errorMessage } from "@/lib/error";
 import { clientCompatibilityIssue } from "@/lib/clientCompatibility";
+import { chat } from "@/lib/api/chat";
 import { peerCompatibilityStatus } from "@/lib/clientCompatibility";
 import {
   fadeSlideUp,
@@ -191,6 +192,32 @@ export function CreateChannelDialog({
     setCreateError(null);
     setBusy(true);
     try {
+      const probe = chat.checkChannelInviteCompatibility;
+      if (probe) {
+        try {
+          const checks = await probe(ids);
+          const failed = checks.find((check) => check.status !== "supported");
+          if (failed) {
+            const detail =
+              failed.status === "offline"
+                ? "account invitation compatibility: offline or unreachable"
+                : failed.status === "outdated"
+                  ? "account invitation compatibility: capability unavailable; update the invited client"
+                  : "account invitation compatibility: capability unavailable";
+            const issue = clientCompatibilityIssue({
+              kind: "compatibility",
+              message: detail,
+            });
+            setCompatibilityIssue(issue);
+            setCompatibilityNotice(issue);
+            if (issue) setCompatibilityIssues([failed.account_id], issue);
+            throw new Error(detail);
+          }
+        } catch (error) {
+          if (clientCompatibilityIssue(error)) throw error;
+          // Creation performs its own authoritative check when preflight is unavailable.
+        }
+      }
       const created = await (rule
         ? createChannel(title, ids, rule)
         : createChannel(title, ids));

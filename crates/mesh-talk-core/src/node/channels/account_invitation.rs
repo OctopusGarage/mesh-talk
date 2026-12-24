@@ -151,6 +151,15 @@ pub(in crate::node) fn expected_invitation(
 }
 impl Node {
     /// One authenticated account-target resolver for creation and later invitations.
+    pub async fn check_account_invitation_target(
+        &self,
+        target_account_id: &str,
+    ) -> Result<(), NodeError> {
+        self.verified_account_invitation_target(target_account_id)
+            .await
+            .map(|_| ())
+    }
+
     pub(in crate::node) async fn verified_account_invitation_target(
         &self,
         target_account_id: &str,

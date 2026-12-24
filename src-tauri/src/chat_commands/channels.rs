@@ -14,6 +14,43 @@ pub struct AccountGroupAccessInfo {
 }
 
 #[derive(Serialize)]
+pub struct ChannelInviteCompatibility {
+    pub account_id: String,
+    pub status: &'static str,
+}
+
+#[tauri::command]
+pub async fn check_channel_invite_compatibility(
+    app: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+    member_account_ids: Vec<String>,
+) -> Result<Vec<ChannelInviteCompatibility>, CommandError> {
+    let admission = RuntimeAdmission::capture_current(&app, &state)?;
+    admission
+        .detached(move |runtime, admission| {
+            Box::pin(async move {
+                let node = admission.checked(runtime, || Ok(runtime.handle()))?;
+                let mut results = Vec::with_capacity(member_account_ids.len());
+                for account_id in member_account_ids {
+                    let status = match node.check_account_invitation_target(&account_id).await {
+                        Ok(()) => "supported",
+                        Err(error) if error.to_string().contains("offline or unreachable") => {
+                            "offline"
+                        }
+                        Err(error) if error.to_string().contains("capability unavailable") => {
+                            "outdated"
+                        }
+                        Err(_) => "unknown",
+                    };
+                    results.push(ChannelInviteCompatibility { account_id, status });
+                }
+                Ok(results)
+            })
+        })
+        .await
+}
+
+#[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum AccountGroupExecutionInfo {
     Local,
