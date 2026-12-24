@@ -137,7 +137,10 @@ export function ForwardedCollectionPreview({
           <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
         </button>
       </DialogTrigger>
-      <DialogContent frame="browser" className="min-w-0 overflow-x-hidden">
+      <DialogContent
+        frame="workspace"
+        className="min-w-0 max-w-[min(90vw,80rem)] overflow-x-hidden"
+      >
         <DialogHeader>
           <DialogTitle>{t("messageForwarding.recordTitle")}</DialogTitle>
           <DialogDescription>
@@ -145,7 +148,7 @@ export function ForwardedCollectionPreview({
           </DialogDescription>
         </DialogHeader>
         <ol
-          className="max-h-[60vh] divide-y overflow-y-auto"
+          className="min-h-0 divide-y overflow-y-auto"
           data-testid="forwarded-collection-messages"
         >
           {collection.messages.map((item, index) => (
