@@ -435,6 +435,7 @@ mod protected_projection_tests {
                 recalled: false,
                 recalled_text: None,
                 sticker: None,
+                forwarded: None,
             });
             let json = serde_json::to_value(item).unwrap();
             assert_eq!(json.get("received_via").and_then(|v| v.as_str()), expected);
@@ -467,6 +468,7 @@ mod protected_projection_tests {
             recalled: true,
             recalled_text: Some(b"protected secret".to_vec()),
             sticker: None,
+            forwarded: None,
             file_message_aliases: vec![mesh_talk_core::eventlog::EventId::new([3; 32])],
         });
         let json = serde_json::to_value(&item).unwrap();
