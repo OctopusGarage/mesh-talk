@@ -291,6 +291,15 @@ it("requires both apps to upgrade for shared credentials without offering a hist
   expect(feedback.textContent).toContain("Update Mesh-Talk on both devices");
   expect(feedback.textContent).toContain("login name and password");
   expect(feedback.textContent).not.toContain("Keep history off");
+  const compatibilityNotice = dialog()!.querySelector(
+    '[data-testid="compatibility-notice"]',
+  );
+  expect(compatibilityNotice?.textContent).toContain(
+    "Update Mesh-Talk on both devices",
+  );
+  expect(compatibilityNotice?.textContent).toContain(
+    "Check for client updates",
+  );
   expect(auth.adoptLinkedAccount).not.toHaveBeenCalled();
 });
 

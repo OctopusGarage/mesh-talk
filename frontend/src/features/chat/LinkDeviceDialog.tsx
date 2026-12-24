@@ -34,6 +34,7 @@ import type {
   SyncCategory,
 } from "@/lib/api/chat";
 import { errorKind, errorMessage, isVerificationCanceled } from "@/lib/error";
+import { clientCompatibilityIssue } from "@/lib/clientCompatibility";
 import { copySensitiveText } from "@/lib/sensitiveClipboard";
 import { shortId } from "@/lib/format";
 import { isContactPeer } from "@/lib/contactVisibility";
@@ -44,6 +45,7 @@ import { useCopyFeedback } from "./useCopyFeedback";
 import { useSerialPoll } from "./useSerialPoll";
 import { useChat } from "@/store/chat";
 import { useAuth } from "@/store/auth";
+import { CompatibilityNotice } from "./CompatibilityNotice";
 
 const DEVICE_SYNC_REFRESH_MS = 5_000;
 
@@ -267,6 +269,7 @@ function OwnedLinkDeviceDialog({
     null,
   );
   const [loginStatusFailed, setLoginStatusFailed] = useState(false);
+  const linkCompatibility = clientCompatibilityIssue(linkError);
 
   useEffect(() => {
     if (linkError !== null)
@@ -1196,6 +1199,18 @@ function OwnedLinkDeviceDialog({
                 </p>
               </details>
             </div>
+          )}
+          {linkCompatibility && (
+            <CompatibilityNotice
+              message={t("linkDevice.credentialsUpgrade")}
+              help={t("createChannel.compatibilityHelp")}
+              refreshLabel={t("linkDevice.refreshDevices")}
+              onRefresh={() => void refreshDevices()}
+              chooseLabel={t("createChannel.checkForUpdate")}
+              onChoose={() =>
+                window.dispatchEvent(new Event("mesh-talk:open-about"))
+              }
+            />
           )}
           <details className="text-xs text-muted-foreground">
             <DisclosureSummary className="cursor-pointer py-1">
