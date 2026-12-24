@@ -18,6 +18,7 @@ const MSG_MAGIC: &[u8] = b"MTB1";
 const MSG_MAGIC_V2: &[u8] = b"MTB2";
 const MSG_MAGIC_V3: &[u8] = b"MTB3";
 const MTB3_V_FORWARDED_COLLECTION: u8 = 1;
+const FORWARDED_UPGRADE_NOTICE: &[u8] = b"This message requires a newer Mesh Talk version to view";
 /// `MTB2` body version that carries the optional `sticker` field (text + reply_to + sticker).
 const MTB2_V_STICKER: u8 = 1;
 
@@ -265,6 +266,11 @@ impl MessageBody {
         {
             return MessageBody::forwarded_collection(collection);
         }
+        // Never expose an unknown MTB3 frame as raw text. Older clients must show a
+        // readable upgrade notice instead of rendering binary framing as chat content.
+        if bytes.starts_with(MSG_MAGIC_V3) {
+            return MessageBody::new(FORWARDED_UPGRADE_NOTICE.to_vec(), None);
+        }
         MessageBody {
             text: bytes.to_vec(),
             reply_to: None,
@@ -448,6 +454,17 @@ mod tests {
         let encoded = body.encode();
         assert!(encoded.starts_with(b"MTB3"));
         assert_eq!(MessageBody::decode(&encoded), body);
+    }
+
+    #[test]
+    fn unknown_mtb3_shows_upgrade_notice_instead_of_binary_garbage() {
+        let body = MessageBody::forwarded_collection(ForwardedCollection {
+            title: "聊天记录".into(),
+            messages: vec![],
+        });
+        let decoded = MessageBody::decode(&body.encode());
+        assert_eq!(decoded.text, FORWARDED_UPGRADE_NOTICE);
+        assert!(decoded.forwarded.is_none());
     }
 
     #[test]
