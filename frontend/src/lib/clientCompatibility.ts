@@ -84,8 +84,9 @@ export type PeerCompatibilityStatus =
 export function peerCompatibilityStatus(
   peer: Pick<PeerInfo, "online" | "account_id">,
   known?: ClientCompatibilityObservation | ClientCompatibilityIssue,
+  now = Date.now(),
 ): PeerCompatibilityStatus {
-  const issue = freshCompatibilityIssue(known);
+  const issue = freshCompatibilityIssue(known, now);
   if (issue) return issue.reason;
   return peer.online ? "unknown" : "offline";
 }
