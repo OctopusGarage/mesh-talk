@@ -896,12 +896,11 @@ pub async fn moment_refresh(
     admission
         .detached(move |runtime, admission| {
             Box::pin(async move {
-                lifetime
-                    .during(async {
-                        let outcome = runtime.handle().refresh_moments(&device).await?;
-                        admission.checked(runtime, || Ok(outcome))
-                    })
-                    .await
+                Box::pin(lifetime.during(async {
+                    let outcome = runtime.handle().refresh_moments(&device).await?;
+                    admission.checked(runtime, || Ok(outcome))
+                }))
+                .await
             })
         })
         .await

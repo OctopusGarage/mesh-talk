@@ -4,6 +4,7 @@ use tauri::Runtime;
 use tauri_plugin_opener::OpenerExt;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[serde(rename_all = "snake_case")]
 pub enum PermissionStatus {
     Granted,

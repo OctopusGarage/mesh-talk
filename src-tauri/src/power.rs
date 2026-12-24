@@ -1,16 +1,19 @@
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 pub(crate) struct WakeLease {
     released: bool,
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 impl WakeLease {
     fn new() -> Self {
         Self { released: false }
     }
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 impl Drop for WakeLease {
     fn drop(&mut self) {
         if !self.released {
@@ -20,9 +23,11 @@ impl Drop for WakeLease {
     }
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 #[derive(Debug)]
 pub(crate) struct WakeError;
 
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 pub(crate) fn acquire() -> Result<WakeLease, WakeError> {
     manager().acquire()?;
     Ok(WakeLease::new())
@@ -41,16 +46,19 @@ pub(crate) fn configure_remote_wake(config: RemoteWakeConfig) {
     wake_scheduler().configure(config);
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 struct Manager {
     state: Mutex<State>,
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 struct State {
     holders: usize,
     assertion: Option<platform::Assertion>,
     release_generation: u64,
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 impl Manager {
     fn new() -> Self {
         Self {
@@ -106,6 +114,7 @@ impl Manager {
     }
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 fn manager() -> &'static Manager {
     static MANAGER: OnceLock<Manager> = OnceLock::new();
     MANAGER.get_or_init(Manager::new)
@@ -230,12 +239,13 @@ pub(crate) fn local_weekday_and_minute() -> Option<(u8, u16)> {
     Some((u8::try_from(local.wDayOfWeek).ok()?, minute))
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 #[cfg(test)]
 fn release_grace() -> Duration {
     Duration::from_millis(40)
 }
 
-#[cfg(not(test))]
+#[cfg(all(not(test), any(target_os = "macos", target_os = "windows")))]
 fn release_grace() -> Duration {
     Duration::from_secs(60)
 }
@@ -362,39 +372,6 @@ mod platform {
             if let Some(worker) = self.worker.take() {
                 let _ = worker.join();
             }
-        }
-    }
-}
-
-#[cfg(all(not(test), target_os = "linux"))]
-mod platform {
-    use super::WakeError;
-    use std::process::{Child, Command, Stdio};
-
-    pub(super) struct Assertion {
-        child: Child,
-    }
-
-    pub(super) fn acquire() -> Result<Assertion, WakeError> {
-        let child = Command::new("systemd-inhibit")
-            .arg("--what=sleep")
-            .arg("--mode=block")
-            .arg("--who=mesh-talk")
-            .arg("--why=remote access grant active")
-            .arg("sleep")
-            .arg("infinity")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|_| WakeError)?;
-        Ok(Assertion { child })
-    }
-
-    impl Drop for Assertion {
-        fn drop(&mut self) {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
         }
     }
 }
