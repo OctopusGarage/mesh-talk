@@ -3152,7 +3152,7 @@ impl Node {
                 .filter(|peer| peer.public == new_member)
                 .ok_or_else(|| {
                     NodeError::Channel(
-                        "the invited account must be reachable with an updated client".into(),
+                        "account invitation compatibility: offline or unreachable".into(),
                     )
                 })?;
             let Some((
@@ -3175,7 +3175,8 @@ impl Node {
             };
             if peer.account_id != proof.account_id() {
                 return Err(NodeError::Channel(
-                    "the invited account identity changed; refresh contacts and retry".into(),
+                    "account invitation compatibility: identity changed; refresh contacts and retry"
+                        .into(),
                 ));
             }
             Some(proof)
