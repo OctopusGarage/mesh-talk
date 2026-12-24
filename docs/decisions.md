@@ -3007,3 +3007,10 @@ Native WebView media and three-independent-site behavior require physical eviden
 before production-complete claims. Federation revocation remains bounded by the
 current snapshot and relay restart behavior, while short-lived TURN credentials
 converge through expiry. See [ADR 0006](adr/0006-release-evidence-and-revocation-latency.md).
+
+## Keep cross-site routes explicit and coturn site-managed
+
+Supported cross-site deployment requires a configured routed path or approved
+federation graph. Coturn is site-managed, receives short-lived device-bound
+credentials from the office issuer, and remains separate from conversation
+authority. See [ADR 0007](adr/0007-cross_site_routes_and_coturn_trust.md).
