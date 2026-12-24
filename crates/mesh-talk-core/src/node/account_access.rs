@@ -250,6 +250,293 @@ impl Node {
         })
     }
 }
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct AccessRequest {
+    account_id: String,
+    known_revision: u64,
+}
+impl AccessRequest {
+    pub(super) fn decode(bytes: &[u8]) -> Option<Self> {
+        super::wire::unframe(b"MTAR1", bytes)
+    }
+}
+#[derive(Serialize, Deserialize)]
+struct AccessResponse {
+    snapshot: Option<AccountAccessSnapshot>,
+}
+impl Node {
+    pub(super) async fn serve_account_access(
+        &self,
+        channel: &mut crate::transport::SecureChannel<tokio::net::TcpStream>,
+        request: AccessRequest,
+    ) {
+        let response = {
+            let _operation = self.privacy.gate.read().await;
+            if !channel.io_admitted()
+                || request.account_id != self.account_id()
+                || !self.certified_sibling(channel.peer_identity())
+                || !self.account_allowed(channel.peer_identity(), channel.peer_announcement())
+            {
+                return;
+            }
+            let snapshot = self
+                .account_access_snapshot()
+                .filter(|s| s.revision() > request.known_revision);
+            zeroize::Zeroizing::new(super::wire::frame(b"MTAS1", &AccessResponse { snapshot }))
+        };
+        let peer = channel.peer_identity().clone();
+        let started = std::time::Instant::now();
+        if matches!(
+            self.adaptive_control_timeout(&peer, channel.send(&response))
+                .await,
+            Some(Ok(()))
+        ) {
+            self.observe_control_exchange(channel, started);
+        }
+    }
+    async fn pull_account_access(
+        &self,
+        peer: &crate::discovery::PeerRecord,
+    ) -> Result<Option<u64>, AccountAccessSyncFailure> {
+        use AccountAccessSyncFailure as Failure;
+        if peer.account_id.as_deref() != Some(self.account_id().as_str())
+            || !self.certified_sibling(&peer.public)
+        {
+            return Err(Failure::PermissionDenied);
+        }
+        let mut channel = self
+            .privacy_dial(peer.addr, &peer.public)
+            .await
+            .map_err(|error| {
+                if matches!(error, crate::transport::TransportError::AdmissionDenied) {
+                    Failure::PermissionDenied
+                } else {
+                    Failure::Connection
+                }
+            })?;
+        let started = std::time::Instant::now();
+        let request = AccessRequest {
+            account_id: self.account_id(),
+            known_revision: self.account_access_snapshot().map_or(0, |s| s.revision()),
+        };
+        channel
+            .send(&super::wire::frame(b"MTAR1", &request))
+            .await
+            .map_err(|_| Failure::Connection)?;
+        let bytes =
+            zeroize::Zeroizing::new(channel.recv().await.map_err(|_| Failure::ResponseClosed)?);
+        let response: AccessResponse =
+            super::wire::unframe(b"MTAS1", &bytes).ok_or(Failure::UnsupportedProtocol)?;
+        {
+            let _operation = self.privacy.gate.read().await;
+            if !channel.io_admitted()
+                || !self.certified_sibling(channel.peer_identity())
+                || !self.account_allowed(channel.peer_identity(), channel.peer_announcement())
+            {
+                return Err(Failure::PermissionDenied);
+            }
+            if let Some(snapshot) = response.snapshot {
+                if !snapshot.valid_for(&self.account.public().ed25519_pub) {
+                    return Err(Failure::InvalidRecord);
+                }
+                if self
+                    .account_access
+                    .lock()
+                    .expect("account access mutex")
+                    .merge(snapshot.clone())
+                    .map_err(|_| Failure::Storage)?
+                {
+                    self.account_access_updates.send_replace(Some(snapshot));
+                }
+            }
+        }
+        self.observe_control_exchange(&channel, started);
+        Ok(self
+            .account_access_snapshot()
+            .map(|snapshot| snapshot.revision()))
+    }
+    /// The sole runtime worker uses the shared transport/control budgets. Route
+    /// changes wake it; transient failures never enter protocol-upgrade cooldown.
+    pub(super) async fn run_account_access_loop(self: std::sync::Arc<Self>) {
+        use AccountAccessSyncFailure as Failure;
+        use AccountAccessSyncPhase as Phase;
+        let mut attempts: HashMap<String, AccessRetry> = HashMap::new();
+        let mut observations = self
+            .roster
+            .lock()
+            .expect("roster mutex")
+            .subscribe_changes();
+        let mut membership = self
+            .account_devices
+            .lock()
+            .expect("account devices mutex")
+            .subscribe_membership_changes();
+        let account = self.account_id();
+        let mut reconcile = None;
+        loop {
+            if self.runtime_work.is_closed() {
+                return;
+            }
+            let mut peers = self.roster.lock().expect("roster mutex").peers();
+            peers.retain(|peer| {
+                peer.account_id.as_deref() == Some(account.as_str())
+                    && self.certified_sibling(&peer.public)
+            });
+            attempts.retain(|_, state| peers.iter().any(|peer| peer.public == state.peer.public));
+            for peer in peers {
+                if self.runtime_work.is_closed() {
+                    return;
+                }
+                let id = peer.public.user_id();
+                let binding = AccessPeerBinding::new(
+                    &peer,
+                    self.privacy
+                        .generation
+                        .load(std::sync::atomic::Ordering::SeqCst),
+                );
+                let state = attempts
+                    .entry(id.clone())
+                    .or_insert_with(|| AccessRetry::new(binding.clone()));
+                if state.peer != binding {
+                    *state = AccessRetry::new(binding);
+                }
+                if state.next > tokio::time::Instant::now() {
+                    continue;
+                }
+                let Some(permit) = self.runtime_work.admit() else {
+                    return;
+                };
+                let revision = self.account_access_snapshot().map_or(0, |s| s.revision());
+                self.set_account_access_sync_status(AccountAccessSyncStatus {
+                    device_id: id.clone(),
+                    phase: Phase::Synchronizing,
+                    revision,
+                    failure: state.failure,
+                    attempts: state.failures,
+                    retry_delay_ms: 0,
+                });
+                // The retry binding describes work inputs only; every new
+                // exchange still uses this turn's fresh PeerRecord dial route.
+                let result = self
+                    .adaptive_control_timeout(
+                        &peer.public,
+                        permit.track(self.pull_account_access(&peer)),
+                    )
+                    .await
+                    .unwrap_or(Err(Failure::Timeout));
+                let (phase, revision, delay) = match result {
+                    Ok(revision) => {
+                        state.failures = 0;
+                        state.failure = None;
+                        (
+                            if revision.is_some() {
+                                Phase::UpToDate
+                            } else {
+                                Phase::WaitingForSource
+                            },
+                            revision.unwrap_or(0),
+                            30,
+                        )
+                    }
+                    Err(reason) => {
+                        if state.failure != Some(reason) {
+                            log::warn!("Private account synchronization deferred: {reason:?}");
+                        }
+                        state.failures = state.failures.saturating_add(1);
+                        state.failure = Some(reason);
+                        let delay = match reason {
+                            Failure::UnsupportedProtocol | Failure::InvalidRecord => 60,
+                            Failure::PermissionDenied => 30,
+                            _ => match state.failures {
+                                1 => 2,
+                                2 => 5,
+                                3 => 15,
+                                _ => 30,
+                            },
+                        };
+                        (
+                            match reason {
+                                Failure::UnsupportedProtocol => Phase::Unsupported,
+                                Failure::PermissionDenied => Phase::PermissionDenied,
+                                _ => Phase::RetryScheduled,
+                            },
+                            revision,
+                            delay,
+                        )
+                    }
+                };
+                state.next = tokio::time::Instant::now() + std::time::Duration::from_secs(delay);
+                self.set_account_access_sync_status(AccountAccessSyncStatus {
+                    device_id: id,
+                    phase,
+                    revision,
+                    failure: state.failure,
+                    attempts: state.failures,
+                    retry_delay_ms: delay * 1000,
+                });
+            }
+            // Preserve short policy-generation reconciliation while a sibling
+            // is reachable. With no eligible sibling, only roster or persisted
+            // membership changes can add a target, so leave no timer armed.
+            if attempts.is_empty() {
+                reconcile = None;
+            } else {
+                reconcile.get_or_insert_with(|| {
+                    tokio::time::Instant::now() + std::time::Duration::from_secs(1)
+                });
+            }
+            tokio::select! {
+                result = observations.changed() => { if result.is_err() { return; } }
+                result = membership.changed() => { if result.is_err() { return; } }
+                _ = async {
+                    match reconcile {
+                        Some(deadline) => tokio::time::sleep_until(deadline).await,
+                        None => std::future::pending::<()>().await,
+                    }
+                } => { reconcile = None; }
+            }
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct AccessPeerBinding {
+    public: crate::identity::device::PublicIdentity,
+    account: Option<String>,
+    post_office: bool,
+    routes: crate::discovery::roster::SchedulingEndpoints,
+    generation: u64,
+}
+impl AccessPeerBinding {
+    fn new(peer: &crate::discovery::PeerRecord, generation: u64) -> Self {
+        Self {
+            public: peer.public.clone(),
+            account: peer.account_id.clone(),
+            post_office: peer.post_office,
+            routes: peer.scheduling_endpoints(),
+            generation,
+        }
+    }
+}
+
+struct AccessRetry {
+    peer: AccessPeerBinding,
+    next: tokio::time::Instant,
+    failures: u32,
+    failure: Option<AccountAccessSyncFailure>,
+}
+impl AccessRetry {
+    fn new(peer: AccessPeerBinding) -> Self {
+        Self {
+            peer,
+            next: tokio::time::Instant::now(),
+            failures: 0,
+            failure: None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -900,291 +1187,5 @@ mod tests {
         )
         .await
         .unwrap();
-    }
-}
-
-#[derive(Serialize, Deserialize)]
-pub(super) struct AccessRequest {
-    account_id: String,
-    known_revision: u64,
-}
-impl AccessRequest {
-    pub(super) fn decode(bytes: &[u8]) -> Option<Self> {
-        super::wire::unframe(b"MTAR1", bytes)
-    }
-}
-#[derive(Serialize, Deserialize)]
-struct AccessResponse {
-    snapshot: Option<AccountAccessSnapshot>,
-}
-impl Node {
-    pub(super) async fn serve_account_access(
-        &self,
-        channel: &mut crate::transport::SecureChannel<tokio::net::TcpStream>,
-        request: AccessRequest,
-    ) {
-        let response = {
-            let _operation = self.privacy.gate.read().await;
-            if !channel.io_admitted()
-                || request.account_id != self.account_id()
-                || !self.certified_sibling(channel.peer_identity())
-                || !self.account_allowed(channel.peer_identity(), channel.peer_announcement())
-            {
-                return;
-            }
-            let snapshot = self
-                .account_access_snapshot()
-                .filter(|s| s.revision() > request.known_revision);
-            zeroize::Zeroizing::new(super::wire::frame(b"MTAS1", &AccessResponse { snapshot }))
-        };
-        let peer = channel.peer_identity().clone();
-        let started = std::time::Instant::now();
-        if matches!(
-            self.adaptive_control_timeout(&peer, channel.send(&response))
-                .await,
-            Some(Ok(()))
-        ) {
-            self.observe_control_exchange(channel, started);
-        }
-    }
-    async fn pull_account_access(
-        &self,
-        peer: &crate::discovery::PeerRecord,
-    ) -> Result<Option<u64>, AccountAccessSyncFailure> {
-        use AccountAccessSyncFailure as Failure;
-        if peer.account_id.as_deref() != Some(self.account_id().as_str())
-            || !self.certified_sibling(&peer.public)
-        {
-            return Err(Failure::PermissionDenied);
-        }
-        let mut channel = self
-            .privacy_dial(peer.addr, &peer.public)
-            .await
-            .map_err(|error| {
-                if matches!(error, crate::transport::TransportError::AdmissionDenied) {
-                    Failure::PermissionDenied
-                } else {
-                    Failure::Connection
-                }
-            })?;
-        let started = std::time::Instant::now();
-        let request = AccessRequest {
-            account_id: self.account_id(),
-            known_revision: self.account_access_snapshot().map_or(0, |s| s.revision()),
-        };
-        channel
-            .send(&super::wire::frame(b"MTAR1", &request))
-            .await
-            .map_err(|_| Failure::Connection)?;
-        let bytes =
-            zeroize::Zeroizing::new(channel.recv().await.map_err(|_| Failure::ResponseClosed)?);
-        let response: AccessResponse =
-            super::wire::unframe(b"MTAS1", &bytes).ok_or(Failure::UnsupportedProtocol)?;
-        {
-            let _operation = self.privacy.gate.read().await;
-            if !channel.io_admitted()
-                || !self.certified_sibling(channel.peer_identity())
-                || !self.account_allowed(channel.peer_identity(), channel.peer_announcement())
-            {
-                return Err(Failure::PermissionDenied);
-            }
-            if let Some(snapshot) = response.snapshot {
-                if !snapshot.valid_for(&self.account.public().ed25519_pub) {
-                    return Err(Failure::InvalidRecord);
-                }
-                if self
-                    .account_access
-                    .lock()
-                    .expect("account access mutex")
-                    .merge(snapshot.clone())
-                    .map_err(|_| Failure::Storage)?
-                {
-                    self.account_access_updates.send_replace(Some(snapshot));
-                }
-            }
-        }
-        self.observe_control_exchange(&channel, started);
-        Ok(self
-            .account_access_snapshot()
-            .map(|snapshot| snapshot.revision()))
-    }
-    /// The sole runtime worker uses the shared transport/control budgets. Route
-    /// changes wake it; transient failures never enter protocol-upgrade cooldown.
-    pub(super) async fn run_account_access_loop(self: std::sync::Arc<Self>) {
-        use AccountAccessSyncFailure as Failure;
-        use AccountAccessSyncPhase as Phase;
-        let mut attempts: HashMap<String, AccessRetry> = HashMap::new();
-        let mut observations = self
-            .roster
-            .lock()
-            .expect("roster mutex")
-            .subscribe_changes();
-        let mut membership = self
-            .account_devices
-            .lock()
-            .expect("account devices mutex")
-            .subscribe_membership_changes();
-        let account = self.account_id();
-        let mut reconcile = None;
-        loop {
-            if self.runtime_work.is_closed() {
-                return;
-            }
-            let mut peers = self.roster.lock().expect("roster mutex").peers();
-            peers.retain(|peer| {
-                peer.account_id.as_deref() == Some(account.as_str())
-                    && self.certified_sibling(&peer.public)
-            });
-            attempts.retain(|_, state| peers.iter().any(|peer| peer.public == state.peer.public));
-            for peer in peers {
-                if self.runtime_work.is_closed() {
-                    return;
-                }
-                let id = peer.public.user_id();
-                let binding = AccessPeerBinding::new(
-                    &peer,
-                    self.privacy
-                        .generation
-                        .load(std::sync::atomic::Ordering::SeqCst),
-                );
-                let state = attempts
-                    .entry(id.clone())
-                    .or_insert_with(|| AccessRetry::new(binding.clone()));
-                if state.peer != binding {
-                    *state = AccessRetry::new(binding);
-                }
-                if state.next > tokio::time::Instant::now() {
-                    continue;
-                }
-                let Some(permit) = self.runtime_work.admit() else {
-                    return;
-                };
-                let revision = self.account_access_snapshot().map_or(0, |s| s.revision());
-                self.set_account_access_sync_status(AccountAccessSyncStatus {
-                    device_id: id.clone(),
-                    phase: Phase::Synchronizing,
-                    revision,
-                    failure: state.failure,
-                    attempts: state.failures,
-                    retry_delay_ms: 0,
-                });
-                // The retry binding describes work inputs only; every new
-                // exchange still uses this turn's fresh PeerRecord dial route.
-                let result = self
-                    .adaptive_control_timeout(
-                        &peer.public,
-                        permit.track(self.pull_account_access(&peer)),
-                    )
-                    .await
-                    .unwrap_or(Err(Failure::Timeout));
-                let (phase, revision, delay) = match result {
-                    Ok(revision) => {
-                        state.failures = 0;
-                        state.failure = None;
-                        (
-                            if revision.is_some() {
-                                Phase::UpToDate
-                            } else {
-                                Phase::WaitingForSource
-                            },
-                            revision.unwrap_or(0),
-                            30,
-                        )
-                    }
-                    Err(reason) => {
-                        if state.failure != Some(reason) {
-                            log::warn!("Private account synchronization deferred: {reason:?}");
-                        }
-                        state.failures = state.failures.saturating_add(1);
-                        state.failure = Some(reason);
-                        let delay = match reason {
-                            Failure::UnsupportedProtocol | Failure::InvalidRecord => 60,
-                            Failure::PermissionDenied => 30,
-                            _ => match state.failures {
-                                1 => 2,
-                                2 => 5,
-                                3 => 15,
-                                _ => 30,
-                            },
-                        };
-                        (
-                            match reason {
-                                Failure::UnsupportedProtocol => Phase::Unsupported,
-                                Failure::PermissionDenied => Phase::PermissionDenied,
-                                _ => Phase::RetryScheduled,
-                            },
-                            revision,
-                            delay,
-                        )
-                    }
-                };
-                state.next = tokio::time::Instant::now() + std::time::Duration::from_secs(delay);
-                self.set_account_access_sync_status(AccountAccessSyncStatus {
-                    device_id: id,
-                    phase,
-                    revision,
-                    failure: state.failure,
-                    attempts: state.failures,
-                    retry_delay_ms: delay * 1000,
-                });
-            }
-            // Preserve short policy-generation reconciliation while a sibling
-            // is reachable. With no eligible sibling, only roster or persisted
-            // membership changes can add a target, so leave no timer armed.
-            if attempts.is_empty() {
-                reconcile = None;
-            } else {
-                reconcile.get_or_insert_with(|| {
-                    tokio::time::Instant::now() + std::time::Duration::from_secs(1)
-                });
-            }
-            tokio::select! {
-                result = observations.changed() => { if result.is_err() { return; } }
-                result = membership.changed() => { if result.is_err() { return; } }
-                _ = async {
-                    match reconcile {
-                        Some(deadline) => tokio::time::sleep_until(deadline).await,
-                        None => std::future::pending::<()>().await,
-                    }
-                } => { reconcile = None; }
-            }
-        }
-    }
-}
-
-#[derive(Clone, PartialEq, Eq)]
-struct AccessPeerBinding {
-    public: crate::identity::device::PublicIdentity,
-    account: Option<String>,
-    post_office: bool,
-    routes: crate::discovery::roster::SchedulingEndpoints,
-    generation: u64,
-}
-impl AccessPeerBinding {
-    fn new(peer: &crate::discovery::PeerRecord, generation: u64) -> Self {
-        Self {
-            public: peer.public.clone(),
-            account: peer.account_id.clone(),
-            post_office: peer.post_office,
-            routes: peer.scheduling_endpoints(),
-            generation,
-        }
-    }
-}
-
-struct AccessRetry {
-    peer: AccessPeerBinding,
-    next: tokio::time::Instant,
-    failures: u32,
-    failure: Option<AccountAccessSyncFailure>,
-}
-impl AccessRetry {
-    fn new(peer: AccessPeerBinding) -> Self {
-        Self {
-            peer,
-            next: tokio::time::Instant::now(),
-            failures: 0,
-            failure: None,
-        }
     }
 }

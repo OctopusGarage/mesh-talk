@@ -498,6 +498,32 @@ pub(crate) fn apply_received_events(
     Ok(report)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum RecentStatus {
+    Ready,
+    More,
+    Blocked,
+    Unsupported,
+    Reset,
+}
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct RecentPage {
+    pub status: RecentStatus,
+    pub events: Vec<Event>,
+    pub next: Option<Vec<u8>>,
+    pub examined: usize,
+}
+impl RecentPage {
+    pub fn status(status: RecentStatus) -> Self {
+        Self {
+            status,
+            events: vec![],
+            next: None,
+            examined: 0,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -850,31 +876,5 @@ mod tests {
         };
         assert!(page.items.is_empty());
         assert!(page.next.is_some());
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum RecentStatus {
-    Ready,
-    More,
-    Blocked,
-    Unsupported,
-    Reset,
-}
-#[derive(serde::Serialize, serde::Deserialize)]
-pub struct RecentPage {
-    pub status: RecentStatus,
-    pub events: Vec<Event>,
-    pub next: Option<Vec<u8>>,
-    pub examined: usize,
-}
-impl RecentPage {
-    pub fn status(status: RecentStatus) -> Self {
-        Self {
-            status,
-            events: vec![],
-            next: None,
-            examined: 0,
-        }
     }
 }

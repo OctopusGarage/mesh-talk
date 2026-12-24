@@ -616,74 +616,6 @@ async fn retire_named_ambient_discovery(
     report
 }
 
-#[cfg(test)]
-mod ambient_retirement_tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn missing_named_task_and_panicked_producer_preserve_failure_and_join_other_owners() {
-        let (entered, ready) = tokio::sync::oneshot::channel();
-        let panicked = tokio::spawn(async move {
-            let _ = entered.send(());
-            panic!("owned ambient panic control");
-        });
-        let entered = ready.await;
-        let cancelled = tokio::spawn(std::future::pending::<()>());
-        let missing = tokio::spawn(std::future::pending::<()>());
-        let unrelated = tokio::spawn(std::future::pending::<()>());
-        let ids = [panicked.id(), cancelled.id(), missing.id()];
-        let survivor_ids = [missing.id(), unrelated.id()];
-        let mut health = vec![
-            panicked.abort_handle(),
-            cancelled.abort_handle(),
-            missing.abort_handle(),
-            unrelated.abort_handle(),
-        ];
-        let mut tasks = vec![panicked, cancelled, unrelated];
-        let mut report = retire_named_ambient_discovery(
-            &mut tasks,
-            &mut health,
-            &ids,
-            &std::sync::atomic::AtomicUsize::new(0),
-        )
-        .await;
-        let retained_ids: Vec<_> = tasks.iter().map(JoinHandle::id).collect();
-        let health_ids: std::collections::HashSet<_> =
-            health.iter().map(tokio::task::AbortHandle::id).collect();
-        let unrelated_live = tasks.iter().all(|task| !task.is_finished());
-        let missing_live = !missing.is_finished();
-        for task in &tasks {
-            task.abort();
-        }
-        missing.abort();
-        let mut cleanup = Vec::new();
-        for task in tasks {
-            cleanup.push(task.await);
-        }
-        cleanup.push(missing.await);
-        assert_eq!(report.removed, 2);
-        assert_eq!(report.joined, 1);
-        assert_eq!(report.failures.len(), 1);
-        let failure = report.failures.pop().unwrap();
-        assert!(failure.is_panic());
-        let payload = failure.into_panic();
-        let message = payload
-            .downcast_ref::<&str>()
-            .copied()
-            .or_else(|| payload.downcast_ref::<String>().map(String::as_str));
-        assert_eq!(message, Some("owned ambient panic control"));
-        assert!(entered.is_ok());
-        assert_eq!(retained_ids, vec![survivor_ids[1]]);
-        assert_eq!(health_ids, survivor_ids.into_iter().collect());
-        assert!(unrelated_live && missing_live);
-        assert!(
-            cleanup
-                .into_iter()
-                .all(|result| result.is_err_and(|error| error.is_cancelled()))
-        );
-    }
-}
-
 struct GracefulHostTask {
     shutdown: Option<tokio::sync::oneshot::Sender<()>>,
     task: JoinHandle<()>,
@@ -870,5 +802,73 @@ impl ParticipantWork {
             work()
         });
         true
+    }
+}
+
+#[cfg(test)]
+mod ambient_retirement_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn missing_named_task_and_panicked_producer_preserve_failure_and_join_other_owners() {
+        let (entered, ready) = tokio::sync::oneshot::channel();
+        let panicked = tokio::spawn(async move {
+            let _ = entered.send(());
+            panic!("owned ambient panic control");
+        });
+        let entered = ready.await;
+        let cancelled = tokio::spawn(std::future::pending::<()>());
+        let missing = tokio::spawn(std::future::pending::<()>());
+        let unrelated = tokio::spawn(std::future::pending::<()>());
+        let ids = [panicked.id(), cancelled.id(), missing.id()];
+        let survivor_ids = [missing.id(), unrelated.id()];
+        let mut health = vec![
+            panicked.abort_handle(),
+            cancelled.abort_handle(),
+            missing.abort_handle(),
+            unrelated.abort_handle(),
+        ];
+        let mut tasks = vec![panicked, cancelled, unrelated];
+        let mut report = retire_named_ambient_discovery(
+            &mut tasks,
+            &mut health,
+            &ids,
+            &std::sync::atomic::AtomicUsize::new(0),
+        )
+        .await;
+        let retained_ids: Vec<_> = tasks.iter().map(JoinHandle::id).collect();
+        let health_ids: std::collections::HashSet<_> =
+            health.iter().map(tokio::task::AbortHandle::id).collect();
+        let unrelated_live = tasks.iter().all(|task| !task.is_finished());
+        let missing_live = !missing.is_finished();
+        for task in &tasks {
+            task.abort();
+        }
+        missing.abort();
+        let mut cleanup = Vec::new();
+        for task in tasks {
+            cleanup.push(task.await);
+        }
+        cleanup.push(missing.await);
+        assert_eq!(report.removed, 2);
+        assert_eq!(report.joined, 1);
+        assert_eq!(report.failures.len(), 1);
+        let failure = report.failures.pop().unwrap();
+        assert!(failure.is_panic());
+        let payload = failure.into_panic();
+        let message = payload
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| payload.downcast_ref::<String>().map(String::as_str));
+        assert_eq!(message, Some("owned ambient panic control"));
+        assert!(entered.is_ok());
+        assert_eq!(retained_ids, vec![survivor_ids[1]]);
+        assert_eq!(health_ids, survivor_ids.into_iter().collect());
+        assert!(unrelated_live && missing_live);
+        assert!(
+            cleanup
+                .into_iter()
+                .all(|result| result.is_err_and(|error| error.is_cancelled()))
+        );
     }
 }

@@ -16,6 +16,17 @@ const macShards = archiveProfile("macos-remaining").partitions;
 
 const workflowJob = (source, id) => source.split(`  ${id}:\n`)[1]?.split(/^  [a-z][\w-]*:\n/m)[0];
 
+test("archive consumers override the checkout stable channel with the producer compiler", () => {
+  for (const [file, name, output] of [
+    ["linux-workspace-consumer.yml", "Execute the exact archive cohort", "inputs.rust_version"],
+    ["ci.yml", "Execute validated macOS partition", "needs.macos-remaining-build.outputs.rustVersion"],
+    ["windows-workspace.yml", "Run validated serial shard and export partial coverage", "needs.build.outputs.rust"],
+  ]) {
+    const execution = step(read(file), name);
+    assert.ok(execution.split("\n").includes("          RUSTUP_TOOLCHAIN: ${{ " + output + " }}"), file);
+  }
+});
+
 test("nextest security minimum and every CI installer follow the version owner", () => {
   // GHSA-vc25-qg58-w57c: portable recording parsing is patched in 0.9.150.
   const minimum = [0, 9, 150];

@@ -29,6 +29,12 @@ the unchanged source, run, compiler/configuration and content bindings. Reject
 missing, ambiguous, future or mismatched evidence; a newer failed producer must
 not be hidden by silently falling back to older successful output. Full inventory
 and upstream-success requirements still apply after a partial rerun.
+
+Set `RUSTUP_TOOLCHAIN` to the producer release during archive execution on each
+platform. The checkout's `rust-toolchain.toml` can override the runner default
+with a different cached stable release. Keep the manifest compiler comparison
+and the [consumer regression](../scripts/diagnostics/ci-latency.test.mjs).
+
 The PR first-failure workflow inspects completed first attempts of CI and
 Sanitizers from this repository. Runner allocation failures remain eligible under
 the existing platform rules. For an unallocated macOS native Host require

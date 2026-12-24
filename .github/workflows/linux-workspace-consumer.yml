@@ -167,6 +167,7 @@ jobs:
       - name: Execute the exact archive cohort
         if: ${{ steps.scope.outputs.full == 'true' }}
         env:
+          RUSTUP_TOOLCHAIN: ${{ inputs.rust_version }}
           KIND: ${{ inputs.kind }}
           SHARD: ${{ inputs.shard }}
           MANIFEST_SHA: ${{ inputs.manifest_sha }}
