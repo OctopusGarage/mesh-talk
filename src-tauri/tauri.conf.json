@@ -45,8 +45,7 @@
       "timestampUrl": "",
       "webviewInstallMode": {
         "type": "downloadBootstrapper"
-      },
-      "staticVCRuntime": true
+      }
     },
     "macOS": {
       "frameworks": [],
