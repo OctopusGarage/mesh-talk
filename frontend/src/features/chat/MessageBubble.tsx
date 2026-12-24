@@ -22,6 +22,7 @@ import {
 import { CodeBlockView } from "./CodeBlockView";
 import { canForward } from "./forwarding/selection";
 import { ForwardedRecordPreview } from "./forwarding/ForwardedRecordPreview";
+import { ForwardedCollectionPreview } from "./forwarding/ForwardedCollectionPreview";
 import { isForwardedRecord } from "@/lib/forwardedRecord";
 import { invoke } from "@tauri-apps/api/core";
 import { HardDrive } from "lucide-react";
@@ -1505,6 +1506,7 @@ export function MessageBubble({
           close={() => setViewing(undefined)}
         />
       )}
+      {m.forwarded && <ForwardedCollectionPreview collection={m.forwarded} />}
       {/* Avatar gutter only in channels; DMs align flush with no empty gutter. */}
       {isChannel && (
         <div className="w-8 shrink-0">
@@ -1642,6 +1644,7 @@ export function MessageBubble({
                 onKeyDown={openMessageMenuFromKeyboard}
                 className={cn(
                   "min-w-0 leading-normal focus-visible:outline-2 focus-visible:outline-ring",
+                  m.forwarded && "hidden",
                   chatTextClass[layout.chat_text_size],
                   // Stickers retain their original unframed artwork stage.
                   isSticker
