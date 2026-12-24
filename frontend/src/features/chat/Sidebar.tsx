@@ -244,6 +244,9 @@ export function Sidebar({
     ),
   );
   const bootFailed = useChat((s) => s.bootFailed);
+  const compatibilityNotice = useChat((s) => s.compatibilityNotice);
+  const clearCompatibilityNotice = useChat((s) => s.setCompatibilityNotice);
+  const refreshRoster = useChat((s) => s.refreshRoster);
   const username = useAuth((s) => s.user?.username ?? "");
   // The peer-facing display name (nickname) shown in the identity header; falls back to
   // the login username. `username` is kept as the stable last-resort id/avatar seed.
@@ -847,6 +850,34 @@ export function Sidebar({
             title={t("common.dismiss")}
             aria-label={t("common.dismiss")}
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [@media(hover:none)]:h-11 [@media(hover:none)]:w-11"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {compatibilityNotice && (
+        <div
+          data-testid="compatibility-summary"
+          className="flex items-center gap-2 border-t border-amber-300/50 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-950 dark:border-amber-700/50 dark:bg-amber-950/20 dark:text-amber-100"
+        >
+          <span className="min-w-0 flex-1">
+            {t(`createChannel.compatibility.${compatibilityNotice.reason}`, {
+              defaultValue: t("createChannel.compatibilityError"),
+            })}
+          </span>
+          <button
+            type="button"
+            className="shrink-0 underline"
+            onClick={() => void refreshRoster()}
+          >
+            {t("createChannel.refreshContacts")}
+          </button>
+          <button
+            type="button"
+            aria-label={t("common.dismiss")}
+            className="shrink-0 rounded p-1 hover:bg-amber-200/50"
+            onClick={() => clearCompatibilityNotice(null)}
           >
             <X className="h-3.5 w-3.5" />
           </button>

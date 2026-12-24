@@ -103,6 +103,7 @@ export function CreateChannelDialog({
   const animatePeers = motionOK && peers.length <= MAX_STAGGER_ITEMS;
   const createChannel = useChat((s) => s.createChannel);
   const refreshRoster = useChat((s) => s.refreshRoster);
+  const setCompatibilityNotice = useChat((s) => s.setCompatibilityNotice);
 
   const [lifetime, setLifetime] = useState<Lifetime>(() =>
     closeTemporary ? { ...defaultLifetime, mode: "idle" } : defaultLifetime,
@@ -196,6 +197,7 @@ export function CreateChannelDialog({
     } catch (error) {
       const issue = clientCompatibilityIssue(error);
       setCompatibilityIssue(issue);
+      setCompatibilityNotice(issue);
       setCreateError(
         issue
           ? t("createChannel.compatibilityError")

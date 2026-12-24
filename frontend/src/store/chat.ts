@@ -140,6 +140,7 @@ import type {
   ReceptionCursor,
   ReceptionScope,
 } from "@/lib/types";
+import type { ClientCompatibilityIssue } from "@/lib/clientCompatibility";
 
 import type {
   ChatMessage,
@@ -499,6 +500,7 @@ export interface ChatState
   // on the Rust side; mirrored here so the sidebar can sort/rename without a roundtrip.
   favorites: Record<string, FavoriteInfo>;
   error: string | null; // transient action error (file/reaction send), surfaced to the user
+  compatibilityNotice: ClientCompatibilityIssue | null;
   bootFailed: boolean; // identity did not resolve within the latest boot window
 
   resetForLock: () => void;
@@ -512,6 +514,7 @@ export interface ChatState
   setAlias: (id: string, alias: string | null) => Promise<boolean>;
   dismissFile: (fileConv: string) => void;
   clearError: () => void;
+  setCompatibilityNotice: (issue: ClientCompatibilityIssue | null) => void;
   refreshRoster: () => Promise<void>;
   refreshChannels: (channelId?: string | null) => Promise<void>;
   deleteContact: (account: string, clearHistory?: boolean) => Promise<boolean>;
@@ -636,6 +639,7 @@ function emptySessionData() {
     incomingFiles: [],
     favorites: NO_FAVORITES,
     error: null,
+    compatibilityNotice: null,
     bootFailed: false,
   };
 }
@@ -1094,6 +1098,7 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
   runEpoch: 0,
 
   clearError: () => rawSet({ error: null }),
+  setCompatibilityNotice: (issue) => rawSet({ compatibilityNotice: issue }),
   cancelGroupOperation: (id) => cancelGroupOperationIntent(rawSet, get, id),
   refreshGroupOperations: () => refreshGroupOperationIntents(rawSet, get),
   onGroupOperationTerminal: (status) => {
