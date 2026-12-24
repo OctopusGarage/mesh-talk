@@ -54,41 +54,40 @@ function ForwardedAttachment({
             className="max-h-[42rem] w-full max-w-full rounded-lg object-contain"
           />
         </button>
-        {zoomed && (
-          <div
-            role="dialog"
-            aria-label={attachment.name}
-            className="fixed inset-0 z-[100] flex cursor-zoom-out items-center justify-center bg-black/80 p-6"
-            onClick={() => setZoomed(false)}
-            onWheel={(event) => {
-              event.preventDefault();
-              setScale((value) =>
-                Math.min(
-                  4,
-                  Math.max(1, value + (event.deltaY < 0 ? 0.2 : -0.2)),
-                ),
-              );
-            }}
+        <Dialog open={zoomed} onOpenChange={setZoomed}>
+          <DialogContent
+            frame="workspace"
+            className="max-w-[min(96vw,100rem)] bg-black/95 p-3"
           >
-            <img
-              src={url}
-              alt={attachment.name}
-              className="max-h-[92vh] max-w-[92vw] select-none rounded-lg object-contain transition-transform"
-              style={{ transform: `scale(${scale})` }}
-              onClick={(event) => {
-                event.stopPropagation();
-                setScale((value) => (value >= 4 ? 1 : Math.min(4, value + 1)));
+            <DialogTitle className="sr-only">{attachment.name}</DialogTitle>
+            <div
+              className="flex min-h-0 items-center justify-center overflow-auto"
+              onWheel={(event) => {
+                event.preventDefault();
+                setScale((value) =>
+                  Math.min(
+                    4,
+                    Math.max(1, value + (event.deltaY < 0 ? 0.2 : -0.2)),
+                  ),
+                );
               }}
-              onDoubleClick={(event) => {
-                event.stopPropagation();
-                setScale((value) => (value > 1 ? 1 : 2));
-              }}
-            />
-            <span className="absolute bottom-4 rounded-full bg-black/60 px-3 py-1 text-xs text-white">
+            >
+              <img
+                src={url}
+                alt={attachment.name}
+                className="max-h-[86vh] max-w-[94vw] select-none rounded-lg object-contain transition-transform"
+                style={{ transform: `scale(${scale})` }}
+                onClick={() =>
+                  setScale((value) => (value >= 4 ? 1 : Math.min(4, value + 1)))
+                }
+                onDoubleClick={() => setScale((value) => (value > 1 ? 1 : 2))}
+              />
+            </div>
+            <span className="text-center text-xs text-white/75">
               {Math.round(scale * 100)}% · click to zoom · scroll to resize
             </span>
-          </div>
-        )}
+          </DialogContent>
+        </Dialog>
       </>
     );
   }
