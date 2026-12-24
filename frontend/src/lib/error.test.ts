@@ -3,6 +3,8 @@ import { isClientCompatibilityError } from "./error";
 import {
   clientCompatibilityIssue,
   CLIENT_COMPATIBILITY_TTL_MS,
+  compatibilityIssueFromStatus,
+  compatibilityStatusMessage,
   freshCompatibilityIssue,
 } from "./clientCompatibility";
 import { peerCompatibilityStatus } from "./clientCompatibility";
@@ -57,6 +59,18 @@ describe("isClientCompatibilityError", () => {
         message: "account invitation compatibility: offline or unreachable",
       }),
     ).toMatchObject({ reason: "offline", retryable: true });
+  });
+
+  it("keeps capability probe statuses mapped to shared guidance", () => {
+    expect(compatibilityIssueFromStatus("offline")).toMatchObject({
+      reason: "offline",
+    });
+    expect(compatibilityIssueFromStatus("outdated")).toMatchObject({
+      reason: "outdated",
+    });
+    expect(compatibilityStatusMessage("unknown")).toContain(
+      "capability unavailable",
+    );
   });
 
   it("only labels peers as offline when presence says they are offline", () => {

@@ -9,6 +9,7 @@ import type {
   AttachmentTransferMode,
 } from "../types";
 import { invokeSensitive } from "./sensitiveInvoke";
+import type { ClientCapabilityStatus } from "../clientCompatibility";
 
 /** Local scheduling facts only; absence means unknown. */
 export type DeliveryCustody = "post_office" | "recipient_registered_office";
@@ -160,6 +161,11 @@ export type ImageTextRegion = {
 };
 
 export const chat = {
+  checkChannelInviteCompatibility: (memberAccountIds: string[]) =>
+    invoke<{ account_id: string; status: ClientCapabilityStatus }[]>(
+      "check_channel_invite_compatibility",
+      { memberAccountIds },
+    ),
   imageTextRegions: (owner: string, png: string) =>
     invoke<ImageTextRegion[]>("owner_recognize_image_text", {
       owner,

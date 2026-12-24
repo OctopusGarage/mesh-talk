@@ -15,6 +15,42 @@ export type ClientCompatibilityIssue = {
   canChooseDifferentMembers: boolean;
 };
 
+/** Result vocabulary shared by capability probes and their UI adapters. */
+export type ClientCapabilityStatus =
+  "supported" | "offline" | "outdated" | "unknown";
+
+export function compatibilityIssueFromStatus(
+  status: Exclude<ClientCapabilityStatus, "supported">,
+): ClientCompatibilityIssue {
+  if (status === "offline")
+    return {
+      reason: "offline",
+      retryable: true,
+      canChooseDifferentMembers: true,
+    };
+  if (status === "outdated")
+    return {
+      reason: "outdated",
+      retryable: true,
+      canChooseDifferentMembers: true,
+    };
+  return {
+    reason: "temporarily_unavailable",
+    retryable: true,
+    canChooseDifferentMembers: true,
+  };
+}
+
+export function compatibilityStatusMessage(
+  status: Exclude<ClientCapabilityStatus, "supported">,
+): string {
+  if (status === "offline")
+    return "account invitation compatibility: offline or unreachable";
+  if (status === "outdated")
+    return "account invitation compatibility: capability unavailable; update the invited client";
+  return "account invitation compatibility: capability unavailable";
+}
+
 export type ClientCompatibilityObservation = {
   issue: ClientCompatibilityIssue;
   observedAt: number;
