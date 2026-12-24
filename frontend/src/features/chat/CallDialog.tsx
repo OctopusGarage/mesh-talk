@@ -77,6 +77,11 @@ export function CallButtons({
   );
   if (!callsEnabled) return null;
   const canCall = phase === "idle" && online && hasDevice;
+  const unavailableHint = !online
+    ? t("call.offlineHint")
+    : !hasDevice
+      ? t("call.capabilityHint")
+      : t("call.offlineHint");
   const start = (video: boolean, trigger: HTMLButtonElement) => {
     lastTrigger.current = trigger;
     // Read the device list fresh at click time. Ring EVERY discovered device of the account
@@ -104,7 +109,7 @@ export function CallButtons({
             title={
               canCall
                 ? t("call.voice") + " / " + t("call.video")
-                : t("call.offlineHint")
+                : unavailableHint
             }
           >
             <Phone className="size-4" />
@@ -135,7 +140,7 @@ export function CallButtons({
           disabled={!canCall}
           data-testid="conversation-call-voice"
           aria-label={t("call.voice")}
-          title={canCall ? t("call.voice") : t("call.offlineHint")}
+          title={canCall ? t("call.voice") : unavailableHint}
           onClick={(event) => start(false, event.currentTarget)}
         >
           <Phone className="h-4 w-4" />
@@ -146,7 +151,7 @@ export function CallButtons({
           disabled={!canCall}
           data-testid="conversation-call-video"
           aria-label={t("call.video")}
-          title={canCall ? t("call.video") : t("call.offlineHint")}
+          title={canCall ? t("call.video") : unavailableHint}
           onClick={(event) => start(true, event.currentTarget)}
         >
           <VideoIcon className="h-4 w-4" />

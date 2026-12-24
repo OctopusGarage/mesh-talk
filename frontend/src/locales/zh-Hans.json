@@ -1950,6 +1950,7 @@
     "historyInterrupted": "通话中断",
     "start": "发起通话",
     "offlineHint": "无法通话——对方离线",
+    "capabilityHint": "暂时无法确认对方支持通话",
     "incoming": "来电",
     "ringing": "对方设备正在响铃",
     "calling": "正在呼叫…",

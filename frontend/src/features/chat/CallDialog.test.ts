@@ -231,7 +231,7 @@ it("disables both call actions when the contact has no discovered device", async
       `[data-testid="conversation-call-${kind}"]`,
     )!;
     expect(button.disabled).toBe(true);
-    expect(button.title).toBe("call.offlineHint");
+    expect(button.title).toBe("call.capabilityHint");
     button.click();
   }
   expect(startCall).not.toHaveBeenCalled();

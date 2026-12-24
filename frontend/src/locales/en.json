@@ -1950,6 +1950,7 @@
     "historyInterrupted": "Interrupted",
     "start": "Start call",
     "offlineHint": "Can't call — contact is offline",
+    "capabilityHint": "Calling support for this contact is not confirmed yet",
     "incoming": "Incoming call",
     "ringing": "Ringing",
     "calling": "Calling…",
