@@ -2008,7 +2008,8 @@
     "resumePreview": "미리보기 재개",
     "shareUnavailable": "이 통화에서는 창을 공유할 수 없습니다.",
     "reconnecting": "연결이 끊겼습니다. 다시 연결하는 중…",
-    "restoreWaiting": "연결과 공유 기능이 준비되면 카메라를 다시 켤 수 있습니다."
+    "restoreWaiting": "연결과 공유 기능이 준비되면 카메라를 다시 켤 수 있습니다.",
+    "capabilityHint": "Calling support for this contact is not confirmed yet"
   },
   "diagnostics": {
     "resources": {
@@ -2277,7 +2278,28 @@
     "namePlaceholder": "채널 이름",
     "invite": "사람 초대",
     "noPeers": "계정 정보를 확인할 수 있는 연락처가 여기에 표시됩니다.",
-    "failed": "채널을 만들지 못했습니다: {{error}}. 다시 시도하세요."
+    "failed": "채널을 만들지 못했습니다: {{error}}. 다시 시도하세요.",
+    "compatibilityError": "The channel could not be created because a member needs a client update or could not be verified right now.",
+    "compatibilityHelp": "Ask the member to update and open the client, then try again. You can also refresh contacts or choose different members.",
+    "compatibility": {
+      "outdated": "The channel could not be created because a member is using an older client.",
+      "offline": "The channel could not be created because a member is temporarily offline.",
+      "unreachable": "The channel could not be created because a member cannot be reached right now.",
+      "identity_changed": "The channel could not be created because a member's identity changed. Refresh contacts and try again.",
+      "unknown": "The channel could not be created because a member's client capability could not be confirmed.",
+      "temporarily_unavailable": "The channel could not be created because member compatibility could not be confirmed right now."
+    },
+    "peerStatus": {
+      "offline": "Temporarily offline",
+      "unknown": "Client capability not confirmed",
+      "outdated": "Client may need an update",
+      "unreachable": "Temporarily unreachable",
+      "identity_changed": "Identity changed",
+      "temporarily_unavailable": "Compatibility not confirmed"
+    },
+    "refreshContacts": "Refresh contacts",
+    "chooseDifferentMembers": "Choose different members",
+    "checkForUpdate": "Check for client updates"
   },
   "about": {
     "title": "앱 정보",
@@ -3125,7 +3147,12 @@
     "retryPreview": "미리보기 다시 불러오기",
     "backToDraft": "전달 초안으로 돌아가기",
     "unconfirmed": "전달 상태가 확인되지 않았습니다.",
-    "unavailableRecipients": "보내기 전에 사용할 수 없는 수신자를 삭제하세요."
+    "unavailableRecipients": "보내기 전에 사용할 수 없는 수신자를 삭제하세요.",
+    "sensitiveUnsupported": "Voice messages cannot be forwarded. Please send text instead.",
+    "selectedRecipients": "Selected recipients",
+    "removeRecipient": "Remove {{name}}",
+    "mergedCard": "Merged forward",
+    "mergedCardHint": "Chat record collection"
   },
   "voiceCapture": {
     "languageHint": "Você pode mudar o idioma de uma gravação sem alterar o padrão.",
@@ -3378,5 +3405,15 @@
     "invalid": "유효하지 않거나 이미 사용된 코드입니다. 새 코드를 입력하세요.",
     "manualHelp": "인증 앱에서 수동 입력을 선택하고 계정 이름에 Mesh-Talk, 키에 아래 문자열을 입력하세요. 유형을 묻는다면 시간 기반(TOTP)을 선택하세요.",
     "codeHelp": "방금 인증 앱에 추가한 Mesh-Talk 항목을 열고 현재 표시된 숫자 여섯 자리를 아래에 입력하세요. 숫자가 바뀌면 새 코드를 사용하세요."
+  },
+  "compatibility": {
+    "status": {
+      "offline": "Client temporarily offline",
+      "unknown": "Client capability not confirmed",
+      "outdated": "Client may need an update",
+      "unreachable": "Temporarily unreachable",
+      "identity_changed": "Identity changed",
+      "temporarily_unavailable": "Compatibility not confirmed"
+    }
   }
 }

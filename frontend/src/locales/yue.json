@@ -2008,7 +2008,8 @@
     "resumePreview": "恢復預覽",
     "shareUnavailable": "今次通話未能分享視窗。",
     "reconnecting": "連線中斷，重新連線中…",
-    "restoreWaiting": "連線同分享功能準備好後就可以重試相機。"
+    "restoreWaiting": "連線同分享功能準備好後就可以重試相機。",
+    "capabilityHint": "Calling support for this contact is not confirmed yet"
   },
   "diagnostics": {
     "resources": {
@@ -2277,7 +2278,28 @@
     "namePlaceholder": "頻道名稱",
     "invite": "邀請成員",
     "noPeers": "確認到帳戶身份嘅聯絡人會喺呢度顯示。",
-    "failed": "建立頻道失敗：{{error}}。請再試一次。"
+    "failed": "建立頻道失敗：{{error}}。請再試一次。",
+    "compatibilityError": "The channel could not be created because a member needs a client update or could not be verified right now.",
+    "compatibilityHelp": "Ask the member to update and open the client, then try again. You can also refresh contacts or choose different members.",
+    "compatibility": {
+      "outdated": "The channel could not be created because a member is using an older client.",
+      "offline": "The channel could not be created because a member is temporarily offline.",
+      "unreachable": "The channel could not be created because a member cannot be reached right now.",
+      "identity_changed": "The channel could not be created because a member's identity changed. Refresh contacts and try again.",
+      "unknown": "The channel could not be created because a member's client capability could not be confirmed.",
+      "temporarily_unavailable": "The channel could not be created because member compatibility could not be confirmed right now."
+    },
+    "peerStatus": {
+      "offline": "Temporarily offline",
+      "unknown": "Client capability not confirmed",
+      "outdated": "Client may need an update",
+      "unreachable": "Temporarily unreachable",
+      "identity_changed": "Identity changed",
+      "temporarily_unavailable": "Compatibility not confirmed"
+    },
+    "refreshContacts": "Refresh contacts",
+    "chooseDifferentMembers": "Choose different members",
+    "checkForUpdate": "Check for client updates"
   },
   "about": {
     "title": "關於",
@@ -3125,7 +3147,12 @@
     "retryPreview": "重新載入預覽",
     "backToDraft": "返去轉發草稿",
     "unconfirmed": "轉發狀態仲未確認。",
-    "unavailableRecipients": "請先移除用唔到嘅收件人再傳送。"
+    "unavailableRecipients": "請先移除用唔到嘅收件人再傳送。",
+    "sensitiveUnsupported": "Voice messages cannot be forwarded. Please send text instead.",
+    "selectedRecipients": "Selected recipients",
+    "removeRecipient": "Remove {{name}}",
+    "mergedCard": "Merged forward",
+    "mergedCardHint": "Chat record collection"
   },
   "voiceCapture": {
     "languageHint": "可以為今次錄音轉語言，唔影響預設值。",
@@ -3378,5 +3405,15 @@
     "invalid": "驗證碼無效或者已用過，請試新驗證碼。",
     "manualHelp": "喺驗證器揀手動輸入，帳戶名填 Mesh-Talk，密鑰填下面呢串字元。如果要揀類型，揀「按時間（TOTP）」。",
     "codeHelp": "打開驗證器，搵到啱啱新增嘅 Mesh-Talk，將而家顯示嘅六位數字填喺下面。如果數字更新咗，就填最新嗰組。"
+  },
+  "compatibility": {
+    "status": {
+      "offline": "Client temporarily offline",
+      "unknown": "Client capability not confirmed",
+      "outdated": "Client may need an update",
+      "unreachable": "Temporarily unreachable",
+      "identity_changed": "Identity changed",
+      "temporarily_unavailable": "Compatibility not confirmed"
+    }
   }
 }

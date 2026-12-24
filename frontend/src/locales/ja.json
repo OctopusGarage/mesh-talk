@@ -2008,7 +2008,8 @@
     "resumePreview": "プレビューを再開",
     "shareUnavailable": "この通話ではウィンドウを共有できません。",
     "reconnecting": "接続が切れました。再接続中…",
-    "restoreWaiting": "接続と共有操作の準備ができたらカメラを再試行できます。"
+    "restoreWaiting": "接続と共有操作の準備ができたらカメラを再試行できます。",
+    "capabilityHint": "Calling support for this contact is not confirmed yet"
   },
   "diagnostics": {
     "resources": {
@@ -2277,7 +2278,28 @@
     "namePlaceholder": "チャンネル名",
     "invite": "招待する人",
     "noPeers": "アカウント情報を確認できる連絡先がここに表示されます。",
-    "failed": "チャンネルを作成できませんでした：{{error}}。もう一度お試しください。"
+    "failed": "チャンネルを作成できませんでした：{{error}}。もう一度お試しください。",
+    "compatibilityError": "The channel could not be created because a member needs a client update or could not be verified right now.",
+    "compatibilityHelp": "Ask the member to update and open the client, then try again. You can also refresh contacts or choose different members.",
+    "compatibility": {
+      "outdated": "The channel could not be created because a member is using an older client.",
+      "offline": "The channel could not be created because a member is temporarily offline.",
+      "unreachable": "The channel could not be created because a member cannot be reached right now.",
+      "identity_changed": "The channel could not be created because a member's identity changed. Refresh contacts and try again.",
+      "unknown": "The channel could not be created because a member's client capability could not be confirmed.",
+      "temporarily_unavailable": "The channel could not be created because member compatibility could not be confirmed right now."
+    },
+    "peerStatus": {
+      "offline": "Temporarily offline",
+      "unknown": "Client capability not confirmed",
+      "outdated": "Client may need an update",
+      "unreachable": "Temporarily unreachable",
+      "identity_changed": "Identity changed",
+      "temporarily_unavailable": "Compatibility not confirmed"
+    },
+    "refreshContacts": "Refresh contacts",
+    "chooseDifferentMembers": "Choose different members",
+    "checkForUpdate": "Check for client updates"
   },
   "about": {
     "title": "情報",
@@ -3125,7 +3147,12 @@
     "retryPreview": "プレビューを再読み込み",
     "backToDraft": "転送の下書きに戻る",
     "unconfirmed": "転送状況は未確認です。",
-    "unavailableRecipients": "送信できない宛先を削除してください。"
+    "unavailableRecipients": "送信できない宛先を削除してください。",
+    "sensitiveUnsupported": "Voice messages cannot be forwarded. Please send text instead.",
+    "selectedRecipients": "Selected recipients",
+    "removeRecipient": "Remove {{name}}",
+    "mergedCard": "Merged forward",
+    "mergedCardHint": "Chat record collection"
   },
   "voiceCapture": {
     "languageHint": "Puedes cambiar el idioma de una grabación sin modificar esta opción.",
@@ -3378,5 +3405,15 @@
     "invalid": "無効または使用済みのコードです。新しいコードを試してください。",
     "manualHelp": "認証アプリで手動入力を選び、アカウント名に Mesh-Talk、キーに下の文字列を入力します。種類を選ぶ場合は時間ベース（TOTP）を選んでください。",
     "codeHelp": "先ほど認証アプリに追加した Mesh-Talk を開き、表示されている6桁の数字を入力してください。数字が切り替わったら新しいコードを使います。"
+  },
+  "compatibility": {
+    "status": {
+      "offline": "Client temporarily offline",
+      "unknown": "Client capability not confirmed",
+      "outdated": "Client may need an update",
+      "unreachable": "Temporarily unreachable",
+      "identity_changed": "Identity changed",
+      "temporarily_unavailable": "Compatibility not confirmed"
+    }
   }
 }

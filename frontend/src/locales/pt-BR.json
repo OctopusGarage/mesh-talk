@@ -2008,7 +2008,8 @@
     "resumePreview": "Retomar prévia",
     "shareUnavailable": "O compartilhamento de janelas não está disponível nesta chamada.",
     "reconnecting": "Conexão perdida. Reconectando…",
-    "restoreWaiting": "Aguarde a conexão e os controles para reativar a câmera."
+    "restoreWaiting": "Aguarde a conexão e os controles para reativar a câmera.",
+    "capabilityHint": "Calling support for this contact is not confirmed yet"
   },
   "diagnostics": {
     "resources": {
@@ -2277,7 +2278,28 @@
     "namePlaceholder": "Nome do canal",
     "invite": "Convidar pessoas",
     "noPeers": "Os contatos aparecem aqui quando a identidade da conta está disponível.",
-    "failed": "Não foi possível criar o canal: {{error}}. Tente novamente."
+    "failed": "Não foi possível criar o canal: {{error}}. Tente novamente.",
+    "compatibilityError": "The channel could not be created because a member needs a client update or could not be verified right now.",
+    "compatibilityHelp": "Ask the member to update and open the client, then try again. You can also refresh contacts or choose different members.",
+    "compatibility": {
+      "outdated": "The channel could not be created because a member is using an older client.",
+      "offline": "The channel could not be created because a member is temporarily offline.",
+      "unreachable": "The channel could not be created because a member cannot be reached right now.",
+      "identity_changed": "The channel could not be created because a member's identity changed. Refresh contacts and try again.",
+      "unknown": "The channel could not be created because a member's client capability could not be confirmed.",
+      "temporarily_unavailable": "The channel could not be created because member compatibility could not be confirmed right now."
+    },
+    "peerStatus": {
+      "offline": "Temporarily offline",
+      "unknown": "Client capability not confirmed",
+      "outdated": "Client may need an update",
+      "unreachable": "Temporarily unreachable",
+      "identity_changed": "Identity changed",
+      "temporarily_unavailable": "Compatibility not confirmed"
+    },
+    "refreshContacts": "Refresh contacts",
+    "chooseDifferentMembers": "Choose different members",
+    "checkForUpdate": "Check for client updates"
   },
   "about": {
     "title": "Sobre",
@@ -3125,7 +3147,12 @@
     "retryPreview": "Recarregar prévia",
     "backToDraft": "Voltar ao rascunho de encaminhamento",
     "unconfirmed": "Status de encaminhamento não confirmado.",
-    "unavailableRecipients": "Remova os destinatários indisponíveis antes de enviar."
+    "unavailableRecipients": "Remova os destinatários indisponíveis antes de enviar.",
+    "sensitiveUnsupported": "Voice messages cannot be forwarded. Please send text instead.",
+    "selectedRecipients": "Selected recipients",
+    "removeRecipient": "Remove {{name}}",
+    "mergedCard": "Merged forward",
+    "mergedCardHint": "Chat record collection"
   },
   "voiceCapture": {
     "languageHint": "녹음별로 언어를 바꿔도 기본값은 유지됩니다.",
@@ -3378,5 +3405,15 @@
     "invalid": "Código inválido ou já usado. Tente um novo.",
     "manualHelp": "No autenticador, escolha a entrada manual, dê à conta o nome Mesh-Talk e cole a chave abaixo. Se precisar escolher um tipo, selecione baseado em tempo (TOTP).",
     "codeHelp": "Abra a conta Mesh-Talk que acabou de adicionar ao autenticador e digite os seis dígitos exibidos. Se o código mudar, use o novo."
+  },
+  "compatibility": {
+    "status": {
+      "offline": "Client temporarily offline",
+      "unknown": "Client capability not confirmed",
+      "outdated": "Client may need an update",
+      "unreachable": "Temporarily unreachable",
+      "identity_changed": "Identity changed",
+      "temporarily_unavailable": "Compatibility not confirmed"
+    }
   }
 }
