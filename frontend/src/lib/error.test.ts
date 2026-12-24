@@ -44,4 +44,13 @@ describe("isClientCompatibilityError", () => {
       canChooseDifferentMembers: true,
     });
   });
+
+  it("distinguishes an unavailable route from an outdated capability", () => {
+    expect(
+      clientCompatibilityIssue({
+        kind: "compatibility",
+        message: "account invitation compatibility: offline or unreachable",
+      }),
+    ).toMatchObject({ reason: "offline", retryable: true });
+  });
 });

@@ -43,6 +43,12 @@ export function clientCompatibilityIssue(
       retryable: true,
       canChooseDifferentMembers: true,
     };
+  if (message.includes("capability unavailable"))
+    return {
+      reason: "outdated",
+      retryable: true,
+      canChooseDifferentMembers: true,
+    };
   if (message.includes("outdated") || message.includes("update"))
     return {
       reason: "outdated",

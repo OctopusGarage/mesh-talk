@@ -169,6 +169,11 @@ impl Node {
             .filter(|peer| peer.account_id.as_deref() == Some(target_account_id))
             .collect();
         peers.sort_by_key(|peer| peer.public.user_id());
+        if peers.is_empty() {
+            return Err(NodeError::Channel(
+                "account invitation compatibility: offline or unreachable".into(),
+            ));
+        }
         let mut verified = None;
         for peer in peers {
             if let Some((
@@ -193,7 +198,7 @@ impl Node {
         }
         verified.ok_or_else(|| {
             NodeError::Channel(
-                "account invitation compatibility: update the invited client and bring it online"
+                "account invitation compatibility: capability unavailable; update the invited client"
                     .into(),
             )
         })
