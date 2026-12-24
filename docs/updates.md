@@ -90,8 +90,13 @@ LaunchServices rather than launching a child that inherits the login agent's pro
 
 macOS builds sign the complete application with its configured bundle identifier. Before release, the macOS collector verifies the signed app inside the selected DMG and the updater packaging step verifies the extracted app before signing its archive. Both use the same identity check as local packaging.
 
-No paid Apple Developer ID or Windows publisher certificate is required for updater signatures.
-These signatures authenticate update bytes; they do not grant administrator rights or remove
+No paid Apple Developer ID or Windows publisher certificate is required for the
+project updater signatures. This describes the Tauri updater key that
+authenticates update bytes. It does not claim that a local ad-hoc app is an
+Apple Developer ID-signed or notarized Stable artifact. Stable and Nightly are
+direct-distribution GitHub releases outside the Mac App Store. Their release
+workflow owns the app bundle, DMG, updater payload, checksums and signatures.
+These updater signatures do not grant administrator rights or remove
 Gatekeeper/SmartScreen warnings for unsigned distribution. The system may request a password or
 another permitted authorization method. Touch ID is not promised and the application does not add
 an artificial biometric prompt. Restart resumes a session only according to the existing **Stay
@@ -227,13 +232,13 @@ validated tag and target to that script. Collection requires one nonempty instal
 format under `target/<target>/release/bundle/`. Each release job stages one
 target and tag in its own `release/` directory before checksumming and signing.
 
-The macOS ARM64 collector converts the manual DMG to ULMO (LZMA) before
-checksumming and signing the ZIP. It verifies the converted image and keeps
-it only when smaller. The ARM64 installer requires Apple silicon, which
-supports this disk-image format. Intel macOS uses UDBZ (bzip2) for older macOS installations, with the same
-verification and smaller-image selection. The Intel Mac desktop release uses
+The macOS collector creates a read-only source image from the verified app and
+compresses it to ULFO (LZFSE) before checksumming and signing the ZIP. ULFO is
+supported on current macOS versions and avoids legacy ULMO/UDBZ compression
+paths that can fail with `hdiutil` temporary-volume errors. It verifies the
+converted image and keeps it only when smaller. The Intel Mac desktop release uses
 Cargo's size optimization (`opt-level = "s"`) for the application and its dependencies
-to keep the UDBZ image within budget. Before signing, the Intel desktop linker
+to keep the compressed image within budget. Before signing, the Intel desktop linker
 hides the Rust v0 generic and nested symbol names (`__RI*` and `__RN*`) so
 their export tables do not inflate the installed binary. It preserves the
 native entry points and C exports. Other desktop targets and the separate

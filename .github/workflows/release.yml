@@ -216,7 +216,14 @@ jobs:
           cd src-tauri
           # Local release builds use four codegen units for speed. Ship the
           # smaller single-unit binary on every release target.
-          node ../frontend/node_modules/@tauri-apps/cli/tauri.js build --target ${{ matrix.target }} --config ../tmp/updater-build.json -- --config profile.release.package.mesh-talk.codegen-units=1
+          node ../frontend/node_modules/@tauri-apps/cli/tauri.js build --bundles app --target ${{ matrix.target }} --config ../tmp/updater-build.json -- --config profile.release.package.mesh-talk.codegen-units=1
+
+      - name: Create macOS DMG source image
+        if: runner.os == 'macos'
+        run: |
+          mkdir -p "target/${{ matrix.target }}/release/bundle/dmg"
+          hdiutil create -format UDRO -fs HFS+ -srcfolder "target/${{ matrix.target }}/release/bundle/macos/mesh-talk.app" \
+            -ov "target/${{ matrix.target }}/release/bundle/dmg/mesh-talk_${{ needs.preflight.outputs.version }}_${{ matrix.target == 'aarch64-apple-darwin' && 'aarch64' || 'x64' }}.dmg"
 
       - name: Build headless post-office node
         run: cargo build --locked --release --target ${{ matrix.target }} -p mesh-talk-core --bin mesh-talk-node

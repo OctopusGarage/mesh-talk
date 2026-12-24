@@ -111,7 +111,7 @@ test("the macOS collector compresses and verifies real DMGs before checksumming"
     execFileSync("hdiutil", ["create", "-format", "UDRO", "-fs", "HFS+", "-srcfolder", join(root, "payload"), source], { stdio: "pipe" });
     run("collect");
     assert.ok(statSync(output).size < statSync(source).size);
-    assert.match(execFileSync("hdiutil", ["imageinfo", output], { encoding: "utf8" }), /Format:\s+ULMO/);
+    assert.match(execFileSync("hdiutil", ["imageinfo", output], { encoding: "utf8" }), /Format:\s+ULFO/);
     run("checksums");
     execFileSync("shasum", ["-a", "256", "-c", "SHA256SUMS"], { cwd: join(root, "release"), stdio: "pipe" });
     const original = readFileSync(source);
@@ -125,7 +125,7 @@ test("the macOS collector compresses and verifies real DMGs before checksumming"
     run("collect", "x86_64-apple-darwin");
     const intelOutput = join(root, "release/mesh-talk_v0.4.6_x64.dmg");
     assert.ok(statSync(intelOutput).size < original.length);
-    assert.match(execFileSync("hdiutil", ["imageinfo", intelOutput], { encoding: "utf8" }), /Format:\s+UDBZ/);
+    assert.match(execFileSync("hdiutil", ["imageinfo", intelOutput], { encoding: "utf8" }), /Format:\s+ULFO/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
