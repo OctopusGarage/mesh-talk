@@ -2009,7 +2009,7 @@
     "shareUnavailable": "No se pueden compartir ventanas en esta llamada.",
     "reconnecting": "Conexión perdida. Reconectando…",
     "restoreWaiting": "Espera a que la conexión y los controles estén listos para reactivar la cámara.",
-    "capabilityHint": "Calling support for this contact is not confirmed yet"
+    "capabilityHint": "Aún no se ha confirmado que este contacto admita llamadas"
   },
   "diagnostics": {
     "resources": {
@@ -2279,27 +2279,27 @@
     "invite": "Invitar personas",
     "noPeers": "Los contactos aparecen aquí cuando su identidad de cuenta está disponible.",
     "failed": "No se pudo crear el canal: {{error}}. Inténtalo de nuevo.",
-    "compatibilityError": "The channel could not be created because a member needs a client update or could not be verified right now.",
-    "compatibilityHelp": "Ask the member to update and open the client, then try again. You can also refresh contacts or choose different members.",
+    "compatibilityError": "No se pudo crear el canal porque un miembro necesita actualizar su cliente o no se pudo verificar ahora.",
+    "compatibilityHelp": "Pide al miembro que actualice y abra el cliente, y vuelve a intentarlo. También puedes actualizar los contactos o elegir otros miembros.",
     "compatibility": {
-      "outdated": "The channel could not be created because a member is using an older client.",
-      "offline": "The channel could not be created because a member is temporarily offline.",
-      "unreachable": "The channel could not be created because a member cannot be reached right now.",
-      "identity_changed": "The channel could not be created because a member's identity changed. Refresh contacts and try again.",
-      "unknown": "The channel could not be created because a member's client capability could not be confirmed.",
-      "temporarily_unavailable": "The channel could not be created because member compatibility could not be confirmed right now."
+      "outdated": "No se pudo crear el canal porque un miembro usa un cliente antiguo.",
+      "offline": "No se pudo crear el canal porque un miembro está temporalmente desconectado.",
+      "unreachable": "No se pudo crear el canal porque no se puede contactar con un miembro ahora.",
+      "identity_changed": "No se pudo crear el canal porque cambió la identidad de un miembro. Actualiza los contactos e inténtalo de nuevo.",
+      "unknown": "No se pudo confirmar la capacidad del cliente de un miembro.",
+      "temporarily_unavailable": "No se pudo confirmar la compatibilidad de los miembros ahora."
     },
     "peerStatus": {
-      "offline": "Temporarily offline",
-      "unknown": "Client capability not confirmed",
-      "outdated": "Client may need an update",
-      "unreachable": "Temporarily unreachable",
-      "identity_changed": "Identity changed",
-      "temporarily_unavailable": "Compatibility not confirmed"
+      "offline": "Temporalmente desconectado",
+      "unknown": "Capacidad del cliente no confirmada",
+      "outdated": "El cliente puede necesitar una actualización",
+      "unreachable": "Temporalmente inaccesible",
+      "identity_changed": "La identidad cambió",
+      "temporarily_unavailable": "Compatibilidad no confirmada"
     },
-    "refreshContacts": "Refresh contacts",
-    "chooseDifferentMembers": "Choose different members",
-    "checkForUpdate": "Check for client updates"
+    "refreshContacts": "Actualizar contactos",
+    "chooseDifferentMembers": "Elegir otros miembros",
+    "checkForUpdate": "Buscar actualizaciones del cliente"
   },
   "about": {
     "title": "Acerca de",
@@ -3408,12 +3408,12 @@
   },
   "compatibility": {
     "status": {
-      "offline": "Client temporarily offline",
-      "unknown": "Client capability not confirmed",
-      "outdated": "Client may need an update",
-      "unreachable": "Temporarily unreachable",
-      "identity_changed": "Identity changed",
-      "temporarily_unavailable": "Compatibility not confirmed"
+      "offline": "Cliente temporalmente desconectado",
+      "unknown": "Capacidad del cliente no confirmada",
+      "outdated": "El cliente puede necesitar una actualización",
+      "unreachable": "Temporalmente inaccesible",
+      "identity_changed": "La identidad cambió",
+      "temporarily_unavailable": "Compatibilidad no confirmada"
     }
   }
 }

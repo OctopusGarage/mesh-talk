@@ -2009,7 +2009,7 @@
     "shareUnavailable": "今次通話未能分享視窗。",
     "reconnecting": "連線中斷，重新連線中…",
     "restoreWaiting": "連線同分享功能準備好後就可以重試相機。",
-    "capabilityHint": "Calling support for this contact is not confirmed yet"
+    "capabilityHint": "暫時未確認呢位聯絡人支援通話"
   },
   "diagnostics": {
     "resources": {
@@ -2279,27 +2279,27 @@
     "invite": "邀請成員",
     "noPeers": "確認到帳戶身份嘅聯絡人會喺呢度顯示。",
     "failed": "建立頻道失敗：{{error}}。請再試一次。",
-    "compatibilityError": "The channel could not be created because a member needs a client update or could not be verified right now.",
-    "compatibilityHelp": "Ask the member to update and open the client, then try again. You can also refresh contacts or choose different members.",
+    "compatibilityError": "無法建立頻道，因為有成員需要更新客戶端，或者暫時未能確認兼容性。",
+    "compatibilityHelp": "請對方更新並開啟客戶端後再試。你亦可以重新整理聯絡人，或者選擇其他成員。",
     "compatibility": {
-      "outdated": "The channel could not be created because a member is using an older client.",
-      "offline": "The channel could not be created because a member is temporarily offline.",
-      "unreachable": "The channel could not be created because a member cannot be reached right now.",
-      "identity_changed": "The channel could not be created because a member's identity changed. Refresh contacts and try again.",
-      "unknown": "The channel could not be created because a member's client capability could not be confirmed.",
-      "temporarily_unavailable": "The channel could not be created because member compatibility could not be confirmed right now."
+      "outdated": "無法建立頻道，因為有成員使用舊版客戶端。",
+      "offline": "無法建立頻道，因為有成員暫時離線。",
+      "unreachable": "無法建立頻道，因為暫時聯絡不到有關成員。",
+      "identity_changed": "無法建立頻道，因為成員身份資料有變。請重新整理聯絡人後再試。",
+      "unknown": "無法確認成員客戶端能力，因此無法建立頻道。",
+      "temporarily_unavailable": "暫時未能確認成員兼容性，因此無法建立頻道。"
     },
     "peerStatus": {
-      "offline": "Temporarily offline",
-      "unknown": "Client capability not confirmed",
-      "outdated": "Client may need an update",
-      "unreachable": "Temporarily unreachable",
-      "identity_changed": "Identity changed",
-      "temporarily_unavailable": "Compatibility not confirmed"
+      "offline": "暫時離線",
+      "unknown": "未確認客戶端能力",
+      "outdated": "客戶端可能需要更新",
+      "unreachable": "暫時無法聯絡",
+      "identity_changed": "身份資料有變",
+      "temporarily_unavailable": "未確認兼容性"
     },
-    "refreshContacts": "Refresh contacts",
-    "chooseDifferentMembers": "Choose different members",
-    "checkForUpdate": "Check for client updates"
+    "refreshContacts": "重新整理聯絡人",
+    "chooseDifferentMembers": "選擇其他成員",
+    "checkForUpdate": "檢查客戶端更新"
   },
   "about": {
     "title": "關於",
@@ -3408,12 +3408,12 @@
   },
   "compatibility": {
     "status": {
-      "offline": "Client temporarily offline",
-      "unknown": "Client capability not confirmed",
-      "outdated": "Client may need an update",
-      "unreachable": "Temporarily unreachable",
-      "identity_changed": "Identity changed",
-      "temporarily_unavailable": "Compatibility not confirmed"
+      "offline": "客戶端暫時離線",
+      "unknown": "未確認客戶端能力",
+      "outdated": "客戶端可能需要更新",
+      "unreachable": "暫時無法聯絡",
+      "identity_changed": "身份資料有變",
+      "temporarily_unavailable": "未確認兼容性"
     }
   }
 }
