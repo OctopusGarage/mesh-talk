@@ -1166,6 +1166,7 @@ export function MessageBubble({
         <button
           type="button"
           aria-expanded={expanded}
+          onPointerDown={(event) => event.stopPropagation()}
           onClick={(event) => {
             event.stopPropagation();
             setExpanded((value) => !value);
