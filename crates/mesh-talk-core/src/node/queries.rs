@@ -1040,6 +1040,7 @@ impl HistoryRow<'_> {
             recalled: false,
             recalled_text: None,
             sticker: body.sticker,
+            forwarded: body.forwarded,
         }
     }
 }

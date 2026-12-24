@@ -1155,6 +1155,42 @@ export function MessageBubble({
   // Resource-backed expressions use the same compact message frame as text.
   // Keep the selected artwork and its version-skew fallback at the same size.
   const presentation = messageSticker(m, installedPacks);
+  function ForwardedCollectionCard({
+    collection,
+  }: {
+    collection: NonNullable<ChatMessage["forwarded"]>;
+  }) {
+    const preview = collection.messages.slice(0, 3);
+    return (
+      <div className="mb-2 max-w-sm rounded-2xl border border-primary/20 bg-primary/[0.06] p-3">
+        <div className="mb-2 flex items-center gap-2 text-sm font-semibold">
+          <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary/15 text-primary">
+            ▤
+          </span>
+          <span>{collection.title || "聊天记录"}</span>
+        </div>
+        <div className="space-y-1.5 border-t border-primary/10 pt-2">
+          {preview.map((item, index) => (
+            <p
+              key={`${item.sender_id}-${index}`}
+              className="truncate text-xs text-muted-foreground"
+            >
+              <span className="font-medium text-foreground/80">
+                {item.sender_name}
+              </span>
+              ：{item.text || item.sticker || "[消息]"}
+            </p>
+          ))}
+        </div>
+        {collection.messages.length > preview.length && (
+          <p className="mt-2 text-[11px] text-muted-foreground">
+            共 {collection.messages.length} 条消息
+          </p>
+        )}
+      </div>
+    );
+  }
+
   const stickerTrigger = useRef<HTMLButtonElement>(null);
   const [viewing, setViewing] = useState<string>();
   const packId =
@@ -1393,6 +1429,7 @@ export function MessageBubble({
         role="status"
         className="px-4 py-1 text-center text-xs text-muted-foreground"
       >
+        {m.forwarded && <ForwardedCollectionCard collection={m.forwarded} />}
         {t("protectedMessage.expired")}
       </p>
     );

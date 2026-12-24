@@ -79,6 +79,7 @@ export interface ChatMessage {
   recalled?: boolean; // true when recalled → render a placeholder, no content
   recalledText?: string | null; // our own recalled text, for "re-edit"
   sticker?: string | null; // animated-sticker id when this message is a sticker
+  forwarded?: import("@/lib/types").HistoryItem["forwarded"];
   file?: {
     transferMode?: import("@/lib/types").AttachmentPayloadMode;
     imageDimensions?: [number, number];

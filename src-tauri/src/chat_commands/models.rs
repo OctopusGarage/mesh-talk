@@ -95,6 +95,7 @@ pub struct HistoryItem {
     pub recalled: bool, // true when the message was recalled → render a placeholder
     pub recalled_text: Option<String>, // our own recalled text, for "re-edit" (None otherwise)
     pub sticker: Option<String>, // animated-sticker id when this message is a sticker
+    pub forwarded: Option<mesh_talk_core::node::ForwardedCollection>,
 }
 
 impl HistoryItem {
@@ -223,6 +224,7 @@ impl From<mesh_talk_core::node::HistoryEntry> for HistoryItem {
                     .map(|t| String::from_utf8_lossy(&t).into_owned())
             },
             sticker: h.sticker,
+            forwarded: h.forwarded,
         }
     }
 }

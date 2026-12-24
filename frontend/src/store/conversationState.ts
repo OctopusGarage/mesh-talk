@@ -114,6 +114,7 @@ export function fromHistoryItem(h: HistoryItem): ChatMessage {
     recalled: h.recalled,
     recalledText: h.protection ? null : h.recalled_text,
     sticker: h.sticker,
+    forwarded: h.forwarded,
     file: h.file
       ? {
           name: h.file.name,

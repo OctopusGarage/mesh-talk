@@ -80,6 +80,16 @@ export interface HistoryItem {
   recalled: boolean; // true when recalled → render a placeholder, no content
   recalled_text: string | null; // our own recalled text, for "re-edit" (null otherwise)
   sticker: string | null; // animated-sticker id when this message is a sticker
+  forwarded?: {
+    title: string;
+    messages: Array<{
+      sender_id: string;
+      sender_name: string;
+      wall_clock: number;
+      text: string;
+      sticker: string | null;
+    }>;
+  } | null;
 }
 
 export interface ReactionInfo {

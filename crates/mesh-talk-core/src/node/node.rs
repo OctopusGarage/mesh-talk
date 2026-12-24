@@ -202,6 +202,7 @@ pub struct HistoryEntry {
     /// An animated-sticker id (emoji codepoint) when this message is a sticker. The UI
     /// renders the bundled animation; `text` holds the fallback emoji char.
     pub sticker: Option<String>,
+    pub forwarded: Option<super::message::ForwardedCollection>,
 }
 
 /// File metadata for a [`HistoryEntry`] that represents a file/media message. Lets the
