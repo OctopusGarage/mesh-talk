@@ -1155,7 +1155,10 @@ export function MessageBubble({
   // Forwarded collections have their own typed message card. Never render the
   // legacy `.mtchat` file bubble alongside it, otherwise one logical forward
   // appears twice and the file-shaped card steals the interaction surface.
-  const isFile = !!m.file;
+  // A typed forwarded collection may carry legacy file metadata from the same
+  // history row. The collection card owns its rendering and must suppress the
+  // old transfer bubble entirely.
+  const isFile = !!m.file && !m.forwarded;
   // Resource-backed expressions use the same compact message frame as text.
   // Keep the selected artwork and its version-skew fallback at the same size.
   const presentation = messageSticker(m, installedPacks);
