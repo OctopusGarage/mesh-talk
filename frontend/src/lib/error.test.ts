@@ -42,6 +42,11 @@ describe("isClientCompatibilityError", () => {
         message: "The linked client must upgrade before continuing",
       }),
     ).toBe(true);
+    expect(
+      isClientCompatibilityError(
+        new Error("This peer does not support history paging"),
+      ),
+    ).toBe(true);
   });
 
   it("does not turn ordinary network errors into upgrade advice", () => {
@@ -80,6 +85,11 @@ describe("isClientCompatibilityError", () => {
         message: "account invitation compatibility: offline or unreachable",
       }),
     ).toMatchObject({ reason: "offline", retryable: true });
+    expect(
+      clientCompatibilityIssue(
+        new Error("This peer does not support history paging"),
+      ),
+    ).toMatchObject({ reason: "outdated", retryable: true });
   });
 
   it("keeps capability probe statuses mapped to shared guidance", () => {

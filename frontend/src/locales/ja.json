@@ -1701,7 +1701,7 @@
     "remote_blocked": "Some history is unavailable. Retry to continue; older pages may leave a gap.",
     "remote_offline": "History source is offline. You can retry.",
     "remote_reset": "History scope changed. Retry to start fresh.",
-    "remote_unsupported": "This peer does not support history paging.",
+    "remote_unsupported": "この連絡先は履歴のページングに対応していません。さらにメッセージを表示するにはクライアントを更新してください。",
     "retryRecent": "Retry recent messages",
     "localScope": "端末内の最新 {{count}} 件までを検索します。",
     "remotePaused": "チャットの準備ができ次第、履歴の取得を再開します。",

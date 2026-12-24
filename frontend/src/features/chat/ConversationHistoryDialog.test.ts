@@ -212,6 +212,38 @@ it("requests one recent page and only fetches older on an explicit click", async
   }
 });
 
+it("explains when an older peer cannot page channel history", async () => {
+  historyApi.fetchChannelHistoryPage.mockClear();
+  historyApi.fetchChannelHistoryPage.mockResolvedValueOnce({
+    status: "unsupported",
+    applied: 0,
+    cursor: null,
+  });
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        createElement(ConversationHistoryDialog, {
+          conversation: { kind: "channel", id: "group", name: "Group" },
+        }),
+      ),
+    );
+    await act(async () => dialog.onOpenChange?.(true));
+    expect(
+      container.querySelector('[data-testid="history-compatibility-notice"]'),
+    ).toBeTruthy();
+    expect(container.textContent).toContain(
+      i18n.t("history.remote_unsupported"),
+    );
+    expect(container.textContent).toContain(
+      i18n.t("createChannel.checkForUpdate"),
+    );
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
 it("does not retry preparing automatically or refresh after closing", async () => {
   historyApi.fetchChannelHistoryPage.mockClear();
   historyApi.fetchChannelHistoryPage.mockResolvedValueOnce({

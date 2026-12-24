@@ -101,7 +101,7 @@ export function clientCompatibilityIssue(
     };
   if (
     errorKind(error) !== "compatibility" &&
-    !/compatible client|updated client|account invitation compatibility/i.test(
+    !/compatible client|updated client|account invitation compatibility|history paging/i.test(
       errorMessage(error),
     )
   )
@@ -131,7 +131,11 @@ export function clientCompatibilityIssue(
       retryable: true,
       canChooseDifferentMembers: true,
     };
-  if (message.includes("outdated") || message.includes("update"))
+  if (
+    message.includes("outdated") ||
+    message.includes("update") ||
+    message.includes("history paging")
+  )
     return {
       reason: "outdated",
       retryable: true,

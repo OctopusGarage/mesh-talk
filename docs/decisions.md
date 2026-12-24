@@ -32,7 +32,8 @@ capability is presented as unconfirmed, while offline and unreachable remain
 distinct. A UI observation never grants a protocol capability. New features
 must add their capability requirement to the shared model and provide an
 explicit oldest-supported-client regression before blocking or downgrading an
-operation.
+operation. History paging rejection uses the same notice and update path, so
+legacy peers receive upgrade guidance instead of an unexplained terminal state.
 
 ## Isolate session wire compatibility from reconciliation state
 

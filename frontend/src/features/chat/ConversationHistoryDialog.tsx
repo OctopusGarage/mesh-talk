@@ -71,6 +71,7 @@ import { ClearHistoryButton } from "./ClearHistoryButton";
 import { messageSticker, messageSummary } from "@/lib/messagePresentation";
 import { usePacks } from "@/store/packs";
 import { MediaSticker } from "./MediaSticker";
+import { CompatibilityNotice } from "./CompatibilityNotice";
 
 function HistoryMedia({ message }: { message: ChatMessage }) {
   const packs = usePacks((s) => s.packs);
@@ -502,6 +503,20 @@ function SessionHistory({ conversation }: { conversation: Conversation }) {
               )}
           </div>
         )}
+        {conversation.kind !== "account" &&
+          remote?.status === "unsupported" && (
+            <CompatibilityNotice
+              testId="history-compatibility-notice"
+              message={t("history.remote_unsupported")}
+              help={t("createChannel.compatibilityHelp")}
+              refreshLabel={t("history.retryRemote")}
+              chooseLabel={t("createChannel.checkForUpdate")}
+              onRefresh={() => requestRemote.current?.(null)}
+              onChoose={() =>
+                window.dispatchEvent(new Event("mesh-talk:open-about"))
+              }
+            />
+          )}
         {error && (
           <div role="alert" className="text-xs text-destructive break-words">
             {error}{" "}

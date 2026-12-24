@@ -1701,7 +1701,7 @@
     "remote_blocked": "Some history is unavailable. Retry to continue; older pages may leave a gap.",
     "remote_offline": "History source is offline. You can retry.",
     "remote_reset": "History scope changed. Retry to start fresh.",
-    "remote_unsupported": "This peer does not support history paging.",
+    "remote_unsupported": "이 연락처는 기록 페이지 나누기를 지원하지 않습니다. 더 많은 메시지를 보려면 클라이언트를 업데이트하세요.",
     "retryRecent": "Retry recent messages",
     "localScope": "이 기기의 최근 메시지 {{count}}개까지 검색합니다.",
     "remotePaused": "채팅이 준비되면 기록 요청이 재개됩니다.",

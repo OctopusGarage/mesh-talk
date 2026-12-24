@@ -1701,7 +1701,7 @@
     "remote_blocked": "Some history is unavailable. Retry to continue; older pages may leave a gap.",
     "remote_offline": "History source is offline. You can retry.",
     "remote_reset": "History scope changed. Retry to start fresh.",
-    "remote_unsupported": "This peer does not support history paging.",
+    "remote_unsupported": "Este contato não oferece paginação do histórico. Atualize o cliente para consultar mais mensagens.",
     "retryRecent": "Retry recent messages",
     "localScope": "A busca inclui até {{count}} mensagens locais recentes.",
     "remotePaused": "O histórico será retomado quando o chat estiver pronto.",
