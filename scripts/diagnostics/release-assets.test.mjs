@@ -36,6 +36,23 @@ test("post-office packaging replaces obsolete contents and returns only the arch
   }
 });
 
+test("DMG conversion stops on the first ULFO failure without publishing", { skip: process.platform === "win32" }, (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "mesh-dmg-failure-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const target = "aarch64-apple-darwin";
+  const source = join(root, "target", target, "release/bundle/dmg");
+  mkdirSync(source, { recursive: true });
+  writeFileSync(join(source, "mesh-talk_0.4.4_aarch64.dmg"), "fixture");
+  writeFileSync(join(root, "hdiutil"), '#!/bin/sh\necho "$1 $4" >> attempts\nexit 23\n', { mode: 0o755 });
+  const result = spawnSync("bash", [fileURLToPath(new URL("../release/package-app.sh", import.meta.url)), "collect"], {
+    cwd: root,
+    env: { ...process.env, PATH: root + ":" + process.env.PATH, TARGET: target, ARTIFACT_TAG: "v0.4.4" },
+  });
+  assert.equal(result.status, 23);
+  assert.equal(readFileSync(join(root, "attempts"), "utf8"), "convert ULFO\n");
+  assert.ok(!existsSync(join(root, "release/mesh-talk_v0.4.4_aarch64.dmg")));
+});
+
 test("application artifact helper collects exact names and rejects invalid packaging before signing", { skip: process.platform === "win32" }, () => {
   const helper = fileURLToPath(new URL("../release/package-app.sh", import.meta.url));
   const root = realpathSync(mkdtempSync(join(tmpdir(), "mesh-app-artifacts-")));

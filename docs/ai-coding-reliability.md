@@ -2997,6 +2997,11 @@ recursive traversal, decode work, fanout or task creation; a file path crosses i
 allowed namespace; a convenient new IPC endpoint bypasses the existing admission
 or authorization owner.
 
+Check a bounded reader's overflow sentinel before discarding ineligible rows.
+Filtering a truncated prefix cannot establish that the full result is valid.
+The [marketplace tests](../src-tauri/src/marketplace.rs) cover a discarded DNS
+answer at the limit and an extra answer beyond it.
+
 Count packed progress only within the active object's declared layout.
 The attachment reader must ignore padding and trailing bytes, treat missing
 bytes as gaps and reserve terminal progress for verified publication. Exercise

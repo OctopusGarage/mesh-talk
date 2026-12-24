@@ -876,9 +876,12 @@
       "min_score": 0.85,
       "scenario": "Review the desktop flow to create a group and choose members.",
       "rubric": [
-        "Find a distant member without losing previous selections, then validate the group name and submit."
+        "Find a distant member without losing previous selections, then validate the group name and submit.",
+        "Keep selected members on a failed invitation. Distinguish a confirmed version mismatch from an unanswered check and offer a relevant recovery action."
       ],
       "context_files": [
+        "frontend/src/features/chat/CompatibilityNotice.tsx",
+        "frontend/src/lib/clientCompatibility.ts",
         "frontend/src/features/chat/VirtualRosterList.tsx",
         "frontend/src/lib/displayIdentity.ts",
         "frontend/src/features/chat/channelMemberProjection.ts"

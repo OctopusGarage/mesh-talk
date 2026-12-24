@@ -38,14 +38,10 @@ create_dmg() (
 )
 
 collect_dmg() (
-  local source="$1" output="$2" format="$3" staging original_size compressed_size
+  local source="$1" output="$2" format=ULFO staging original_size compressed_size
   staging=$(mktemp -d release/.dmg.XXXXXX)
   trap 'rm -rf -- "$staging"' EXIT
-  if ! hdiutil convert "$source" -format "$format" -o "$staging/installer.dmg"; then
-    echo "hdiutil cannot create $format on this macOS, retrying with ULFO" >&2
-    format=ULFO
-    hdiutil convert "$source" -format "$format" -o "$staging/installer.dmg"
-  fi
+  hdiutil convert "$source" -format "$format" -o "$staging/installer.dmg"
   hdiutil verify "$staging/installer.dmg"
   original_size=$(wc -c < "$source")
   compressed_size=$(wc -c < "$staging/installer.dmg")
@@ -99,11 +95,8 @@ collect() {
     BASENAME=$(basename "$file")
     NEWNAME=$(echo "$BASENAME" | sed -E "s/_[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?/_${TAG}/")
     case "$TARGET" in
-      aarch64-apple-darwin)
-        collect_dmg "$file" "release/$NEWNAME" ULFO
-        ;;
-      x86_64-apple-darwin)
-        collect_dmg "$file" "release/$NEWNAME" ULFO
+      aarch64-apple-darwin | x86_64-apple-darwin)
+        collect_dmg "$file" "release/$NEWNAME"
         ;;
       *) cp "$file" "release/$NEWNAME" ;;
     esac
