@@ -185,6 +185,8 @@ function $(
     | "return"
     | "find"
     | "reload-contacts"
+    | "compatibility-refresh"
+    | "compatibility-dismiss"
     | "settings"
     | "forwarding"
     | "refresh"
@@ -275,6 +277,32 @@ const systemLocale = () =>
 let locale = language.value === "system" ? systemLocale() : language.value,
   zh = /^zh/i.test(locale);
 const t: Translate = (en, cn) => (zh ? cn : en);
+function clearCompatibilityNotice() {
+  $("compatibility-note").hidden = true;
+}
+function showCompatibilityNotice(error: unknown) {
+  const reason = error instanceof Error ? error.message : String(error);
+  if (
+    !/update mesh talk on your computer|compatible client|history paging/i.test(
+      reason,
+    )
+  )
+    return;
+  $("compatibility-title").textContent = t(
+    "Update Mesh Talk on your computer",
+    "请更新电脑上的 Mesh Talk",
+  );
+  $("compatibility-help").textContent = t(
+    "The current computer client cannot provide this contact capability yet. Update it, open it once, then refresh contacts.",
+    "当前电脑客户端暂不支持此联系人能力。请更新客户端并打开一次，然后刷新联系人。",
+  );
+  $("compatibility-note").hidden = false;
+}
+$("compatibility-refresh").onclick = () => {
+  clearCompatibilityNotice();
+  $("reload-contacts").click();
+};
+$("compatibility-dismiss").onclick = clearCompatibilityNotice;
 const captions = [...document.querySelectorAll<HTMLElement>("[data-zh]")].map(
   (node) => [node, node.textContent ?? ""] as const,
 );
@@ -718,6 +746,7 @@ function gatewayProblem({ path, status }: GatewayError) {
 }
 
 function describe(error: unknown, office = false) {
+  showCompatibilityNotice(error);
   if (error instanceof GatewayError) return gatewayProblem(error);
   if (!(error instanceof Error)) return String(error);
   if (office && error.name === "OperationError")
@@ -1985,6 +2014,7 @@ async function loadContacts() {
       rows.append(row);
     }
     contactList.replaceChildren(rows);
+    clearCompatibilityNotice();
     showOnline();
     orderContacts();
   } catch (error) {

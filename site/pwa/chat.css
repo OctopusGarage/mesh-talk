@@ -645,6 +645,44 @@ main {
   font-size: 0.94rem;
   margin-bottom: 18px;
 }
+#compatibility-note {
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  border: 1px solid #d49a42;
+  border-radius: 14px;
+  background: #fff4dc;
+  color: #5d3a0b;
+  overflow-wrap: anywhere;
+}
+#compatibility-note strong {
+  display: block;
+  margin-bottom: 4px;
+}
+#compatibility-note p {
+  margin: 0;
+}
+#compatibility-note div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+#compatibility-note button {
+  width: auto;
+  padding: 7px 10px;
+  border: 1px solid #c6872f;
+  border-radius: 9px;
+  background: transparent;
+  color: inherit;
+}
+#compatibility-note button:first-child {
+  background: #c6872f;
+  color: #fff;
+}
+#compatibility-note button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 #contacts {
   background: var(--paper);
   border-radius: 16px;
