@@ -8,6 +8,9 @@ For development, find the [component and source files](#technical-component-inde
 check the [decision log](decisions.md) for context and the [roadmap](roadmap.md)
 for deferred work.
 
+The decision log records provenance. Current contracts live in the owning
+architecture, network, performance, feature, and module guides listed below.
+
 ## Features and integrations
 
 - **Accounts and devices** — [Profiles and verification](features/peer-trust.md),

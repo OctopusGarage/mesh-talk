@@ -19,6 +19,12 @@ Use the [canonical domain glossary](../GLOSSARY.md) and
 [DDD conventions](architecture/domain-design.md) for terminology and identifier translations.
 This reference owns technical mechanisms and invariants.
 
+Feature behavior and operator procedures remain in their owning feature and
+network guides. When this overview repeats a feature-specific rule, the linked
+owner is authoritative. Mutable network budgets live in the network reference,
+cross-feature resource budgets live in the performance requirements, and
+historical rationale lives in the decision log or an ADR.
+
 ## 1. Process & layers
 
 See the [module ownership and reuse guide](architecture/module-boundaries.md) before assigning

@@ -4,6 +4,11 @@ This document defines the network architecture and development principles for Me
 
 It is the starting point for evaluating whether a change preserves the agreed communication model. [Architecture](ARCHITECTURE.md) owns the broader protocol and cryptographic reference; the [topology guide](network/network-topologies.md) provides a compact switch and diagram overview. Operator commands belong in the linked deployment guides.
 
+This document owns network-specific invariants, topology acceptance boundaries,
+and network resource budgets. It does not replace the domain glossary, the
+cross-feature performance guide, or feature-specific transfer and deployment
+guides. Those documents remain authoritative for their own limits and behavior.
+
 **Status vocabulary:** **Implemented** means a code path exists under stated conditions. **Configured** means endpoints, permissions or trust must be supplied. **Verified** means a named test observed the specified outcome. **Conditional** names an environmental dependency. **Future** is an explicit extension, not a current promise. A normative statement below describes an invariant to preserve; it does not establish that every topology has passed a physical test.
 
 ## Reading paths

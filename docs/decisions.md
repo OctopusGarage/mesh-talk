@@ -3,6 +3,13 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+This is a provenance log, not a second requirements manual. Current normative
+behavior belongs to the owning architecture, network, performance, feature, or
+module guide. Keep decision entries concise, preserve their headings for
+existing references, and link to the current owner when an entry explains a
+rule maintained elsewhere. Long-term, difficult-to-reverse trade-offs may also
+have an ADR in `docs/adr/`.
+
 ## Isolate delivery control scheduling state
 
 Keep control-work keys, route snapshots, task ownership and retry completion
