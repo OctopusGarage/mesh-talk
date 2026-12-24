@@ -1072,6 +1072,11 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
             }
         }
     }
+    // The two authenticated A requests have different owners. Once the
+    // scheduler joins the cancelled child, its responder must stop pinning
+    // an inbound connection while the protected resume negotiates.
+    let first_release = Arc::new(Semaphore::new(0));
+    let _first_release = ReleaseQueuedReads(first_release.clone());
     let release = Arc::new(Semaphore::new(0));
     let _release = ReleaseQueuedReads(release.clone());
     let (first_tx, first_rx) = oneshot::channel();
@@ -1297,6 +1302,7 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
         let owner_trace = requester_owner_trace.clone();
         let setup_trace = setup_trace.clone();
         let first_held_task = first_held_task.clone();
+        let first_release = first_release.clone();
         move |peer, phase| {
             if peer == peer_b
                 && let Some(revision) = phase
@@ -1353,6 +1359,25 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
                 }
             }
             let held_task = *first_held_task.lock().unwrap();
+            if peer == peer_a
+                && phase == "control_owned_abort_released"
+                && let Some(task) = held_task
+                && pages
+                    .lock()
+                    .unwrap()
+                    .lifetime(task)
+                    .is_some_and(|child| child.strong_count() == 0)
+            {
+                first_release.close();
+            }
+            if peer == peer_a
+                && held_task.is_some()
+                && !admitted.load(std::sync::atomic::Ordering::Acquire)
+                && phase.starts_with("session_")
+                && tokio::task::try_id().is_some_and(|task| pages.lock().unwrap().is_active(task))
+            {
+                record_b_trace(&setup_trace, clock, "A_control_negotiation", phase.clone());
+            }
             if peer == peer_a
                 && let Some(task) = held_task
                 && phase.starts_with(&format!("control_cancel task={task:?} "))
@@ -1576,6 +1601,7 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
         let setup_wake_observed = setup_wake_observed.clone();
         let first_hold_armed = first_hold_armed.clone();
         let first_rejections = first_rejections.clone();
+        let first_release = first_release.clone();
         let release = release.clone();
         let first_tx = first_tx.clone();
         let resume_tx = resume_tx.clone();
@@ -1597,6 +1623,7 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
             let setup_wake_observed = setup_wake_observed.clone();
             let first_hold_armed = first_hold_armed.clone();
             let first_rejections = first_rejections.clone();
+            let first_release = first_release.clone();
             let release = release.clone();
             let first_tx = first_tx.clone();
             let resume_tx = resume_tx.clone();
@@ -1728,7 +1755,7 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
                         .expect("the exact natural child has an observed weak lifetime");
                     read_decision.decide(true);
                     let _ = first.send((page.task, lifetime));
-                    let _ = release.acquire().await;
+                    let _ = first_release.acquire().await;
                 } else if b_partial.load(std::sync::atomic::Ordering::Acquire)
                     && queued_background_resume(dispatch, paid_pair_resume)
                 {
@@ -2285,6 +2312,15 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
             panic!("B protected partial page must be queued before A resumes: {error:?}; B_named_input_ready={named_ready} B_global_scope_settled={ready} B_partial={}; causal={:?}; B_headers_attempted={headers_attempted} B_complete_attempted={complete_attempted} B_last_elapsed_ms={last_elapsed_ms:?} B_current_task_alive={current_task_alive}; A_roles={roles:?}; pages={observed:?}; setup={setup:?}; phases={phases:?}", b_partial.load(std::sync::atomic::Ordering::Acquire), causal_trace.lock().unwrap().clone());
         })
         .unwrap();
+    assert_eq!(first_task_lifetime.strong_count(), 0);
+    assert!(
+        first_release.is_closed(),
+        "the cancelled A responder must be released independently"
+    );
+    assert!(
+        !release.is_closed(),
+        "the exact protected A resume must remain held"
+    );
     if let Some(request) = held_b_request {
         let (task, nonce) = {
             let progress = b_page_progress.lock().unwrap();

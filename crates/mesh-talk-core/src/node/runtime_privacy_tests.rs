@@ -118,28 +118,39 @@ async fn public_runtime_can_still_send_to_legacy_discovered_peer_without_account
 #[tokio::test]
 async fn both_invisible_runtimes_restart_with_pinned_routes_and_return_dm() {
     let dir = tempfile::tempdir().unwrap();
-    let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
-    let port = socket.local_addr().unwrap().port();
-    drop(socket);
-    let (alice, _) = start(dir.path(), "alice", port).await;
-    let (bob, mut brx) = start(dir.path(), "bob", port).await;
+    // A shared discovery port can deliver the unicast to Bob instead of Alice.
+    // Ambient multicast can then win with a LAN IP, leaving loopback a *new*
+    // explicit endpoint rather than the cached route this test must exercise.
+    let (alice, _) = start(dir.path(), "alice", 0).await;
     alice.set_invisible(true).await.unwrap();
+    let (bob, mut brx) = start(dir.path(), "bob", 0).await;
+    assert_ne!(alice.discovery_port(), bob.discovery_port());
     // Verified LAN presence is received passively while Alice is invisible.
     let bob_announcement = bob.node.signed_announce("Bob", bob.listen_tcp_port());
+    let loopback = std::net::Ipv4Addr::LOCALHOST;
+    let bob_endpoint = std::net::SocketAddr::from((loopback, bob.listen_tcp_port()));
     let udp = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
     udp.send_to(
         &crate::discovery::announce::encode(&bob_announcement),
-        (std::net::Ipv4Addr::LOCALHOST, port),
+        (loopback, alice.discovery_port()),
     )
     .await
     .unwrap();
     tokio::time::timeout(Duration::from_secs(3), async {
-        while alice.peer_public(bob.user_id()).is_none() {
+        while !alice
+            .roster
+            .lock()
+            .unwrap()
+            .get(bob.user_id())
+            .is_some_and(|peer| {
+                peer.public == bob_announcement.public() && peer.addr == bob_endpoint
+            })
+        {
             tokio::task::yield_now().await;
         }
     })
     .await
-    .unwrap();
+    .expect("Alice must discover Bob's signed loopback endpoint before sending");
     alice.send_dm(bob.user_id(), b"first").await.unwrap();
     assert_eq!(
         tokio::time::timeout(Duration::from_secs(3), brx.recv())
@@ -156,8 +167,8 @@ async fn both_invisible_runtimes_restart_with_pinned_routes_and_return_dm() {
     // Join cancelled producers so pinned listener ports are released before restart.
     alice.stop().await;
     bob.stop().await;
-    let (alice, mut arx) = start(dir.path(), "alice", port).await;
-    let (bob, _) = start(dir.path(), "bob", port).await;
+    let (alice, mut arx) = start(dir.path(), "alice", 0).await;
+    let (bob, _) = start(dir.path(), "bob", 0).await;
     assert_eq!((alice.listen_tcp_port(), bob.listen_tcp_port()), ports);
     assert!(alice.privacy_snapshot().invisible && bob.privacy_snapshot().invisible);
     assert!(alice.peer_public(&ids.1).is_some());
@@ -165,12 +176,22 @@ async fn both_invisible_runtimes_restart_with_pinned_routes_and_return_dm() {
     alice.roster.lock().unwrap().evict_stale(Duration::ZERO);
     bob.roster.lock().unwrap().evict_stale(Duration::ZERO);
     assert!(alice.peers().is_empty() && bob.peers().is_empty());
+    let alice_public = alice.node.identity.public();
+    let alice_endpoint = std::net::SocketAddr::from((loopback, ports.0));
     assert!(
         bob.node
-            .privacy_dial(
-                format!("127.0.0.1:{}", ports.0).parse().unwrap(),
-                &alice.node.identity.public(),
-            )
+            .cached_routing_peers()
+            .iter()
+            .any(|peer| peer.public == alice_public && peer.addr == alice_endpoint),
+        "Bob must retain Alice's exact loopback endpoint across restart"
+    );
+    assert!(
+        !bob.node
+            .has_live_presence(&alice_public, std::time::Instant::now())
+    );
+    assert!(
+        bob.node
+            .privacy_dial(alice_endpoint, &alice_public)
             .await
             .is_err()
     );
@@ -184,7 +205,11 @@ async fn both_invisible_runtimes_restart_with_pinned_routes_and_return_dm() {
     bob.roster
         .lock()
         .unwrap()
-        .update(&proof, "127.0.0.1".parse().unwrap(), bob.user_id());
+        .update(&proof, loopback.into(), bob.user_id());
+    assert!(
+        bob.node
+            .has_live_presence(&alice_public, std::time::Instant::now())
+    );
     bob.send_dm(&ids.0, b"after both restart").await.unwrap();
     assert_eq!(
         tokio::time::timeout(Duration::from_secs(3), arx.recv())
@@ -194,6 +219,8 @@ async fn both_invisible_runtimes_restart_with_pinned_routes_and_return_dm() {
             .text,
         b"after both restart"
     );
+    alice.stop().await;
+    bob.stop().await;
 }
 
 #[tokio::test]

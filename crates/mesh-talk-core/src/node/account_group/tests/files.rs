@@ -1203,6 +1203,24 @@ async fn file_result_roundtrip(mode: u8) {
         }
         left.cache_discovered_peers().unwrap();
     }
+    // An empty first Control response can authenticate File support before
+    // the role exists. Publish before either background owner can serve that
+    // response. The three-second proof still checks the imported signed row.
+    source.publish_account_group_access(&mut None);
+    let role_key = crate::node::AccountDocumentKey::GroupControl {
+        channel: hex::encode(group.as_bytes()),
+        source_device: source.user_id(),
+    };
+    assert!(
+        source
+            .account_document_meta(&role_key)
+            .is_some_and(|meta| !meta.tombstone && meta.writer_device == source.user_id()),
+        "the initial source must publish its own role before the first Control exchange"
+    );
+    assert!(
+        origin.account_document_meta(&role_key).is_none(),
+        "the requester must still obtain the source role over the authenticated connection"
+    );
     let mut peer_runtimes = Vec::new();
     for (target, listener) in [&source, &origin, &external].into_iter().zip(listeners) {
         let mut runtime =
@@ -1211,7 +1229,6 @@ async fn file_result_roundtrip(mode: u8) {
         peer_runtimes.push(runtime);
     }
     let outcome = std::panic::AssertUnwindSafe(async {
-    source.publish_account_group_access(&mut None);
     prepare_file_source_control(
         &origin,
         &source,

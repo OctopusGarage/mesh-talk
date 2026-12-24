@@ -474,6 +474,13 @@ probe must identify the source device and account within the existing deadline.
 A real cache-path failure must preserve the cache API's error chain rather than time out. This
 control proves error visibility, not the cause of an earlier hosted timeout.
 
+When a discovery test distinguishes a cached endpoint from a new explicit
+target, give each receiver its own bound UDP port. Verify the signed device
+and exact socket address before testing route policy. The [invisible restart
+test](../crates/mesh-talk-core/src/node/runtime_privacy_tests.rs) checks the
+persisted loopback route without live presence before testing refusal and
+subsequent delivery.
+
 Bounded background traffic can still starve interactive work through a shared
 kernel send queue. Keep Linux subnet sweeps off the discovery listener. Verify
 the source port separation with
@@ -3508,6 +3515,11 @@ abort when the frame reader preserves that distinction. Keep normal request
 errors fatal and require a subsequent valid request. The [policy fixture](../crates/mesh-talk-core/src/node/account_sync/selection_tests.rs)
 covers both boundaries in `policy_fixture_` tests.
 
+For a cold handshake expected to carry a signed row, establish the source
+row before launching background exchanges and verify its absence at the
+requester. The [file fixture](../crates/mesh-talk-core/src/node/account_group/tests/files.rs)
+checks the imported role independently of reverse File capability negotiation.
+
 For a synchronous notification shared by independent consumers, inject a failing
 listener before a healthy one. The [invalidation tests](../frontend/src/lib/events.test.ts)
 check delivery order and publisher progress; the [activation tests](../frontend/src/lib/recoveryRefresh.test.ts)
@@ -3675,7 +3687,10 @@ original read, then releases it only after B's validated prefix and A's exact
 protected resume exist. The same owned sender must receive its actual WakeAck
 after release. Establish its authenticated receiving boundary before arming the
 natural read, so preparation does not wait on transport admission while that
-exact read must remain live. Keep all production hosts, page/terminal assertions
+exact read must remain live. Give the original and resumed reads independent
+server gates. Release the original responder when the scheduler has joined
+its cancelled child, while keeping the protected resume held. Keep all
+production hosts, page/terminal assertions
 and deadlines;
 a queued-frame observation is neither a committed Wake nor permission to skip work.
 Request dispatch time does not identify the source snapshot it will read. A protected
