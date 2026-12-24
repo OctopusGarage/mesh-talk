@@ -19,6 +19,7 @@ export type CommandErrorKind =
   | "link-rejected"
   | "link-upgrade-required"
   | "link-protocol"
+  | "compatibility"
   | "peer-unknown"
   | "relay-unreachable"
   | "crypto"
@@ -65,6 +66,17 @@ export function errorMessage(e: unknown): string {
 /** The error kind, when the rejection is a structured CommandError. */
 export function errorKind(e: unknown): CommandErrorKind | null {
   return isCommandError(e) ? e.kind : null;
+}
+
+/** Errors which mean that an account cannot participate in the current protocol. */
+export function isClientCompatibilityError(e: unknown): boolean {
+  if (errorKind(e) === "compatibility") return true;
+  const message = errorMessage(e).toLowerCase();
+  return (
+    message.includes("compatible client") ||
+    message.includes("updated client") ||
+    message.includes("account invitation verification")
+  );
 }
 
 export function isVerificationCanceled(e: unknown): boolean {

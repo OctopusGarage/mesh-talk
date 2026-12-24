@@ -15,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { IdentityCrest } from "@/components/identity";
 import { cn } from "@/lib/utils";
-import { errorMessage } from "@/lib/error";
+import { errorMessage, isClientCompatibilityError } from "@/lib/error";
 import {
   fadeSlideUp,
   listStagger,
@@ -99,6 +99,7 @@ export function CreateChannelDialog({
   );
   const animatePeers = motionOK && peers.length <= MAX_STAGGER_ITEMS;
   const createChannel = useChat((s) => s.createChannel);
+  const refreshRoster = useChat((s) => s.refreshRoster);
 
   const [lifetime, setLifetime] = useState<Lifetime>(() =>
     closeTemporary ? { ...defaultLifetime, mode: "idle" } : defaultLifetime,
@@ -127,6 +128,7 @@ export function CreateChannelDialog({
   const [busy, setBusy] = useState(false);
   const inviteHeading = useRef<HTMLDivElement>(null);
   const [createError, setCreateError] = useState<string | null>(null);
+  const [compatibilityError, setCompatibilityError] = useState(false);
 
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const edited =
@@ -147,6 +149,7 @@ export function CreateChannelDialog({
     setSelected({});
     setLifetime(defaultLifetime);
     setCreateError(null);
+    setCompatibilityError(false);
     closeTemporary?.();
   };
   const requestClose = () => {
@@ -187,7 +190,13 @@ export function CreateChannelDialog({
       if (!created) return;
       close();
     } catch (error) {
-      setCreateError(t("createChannel.failed", { error: errorMessage(error) }));
+      const compatibility = isClientCompatibilityError(error);
+      setCompatibilityError(compatibility);
+      setCreateError(
+        compatibility
+          ? t("createChannel.compatibilityError")
+          : t("createChannel.failed", { error: errorMessage(error) }),
+      );
     } finally {
       setBusy(false);
     }
@@ -417,13 +426,46 @@ export function CreateChannelDialog({
           </div>
         )}
         {createError && (
-          <p
+          <div
             role="alert"
             data-testid="create-channel-error"
-            className="break-words text-xs text-destructive"
+            className={cn(
+              "space-y-2 rounded-md border p-3 text-xs",
+              compatibilityError
+                ? "border-amber-300/70 bg-amber-50 text-amber-950 dark:border-amber-700/60 dark:bg-amber-950/20 dark:text-amber-100"
+                : "border-destructive/30 text-destructive",
+            )}
           >
-            {createError}
-          </p>
+            <p className="break-words">{createError}</p>
+            {compatibilityError && (
+              <>
+                <p>{t("createChannel.compatibilityHelp")}</p>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => {
+                      void refreshRoster();
+                    }}
+                  >
+                    {t("createChannel.refreshContacts")}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => {
+                      setSelected({});
+                      inviteHeading.current?.focus();
+                    }}
+                  >
+                    {t("createChannel.chooseDifferentMembers")}
+                  </Button>
+                </div>
+              </>
+            )}
+          </div>
         )}
         <div className="flex justify-end gap-2">
           <Button variant="ghost" disabled={busy} onClick={requestClose}>

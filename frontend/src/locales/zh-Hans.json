@@ -2277,7 +2277,11 @@
     "namePlaceholder": "频道名称",
     "invite": "邀请成员",
     "noPeers": "可确认账号身份的联系人会显示在这里。",
-    "failed": "无法创建频道：{{error}}。请重试。"
+    "failed": "无法创建频道：{{error}}。请重试。",
+    "compatibilityError": "无法创建频道：有成员需要升级客户端，或当前暂时无法完成兼容性验证。",
+    "compatibilityHelp": "请让对方升级并打开客户端后重试。你也可以刷新联系人，或先选择其他成员。",
+    "refreshContacts": "刷新联系人",
+    "chooseDifferentMembers": "重新选择成员"
   },
   "about": {
     "title": "关于",

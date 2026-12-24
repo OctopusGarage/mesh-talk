@@ -193,7 +193,8 @@ impl Node {
         }
         verified.ok_or_else(|| {
             NodeError::Channel(
-                "the invited account must be reachable with a compatible client".into(),
+                "account invitation compatibility: update the invited client and bring it online"
+                    .into(),
             )
         })
     }

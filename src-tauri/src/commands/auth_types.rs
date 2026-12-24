@@ -21,9 +21,12 @@ use super::*;
 /// - `invalid-input`    — caller-supplied input was rejected
 /// - `link-*`           — the core's explicit device-pairing stage/recovery cause
 /// - `internal`         — anything not distinguishable as one of the above
+/// - `compatibility`    — the peer is known but cannot participate in this protocol yet
 #[derive(Debug, serde::Serialize)]
 #[serde(tag = "kind", content = "message")]
 pub enum CommandError {
+    #[serde(rename = "compatibility")]
+    Compatibility(String),
     #[serde(rename = "link-no-direct-route")]
     LinkNoDirectRoute(String),
     #[serde(rename = "link-connection")]
@@ -198,6 +201,11 @@ impl From<mesh_talk_core::node::NodeError> for CommandError {
 
             // Channel/File carry only a string from the core; we can't reliably split them
             // further, so they stay internal rather than fabricating a distinction.
+            NodeError::Channel(message)
+                if message.starts_with("account invitation compatibility:") =>
+            {
+                CommandError::Compatibility(msg)
+            }
             NodeError::Channel(_) | NodeError::File(_) => CommandError::Internal(msg),
         }
     }

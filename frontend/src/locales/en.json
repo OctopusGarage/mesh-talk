@@ -2277,7 +2277,11 @@
     "namePlaceholder": "Channel name",
     "invite": "Invite people",
     "noPeers": "Contacts appear here when their account identity is available.",
-    "failed": "Couldn't create the channel: {{error}}. Try again."
+    "failed": "Couldn't create the channel: {{error}}. Try again.",
+    "compatibilityError": "The channel could not be created because a member needs a client update or could not be verified right now.",
+    "compatibilityHelp": "Ask the member to update and open the client, then try again. You can also refresh contacts or choose different members.",
+    "refreshContacts": "Refresh contacts",
+    "chooseDifferentMembers": "Choose different members"
   },
   "about": {
     "title": "About",
