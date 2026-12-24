@@ -108,6 +108,32 @@ fn operation_fresh(id: &str, now: u64) -> bool {
             && now.saturating_sub(created) < FORWARD_RETRY_WINDOW_MS
     })
 }
+fn is_sensitive_forward_message(message: &FavoriteMessage) -> bool {
+    let Some(file) = &message.file else {
+        return false;
+    };
+    if !file.media
+        && file.size <= 2 * 1024 * 1024
+        && ["m4a", "webm", "ogg"]
+            .iter()
+            .any(|ext| file.name == format!("voice-note.{ext}"))
+    {
+        return true;
+    }
+    let Some(stem) = file.name.strip_prefix("voice-note-") else {
+        return false;
+    };
+    let Some((seconds, ext)) = stem.split_once('.') else {
+        return false;
+    };
+    file.media
+        && file.size <= 2 * 1024 * 1024
+        && seconds
+            .parse::<u8>()
+            .is_ok_and(|value| (1..=60).contains(&value))
+        && ["m4a", "webm", "ogg"].contains(&ext)
+}
+
 impl ForwardStore {
     pub(super) fn open(path: &Path, password: &str) -> Result<Self, LogError> {
         let (file, records) = EncryptedRecordLog::<ForwardRecord>::open(path, password, b"MTFWD1")?;
@@ -407,6 +433,7 @@ impl Node {
             || request.destinations.is_empty()
             || request.destinations.len() > 5
             || !["individual", "merged"].contains(&request.mode.as_str())
+            || (request.mode == "individual" && request.source.message_ids.len() > 1)
         {
             return Err(invalid("Invalid forwarding request"));
         }
@@ -457,6 +484,9 @@ impl Node {
         let snapshot = self.inspect_forward_messages(&request.source)?;
         if snapshot.messages.is_empty() || snapshot.messages.len() > 100 {
             return Err(invalid("Select between 1 and 100 messages"));
+        }
+        if snapshot.messages.iter().any(is_sensitive_forward_message) {
+            return Err(invalid("Voice messages cannot be forwarded"));
         }
         if request.mode == "merged" && snapshot.messages.iter().any(|m| m.expires_at_ms.is_some()) {
             return Err(invalid("Expiring messages cannot be merged"));

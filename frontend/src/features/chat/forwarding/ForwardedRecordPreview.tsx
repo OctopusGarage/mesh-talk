@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { FileText, ChevronRight } from "lucide-react";
+import { MessagesSquare, ChevronRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
   Dialog,
@@ -171,16 +171,16 @@ export function ForwardedRecordPreview({
           type="button"
           disabled={!ready}
           data-testid="forwarded-record-open"
-          className="mt-2 flex w-full min-w-0 items-center gap-3 rounded-lg border bg-muted/40 p-3 text-left hover:bg-muted disabled:opacity-60"
+          className="mt-2 flex w-full min-w-0 items-center gap-3 rounded-2xl border border-primary/15 bg-primary/[0.06] p-3.5 text-left shadow-sm transition-colors hover:bg-primary/[0.1] disabled:opacity-60"
           title={!ready ? t("messageForwarding.recordUnavailable") : undefined}
         >
-          <FileText className="h-5 w-5 shrink-0 text-muted-foreground" />
+          <MessagesSquare className="h-6 w-6 shrink-0 text-primary" />
           <span className="min-w-0 flex-1">
             <span className="block text-sm font-medium">
-              {t("messageForwarding.openRecord")}
+              {t("messageForwarding.mergedCard")}
             </span>
             <span className="block truncate text-xs text-muted-foreground">
-              {name}
+              {t("messageForwarding.mergedCardHint")} · {name}
             </span>
           </span>
           <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />

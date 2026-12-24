@@ -3125,7 +3125,12 @@
     "retryPreview": "重新加载预览",
     "backToDraft": "返回转发草稿",
     "unconfirmed": "转发状态尚未确认。",
-    "unavailableRecipients": "请移除已不可用的接收者再发送。"
+    "unavailableRecipients": "请移除已不可用的接收者再发送。",
+    "sensitiveUnsupported": "语音消息暂不支持转发，请改用文字。",
+    "selectedRecipients": "已选联系人",
+    "removeRecipient": "移除 {{name}}",
+    "mergedCard": "合并转发",
+    "mergedCardHint": "聊天记录集合"
   },
   "voiceCapture": {
     "languageHint": "可在录音面板临时切换语言，不改变此默认设置。",

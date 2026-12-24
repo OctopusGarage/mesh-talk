@@ -3125,7 +3125,12 @@
     "retryPreview": "Reload preview",
     "backToDraft": "Back to forwarding draft",
     "unconfirmed": "Forwarding status unconfirmed.",
-    "unavailableRecipients": "Remove unavailable recipients before sending."
+    "unavailableRecipients": "Remove unavailable recipients before sending.",
+    "sensitiveUnsupported": "Voice messages cannot be forwarded. Please send text instead.",
+    "selectedRecipients": "Selected recipients",
+    "removeRecipient": "Remove {{name}}",
+    "mergedCard": "Merged forward",
+    "mergedCardHint": "Chat record collection"
   },
   "voiceCapture": {
     "languageHint": "You can change the language for one recording without changing this default.",

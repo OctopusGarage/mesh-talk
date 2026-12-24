@@ -20,6 +20,7 @@ vi.mock("@/store/chat", () => ({
   displayName: (_favorites: unknown, _id: string, name: string) => name,
 }));
 vi.mock("@/store/ownership", () => ({
+  currentRuntimeAccountId: () => "owner",
   captureRuntimeOwner: () => {
     const revision = fixture.revision;
     return { owner: "owner", current: () => fixture.revision === revision };

@@ -1,5 +1,8 @@
-import { Radio } from "@/components/ui/radio";
+import { IdentityGlyph } from "@/components/identity";
+import { useAvatar } from "@/store/avatars";
+import { voiceMessage, legacyVoice } from "@/lib/voiceMessage";
 import { useEffect, useRef, useState } from "react";
+import { Check } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
   Dialog,
@@ -27,6 +30,27 @@ import { canParticipateChannel } from "../channelPermissions";
 import { useSerialPoll } from "../useSerialPoll";
 
 const targetKey = (target: ForwardTarget) => `${target.kind}:${target.target}`;
+
+function RecipientAvatar({
+  target,
+  name,
+}: {
+  target: ForwardTarget;
+  name: string;
+}) {
+  const avatar = useAvatar(
+    target.kind === "account" ? target.target : undefined,
+  );
+  return avatar ? (
+    <img
+      src={avatar}
+      alt=""
+      className="h-9 w-9 shrink-0 rounded-full object-cover"
+    />
+  ) : (
+    <IdentityGlyph seed={target.target} size={36} title={name} />
+  );
+}
 export function ForwardDialog({
   source,
   onClose,
@@ -42,7 +66,10 @@ export function ForwardDialog({
     favorites = useChat((s) => s.favorites);
   const [query, setQuery] = useState("");
   const [targets, setTargets] = useState<ForwardTarget[]>([]);
-  const [mode, setMode] = useState<ForwardRequest["mode"]>("individual");
+  // Multiple messages always use the WeChat-style merged record. A single
+  // message remains a normal forward and does not need a mode choice.
+  const mode: ForwardRequest["mode"] =
+    source.message_ids.length > 1 ? "merged" : "individual";
   const [preview, setPreview] = useState<FavoriteMessage[] | null>(null);
   const [inspecting, setInspecting] = useState(true);
   const [error, setError] = useState<string | null>(null),
@@ -211,6 +238,12 @@ export function ForwardDialog({
       target.target;
     return `${name} · ${t(`messageForwarding.${target.kind}`)}`;
   };
+  const sensitiveMessages = (preview ?? []).filter(
+    (message) =>
+      !!message.file &&
+      (voiceMessage(message.file) || legacyVoice(message.file)),
+  );
+  const hasSensitiveMessages = sensitiveMessages.length > 0;
   const missing = targets.filter(
     (target) =>
       !choices.some((choice) => targetKey(choice) === targetKey(target)),
@@ -342,28 +375,55 @@ export function ForwardDialog({
         </div>
         {!request ? (
           <>
-            {source.message_ids.length > 1 && (
-              <fieldset className="flex flex-wrap gap-4 text-sm">
-                <legend className="sr-only">
-                  {t("messageForwarding.mode")}
-                </legend>
-                {(["individual", "merged"] as const).map((value) => (
-                  <label
-                    key={value}
-                    className="flex min-h-11 items-center gap-2"
-                  >
-                    <Radio
-                      name="forward-mode"
-                      checked={mode === value}
-                      onChange={() => setMode(value)}
-                    />
-                    {t(`messageForwarding.${value}`)}
-                  </label>
-                ))}
-              </fieldset>
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-medium">
+                {t("messageForwarding.recipients")}
+              </span>
+              <span className="text-xs text-muted-foreground">
+                {targets.length}/5
+              </span>
+            </div>
+            {targets.length > 0 && (
+              <div
+                className="flex min-h-14 items-center gap-3 overflow-x-auto rounded-xl bg-muted/40 px-3 py-2"
+                aria-label={t("messageForwarding.selectedRecipients")}
+              >
+                {targets.map((target) => {
+                  const choice = choices.find(
+                    (item) => targetKey(item) === targetKey(target),
+                  );
+                  if (!choice) return null;
+                  return (
+                    <button
+                      key={targetKey(target)}
+                      type="button"
+                      className="group flex w-12 shrink-0 flex-col items-center gap-1"
+                      onClick={() =>
+                        setTargets((previous) =>
+                          previous.filter(
+                            (item) => targetKey(item) !== targetKey(target),
+                          ),
+                        )
+                      }
+                      title={t("messageForwarding.removeRecipient", {
+                        name: choice.name,
+                      })}
+                    >
+                      <span className="relative">
+                        <RecipientAvatar target={choice} name={choice.name} />
+                        <span className="absolute -right-1 -top-1 hidden h-4 w-4 items-center justify-center rounded-full bg-foreground text-background group-hover:flex">
+                          ×
+                        </span>
+                      </span>
+                      <span className="w-full truncate text-[11px] text-muted-foreground">
+                        {choice.name}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             )}
             <label className="grid gap-2 text-sm">
-              {t("messageForwarding.recipients")}
               <Input
                 ref={search}
                 type="search"
@@ -383,12 +443,19 @@ export function ForwardDialog({
                 return (
                   <label
                     key={targetKey(choice)}
-                    className="flex min-h-11 cursor-pointer items-center gap-3 border-b px-3 py-2 last:border-0 hover:bg-accent has-[:checked]:bg-muted"
+                    className="flex min-h-[60px] cursor-pointer items-center gap-3 border-b px-3 py-2 last:border-0 hover:bg-accent has-[:checked]:bg-muted/70"
                   >
+                    <span
+                      className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 ${checked ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/50"}`}
+                      aria-hidden="true"
+                    >
+                      {checked && <Check className="h-3.5 w-3.5" />}
+                    </span>
                     <input
                       type="checkbox"
                       checked={checked}
                       disabled={!checked && targets.length >= 5}
+                      className="sr-only"
                       onChange={() =>
                         setTargets((previous) =>
                           checked
@@ -403,6 +470,7 @@ export function ForwardDialog({
                         )
                       }
                     />
+                    <RecipientAvatar target={choice} name={choice.name} />
                     <span
                       title={choice.name}
                       className="min-w-0 flex-1 break-words text-sm"
@@ -421,20 +489,12 @@ export function ForwardDialog({
                 </p>
               )}
             </div>
-            <p
-              className="min-w-0 break-words text-sm text-muted-foreground"
-              role="status"
-            >
+            <p className="text-xs text-muted-foreground" role="status">
               {t("messageForwarding.confirm", {
                 count: source.message_ids.length,
                 recipients: targets.length,
-              })}{" "}
-              {targets.map(nameOf).join(", ")}{" "}
-              <span className="block">
-                {t("messageForwarding.recipientLimit", {
-                  count: targets.length,
-                })}
-              </span>
+              })}
+              {targets.length > 0 && <> · {targets.map(nameOf).join(", ")}</>}
             </p>
             {missing.length > 0 && (
               <div
@@ -457,6 +517,11 @@ export function ForwardDialog({
                 </button>
               </div>
             )}
+            {hasSensitiveMessages && (
+              <p role="alert" className="text-sm text-destructive">
+                {t("messageForwarding.sensitiveUnsupported")}
+              </p>
+            )}
             {preview?.some(
               (message) =>
                 message.expires_at_ms != null &&
@@ -470,6 +535,7 @@ export function ForwardDialog({
               onClick={() => void send()}
               disabled={
                 !preview ||
+                hasSensitiveMessages ||
                 !targets.length ||
                 missing.length > 0 ||
                 busy ||

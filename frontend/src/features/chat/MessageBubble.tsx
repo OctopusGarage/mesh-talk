@@ -748,84 +748,86 @@ function FileBubble({
             mime={file.mime}
           />
         )}
-      <div className="flex items-center gap-2">
-        {fileGlyph(file.name, file.mime)}
-        <div className="min-w-0 flex-1">
-          {original ? (
+      {!isForwardedRecord(file.name, file.mime) && (
+        <div className="flex items-center gap-2">
+          {fileGlyph(file.name, file.mime)}
+          <div className="min-w-0 flex-1">
+            {original ? (
+              <button
+                type="button"
+                className="block max-w-full truncate text-left hover:underline"
+                onClick={() => original()}
+                title={file.name}
+              >
+                {attachmentLabel(
+                  file.name,
+                  file.mime,
+                  file,
+                  t("message.sticker"),
+                )}
+              </button>
+            ) : (
+              <div className="truncate">
+                {attachmentLabel(
+                  file.name,
+                  file.mime,
+                  file,
+                  t("message.sticker"),
+                )}
+              </div>
+            )}
+          </div>
+          {!personalDownload && (
             <button
               type="button"
-              className="block max-w-full truncate text-left hover:underline"
-              onClick={() => original()}
-              title={file.name}
+              onClick={() => {
+                if (original) original();
+                else if (savedPath) void reveal();
+                else if (automatic) retryAutomaticDownload(file.fileConv);
+                else void saveAs();
+              }}
+              disabled={
+                metadataPending ||
+                !file.fileConv ||
+                (!original &&
+                  !savedPath &&
+                  (!available || saving || (automatic && !autoFailure)))
+              }
+              title={
+                !original && savedPath
+                  ? t("files.savedTo", { path: savedPath })
+                  : actionLabel
+              }
+              aria-label={
+                original || savedPath
+                  ? actionLabel
+                  : automatic
+                    ? t(
+                        autoFailure
+                          ? "contactVisibility.retry"
+                          : "common.loading",
+                      )
+                    : t("common.save")
+              }
+              data-download-error={autoFailure || undefined}
+              className={cn(
+                "rounded-md p-1 transition-colors disabled:cursor-not-allowed disabled:opacity-40",
+                mine
+                  ? "text-foreground/80 hover:bg-foreground/10"
+                  : "text-muted-foreground hover:bg-accent hover:text-foreground",
+              )}
             >
-              {attachmentLabel(
-                file.name,
-                file.mime,
-                file,
-                t("message.sticker"),
+              {original || savedPath ? (
+                <FolderOpen className="h-4 w-4" />
+              ) : mine && available ? (
+                <Save className="h-4 w-4" />
+              ) : (
+                <Download className="h-4 w-4" />
               )}
             </button>
-          ) : (
-            <div className="truncate">
-              {attachmentLabel(
-                file.name,
-                file.mime,
-                file,
-                t("message.sticker"),
-              )}
-            </div>
           )}
         </div>
-        {!personalDownload && (
-          <button
-            type="button"
-            onClick={() => {
-              if (original) original();
-              else if (savedPath) void reveal();
-              else if (automatic) retryAutomaticDownload(file.fileConv);
-              else void saveAs();
-            }}
-            disabled={
-              metadataPending ||
-              !file.fileConv ||
-              (!original &&
-                !savedPath &&
-                (!available || saving || (automatic && !autoFailure)))
-            }
-            title={
-              !original && savedPath
-                ? t("files.savedTo", { path: savedPath })
-                : actionLabel
-            }
-            aria-label={
-              original || savedPath
-                ? actionLabel
-                : automatic
-                  ? t(
-                      autoFailure
-                        ? "contactVisibility.retry"
-                        : "common.loading",
-                    )
-                  : t("common.save")
-            }
-            data-download-error={autoFailure || undefined}
-            className={cn(
-              "rounded-md p-1 transition-colors disabled:cursor-not-allowed disabled:opacity-40",
-              mine
-                ? "text-foreground/80 hover:bg-foreground/10"
-                : "text-muted-foreground hover:bg-accent hover:text-foreground",
-            )}
-          >
-            {original || savedPath ? (
-              <FolderOpen className="h-4 w-4" />
-            ) : mine && available ? (
-              <Save className="h-4 w-4" />
-            ) : (
-              <Download className="h-4 w-4" />
-            )}
-          </button>
-        )}
-      </div>
+      )}
       {personalDownload && (
         <PersonalDownload key={file.fileConv} file={file.fileConv} />
       )}
