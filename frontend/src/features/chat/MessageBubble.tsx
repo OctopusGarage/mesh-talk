@@ -1165,6 +1165,7 @@ export function MessageBubble({
   // legacy `.mtchat` file bubble alongside it, otherwise one logical forward
   // appears twice and the file-shaped card steals the interaction surface.
   const isFile = !!m.file && !isForwardedRecord(m.file.name, m.file.mime);
+  const [forwardedDialogOpen, setForwardedDialogOpen] = useState(false);
   // Resource-backed expressions use the same compact message frame as text.
   // Keep the selected artwork and its version-skew fallback at the same size.
   const presentation = messageSticker(m, installedPacks);
@@ -1174,7 +1175,7 @@ export function MessageBubble({
     collection: NonNullable<ChatMessage["forwarded"]>;
   }) {
     return (
-      <Dialog>
+      <Dialog open={forwardedDialogOpen} onOpenChange={setForwardedDialogOpen}>
         <div className="mb-2 w-[min(22rem,calc(100vw-6rem))] overflow-hidden rounded-2xl border border-primary/15 bg-primary/[0.06] text-left shadow-sm">
           <DialogTrigger asChild>
             <button
