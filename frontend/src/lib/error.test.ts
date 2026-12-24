@@ -99,8 +99,12 @@ describe("isClientCompatibilityError", () => {
   });
 
   it("only labels peers as offline when presence says they are offline", () => {
-    expect(peerCompatibilityStatus({ online: false })).toBe("offline");
-    expect(peerCompatibilityStatus({ online: true })).toBe("unknown");
+    expect(
+      peerCompatibilityStatus({ online: false, account_id: "account-a" }),
+    ).toBe("offline");
+    expect(
+      peerCompatibilityStatus({ online: true, account_id: "account-a" }),
+    ).toBe("unknown");
   });
 
   it("prefers a known account capability issue over live presence", async () => {

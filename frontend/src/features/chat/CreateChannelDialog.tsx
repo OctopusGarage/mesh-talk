@@ -202,11 +202,13 @@ export function CreateChannelDialog({
           const checks = await probe(ids);
           const failed = checks.find((check) => check.status !== "supported");
           if (failed) {
-            const issue = compatibilityIssueFromStatus(failed.status);
+            const status =
+              failed.status === "supported" ? "unknown" : failed.status;
+            const issue = compatibilityIssueFromStatus(status);
             setCompatibilityIssue(issue);
             setCompatibilityNotice(issue);
             setCompatibilityIssues([failed.account_id], issue);
-            throw new Error(compatibilityStatusMessage(failed.status));
+            throw new Error(compatibilityStatusMessage(status));
           }
         } catch (error) {
           if (clientCompatibilityIssue(error)) throw error;

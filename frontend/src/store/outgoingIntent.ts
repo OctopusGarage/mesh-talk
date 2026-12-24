@@ -65,6 +65,9 @@ export interface OutgoingIntentContext extends OutgoingIntentState {
     invalidate?: boolean,
   ) => Promise<void>;
   setError: (error: unknown) => void;
+  setCompatibilityNotice?: (
+    issue: import("@/lib/clientCompatibility").ClientCompatibilityIssue | null,
+  ) => void;
 }
 
 type Get = () => OutgoingIntentContext;
@@ -825,7 +828,7 @@ export async function dispatchIntent(
       );
     const compatibility = clientCompatibilityIssue(e);
     if (compatibility && lease.current())
-      get().setCompatibilityNotice(compatibility);
+      get().setCompatibilityNotice?.(compatibility);
     return false;
   }
 }
