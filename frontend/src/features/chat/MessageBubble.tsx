@@ -1151,7 +1151,10 @@ export function MessageBubble({
   const localPreview = useOutgoingMediaPreview(
     mine && !masked && !readOnly && !m.protection ? m.clientId : undefined,
   );
-  const isFile = !!m.file;
+  // Forwarded collections have their own typed message card. Never render the
+  // legacy `.mtchat` file bubble alongside it, otherwise one logical forward
+  // appears twice and the file-shaped card steals the interaction surface.
+  const isFile = !!m.file && !isForwardedRecord(m.file.name, m.file.mime);
   // Resource-backed expressions use the same compact message frame as text.
   // Keep the selected artwork and its version-skew fallback at the same size.
   const presentation = messageSticker(m, installedPacks);
