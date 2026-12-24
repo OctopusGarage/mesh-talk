@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isClientCompatibilityError } from "./error";
+import { clientCompatibilityIssue } from "./clientCompatibility";
 
 describe("isClientCompatibilityError", () => {
   it("recognizes compatibility failures from the core", () => {
@@ -29,5 +30,18 @@ describe("isClientCompatibilityError", () => {
     expect(isClientCompatibilityError(new Error("connection timed out"))).toBe(
       false,
     );
+  });
+
+  it("returns a reusable reason for compatibility failures", () => {
+    expect(
+      clientCompatibilityIssue({
+        kind: "compatibility",
+        message: "account invitation compatibility: update the client",
+      }),
+    ).toEqual({
+      reason: "outdated",
+      retryable: true,
+      canChooseDifferentMembers: true,
+    });
   });
 });

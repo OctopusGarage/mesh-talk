@@ -1,0 +1,63 @@
+import { errorKind, errorMessage, type CommandError } from "./error";
+
+export type ClientCompatibilityReason =
+  | "outdated"
+  | "offline"
+  | "unreachable"
+  | "identity_changed"
+  | "unknown"
+  | "temporarily_unavailable";
+
+export type ClientCompatibilityIssue = {
+  reason: ClientCompatibilityReason;
+  retryable: boolean;
+  canChooseDifferentMembers: boolean;
+};
+
+export function clientCompatibilityIssue(
+  error: unknown,
+): ClientCompatibilityIssue | null {
+  if (
+    errorKind(error) !== "compatibility" &&
+    !/compatible client|updated client|account invitation compatibility/i.test(
+      errorMessage(error),
+    )
+  )
+    return null;
+  const message = errorMessage(error).toLowerCase();
+  if (message.includes("identity"))
+    return {
+      reason: "identity_changed",
+      retryable: true,
+      canChooseDifferentMembers: false,
+    };
+  if (message.includes("offline"))
+    return {
+      reason: "offline",
+      retryable: true,
+      canChooseDifferentMembers: true,
+    };
+  if (message.includes("unreachable"))
+    return {
+      reason: "unreachable",
+      retryable: true,
+      canChooseDifferentMembers: true,
+    };
+  if (message.includes("outdated") || message.includes("update"))
+    return {
+      reason: "outdated",
+      retryable: true,
+      canChooseDifferentMembers: true,
+    };
+  return {
+    reason: "temporarily_unavailable",
+    retryable: true,
+    canChooseDifferentMembers: true,
+  };
+}
+
+export function isClientCompatibilityIssue(
+  error: unknown,
+): error is CommandError {
+  return clientCompatibilityIssue(error) !== null;
+}

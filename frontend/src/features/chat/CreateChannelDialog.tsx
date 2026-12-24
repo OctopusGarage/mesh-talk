@@ -15,7 +15,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { IdentityCrest } from "@/components/identity";
 import { cn } from "@/lib/utils";
-import { errorMessage, isClientCompatibilityError } from "@/lib/error";
+import { errorMessage } from "@/lib/error";
+import { clientCompatibilityIssue } from "@/lib/clientCompatibility";
 import {
   fadeSlideUp,
   listStagger,
@@ -129,7 +130,8 @@ export function CreateChannelDialog({
   const [busy, setBusy] = useState(false);
   const inviteHeading = useRef<HTMLDivElement>(null);
   const [createError, setCreateError] = useState<string | null>(null);
-  const [compatibilityError, setCompatibilityError] = useState(false);
+  const [compatibilityIssue, setCompatibilityIssue] =
+    useState<ReturnType<typeof clientCompatibilityIssue>>(null);
 
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const edited =
@@ -150,7 +152,7 @@ export function CreateChannelDialog({
     setSelected({});
     setLifetime(defaultLifetime);
     setCreateError(null);
-    setCompatibilityError(false);
+    setCompatibilityIssue(null);
     closeTemporary?.();
   };
   const requestClose = () => {
@@ -191,10 +193,10 @@ export function CreateChannelDialog({
       if (!created) return;
       close();
     } catch (error) {
-      const compatibility = isClientCompatibilityError(error);
-      setCompatibilityError(compatibility);
+      const issue = clientCompatibilityIssue(error);
+      setCompatibilityIssue(issue);
       setCreateError(
-        compatibility
+        issue
           ? t("createChannel.compatibilityError")
           : t("createChannel.failed", { error: errorMessage(error) }),
       );
@@ -427,17 +429,21 @@ export function CreateChannelDialog({
           </div>
         )}
         {createError &&
-          (compatibilityError ? (
+          (compatibilityIssue ? (
             <CompatibilityNotice
               message={createError}
               help={t("createChannel.compatibilityHelp")}
               refreshLabel={t("createChannel.refreshContacts")}
               chooseLabel={t("createChannel.chooseDifferentMembers")}
               onRefresh={() => void refreshRoster()}
-              onChoose={() => {
-                setSelected({});
-                inviteHeading.current?.focus();
-              }}
+              onChoose={
+                compatibilityIssue.canChooseDifferentMembers
+                  ? () => {
+                      setSelected({});
+                      inviteHeading.current?.focus();
+                    }
+                  : undefined
+              }
             />
           ) : (
             <p
