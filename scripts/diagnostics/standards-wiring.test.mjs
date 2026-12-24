@@ -105,7 +105,10 @@ test(
       join(root, "scripts/build-retention.py"),
       'import subprocess, sys\nsys.exit(subprocess.call(sys.argv[sys.argv.index("--") + 1:]))\n',
     );
-    const expectedCommands = [["dev"], ["build"]];
+    const expectedCommands = [
+      ["dev"],
+      process.platform === "darwin" ? ["build", "--bundles", "app"] : ["build"],
+    ];
     if (process.platform === "darwin") {
       mkdirSync(join(root, "scripts/release"));
       writeFileSync(
