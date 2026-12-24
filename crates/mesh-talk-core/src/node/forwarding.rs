@@ -901,23 +901,39 @@ impl Node {
         Ok(ForwardAcceptance::Message(result.to_hex()))
     }
     fn forward_collection_body(&self, snapshot: &ForwardInspection) -> Result<Vec<u8>, NodeError> {
-        use super::message::{ForwardedCollection, ForwardedMessageSnapshot, MessageBody};
+        use super::message::{
+            ForwardedAttachmentSnapshot, ForwardedCollection, ForwardedMessageSnapshot, MessageBody,
+        };
         let mut messages = Vec::with_capacity(snapshot.messages.len());
         for message in &snapshot.messages {
             if message.sender_name.len() > 256 || message.text.len() > 256 * 1024 {
                 return Err(invalid("Forwarded message exceeds budget"));
             }
-            if message.file.is_some() {
-                return Err(invalid(
-                    "Attachments in forwarded collections require the collection resource path",
-                ));
-            }
+            let attachment = if let Some(file) = &message.file {
+                if file.size > 8 * 1024 * 1024 || file.name.len() > 255 || file.mime.len() > 255 {
+                    return Err(invalid("Forwarded attachment exceeds collection budget"));
+                }
+                let conv = super::favorites::conversation(&file.file_conv)
+                    .ok_or_else(|| invalid("Invalid source attachment"))?;
+                let bytes = self
+                    .read_media(conv)
+                    .map(Ok)
+                    .unwrap_or_else(|| self.read_file(conv))?;
+                Some(ForwardedAttachmentSnapshot {
+                    name: file.name.clone(),
+                    mime: file.mime.clone(),
+                    bytes,
+                })
+            } else {
+                None
+            };
             messages.push(ForwardedMessageSnapshot {
                 sender_id: message.who.clone(),
                 sender_name: message.sender_name.clone(),
                 wall_clock: message.wall_clock,
                 text: message.text.clone(),
                 sticker: message.sticker.clone(),
+                attachment,
             });
         }
         let mut title = snapshot.source_label.clone();

@@ -44,12 +44,20 @@ fn protected_wire(bytes: &[u8]) -> Option<ProtectedWire> {
 /// same set, and `text` carries the emoji char so a peer without that sticker still shows
 /// something.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForwardedAttachmentSnapshot {
+    pub name: String,
+    pub mime: String,
+    pub bytes: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ForwardedMessageSnapshot {
     pub sender_id: String,
     pub sender_name: String,
     pub wall_clock: u64,
     pub text: String,
     pub sticker: Option<String>,
+    pub attachment: Option<ForwardedAttachmentSnapshot>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -434,6 +442,7 @@ mod tests {
                 wall_clock: 42,
                 text: "hello".into(),
                 sticker: None,
+                attachment: None,
             }],
         });
         let encoded = body.encode();
