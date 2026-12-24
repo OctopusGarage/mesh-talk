@@ -824,7 +824,9 @@ mod tests {
         // first refusal, so a real dial must now reach the pruning threshold.
         node.sessions
             .authentication_succeeded(&public, addr, Duration::from_millis(10));
-        node.probe_private_routes_round(Duration::from_secs(2), false)
+        // Windows can take over two seconds to refuse a closed loopback port.
+        // Let the historical TCP budget expire inside the production round.
+        node.probe_private_routes_round(super::super::transport::HANDSHAKE_TIMEOUT, false)
             .await;
         let guard = node.privacy.state.read().unwrap();
         let state = guard.as_ref().unwrap();
