@@ -19,6 +19,8 @@ function ForwardedAttachment({
   attachment: NonNullable<Collection["messages"][number]["attachment"]>;
 }) {
   const [url, setUrl] = useState<string>();
+  const [zoomed, setZoomed] = useState(false);
+  const [scale, setScale] = useState(1);
   useEffect(() => {
     const objectUrl = URL.createObjectURL(
       new Blob([new Uint8Array(attachment.bytes)], { type: attachment.mime }),
@@ -36,11 +38,58 @@ function ForwardedAttachment({
   if (!url) return null;
   if (attachment.mime.startsWith("image/")) {
     return (
-      <img
-        src={url}
-        alt={attachment.name}
-        className="mt-2 max-h-64 max-w-full rounded-lg object-contain"
-      />
+      <>
+        <button
+          type="button"
+          className="mt-2 block max-w-full cursor-zoom-in rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          aria-label={`Open ${attachment.name}`}
+          onClick={() => {
+            setScale(1);
+            setZoomed(true);
+          }}
+        >
+          <img
+            src={url}
+            alt={attachment.name}
+            className="max-h-64 max-w-full rounded-lg object-contain"
+          />
+        </button>
+        {zoomed && (
+          <div
+            role="dialog"
+            aria-label={attachment.name}
+            className="fixed inset-0 z-[100] flex cursor-zoom-out items-center justify-center bg-black/80 p-6"
+            onClick={() => setZoomed(false)}
+            onWheel={(event) => {
+              event.preventDefault();
+              setScale((value) =>
+                Math.min(
+                  4,
+                  Math.max(1, value + (event.deltaY < 0 ? 0.2 : -0.2)),
+                ),
+              );
+            }}
+          >
+            <img
+              src={url}
+              alt={attachment.name}
+              className="max-h-[92vh] max-w-[92vw] select-none rounded-lg object-contain transition-transform"
+              style={{ transform: `scale(${scale})` }}
+              onClick={(event) => {
+                event.stopPropagation();
+                setScale((value) => (value >= 4 ? 1 : Math.min(4, value + 1)));
+              }}
+              onDoubleClick={(event) => {
+                event.stopPropagation();
+                setScale((value) => (value > 1 ? 1 : 2));
+              }}
+            />
+            <span className="absolute bottom-4 rounded-full bg-black/60 px-3 py-1 text-xs text-white">
+              {Math.round(scale * 100)}% · click to zoom · scroll to resize
+            </span>
+          </div>
+        )}
+      </>
     );
   }
   if (attachment.mime.startsWith("video/")) {
