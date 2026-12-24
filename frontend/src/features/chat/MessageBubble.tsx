@@ -1165,26 +1165,27 @@ export function MessageBubble({
   }) {
     const [expanded, setExpanded] = useState(false);
     return (
-      <div className="mb-2 w-[min(19rem,calc(100vw-6rem))] overflow-hidden rounded-2xl border border-[#e5b5a8]/70 bg-[#fffaf7]/95 text-left shadow-sm">
+      <div className="mb-2 w-[min(22rem,calc(100vw-6rem))] overflow-hidden rounded-xl border border-border bg-muted text-left shadow-sm">
         <button
           type="button"
           aria-expanded={expanded}
           onPointerDown={(event) => event.stopPropagation()}
+          onMouseDown={(event) => event.stopPropagation()}
           onClick={(event) => {
             event.stopPropagation();
             setExpanded((value) => !value);
           }}
-          className="flex w-full cursor-pointer items-center gap-3 px-4 py-3 text-left"
+          className="flex w-full cursor-pointer items-center gap-3 px-3 py-3 text-left hover:bg-accent"
         >
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#fff0eb] text-lg text-[#c44b2f]">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-primary/30 text-lg text-primary">
             ▤
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-[15px] font-semibold text-[#263d38]">
-              聊天记录
+            <span className="block truncate text-sm font-semibold text-foreground">
+              Merged forward
             </span>
-            <span className="block text-xs text-[#60736d]">
-              {collection.messages.length} 条消息
+            <span className="block truncate text-xs text-muted-foreground">
+              Chat record collection · {collection.messages.length} messages
             </span>
           </span>
           <span
@@ -1197,7 +1198,7 @@ export function MessageBubble({
           </span>
         </button>
         {expanded && (
-          <div className="border-t border-[#ead8d2] bg-white/70 px-4 py-3">
+          <div className="border-t border-border bg-background/70 px-3 py-3">
             <div className="max-h-64 space-y-2 overflow-y-auto">
               {collection.messages.map((item, index) => (
                 <div
