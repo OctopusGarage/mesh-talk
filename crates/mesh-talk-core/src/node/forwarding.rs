@@ -882,6 +882,22 @@ impl Node {
         let result = accepted.ok_or_else(|| invalid("Forward acceptance was not executed"))?;
         Ok(ForwardAcceptance::Message(result.to_hex()))
     }
+    fn compact_forward_image(bytes: &[u8]) -> Option<Vec<u8>> {
+        let image = image::load_from_memory(bytes).ok()?;
+        for (edge, quality) in [(512, 55), (384, 45), (256, 35), (192, 30)] {
+            let thumbnail = image.thumbnail(edge, edge).to_rgb8();
+            let mut output = std::io::Cursor::new(Vec::new());
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut output, quality)
+                .encode_image(&image::DynamicImage::ImageRgb8(thumbnail))
+                .ok()?;
+            let encoded = output.into_inner();
+            if encoded.len() <= 40 * 1024 {
+                return Some(encoded);
+            }
+        }
+        None
+    }
+
     fn forward_collection_body(&self, snapshot: &ForwardInspection) -> Result<Vec<u8>, NodeError> {
         use super::message::{
             ForwardedAttachmentSnapshot, ForwardedCollection, ForwardedMessageSnapshot, MessageBody,
@@ -905,8 +921,8 @@ impl Node {
                 // media stays out of the message frame and can never make forwarding
                 // fail just because the source file is large.
                 let bytes = if file.mime.starts_with("image/") {
-                    super::files::static_preview_at(&bytes, 512, 16 * 1024 * 1024)
-                        .unwrap_or_else(|_| bytes.clone())
+                    Self::compact_forward_image(&bytes)
+                        .ok_or_else(|| invalid("Unable to create forwarded image preview"))?
                 } else {
                     bytes
                 };
