@@ -163,8 +163,9 @@ export function ForwardedCollectionPreview({
               {t("messageForwarding.recordTitle")}
             </span>
             <span className="block truncate text-xs text-muted-foreground">
-              {t("messageForwarding.mergedCardHint")} ·{" "}
-              {t("messageForwarding.recordTitle")}
+              {t("messageForwarding.recordCount", {
+                count: collection.messages.length,
+              })}
             </span>
           </span>
           <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
@@ -198,7 +199,9 @@ export function ForwardedCollectionPreview({
                 </time>
               </div>
               <p className="whitespace-pre-wrap break-words text-sm">
-                {item.text || item.sticker || (!item.attachment && "[消息]")}
+                {item.text ||
+                  item.sticker ||
+                  (!item.attachment && t("composer.message"))}
               </p>
               {item.attachment && (
                 <ForwardedAttachment attachment={item.attachment} />

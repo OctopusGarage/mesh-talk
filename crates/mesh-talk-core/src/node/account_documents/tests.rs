@@ -9840,6 +9840,7 @@ async fn device_hostnames_use_encrypted_sibling_sync_with_optional_categories_of
         "Private-Office-PC"
     );
     gateway.phone_authorized(&phone).await.unwrap();
+    assert_eq!(gateway.paired_phones(), vec![phone.user_id()]);
     let mut swapped = phone.clone();
     swapped.x25519_pub = DeviceIdentity::generate().public().x25519_pub;
     assert!(gateway.phone_authorized(&swapped).await.is_err());
@@ -9913,6 +9914,7 @@ async fn device_hostnames_use_encrypted_sibling_sync_with_optional_categories_of
         "Renamed-Office-PC"
     );
     assert!(gateway.phone_authorized(&phone).await.is_err());
+    assert!(gateway.paired_phones().is_empty());
     source.grant_phone(&phone).unwrap();
     source.set_device_hostname(None).unwrap();
     cursor = sync::DocumentSyncCursor::for_domain(AccountDocumentDomain::DeviceHostname);
@@ -9927,6 +9929,14 @@ async fn device_hostnames_use_encrypted_sibling_sync_with_optional_categories_of
             .contains_key(&source.user_id())
     );
     gateway.phone_authorized(&phone).await.unwrap();
+    assert_eq!(gateway.paired_phones(), vec![phone.user_id()]);
+    let gateway = std::sync::Arc::new(gateway);
+    drop(gateway.prepare_revocation(phone.user_id()).await);
+    gateway.phone_authorized(&phone).await.unwrap();
+    let revoke = gateway.prepare_revocation(phone.user_id()).await;
+    assert!(tokio::task::spawn_blocking(revoke).await.unwrap().unwrap());
+    assert!(gateway.paired_phones().is_empty());
+    assert!(gateway.phone_authorized(&phone).await.is_err());
     server.abort();
     if let Err(error) = server.await {
         assert!(error.is_cancelled());

@@ -1528,7 +1528,6 @@ export function MessageBubble({
           close={() => setViewing(undefined)}
         />
       )}
-      {m.forwarded && <ForwardedCollectionPreview collection={m.forwarded} />}
       {/* Avatar gutter only in channels; DMs align flush with no empty gutter. */}
       {isChannel && (
         <div className="w-8 shrink-0">
@@ -1666,10 +1665,9 @@ export function MessageBubble({
                 onKeyDown={openMessageMenuFromKeyboard}
                 className={cn(
                   "min-w-0 leading-normal focus-visible:outline-2 focus-visible:outline-ring",
-                  m.forwarded && "hidden",
                   chatTextClass[layout.chat_text_size],
-                  // Stickers retain their original unframed artwork stage.
-                  isSticker
+                  // Collections and stickers provide their own frame when visible.
+                  isSticker || (m.forwarded && !masked && !m.protection)
                     ? ""
                     : cn(
                         "rounded-xl px-3.5 py-2.5 [&:has([data-voice-message])]:p-0 [&:has([data-inline-media])]:border-0 [&:has([data-inline-media])]:bg-transparent [&:has([data-inline-media])]:p-0",
@@ -1717,6 +1715,8 @@ export function MessageBubble({
                     image={!!m.file}
                     mime={m.file?.mime}
                   />
+                ) : m.forwarded ? (
+                  <ForwardedCollectionPreview collection={m.forwarded} />
                 ) : mediaSticker ? (
                   <MediaSticker
                     key={m.clientId || m.file!.fileConv}

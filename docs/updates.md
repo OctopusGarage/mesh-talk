@@ -232,7 +232,9 @@ validated tag and target to that script. Collection requires one nonempty instal
 format under `target/<target>/release/bundle/`. Each release job stages one
 target and tag in its own `release/` directory before checksumming and signing.
 
-The macOS collector creates a read-only source image from the verified app and
+Only macOS restricts Tauri to the app bundle. Windows and Linux retain the
+configured installer targets. Stage the verified app alongside an Applications
+link at the root of a read-only image. The macOS collector verifies and
 compresses it to ULFO (LZFSE) before checksumming and signing the ZIP. ULFO is
 supported on current macOS versions and avoids legacy ULMO/UDBZ compression
 paths that can fail with `hdiutil` temporary-volume errors. It verifies the

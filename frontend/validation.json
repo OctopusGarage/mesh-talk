@@ -2358,7 +2358,7 @@
         "guide": "docs/features/privacy-controls.md#protected-messages",
         "invariants": [
           {
-            "name": "Device-local concealment suppresses previews until native load, resumes owner-only legacy cleanup without resurrecting removals, and preserves sender-required verification",
+            "name": "Device-local concealment covers forwarded collections and closes their dialogs when temporary viewing ends. It suppresses previews until native load, resumes owner-only legacy cleanup without resurrecting removals, and preserves sender-required verification",
             "reference": "docs/features/privacy-controls.md#hide-a-message-on-this-device"
           },
           {

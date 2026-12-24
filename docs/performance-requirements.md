@@ -793,6 +793,9 @@ Defer worker startup to storage work. Serialize large jobs with one in-flight
 worker request. Above 256 KiB a recoverable contact directory may use two
 alternating OPFS files with independently authenticated 256 KiB chunks
 up to 32 MiB per file. Keep the published slot until the replacement commits.
+A damaged file remains an error on ordinary reads. A signed directory refresh
+can rebuild it without a cached revision. Check the active view and enrolled
+phone before sending each page, including a retry after a payload rejection.
 The directory JSON still materializes in memory. This is not a streaming
 attachment protocol. Exercise v4 upgrade, concurrent restore, failed pointer
 publication, tampering and unchanged ciphertext across lock changes in

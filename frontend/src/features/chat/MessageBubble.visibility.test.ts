@@ -327,6 +327,39 @@ it("dispatches the ordered menu actions and conceals the original until a tempor
     expect(el.textContent).not.toContain(m.text);
     expect(el.querySelector('[data-testid="message-reply"]')).toBeNull();
     const reveal = () => click(byText("Click to view"));
+    const forwarded = {
+      title: "Private history",
+      messages: [
+        {
+          sender_id: "sender",
+          sender_name: "Alice",
+          text: "Private forwarded row",
+          sticker: null,
+          wall_clock: m.wallClock,
+        },
+      ],
+    };
+    await act(async () =>
+      root.render(
+        h(MessageBubble, {
+          ...props,
+          m: { ...m, text: "", forwarded },
+        }),
+      ),
+    );
+    const card = () =>
+      el.querySelector<HTMLButtonElement>(
+        '[data-testid="forwarded-collection-open"]',
+      );
+    expect(card()).toBeNull();
+    expect(byText("Click to view").closest(".hidden")).toBeNull();
+    await reveal();
+    await click(card()!);
+    expect(document.body.textContent).toContain("Private forwarded row");
+    await act(async () => window.dispatchEvent(new Event("blur")));
+    expect(card()).toBeNull();
+    expect(document.body.textContent).not.toContain("Private forwarded row");
+    await act(async () => root.render(h(MessageBubble, props)));
     await reveal();
     expect(el.textContent).toContain(m.text);
     await act(async () => window.dispatchEvent(new Event("blur")));

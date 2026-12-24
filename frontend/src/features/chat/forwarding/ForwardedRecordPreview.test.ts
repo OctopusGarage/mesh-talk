@@ -35,6 +35,7 @@ vi.mock("@/store/chat", () => ({
 vi.mock("@/store/fileAvailability", () => ({
   useFileStatus: () => ({ ready: true }),
 }));
+import { ForwardedCollectionPreview } from "./ForwardedCollectionPreview";
 import { ForwardedRecordPreview } from "./ForwardedRecordPreview";
 let root: Root, host: HTMLDivElement;
 beforeEach(() => {
@@ -79,6 +80,35 @@ afterEach(async () => {
   host.remove();
   vi.unstubAllGlobals();
 });
+it("shows the collection count and a localized empty row", async () => {
+  await act(async () =>
+    root.render(
+      createElement(ForwardedCollectionPreview, {
+        collection: {
+          title: "History",
+          messages: [
+            {
+              sender_id: "a",
+              sender_name: "Alice",
+              wall_clock: 1,
+              text: "",
+              sticker: null,
+            },
+          ],
+        },
+      }),
+    ),
+  );
+  expect(host.textContent).toContain("messageForwarding.recordCount");
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>("button")!.click(),
+  );
+  expect(
+    document.querySelector('[data-testid="forwarded-collection-messages"]')
+      ?.textContent,
+  ).toContain("composer.message");
+});
+
 async function open() {
   await act(async () =>
     root.render(

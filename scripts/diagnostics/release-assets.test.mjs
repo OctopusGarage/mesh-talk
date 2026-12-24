@@ -107,8 +107,10 @@ test("the macOS collector compresses and verifies real DMGs before checksumming"
     renameSync(complete, app);
     archiveApp();
     execFileSync("bash", [helper, "verify-macos-updater", updater]);
-    writeFileSync(join(root, "payload", "fixture.txt"), "fixture data\n".repeat(2048));
-    execFileSync("hdiutil", ["create", "-format", "UDRO", "-fs", "HFS+", "-srcfolder", join(root, "payload"), source], { stdio: "pipe" });
+    renameSync(join(root, "payload"), join(dir, "../macos"));
+    execFileSync("bash", [helper, "create-dmg"], {
+      cwd: root, env: { ...env, VERSION: "0.4.6" }, stdio: "pipe",
+    });
     run("collect");
     assert.ok(statSync(output).size < statSync(source).size);
     assert.match(execFileSync("hdiutil", ["imageinfo", output], { encoding: "utf8" }), /Format:\s+ULFO/);

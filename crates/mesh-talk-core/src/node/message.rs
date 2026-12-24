@@ -64,7 +64,51 @@ pub struct ForwardedMessageSnapshot {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ForwardedCollection {
     pub title: String,
+    #[serde(deserialize_with = "forwarded_messages")]
     pub messages: Vec<ForwardedMessageSnapshot>,
+}
+
+fn forwarded_messages<'de, D: serde::Deserializer<'de>>(
+    decoder: D,
+) -> Result<Vec<ForwardedMessageSnapshot>, D::Error> {
+    use serde::de::{Error, SeqAccess, Visitor};
+    struct Messages;
+    impl<'de> Visitor<'de> for Messages {
+        type Value = Vec<ForwardedMessageSnapshot>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("1 to 100 forwarded messages")
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, mut rows: A) -> Result<Self::Value, A::Error> {
+            if rows
+                .size_hint()
+                .is_some_and(|count| !(1..=100).contains(&count))
+            {
+                return Err(A::Error::custom("Invalid forwarded message count"));
+            }
+            let mut messages = Vec::new();
+            while let Some(row) = rows.next_element::<ForwardedMessageSnapshot>()? {
+                if messages.len() == 100
+                    || row.sender_name.len() > 256
+                    || row.text.len() > 256 * 1024
+                    || row.wall_clock > 8_640_000_000_000_000
+                    || row.attachment.as_ref().is_some_and(|a| {
+                        a.name.len() > 255
+                            || a.mime.len() > 255
+                            || a.name.to_ascii_lowercase().ends_with(".mtchat")
+                            || a.mime == super::forwarding::RECORD_MIME
+                    })
+                {
+                    return Err(A::Error::custom("Invalid forwarded message"));
+                }
+                messages.push(row);
+            }
+            if messages.is_empty() {
+                return Err(A::Error::custom("Empty forwarded collection"));
+            }
+            Ok(messages)
+        }
+    }
+    decoder.deserialize_seq(Messages)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -260,9 +304,12 @@ impl MessageBody {
         } else if let Some(rest) = bytes.strip_prefix(MSG_MAGIC_V3)
             && let Some((&version, body)) = rest.split_first()
             && version == MTB3_V_FORWARDED_COLLECTION
+            && bytes.len() <= crate::transport::MAX_FRAME
             && let Ok(collection) = opts()
+                .with_limit(body.len() as u64)
                 .reject_trailing_bytes()
                 .deserialize::<ForwardedCollection>(body)
+            && collection.title.len() <= 512
         {
             return MessageBody::forwarded_collection(collection);
         }
@@ -454,6 +501,38 @@ mod tests {
         let encoded = body.encode();
         assert!(encoded.starts_with(b"MTB3"));
         assert_eq!(MessageBody::decode(&encoded), body);
+    }
+
+    #[test]
+    fn forwarded_collection_enforces_receive_limits() {
+        let row = ForwardedMessageSnapshot {
+            sender_id: "a".into(),
+            sender_name: "Alice".into(),
+            wall_clock: 42,
+            text: "hello".into(),
+            sticker: None,
+            attachment: None,
+        };
+        let decode = |messages| {
+            MessageBody::decode(
+                &MessageBody::forwarded_collection(ForwardedCollection {
+                    title: "History".into(),
+                    messages,
+                })
+                .encode(),
+            )
+            .forwarded
+        };
+        assert!(decode(vec![row.clone(); 100]).is_some());
+        assert!(decode(vec![row.clone(); 101]).is_none());
+        assert!(decode(Vec::new()).is_none());
+        let mut nested = row;
+        nested.attachment = Some(ForwardedAttachmentSnapshot {
+            name: "nested.MTCHAT".into(),
+            mime: "application/octet-stream".into(),
+            bytes: vec![1],
+        });
+        assert!(decode(vec![nested]).is_none());
     }
 
     #[test]

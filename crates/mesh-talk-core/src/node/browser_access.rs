@@ -78,7 +78,7 @@ pub struct BrowserAccess {
     offices: Vec<OfficeHint>,
     lan: lan::Discovery,
     directory_offices: Mutex<(Vec<OfficeHint>, lan::Batch)>,
-    grants: tokio::sync::RwLock<()>,
+    grants: Arc<tokio::sync::RwLock<()>>,
     verified: Mutex<HashMap<String, VerifiedPhoneGrant>>,
     node: Arc<Node>,
     last_warning: Mutex<Option<Instant>>,
@@ -130,7 +130,7 @@ impl BrowserAccess {
             directory_offices: Mutex::new((offices.clone(), Default::default())),
             offices,
             node,
-            grants: tokio::sync::RwLock::new(()),
+            grants: Arc::default(),
             verified: Mutex::default(),
             last_warning: Mutex::default(),
             challenges: Mutex::default(),
@@ -156,14 +156,10 @@ impl BrowserAccess {
 
     pub fn paired_phones(&self) -> Vec<String> {
         self.node
-            .linked_devices()
-            .into_iter()
-            .filter_map(|d| {
-                self.node
-                    .phone_grant_hash(&d.public)
-                    .map(|_| d.public.user_id())
-            })
-            .collect()
+            .account_documents
+            .lock()
+            .expect("documents mutex")
+            .granted_phone_ids()
     }
 
     pub async fn revoke_if<E: From<super::NodeError>>(
@@ -172,7 +168,25 @@ impl BrowserAccess {
         authorize: impl FnOnce(&mut dyn FnMut() -> Result<bool, super::NodeError>) -> Result<bool, E>,
     ) -> Result<bool, E> {
         let _guard = self.grants.write().await;
-        if !authorize(&mut || self.node.revoke_phone(fingerprint))? {
+        authorize(&mut || self.commit_revocation(fingerprint))
+    }
+
+    /// Wait outside the blocking pool. The returned operation holds exclusive
+    /// grant access until the host commits or drops it after rechecking authority.
+    pub async fn prepare_revocation(
+        self: &Arc<Self>,
+        fingerprint: String,
+    ) -> impl FnOnce() -> Result<bool, super::NodeError> + Send + use<> {
+        let guard = self.grants.clone().write_owned().await;
+        let access = self.clone();
+        move || {
+            let _guard = guard;
+            access.commit_revocation(&fingerprint)
+        }
+    }
+
+    fn commit_revocation(&self, fingerprint: &str) -> Result<bool, super::NodeError> {
+        if !self.node.revoke_phone(fingerprint)? {
             return Ok(false);
         }
         self.history_windows

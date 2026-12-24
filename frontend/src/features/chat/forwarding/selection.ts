@@ -7,7 +7,6 @@ export const MAX_FORWARD_MESSAGES = 100;
 export function canForward(message: ChatMessage, now = Date.now()) {
   return (
     canCollect(message, now) &&
-    !message.forwarded &&
     (!message.file ||
       (!voiceMessage(message.file) &&
         !legacyVoice(message.file) &&

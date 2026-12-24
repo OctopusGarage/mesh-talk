@@ -293,17 +293,32 @@ async function desktopChallenge(enrolled: Binding, timeout?: number) {
     return { binding: next, ...(await gatewayChallenge(next, timeout)) };
   }
 }
+type DirectoryRead = { owner: Binding; guard: () => void; source?: string };
+
 async function authorized(
   domain: string,
   payload: Bytes | ((binding: Binding) => Bytes),
   timeout?: number,
+  read?: DirectoryRead,
 ) {
+  read?.guard();
   const enrolled = await savedBinding();
+  read?.guard();
+  if (
+    read &&
+    (!enrolled ||
+      hex(enrolled.certificate.signature) !==
+        hex(read.owner.certificate.signature))
+  )
+    throw Error("Paired account changed");
   if (!enrolled) throw new Error("Link this phone first");
   const { binding, nonce, gatewayKey } = await desktopChallenge(
     enrolled,
     timeout,
   );
+  read?.guard();
+  if (read?.source && hex(gatewayKey) !== read.source)
+    throw Error("Desktop changed during directory refresh");
   const device = await loadDevice();
   const signature = await crypto.subtle.sign(
     "Ed25519",
@@ -328,10 +343,19 @@ export async function findRecipient(target: string) {
   return verifyRecipient(record, target);
 }
 
+// Legacy contact replies authenticate gateway hints independently of the
+// contact rows. Only the first page is needed for an explicit office refresh.
+export async function legacyOfficeHints(owner: Binding, guard: () => void) {
+  const reply = await lookup(undefined, undefined, undefined, { owner, guard });
+  guard();
+  return reply.offices;
+}
+
 export async function listContacts(
   previous: Contact[] = [],
   online = new Set<string>(),
   discovered?: (desktops: Gateway[], offices: unknown[]) => void,
+  read?: DirectoryRead,
 ) {
   const known = new Map(previous.map((p) => [p.account, p]));
   const peers: Contact[] = [];
@@ -351,13 +375,16 @@ export async function listContacts(
       undefined,
       Object.keys(avatars).length ? avatars : undefined,
       after,
+      read && { ...read, source },
     );
+    read?.guard();
     if (source && hex(gateway) !== source)
       throw Error("Desktop changed during directory refresh");
     source = hex(gateway);
     if (!Array.isArray(records) || records.length > 64)
       throw Error("Recipient identity mismatch");
     for (const record of records) {
+      read?.guard();
       const peer = await verifyRecipient(record, record.user_id);
       const projection = utf8(
         JSON.stringify([
@@ -543,11 +570,13 @@ function lookup(
   target?: undefined,
   avatars?: Avatars,
   after?: string,
+  read?: DirectoryRead,
 ): Promise<Directory>;
 async function lookup(
   target?: string,
   avatars?: Avatars,
   after?: string,
+  read?: DirectoryRead,
 ): Promise<Directory | Announcement> {
   const listing = target === undefined;
   const { binding, device, nonce, signature } = await authorized(
@@ -556,6 +585,7 @@ async function lookup(
       : "mesh-talk-browser-recipient-v1",
     listing ? utf8(after ?? "") : unhex(target, 16),
     listing ? 3000 : undefined,
+    read,
   );
   const request = {
     device: await publicDevice(device),
@@ -565,9 +595,11 @@ async function lookup(
     target,
     signature,
   };
+  read?.guard();
   if (!listing) return post(binding.gateway, "/v1/recipient", request);
   const { records, gateways, offices, gatewayProof, next, pageProof } =
     await post(binding.gateway, "/v1/contacts", request).catch((error) => {
+      read?.guard();
       // Older gateways reject a large revision map before consuming the nonce.
       if (
         !after &&

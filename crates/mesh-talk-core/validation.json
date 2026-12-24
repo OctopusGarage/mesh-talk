@@ -60,7 +60,7 @@
             "reference": "docs/network/post-office-federation.md#provision-an-office"
           },
           {
-            "name": "The phone needs both a device certificate and a synchronized account messaging grant binding both keys. Withdrawal follows the mandatory directory. A nonce-bound signature covers sibling gateway roots and office recommendations. Check conditional discovery before selecting a chat, LAN membership changes without renewal noise and an encrypted office hint round trip independent of contacts. Reject a wrong-host issuer or altered list. Account probes require independent phone access and failed slots rotate only within their pool. Latency selection preserves independent office sockets and cannot reassign an ambiguous desktop submission.",
+            "name": "The phone needs both a device certificate and a synchronized account messaging grant binding both keys. Withdrawal follows the mandatory directory. Settings list live grant heads even on siblings without local phone rows. A cancelled revocation leaves the grant usable. A nonce-bound signature covers sibling gateway roots and office recommendations. Check conditional discovery before selecting a chat, LAN membership changes without renewal noise and an encrypted office hint round trip independent of contacts. Reject a wrong-host issuer or altered list. Account probes require independent phone access and failed slots rotate only within their pool. Latency selection preserves independent office sockets and cannot reassign an ambiguous desktop submission.",
             "reference": "docs/decisions.md#one-phone-enrollment-across-same-account-desktops"
           },
           {
@@ -68,7 +68,7 @@
             "reference": "docs/network/post-office-federation.md#phone-directory-replicas"
           },
           {
-            "name": "Upgrading a v4 phone preserves identity and queued messages. After conversion, lock changes replace the envelope without rewriting ciphertext. Failed directory publication leaves the previously committed slot readable.",
+            "name": "Upgrading a v4 phone preserves identity and queued messages. After conversion, lock changes replace the envelope without rewriting ciphertext. Failed directory publication leaves the previously committed slot readable. Only a fresh authenticated directory fetch may recover from unreadable cached files.",
             "reference": "docs/network/post-office-federation.md#pwa-app-lock"
           },
           {
@@ -3955,7 +3955,7 @@
       "rust": [
         {
           "package": "mesh-talk-core",
-          "filters": ["node::forwarding::"]
+          "filters": ["node::forwarding::", "node::message::tests::forwarded_collection"]
         }
       ],
       "consumers": ["frontend-message-forwarding"],
@@ -3964,7 +3964,7 @@
         "guide": "docs/features/message-forwarding.md",
         "invariants": [
           {
-            "name": "Merged images preserve every original byte across encrypted loopback without manual approval. Generic attachments retain their consent policy.",
+            "name": "Typed records admit 1 to 100 messages and cannot become blank Favorites or nested forwards. Merged images preserve every original byte across encrypted loopback without manual approval. Generic attachments retain their consent policy.",
             "reference": "docs/features/message-forwarding.md#merged-record-format"
           },
           {

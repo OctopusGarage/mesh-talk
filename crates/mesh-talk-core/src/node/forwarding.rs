@@ -402,11 +402,9 @@ impl Node {
         }
         let snapshot = self.capture_favorite(source.clone(), FavoriteMetadata::default())?;
         for message in &snapshot.messages {
-            if message
-                .file
-                .as_ref()
-                .is_some_and(|f| f.name.to_ascii_lowercase().ends_with(".mtchat"))
-            {
+            if message.file.as_ref().is_some_and(|f| {
+                f.mime == RECORD_MIME || f.name.to_ascii_lowercase().ends_with(".mtchat")
+            }) {
                 return Err(invalid("Nested chat records cannot be forwarded"));
             }
         }

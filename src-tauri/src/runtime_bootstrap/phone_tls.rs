@@ -141,7 +141,7 @@ pub(crate) async fn phone_gateway_settings(
                 "Phone gateway is managed by the launcher".into(),
             ));
         }
-        return admission.with_runtime(|rt| Ok(serde_json::json!({
+        return admission.blocking(|rt, _| Ok(serde_json::json!({
             "managed": true, "phones": rt.phone_access().map(|access| access.paired_phones())
         }))).await;
     }
@@ -198,18 +198,29 @@ pub(crate) async fn revoke_phone_access(
     let admission = crate::runtime_admission::RuntimeAdmission::capture(&app, &state, &owner)?
         .verify_identity(password, "revoke phone access")
         .await?;
-    admission
-        .detached(move |rt, auth| {
-            Box::pin(async move {
-                let access = rt
-                    .phone_access()
-                    .ok_or_else(|| CommandError::Validation("Phone gateway unavailable".into()))?;
-                access
-                    .revoke_if(&device, |commit| auth.checked(rt, || Ok(commit()?)))
-                    .await
-            })
+    // Acquire runtime ownership before grant exclusion. Retirement must not
+    // wait for a reader queued behind a grant that in turn waits for the runtime.
+    let slot = state.0.clone().read_owned().await;
+    let rt = slot.as_ref().ok_or_else(CommandError::not_started)?;
+    let access = admission.checked(rt, || {
+        rt.phone_access()
+            .ok_or_else(|| CommandError::Validation("Phone gateway unavailable".into()))
+    })?;
+    let commit = access.prepare_revocation(device).await;
+    tokio::task::spawn_blocking(move || {
+        let rt = slot.as_ref().ok_or_else(CommandError::not_started)?;
+        admission.checked(rt, || {
+            if !rt
+                .phone_access()
+                .is_some_and(|current| std::sync::Arc::ptr_eq(&current, &access))
+            {
+                return Err(CommandError::Authorization("Phone gateway changed".into()));
+            }
+            Ok(commit()?)
         })
-        .await
+    })
+    .await
+    .map_err(|_| CommandError::Internal("Phone revocation worker terminated".into()))?
 }
 
 #[cfg(test)]

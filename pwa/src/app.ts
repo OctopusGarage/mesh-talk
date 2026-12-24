@@ -1,3 +1,4 @@
+import { directoryForRefresh } from "./message-storage.js";
 import { historyReader } from "./history-reader.js";
 import {
   gatewayExchange,
@@ -50,6 +51,7 @@ import {
   GatewayError,
   accountChat,
   findRecipient,
+  legacyOfficeHints,
   listContacts,
   readGateways,
   suggestionLimit,
@@ -1722,7 +1724,7 @@ function refreshNetworkDirectory() {
     )
       throw new DOMException("Inactive", "AbortError");
   };
-  void localPreference<Directory>(
+  void directoryForRefresh<Directory>(
     "directory/" + hex(binding.certificate.signature),
   )
     .then((local) => syncDirectory(binding, local, guard, refreshChatProfile))
@@ -1781,10 +1783,15 @@ async function syncDirectory(
   const online = new Set<string>();
   let discovered: Gateway[] = [],
     offices: unknown[] = [];
-  const contacts = await listContacts(previous, online, (routes, hints) => {
-    offices = hints;
-    discovered = routes;
-  });
+  const contacts = await listContacts(
+    previous,
+    online,
+    (routes, hints) => {
+      offices = hints;
+      discovered = routes;
+    },
+    { owner: binding, guard },
+  );
   guard();
   if (!gatewayRevision)
     await applyDirectory(binding, discovered, offices, guard);
@@ -1890,7 +1897,7 @@ async function loadContacts() {
       if (binding !== linked || view !== contactView || document.hidden)
         throw new DOMException("Inactive", "AbortError");
     };
-    const local = await localPreference<Directory>(key);
+    const local = await directoryForRefresh<Directory>(key);
     const previous = local?.contacts ?? [];
     const nodes = directoryNodes();
     try {
@@ -3285,10 +3292,14 @@ async function refreshSuggestions() {
   )
     return;
   const session = hintSession,
+    owner = linked,
     peer = recipient,
     epoch = routeEpoch;
   const current = () =>
     session === hintSession &&
+    linked === owner &&
+    !document.hidden &&
+    !$("privacy-gate").open &&
     recipient === peer &&
     routeEpoch === epoch &&
     dialog.open &&
@@ -3300,9 +3311,22 @@ async function refreshSuggestions() {
     let count = await refreshGateways(true);
     if (!current()) return;
     if (count === undefined) {
-      if (!peer)
-        throw Error("Update Mesh Talk on your computer to load contacts.");
-      const { offices } = await accountChat(peer, undefined, undefined, linked);
+      const guard = () => {
+        if (!current()) throw new DOMException("Inactive", "AbortError");
+      };
+      const offices = peer
+        ? (
+            await accountChat(
+              peer,
+              undefined,
+              undefined,
+              owner,
+              undefined,
+              undefined,
+              guard,
+            )
+          ).offices
+        : await legacyOfficeHints(owner, guard);
       if (!current()) return;
       count = await updateHints(offices);
     }
@@ -3310,12 +3334,15 @@ async function refreshSuggestions() {
       hintStatus.textContent = count
         ? t("Office list updated.", "邮局列表已更新。")
         : t("Your computer has no suggested offices.", "电脑暂未推荐邮局。");
-  } catch {
+  } catch (error) {
     if (current())
-      hintStatus.textContent = t(
-        "Couldn’t update the list. Open Mesh Talk on your paired computer, join its Wi-Fi and try again.",
-        "更新失败。请在已配对电脑上打开 Mesh Talk，手机连接同一 Wi-Fi 后重试。",
-      );
+      hintStatus.textContent =
+        error instanceof ConnectionProblem
+          ? t(
+              "Couldn’t update the list. Open Mesh Talk on your paired computer, join its Wi-Fi and try again.",
+              "更新失败。请在已配对电脑上打开 Mesh Talk，手机连接同一 Wi-Fi 后重试。",
+            )
+          : describe(error);
   } finally {
     if (session === hintSession) refreshOffices.disabled = false;
   }

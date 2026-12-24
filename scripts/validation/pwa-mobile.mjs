@@ -600,6 +600,17 @@ export async function checkStorage(browser) {
       }
     });
     await assert.rejects(inspect());
+    await page.evaluate(async () => {
+      const { directoryForRefresh, localPreference } =
+        await import("./message-storage.js");
+      if ((await directoryForRefresh("directory/test")) !== undefined)
+        throw Error("Corrupt directory reused during refresh");
+      if ((await localPreference("legacy")) !== "preserved")
+        throw Error("Directory corruption affected unrelated preferences");
+    });
+    // A failed network refresh must leave the broken file observable until
+    // a verified replacement can be published.
+    await assert.rejects(inspect());
     await page.reload();
     await ready();
     await page.evaluate(async () => {

@@ -20,6 +20,23 @@ verify_macos_updater() (
   verify_macos_app "$staging/mesh-talk.app"
 )
 
+create_dmg() (
+  local bundle="target/${TARGET:?missing target}/release/bundle" arch staging
+  case "$TARGET" in
+    aarch64-apple-darwin) arch=aarch64 ;;
+    x86_64-apple-darwin) arch=x64 ;;
+    *) echo "Expected a macOS target" >&2; return 1 ;;
+  esac
+  verify_macos_app "$bundle/macos/mesh-talk.app"
+  mkdir -p "$bundle/dmg"
+  staging=$(mktemp -d)
+  trap 'rm -rf -- "$staging"' EXIT
+  ditto "$bundle/macos/mesh-talk.app" "$staging/mesh-talk.app"
+  ln -s /Applications "$staging/Applications"
+  hdiutil create -format UDRO -fs HFS+ -volname "Mesh Talk" -srcfolder "$staging" \
+    -ov "$bundle/dmg/mesh-talk_${VERSION:?missing version}_$arch.dmg"
+)
+
 collect_dmg() (
   local source="$1" output="$2" format="$3" staging original_size compressed_size
   staging=$(mktemp -d release/.dmg.XXXXXX)
@@ -234,8 +251,9 @@ report_sizes() {
 }
 
 case "${1:-}" in
+  create-dmg) create_dmg ;;
   verify-macos-app) verify_macos_app "${2:-}" ;;
   verify-macos-updater) verify_macos_updater "${2:-}" ;;
   collect|checksums|package|report_sizes) "$1" ;;
-  *) echo "Usage: package-app.sh collect|checksums|package|report_sizes" >&2; exit 1 ;;
+  *) echo "Usage: package-app.sh create-dmg|collect|checksums|package|report_sizes" >&2; exit 1 ;;
 esac

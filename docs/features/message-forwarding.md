@@ -84,7 +84,9 @@ arrive; generic file announcements must not imply that content has been decoded.
 The container's title and historical names are untrusted display text.
 
 Parsers bound record count, total encoded/decoded bytes, attachment bytes and text.
-Nested record containers are rejected. Attachments use contained bytes, not local
+Nested record containers are rejected. Typed chat collections are excluded
+from Favorites and further forwarding until the destination can retain every
+row. Reject the entire selection if any row would be silently discarded. Attachments use contained bytes, not local
 paths or remote fetch instructions. Renderers display text and owned media URLs;
 they do not execute supplied HTML or scripts. Object URLs retire when the viewer,
 owner or runtime retires.

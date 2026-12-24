@@ -587,6 +587,23 @@ impl AccountDocumentStore {
     pub(super) fn meta(&self, key: &AccountDocumentKey) -> Option<AccountDocumentMeta> {
         self.current.get(key).cloned()
     }
+    // Grant payloads are certified at merge. Listing needs only current signed
+    // heads, including phones enrolled on another desktop.
+    pub(in crate::node) fn granted_phone_ids(&self) -> Vec<String> {
+        let first = AccountDocumentKey::PhoneGrant {
+            device_id: String::new(),
+        };
+        self.current
+            .range(first..)
+            .map_while(|(key, meta)| match key {
+                AccountDocumentKey::PhoneGrant { device_id } => Some((device_id, meta)),
+                _ => None,
+            })
+            .filter(|(_, meta)| !meta.tombstone)
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
     pub(super) fn reaction_metadata_page(
         &self,
         peer: &str,

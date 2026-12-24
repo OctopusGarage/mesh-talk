@@ -244,7 +244,20 @@ export function localPreference<T = unknown>(
   name: string,
 ): Promise<T | undefined>;
 export function localPreference(name: string, value: unknown): Promise<void>;
-export async function localPreference(name: string, value?: unknown) {
+export function localPreference(name: string, value?: unknown) {
+  return preference(name, value);
+}
+
+// Only authenticated contact refresh can rebuild a lost directory file.
+// Keep ordinary reads strict and propagate database and key failures.
+export async function directoryForRefresh<T>(
+  name: string,
+): Promise<T | undefined> {
+  if (!name.startsWith("directory/")) throw Error("Invalid directory scope");
+  return (await preference(name, undefined, true)) as T | undefined;
+}
+
+async function preference(name: string, value?: unknown, recoverFile = false) {
   const db = await borrowDatabase();
   try {
     const key = await storageKey(db);
@@ -254,7 +267,13 @@ export async function localPreference(name: string, value?: unknown) {
         const record = await result(
           db.transaction("identity").objectStore("identity").get(name),
         );
-        return record && (await unprotect(key, name, record));
+        if (!record) return undefined;
+        try {
+          return await unprotect(key, name, record);
+        } catch (error) {
+          if (recoverFile && record.slot !== undefined) return undefined;
+          throw error;
+        }
       }
       let record: Sealed;
       if (directory) {

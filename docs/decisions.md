@@ -2401,7 +2401,9 @@ Store the opt-in LAN endpoint under the local owner, cryptographic account
 and desktop device. Do not replicate listener settings between computers.
 Explicit launcher overrides take precedence. Restart to change a listener.
 Revoke an individual phone through the running grant owner so that pending
-authorizations and account-signed withdrawals remain ordered.
+authorizations and account-signed withdrawals remain ordered. List active
+phone grants from that same signed directory. A sibling can accept a phone
+without a local pairing record and must also be able to revoke it.
 
 Enroll a phone once. Each full desktop holds the account signing key and
 its own device keys. A browser keeps its own keys and receives only a

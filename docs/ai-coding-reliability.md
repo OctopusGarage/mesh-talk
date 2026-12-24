@@ -2283,6 +2283,12 @@ for dialogs and context menus; preserve consumer cancellation and ordinary trigg
 restoration. The real Radix controls hold old unmount cleanup until a newer
 popover owns focus, then require that popover and its action to remain usable.
 
+When adding a new message body, check every projection that copies selected
+history. Reject an unsupported body before projecting it into empty fields.
+Exercise mixed selections at the canonical source and renderer, as in
+`typed_record_is_never_projected_as_empty_favorite_or_forward` and the
+[Favorites selection tests](../frontend/src/features/chat/favorites/selection.test.ts).
+
 For media that crosses a message size boundary, verify retained bytes and
 rendered geometry separately. Use a source larger than one frame, compare
 recipient bytes to the original and measure the decoded image and its bounds
@@ -2693,6 +2699,10 @@ During a storage migration, an existing destination takes precedence on retry.
 Finish attributable source cleanup even when publication succeeded before a
 lost reply. The [message concealment tests](../frontend/src/store/messageConcealment.test.ts)
 cover interrupted cleanup, owner retirement and a later removal at the destination.
+Render new body types inside the same concealment branch as ordinary text.
+The [bubble visibility regression](../frontend/src/features/chat/MessageBubble.visibility.test.ts)
+checks that hiding removes the trigger and ends a temporary view even when
+its contents are mounted in a dialog portal.
 
 Retire successfully handled controls from derived receive work, including controls
 encoded as ordinary Message events. Define recovery across effect and scheduling

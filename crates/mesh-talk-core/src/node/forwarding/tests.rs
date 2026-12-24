@@ -51,6 +51,30 @@ fn source(node: &Node) -> FavoriteSource {
         message_ids: vec![hex::encode([2; 32]), hex::encode([1; 32])],
     }
 }
+#[test]
+fn typed_record_is_never_projected_as_empty_favorite_or_forward() {
+    let dir = tempfile::tempdir().unwrap();
+    let node = open(dir.path(), &Account::generate());
+    let mut selected = source(&node);
+    let snapshot = node.inspect_forward_messages(&selected).unwrap();
+    let body = node.forward_collection_body(&snapshot).unwrap();
+    let conv =
+        super::super::conversation::account_conversation_id(&node.account_id(), &selected.target);
+    let env =
+        super::super::DmEnvelope::new(node.account_id(), selected.target.clone(), [3; 32], body);
+    node.sentlog
+        .lock()
+        .unwrap()
+        .record(conv, 3, 3, &env.encode())
+        .unwrap();
+    selected.message_ids.push(hex::encode([3; 32]));
+    assert!(node.inspect_forward_messages(&selected).is_err());
+    assert!(
+        node.capture_favorite(selected, FavoriteMetadata::default())
+            .is_err()
+    );
+}
+
 #[tokio::test]
 async fn canonical_forwarding_retry_restart_and_conflict() {
     let dir = tempfile::tempdir().unwrap();
