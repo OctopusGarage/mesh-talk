@@ -188,6 +188,17 @@ fn clean_legacy_probe_retirement(error: &crate::transport::TransportError) -> bo
             && error.to_string() == "transport closed at frame boundary")
 }
 
+// The SDK maps an abort after any header or payload byte to InvalidData.
+// Windows can report WSAECONNABORTED instead of EOF on the initial read of
+// an authenticated probe retired by a policy change. Keep this exception
+// confined to the policy fixture before it receives the first frame.
+fn retired_policy_probe(error: &crate::transport::TransportError) -> bool {
+    clean_legacy_probe_retirement(error)
+        || (cfg!(windows)
+            && matches!(error, crate::transport::TransportError::Io(error)
+                if error.raw_os_error() == Some(10053)))
+}
+
 fn retired_legacy_handshake(error: &crate::transport::TransportError) -> bool {
     clean_legacy_probe_retirement(error)
         || matches!(error, crate::transport::TransportError::Io(error)
@@ -209,7 +220,7 @@ async fn accept_legacy_account_request_inner(
         };
         let bytes = match channel.recv().await {
             Ok(bytes) => bytes,
-            Err(error) if allow_retired_probe && clean_legacy_probe_retirement(&error) => continue,
+            Err(error) if allow_retired_probe && retired_policy_probe(&error) => continue,
             Err(error) => panic!("legacy fixture failed before its first request: {error}"),
         };
         if matches!(
@@ -287,6 +298,24 @@ async fn policy_fixture_retirement_rejects_truncated_frame_headers_and_payloads(
     ));
     assert!(!clean_legacy_probe_retirement(&error));
     assert!(!retired_legacy_handshake(&error));
+}
+
+#[test]
+fn policy_fixture_preserves_partial_frame_errors_on_windows_abort() {
+    use crate::transport::TransportError;
+    use std::io::{Error, ErrorKind};
+    let aborted = || Error::from_raw_os_error(10053);
+    assert_eq!(
+        retired_policy_probe(&TransportError::Io(aborted())),
+        cfg!(windows)
+    );
+    assert!(!retired_policy_probe(&TransportError::Io(Error::new(
+        ErrorKind::InvalidData,
+        aborted(),
+    ))));
+    assert!(!retired_policy_probe(&TransportError::Io(Error::from(
+        ErrorKind::ConnectionAborted,
+    ))));
 }
 
 #[test]

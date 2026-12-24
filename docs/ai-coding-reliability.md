@@ -3498,6 +3498,12 @@ retain the exact setup task and wake tokens for assertions, outside panic output
 
 ### Failure injection and observable outcomes
 
+When a fixture retires an authenticated probe, distinguish cancellation before
+the first frame byte from a truncated header or payload. Only accept a platform
+abort when the frame reader preserves that distinction. Keep normal request
+errors fatal and require a subsequent valid request. The [policy fixture](../crates/mesh-talk-core/src/node/account_sync/selection_tests.rs)
+covers both boundaries in `policy_fixture_` tests.
+
 For a synchronous notification shared by independent consumers, inject a failing
 listener before a healthy one. The [invalidation tests](../frontend/src/lib/events.test.ts)
 check delivery order and publisher progress; the [activation tests](../frontend/src/lib/recoveryRefresh.test.ts)

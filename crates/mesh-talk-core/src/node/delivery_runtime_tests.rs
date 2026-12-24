@@ -7382,7 +7382,9 @@ async fn file_post_office_waits_for_recipient_consent_after_early_card_ack() {
     let bl = TcpListener::bind(("127.0.0.1", bp_port)).await.unwrap();
     let at = tokio::spawn(a.clone().run_accept_loop(al));
     let bt = tokio::spawn(b.clone().run_accept_loop(bl));
-    let resumed = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+    // The first offline dial can still be backing off when the recipient
+    // returns. Observe the exact bytes and queue retirement across recovery.
+    let resumed = tokio::time::timeout(super::route_timing::MAX_AUTHENTICATION_DEADLINE, async {
         while !b
             .read_file(file)
             .as_ref()
