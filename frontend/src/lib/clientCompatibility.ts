@@ -93,6 +93,12 @@ export function peerCompatibilityStatus(
 export function clientCompatibilityIssue(
   error: unknown,
 ): ClientCompatibilityIssue | null {
+  if (errorKind(error) === "link-upgrade-required")
+    return {
+      reason: "outdated",
+      retryable: true,
+      canChooseDifferentMembers: false,
+    };
   if (
     errorKind(error) !== "compatibility" &&
     !/compatible client|updated client|account invitation compatibility/i.test(

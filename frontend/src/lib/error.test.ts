@@ -36,6 +36,12 @@ describe("isClientCompatibilityError", () => {
         new Error("account invitation compatibility: capability unavailable"),
       ),
     ).toBe(true);
+    expect(
+      isClientCompatibilityError({
+        kind: "link-upgrade-required",
+        message: "The linked client must upgrade before continuing",
+      }),
+    ).toBe(true);
   });
 
   it("does not turn ordinary network errors into upgrade advice", () => {
@@ -54,6 +60,16 @@ describe("isClientCompatibilityError", () => {
       reason: "outdated",
       retryable: true,
       canChooseDifferentMembers: true,
+    });
+    expect(
+      clientCompatibilityIssue({
+        kind: "link-upgrade-required",
+        message: "upgrade required",
+      }),
+    ).toEqual({
+      reason: "outdated",
+      retryable: true,
+      canChooseDifferentMembers: false,
     });
   });
 

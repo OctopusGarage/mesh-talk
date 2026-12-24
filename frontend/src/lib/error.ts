@@ -70,7 +70,11 @@ export function errorKind(e: unknown): CommandErrorKind | null {
 
 /** Errors which mean that an account cannot participate in the current protocol. */
 export function isClientCompatibilityError(e: unknown): boolean {
-  if (errorKind(e) === "compatibility") return true;
+  if (
+    errorKind(e) === "compatibility" ||
+    errorKind(e) === "link-upgrade-required"
+  )
+    return true;
   const message = errorMessage(e).toLowerCase();
   return (
     message.includes("compatible client") ||
