@@ -10,6 +10,9 @@ existing references, and link to the current owner when an entry explains a
 rule maintained elsewhere. Long-term, difficult-to-reverse trade-offs may also
 have an ADR in `docs/adr/`.
 
+See the [ADR index](adr/README.md) for the small set of decisions promoted to
+long-term records.
+
 ## Isolate delivery control scheduling state
 
 Keep control-work keys, route snapshots, task ownership and retry completion

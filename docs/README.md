@@ -41,6 +41,8 @@ architecture, network, performance, feature, and module guides listed below.
 
 - **System model** — [Architecture](ARCHITECTURE.md), [domain glossary](../GLOSSARY.md),
   [domain conventions](architecture/domain-design.md), [network contracts](network-design-reference.md).
+- **Long-term decisions** — [Architecture decision records](adr/README.md),
+  with the [project decision log](decisions.md) for chronological provenance.
 - **Ownership** — [Module boundaries](architecture/module-boundaries.md),
   [SDK and application responsibilities](architecture/sdk-business-boundary.md),
   [embedding the core](../crates/mesh-talk-core/README.md).
