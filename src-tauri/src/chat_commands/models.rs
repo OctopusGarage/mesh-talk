@@ -164,6 +164,7 @@ impl HistoryItem {
                     recalled: false,
                     recalled_text: None,
                     sticker: None,
+                    forwarded: None,
                 },
             );
         }

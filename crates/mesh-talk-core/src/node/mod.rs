@@ -226,7 +226,10 @@ pub use files::{
 };
 pub use group_file_delivery::{GroupAttachmentReceipt, GroupAttachmentReceipts};
 pub use linking::LinkingError;
-pub use message::{MessageBody, MessageProtection};
+pub use message::{
+    ForwardedAttachmentSnapshot, ForwardedCollection, ForwardedMessageSnapshot, MessageBody,
+    MessageProtection,
+};
 pub use node::{
     BoundedNodeOpenRequest, ChannelSummary, FileHistoryInfo, HistoryEntry, LinkedAccount, Node,
     NodeError, NodeOpenRequest, OptionalFeature, ReceivedDm, ReceivedProfile, SearchHit,
