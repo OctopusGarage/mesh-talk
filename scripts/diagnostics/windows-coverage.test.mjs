@@ -798,15 +798,24 @@ test("Mac debug bundles follow exactly selected executable metadata, including e
         pkg: [
           { kind: "bin-exe", path: "debug/helper" },
           { kind: "dylib", path: "debug/build/verifier/out/libverifier.rlib" },
+          { kind: "dylib", path: "debug/build/verifier/out/libverifier.dylib" },
         ],
       },
     },
     "rust-binaries": { lib: { "binary-path": path.join(target, "debug", "deps", "unit") } },
   };
-  assert.deepEqual(macDebugSymbolPaths(binaries, root), [
+  const selected = macDebugSymbolPaths(binaries, root);
+  assert.deepEqual(selected, [
+    path.join(target, "debug/build/verifier/out/libverifier.dylib"),
     path.join(target, "debug", "deps", "unit"),
     path.join(target, "debug", "helper"),
   ]);
+  // Nextest rediscovers the generated bundle alongside its library on archive.
+  binaries["rust-build-meta"]["non-test-binaries"].pkg.push({
+    kind: "dylib",
+    path: "debug/build/verifier/out/libverifier.dylib.dSYM",
+  });
+  assert.deepEqual(macDebugSymbolPaths(binaries, root), selected);
   binaries["rust-build-meta"]["non-test-binaries"].pkg[0].path = "../foreign";
   assert.throws(() => macDebugSymbolPaths(binaries, root), /target/);
 });

@@ -1082,7 +1082,11 @@ other profiles and separate build directories.
 Darwin unpacked line tables depend on compiler objects that official archives do
 not retain. The macOS profile generates only metadata-selected executable dSYM
 bundles in pairs with Apple `dsymutil`. Each pair finishes generation and hashing before the producer admits more binaries. Manifest rows retain the sorted executable order. The producer includes them through official Nextest archive
-extras, keeping the line-table profile unchanged. Require the producer extraction
+extras, keeping the line-table profile unchanged. When Nextest enumerates build
+outputs again, keep the linked dylib and exclude its generated dSYM directory
+and Rust archives from the executable list. The symbol inventory test in
+`scripts/diagnostics/windows-coverage.test.mjs` compares both passes.
+Require the producer extraction
 probe and every consumer to verify the actual expected symbol inventory and
 bytes, since repository configuration can override lower-priority tool extras.
 The archive/manifest hashes bind these symbols. Retain a missing-bundle negative
