@@ -22,7 +22,7 @@ impl Downloads {
         if active.len() >= MAX {
             return None;
         }
-        match active.entry(key.clone()) {
+        match active.entry(key) {
             Entry::Vacant(entry) => {
                 entry.insert(None);
                 Some(Flight(self, key))
