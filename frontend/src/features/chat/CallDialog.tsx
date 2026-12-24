@@ -39,6 +39,7 @@ import { CallWhiteboard } from "./chatViews";
 import { CallWhiteboardEntry } from "./CallWhiteboardEntry";
 import { useCallWhiteboard } from "@/store/callWhiteboard";
 import { CallConnectionNotice } from "./CallConnectionNotice";
+import { clientCompatibilityIssue } from "@/lib/clientCompatibility";
 
 /** An upgraded relay may offer live device signaling alongside mailbox delivery. */
 function callDeviceIds(accountId: string) {
@@ -341,6 +342,14 @@ export function CallDialog() {
       return () => clearTimeout(id);
     }
   }, [phase, endedReason, error, clearEnded]);
+
+  // Call signaling can discover an older peer after the button was enabled.
+  // Promote that failure to the shared banner so the user gets the same update
+  // guidance as channel, file, and message operations.
+  useEffect(() => {
+    if (error && clientCompatibilityIssue(error))
+      useChat.getState().setError(error);
+  }, [error]);
 
   const note = error
     ? error
