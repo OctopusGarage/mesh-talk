@@ -1176,7 +1176,7 @@ export function MessageBubble({
   }) {
     return (
       <Dialog open={forwardedDialogOpen} onOpenChange={setForwardedDialogOpen}>
-        <div className="mb-2 w-[min(22rem,calc(100vw-6rem))] overflow-hidden rounded-2xl border border-primary/15 bg-primary/[0.06] text-left shadow-sm">
+        <div className="mb-2 w-full max-w-xs">
           <DialogTrigger asChild>
             <button
               type="button"
@@ -1185,7 +1185,7 @@ export function MessageBubble({
               onClick={(event) => {
                 event.stopPropagation();
               }}
-              className="flex w-full cursor-pointer items-center gap-3 p-3.5 text-left hover:bg-primary/[0.1]"
+              className="mt-2 flex w-full min-w-0 cursor-pointer items-center gap-3 rounded-2xl border border-primary/15 bg-primary/[0.06] p-3.5 text-left shadow-sm transition-colors hover:bg-primary/[0.1]"
             >
               <MessagesSquare className="h-6 w-6 shrink-0 text-primary" />
               <span className="min-w-0 flex-1">
