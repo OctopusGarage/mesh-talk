@@ -51,7 +51,7 @@ function ForwardedAttachment({
           <img
             src={url}
             alt={attachment.name}
-            className="max-h-64 max-w-full rounded-lg object-contain"
+            className="max-h-[32rem] w-full max-w-full rounded-lg object-contain"
           />
         </button>
         {zoomed && (
