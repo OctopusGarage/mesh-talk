@@ -6,7 +6,7 @@ use super::{
     AccountGroupOperationStatus, AccountGroupTextInput, FavoriteMessage, FavoriteMetadata,
     FavoriteSource, Node, NodeError,
 };
-use crate::{eventlog::LogError, storage::record_log::EncryptedRecordLog};
+use crate::{eventlog::LogError, storage::record_log::EncryptedRecordLog, transport::MAX_FRAME};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, path::Path, sync::Arc};
@@ -920,7 +920,24 @@ impl Node {
         }
         let mut title = snapshot.source_label.clone();
         title.truncate(512);
-        Ok(MessageBody::forwarded_collection(ForwardedCollection { title, messages }).encode())
+        let mut collection = ForwardedCollection { title, messages };
+        let mut encoded = MessageBody::forwarded_collection(collection.clone()).encode();
+        // A typed collection is delivered as one message event. Never let media bytes
+        // turn it into a transport-frame failure. Keep the attachment descriptor so
+        // the chat record remains readable, while the receiver can distinguish media
+        // that needs a separate transfer from a malformed forward.
+        if encoded.len() > MAX_FRAME.saturating_sub(8 * 1024) {
+            for message in &mut collection.messages {
+                if let Some(attachment) = &mut message.attachment {
+                    attachment.bytes.clear();
+                }
+            }
+            encoded = MessageBody::forwarded_collection(collection).encode();
+        }
+        if encoded.len() > MAX_FRAME.saturating_sub(8 * 1024) {
+            return Err(invalid("Forwarded chat record is too large"));
+        }
+        Ok(encoded)
     }
 
     fn forward_bundle(&self, snapshot: &ForwardInspection) -> Result<Vec<u8>, NodeError> {

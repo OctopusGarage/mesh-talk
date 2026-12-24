@@ -26,6 +26,13 @@ function ForwardedAttachment({
     setUrl(objectUrl);
     return () => URL.revokeObjectURL(objectUrl);
   }, [attachment]);
+  if (!attachment.bytes.length) {
+    return (
+      <span className="mt-1 block text-xs text-muted-foreground">
+        {attachment.name}
+      </span>
+    );
+  }
   if (!url) return null;
   if (attachment.mime.startsWith("image/")) {
     return (
