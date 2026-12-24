@@ -75,7 +75,8 @@ export function isClientCompatibilityError(e: unknown): boolean {
   return (
     message.includes("compatible client") ||
     message.includes("updated client") ||
-    message.includes("account invitation verification")
+    message.includes("account invitation verification") ||
+    message.includes("capability unavailable")
   );
 }
 

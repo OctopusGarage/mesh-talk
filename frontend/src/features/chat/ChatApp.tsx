@@ -58,7 +58,7 @@ export function ChatApp() {
   useEffect(() => {
     if (owner)
       return startConcealment(owner, (error) =>
-        useChat.setState({ error: errorMessage(error) }),
+        useChat.getState().setError(errorMessage(error)),
       );
   }, [owner, generation]);
   const draftError = useDrafts((s) => s.error);

@@ -31,6 +31,11 @@ describe("isClientCompatibilityError", () => {
         ),
       ),
     ).toBe(true);
+    expect(
+      isClientCompatibilityError(
+        new Error("account invitation compatibility: capability unavailable"),
+      ),
+    ).toBe(true);
   });
 
   it("does not turn ordinary network errors into upgrade advice", () => {
