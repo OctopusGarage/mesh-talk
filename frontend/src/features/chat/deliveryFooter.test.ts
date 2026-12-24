@@ -81,6 +81,38 @@ it("distinguishes exact relay custody from recipient confirmation", async () => 
 });
 
 describe("automatic delivery footer", () => {
+  it("keeps the local receipt time in the expandable message details", async () => {
+    await i18n.changeLanguage("en");
+    const receivedAt = Date.UTC(2026, 11, 24, 4, 1, 20);
+    const html = render({
+      ...base,
+      fromMe: false,
+      wallClock: receivedAt - 60_000,
+      receivedAt,
+      delivery: undefined,
+    });
+    expect(html).not.toContain("Received on this device");
+    const { MessageTimes } = await import("./DeliveryDetails");
+    const details = renderToStaticMarkup(
+      createElement(MessageTimes, {
+        message: {
+          ...base,
+          fromMe: false,
+          wallClock: receivedAt - 60_000,
+          receivedAt,
+          delivery: undefined,
+        },
+      }),
+    );
+    expect(details).toContain("Received on this device");
+    expect(details).toContain(
+      new Date(receivedAt).toLocaleString("en", {
+        dateStyle: "medium",
+        timeStyle: "medium",
+      }),
+    );
+  });
+
   it("names a received file offer without claiming file delivery", async () => {
     await i18n.changeLanguage("en");
     const html = render({
