@@ -596,7 +596,16 @@ impl Node {
                         self.inspect_forward_messages(&request.source).map(|_| ())
                     })?;
                     if merged.is_some() && message.file.is_none() {
-                        if let MessageDestination::Account(account) = destination(target)? {
+                        if let MessageDestination::Channel(group) = destination(target)? {
+                            let status = self.submit_account_group_forwarded_if(
+                                &self.account_id(),
+                                self.forwarding_group_id(&id),
+                                group,
+                                self.forward_collection_body(&snapshot)?,
+                                &mut authorize_item,
+                            )?;
+                            Ok(ForwardAcceptance::Group(status))
+                        } else if let MessageDestination::Account(account) = destination(target)? {
                             let accepted = self
                                 .enqueue_message_once_if(
                                     &OutgoingMessageRequest {
