@@ -1178,9 +1178,33 @@ export function MessageBubble({
               <span className="font-medium text-foreground/80">
                 {item.sender_name}
               </span>
-              ：{item.text || item.sticker || "[消息]"}
+              ：
+              {item.text ||
+                item.sticker ||
+                (item.attachment ? item.attachment.name : "[消息]")}
             </p>
           ))}
+          {preview.some(
+            (item) =>
+              item.attachment && item.attachment.mime.startsWith("image/"),
+          ) && (
+            <div className="mt-2 grid grid-cols-3 gap-1">
+              {preview
+                .filter((item) => item.attachment?.mime.startsWith("image/"))
+                .map((item, index) => {
+                  const attachment = item.attachment!;
+                  const binary = String.fromCharCode(...attachment.bytes);
+                  return (
+                    <img
+                      key={`attachment-${index}`}
+                      src={`data:${attachment.mime};base64,${btoa(binary)}`}
+                      alt={attachment.name}
+                      className="h-16 w-16 rounded-lg object-cover"
+                    />
+                  );
+                })}
+            </div>
+          )}
         </div>
         {collection.messages.length > preview.length && (
           <p className="mt-2 text-[11px] text-muted-foreground">
