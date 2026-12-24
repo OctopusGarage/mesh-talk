@@ -374,21 +374,13 @@ export function MediaPreview({
   );
   const frameClass = `relative ${outgoing && !video ? "w-48" : "w-80"} max-w-full overflow-hidden rounded-lg ${video ? "aspect-video bg-muted/40" : "aspect-[4/3] bg-card text-card-foreground ring-1 ring-inset ring-border"}`;
   const suppliedFrame = inlineImageFrame(imageDimensions);
-  const decodedFrame = inlineImageFrame(decodedDimensions);
-  // Header hints reserve space, but the owned displayed source settles its shape.
-  // Preserve matching hints through at most one decoded pixel of thumbnail rounding.
-  const matchingShape =
-    imageDimensions &&
-    decodedDimensions &&
-    Math.abs(
-      decodedDimensions[0] * imageDimensions[1] -
-        decodedDimensions[1] * imageDimensions[0],
-    ) <= Math.max(...imageDimensions);
-  const resolvedFrame = video
-    ? undefined
-    : suppliedFrame && (!decodedFrame || matchingShape)
-      ? suppliedFrame
-      : (decodedFrame ?? previousFrame);
+  // A legacy message without persisted dimensions must keep its first layout
+  // frame.  Switching the outer frame from the 4:3 placeholder to decoded
+  // pixels after paint changes the virtual row height and produces the visible
+  // small-to-large jump.  New messages use the supplied frame immediately,
+  // while remounted legacy messages may reuse their already displayed frame.
+  // The decoded image remains contained inside that stable frame.
+  const resolvedFrame = video ? undefined : (suppliedFrame ?? previousFrame);
   const scrolling = useContext(InlineMediaScrollingContext);
   const [settledGeometry, setSettledGeometry] = useState({
     fileConv,

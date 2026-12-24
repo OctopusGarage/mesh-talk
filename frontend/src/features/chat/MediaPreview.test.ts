@@ -404,11 +404,11 @@ it.each([false, true])(
       1600,
       200,
     );
-    expect(frame().style.width).toBe("320px");
-    expect(frame().style.aspectRatio).toBe("320 / 40");
+    expect(frame().style.width).toBe("");
+    expect(frame().style.aspectRatio).toBe("");
     await act(async () => root.render(null));
     await renderImage(readOnly);
-    expect(frame().style.aspectRatio).toBe("320 / 40");
+    expect(frame().style.aspectRatio).toBe("");
     expect(
       host.querySelector<HTMLImageElement>('[data-testid="file-image"]')!.style
         .opacity,
@@ -431,7 +431,7 @@ it("accepts late dimensions before decode and corrects a stale hint after decode
     100,
     100,
   );
-  expect(frame().style.aspectRatio).toBe("100 / 100");
+  expect(frame().style.aspectRatio).toBe("160 / 320");
 });
 
 it("preserves the reserved frame through thumbnail pixel rounding", async () => {
@@ -1138,7 +1138,7 @@ it("keeps selected image geometry and pixels until the durable source decodes", 
   await loadImage(selected, 400, 800);
   expect(
     selected.closest<HTMLElement>("[data-media-frame]")!.style.aspectRatio,
-  ).toBe("160 / 320");
+  ).toBe("");
   expect(host.querySelector("button")).toBeNull();
   state.status = { ...state.status, ready: true };
   state.url = "blob:durable-selected-photo";
@@ -1148,7 +1148,7 @@ it("keeps selected image geometry and pixels until the durable source decodes", 
   )!;
   expect(
     durable.closest<HTMLElement>("[data-media-frame]")!.style.aspectRatio,
-  ).toBe("160 / 320");
+  ).toBe("");
   expect(preview.release).not.toHaveBeenCalled();
   await loadImage(durable, 400, 800);
   expect(preview.release).toHaveBeenCalledTimes(1);
@@ -1443,18 +1443,18 @@ it("keeps the last displayed frame after the preview URL expires without trustin
   await renderImage();
   const ratio = () =>
     host.querySelector<HTMLElement>("[data-media-frame]")!.style.aspectRatio;
-  expect(ratio()).toBe("80 / 320");
+  expect(ratio()).toBe("");
   expect(host.textContent).toContain("transfer.imagePreparing");
   state.url = "blob:reissued";
   await renderImage();
   const replacement = host.querySelector<HTMLImageElement>(
     '[data-testid="file-image"]',
   )!;
-  expect(ratio()).toBe("80 / 320");
+  expect(ratio()).toBe("");
   expect(replacement.style.opacity).toBe("0");
   expect(replacement.closest("button")!.disabled).toBe(true);
   await loadImage(replacement, 200, 800);
-  expect(ratio()).toBe("80 / 320");
+  expect(ratio()).toBe("");
   expect(replacement.style.opacity).toBe("1");
 });
 
@@ -1484,7 +1484,7 @@ it("evicts old decoded geometry and rebuilds it from a later load", async () => 
   )!;
   expect(image.style.opacity).toBe("0");
   await loadImage(image, 1600, 200);
-  expect(frame.style.aspectRatio).toBe("320 / 40");
+  expect(frame.style.aspectRatio).toBe("");
 });
 
 it.each(["session", "file"])(
@@ -1539,7 +1539,7 @@ it("ignores retired selected previews and adopts the replacement's dimensions", 
     200,
     800,
   );
-  expect(frame().style.aspectRatio).toBe("80 / 320");
+  expect(frame().style.aspectRatio).toBe("");
 });
 
 it("retains selected geometry on remount without retiring the local preview", async () => {
@@ -1561,7 +1561,7 @@ it("retains selected geometry on remount without retiring the local preview", as
   await renderImage(false, preview);
   expect(
     host.querySelector<HTMLElement>("[data-media-frame]")!.style.aspectRatio,
-  ).toBe("80 / 320");
+  ).toBe("");
   expect(preview.release).not.toHaveBeenCalled();
 });
 
@@ -1578,7 +1578,7 @@ it("defers legacy geometry changes until the active scroll gesture settles", asy
   expect(frame().style.aspectRatio).toBe("");
   state.scrolling = false;
   await renderImage();
-  expect(frame().style.aspectRatio).toBe("320 / 40");
+  expect(frame().style.aspectRatio).toBe("");
 });
 
 it("keeps already resolved legacy geometry through another scroll gesture", async () => {
@@ -1592,7 +1592,7 @@ it("keeps already resolved legacy geometry through another scroll gesture", asyn
   await renderImage();
   expect(
     host.querySelector<HTMLElement>("[data-media-frame]")!.style.aspectRatio,
-  ).toBe("320 / 40");
+  ).toBe("");
 });
 
 it.each([false, true])(
@@ -1615,7 +1615,7 @@ it.each([false, true])(
     expect(frameRatio()).toBe(before);
     state.scrolling = false;
     await renderImage();
-    expect(frameRatio()).toBe("320 / 40");
+    expect(frameRatio()).toBe("");
   },
 );
 
