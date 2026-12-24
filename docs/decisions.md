@@ -26,11 +26,13 @@ parent-child ownership contract.
 
 Protocol capability failures use the stable `compatibility` command error and a
 shared renderer reason model. Feature modules surface the same compatibility
-notice and update entry point. Unknown capability is presented as unconfirmed,
-while offline and unreachable remain distinct. A UI observation never grants a
-protocol capability. New features must add their capability requirement to the
-shared model and provide an explicit oldest-supported-client regression before
-blocking or downgrading an operation.
+notice and update entry point. The capability probe matrix distinguishes
+supported, offline, outdated, identity-changed and unknown results. Unknown
+capability is presented as unconfirmed, while offline and unreachable remain
+distinct. A UI observation never grants a protocol capability. New features
+must add their capability requirement to the shared model and provide an
+explicit oldest-supported-client regression before blocking or downgrading an
+operation.
 
 ## Isolate session wire compatibility from reconciliation state
 
