@@ -324,7 +324,10 @@ export async function runArchivedBackend(directory, output, options = {}) {
     await verifyPreparedArchive(prepared);
     // The small compiler-contract fixture has its own synthetic CLI. The real
     // archive also exercises the browser gateways before merging raw profiles.
-    if (!options.fixtureRuntime) {
+    // Synthetic coverage fixtures contain only the Cargo workspace and the
+    // compiled helper. They intentionally do not package browser gateway
+    // scripts. Real archives still exercise both gateways below.
+    if (!options.fixtureRuntime && !options.skipPwaScenarios) {
       const env = plan[0].env;
       for (const [name, script] of [
         ["pwa-custody", "scripts/e2e-pwa-enrollment.mjs"],
