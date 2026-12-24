@@ -4443,6 +4443,9 @@ describe("incoming events", () => {
         useChat.getState().ledger["account:acctA"]["logical-source"]
           .receivedVia,
       ).toBe("post_office");
+      expect(
+        useChat.getState().ledger["account:acctA"]["logical-source"].receivedAt,
+      ).toEqual(expect.any(Number));
       expect(useChat.getState().unread["account:acctA"]).toBe(1);
     } finally {
       stop();

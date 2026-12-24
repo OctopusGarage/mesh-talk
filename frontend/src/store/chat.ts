@@ -3094,6 +3094,10 @@ function get_handleDm(set: Set, get: Get, e: DmReceivedEvent) {
         receiveIdentity(state, key, {
           event_id: messageId,
           authored_at: e.authored_at,
+          // Direct-message host events do not carry an explicit receipt clock.
+          // Capture the first local callback boundary and let the ledger keep
+          // it across duplicate callbacks and history reconciliation.
+          received_at: Date.now(),
           received_via: e.received_via,
           arrival_kind: "live",
           own_device: accountId === state.myAccountId || e.from === state.myId,
