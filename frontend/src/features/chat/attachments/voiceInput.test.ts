@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { sampler, prepareSpeech, speechLocale } from "./voiceInput";
 const ipc = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke: ipc }));
@@ -78,4 +78,99 @@ it.each([
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+describe("speech audio lifecycle", () => {
+  const scope = { owner: "local", account: "abc" };
+  function session() {
+    const partial = vi.fn();
+    ipc
+      .mockReset()
+      .mockImplementation(
+        async (_, p) =>
+          ({ append: "preview", finish: " final " })[
+            p.action as "append" | "finish"
+          ] ?? "",
+      );
+    return {
+      partial,
+      ready: prepareSpeech(
+        scope,
+        "en-US",
+        new AbortController().signal,
+        partial,
+      ),
+    };
+  }
+  afterEach(() => vi.unstubAllGlobals());
+  it("replays bounded audio in order without reopening the microphone", async () => {
+    const samples = new Float32Array(4097);
+    samples[4096] = -1;
+    const decodeAudioData = vi.fn().mockResolvedValue({
+      duration: 1,
+      sampleRate: 16000,
+      getChannelData: () => samples,
+    });
+    vi.stubGlobal(
+      "OfflineAudioContext",
+      class {
+        decodeAudioData = decodeAudioData;
+      },
+    );
+    const { ready, partial } = session();
+    const speech = await ready;
+    await speech.replay(new File(["audio"], "take.wav"));
+    expect(partial).toHaveBeenCalledTimes(2);
+    expect(ipc.mock.calls[1][1].pcm).toHaveLength(4096);
+    expect(ipc.mock.calls[2][1].pcm).toEqual([-32767]);
+    expect(await speech.finish()).toBe("final");
+    expect(ipc.mock.calls.map(([, p]) => p.action)).toEqual([
+      "start:en-US",
+      "append",
+      "append",
+      "finish",
+      "cancel",
+    ]);
+  });
+  it.each([1, 5])(
+    "settles the live stream and disconnects after %i synchronous callbacks",
+    async (count) => {
+      const processor = {
+        connect: vi.fn(),
+        disconnect: vi.fn(),
+        onaudioprocess: null as null | ((event: object) => void),
+      };
+      const close = vi.fn(async () => {});
+      vi.stubGlobal(
+        "AudioContext",
+        class {
+          sampleRate = 16000;
+          close = close;
+          resume = async () => {};
+          createScriptProcessor = () => processor;
+          createMediaStreamSource = () => ({ connect: vi.fn() });
+        },
+      );
+      const { ready, partial } = session();
+      const speech = await ready;
+      speech.listen({} as MediaStream);
+      for (let i = 0; i < count; i++)
+        processor.onaudioprocess!({
+          inputBuffer: { getChannelData: () => new Float32Array([1]) },
+        });
+      if (count === 1) {
+        expect(await speech.finish()).toBe("final");
+        expect(partial).toHaveBeenCalledWith("preview");
+      } else {
+        await expect(speech.finish()).rejects.toThrow("!failed");
+        expect(partial).not.toHaveBeenCalled();
+      }
+      expect(processor.onaudioprocess).toBeNull();
+      expect(processor.disconnect).toHaveBeenCalledOnce();
+      expect(close).toHaveBeenCalledOnce();
+      expect(ipc.mock.calls[ipc.mock.calls.length - 1]?.[1].action).toBe(
+        "cancel",
+      );
+    },
+  );
 });
