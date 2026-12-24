@@ -458,11 +458,10 @@ mod tests {
 
     #[test]
     fn unknown_mtb3_shows_upgrade_notice_instead_of_binary_garbage() {
-        let body = MessageBody::forwarded_collection(ForwardedCollection {
-            title: "聊天记录".into(),
-            messages: vec![],
-        });
-        let decoded = MessageBody::decode(&body.encode());
+        let mut encoded = MSG_MAGIC_V3.to_vec();
+        encoded.push(99);
+        encoded.extend_from_slice(b"future-forwarded-payload");
+        let decoded = MessageBody::decode(&encoded);
         assert_eq!(decoded.text, FORWARDED_UPGRADE_NOTICE);
         assert!(decoded.forwarded.is_none());
     }
