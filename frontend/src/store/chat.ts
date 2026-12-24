@@ -140,7 +140,10 @@ import type {
   ReceptionCursor,
   ReceptionScope,
 } from "@/lib/types";
-import type { ClientCompatibilityIssue } from "@/lib/clientCompatibility";
+import type {
+  ClientCompatibilityIssue,
+  ClientCompatibilityObservation,
+} from "@/lib/clientCompatibility";
 
 import type {
   ChatMessage,
@@ -501,7 +504,7 @@ export interface ChatState
   favorites: Record<string, FavoriteInfo>;
   error: string | null; // transient action error (file/reaction send), surfaced to the user
   compatibilityNotice: ClientCompatibilityIssue | null;
-  compatibilityByAccount: Record<string, ClientCompatibilityIssue>;
+  compatibilityByAccount: Record<string, ClientCompatibilityObservation>;
   bootFailed: boolean; // identity did not resolve within the latest boot window
 
   resetForLock: () => void;
@@ -1109,7 +1112,7 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
     rawSet((state) => {
       const next = { ...state.compatibilityByAccount };
       for (const accountId of accountIds) {
-        if (issue) next[accountId] = issue;
+        if (issue) next[accountId] = { issue, observedAt: Date.now() };
         else delete next[accountId];
       }
       return { compatibilityByAccount: next };

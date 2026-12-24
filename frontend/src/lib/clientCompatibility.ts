@@ -15,14 +15,34 @@ export type ClientCompatibilityIssue = {
   canChooseDifferentMembers: boolean;
 };
 
+export type ClientCompatibilityObservation = {
+  issue: ClientCompatibilityIssue;
+  observedAt: number;
+};
+
+export const CLIENT_COMPATIBILITY_TTL_MS = 10 * 60 * 1000;
+
+export function freshCompatibilityIssue(
+  observation:
+    ClientCompatibilityObservation | ClientCompatibilityIssue | undefined,
+  now = Date.now(),
+): ClientCompatibilityIssue | undefined {
+  if (!observation) return undefined;
+  if (!("observedAt" in observation)) return observation;
+  return now - observation.observedAt <= CLIENT_COMPATIBILITY_TTL_MS
+    ? observation.issue
+    : undefined;
+}
+
 export type PeerCompatibilityStatus =
   ClientCompatibilityReason | "offline" | "unknown";
 
 export function peerCompatibilityStatus(
   peer: Pick<PeerInfo, "online" | "account_id">,
-  known?: ClientCompatibilityIssue,
+  known?: ClientCompatibilityObservation | ClientCompatibilityIssue,
 ): PeerCompatibilityStatus {
-  if (known) return known.reason;
+  const issue = freshCompatibilityIssue(known);
+  if (issue) return issue.reason;
   return peer.online ? "unknown" : "offline";
 }
 

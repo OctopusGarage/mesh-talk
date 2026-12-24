@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { isClientCompatibilityError } from "./error";
-import { clientCompatibilityIssue } from "./clientCompatibility";
+import {
+  clientCompatibilityIssue,
+  CLIENT_COMPATIBILITY_TTL_MS,
+  freshCompatibilityIssue,
+} from "./clientCompatibility";
 import { peerCompatibilityStatus } from "./clientCompatibility";
 
 describe("isClientCompatibilityError", () => {
@@ -72,5 +76,25 @@ describe("isClientCompatibilityError", () => {
         },
       ),
     ).toBe("outdated");
+  });
+
+  it("expires account compatibility observations and returns to unknown", () => {
+    const issue = {
+      reason: "outdated" as const,
+      retryable: true,
+      canChooseDifferentMembers: true,
+    };
+    expect(
+      freshCompatibilityIssue(
+        { issue, observedAt: 1_000 },
+        1_000 + CLIENT_COMPATIBILITY_TTL_MS,
+      ),
+    ).toEqual(issue);
+    expect(
+      freshCompatibilityIssue(
+        { issue, observedAt: 1_000 },
+        1_001 + CLIENT_COMPATIBILITY_TTL_MS,
+      ),
+    ).toBeUndefined();
   });
 });
