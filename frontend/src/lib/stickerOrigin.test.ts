@@ -36,3 +36,38 @@ it("keeps near-limit media sendable and rejects credential-bearing sources", () 
     }),
   ).toThrow();
 });
+
+it("rejects noncanonical sticker sources and leaves unsupported artwork untouched", () => {
+  for (const invalid of [
+    { sha256: "Z".repeat(64) },
+    { version: "1.2" },
+    { version: "1".repeat(36) },
+    { url: "https://example.org/" + "x".repeat(2050) },
+  ]) {
+    expect(() =>
+      attachOrigin(new Uint8Array(4), "image/png", { ...origin, ...invalid }),
+    ).toThrow("Invalid sticker source");
+  }
+  for (const mime of [
+    "image/png",
+    "image/gif",
+    "image/webp",
+    "image/svg+xml",
+  ]) {
+    for (const bytes of [new Uint8Array(3), new Uint8Array(40)])
+      expect(attachOrigin(bytes, mime, origin)).toBe(bytes);
+  }
+  const jpeg = "image/jpeg";
+  const wire = attachOrigin(Uint8Array.of(255, 216, 255, 217), jpeg, origin);
+  wire[4] = 255;
+  for (const data of [
+    wire,
+    wire.slice(6),
+    wire.slice(1),
+    new Uint8Array(STICKER_MEDIA_CAP + 1),
+  ]) {
+    const result = splitOrigin(data, jpeg);
+    expect(result.art).toBe(data);
+    expect(result.origin).toBeUndefined();
+  }
+});

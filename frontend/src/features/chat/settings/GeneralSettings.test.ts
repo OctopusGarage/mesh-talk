@@ -2,7 +2,8 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import "@/lib/i18n";
+import i18n from "@/lib/i18n";
+vi.mock("../useSpeechReadiness", () => ({ useSpeechReadiness: () => ({}) }));
 import { useAppBrand } from "@/lib/appIconTheme";
 import { GeneralSettings } from "./GeneralSettings";
 import type { SettingsController } from "./useSettingsController";
@@ -184,6 +185,59 @@ it("interpolates the active display name into launch-at-login copy and updates s
     expect(setAutostartEnabled).toHaveBeenCalledWith(true);
     await act(async () => switches[1].click());
     expect(update).toHaveBeenCalledWith({ minimize_to_tray: true }, "general");
+    await act(async () => action(i18n.t("earlyAccess.reset")).click());
+    expect(update).toHaveBeenLastCalledWith(
+      {
+        optional_features: expect.objectContaining({
+          drive: true,
+          forum: true,
+        }),
+      },
+      "general",
+    );
+    controller.settings!.optional_features = { ...paused, drive: true };
+    await act(async () =>
+      root.render(createElement(GeneralSettings, { controller })),
+    );
+    update.mockClear();
+    const sharing = host.querySelectorAll<HTMLButtonElement>(
+      '#setting-early-access-drive [role="switch"]',
+    )[1];
+    await act(async () => sharing.click());
+    expect(action(i18n.t("earlyAccess.sharing"))).toBeDefined();
+    await act(async () => action("Close").click());
+    expect(update).not.toHaveBeenCalled();
+    expect(action(i18n.t("earlyAccess.sharing"))).toBeUndefined();
+    vi.stubGlobal("__TAURI_INTERNALS__", {});
+    const mac = vi
+      .spyOn(navigator, "userAgent", "get")
+      .mockReturnValue("Macintosh");
+    try {
+      await act(async () =>
+        root.render(createElement(GeneralSettings, { controller })),
+      );
+      await act(async () =>
+        host.querySelector<HTMLButtonElement>("#setting-speech-auto")!.click(),
+      );
+      expect(update).toHaveBeenLastCalledWith(
+        { speech_auto_transcribe: true },
+        "general",
+      );
+      const language = host.querySelector<HTMLSelectElement>(
+        "#setting-speech-language",
+      )!;
+      const next = language.options[1].value;
+      await act(async () => {
+        language.value = next;
+        language.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      expect(update).toHaveBeenLastCalledWith(
+        { speech_language: next, speech_auto_transcribe: false },
+        "general",
+      );
+    } finally {
+      mac.mockRestore();
+    }
   } finally {
     await act(async () => root.unmount());
     host.remove();

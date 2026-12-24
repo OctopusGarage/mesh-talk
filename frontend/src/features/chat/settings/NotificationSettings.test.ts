@@ -380,6 +380,40 @@ it("updates selected schedule weekdays from remote access settings", async () =>
     expect(update).not.toHaveBeenCalled();
     expect(host.textContent).toContain("Start must be earlier");
 
+    const end = host.querySelector<HTMLInputElement>(
+      "#setting-remote-schedule-end",
+    )!;
+    async function enter(field: HTMLInputElement, value: string) {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )!.set!.call(field, value);
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    }
+    await enter(end, "");
+    expect(update).not.toHaveBeenCalled();
+    await enter(end, "08:00");
+    expect(update).not.toHaveBeenCalled();
+    await enter(end, "19:30");
+    expect(update).toHaveBeenLastCalledWith(
+      {
+        remote_access_schedule: expect.objectContaining({
+          workday_end_minutes: 1170,
+        }),
+      },
+      "notifications",
+    );
+    await enter(start, "08:15");
+    expect(update).toHaveBeenLastCalledWith(
+      {
+        remote_access_schedule: expect.objectContaining({
+          workday_start_minutes: 495,
+        }),
+      },
+      "notifications",
+    );
     await act(async () => saturday!.click());
     expect(update).toHaveBeenLastCalledWith(
       {
@@ -392,6 +426,37 @@ it("updates selected schedule weekdays from remote access settings", async () =>
       },
       "notifications",
     );
+    update.mockClear();
+    const schedule = {
+      enabled: true,
+      workday_start_minutes: 540,
+      workday_end_minutes: 1080,
+    };
+    for (const days of [undefined, [true]]) {
+      const remote_access_schedule = {
+        ...schedule,
+        active_weekdays: days,
+      } as NonNullable<typeof controller.settings>["remote_access_schedule"];
+      await act(async () =>
+        root.render(
+          createElement(PreparedViewSettings, {
+            owner: "alice",
+            controller: {
+              ...controller,
+              settings: { ...controller.settings!, remote_access_schedule },
+              update,
+            },
+          }),
+        ),
+      );
+    }
+    const only = host.querySelector<HTMLInputElement>(
+      "#setting-remote-schedule-day-0",
+    )!;
+    expect(only.checked).toBe(true);
+    await act(async () => only.click());
+    expect(update).not.toHaveBeenCalled();
+    expect(host.textContent).toContain(i18n.t("linkedView.scheduleDayError"));
   } finally {
     useSettings.setState(previous);
     useChat.setState(before);
@@ -427,7 +492,7 @@ it("updates wake schedule preferences from remote access settings", async () => 
             settings: {
               ...controller.settings!,
               keep_awake_remote_access: true,
-              remote_access_wake_enabled: false,
+              remote_access_wake_enabled: true,
               remote_access_wake_lead_minutes: 5,
               remote_access_schedule: {
                 enabled: true,
@@ -448,9 +513,20 @@ it("updates wake schedule preferences from remote access settings", async () => 
     expect(wakeToggle).not.toBeNull();
     expect(host.querySelector("#setting-remote-keep-awake")).toBeNull();
     expect(host.querySelector("#setting-remote-workday-schedule")).toBeNull();
+    const lead = host.querySelector<HTMLSelectElement>(
+      "#setting-remote-wake-lead",
+    )!;
+    await act(async () => {
+      lead.value = "15";
+      lead.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(update).toHaveBeenCalledWith(
+      { remote_access_wake_lead_minutes: 15 },
+      "notifications",
+    );
     await act(async () => wakeToggle!.click());
     expect(update).toHaveBeenLastCalledWith(
-      { remote_access_wake_enabled: true },
+      { remote_access_wake_enabled: false },
       "notifications",
     );
   } finally {
@@ -1133,5 +1209,218 @@ it("never forwards a pending clipboard read into a replacement visit or copies a
     await act(async () =>
       useVisitClipboard.setState({ send: undefined, offer: undefined }),
     );
+  }
+});
+
+it("offers retry and revocation only for the owner's remembered desktop", async () => {
+  const prepared = await import("@/store/preparedView");
+  const { PreparedViewSettings, PreparedViewBanner } =
+    await import("./PreparedViewSettings");
+  const { useSettings } = await import("@/store/settings");
+  const { useChat } = await import("@/store/chat");
+  const old = prepared.useDesktopPolicy.getState(),
+    previous = useSettings.getState(),
+    before = useChat.getState();
+  const policy = vi.spyOn(prepared, "desktopPolicy").mockResolvedValue();
+  vi.mocked(supportsLinkedInputHost).mockReturnValue(true);
+  try {
+    useSettings.setState({ owner: "alice", callsEnabled: true });
+    useChat.setState({ myId: "here", myAccountId: "account", ready: true });
+    prepared.useDesktopPolicy.setState({
+      owner: "alice",
+      saved: { peer: "saved-device", available: false, count: 1, minutes: 30 },
+    });
+    await act(async () =>
+      root.render(createElement(PreparedViewSettings, { owner: "alice" })),
+    );
+    expect(host.textContent).toContain("saved-device");
+    const click = (name: string) =>
+      act(async () =>
+        [...host.querySelectorAll("button")]
+          .find((b) => b.textContent === name)!
+          .click(),
+      );
+    await click(i18n.t("common.retry"));
+    expect(policy).toHaveBeenLastCalledWith("alice", "restore");
+    await click(i18n.t("linkedView.revoke"));
+    expect(policy).toHaveBeenLastCalledWith("alice", "forget");
+    await act(async () =>
+      root.render(createElement(PreparedViewBanner, { owner: "alice" })),
+    );
+    expect(policy).toHaveBeenLastCalledWith("alice", "restore");
+    await act(async () =>
+      prepared.useDesktopPolicy.setState({
+        owner: "alice",
+        revocation: "pending",
+      }),
+    );
+    expect(host.textContent).toContain(i18n.t("linkedView.revoking"));
+    expect(host.querySelector("button")).toBeNull();
+    await act(async () =>
+      prepared.useDesktopPolicy.setState({ revocation: "failed" }),
+    );
+    expect(host.textContent).toContain(i18n.t("linkedView.revokeFailed"));
+    await click(i18n.t("linkedView.revoke"));
+    expect(policy).toHaveBeenLastCalledWith("alice", "forget");
+    await act(async () => prepared.useDesktopPolicy.setState({ owner: "bob" }));
+    expect(host.textContent).toBe("");
+    await act(async () => {
+      prepared.useDesktopPolicy.setState({
+        owner: "alice",
+        revocation: undefined,
+      });
+      prepared.usePreparedView.setState({
+        status: {
+          activeInput: true,
+          phase: "sharing",
+          control: true,
+          saved: true,
+          peer: "remote",
+          until: Date.now() + 60000,
+        },
+      });
+    });
+    expect(host.textContent).toContain(i18n.t("linkedView.controlActive"));
+    await click(i18n.t("linkedView.revoke"));
+    expect(policy).toHaveBeenLastCalledWith("alice", "forget");
+    await act(async () => {
+      prepared.usePreparedView.setState({ status: null });
+      useSettings.setState({ callsEnabled: false });
+    });
+    expect(host.textContent).toBe("");
+  } finally {
+    await act(async () => root.render(null));
+    prepared.usePreparedView.setState({ status: null });
+    policy.mockRestore();
+    prepared.useDesktopPolicy.setState(old, true);
+    useSettings.setState(previous);
+    useChat.setState(before);
+  }
+});
+
+it("previews and stops the message tone without saving rejected or unknown profiles", async () => {
+  Object.assign(controller.settings!, {
+    notifications: true,
+    sound_profile: "original",
+    send_sound: false,
+    save_sound: true,
+  });
+  await render();
+  const button = (key: string) =>
+    [...host.querySelectorAll("button")].find(
+      (b) => b.textContent === i18n.t(key),
+    )!;
+  await act(async () => button("settings.ringtonePreview").click());
+  expect(mocks.messagePlay).toHaveBeenCalledOnce();
+  await act(async () => button("settings.stopPreview").click());
+  expect(mocks.messageStop).toHaveBeenCalled();
+  const profile = host.querySelector<HTMLSelectElement>(
+    "#setting-sound-profile",
+  )!;
+  const change = (id: string) =>
+    act(async () => {
+      profile.value = id;
+      profile.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  await change("missing");
+  expect(mocks.update).not.toHaveBeenCalled();
+  mocks.update.mockResolvedValueOnce(false);
+  await change("quiet");
+  expect(mocks.messagePlay).toHaveBeenCalledOnce();
+  mocks.importTone.mockResolvedValueOnce("data:audio/mpeg;base64,AQID");
+  mocks.update.mockResolvedValueOnce(false);
+  await chooseToneFile(new File(["music"], "tone.mp3"));
+  expect(mocks.messagePlay).toHaveBeenCalledOnce();
+  await toggle("send_sound");
+  expect(mocks.update).toHaveBeenLastCalledWith(
+    { send_sound: true },
+    "notifications",
+  );
+  await toggle("save_sound");
+  expect(mocks.update).toHaveBeenLastCalledWith(
+    { save_sound: false },
+    "notifications",
+  );
+});
+
+it("allows a new lookup after an empty device list and rejects stale restart approval", async () => {
+  const { PreparedViewSettings } = await import("./PreparedViewSettings");
+  const prepared = await import("@/store/preparedView");
+  const { useChat } = await import("@/store/chat");
+  const { useSettings } = await import("@/store/settings");
+  const { chat } = await import("@/lib/api/chat");
+  const { notifySyncInvalidation } = await import("@/lib/syncInvalidation");
+  const old = useSettings.getState(),
+    before = useChat.getState();
+  const policy = vi.spyOn(prepared, "desktopPolicy").mockResolvedValue();
+  const devices = vi
+    .spyOn(chat, "getDeviceSyncStatus")
+    .mockResolvedValueOnce([])
+    .mockResolvedValue([
+      {
+        device_id: "other",
+        phase: "offline",
+        pending_attachments: 0,
+        error: null,
+      },
+    ]);
+  const names = vi
+    .spyOn(chat, "getDeviceHostnames")
+    .mockResolvedValue({ other: "Laptop" });
+  vi.stubGlobal("RTCPeerConnection", class {});
+  vi.stubGlobal("navigator", {
+    userAgent: "Windows NT 10.0",
+    mediaDevices: { getDisplayMedia: vi.fn() },
+  });
+  vi.mocked(supportsLinkedInputHost).mockReturnValue(true);
+  try {
+    useSettings.setState({ owner: "alice", callsEnabled: true });
+    useChat.setState({ myId: "here", myAccountId: "account", ready: true });
+    await act(async () =>
+      root.render(createElement(PreparedViewSettings, { owner: "alice" })),
+    );
+    const lookup = () => act(async () => host.querySelector("button")!.click());
+    await lookup();
+    expect(devices).toHaveBeenCalledOnce();
+    const select = async (index: number, value: string) =>
+      act(async () => {
+        const field = host.querySelectorAll("select")[index];
+        field.value = value;
+        field.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    for (const stale of [true, false]) {
+      await lookup();
+      await select(0, "other");
+      await select(1, "0");
+      await select(2, "30");
+      for (const check of host.querySelectorAll<HTMLInputElement>(
+        "input[type=checkbox]",
+      ))
+        await act(async () => check.click());
+      const remember = [...host.querySelectorAll("button")].find(
+        (b) => b.textContent === i18n.t("linkedView.remember"),
+      )!;
+      expect(remember.disabled).toBe(false);
+      await act(async () => {
+        if (stale)
+          notifySyncInvalidation({
+            owner: "alice",
+            kind: "state",
+            scope: "sync_status",
+          });
+        remember.click();
+      });
+      if (stale) expect(policy).not.toHaveBeenCalled();
+      else
+        expect(policy).toHaveBeenCalledExactlyOnceWith("alice", {
+          peer: "other",
+          minutes: 30,
+        });
+    }
+  } finally {
+    await act(async () => root.render(null));
+    for (const mock of [policy, devices, names]) mock.mockRestore();
+    useSettings.setState(old);
+    useChat.setState(before);
   }
 });

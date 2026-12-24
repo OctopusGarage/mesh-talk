@@ -22,6 +22,7 @@ const probes = vi.hoisted(() => ({
   }>,
   invoke: vi.fn(),
   trayHandled: vi.fn(async () => {}),
+  locked: vi.fn<() => void>(),
   listenHandlers: [] as Array<
     (event: { payload: string | [string, number] }) => void
   >,
@@ -42,6 +43,8 @@ vi.mock("@tauri-apps/api/event", () => ({
       event: string,
       handler: (event: { payload: string | [string, number] }) => void,
     ) => {
+      if (event === "app-locked")
+        probes.locked.mockImplementation(() => handler({ payload: "" }));
       if (event === "tray-navigate") probes.listenHandlers.push(handler);
       return probes.listenResult ?? Promise.resolve(probes.listenUnlisten);
     },
@@ -84,7 +87,10 @@ vi.mock("@/features/chat/AboutDialog", () => ({
         )
       : null,
 }));
-vi.mock("@/features/auth/LoginScreen", () => ({ LoginScreen: () => null }));
+vi.mock("@/features/auth/LoginScreen", () => ({
+  LoginScreen: ({ onHelp }: { onHelp: () => void }) =>
+    createElement("button", { id: "login-help", onClick: onHelp }, "Help"),
+}));
 vi.mock("@/features/auth/SensitiveVerificationDialog", () => ({
   SensitiveVerificationDialog: () => null,
 }));
@@ -565,4 +571,173 @@ it("owns translations above the page boundary only while unlocked", async () => 
   expect(owner()).toBe("alice/account/8");
   await act(async () => useChat.setState({ myAccountId: "second" }));
   expect(owner()).toBe("alice/second/8");
+});
+
+it("requires an explicit unlock password and only clears the lock after the matching logout", async () => {
+  const { unlock } = useAppLock.getState();
+  const { logout } = useAuth.getState();
+  const verify = vi.fn(),
+    signOut = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(undefined)
+      .mockImplementationOnce(async () => {
+        useAuth.setState({ user: null, generation: 8, loggingOut: false });
+      });
+  try {
+    await act(async () => {
+      useAuth.setState({ logout: signOut });
+      useAppLock.setState({
+        locked: true,
+        busy: false,
+        error: null,
+        unlock: verify,
+      });
+    });
+    const input = host.querySelector<HTMLInputElement>(
+      "[data-testid=lock-screen] input",
+    )!;
+    const submit = host.querySelector<HTMLButtonElement>(
+      "button[type=submit]",
+    )!;
+    expect(submit.disabled).toBe(true);
+    await act(async () => {
+      input.form!.dispatchEvent(
+        new Event("submit", { bubbles: true, cancelable: true }),
+      );
+    });
+    expect(verify).not.toHaveBeenCalled();
+    act(() => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(input, "test");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => submit.click());
+    expect(verify).toHaveBeenCalledWith("test");
+    const leave = host.querySelector<HTMLButtonElement>(
+      "[data-testid=lock-screen] form button[type=button]",
+    )!;
+    await act(async () => leave.click());
+    expect(useAppLock.getState().locked).toBe(true);
+    expect(host.querySelector("[role=alert]")).toBeTruthy();
+    await act(async () => leave.click());
+    expect(useAppLock.getState().locked).toBe(true);
+    await act(async () => leave.click());
+    expect(useAppLock.getState().locked).toBe(false);
+  } finally {
+    await act(async () => {
+      useAppLock.setState({ unlock });
+      useAuth.setState({ logout });
+    });
+  }
+});
+it("shows and dismisses native hide failures without reopening a retired listener", async () => {
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  const { listen } = await import("@tauri-apps/api/event");
+  await act(async () => root.render(null));
+  await act(async () => root.render(createElement(App)));
+  const handlers = vi
+    .mocked(listen)
+    .mock.calls.filter(([event]) => event === "main-window-hide-result");
+  const send = handlers[handlers.length - 1][1];
+  await act(async () =>
+    send({ payload: false, event: "main-window-hide-result", id: 1 }),
+  );
+  const notice = host.querySelector<HTMLElement>("[role=alert]")!;
+  expect(notice).toBeTruthy();
+  const dialog = document.createElement("div");
+  dialog.setAttribute("role", "dialog");
+  dialog.dataset.state = "open";
+  const trigger = dialog.appendChild(document.createElement("button"));
+  trigger.getClientRects = () =>
+    [new DOMRect(0, 0, 50, 20)] as unknown as DOMRectList;
+  try {
+    await act(async () => {
+      document.body.append(dialog);
+    });
+    expect(dialog.querySelector("[role=alert]")).toBeTruthy();
+    await act(async () =>
+      dialog.querySelector<HTMLButtonElement>("[role=alert] button")!.click(),
+    );
+    expect(document.activeElement).toBe(trigger);
+  } finally {
+    dialog.remove();
+  }
+  expect(notice.isConnected).toBe(false);
+  await act(async () => root.render(null));
+  await act(async () =>
+    send({ payload: false, event: "main-window-hide-result", id: 2 }),
+  );
+  expect(host.childElementCount).toBe(0);
+});
+
+it("refreshes on native lock events and opens Help from the signed-out screen", async () => {
+  const refresh = vi.fn().mockResolvedValue(undefined);
+  useAppLock.setState({ refresh });
+  await act(async () => probes.locked());
+  expect(refresh).toHaveBeenCalledWith(true);
+  await act(async () => useAuth.setState({ user: null }));
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>("#login-help")!.click(),
+  );
+  expect(host.querySelector('[data-testid="help-dialog"]')).not.toBeNull();
+});
+
+it("keeps hidden content covered until a visible refresh can safely restore focus", async () => {
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  const refresh = vi.fn().mockResolvedValue(undefined);
+  const button = document.body.appendChild(document.createElement("button"));
+  try {
+    await act(async () => useAppLock.setState({ refresh }));
+    button.focus();
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(document.body.inert).toBe(true);
+    expect(refresh).not.toHaveBeenCalled();
+    button.blur();
+    hidden.mockReturnValue(false);
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(button);
+    const pending = deferred();
+    refresh.mockReturnValueOnce(pending.promise);
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await act(async () => useAppLock.setState({ locked: true }));
+    await act(async () => pending.resolve());
+    expect(document.body.inert).toBe(false);
+    expect(host.querySelector("[data-testid=lock-screen]")).not.toBeNull();
+  } finally {
+    button.remove();
+    hidden.mockRestore();
+  }
+});
+it("defers the inactivity deadline during an active call and honors a disabled timer", async () => {
+  const privacy = useSettings.getState().privacy;
+  try {
+    await act(async () =>
+      useSettings.setState({
+        privacy: { ...privacy, lock_when_hidden: true, auto_lock_seconds: 0 },
+      }),
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    expect(useAppLock.getState().lock).not.toHaveBeenCalled();
+    await act(async () => {
+      useCalls.setState({ phase: "connected" });
+      useSettings.setState({ privacy: { ...privacy, auto_lock_seconds: 5 } });
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    expect(useAppLock.getState().lock).not.toHaveBeenCalled();
+    await act(async () => useCalls.setState({ phase: "ended" }));
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    expect(useAppLock.getState().lock).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => useSettings.setState({ privacy }));
+  }
 });

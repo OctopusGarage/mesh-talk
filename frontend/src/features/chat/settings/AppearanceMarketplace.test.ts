@@ -25,7 +25,7 @@ vi.mock("@/lib/i18n", async (original) => ({
   setLanguage: vi.fn(),
   prepareAccountLanguage: vi.fn().mockResolvedValue(true),
 }));
-vi.mock("@/lib/usePack", () => ({ useThemePreview: () => ({}) }));
+vi.mock("@/lib/usePack", () => ({ useThemePreview: vi.fn(() => ({})) }));
 vi.mock("@tauri-apps/api/core", async (original) => ({
   ...(await original<typeof import("@tauri-apps/api/core")>()),
   isTauri: () => true,
@@ -248,6 +248,50 @@ it("opens the requested appearance category, focuses its toggle, and keeps insta
     section.getBoundingClientRect = () => ({ top: 145 }) as DOMRect;
     await click("packs.browseThemes");
     expect(panel.scrollTop).toBe(55);
+    await act(async () => (toggle as HTMLButtonElement).click());
+    expect(host.querySelector("output")).toBeNull();
+    const currentLanguage =
+      host.querySelector<HTMLSelectElement>("#setting-language")!;
+    let finishLanguage!: (ok: boolean) => void;
+    vi.mocked(prepareAccountLanguage).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishLanguage = resolve;
+        }),
+    );
+    await act(async () => {
+      currentLanguage.value = "es";
+      currentLanguage.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const cancel = host.querySelector<HTMLButtonElement>(
+      "#language-status button",
+    )!;
+    act(() => {
+      cancel.focus();
+      cancel.click();
+    });
+    expect(document.activeElement).toBe(currentLanguage);
+    await act(async () => finishLanguage(true));
+    expect(setLanguage).not.toHaveBeenCalledWith("es");
+    await click("packs.browseMarket");
+    expect(host.querySelector("output")?.textContent).toBe("theme");
+    vi.mocked(prepareAccountLanguage).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishLanguage = resolve;
+        }),
+    );
+    await act(async () => {
+      currentLanguage.value = "ko";
+      currentLanguage.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const focusedCancel = host.querySelector<HTMLButtonElement>(
+      "#language-status button",
+    )!;
+    act(() => focusedCancel.focus());
+    await act(async () => finishLanguage(true));
+    expect(document.activeElement).toBe(currentLanguage);
+    expect(setLanguage).toHaveBeenCalledWith("ko");
     panel.remove();
   } finally {
     await act(async () => root.unmount());
@@ -305,8 +349,139 @@ it("keeps the latest language preparation alive when Settings closes", async () 
     });
     expect(setLanguage).toHaveBeenCalledTimes(1);
     expect(choice.loadingLanguage).toBeUndefined();
+    await act(async () => choice.cancelLanguage());
+    vi.mocked(prepareAccountLanguage).mockRejectedValueOnce(
+      new Error("language unavailable"),
+    );
+    await act(async () => choice.chooseLanguage("ko"));
+    expect(choice.failedLanguage).toBe("ko");
+    await act(async () => choice.chooseLanguage("en"));
+    expect(choice.failedLanguage).toBeUndefined();
   } finally {
     await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps platform theme save retry separate from missing pack preparation and preview retry", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const { ThemePicker } = await import("../ThemePicker");
+  const { useAppearanceWrites } = await import("@/lib/appearancePersistence");
+  const { useThemePreview } = await import("@/lib/usePack");
+  const retry = vi.fn(),
+    saveRetry = vi.fn(),
+    set = vi.fn();
+  vi.mocked(useThemePreview).mockImplementation(
+    (id, _wallpaper, visible) =>
+      ({
+        error: id === "dark" && visible,
+        retry,
+        loading: false,
+        value: undefined,
+      }) as ReturnType<typeof useThemePreview>,
+  );
+  const old = useTheme.getState(),
+    packs = usePacks.getState(),
+    writes = useAppearanceWrites.getState();
+  const observers = new Map<
+    Element,
+    (entries: { isIntersecting: boolean }[]) => void
+  >();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(
+        private readonly callback: (
+          entries: { isIntersecting: boolean }[],
+        ) => void,
+      ) {}
+      observe(element: Element) {
+        observers.set(element, this.callback);
+      }
+      disconnect() {
+        for (const [el, cb] of observers)
+          if (cb === this.callback) observers.delete(el);
+      }
+    },
+  );
+  const pack = {
+    format: 1 as const,
+    id: "forest",
+    name: "Forest",
+    version: "1.0.0",
+    kind: "theme" as const,
+    base: "dark" as const,
+    colors: {},
+  };
+  useTheme.setState({ theme: "dark", set });
+  usePacks.setState({ packs: [pack], prepareTheme: async () => false });
+  useAppearanceWrites.setState({
+    theme: {
+      state: "failed",
+      value: "dark",
+      error: "failed",
+      retry: saveRetry,
+    },
+  });
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const click = (label: string) =>
+    act(async () =>
+      Array.from(host.querySelectorAll("button"))
+        .find((b) => b.textContent === label)!
+        .click(),
+    );
+  try {
+    await act(async () => root.render(createElement(ThemePicker)));
+    expect(observers.size).toBeGreaterThan(0);
+    await act(async () => {
+      for (const cb of observers.values()) cb([{ isIntersecting: true }]);
+    });
+    await click("common.retry · common.save");
+    expect(saveRetry).toHaveBeenCalledOnce();
+    expect(document.activeElement?.id).toBe("theme-card-dark");
+    await click("common.retry · settings.chatLayout.preview");
+    expect(retry).toHaveBeenCalledOnce();
+    await click("Forest");
+    expect(set).not.toHaveBeenCalled();
+    await act(async () => usePacks.setState({ packs: [] }));
+    await click("common.dismiss");
+    expect(document.activeElement?.id).toBe("theme-card-dark");
+    await act(async () => useTheme.setState({ theme: "forest" }));
+    expect(host.textContent).toContain("settings.themeUnavailable");
+    await act(async () =>
+      usePacks.setState({ packs: [pack], selectedTheme: pack }),
+    );
+    expect(host.textContent).not.toContain("settings.themeUnavailable");
+    await act(async () => usePacks.setState({ selectedTheme: undefined }));
+    expect(host.textContent).not.toContain("settings.themeUnavailable");
+    for (const success of [true, false]) {
+      let settle!: (ok: boolean) => void;
+      await act(async () =>
+        usePacks.setState({
+          prepareTheme: () =>
+            new Promise((resolve) => {
+              settle = resolve;
+            }),
+        }),
+      );
+      await click("Forest");
+      await act(async () =>
+        host.querySelector<HTMLButtonElement>("#theme-card-light")!.click(),
+      );
+      await act(async () => settle(success));
+      expect(set).toHaveBeenLastCalledWith("light");
+      expect(host.textContent).not.toContain("settings.themeApplyFailed");
+      expect(host.textContent).not.toContain("settings.themePreparing");
+    }
+    expect(useThemePreview).toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    useTheme.setState(old, true);
+    usePacks.setState(packs, true);
+    useAppearanceWrites.setState(writes, true);
+    vi.mocked(useThemePreview).mockReset();
     vi.unstubAllGlobals();
   }
 });

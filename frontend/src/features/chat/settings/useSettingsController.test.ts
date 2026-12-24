@@ -465,7 +465,17 @@ it("shows the acknowledged layout while canonical readback is pending", async ()
   mocks.get.mockReturnValueOnce(readback.promise);
   let saved!: Promise<boolean>;
   await act(async () => {
-    saved = controller.update({ chat_message_side: "left" }, "appearance");
+    const edit = {
+      field: "chat_message_side",
+      patch: { chat_message_side: "left" },
+    } as const;
+    controller.latestLayout.current[edit.field] = edit;
+    controller.layoutEdits[1]([edit]);
+    saved = controller.update(edit.patch, "appearance");
+  });
+  expect(controller.layoutEdits[0]).toEqual([]);
+  expect(controller.confirmedLayout[0].chat_message_side.patch).toEqual({
+    chat_message_side: "left",
   });
   expect(controller.settings?.chat_message_side).toBe("left");
   await act(async () => {
@@ -473,4 +483,80 @@ it("shows the acknowledged layout while canonical readback is pending", async ()
     await saved;
   });
   expect(controller.settings?.chat_message_side).toBe("left");
+});
+
+it("serializes the native folder picker, handles cancellation and rejects stale selections", async () => {
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const pending = deferred<string>();
+  vi.mocked(open)
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValueOnce(null)
+    .mockRejectedValueOnce(new Error("permission denied"))
+    .mockResolvedValueOnce("/new");
+  await render();
+  let first!: Promise<void>;
+  await act(async () => {
+    first = controller.chooseDownloadDir();
+    await controller.chooseDownloadDir();
+  });
+  expect(controller.choosingFolder).toBe(true);
+  expect(open).toHaveBeenCalledOnce();
+  await render(false);
+  await act(async () => {
+    pending.resolve("/old");
+    await first;
+  });
+  await render();
+  await act(async () => controller.chooseDownloadDir());
+  expect(mocks.update).not.toHaveBeenCalled();
+  await act(async () => controller.chooseDownloadDir());
+  expect(controller.errors.files?.detail).toContain("permission denied");
+  expect(controller.choosingFolder).toBe(false);
+  mocks.get.mockResolvedValueOnce({ ...initial, download_dir: "/new" });
+  await act(async () => controller.chooseDownloadDir());
+  expect(controller.settings?.download_dir).toBe("/new");
+  expect(controller.errors.files).toBeUndefined();
+});
+it("reports a mismatched login item and confirms a successful re-read", async () => {
+  await render();
+  await act(async () => {
+    expect(await controller.setAutostartEnabled(true)).toBe(false);
+  });
+  expect(controller.autostart.loaded).toBe(false);
+  expect(controller.autostartError).toBeTruthy();
+  await act(async () => controller.reload());
+  mocks.autostartEnabled.mockResolvedValueOnce(true);
+  await act(async () => {
+    expect(await controller.setAutostartEnabled(true)).toBe(true);
+  });
+  expect(controller.autostart).toEqual({ on: true, loaded: true });
+});
+it("installs default weekdays for legacy and truncated schedules", async () => {
+  mocks.get.mockResolvedValueOnce({
+    ...initial,
+    remote_access_schedule: undefined,
+  });
+  mocks.autostartEnabled.mockRejectedValueOnce(new Error("login read failed"));
+  await render();
+  expect(controller.autostartError).toContain("login read failed");
+  expect(controller.settings?.remote_access_schedule).toEqual(
+    initial.remote_access_schedule,
+  );
+  for (const days of [undefined, [true, false]]) {
+    mocks.get.mockResolvedValueOnce({
+      ...initial,
+      remote_access_schedule: {
+        ...initial.remote_access_schedule,
+        active_weekdays: days,
+      },
+    });
+    await act(async () => controller.reload());
+    expect(
+      controller.settings?.remote_access_schedule?.active_weekdays,
+    ).toEqual(
+      days
+        ? [true, false, true, true, true, true, false]
+        : initial.remote_access_schedule?.active_weekdays,
+    );
+  }
 });

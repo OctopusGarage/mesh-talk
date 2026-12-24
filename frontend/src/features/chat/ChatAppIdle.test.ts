@@ -341,3 +341,82 @@ it("restores chat focus and notification context while isolating forum drafts by
   await act(async () => shortcut().click());
   expect(page().textContent).toBe("Empty");
 });
+
+it("measures the workspace beside the rail and retires focus mode across runtime replacement", async () => {
+  const observations = new Map<Element, () => void>();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private readonly measure: () => void) {}
+      observe(target: Element) {
+        observations.set(target, this.measure);
+      }
+      unobserve(target: Element) {
+        observations.delete(target);
+      }
+      disconnect() {
+        for (const [target, fn] of observations)
+          if (fn === this.measure) observations.delete(target);
+      }
+    },
+  );
+  mocks.invoke.mockImplementation(async (cmd) =>
+    cmd === "get_app_settings"
+      ? { optional_features: { forum: true } }
+      : undefined,
+  );
+  useAuth.setState({
+    user: { id: "alice", username: "alice", display_name: "Alice" },
+  });
+  useChat.setState({ ready: true });
+  await mount();
+  const shell = host.querySelector<HTMLElement>("[data-testid=chat-shell]")!;
+  const rail = host.querySelector<HTMLElement>(".workspace-navigation")!;
+  Object.defineProperty(shell, "clientWidth", { value: 900 });
+  Object.defineProperty(rail, "offsetWidth", { value: 60 });
+  await act(async () => observations.get(shell)!());
+  const click = (selector: string) =>
+    act(async () => host.querySelector<HTMLButtonElement>(selector)!.click());
+  await click("[data-chat-pane] [data-forum-shortcut]");
+  await click(".workspace-split-toggle");
+  expect(host.querySelector("[role=separator]")).toBeTruthy();
+  await click('[aria-label="workspace.focus"]');
+  expect(host.querySelector("[role=separator]")).toBeNull();
+  await act(async () =>
+    useChat.setState({ runEpoch: useChat.getState().runEpoch + 1 }),
+  );
+  expect(host.querySelector('[aria-label="workspace.focus"]')).toBeTruthy();
+  expect(host.querySelector("[data-page]")).toBeNull();
+});
+it("retries draft reads and conflict writes through distinct recovery actions", async () => {
+  const { useDrafts } = await import("@/store/drafts");
+  const initial = useDrafts.getState();
+  useAuth.setState({
+    user: { id: "alice", username: "alice", display_name: "Alice" },
+  });
+  const start = vi.fn(),
+    flush = vi.fn();
+  useDrafts.setState({ start, flush });
+  try {
+    await mount();
+    start.mockClear();
+    flush.mockClear();
+    for (const error of ["load", "conflict"] as const) {
+      await act(async () => useDrafts.setState({ error }));
+      const retry = Array.from(host.querySelectorAll("button")).find(
+        (b) =>
+          b.textContent ===
+          (error === "load" ? "drafts.retry" : "drafts.keepLocal"),
+      )!;
+      await act(async () => retry.click());
+    }
+    expect(start).toHaveBeenCalledWith(
+      "alice",
+      1,
+      useChat.getState().myAccountId,
+    );
+    expect(flush).toHaveBeenCalledWith("keep-local");
+  } finally {
+    await act(async () => useDrafts.setState(initial, true));
+  }
+});

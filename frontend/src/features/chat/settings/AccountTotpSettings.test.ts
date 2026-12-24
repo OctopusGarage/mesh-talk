@@ -404,3 +404,32 @@ it("ignores account profile notifications after the runtime owner is retired", a
   );
   expect(m.status).toHaveBeenCalledTimes(1);
 });
+
+it("accepts a complete enrollment code once on Enter and ignores composition and repeat events", async () => {
+  m.confirm.mockRejectedValueOnce({
+    kind: "invalid-enrollment-code",
+    message: "Invalid code",
+  });
+  await prepareConfirmation();
+  const press = async (init: KeyboardEventInit) => {
+    const event = new KeyboardEvent("keydown", {
+      key: "Enter",
+      bubbles: true,
+      cancelable: true,
+      ...init,
+    });
+    await act(async () => {
+      host.querySelector("#account-totp-confirm")!.dispatchEvent(event);
+    });
+    return event.defaultPrevented;
+  };
+  expect(await press({ isComposing: true })).toBe(false);
+  expect(await press({ repeat: true })).toBe(true);
+  await enterCode("12");
+  await press({});
+  expect(m.confirm).not.toHaveBeenCalled();
+  await enterCode("654321");
+  expect(await press({})).toBe(true);
+  expect(m.confirm).toHaveBeenCalledExactlyOnceWith("alice", "654321");
+  expect(host.textContent).toContain("Incorrect verification code");
+});

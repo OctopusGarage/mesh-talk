@@ -42,6 +42,7 @@ const observed = vi.hoisted(() => ({
   viewport: vi.fn(),
   latest: vi.fn(),
   renderRows: false,
+  voiceOpen: false,
   jump: vi.fn((_id: string) => false),
 }));
 vi.mock("react-virtuoso", () => ({
@@ -109,7 +110,7 @@ vi.mock("./favorites/useMessageCollection", () => ({
   useMessageCollection: () => observed.collection,
 }));
 vi.mock("./attachments/useAttachmentIntake", () => ({
-  useAttachmentIntake: () => ({}),
+  useAttachmentIntake: () => ({ voiceOpen: observed.voiceOpen }),
 }));
 vi.mock("./useConversationViewport", async (original) => ({
   ...(await original<typeof import("./useConversationViewport")>()),
@@ -587,6 +588,10 @@ it.each(["accepted", "rejected", "switched"] as const)(
 );
 
 it("keeps virtual row identity, group presentation and message actions wired through the scrolling provider", async () => {
+  vi.spyOn(
+    await import("@/store/messageConcealment"),
+    "useConcealmentLookup",
+  ).mockReturnValue(() => false);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const beforeDrafts = useDrafts.getState();
   const before = useChat.getState(),
@@ -637,6 +642,9 @@ it("keeps virtual row identity, group presentation and message actions wired thr
   try {
     await act(async () => root.render(createElement(ConversationView)));
     expect(observed.keys).toEqual(["first", "second"]);
+    expect(bubble("second").readHistory?.(1)).toEqual([
+      { text: first.text, outgoing: false, speaker: 1 },
+    ]);
     expect(bubble("first")).toMatchObject({
       showAuthor: true,
       grouped: false,
@@ -1167,6 +1175,239 @@ it("keeps contact controls distinct and closes the temporary form on a DM switch
     useChat.setState(before, true);
     useAuth.setState(auth, true);
     errors.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("guards restored voice drafts and rechecks recall eligibility after confirmation opens", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const beforeDrafts = useDrafts.getState();
+  const before = useChat.getState(),
+    beforeAuth = useAuth.getState();
+  useAuth.setState({ user: { id: "me", username: "me", display_name: "Me" } });
+  useDrafts.setState({
+    owner: "me",
+    generation: useAuth.getState().generation,
+    loaded: true,
+    texts: {},
+  });
+  const key = "account:remote";
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  const first: ChatMessage = {
+    id: "first",
+    text: "hello",
+    wallClock: now,
+    replyTo: null,
+    fromMe: true,
+    who: "local",
+  };
+  const second = {
+    ...first,
+    id: "second",
+    text: "bye",
+    expiresAtMs: now + 60000,
+  };
+  const setError = vi.fn(),
+    recallMessage = vi.fn();
+  useChat.setState({
+    active: { kind: "account", id: "remote", name: "Remote" },
+    myAccountId: "me",
+    myId: "local",
+    messages: { [key]: [first, second] },
+    ready: true,
+    loading: false,
+    searchTarget: null,
+    setError,
+    recallMessage,
+  });
+  observed.renderRows = true;
+  observed.voiceOpen = true;
+  observed.bubble.mockClear();
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const bubble = (id: string) =>
+    [...observed.bubble.mock.calls]
+      .reverse()
+      .find(([props]) => props.m.id === id)![0];
+  const composer = () => observed.composer.mock.lastCall![0];
+  try {
+    await act(async () => root.render(createElement(ConversationView)));
+    expect(bubble("second").readHistory?.(2)).toEqual([]);
+    await act(async () => bubble("first").onReply?.(first));
+    expect(composer().replyTo?.id).toBe("first");
+    await act(async () => {
+      composer().onCancelReply();
+    });
+    expect(composer().replyTo).toBeFalsy();
+    const revision = composer().voicePanel.captureRevision("");
+    expect(revision()).toBe(true);
+    await act(async () => {
+      composer().voicePanel.restoreDetached("saved");
+    });
+    expect(revision()).toBe(false);
+    const prefill = composer().prefill;
+    expect(prefill.text).toBe("saved");
+    expect(prefill.applyIf()).toBe(true);
+    await act(async () => {
+      composer().voicePanel.restoreDetached("updated");
+    });
+    expect(prefill.applyIf()).toBe(false);
+    for (const [message, delay] of [
+      [second, 60001],
+      [first, 120001],
+    ] as const) {
+      await act(async () => bubble(message.id!).onRecall?.(message));
+      clock.mockReturnValue(now + delay);
+      await act(async () =>
+        document
+          .querySelector<HTMLButtonElement>(
+            '[data-testid="recall-message-confirm"]',
+          )!
+          .click(),
+      );
+      expect(recallMessage).not.toHaveBeenCalled();
+      expect(
+        document.querySelector('[data-testid="delete-message-dialog"]'),
+      ).toBeNull();
+    }
+    expect(setError).toHaveBeenCalledTimes(2);
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const row = host.querySelector<HTMLElement>('[data-message-id="first"]')!;
+    await act(async () => row.focus());
+    expect(document.activeElement === row).toBe(true);
+    const action = row.appendChild(document.createElement("button"));
+    action.focus();
+    action.remove();
+    expect(document.activeElement === document.body).toBe(true);
+    await act(async () =>
+      useChat.setState({ messages: { [key]: [{ ...first, recalled: true }] } }),
+    );
+    expect(document.activeElement === row).toBe(true);
+    await act(async () => useChat.setState({ messages: { [key]: [] } }));
+    expect(
+      document.activeElement ===
+        host.querySelector(".conversation-log-surface"),
+    ).toBe(true);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    observed.renderRows = false;
+    observed.voiceOpen = false;
+    useDrafts.setState(beforeDrafts);
+    useChat.setState(before);
+    useAuth.setState(beforeAuth);
+    vi.unstubAllGlobals();
+  }
+});
+
+it("retries failed preferences and drafts, then bounds reply targets and rejects expired or retired sends", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const settings = useSettings.getState(),
+    drafts = useDrafts.getState(),
+    chat = useChat.getState(),
+    auth = useAuth.getState();
+  const load = vi.fn(),
+    start = vi.fn(),
+    setError = vi.fn(),
+    admitText = vi.fn(() => true);
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  const message: ChatMessage = {
+    id: "ref",
+    text: "earlier",
+    wallClock: now,
+    expiresAtMs: now + 30000,
+    fromMe: false,
+    who: "remote",
+    replyTo: null,
+  };
+  const active = (n: number) => ({
+    kind: "account" as const,
+    name: "Contact",
+    id: "peer" + n,
+  });
+  const messages = Object.fromEntries(
+    Array.from({ length: 33 }, (_, i) => ["account:peer" + i, [message]]),
+  );
+  useChat.setState({
+    active: active(0),
+    myAccountId: "me",
+    ready: true,
+    loading: false,
+    searchTarget: null,
+    messages,
+    admitText,
+    setError,
+  });
+  useSettings.setState({ preferenceState: "failed", load });
+  useAuth.setState({ user: { id: "me", username: "me", display_name: "Me" } });
+  useDrafts.setState({
+    owner: "me",
+    generation: auth.generation,
+    loaded: false,
+    error: "load",
+    texts: { "account:peer0": "hello" },
+    protections: {},
+    start,
+  });
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  observed.renderRows = true;
+  observed.voiceOpen = true;
+  const composer = () => observed.composer.mock.lastCall![0];
+  const retry = async () =>
+    act(async () =>
+      Array.from(host.querySelectorAll("button"))
+        .find((b) => b.textContent === "Retry")!
+        .click(),
+    );
+  const reply = async () =>
+    act(async () => observed.bubble.mock.lastCall![0].onReply?.(message));
+  try {
+    await act(async () => root.render(createElement(ConversationView)));
+    await retry();
+    expect(load).toHaveBeenCalledOnce();
+    await act(async () => useSettings.setState({ preferenceState: "loaded" }));
+    await retry();
+    expect(start).toHaveBeenCalledWith("me", auth.generation, "me");
+    await act(async () => useDrafts.setState({ error: null, loaded: true }));
+    await reply();
+    const old = composer();
+    expect(old.replyTo?.id).toBe("ref");
+    clock.mockReturnValue(now + 30001);
+    expect(old.onSend("hello")).toBe(false);
+    clock.mockReturnValue(now);
+    for (let i = 1; i <= 32; i++) {
+      await act(async () => useChat.setState({ active: active(i) }));
+      await reply();
+    }
+    expect(setError).toHaveBeenCalledOnce();
+    expect(composer().replyTo).toBeFalsy();
+    expect(old.onSend("hello")).toBe(false);
+    await act(async () => {
+      old.voicePanel.restoreDetached("background");
+    });
+    expect(composer().prefill).toBeNull();
+    expect(admitText).not.toHaveBeenCalled();
+    await act(async () => useChat.setState({ active: active(0) }));
+    expect(composer().replyTo?.id).toBe("ref");
+    await act(async () => {
+      composer().onCancelReply();
+    });
+    await act(async () => useChat.setState({ active: active(32) }));
+    await reply();
+    expect(composer().replyTo?.id).toBe("ref");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    observed.renderRows = false;
+    observed.voiceOpen = false;
+    useSettings.setState(settings, true);
+    useDrafts.setState(drafts, true);
+    useChat.setState(chat, true);
+    useAuth.setState(auth, true);
     vi.unstubAllGlobals();
   }
 });

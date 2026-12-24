@@ -189,6 +189,15 @@ it.each([false, true])(
           ["einstein"],
           expect.objectContaining({ reason: "temporarily_unavailable" }),
         );
+      const [refresh, choose] = host.querySelectorAll<HTMLButtonElement>(
+        '[data-testid="compatibility-notice"] button',
+      );
+      state.refreshRoster.mockClear();
+      await act(async () => refresh.click());
+      expect(state.refreshRoster).toHaveBeenCalledOnce();
+      await act(async () => choose.click());
+      expect(host.querySelector('[role="alert"]')).toBeNull();
+      expect(host.contains(document.activeElement)).toBe(true);
       await submit();
       expect(state.createChannel).toHaveBeenCalledTimes(2);
       expect(state.createChannel.mock.calls[1]).toEqual(
@@ -433,6 +442,14 @@ it("preserves edits on cancel and clears them together on confirmed discard", as
         .click();
     });
     expect(host.querySelector("input")!.value).toBe("Private");
+    const cancels = () =>
+      [...host.querySelectorAll("button")].filter(
+        (b) => b.textContent === "Cancel",
+      );
+    await act(async () => cancels()[1].click());
+    expect(cancels()).toHaveLength(1);
+    expect(host.querySelector("input")!.value).toBe("Private");
+    await act(async () => cancels()[0].click());
     await act(async () => {
       [...host.querySelectorAll("button")]
         .find((b) => b.textContent === "Discard changes")!

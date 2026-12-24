@@ -151,3 +151,27 @@ it("identifies the remote control prompt and discards it if the account locks", 
   );
   expect(document.querySelector('input[type="password"]')).toBeNull();
 });
+
+it.each([
+  ["remember_desktop", "linkedView.remember"],
+  ["authorize_linked_input", "linkedView.allowInput"],
+])("labels and cancels %s without granting access", async (command, key) => {
+  mocks.invoke.mockRejectedValueOnce({
+    kind: "authentication-required",
+    message: "Verify",
+  });
+  let pending!: Promise<unknown>;
+  await act(async () => {
+    pending = invokeSensitive(command, { owner: "alice" }).catch(
+      (error) => error,
+    );
+  });
+  expect(document.body.textContent).toContain(i18n.t(key));
+  await act(async () =>
+    [...document.querySelectorAll("button")]
+      .find((button) => button.textContent === "Cancel")!
+      .click(),
+  );
+  expect(await pending).toMatchObject({ kind: "authentication-canceled" });
+  expect(mocks.invoke).toHaveBeenCalledOnce();
+});

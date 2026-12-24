@@ -2554,3 +2554,39 @@ it("accepts only unobstructed native drops when the conversation list overlays c
     else Reflect.deleteProperty(document, "elementFromPoint");
   }
 });
+
+it("allows one voice dialog per opening and reclaims a retained take on remount", async () => {
+  const current = await voiceIntake();
+  await act(async () => current().openVoice());
+  const first = current();
+  expect(first.voiceCurrent()).toBe(true);
+  expect(first.claimVoice?.()).toBe(true);
+  const clip = file("voice-note-1s.m4a", "audio/mp4");
+  first.retainVoice(clip, null);
+  await act(async () => {
+    expect(first.claimVoice?.()).toBe(false);
+  });
+  expect(first.voiceCurrent()).toBe(false);
+  expect(first.claimVoice?.()).toBe(false);
+  expect(current().voiceTake?.clip).toBe(clip);
+  expect(current().claimVoice?.()).toBe(true);
+  await switchConversation();
+  expect(current().voiceCurrent()).toBe(false);
+  expect(first.claimVoice?.()).toBe(false);
+});
+
+it("discards an encoder result when the runtime retires before completion", async () => {
+  const current = await voiceIntake();
+  await act(async () => current().openVoice());
+  const finish = current().reserveVoiceDraft()!;
+  await act(async () => {
+    useChat.setState({ runEpoch: useChat.getState().runEpoch + 1 });
+    finish(file("voice-note-1s.m4a", "audio/mp4"));
+  });
+  await switchConversation();
+  await visitVoiceChat("alice");
+  expect(current().voiceOpen).toBe(false);
+  await act(async () => current().openVoice());
+  expect(current().voiceOpen).toBe(true);
+  expect(current().voiceTake).toBeUndefined();
+});

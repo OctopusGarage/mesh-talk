@@ -7,6 +7,7 @@ import type { ChatMessage } from "@/store/chat";
 
 const fixture = vi.hoisted(() => ({
   current: true,
+  manual: false,
   decide: vi.fn(),
   refresh: vi.fn(),
   setError: vi.fn(),
@@ -15,6 +16,7 @@ const fixture = vi.hoisted(() => ({
   reveal: vi.fn(),
   copy: vi.fn(),
   save: vi.fn(),
+  dismiss: vi.fn(),
   saved: {} as Record<string, string>,
   changeTrayOpen: undefined as ((open: boolean) => void) | undefined,
   statuses: { attachment: { consent: "pending", ready: false } },
@@ -33,20 +35,26 @@ vi.mock("@/lib/api", () => ({
 }));
 vi.mock("@/store/chat", () => ({
   captureChatOwnership: () => ({ current: () => fixture.current }),
-  useChat: (
-    selector: (state: {
-      incomingFiles: (typeof fixture.file)[];
-      setError: typeof fixture.setError;
-      dismissFile: () => void;
-    }) => unknown,
-  ) =>
-    selector({
-      incomingFiles: [fixture.file],
-      setError: fixture.setError,
-      dismissFile: () => {},
-    }),
+  useChat: Object.assign(
+    (
+      selector: (state: {
+        ready: boolean;
+        incomingFiles: (typeof fixture.file)[];
+        setError: typeof fixture.setError;
+        dismissFile: () => void;
+      }) => unknown,
+    ) =>
+      selector({
+        ready: true,
+        incomingFiles: [fixture.file],
+        setError: fixture.setError,
+        dismissFile: fixture.dismiss,
+      }),
+    { getState: () => ({ incomingFiles: [fixture.file] }) },
+  ),
 }));
 vi.mock("@/store/fileAvailability", () => ({
+  markUnavailableFileError: () => false,
   useFileStatus: () => fixture.statuses.attachment,
   useFileAvailability: Object.assign(
     (selector: (state: { statuses: typeof fixture.statuses }) => unknown) =>
@@ -62,7 +70,7 @@ vi.mock("@/store/fileAvailability", () => ({
   watchFileAvailability: () => () => {},
 }));
 vi.mock("@/lib/savedDownloads", () => ({
-  manualRecovery: () => false,
+  manualRecovery: () => fixture.manual,
   useOriginals: () => new Set(["attachment"]),
   originalLocationLabel: () => "files.originalFolder",
   withOriginal: async (
@@ -397,5 +405,126 @@ it("separates original path actions from a verified sent copy", async () => {
   } finally {
     fixture.statuses.attachment.ready = false;
     host.remove();
+  }
+});
+
+it("tracks a manual save failure in the tray and clears the failed filter on retry", async () => {
+  const old = fixture.statuses.attachment;
+  fixture.statuses.attachment = { consent: "accepted", ready: true };
+  fixture.file.media = true;
+  fixture.save
+    .mockReset()
+    .mockRejectedValueOnce(new Error("disk full"))
+    .mockResolvedValueOnce(true);
+  const byLabel = (label: string) =>
+    [...host.querySelectorAll("button")].find(
+      (b) =>
+        b.textContent?.trim().split(" ")[0] === label || b.ariaLabel === label,
+    )!;
+  try {
+    await render("tray");
+    await act(async () => byLabel("Save").click());
+    expect(host.textContent).toContain("disk full");
+    await act(async () => byLabel("Failed").click());
+    expect(byLabel("Failed").ariaPressed).toBe("true");
+    await act(async () => byLabel("Save").click());
+    expect(host.textContent).not.toContain("disk full");
+    expect(host.textContent).not.toContain("document.txt");
+    await act(async () => byLabel("Clear").click());
+    expect(host.textContent).toContain("document.txt");
+    await act(async () => byLabel("Dismiss").click());
+    expect(fixture.dismiss).toHaveBeenCalledWith("attachment");
+  } finally {
+    fixture.file.media = false;
+    fixture.statuses.attachment = old;
+  }
+});
+
+it("keeps focus in search when retry removes an automatic failure from the filtered tray", async () => {
+  const { useAutomaticDownloads } = await import("@/lib/automaticDownloads");
+  const { useAuth } = await import("@/store/auth");
+  const before = useAutomaticDownloads.getState(),
+    auth = useAuth.getState(),
+    old = fixture.statuses.attachment;
+  fixture.statuses.attachment = { consent: "accepted", ready: true };
+  useAutomaticDownloads.setState({ failures: { attachment: "offline" } });
+  document.body.append(host);
+  const button = (text: string) =>
+    [...host.querySelectorAll("button")].find((b) =>
+      b.textContent?.trim().startsWith(text),
+    )!;
+  try {
+    await render("tray");
+    await act(async () => button("Failed").click());
+    expect(host.textContent).toContain("document.txt");
+    await act(async () => button("Retry").click());
+    expect(useAutomaticDownloads.getState().failures).toEqual({});
+    expect(host.textContent).not.toContain("document.txt");
+    expect(
+      document.activeElement ===
+        host.querySelector('[data-testid="files-search"]'),
+    ).toBe(true);
+    await act(async () =>
+      useAuth.setState({ generation: auth.generation + 1 }),
+    );
+    expect(host.textContent).not.toContain("offline");
+  } finally {
+    host.remove();
+    fixture.statuses.attachment = old;
+    await act(async () => {
+      useAutomaticDownloads.setState(before, true);
+      useAuth.setState(auth, true);
+    });
+  }
+});
+
+it("switches from automatic retry to manual save without revealing a stale path", async () => {
+  const { useAutomaticDownloads } = await import("@/lib/automaticDownloads");
+  const before = useAutomaticDownloads.getState(),
+    old = fixture.statuses.attachment;
+  fixture.statuses.attachment = { consent: "accepted", ready: true };
+  fixture.save.mockReset().mockResolvedValue(true);
+  useAutomaticDownloads.setState({ failures: { attachment: "no space" } });
+  try {
+    await render("bubble");
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>("[data-download-error]")!.click(),
+    );
+    expect(useAutomaticDownloads.getState().failures).toEqual({});
+    expect(fixture.save).not.toHaveBeenCalled();
+    fixture.manual = true;
+    await render("bubble");
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[aria-label="Save"]')!.click(),
+    );
+    expect(fixture.save).toHaveBeenCalledOnce();
+    expect(fixture.reveal).not.toHaveBeenCalled();
+  } finally {
+    fixture.manual = false;
+    fixture.statuses.attachment = old;
+    await act(async () => useAutomaticDownloads.setState(before, true));
+  }
+});
+
+it("offers the record viewer for small forwarded media only after consent", async () => {
+  const old = fixture.statuses.attachment;
+  const file = { ...fixture.file };
+  Object.assign(fixture.file, { media: true, name: "history.mtchat" });
+  try {
+    fixture.statuses.attachment = { consent: "accepted", ready: true };
+    await render("bubble");
+    expect(
+      host.querySelector<HTMLButtonElement>(
+        '[data-testid="forwarded-record-open"]',
+      )?.disabled,
+    ).toBe(false);
+    fixture.statuses.attachment = old;
+    await render("bubble");
+    expect(
+      host.querySelector('[data-testid="forwarded-record-open"]'),
+    ).toBeNull();
+  } finally {
+    fixture.statuses.attachment = old;
+    Object.assign(fixture.file, file);
   }
 });

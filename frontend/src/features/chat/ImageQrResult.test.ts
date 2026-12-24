@@ -425,3 +425,47 @@ it.each(["files.qrOpenLink", "common.copy"])(
     expect(host.querySelector('[role="alert"]')).toBeTruthy();
   },
 );
+
+it("leaves unrelated copies alone and rejects cross-boundary, unavailable and retired QR transfers", async () => {
+  const clipboard = await import("@/lib/sensitiveClipboard");
+  const copy = vi
+    .spyOn(clipboard, "copySensitiveText")
+    .mockImplementation(async (value, _prompt, write) => {
+      await write!(value);
+      return true;
+    });
+  await render();
+  document.body.append(host);
+  await result("decoded");
+  const node = host.querySelector("p.select-text")!;
+  const text = node.firstChild!;
+  const outside = host.appendChild(document.createTextNode("external"));
+  const selection = window.getSelection()!;
+  const send = () =>
+    document.dispatchEvent(
+      new Event("copy", { bubbles: true, cancelable: true }),
+    );
+  selection.removeAllRanges();
+  expect(send()).toBe(true);
+  selection.setBaseAndExtent(outside, 0, outside, 2);
+  expect(send()).toBe(true);
+  selection.setBaseAndExtent(text, 0, outside, 2);
+  expect(send()).toBe(false);
+  selection.collapse(text, 1);
+  expect(send()).toBe(false);
+  expect(copy).not.toHaveBeenCalled();
+  expect(
+    node.dispatchEvent(
+      new Event("dragstart", { bubbles: true, cancelable: true }),
+    ),
+  ).toBe(false);
+  selection.setBaseAndExtent(text, 0, text, 2);
+  await act(async () => {
+    expect(send()).toBe(false);
+  });
+  expect(host.textContent).toContain("common.copyFailed");
+  fixture.current = false;
+  expect(send()).toBe(false);
+  expect(copy).toHaveBeenCalledOnce();
+  selection.removeAllRanges();
+});

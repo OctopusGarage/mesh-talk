@@ -275,6 +275,7 @@ it("samples a live microphone, releases the meter and settles the reserved draft
     expect(host.querySelector('[role="timer"]')?.textContent).toBe("0:04");
     visibility.mockReturnValue("visible");
     document.dispatchEvent(new Event("visibilitychange"));
+    document.dispatchEvent(new Event("visibilitychange"));
     await act(async () => vi.advanceTimersByTimeAsync(100));
     expect(fillRect.mock.calls.length).toBeGreaterThan(hiddenCount);
     expect(stop).not.toHaveBeenCalled();
@@ -1179,7 +1180,20 @@ it("offers manual text without speech support and blocks an empty caption", asyn
   await act(async () =>
     host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(),
   );
-  expect(host.querySelector("textarea")?.value).toBe("");
+  const field = host.querySelector("textarea")!;
+  expect(field.value).toBe("");
+  const bubbled = vi.fn();
+  const wrapper = document.createElement("div");
+  wrapper.append(host);
+  wrapper.addEventListener("keydown", bubbled);
+  try {
+    for (const key of ["Enter", "ArrowLeft"])
+      field.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+    expect(bubbled).toHaveBeenCalledOnce();
+    expect(bubbled.mock.calls[0][0].key).toBe("ArrowLeft");
+  } finally {
+    host.remove();
+  }
   expect(button("voiceCapture.sendBoth").disabled).toBe(true);
   expect(send).not.toHaveBeenCalled();
 });
@@ -1217,4 +1231,226 @@ it("requires renewed selection when recognition replaces attached words", async 
   await act(async () => checkbox().click());
   expect(host.querySelector("textarea")?.value).toBe("replacement");
   expect(send).not.toHaveBeenCalled();
+});
+it("requires explicit insertion before recognizing over an edited draft and honors composition Escape", async () => {
+  const clip = new File(["recorded audio"], "voice-note-3s.m4a");
+  const onText = vi.fn(() => true),
+    setConfirming = vi.fn(),
+    onCancel = vi.fn();
+  const speech = {
+    scope: { owner: "a", account: "b" },
+    restored: true,
+    edited: () => true,
+    setConfirming,
+    onText,
+  };
+  speechStart
+    .mockReset()
+    .mockImplementationOnce(async (_scope, _locale, _signal, partial) => {
+      partial("pending");
+      return {
+        replay: vi.fn(),
+        cancel: vi.fn(),
+        finish: async () => "replacement",
+      };
+    });
+  await act(async () =>
+    root.render(
+      createElement(VoiceCaptureDialog, {
+        speech,
+        initial: { clip, previous: null },
+        onCancel,
+        onSend: vi.fn(),
+      }),
+    ),
+  );
+  const redo = async () => act(async () => button("voiceCapture.redo").click());
+  const escape = async (isComposing = false) =>
+    act(async () => {
+      host.querySelector("section")!.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          isComposing,
+        }),
+      );
+    });
+  await redo();
+  expect(setConfirming).toHaveBeenLastCalledWith(true);
+  await escape(true);
+  expect(button("voiceCapture.insert")).toBeDefined();
+  await escape();
+  expect(speechStart).not.toHaveBeenCalled();
+  await redo();
+  await act(async () => button("common.cancel").click());
+  expect(speechStart).not.toHaveBeenCalled();
+  await redo();
+  await act(async () => button("voiceCapture.insert").click());
+  expect(onText).toHaveBeenCalledWith(clip, "replacement");
+  expect(setConfirming).toHaveBeenLastCalledWith(false);
+  await escape();
+  expect(onCancel).not.toHaveBeenCalled();
+});
+it("keeps the recording available after a busy speech service and a stale insertion", async () => {
+  const clip = new File(["audio"], "voice-note-3s.m4a");
+  const onText = vi.fn(() => false);
+  speechStart
+    .mockReset()
+    .mockRejectedValueOnce(new Error("!busy"))
+    .mockResolvedValueOnce({
+      replay: vi.fn(),
+      cancel: vi.fn(),
+      finish: async () => "late",
+    });
+  await act(async () =>
+    root.render(
+      createElement(VoiceCaptureDialog, {
+        speech: { scope: { owner: "a", account: "b" }, onText },
+        initial: { clip, previous: null },
+        onCancel: vi.fn(),
+        onSend: vi.fn(),
+      }),
+    ),
+  );
+  await act(async () => button("voiceCapture.transcribe").click());
+  expect(host.textContent).toContain("voiceCapture.busy");
+  await act(async () => button("voiceCapture.transcribe").click());
+  expect(onText).toHaveBeenCalledWith(clip, "late");
+  expect(host.textContent).toContain("voiceCapture.unavailable");
+  expect(button("voiceCapture.send").disabled).toBe(false);
+});
+it("releases a held recording once when the microphone is ready", async () => {
+  const release = new AbortController();
+  const stop = vi.fn();
+  recording.mockImplementation(
+    (_signal, ready) => new Promise(() => ready(stop)),
+  );
+  await act(async () =>
+    root.render(
+      createElement(VoiceCaptureDialog, {
+        speech: {
+          scope: { owner: "a", account: "b" },
+          release: release.signal,
+          onText: vi.fn(),
+          auto: false,
+        },
+        onCancel: vi.fn(),
+        onSend: vi.fn(),
+      }),
+    ),
+  );
+  await act(async () => release.abort());
+  expect(stop).toHaveBeenCalledOnce();
+});
+
+it.each(["before", "pending"] as const)(
+  "does not start a held recording after release %s speech setup",
+  async (mode) => {
+    const release = new AbortController();
+    const onCancel = vi.fn();
+    let reject!: (error: Error) => void;
+    speechStart.mockReset().mockImplementation(
+      () =>
+        new Promise((_, fail) => {
+          reject = fail;
+        }),
+    );
+    if (mode === "before") release.abort();
+    await act(async () =>
+      root.render(
+        createElement(VoiceCaptureDialog, {
+          onCancel,
+          onSend: vi.fn(),
+          speech: {
+            scope: { owner: "me", account: "peer" },
+            language: "en-US",
+            onText: vi.fn(),
+            release: release.signal,
+          },
+        }),
+      ),
+    );
+    if (mode === "pending") {
+      await act(async () => release.abort());
+      await act(async () => reject(new Error("late setup failure")));
+    }
+    expect(onCancel).toHaveBeenCalledOnce();
+    expect(recording).not.toHaveBeenCalled();
+    expect(host.textContent).not.toContain("voiceCapture.startFailed");
+  },
+);
+
+it("keeps scrolled partial words in place and ignores recognizer callbacks after cancellation", async () => {
+  const file = new File(["recording"], "voice-note-1s.wav");
+  let partial!: (value: string) => void, reject!: (e: Error) => void;
+  const onText = vi.fn();
+  speechStart
+    .mockReset()
+    .mockImplementation(async (_scope, _language, _signal, update) => {
+      partial = update;
+      update("first line");
+      return {
+        replay: vi.fn(),
+        finish: () =>
+          new Promise((_, fail) => {
+            reject = fail;
+          }),
+        cancel: vi.fn(),
+      };
+    });
+  await act(async () =>
+    root.render(
+      createElement(VoiceCaptureDialog, {
+        initial: { clip: file, previous: null },
+        speech: { scope: { owner: "me", account: "peer" }, onText },
+        onCancel: vi.fn(),
+        onSend: vi.fn(),
+      }),
+    ),
+  );
+  await act(async () => button("voiceCapture.transcribe").click());
+  const words = host.querySelector<HTMLElement>("p[tabindex]")!;
+  Object.defineProperties(words, {
+    scrollHeight: { value: 200 },
+    clientHeight: { value: 40 },
+  });
+  words.scrollTop = 18;
+  words.dispatchEvent(new Event("scroll"));
+  await act(async () => partial("second line"));
+  expect(words.scrollTop).toBe(18);
+  words.scrollTop = 157;
+  words.dispatchEvent(new Event("scroll"));
+  await act(async () => partial("third line"));
+  expect(words.scrollTop).toBe(200);
+  await act(async () => button("voiceCapture.stopSpeech").click());
+  await act(async () => {
+    partial("too late");
+    reject(new Error("stale"));
+  });
+  expect(host.textContent).not.toContain("too late");
+  expect(host.textContent).not.toContain("voiceCapture.unavailable");
+  expect(onText).not.toHaveBeenCalled();
+});
+
+it("restores a linked transcript when a retake produces no clip", async () => {
+  const file = new File(["audio"], "voice-note-2s.m4a");
+  const reviewTake = vi.fn((clip: File | null) => !!clip);
+  recording.mockResolvedValueOnce(null);
+  await act(async () =>
+    root.render(
+      createElement(VoiceCaptureDialog, {
+        initial: { clip: file, previous: null },
+        speech: {
+          scope: { owner: "me", account: "peer" },
+          reviewTake,
+          onText: vi.fn(),
+        },
+        onCancel: vi.fn(),
+        onSend: vi.fn(),
+      }),
+    ),
+  );
+  await act(async () => button("voiceCapture.again").click());
+  expect(reviewTake.mock.calls).toEqual([[null], [file]]);
+  expect(host.textContent).toContain("voiceCapture.failed");
 });

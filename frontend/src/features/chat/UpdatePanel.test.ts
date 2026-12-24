@@ -15,6 +15,7 @@ import { UpdatePanel } from "./UpdatePanel";
 const mocks = vi.hoisted(() => ({
   check: vi.fn(),
   channelPreference: vi.fn(),
+  mode: vi.fn(),
   download: vi.fn(),
   cancel: vi.fn(),
   prepare: vi.fn(),
@@ -494,4 +495,34 @@ it("announces a compact retry and follows keyboard focus to the download", async
   expect(document.activeElement).toBe(
     host.querySelector("[data-testid=download-update]"),
   );
+});
+
+it("persists background mode and forwards cancellation only once to the active download", async () => {
+  mocks.mode.mockResolvedValueOnce("check");
+  await act(async () => useUpdates.setState({ mode: "manual" }));
+  const mode = Array.from(host.querySelectorAll("select")).find(
+    (s) => s.value === "manual",
+  )!;
+  await act(async () => {
+    mode.value = "check";
+    mode.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(mocks.mode).toHaveBeenCalledWith("check");
+  expect(useUpdates.getState().mode).toBe("check");
+  mocks.check.mockResolvedValueOnce(candidate);
+  await choose("nightly");
+  await click("Check for updates");
+  let fail!: (cause: Error) => void;
+  mocks.download.mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        fail = reject;
+      }),
+  );
+  await click("Download update");
+  await click("Cancel download");
+  expect(mocks.cancel).toHaveBeenCalledOnce();
+  await act(async () => fail(Error("cancelled")));
+  expect(useUpdates.getState().download).toBeNull();
+  expect(mocks.install).not.toHaveBeenCalled();
 });

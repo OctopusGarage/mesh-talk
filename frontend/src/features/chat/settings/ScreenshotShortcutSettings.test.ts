@@ -228,3 +228,23 @@ it("keeps Mac hold shortcuts independent from translation", async () => {
     "shortcuts",
   );
 });
+
+it("abandons recording on blur and only restores a shortcut on explicit request", async () => {
+  controller.settings!.draft_translation_shortcut = "";
+  await render();
+  await click("#setting-draft-translation");
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>("#setting-screenshot-hidden")!
+      .focus(),
+  );
+  expect(host.querySelector("[data-shortcut-recording]")).toBeNull();
+  expect(update).not.toHaveBeenCalled();
+  await click(
+    'button[aria-label="' + i18n.t("screenshot.shortcuts.restore") + '"]',
+  );
+  expect(update).toHaveBeenLastCalledWith(
+    { draft_translation_shortcut: "CommandOrControl+Shift+KeyL" },
+    "shortcuts",
+  );
+});

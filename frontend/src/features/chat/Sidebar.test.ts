@@ -42,7 +42,13 @@ const { chatState, policyState, serialPoll } = vi.hoisted(() => ({
       { pinned: boolean; custom_alias: string | null; hidden?: boolean }
     >,
     togglePinned: () => {},
-    setChannelHidden: () => {},
+    setChannelHidden: vi.fn(async () => {}),
+    unreadOwner: "owner",
+    markConversationRead: vi.fn(),
+    dismissPendingUnread: vi.fn(),
+    refreshRoster: vi.fn(),
+    ownershipCurrent: true,
+    setCompatibilityNotice: vi.fn(),
     setAlias: vi.fn(async () => true),
     renameChannel: vi.fn(async (): Promise<unknown> => ({ kind: "committed" })),
     runEpoch: 1,
@@ -83,8 +89,11 @@ vi.mock("react-virtuoso", () => ({
 }));
 
 vi.mock("@/store/chat", () => ({
-  useChat: (selector: (state: typeof chatState) => unknown) =>
-    selector(chatState),
+  captureChatOwnership: () => ({ current: () => chatState.ownershipCurrent }),
+  useChat: Object.assign(
+    (selector: (state: typeof chatState) => unknown) => selector(chatState),
+    { getState: () => chatState },
+  ),
   convKey: (conv: { kind: string; id: string }) => `${conv.kind}:${conv.id}`,
 }));
 vi.mock("@/store/contactPolicy", () => ({
@@ -1294,5 +1303,342 @@ it("keeps a global route failure independent of channel creation and updates", (
     );
   } finally {
     chatState.compatibilityNotice = null;
+  }
+});
+
+it("retries alias failures without issuing a shared rename and restores the focused hidden channel", async () => {
+  chatState.channels = [
+    { channel_id: "group", name: "Study", owner: "other", member_count: 2 },
+  ];
+  chatState.favorites = {
+    group: { pinned: false, custom_alias: null, hidden: true },
+  };
+  chatState.setAlias
+    .mockReset()
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce(false)
+    .mockResolvedValueOnce(true);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const render = () => act(async () => root.render(createElement(Sidebar)));
+  const click = (id: string) =>
+    act(async () =>
+      document
+        .querySelector<HTMLElement>('[data-testid="' + id + '"]')!
+        .click(),
+    );
+  try {
+    chatState.ready = false;
+    await render();
+    chatState.ready = true;
+    await render();
+    const restore = Array.from(host.querySelectorAll("button")).find(
+      (button) => button.textContent === "Restore",
+    )!;
+    chatState.setChannelHidden.mockImplementationOnce(async () => {
+      chatState.favorites = {};
+    });
+    await act(async () => {
+      restore.focus();
+      restore.click();
+    });
+    expect(chatState.setChannelHidden).toHaveBeenCalledWith("group", false);
+    await render();
+    expect(document.activeElement?.getAttribute("data-testid")).toBe(
+      "conversation-row-group",
+    );
+    await click("conversation-actions-group");
+    await click("conversation-rename-group");
+    const input = document.querySelector<HTMLInputElement>(
+      "[role=dialog] input",
+    )!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(input, "New alias");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const enter = () =>
+      act(async () => {
+        input.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+        );
+      });
+    for (let i = 0; i < 2; i++) {
+      await enter();
+      expect(
+        document.querySelector("[role=dialog] [role=alert]")?.textContent,
+      ).toContain(i18n.t("workspace.renameFailed"));
+    }
+    await enter();
+    expect(chatState.setAlias).toHaveBeenLastCalledWith("group", "New alias");
+    expect(input.isConnected).toBe(false);
+    expect(chatState.renameChannel).not.toHaveBeenCalled();
+    await click("open-profile");
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+it("routes global compatibility actions through refresh, About and dismissal", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const about = vi.fn();
+  window.addEventListener("mesh-talk:open-about", about);
+  try {
+    for (const reason of ["unreachable", "outdated"] as const) {
+      chatState.compatibilityNotice = {
+        reason,
+        retryable: true,
+        canChooseDifferentMembers: true,
+      };
+      await act(async () => root.render(createElement(Sidebar)));
+      const notice = host.querySelector(
+        '[data-testid="compatibility-summary"]',
+      )!;
+      for (const button of notice.querySelectorAll("button"))
+        await act(async () => button.click());
+    }
+    expect(chatState.refreshRoster).toHaveBeenCalled();
+    expect(about).toHaveBeenCalled();
+    expect(chatState.setCompatibilityNotice).toHaveBeenCalledWith(null);
+  } finally {
+    window.removeEventListener("mesh-talk:open-about", about);
+    chatState.compatibilityNotice = null;
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
+it("keeps blank shared names out of the host and restores the originating row after cancel", async () => {
+  chatState.channels = [
+    { channel_id: "group", name: "Study", owner: "me", member_count: 2 },
+  ];
+  const host = document.body.appendChild(document.createElement("div")),
+    root = createRoot(host);
+  const click = (id: string) =>
+    act(async () =>
+      document
+        .querySelector<HTMLButtonElement>('[data-testid="' + id + '"]')!
+        .click(),
+    );
+  const edit = async () => {
+    await click("conversation-actions-group");
+    await click("conversation-rename-group");
+    return document.querySelector<HTMLInputElement>("[role=dialog] input")!;
+  };
+  const enter = (input: HTMLInputElement) =>
+    act(async () => {
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
+    });
+  try {
+    await act(async () => root.render(createElement(Sidebar)));
+    const row = host.querySelector<HTMLElement>(
+      "[data-testid=conversation-row-group]",
+    )!;
+    row.getClientRects = () =>
+      [new DOMRect(0, 0, 100, 20)] as unknown as DOMRectList;
+    const input = await edit();
+    await enter(input);
+    expect(chatState.renameChannel).not.toHaveBeenCalled();
+    expect(input.isConnected).toBe(false);
+    await vi.waitFor(() => expect(document.activeElement).toBe(row));
+    const blank = await edit();
+    act(() => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(blank, " ");
+      blank.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await enter(blank);
+    expect(blank.isConnected).toBe(true);
+    expect(chatState.renameChannel).not.toHaveBeenCalled();
+    await act(async () =>
+      [...document.querySelectorAll<HTMLButtonElement>("[role=dialog] button")]
+        .find((b) => b.textContent === "Cancel")!
+        .click(),
+    );
+    expect(blank.isConnected).toBe(false);
+    const last = await edit();
+    await act(async () => {
+      last.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    expect(last.isConnected).toBe(false);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+it("retires the confirmation for deleting a left group when account scope changes", async () => {
+  chatState.channels = [
+    {
+      channel_id: "group",
+      name: "Study",
+      owner: "other",
+      member_count: 2,
+      left: true,
+    },
+  ];
+  const host = document.body.appendChild(document.createElement("div")),
+    root = createRoot(host);
+  const render = () => act(async () => root.render(createElement(Sidebar)));
+  try {
+    await render();
+    for (const action of ["actions", "delete"])
+      await act(async () =>
+        document
+          .querySelector<HTMLButtonElement>(
+            '[data-testid="conversation-' + action + '-group"]',
+          )!
+          .click(),
+      );
+    const dialog = document.querySelector("[role=dialog]")!;
+    expect(dialog.textContent).toContain("Study");
+    chatState.myAccountId = "replacement";
+    await render();
+    expect(dialog.isConnected).toBe(false);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    chatState.myAccountId = "my-account";
+  }
+});
+it("does not steal focus when a hidden group returns after a failed restoration", async () => {
+  chatState.channels = [
+    { channel_id: "group", name: "Study", owner: "other", member_count: 2 },
+  ];
+  chatState.favorites = {
+    group: { pinned: false, custom_alias: null, hidden: true },
+  };
+  const host = document.body.appendChild(document.createElement("div")),
+    root = createRoot(host),
+    other = document.body.appendChild(document.createElement("button"));
+  const render = () => act(async () => root.render(createElement(Sidebar)));
+  try {
+    await render();
+    const button = [...host.querySelectorAll("button")].find(
+      (b) => b.textContent === "Restore",
+    )!;
+    await act(async () => button.click());
+    await act(async () => {
+      button.focus();
+      button.click();
+    });
+    expect(button.isConnected).toBe(true);
+    chatState.setChannelHidden.mockImplementationOnce(async () => {
+      chatState.favorites = {};
+      other.focus();
+    });
+    await act(async () => button.click());
+    await render();
+    expect(document.activeElement).toBe(other);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    other.remove();
+  }
+});
+
+it("moves unread focus to a neighboring clear button or the results after the last row", async () => {
+  const host = document.body.appendChild(document.createElement("div")),
+    root = createRoot(host);
+  const initial = chatState.unread;
+  const render = () => act(async () => root.render(createElement(Sidebar)));
+  const clear = (key: string) =>
+    document.querySelector<HTMLButtonElement>(
+      '[data-testid="clear-unread-' + key + '"]',
+    )!;
+  try {
+    chatState.unread = { ...initial, ["account:" + chatState.myAccountId]: 3 };
+    chatState.pendingUnknownUnread = { stranger: 1 };
+    await render();
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>(
+          "[data-testid=unread-review-trigger]",
+        )!
+        .click(),
+    );
+    const me = "account:" + chatState.myAccountId;
+    expect(clear(me).getAttribute("aria-label")).toContain(
+      i18n.t("personal.title"),
+    );
+    await act(async () => clear(me).click());
+    expect(chatState.markConversationRead).toHaveBeenCalledWith(me);
+    expect(document.activeElement).toBe(clear("pending:stranger"));
+    chatState.unread = initial;
+    await render();
+    await act(async () => clear("pending:stranger").click());
+    expect(chatState.dismissPendingUnread).toHaveBeenCalledWith("stranger");
+    expect(document.activeElement).toBe(clear("account:alice"));
+    chatState.pendingUnknownUnread = {};
+    await render();
+    await act(async () => clear("account:alice").click());
+    expect(document.activeElement).toBe(
+      document.querySelector("[data-unread-results]"),
+    );
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    chatState.unread = initial;
+    chatState.pendingUnknownUnread = {};
+  }
+});
+it("keeps refresh failure local, retries, and ignores a rejection after ownership retires", async () => {
+  const host = document.body.appendChild(document.createElement("div")),
+    root = createRoot(host);
+  const refresh = () =>
+    act(async () =>
+      [
+        ...document.querySelectorAll<HTMLButtonElement>(
+          "[data-testid=unread-review] button",
+        ),
+      ]
+        .find((b) => b.textContent === i18n.t("unread.refresh"))!
+        .click(),
+    );
+  try {
+    await act(async () => root.render(createElement(Sidebar)));
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>(
+          "[data-testid=unread-review-trigger]",
+        )!
+        .click(),
+    );
+    const review = document.querySelector("[data-testid=unread-review]")!;
+    chatState.refreshRoster
+      .mockReset()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(undefined);
+    await refresh();
+    expect(review.textContent).toContain(i18n.t("unread.refreshFailed"));
+    await refresh();
+    expect(review.textContent).not.toContain(i18n.t("unread.refreshFailed"));
+    chatState.ownershipCurrent = false;
+    await refresh();
+    expect(chatState.refreshRoster).toHaveBeenCalledTimes(2);
+    chatState.ownershipCurrent = true;
+    chatState.refreshRoster.mockImplementationOnce(async () => {
+      chatState.ownershipCurrent = false;
+      throw new Error("retired");
+    });
+    await refresh();
+    expect(review.textContent).not.toContain(i18n.t("unread.refreshFailed"));
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    chatState.ownershipCurrent = true;
+    chatState.refreshRoster.mockReset();
   }
 });

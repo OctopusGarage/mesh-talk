@@ -540,3 +540,176 @@ it("adds two independent markets, keeps same-ID listings visible, and removes on
     localStorage.clear();
   }
 });
+
+it.each([
+  "loading",
+  "downloading",
+  "retired",
+  "retired-error",
+  "installed",
+] as const)(
+  "checks authority again when a market request is %s",
+  async (stage) => {
+    const { finishDownload, fetchPack } = mockMarketDownload();
+    const prior = state.packs;
+    state.packs = [];
+    const markets = await import("./usePackMarketplaces");
+    const useBrowser = markets.useMarketplaceBrowser;
+    let available = true;
+    const browse = vi
+      .spyOn(markets, "useMarketplaceBrowser")
+      .mockImplementation(function useTestBrowser() {
+        const browser = useBrowser();
+        return {
+          ...browser,
+          registry: { ...browser.registry, current: () => available },
+        };
+      });
+    const host = document.createElement("div"),
+      root = createRoot(host);
+    let finish!: () => void;
+    const waiting = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    state.load.mockReturnValueOnce(waiting);
+    try {
+      await act(async () =>
+        root.render(createElement(PackManager, { kind: "theme" })),
+      );
+      const install = [...host.querySelectorAll("button")].find(
+        (b) => b.textContent === "packs.install",
+      )!;
+      await act(async () => install.click());
+      if (stage === "loading") available = false;
+      if (stage === "retired") state.generation++;
+      await act(async () => finish());
+      if (
+        stage === "downloading" ||
+        stage === "installed" ||
+        stage === "retired-error"
+      ) {
+        expect(fetchPack).toHaveBeenCalledTimes(2);
+        if (stage === "downloading") available = false;
+        else
+          state.install.mockImplementationOnce(async () => {
+            state.generation++;
+            if (stage === "retired-error") throw new Error("old error");
+          });
+        await finishDownload();
+      } else expect(fetchPack).toHaveBeenCalledOnce();
+      if (!available)
+        expect(host.textContent).toContain("packs.marketUnavailable");
+      else expect(host.textContent).not.toContain("packs.marketUnavailable");
+      expect(state.install).toHaveBeenCalledTimes(
+        stage === "installed" || stage === "retired-error" ? 1 : 0,
+      );
+      expect(host.textContent).not.toContain("old error");
+    } finally {
+      await act(async () => root.unmount());
+      browse.mockRestore();
+      state.packs = prior;
+    }
+  },
+);
+
+it("restores the remove button on cancel and leaves unrelated focus in place", async () => {
+  const { listing } = mockMarketDownload();
+  const prior = state.packs;
+  state.packs = [listing];
+  const host = document.body.appendChild(document.createElement("div")),
+    root = createRoot(host);
+  const other = document.body.appendChild(document.createElement("button"));
+  try {
+    await act(async () =>
+      root.render(createElement(PackManager, { kind: "theme" })),
+    );
+    const remove = host.querySelector<HTMLButtonElement>(
+      '[aria-label="packs.remove Example"]',
+    )!;
+    for (const target of [remove, other]) {
+      await act(async () => remove.click());
+      const cancel = host.querySelector<HTMLButtonElement>(
+        "[role=group] button",
+      )!;
+      if (target === other) other.focus();
+      await act(async () => cancel.click());
+      expect(document.activeElement).toBe(target);
+    }
+    expect(state.packs).toContain(listing);
+  } finally {
+    await act(async () => root.unmount());
+    state.packs = prior;
+    host.remove();
+    other.remove();
+  }
+});
+
+it("restores an edited source preview only during its owner session and clears it on removal", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const { MarketplaceSourceControls } =
+    await import("./MarketplaceSourceControls");
+  const { MarketplaceDrafts } = await import("./usePackMarketplaces");
+  const drafts = new Map<string, import("./usePackMarketplaces").SourceDraft>();
+  const source = { id: "mine", url: "https://assets.example/catalog.json" };
+  const remove = vi.fn(),
+    save = vi.fn(),
+    setFilter = vi.fn();
+  const browser = {
+    registry: { sources: [source], remove, save },
+    scope: { owner: "alice", account: "a", session: "1" },
+    section: "packs",
+    filter: "",
+    setFilter,
+  } as unknown as import("./usePackMarketplaces").MarketplaceBrowser;
+  const key = JSON.stringify(["alice", "a", "1", "packs"]);
+  let current = true;
+  drafts.set(key, {
+    link: source.url,
+    editing: source,
+    preview: { source, replacing: source, current: () => current, entries: [] },
+  });
+  const host = document.body.appendChild(document.createElement("div")),
+    root = createRoot(host);
+  const other = document.body.appendChild(document.createElement("button"));
+  const click = (label: string) =>
+    act(async () =>
+      [...host.querySelectorAll("button")]
+        .find((b) => b.textContent === label)!
+        .click(),
+    );
+  const render = () =>
+    act(async () =>
+      root.render(
+        createElement(
+          MarketplaceDrafts.Provider,
+          { value: drafts },
+          createElement(MarketplaceSourceControls, { browser }),
+        ),
+      ),
+    );
+  try {
+    await render();
+    expect(host.textContent).toContain("packs.marketPreviousLink");
+    current = false;
+    await click("packs.marketSaveLink");
+    expect(save).not.toHaveBeenCalled();
+    await act(async () => root.render(null));
+    current = true;
+    await render();
+    await click("packs.marketRemoveSource");
+    other.focus();
+    await click("common.cancel");
+    expect(document.activeElement).toBe(other);
+    expect(remove).not.toHaveBeenCalled();
+    await click("packs.marketRemoveSource");
+    await click("packs.confirmRemoveSource");
+    expect(remove).toHaveBeenCalledWith(source);
+    expect(setFilter).not.toHaveBeenCalled();
+    expect(host.querySelector("input")!.value).toBe("");
+    expect(drafts.size).toBe(0);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    other.remove();
+  }
+});

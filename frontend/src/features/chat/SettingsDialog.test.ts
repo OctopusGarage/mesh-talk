@@ -64,10 +64,19 @@ vi.mock("./settings/NotificationSettings", () => {
   loaded.push("NotificationSettings");
   return {
     NotificationSettings: () =>
-      createElement("input", {
-        "data-testid": "NotificationSettings",
-        id: "setting-launch-at-login",
-      }),
+      createElement(
+        "div",
+        null,
+        createElement("input", {
+          "data-testid": "NotificationSettings",
+          id: "setting-calls",
+        }),
+        createElement("select", { id: "setting-ringtone" }),
+        createElement("button", {
+          id: "setting-media-device-check",
+          disabled: true,
+        }),
+      ),
   };
 });
 vi.mock("./settings/NetworkSettings", () => {
@@ -91,11 +100,28 @@ vi.mock("./settings/NetworkSettings", () => {
 vi.mock("./settings/SecuritySettings", () => {
   loaded.push("SecuritySettings");
   return {
-    SecuritySettings: () =>
-      createElement("input", {
-        "data-testid": "SecuritySettings",
-        id: "setting-launch-at-login",
-      }),
+    SecuritySettings: ({
+      onDraftChange,
+      presetDraft,
+      onVisibility,
+    }: import("./settings/loadSettingsPage").SettingsPageProps) =>
+      createElement(
+        "div",
+        {},
+        createElement("input", {
+          "data-testid": "SecuritySettings",
+          id: "setting-launch-at-login",
+        }),
+        createElement(
+          "button",
+          { id: "change-preset", onClick: () => onDraftChange("strict") },
+          presetDraft ?? "none",
+        ),
+        createElement("button", {
+          id: "open-visibility",
+          onClick: onVisibility,
+        }),
+      ),
   };
 });
 vi.mock("./settings/LocalAgentSettings", () => {
@@ -111,11 +137,33 @@ vi.mock("./settings/LocalAgentSettings", () => {
 vi.mock("./settings/FileSettings", () => {
   loaded.push("FileSettings");
   return {
-    FileSettings: () =>
-      createElement("input", {
-        "data-testid": "FileSettings",
-        id: "setting-launch-at-login",
-      }),
+    FileSettings: ({
+      onLimitDraft,
+      onLimitSaving,
+    }: import("./settings/loadSettingsPage").SettingsPageProps) =>
+      createElement(
+        "div",
+        { "data-testid": "FileSettings" },
+        createElement("input", { id: "setting-launch-at-login" }),
+        createElement("button", {
+          id: "setting-attachment-receive",
+          disabled: true,
+          "aria-busy": "true",
+        }),
+        createElement("button", { id: "setting-download-folder" }),
+        createElement("button", {
+          id: "limit-saving",
+          onClick: () => onLimitSaving?.(true),
+        }),
+        createElement("button", {
+          id: "limit-idle",
+          onClick: () => onLimitSaving?.(false),
+        }),
+        createElement("button", {
+          id: "edit-limit",
+          onClick: () => onLimitDraft?.("42"),
+        }),
+      ),
   };
 });
 vi.mock("./settings/HistorySettings", () => {
@@ -426,4 +474,278 @@ it("shares an in-flight category import between navigation and activation", asyn
   const second = loadSettingsPage("privacy");
   expect(second).toBe(first);
   await first;
+});
+
+it("resumes focus on the requested receipt setting only if the loading fallback still owns focus", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const scroll = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = vi.fn();
+  const render = (open: boolean, controlId: string) =>
+    act(async () =>
+      root.render(
+        createElement<NonNullable<Parameters<typeof SettingsDialog>[0]>>(
+          SettingsDialog,
+          { open, initialTarget: { category: "files", controlId } },
+        ),
+      ),
+    );
+  try {
+    for (const moved of [false, true]) {
+      await render(false, "setting-attachment-receive");
+      await render(true, "setting-attachment-receive");
+      const target = document.querySelector<HTMLButtonElement>(
+        "#setting-attachment-receive",
+      )!;
+      const other = document.querySelector<HTMLButtonElement>(
+        "#setting-download-folder",
+      )!;
+      expect(target.disabled).toBe(true);
+      if (moved) other.focus();
+      await act(async () => {
+        target.disabled = false;
+      });
+      expect(document.activeElement).not.toBe(target);
+      await act(async () => {
+        target.disabled = false;
+        target.setAttribute("aria-busy", "false");
+      });
+      expect(document.activeElement).toBe(moved ? other : target);
+    }
+    await render(true, "setting-download-folder");
+    await render(true, "setting-ringtone");
+    expect(document.activeElement?.id).toBe("setting-calls");
+    Object.assign(controller, { settings: null });
+    await render(true, "setting-media-device-check");
+    Object.assign(controller, { settings: { calls_enabled: true } });
+    await render(false, "setting-media-device-check");
+    await render(true, "setting-media-device-check");
+    expect(document.activeElement?.id).toBe("settings-nav-notifications");
+    await render(true, "setting-download-folder");
+    await render(true, "setting-ringtone");
+    expect(document.activeElement?.id).toBe("setting-ringtone");
+    Object.assign(controller, { settings: {} });
+    await render(true, "setting-download-folder");
+    await render(true, "setting-voice-relay");
+    expect(document.activeElement?.id).toBe("setting-calls");
+  } finally {
+    Object.assign(controller, { settings: {} });
+    act(() => root.unmount());
+    host.remove();
+    Element.prototype.scrollIntoView = scroll;
+    vi.unstubAllGlobals();
+  }
+});
+it("keeps unsaved file limits when dismissal is canceled and discards only on confirmation", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const close = vi.fn();
+  try {
+    await act(async () =>
+      root.render(
+        createElement<NonNullable<Parameters<typeof SettingsDialog>[0]>>(
+          SettingsDialog,
+          {
+            open: true,
+            onOpenChange: close,
+            initialTarget: { category: "files" },
+          },
+        ),
+      ),
+    );
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>("#edit-limit")!.click(),
+    );
+    const escape = async () =>
+      act(async () => {
+        document.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Escape",
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      });
+    const click = (label: string) =>
+      act(async () =>
+        Array.from(document.querySelectorAll("button"))
+          .find((b) => b.textContent === label)!
+          .click(),
+      );
+    await escape();
+    expect(document.body.textContent).toContain("notes.discardPrompt");
+    await click("common.cancel");
+    expect(close).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("deviceSettings.unsavedLimit");
+    await escape();
+    await click("notes.discard");
+    expect(close).toHaveBeenCalledWith(false);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+it("returns to the download control after retrying a failed readback", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const scroll = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = vi.fn();
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const render = () =>
+    act(async () =>
+      root.render(
+        createElement<NonNullable<Parameters<typeof SettingsDialog>[0]>>(
+          SettingsDialog,
+          { open: true, initialTarget: { category: "files" } },
+        ),
+      ),
+    );
+  const initial = controller.settings;
+  const retry = vi.spyOn(controller, "reload");
+  try {
+    await render();
+    document.getElementById("settings-category-panel")!.focus();
+    Object.assign(controller, {
+      settings: null,
+      loadError: { kind: "refresh", detail: "offline" },
+    });
+    await render();
+    const button = document.querySelector<HTMLButtonElement>(
+      "[data-testid=settings-error] button",
+    )!;
+    await act(async () => button.click());
+    expect(retry).toHaveBeenCalledOnce();
+    Object.assign(controller, { settings: {}, loadError: null });
+    await render();
+    expect(document.activeElement?.id).toBe("setting-download-folder");
+    const nav = document.querySelector<HTMLButtonElement>(
+      "[data-testid=settings-nav-files]",
+    )!;
+    nav.focus();
+    Object.assign(controller, {
+      settings: null,
+      loadError: { kind: "refresh", detail: "offline" },
+    });
+    await render();
+    expect(document.activeElement).toBe(nav);
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>(
+          "[data-testid=settings-error] button",
+        )!
+        .click(),
+    );
+    Object.assign(controller, { settings: {}, loadError: null });
+    await render();
+    expect(document.activeElement).toBe(nav);
+    Object.assign(controller, {
+      settings: null,
+      loadError: { kind: "load", detail: "offline" },
+    });
+    await render();
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>(
+          "[data-testid=settings-error] button",
+        )!
+        .click(),
+    );
+    expect(retry).toHaveBeenCalledTimes(3);
+  } finally {
+    Object.assign(controller, { settings: initial, loadError: null });
+    retry.mockRestore();
+    act(() => root.unmount());
+    host.remove();
+    Element.prototype.scrollIntoView = scroll;
+    vi.unstubAllGlobals();
+  }
+});
+
+it("guards pending limit and privacy saves, then dismisses once the preset is acknowledged", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.body.appendChild(document.createElement("div")),
+    root = createRoot(host),
+    close = vi.fn();
+  const scroll = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = vi.fn();
+  const show = (
+    category: "privacy" | "files" | "notifications",
+    controlId?: string,
+  ) =>
+    act(async () =>
+      root.render(
+        createElement<NonNullable<Parameters<typeof SettingsDialog>[0]>>(
+          SettingsDialog,
+          {
+            open: true,
+            onOpenChange: close,
+            initialTarget: { category, controlId },
+          },
+        ),
+      ),
+    );
+  const click = (id: string) =>
+    act(async () => document.getElementById(id)!.click());
+  const escape = (isComposing = false) =>
+    act(async () => {
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+          isComposing,
+        }),
+      );
+    });
+  const original = { ...controller };
+  try {
+    await show("files");
+    await click("limit-saving");
+    await escape();
+    expect(close).not.toHaveBeenCalled();
+    await click("limit-idle");
+    await escape(true);
+    await act(async () => {
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          keyCode: 229,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    expect(close).not.toHaveBeenCalled();
+    await show("privacy");
+    await click("change-preset");
+    expect(document.getElementById("change-preset")!.textContent).toBe(
+      "strict",
+    );
+    Object.assign(controller, { saving: true, savingCategory: "privacy" });
+    await show("privacy");
+    await escape();
+    expect(close).not.toHaveBeenCalled();
+    Object.assign(controller, {
+      saving: false,
+      settings: { privacy_level: "strict" },
+    });
+    await show("privacy");
+    expect(document.getElementById("change-preset")!.textContent).toBe("none");
+    await click("open-visibility");
+    expect(
+      document.querySelector('[data-testid="settings-page-connection"]'),
+    ).toBeTruthy();
+    await escape();
+    expect(close).toHaveBeenCalledWith(false);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    Object.assign(controller, original);
+    Reflect.deleteProperty(controller, "savingCategory");
+    Element.prototype.scrollIntoView = scroll;
+    vi.unstubAllGlobals();
+  }
 });

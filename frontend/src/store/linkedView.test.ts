@@ -2156,3 +2156,94 @@ it.each(["pause", "close", "retire"] as const)(
     expect(vi.getTimerCount()).toBe(0);
   },
 );
+
+it.each([
+  "audio",
+  "multiple",
+  "retired",
+  "ended",
+  "mute",
+  "duringIce",
+  "duringReplace",
+  "duringRemote",
+])(
+  "does not send a late or unsupported attended answer (%s)",
+  async (stage) => {
+    const { video, close } = mockConnection();
+    const { source } = prepareCapture();
+    const view = host();
+    if (stage === "audio") video.receiver.track.kind = "audio";
+    if (stage === "duringIce")
+      vi.mocked(calls.iceServers).mockImplementationOnce(async () => {
+        view.close("ended");
+        return [];
+      });
+    if (stage === "duringReplace")
+      video.sender.replaceTrack.mockImplementationOnce(() =>
+        view.close("ended"),
+      );
+    if (stage === "multiple" || stage === "duringRemote") {
+      const Base = RTCPeerConnection;
+      vi.stubGlobal(
+        "RTCPeerConnection",
+        class extends Base {
+          constructor() {
+            super();
+            if (stage === "multiple")
+              Object.assign(this, { getTransceivers: () => [video, video] });
+            else
+              Object.assign(this, {
+                setRemoteDescription: async () => view.close("ended"),
+              });
+          }
+        },
+      );
+    }
+    if (stage === "retired" || stage === "ended" || stage === "mute")
+      vi.mocked(gatherComplete).mockImplementationOnce(async () => {
+        if (stage === "retired") view.close("ended");
+        if (stage === "ended") source.readyState = "ended";
+        if (stage === "mute")
+          (source as unknown as MediaStreamTrack).onmute?.call(
+            source as unknown as MediaStreamTrack,
+            new Event("mute"),
+          );
+        return "late";
+      });
+    expect(view.start()).toBe(true);
+    frame();
+    await view.approve();
+    await view.approve();
+    expect(picker).toHaveBeenCalledOnce();
+    expect(
+      vi
+        .mocked(calls.signal)
+        .mock.calls.some(([, payload]) => payload.includes('"answer"')),
+    ).toBe(false);
+    expect(close).toHaveBeenCalledTimes(stage === "duringIce" ? 0 : 1);
+    expect(stop).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);
+
+it("reports negotiation failure after verification without verifying twice", async () => {
+  mockConnection();
+  const verify = vi.spyOn(linkedInput, "verifyController").mockResolvedValue();
+  vi.mocked(calls.iceServers).mockRejectedValueOnce(Error("offline"));
+  const view = new LinkedView(
+    "viewer",
+    "owner",
+    false,
+    update,
+    undefined,
+    true,
+  );
+  expect(view.start()).toBe(true);
+  await view.verify();
+  await view.verify();
+  expect(verify).toHaveBeenCalledOnce();
+  expect(update).toHaveBeenLastCalledWith(
+    expect.objectContaining({ phase: "failed" }),
+  );
+  expect(vi.getTimerCount()).toBe(0);
+});

@@ -217,3 +217,76 @@ it("cancels attachment export without writing, then exports the exact message in
     "/tmp/export.bin",
   );
 });
+
+it("zooms forwarded images, keeps movies playable, and releases every embedded attachment on close", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const attachments = [
+    { name: "frame.png", mime: "image/png", bytes: [1] },
+    { name: "movie.mp4", mime: "video/mp4", bytes: [2] },
+    { name: "empty.jpg", mime: "image/jpeg", bytes: [] },
+    { name: "note.txt", mime: "text/plain", bytes: [3] },
+  ];
+  await act(async () =>
+    root.render(
+      createElement(ForwardedCollectionPreview, {
+        collection: {
+          title: "Archive",
+          messages: attachments.map((attachment, i) => ({
+            sender_id: "a",
+            sender_name: "Alice",
+            wall_clock: i + 1,
+            text: "",
+            sticker: null,
+            attachment,
+          })),
+        },
+      }),
+    ),
+  );
+  await act(async () => host.querySelector("button")!.click());
+  expect(document.querySelector("video")?.controls).toBe(true);
+  expect(document.body.textContent).toContain("empty.jpg");
+  expect(document.body.textContent).toContain("note.txt");
+  await act(async () =>
+    document.querySelector("img[alt='frame.png']")!.closest("button")!.click(),
+  );
+  const stage = document.querySelector<HTMLElement>(
+    '[data-testid="forwarded-image-stage"]',
+  )!;
+  const img = stage.querySelector("img")!;
+  vi.spyOn(stage, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 320, 240),
+  );
+  Object.defineProperties(img, {
+    clientWidth: { value: 320 },
+    clientHeight: { value: 240 },
+  });
+  const zoom = async (label: string) =>
+    act(async () =>
+      document
+        .querySelector<HTMLButtonElement>(
+          'button[aria-label="files.' + label + '"]',
+        )!
+        .click(),
+    );
+  await zoom("zoomIn");
+  expect(img.style.transform).toContain("scale(1.25)");
+  await zoom("zoomOut");
+  expect(img.style.transform).toContain("scale(1)");
+  await zoom("zoomIn");
+  await act(async () =>
+    document
+      .querySelector<HTMLButtonElement>('button[title="files.fitToWindow"]')!
+      .click(),
+  );
+  expect(img.style.transform).toContain("scale(1)");
+  await act(async () => root.render(null));
+  expect(URL.revokeObjectURL).toHaveBeenCalledTimes(4);
+  vi.restoreAllMocks();
+});

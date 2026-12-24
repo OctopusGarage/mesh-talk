@@ -50,6 +50,26 @@ it("keeps the labeled field and only commits a current enabled choice once", asy
     expect(field.value).toBe("a");
     expect(rows()).toHaveLength(0);
     await act(async () => field.click());
+    await act(async () => rows()[0].click());
+    expect(change).toHaveBeenCalledOnce();
+    const key = async (key: string) =>
+      act(async () => {
+        field.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+      });
+    await key("ArrowLeft");
+    expect(rows()).toHaveLength(0);
+    await key("ArrowUp");
+    expect(rows()).toHaveLength(3);
+    field.options[2].disabled = true;
+    await act(async () => rows()[2].click());
+    expect(change).toHaveBeenCalledOnce();
+    await act(async () => field.click());
     await render("new", true);
     expect(rows()).toHaveLength(0);
     expect(ref.current).toBe(field);

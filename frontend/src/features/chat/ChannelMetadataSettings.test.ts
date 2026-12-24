@@ -429,3 +429,64 @@ it("retains unpublished text on cancel within the same authorized group", async 
   expect(host.querySelector("textarea")?.value).toBe("Unpublished");
   expect(mocks.api.setChannelAnnouncement).not.toHaveBeenCalled();
 });
+
+it("removes only the confirmed cover revision", async () => {
+  mocks.api.channelMetadata.mockResolvedValueOnce({
+    ...empty(),
+    cover: { content: "data:image/png;base64,AAAA", revision: "photo" },
+  });
+  mocks.api.setChannelCover.mockResolvedValueOnce(empty());
+  await render();
+  await click("Remove group photo");
+  await click("Cancel");
+  expect(mocks.api.setChannelCover).not.toHaveBeenCalled();
+  await click("Remove group photo");
+  await click("Remove");
+  expect(mocks.api.setChannelCover).toHaveBeenCalledWith(
+    "owner",
+    "account",
+    "group",
+    null,
+    "photo",
+  );
+  expect(host.textContent).not.toContain("Remove group photo");
+});
+
+it("reviews a stale draft against the latest publication before discarding it", async () => {
+  const onDraft = vi.fn();
+  mocks.api.channelMetadata.mockResolvedValueOnce({
+    ...empty(),
+    announcement: {
+      content: "Newer",
+      revision: "recent",
+      author: "account",
+      authored_at: 1,
+    },
+  });
+  await act(async () =>
+    root.render(
+      createElement(ChannelMetadataSettings, {
+        channelId: "group",
+        canManage: true,
+        initialDraft: { text: "Mine", revision: "old" },
+        onDraft,
+      }),
+    ),
+  );
+  await click("Resume announcement draft");
+  await click("Review my draft against this version");
+  expect(onDraft).toHaveBeenLastCalledWith({
+    text: "Mine",
+    revision: "recent",
+  });
+  expect(host.querySelector("textarea")?.value).toBe("Mine");
+  await click("Cancel");
+  await click("Discard changes");
+  await click("Discard changes");
+  expect(onDraft).toHaveBeenLastCalledWith();
+  await click("Delete announcement");
+  await click("Cancel");
+  expect(document.activeElement?.textContent).toBe("Delete announcement");
+  expect(host.textContent).toContain("Newer");
+  expect(mocks.api.setChannelAnnouncement).not.toHaveBeenCalled();
+});

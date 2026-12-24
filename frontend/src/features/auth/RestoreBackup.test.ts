@@ -498,3 +498,21 @@ it.each(["key", "account", "date"])(
     expect(byId<HTMLButtonElement>("restore-commit").disabled).toBe(true);
   },
 );
+
+it("keeps an unchanged Drive selection but retires the key after archive replacement", async () => {
+  await drive();
+  await select("drive-backup", "second");
+  await input("restore-key", "secret");
+  await click("drive.load");
+  expect(byId<HTMLInputElement>("restore-key").value).toBe("secret");
+  mocks.invoke.mockResolvedValueOnce([
+    archives[0],
+    { ...archives[1], checksum: "replacement" },
+  ]);
+  await click("drive.load");
+  expect(host.textContent).toContain("recovery.archiveChanged");
+  expect(byId("restore-key")).toBeNull();
+  await select("drive-backup", "second");
+  expect(byId<HTMLInputElement>("restore-key").value).toBe("");
+  expect(byId<HTMLButtonElement>("restore-inspect").disabled).toBe(true);
+});

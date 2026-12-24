@@ -282,3 +282,60 @@ it("does not share text with an older controller", async () => {
   expect(useVisitClipboard.getState().send).toBeUndefined();
   control.close();
 });
+
+it.each([
+  null,
+  "{",
+  "x".repeat(6401),
+  JSON.stringify({ padding: "x".repeat(513) }),
+  JSON.stringify({ epoch: 1 }),
+  JSON.stringify({ epoch: "short" }),
+])(
+  "retires invalid control frames before native delivery (case %#)",
+  async (data) => {
+    const { channel, failed, ready } = endpoint("controller");
+    const receive = channel.onmessage!;
+    receive.call(channel, new MessageEvent("message", { data }));
+    receive.call(channel, new MessageEvent("message", { data }));
+    expect(failed).toHaveBeenCalledOnce();
+    expect(ready).not.toHaveBeenCalled();
+    expect(channel.close).toHaveBeenCalledOnce();
+    expect(linkedInput.deliver).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);
+it.each(["closed", "buffered", "throw"])(
+  "does not activate control when the challenge response is %s",
+  async (mode) => {
+    const { channel, send, failed, ready } = endpoint("controller");
+    if (mode === "closed") Object.assign(channel, { readyState: "closed" });
+    if (mode === "buffered") Object.assign(channel, { bufferedAmount: 8193 });
+    if (mode === "throw")
+      send.mockImplementation(() => {
+        throw Error("closed");
+      });
+    channel.onmessage!.call(
+      channel,
+      new MessageEvent("message", {
+        data: JSON.stringify({ epoch: crypto.randomUUID() }),
+      }),
+    );
+    expect(failed).toHaveBeenCalledOnce();
+    expect(ready).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);
+it("ends the visit on native delivery rejection and discards queued input", async () => {
+  const { receive, failed, ready } = host();
+  await vi.advanceTimersByTimeAsync(1);
+  vi.mocked(linkedInput.deliver).mockRejectedValueOnce(
+    Error("permission revoked"),
+  );
+  receive(1);
+  receive(2);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(linkedInput.deliver).toHaveBeenCalledTimes(2);
+  expect(failed).toHaveBeenCalledOnce();
+  expect(ready).not.toHaveBeenCalled();
+  expect(vi.getTimerCount()).toBe(0);
+});

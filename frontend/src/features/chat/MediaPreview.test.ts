@@ -6,10 +6,12 @@ import { saveAttachment } from "@/lib/attachmentSave";
 import type { FileStatus } from "@/lib/types";
 
 const state = vi.hoisted(() => ({
+  motion: false,
   mac: true,
   current: true,
   session: 0,
   scrolling: false,
+  onExit: undefined as undefined | (() => void),
   confirm: false,
   url: "blob:ordinary-image" as string | null,
   originalUrl: undefined as string | null | undefined,
@@ -54,14 +56,23 @@ vi.mock("framer-motion", () => {
       ),
     );
   return {
-    AnimatePresence: ({ children }: { children: ReactNode }) => children,
+    AnimatePresence: ({
+      children,
+      onExitComplete,
+    }: {
+      children: ReactNode;
+      onExitComplete?: () => void;
+    }) => {
+      if (onExitComplete) state.onExit = onExitComplete;
+      return children;
+    },
     motion: { div: element("div"), img: element("img") },
   };
 });
 vi.mock("@/lib/platform", () => ({ isMacOverlay: () => state.mac }));
 vi.mock("@/lib/motion", () => ({
   ease: [0, 0, 1, 1],
-  useMotionOK: () => false,
+  useMotionOK: () => state.motion,
 }));
 vi.mock("@/lib/attachmentSave", async (original) => ({
   ...(await original<typeof import("@/lib/attachmentSave")>()),
@@ -173,6 +184,8 @@ beforeEach(() => {
   state.videoFailed = false;
   state.savedPath = undefined;
   state.reveal.mockReset().mockResolvedValue(undefined);
+  state.onExit = undefined;
+  state.motion = false;
   state.mac = true;
   state.current = true;
   state.scrolling = false;
@@ -1845,11 +1858,27 @@ it("copies unchanged OCR text and keeps keyboard traversal inside review", async
   expect(copy.disabled).toBe(false);
   await act(async () => copy.click());
   expect(state.writeText).toHaveBeenCalledWith(area.value);
+  vi.spyOn(panel, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 40, 300, 120),
+  );
+  vi.spyOn(area, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 15, 100, 80),
+  );
+  vi.spyOn(copy, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 160, 100, 30),
+  );
   area.focus();
   await previewKey(area, "Tab");
   expect(document.activeElement).toBe(copy);
+  expect(panel.scrollTop).toBe(30);
   await previewKey(copy, "Tab", { shiftKey: true });
   expect(document.activeElement).toBe(area);
+  expect(panel.scrollTop).toBe(5);
+  vi.mocked(copy.getBoundingClientRect).mockReturnValue(
+    new DOMRect(0, 60, 100, 30),
+  );
+  await previewKey(area, "Tab");
+  expect(panel.scrollTop).toBe(5);
   await act(async () => {
     Object.getOwnPropertyDescriptor(
       HTMLTextAreaElement.prototype,
@@ -2130,6 +2159,13 @@ it("reports a failed full-image copy and allows retry without copying recognized
   expect(host.querySelector('[role="alert"]')?.textContent).toContain(
     "common.copyFailed",
   );
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>("[data-copy-error] button")!.click(),
+  );
+  expect(
+    document.activeElement ===
+      host.querySelector('button[aria-label="common.close"]'),
+  ).toBe(true);
   await choose();
   expect(copy).toHaveBeenLastCalledWith(
     image,
@@ -2181,4 +2217,135 @@ it("allows OCR retry after an empty scan and rejects dragging or copying without
   } finally {
     vi.useRealTimers();
   }
+});
+
+it.each(["reverse", "moved", "finished", "clipped", "hidden", "cropped"])(
+  "animates only a visible unchanged thumbnail on return (%s)",
+  async (mode) => {
+    state.motion = true;
+    const cancel = vi.fn(),
+      updatePlaybackRate = vi.fn();
+    const animate = vi.fn(function (this: HTMLElement, _frames: Keyframe[]) {
+      return {
+        playState: "running",
+        effect: { target: this },
+        cancel,
+        updatePlaybackRate,
+        currentTime: 0,
+        playbackRate: 1,
+      };
+    });
+    const previous = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "animate",
+    );
+    Object.defineProperty(HTMLElement.prototype, "animate", {
+      configurable: true,
+      value: animate,
+    });
+    try {
+      let left = 40;
+      vi.spyOn(
+        HTMLElement.prototype,
+        "getBoundingClientRect",
+      ).mockImplementation(function (this: HTMLElement) {
+        return this.matches('[data-testid="file-image"]')
+          ? new DOMRect(left, 40, 80, 60)
+          : new DOMRect(0, 0, 800, 600);
+      });
+      vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(
+        800,
+      );
+      vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(
+        600,
+      );
+      await renderImage();
+      const image = host.querySelector<HTMLImageElement>(
+        '[data-testid="file-image"]',
+      )!;
+      Object.defineProperty(image, "complete", { value: true });
+      await loadImage(image);
+      const trigger = host.querySelector<HTMLButtonElement>(
+        'button[aria-label="files.viewFullSize"]',
+      )!;
+      await act(async () => trigger.click());
+      expect(animate.mock.calls[0]?.[0]).toEqual([
+        { transform: "translate(-320px, -230px) scale(0.1)" },
+        { transform: "none" },
+      ]);
+      const opening = animate.mock.results[0].value;
+      if (mode === "moved") left = 60;
+      if (mode === "finished") opening.playState = "finished";
+      if (mode === "clipped") left = innerWidth + 20;
+      if (mode === "hidden") image.setAttribute("aria-hidden", "true");
+      if (mode === "cropped") {
+        trigger.style.overflowX = "hidden";
+        Object.defineProperty(trigger, "getBoundingClientRect", {
+          value: () => new DOMRect(0, 0, 20, 20),
+        });
+      }
+      await act(async () =>
+        host
+          .querySelector<HTMLButtonElement>(
+            'button[aria-label="common.close"]',
+          )!
+          .click(),
+      );
+      if (mode === "reverse") {
+        expect(updatePlaybackRate).toHaveBeenCalledWith(-1.5);
+        expect(animate).toHaveBeenCalledOnce();
+        state.onExit!();
+        expect(cancel).toHaveBeenCalledOnce();
+        state.onExit!();
+        expect(cancel).toHaveBeenCalledOnce();
+      } else if (mode === "finished") {
+        expect(animate).toHaveBeenCalledTimes(2);
+        expect(animate.mock.results[1].value).toMatchObject({
+          currentTime: 220,
+          playbackRate: -1.5,
+        });
+      } else {
+        expect(cancel).toHaveBeenCalled();
+        expect(updatePlaybackRate).not.toHaveBeenCalled();
+      }
+    } finally {
+      if (previous)
+        Object.defineProperty(HTMLElement.prototype, "animate", previous);
+      else Reflect.deleteProperty(HTMLElement.prototype, "animate");
+    }
+  },
+);
+
+it("scrolls clipped toolbar buttons into view as keyboard focus moves both ways", async () => {
+  await openSelectableImage();
+  const bar = host.querySelector<HTMLElement>("[data-preview-bar]")!;
+  const buttons = bar.querySelectorAll<HTMLButtonElement>(
+    'button:not(:disabled):not([tabindex="-1"])',
+  );
+  vi.spyOn(bar, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(80, 0, 200, 40),
+  );
+  vi.spyOn(buttons[0], "getBoundingClientRect").mockReturnValue(
+    new DOMRect(60, 0, 30, 30),
+  );
+  vi.spyOn(buttons[1], "getBoundingClientRect").mockReturnValue(
+    new DOMRect(290, 0, 30, 30),
+  );
+  buttons[0].focus();
+  await previewKey(buttons[0], "Tab");
+  expect(document.activeElement === buttons[1]).toBe(true);
+  expect(bar.scrollLeft).toBe(40);
+  await previewKey(buttons[1], "Tab", { shiftKey: true });
+  expect(bar.scrollLeft).toBe(20);
+});
+
+it("reveals a previously saved oversize video without trying to download it again", async () => {
+  state.savedPath = "/tmp/saved-video.mp4";
+  await renderClip(51 * 1024 * 1024);
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[data-testid="media-fallback-save"]')!
+      .click(),
+  );
+  expect(state.reveal).toHaveBeenCalledWith(state.savedPath);
 });

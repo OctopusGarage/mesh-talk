@@ -1018,7 +1018,12 @@ it("closes the selection picker before its editor on Escape", async () => {
     });
   for (const field of document.querySelectorAll("select")) {
     await act(async () => field.click());
-    expect(document.querySelector('[role="menu"]')).not.toBeNull();
+    const menu = document.querySelector('[role="menu"]')!;
+    expect(menu).not.toBeNull();
+    await act(async () => {
+      menu.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    });
+    expect(close).not.toHaveBeenCalled();
     await escape();
     expect(document.querySelector('[role="menu"]')).toBeNull();
     expect(close).not.toHaveBeenCalled();
@@ -1026,4 +1031,363 @@ it("closes the selection picker before its editor on Escape", async () => {
   await escape();
   expect(close).toHaveBeenCalledTimes(1);
   invoke.mockRestore();
+});
+
+it("handles hidden and scrolled selection anchors and refuses to overwrite a moved selection", async () => {
+  const api = await import("@tauri-apps/api/core");
+  vi.mocked(api.invoke).mockReset().mockResolvedValue([0, "translated"]);
+  await act(async () =>
+    root.render(
+      createElement(Composer, {
+        onSend: vi.fn(),
+        placeholder: "Message",
+        mentionNames: [],
+        initialDraft: "hello world",
+      }),
+    ),
+  );
+  const input = container.querySelector<HTMLTextAreaElement>(
+    '[data-testid="composer-input"]',
+  )!;
+  const action = () =>
+    container.querySelector<HTMLButtonElement>(
+      '[data-testid="composer-selection-action"]',
+    );
+  const box = input.getBoundingClientRect();
+  let hidden = true;
+  vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(
+    function (this: HTMLElement) {
+      if (this === input && hidden) return { ...box, width: 0, height: 0 };
+      if (this.tagName === "SPAN" && this.textContent === "\u200b")
+        return { ...box, left: 500, top: 700 };
+      return box;
+    },
+  );
+  const select = async () =>
+    act(async () => {
+      input.focus();
+      input.select();
+      document.dispatchEvent(new Event("selectionchange"));
+    });
+  await select();
+  expect(action()).toBeNull();
+  hidden = false;
+  await select();
+  expect(action()?.style.left).toBe("20px");
+  expect(action()?.style.top).toBe("24px");
+  await act(async () => action()!.focus());
+  await act(async () => action()!.blur());
+  expect(action()).toBeNull();
+  await select();
+  await act(async () => action()!.click());
+  const panel = document.querySelector(
+    '[data-testid="composer-selection-panel"]',
+  )!;
+  await act(async () => {
+    input.setSelectionRange(1, 4);
+    Array.from(panel.querySelectorAll("button"))
+      .find((button) => button.textContent === "Translate & Replace")!
+      .click();
+  });
+  expect(input.value).toBe("hello world");
+  expect(panel.querySelector('[role="alert"]')).not.toBeNull();
+  expect(panel.querySelectorAll("textarea")[1].value).toBe("translated");
+});
+
+it("clears history actions for invalid selections, outside pointers and Escape", async () => {
+  const { HistorySelectionAction } = await import("./SelectionPanel");
+  await act(async () =>
+    root.render(
+      createElement(HistorySelectionAction, {
+        surface: { current: container },
+      }),
+    ),
+  );
+  const message = document.createElement("span");
+  message.dataset.selectionSource = "";
+  container.append(message);
+  const icon = () =>
+    document.querySelector('[data-testid="history-selection-action"]');
+  const selection = window.getSelection()!;
+  const select = async (text: string, visible = true) =>
+    act(async () => {
+      selection.removeAllRanges();
+      message.textContent = text;
+      const range = document.createRange();
+      range.selectNodeContents(message);
+      range.getClientRects = () =>
+        (visible
+          ? [message.getBoundingClientRect()]
+          : []) as unknown as DOMRectList;
+      selection.addRange(range);
+      message.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    });
+  for (const invalid of ["", " ", "x".repeat(4001)]) {
+    await select(invalid);
+    expect(icon()).toBeNull();
+  }
+  await select("hello", false);
+  expect(icon()).toBeNull();
+  for (const event of [
+    new Event("pointerdown"),
+    new KeyboardEvent("keyup", { key: "Escape" }),
+    new Event("selectionchange"),
+  ]) {
+    await select("hello");
+    expect(icon()).not.toBeNull();
+    await act(async () => {
+      if (event.type === "selectionchange") selection.removeAllRanges();
+      document.dispatchEvent(event);
+    });
+    expect(icon()).toBeNull();
+  }
+});
+
+it("preserves successive translation edits when replacement is cancelled or interrupted by an outside pointer", async () => {
+  const { SelectionPanel } = await import("./SelectionPanel");
+  const api = await import("@tauri-apps/api/core");
+  vi.mocked(api.invoke).mockReset().mockResolvedValue([0, "translated"]);
+  const close = vi.fn(),
+    apply = vi.fn().mockResolvedValue(undefined);
+  const observe = vi.fn(),
+    disconnect = vi.fn();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe = observe;
+      disconnect = disconnect;
+    },
+  );
+  await act(async () =>
+    root.render(
+      createElement(SelectionPanel, {
+        initial: "Hello",
+        close,
+        apply,
+        anchor: container,
+      }),
+    ),
+  );
+  expect(observe).toHaveBeenCalledWith(container);
+  const panel = document.querySelector<HTMLElement>(
+    '[data-testid="composer-selection-panel"]',
+  )!;
+  const button = (name: string) =>
+    Array.from(panel.querySelectorAll("button")).find(
+      (b) => b.textContent === name,
+    )!;
+  const result = panel.querySelectorAll("textarea")[1];
+  const edit = async (text: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value",
+      )!.set!.call(result, text);
+      result.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  for (const text of ["first", "second"]) {
+    await edit(text);
+    await act(async () => button("Translate").click());
+  }
+  const history = panel.querySelectorAll("textarea")[2];
+  expect(history.value).toBe("first\n\n——\n\nsecond");
+  await act(async () => history.focus());
+  expect(history.selectionEnd).toBe(history.value.length);
+  await act(async () => {
+    history.dispatchEvent(new Event("scroll"));
+    container.dispatchEvent(new Event("scroll"));
+    result.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+  });
+  await act(async () => button("Translate & Replace").click());
+  expect(apply).not.toHaveBeenCalled();
+  expect(button("Cancel")).toBeDefined();
+  await act(async () => {
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+  });
+  expect(button("Cancel")).toBeUndefined();
+  await act(async () => {
+    document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+  });
+  expect(button("Cancel")).toBeDefined();
+  expect(close).not.toHaveBeenCalled();
+  expect(history.value).toContain("first");
+  await act(async () => root.render(null));
+  expect(disconnect).toHaveBeenCalled();
+});
+
+it.each(["existing", "detached", "unfocusable"] as const)(
+  "restores the copied message after dismissal when its focus target is %s",
+  async (mode) => {
+    const { HistorySelectionAction } = await import("./SelectionPanel");
+    const { invoke } = await import("@tauri-apps/api/core");
+    vi.mocked(invoke).mockReset().mockResolvedValue([0, "translated"]);
+    await act(async () =>
+      root.render(
+        createElement(HistorySelectionAction, {
+          surface: { current: container },
+        }),
+      ),
+    );
+    const message = container.appendChild(document.createElement("span"));
+    message.textContent = "hello";
+    message.dataset.selectionSource = "";
+    if (mode === "existing") message.tabIndex = 0;
+    if (mode === "unfocusable") message.focus = () => {};
+    const old = Range.prototype.getClientRects;
+    Range.prototype.getClientRects = () =>
+      [new DOMRect(0, 100, 25, 15)] as unknown as DOMRectList;
+    try {
+      await act(async () => {
+        message.dispatchEvent(
+          new Event("mesh-message-copied", { bubbles: true }),
+        );
+      });
+      const action = document.querySelector<HTMLButtonElement>(
+        '[data-testid="history-selection-action"]',
+      )!;
+      const down = new MouseEvent("mousedown", {
+        bubbles: true,
+        cancelable: true,
+      });
+      await act(async () => {
+        window.getSelection()!.removeAllRanges();
+        document.dispatchEvent(new Event("selectionchange"));
+        action.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+        action.dispatchEvent(down);
+        action.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+        action.dispatchEvent(
+          new KeyboardEvent("keyup", { key: "Enter", bubbles: true }),
+        );
+      });
+      expect(down.defaultPrevented).toBe(true);
+      expect(action.isConnected).toBe(true);
+      await act(async () => action.click());
+      if (mode === "detached") message.remove();
+      await act(async () => {
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      });
+      expect(
+        document.querySelector('[data-testid="composer-selection-panel"]'),
+      ).toBeNull();
+      expect(document.activeElement === message).toBe(mode === "existing");
+      expect(message.hasAttribute("tabindex")).toBe(mode === "existing");
+    } finally {
+      Range.prototype.getClientRects = old;
+    }
+  },
+);
+
+it("retries the current service preference without applying an earlier write failure or sending an empty selection", async () => {
+  const { useAuth } = await import("@/store/auth");
+  const { useChat } = await import("@/store/chat");
+  const { SelectionPanel } = await import("./SelectionPanel");
+  const api = await import("@tauri-apps/api/core");
+  const preferences = await import("./useSelectionServices");
+  const auth = useAuth.getState(),
+    chat = useChat.getState();
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  useAuth.setState({
+    user: { id: "local", username: "local", display_name: "local" },
+  });
+  useChat.setState({ myAccountId: "account" });
+  const call = vi
+    .mocked(api.invoke)
+    .mockReset()
+    .mockResolvedValueOnce({})
+    .mockResolvedValueOnce([0, '{"de":true}'])
+    .mockResolvedValue([0, "translation"]);
+  let reject!: (error: Error) => void;
+  const remember = vi
+    .spyOn(preferences, "rememberSelectionService")
+    .mockImplementationOnce(
+      () =>
+        new Promise<void>((_, fail) => {
+          reject = fail;
+        }),
+    )
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValue(undefined);
+  try {
+    await act(async () =>
+      root.render(
+        createElement(SelectionPanel, { initial: "", close: vi.fn() }),
+      ),
+    );
+    expect(call).not.toHaveBeenCalledWith(
+      "translate_message",
+      expect.objectContaining({ mode: 0 }),
+    );
+    await act(async () =>
+      root.render(
+        createElement(SelectionPanel, { initial: "Hello", close: vi.fn() }),
+      ),
+    );
+    const [language, service] = document.querySelectorAll("select");
+    const select = async (field: HTMLSelectElement, value: string) =>
+      act(async () => {
+        field.value = value;
+        field.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    await select(service, "google");
+    await select(language, "de");
+    expect(language.value).toBe("de");
+    await select(service, "system");
+    expect(language.value).toBe("en");
+    expect(document.body.textContent).toContain("Could not save service");
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>('[role="alert"] button')!
+        .click(),
+    );
+    expect(remember).toHaveBeenCalledTimes(3);
+    await act(async () => reject(new Error("stale")));
+    expect(document.body.textContent).not.toContain("Could not save service");
+  } finally {
+    await act(async () => root.render(null));
+    remember.mockRestore();
+    useChat.setState(chat, true);
+    useAuth.setState(auth, true);
+  }
+});
+
+it("keeps the selection action inside the editor if the text mirror returns nonfinite coordinates", async () => {
+  await act(async () =>
+    root.render(
+      createElement(Composer, {
+        onSend: vi.fn(),
+        placeholder: "Message",
+        mentionNames: [],
+        initialDraft: "fragment",
+      }),
+    ),
+  );
+  const input = container.querySelector("textarea")!;
+  const box = input.getBoundingClientRect();
+  vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(
+    function (this: HTMLElement) {
+      return this.tagName === "SPAN" && this.textContent === "\u200b"
+        ? { ...box, left: NaN, top: NaN }
+        : box;
+    },
+  );
+  const action = () =>
+    container.querySelector<HTMLElement>(
+      '[data-testid="composer-selection-action"]',
+    );
+  const select = async (end: number) =>
+    act(async () => {
+      input.focus();
+      input.setSelectionRange(0, end);
+      input.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    });
+  await select(3);
+  expect(action()?.style.left).toBe("6px");
+  expect(action()?.style.top).toBe("4px");
+  await select(0);
+  expect(action()).toBeNull();
+  await select(4);
+  expect(action()).not.toBeNull();
+  await act(async () => input.blur());
+  expect(action()).toBeNull();
 });

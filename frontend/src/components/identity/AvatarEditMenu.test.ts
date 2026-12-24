@@ -21,6 +21,10 @@ vi.mock("@/store/avatars", () => ({
 vi.mock("@/store/ownership", () => ({
   captureRuntimeOwner: () => ({ current: () => mocks.current }),
 }));
+vi.mock("@/components/AvatarGallery", () => ({
+  AvatarGallery: ({ open }: { open: boolean }) =>
+    open ? createElement("div", { "data-gallery": true }, "Gallery") : null,
+}));
 vi.mock("@/lib/avatarImage", () => ({ pickImageFile: mocks.pick }));
 vi.mock("@/features/chat/AvatarCropDialog", () => ({
   AvatarCropDialog: ({
@@ -217,4 +221,19 @@ it("offers to follow a contact only for a private override", async () => {
   expect(document.body.textContent).toContain("Only for my account");
   await act(async () => button("Use contact’s photo").click());
   expect(mocks.save).toHaveBeenCalledWith("friend", null);
+});
+
+it("recovers from a rejected contact picker by opening the gallery without saving", async () => {
+  mocks.local.contact = "saved-photo";
+  mocks.pick.mockRejectedValueOnce(new Error("unavailable"));
+  await render("contact", "personal");
+  await open();
+  await act(async () => button(i18n.t("avatar.change")).click());
+  expect(document.querySelector("[role=alert]")?.textContent).toContain(
+    i18n.t("avatar.decodeFailed"),
+  );
+  await act(async () => button(i18n.t("avatar.gallery")).click());
+  expect(document.querySelector("[data-gallery]")).not.toBeNull();
+  expect(document.querySelector("[role=alert]")).toBeNull();
+  expect(mocks.save).not.toHaveBeenCalled();
 });

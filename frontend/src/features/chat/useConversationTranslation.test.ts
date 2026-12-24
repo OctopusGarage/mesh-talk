@@ -1507,6 +1507,25 @@ it("runs comparisons independently, reuses each result and includes visible hist
     act(() => button("translation.reveal").click());
     await menu("preferred");
     expect(comparison.dialog).toBeFalsy();
+    act(() => comparison.open());
+    for (const invalid of [
+      [],
+      ["google", "google"],
+      ["system"],
+      ["google", "system", "relay"],
+    ] as const) {
+      act(() => comparison.dialog!.confirm([...invalid]));
+      expect(comparison.dialog).toBeTruthy();
+    }
+    act(() => comparison.dialog!.close());
+    expect(comparison.results?.extra).toEqual(["relay"]);
+    act(() => comparison.results!.correctTarget());
+    expect(comparison.results?.once).toBe(true);
+    act(() => comparison.close());
+    expect(comparison.results?.once).toBe(false);
+    act(() => comparison.open());
+    act(() => comparison.dialog!.close());
+    expect(comparison.dialog).toBeNull();
     expect(requests).toHaveLength(6);
   } finally {
     host.remove();
@@ -2537,5 +2556,141 @@ it("offers draft recovery appropriate to the translation failure and retains foc
     host.remove();
     ipc.mockReset();
     vi.unstubAllGlobals();
+  }
+});
+
+it("normalizes malformed translation responses and rejected IPC without poisoning later requests", async () => {
+  const ipc = vi.mocked(invoke).mockReset();
+  for (const reply of [
+    null,
+    [],
+    ["0", "invalid"],
+    [0, null],
+    new Error("offline"),
+    [0, "translated"],
+  ]) {
+    if (reply instanceof Error) ipc.mockRejectedValueOnce(reply);
+    else ipc.mockResolvedValueOnce(reply);
+    const result = await new Promise((resolve) =>
+      nativeRequest(
+        JSON.stringify({
+          owner: "me",
+          account: "account",
+          peer: "alice",
+          generation: 1,
+        }),
+        "fr",
+        "hello",
+        0,
+        (status, text) => resolve([status, text]),
+      ),
+    );
+    expect(result).toEqual(
+      Array.isArray(reply) && reply[1] === "translated" ? reply : [3, ""],
+    );
+  }
+  ipc.mockReset();
+});
+
+it("distinguishes comparison retries, unsupported targets and rejected models and hides history attribution while blind", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const { ComparisonResults } = await import("./TranslationComparison");
+  const ipc = vi.mocked(invoke).mockReset().mockResolvedValue({
+    provider: "system",
+    enabled: false,
+    target: "en",
+    direction: "incoming",
+    native_available: true,
+  });
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const request = vi.fn(),
+    setupRelay = vi.fn(),
+    correctTarget = vi.fn();
+  function Panel({ status, blind }: { status: number; blind: boolean }) {
+    const state = useConversationTranslation({
+      owner: "me",
+      account: "account",
+      peer: "alice",
+      generation: 1,
+    });
+    const tx = useMessageTranslation("sample", "text", false);
+    if (!state) return null;
+    return createElement(
+      TranslationContext.Provider,
+      { value: state },
+      createElement(ComparisonResults, {
+        tx: {
+          ...tx,
+          request,
+          setupRelay,
+          historyWindow: 5,
+          historyCount: 2,
+          oneTimeHistory: true,
+          target: "en",
+          result: {
+            status,
+            key: "sample",
+            text: status ? "" : "translated",
+            installation: undefined,
+          },
+        },
+        id: "sample",
+        text: "text",
+        mine: false,
+        restricted: false,
+        extra: [],
+        version: 0,
+        primary: "system",
+        source: state,
+        once: true,
+        blindOrder: blind ? ["system"] : undefined,
+        correctTarget,
+        copy: vi.fn(),
+        saveVote: vi.fn(),
+        shuffle: vi.fn(),
+      }),
+    );
+  }
+  const render = (status: number, blind = false) =>
+    act(async () => root.render(createElement(Panel, { status, blind })));
+  const click = (label: string) =>
+    act(async () =>
+      host
+        .querySelector<HTMLButtonElement>(
+          '[aria-label^="translation.' + label + '"]',
+        )!
+        .click(),
+    );
+  try {
+    await render(2, true);
+    expect(
+      host
+        .querySelector("[data-language-recovery]")
+        ?.getAttribute("data-language-recovery"),
+    ).toBe("en");
+    expect(host.textContent).not.toContain("translation.download");
+    await render(3, true);
+    expect(host.textContent).toContain("translation.blindRetry");
+    await click("retry");
+    expect(request).toHaveBeenCalledWith(true);
+    await render(4);
+    await click("target");
+    expect(correctTarget).toHaveBeenCalledOnce();
+    await render(5);
+    await click("relaySetup");
+    expect(setupRelay).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(host.querySelector("[role=group]"));
+    await render(0, true);
+    expect(host.textContent).toContain("translation.historyUsed");
+    expect(host.textContent).not.toContain("translation.apple");
+    await render(0);
+    expect(host.textContent).toContain("translation.historyUsed");
+    expect(host.textContent).toContain("translation.apple");
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+    ipc.mockReset();
   }
 });
