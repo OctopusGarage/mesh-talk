@@ -1164,7 +1164,10 @@ export function MessageBubble({
       collection.messages[0]?.sender_name || collection.title || "聊天记录";
     return (
       <details className="group mb-2 w-[min(19rem,calc(100vw-6rem))] overflow-hidden rounded-2xl border border-[#e5b5a8]/70 bg-[#fffaf7]/95 text-left shadow-sm">
-        <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 [&::-webkit-details-marker]:hidden">
+        <summary
+          onClick={(event) => event.stopPropagation()}
+          className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 [&::-webkit-details-marker]:hidden"
+        >
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#fff0eb] text-lg text-[#c44b2f]">
             ▤
           </span>
