@@ -4596,6 +4596,8 @@ A client and relay on the mini are different application identities but share on
 | One connection bound for the whole machine.               | Not implemented or claimed. The ordinary Node-managed TCP budget is 32, plus four bounded outgoing mailbox watches and the other specified exclusions.    |
 | Member chains can carry group messages across sites.      | Implemented for authorized connected sharing holders; physical three-site acceptance remains separate.                                                    |
 | Every feature works through opaque federation alone.      | Not implemented or claimed. Calls and full sibling replay require their own live authenticated routes.                                                    |
+| Native WebView media is release-verified.                 | Evidence gap. Native camera/microphone and actual ICE/DTLS/media quality require the owning platform gate.                                                   |
+| Three independent physical sites are release-verified.    | Evidence gap. Current relay evidence covers the named disposable and installed scenarios only.                                                               |
 
 ## 10. Development guardrails and review checklist
 

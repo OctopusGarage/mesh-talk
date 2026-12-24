@@ -2994,3 +2994,16 @@ delivery, custody and recipient evidence. See [ADR 0003](adr/0003-modular-core-a
 TURN media relay and mailbox-backed call signaling are opt-in site-managed call
 paths with pinned issuers, fresh approval and expiring credentials. Native WebView
 media and three-site topology remain unverified evidence gaps. See [ADR 0004](adr/0004-opt_in_site_managed_turn.md).
+
+## Keep sequential sessions and eventual convergence as the current contract
+
+Bounded exclusive sequential session reuse remains current. The product target is
+authenticated eventual convergence over retained data and authorized paths, not
+global linearizability or complete history on every device. See [ADR 0005](adr/0005-eventual-convergence-and-session-contract.md).
+
+## Bound release evidence and federation revocation claims
+
+Native WebView media and three-independent-site behavior require physical evidence
+before production-complete claims. Federation revocation remains bounded by the
+current snapshot and relay restart behavior, while short-lived TURN credentials
+converge through expiry. See [ADR 0006](adr/0006-release-evidence-and-revocation-latency.md).

@@ -7,6 +7,8 @@ reverse and need context beyond the current implementation.
 - [0002 — Keep account intent and device delivery separate](0002-account-and-device-delivery-targets.md)
 - [0003 — Keep one modular core with host-owned authority](0003-modular-core-and-host-authority.md)
 - [0004 — Treat TURN as an explicit site-managed call path](0004-opt_in_site_managed_turn.md)
+- [0005 — Use bounded sequential sessions and eventual convergence](0005-eventual-convergence-and-session-contract.md)
+- [0006 — Gate release claims on physical evidence and bounded revocation](0006-release-evidence-and-revocation-latency.md)
 
 The [project decision log](../decisions.md) remains the chronological record of
 implementation and verification decisions. It is not replaced by this index.
