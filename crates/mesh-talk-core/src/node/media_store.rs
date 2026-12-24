@@ -152,11 +152,16 @@ pub(super) fn inline_voice(m: &crate::file::AnyManifest) -> bool {
 }
 
 pub(super) fn needs_media_prefix(m: &crate::file::AnyManifest) -> bool {
-    automatic_inline_image(m) || inline_video(m) || inline_voice(m)
+    automatic_inline_image(m)
+        || inline_video(m)
+        || inline_voice(m)
+        || super::forwarding::inline_record(m, super::forwarding::IMAGE_RECORD)
+        || super::forwarding::inline_record(m, super::forwarding::VIDEO_RECORD)
 }
 
 pub(super) fn media_signature_matches(mime: &str, bytes: &[u8]) -> bool {
     match mime {
+        super::forwarding::RECORD_MIME => bytes.starts_with(br#"{"format":"MTCHAT1","#),
         "video/mp4" | "video/x-m4v" | "audio/mp4" => bytes.get(4..8) == Some(b"ftyp"),
         "video/quicktime" => matches!(
             bytes.get(4..8),

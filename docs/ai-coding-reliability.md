@@ -2283,6 +2283,14 @@ for dialogs and context menus; preserve consumer cancellation and ordinary trigg
 restoration. The real Radix controls hold old unmount cleanup until a newer
 popover owns focus, then require that popover and its action to remain usable.
 
+For media that crosses a message size boundary, verify retained bytes and
+rendered geometry separately. Use a source larger than one frame, compare
+recipient bytes to the original and measure the decoded image and its bounds
+before and after zoom. The [forwarding owner](features/message-forwarding.md#merged-record-format)
+pairs `forwarding_to_group_delivers_ordered_text_and_independent_merged_file`
+with `frontend/e2e/forwarding.spec.ts`. Include multi-megabyte input in parser
+tests so validation itself cannot exhaust the call stack.
+
 A routing or capability preview must not become a second admission owner. When
 the canonical reader reports a typed stale projection, preserve its existing
 bounded preparation path before deciding authorization. Any cached local candidate

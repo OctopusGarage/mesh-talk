@@ -67,7 +67,17 @@ journal admission, including after asynchronous file preparation.
 
 ## Merged record format
 
-Merged records travel as ordinary encrypted `.mtchat` attachments. Capable clients
+Text-only records use a typed message. Records with attachments use one encrypted,
+chunked `.mtchat` archive containing the retained original bytes. Never resize or
+drop images to fit a message frame. Existing inline snapshots can only display
+the pixels they retained. The receiver checks the signed media kind, exact name,
+MIME, encryption, size and absence of protection before automatic reception.
+Image records use `Chat images.mtchat`. Records with video use `Chat videos.mtchat`
+within the inline video limit and honor video preferences. Generic attachments
+keep regular file consent. Inline records require the MTCHAT1 prefix on the
+first chunk and full validation on open. No background extraction is needed.
+The reader releases decoded content on close and shares the chat image viewport
+for wheel zoom, double-click and drag. Capable clients
 validate a versioned record before showing its read-only contents; other clients
 can receive an ordinary file. Rich metadata is available after validated bytes
 arrive; generic file announcements must not imply that content has been decoded.

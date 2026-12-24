@@ -3030,3 +3030,10 @@ Supported cross-site deployment requires a configured routed path or approved
 federation graph. Coturn is site-managed, receives short-lived device-bound
 credentials from the office issuer, and remains separate from conversation
 authority. See [ADR 0007](adr/0007-cross_site_routes_and_coturn_trust.md).
+
+## Keep originals in merged chat records
+
+Use the existing encrypted chunked archive for selections containing files.
+The [forwarding owner](features/message-forwarding.md#merged-record-format)
+defines media admission and size limits. A message frame cannot reliably carry
+even several thumbnails. Zoom must use the original retained image bytes.

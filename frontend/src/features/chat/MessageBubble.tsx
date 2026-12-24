@@ -643,6 +643,25 @@ function FileBubble({
     );
   }
 
+  if (
+    file.media &&
+    isForwardedRecord(file.name, file.mime) &&
+    !approvalNeeded &&
+    !failed &&
+    !status?.unavailable &&
+    !readOnly
+  ) {
+    return (
+      <ForwardedRecordPreview
+        key={file.fileConv}
+        fileConv={file.fileConv}
+        name={file.name}
+        size={file.size}
+        ready={available && !metadataPending}
+      />
+    );
+  }
+
   // Media (image/video, sent via the media button) that is small enough to render inline:
   // Keep the filename, size and download in the lightbox. Media that is too large to preview inline falls through to the file card
   // below, so it stays visible and savable instead of rendering an empty bubble.

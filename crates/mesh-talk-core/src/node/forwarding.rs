@@ -108,10 +108,26 @@ fn operation_fresh(id: &str, now: u64) -> bool {
             && now.saturating_sub(created) < FORWARD_RETRY_WINDOW_MS
     })
 }
+pub(super) const RECORD_MIME: &str = "application/vnd.mesh-talk.chat+json";
+pub(super) const VIDEO_RECORD: &str = "Chat videos.mtchat";
+pub(super) const IMAGE_RECORD: &str = "Chat images.mtchat";
+
+pub(super) fn inline_record(m: &crate::file::AnyManifest, name: &str) -> bool {
+    m.kind() == Some(crate::file::FileKind::Media)
+        && m.transfer_mode().is_encrypted()
+        && m.protection().is_none()
+        && m.name() == name
+        && m.mime() == RECORD_MIME
+        && (1..=super::media_store::MAX_INLINE_MEDIA_BYTES).contains(&m.size())
+}
+
 fn is_sensitive_forward_message(message: &FavoriteMessage) -> bool {
     let Some(file) = &message.file else {
         return false;
     };
+    if super::media_store::voice_mime(&file.name).is_some() {
+        return true;
+    }
     if !file.media
         && file.size <= 2 * 1024 * 1024
         && ["m4a", "webm", "ogg"]
@@ -524,17 +540,44 @@ impl Node {
             }
         }
         authorize(&mut || self.save_forward_progress(&batch))?;
-        let merged = if request.mode == "merged" {
-            Some(self.forward_bundle(&snapshot)?)
+        let merged = request.mode == "merged";
+        let archive = if merged && snapshot.messages.iter().any(|m| m.file.is_some()) {
+            let bytes = self.forward_bundle(&snapshot)?;
+            let mut name = IMAGE_RECORD;
+            for file in snapshot
+                .messages
+                .iter()
+                .filter_map(|message| message.file.as_ref())
+            {
+                if !file.media {
+                    name = "Chat records.mtchat";
+                    break;
+                }
+                match file.mime.as_str() {
+                    "image/png" | "image/jpeg" | "image/webp" | "image/gif" | "image/bmp"
+                    | "image/avif" | "image/heic" | "image/heif" => (),
+                    "video/mp4" | "video/quicktime" | "video/webm" | "video/x-m4v"
+                    | "video/ogg"
+                        if bytes.len() as u64 <= super::media_store::INLINE_VIDEO_LIMIT =>
+                    {
+                        name = VIDEO_RECORD
+                    }
+                    _ => {
+                        name = "Chat records.mtchat";
+                        break;
+                    }
+                }
+            }
+            Some((bytes, name))
         } else {
             None
         };
         for target in &request.destinations {
             for (index, message) in snapshot.messages.iter().enumerate() {
-                if merged.is_some() && index > 0 {
+                if merged && index > 0 {
                     break;
                 }
-                let source_id = if merged.is_some() {
+                let source_id = if merged {
                     None
                 } else {
                     Some(message.id.clone())
@@ -595,7 +638,17 @@ impl Node {
                     authorize_item(&mut || {
                         self.inspect_forward_messages(&request.source).map(|_| ())
                     })?;
-                    if merged.is_some() {
+                    if let Some((bytes, name)) = &archive {
+                        self.forward_bytes_once(
+                            target,
+                            bytes,
+                            name,
+                            matches!(*name, IMAGE_RECORD | VIDEO_RECORD),
+                            id,
+                            &mut authorize_item,
+                        )
+                        .await
+                    } else if merged {
                         if let MessageDestination::Channel(group) = destination(target)? {
                             let status = self.submit_account_group_forwarded_if(
                                 &self.account_id(),
@@ -882,83 +935,31 @@ impl Node {
         let result = accepted.ok_or_else(|| invalid("Forward acceptance was not executed"))?;
         Ok(ForwardAcceptance::Message(result.to_hex()))
     }
-    fn compact_forward_image(bytes: &[u8]) -> Option<Vec<u8>> {
-        let image = image::load_from_memory(bytes).ok()?;
-        for (edge, quality) in [(512, 55), (384, 45), (256, 35), (192, 30)] {
-            let thumbnail = image.thumbnail(edge, edge).to_rgb8();
-            let mut output = std::io::Cursor::new(Vec::new());
-            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut output, quality)
-                .encode_image(&image::DynamicImage::ImageRgb8(thumbnail))
-                .ok()?;
-            let encoded = output.into_inner();
-            if encoded.len() <= 40 * 1024 {
-                return Some(encoded);
-            }
-        }
-        None
-    }
-
     fn forward_collection_body(&self, snapshot: &ForwardInspection) -> Result<Vec<u8>, NodeError> {
-        use super::message::{
-            ForwardedAttachmentSnapshot, ForwardedCollection, ForwardedMessageSnapshot, MessageBody,
-        };
+        use super::message::{ForwardedCollection, ForwardedMessageSnapshot, MessageBody};
         let mut messages = Vec::with_capacity(snapshot.messages.len());
         for message in &snapshot.messages {
             if message.sender_name.len() > 256 || message.text.len() > 256 * 1024 {
                 return Err(invalid("Forwarded message exceeds budget"));
             }
-            let attachment = if let Some(file) = &message.file {
-                if file.size > 8 * 1024 * 1024 || file.name.len() > 255 || file.mime.len() > 255 {
-                    return Err(invalid("Forwarded attachment exceeds collection budget"));
-                }
-                let conv = super::favorites::conversation(&file.file_conv)
-                    .ok_or_else(|| invalid("Invalid source attachment"))?;
-                let bytes = self
-                    .read_media(conv)
-                    .map(Ok)
-                    .unwrap_or_else(|| self.read_file(conv))?;
-                // Keep an actual image preview in the typed message. The original
-                // media stays out of the message frame and can never make forwarding
-                // fail just because the source file is large.
-                let bytes = if file.mime.starts_with("image/") {
-                    Self::compact_forward_image(&bytes)
-                        .ok_or_else(|| invalid("Unable to create forwarded image preview"))?
-                } else {
-                    bytes
-                };
-                Some(ForwardedAttachmentSnapshot {
-                    name: file.name.clone(),
-                    mime: file.mime.clone(),
-                    bytes,
-                })
-            } else {
-                None
-            };
+            if message.file.is_some() {
+                return Err(invalid("Attachments require a chat archive"));
+            }
             messages.push(ForwardedMessageSnapshot {
                 sender_id: message.who.clone(),
                 sender_name: message.sender_name.clone(),
                 wall_clock: message.wall_clock,
                 text: message.text.clone(),
                 sticker: message.sticker.clone(),
-                attachment,
+                attachment: None,
             });
         }
         let mut title = snapshot.source_label.clone();
-        title.truncate(512);
-        let mut collection = ForwardedCollection { title, messages };
-        let mut encoded = MessageBody::forwarded_collection(collection.clone()).encode();
-        // A typed collection is delivered as one message event. Never let media bytes
-        // turn it into a transport-frame failure. Keep the attachment descriptor so
-        // the chat record remains readable, while the receiver can distinguish media
-        // that needs a separate transfer from a malformed forward.
-        if encoded.len() > MAX_FRAME.saturating_sub(8 * 1024) {
-            for message in &mut collection.messages {
-                if let Some(attachment) = &mut message.attachment {
-                    attachment.bytes.clear();
-                }
-            }
-            encoded = MessageBody::forwarded_collection(collection).encode();
+        while title.len() > 512 {
+            title.pop();
         }
+        let encoded =
+            MessageBody::forwarded_collection(ForwardedCollection { title, messages }).encode();
         if encoded.len() > MAX_FRAME.saturating_sub(8 * 1024) {
             return Err(invalid("Forwarded chat record is too large"));
         }
@@ -990,13 +991,39 @@ impl Node {
             } else {
                 None
             };
-            messages.push(serde_json::json!({"sender_name":message.sender_name,"wall_clock":message.wall_clock,"text":message.text,"file":file}));
+            let text = if message.text.is_empty() {
+                message.sticker.as_deref().unwrap_or_default()
+            } else {
+                &message.text
+            };
+            messages.push(serde_json::json!({
+                "sender_name":message.sender_name, "wall_clock":message.wall_clock, "text":text, "file":file
+            }));
         }
         let mut title = snapshot.source_label.clone();
         while title.len() > 512 {
             title.pop();
         }
-        let bytes=serde_json::to_vec(&serde_json::json!({"format":"MTCHAT1","title":title,"created_at_ms":snapshot.messages.iter().map(|m|m.wall_clock).max().unwrap_or(0),"messages":messages})).map_err(|e|invalid(&e.to_string()))?;
+        // Keep the format marker first for admission of the first encrypted chunk.
+        #[derive(Serialize)]
+        struct Archive {
+            format: &'static str,
+            title: String,
+            created_at_ms: u64,
+            messages: Vec<serde_json::Value>,
+        }
+        let bytes = serde_json::to_vec(&Archive {
+            format: "MTCHAT1",
+            title,
+            created_at_ms: snapshot
+                .messages
+                .iter()
+                .map(|m| m.wall_clock)
+                .max()
+                .unwrap_or(0),
+            messages,
+        })
+        .map_err(|e| invalid(&e.to_string()))?;
         if bytes.len() > 64 * 1024 * 1024 {
             return Err(invalid("Chat record exceeds 64 MiB"));
         }

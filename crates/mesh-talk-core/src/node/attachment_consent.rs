@@ -325,11 +325,20 @@ impl Node {
             {
                 selected = Some((
                     if super::media_store::automatic_inline_image(&manifest)
+                        || super::forwarding::inline_record(
+                            &manifest,
+                            super::forwarding::IMAGE_RECORD,
+                        )
                         || super::media_store::inline_voice(&manifest)
                         || account == self.account_id()
                     {
                         ReceiveClass::Automatic
-                    } else if super::media_store::inline_video(&manifest) {
+                    } else if super::media_store::inline_video(&manifest)
+                        || (super::forwarding::inline_record(
+                            &manifest,
+                            super::forwarding::VIDEO_RECORD,
+                        ) && manifest.size() <= super::media_store::INLINE_VIDEO_LIMIT)
+                    {
                         ReceiveClass::Video
                     } else {
                         ReceiveClass::Attachment

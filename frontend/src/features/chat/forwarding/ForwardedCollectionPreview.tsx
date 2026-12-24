@@ -1,6 +1,7 @@
 import { ChevronRight, MessagesSquare } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useImageViewport } from "../useImageViewport";
 import type { ChatMessage } from "@/store/chat";
 import {
   Dialog,
@@ -13,14 +14,99 @@ import {
 
 type Collection = NonNullable<ChatMessage["forwarded"]>;
 
+type ImageProps = { url: string; name: string };
+
+function ImageStage({ url, name, close }: ImageProps & { close: () => void }) {
+  const image = useRef<HTMLImageElement>(null);
+  const flight = useRef<Animation | null>(null);
+  const { t } = useTranslation();
+  const { stageRef, stageInput, view, dragging, zoomBy, reset } =
+    useImageViewport(true, image, close, flight);
+  return (
+    <>
+      <div
+        ref={stageRef}
+        {...stageInput}
+        data-testid="forwarded-image-stage"
+        className="flex min-h-0 touch-none items-center justify-center overflow-hidden"
+      >
+        <img
+          ref={image}
+          src={url}
+          alt={name}
+          draggable={false}
+          className="max-h-full max-w-full shrink-0 select-none"
+          style={{
+            cursor: dragging ? "grabbing" : view.scale > 1 ? "grab" : "zoom-in",
+            transform: `translate(${view.x}px,${view.y}px) scale(${view.scale})`,
+          }}
+        />
+      </div>
+      <div className="flex items-center justify-center gap-4 pb-3 text-white">
+        <button
+          type="button"
+          className="size-10 text-xl"
+          aria-label={t("files.zoomOut")}
+          disabled={view.scale <= 1}
+          onClick={() => zoomBy(0.8)}
+        >
+          −
+        </button>
+        <button
+          type="button"
+          className="min-w-16"
+          title={t("files.fitToWindow")}
+          onClick={reset}
+        >
+          {Math.round(view.scale * 100)}%
+        </button>
+        <button
+          type="button"
+          className="size-10 text-xl"
+          aria-label={t("files.zoomIn")}
+          disabled={view.scale >= 8}
+          onClick={() => zoomBy(1.25)}
+        >
+          +
+        </button>
+      </div>
+    </>
+  );
+}
+
+export function ForwardedImage({ url, name }: ImageProps) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <button type="button" className="mt-2 block w-full cursor-zoom-in">
+          <img
+            src={url}
+            alt={name}
+            loading="lazy"
+            className="mx-auto max-h-[75dvh] max-w-full rounded-lg object-contain"
+          />
+        </button>
+      </DialogTrigger>
+      <DialogContent
+        frame="workspace"
+        aria-describedby={undefined}
+        className="h-dvh max-h-dvh w-screen max-w-none grid-rows-[minmax(0,1fr)_auto] overflow-hidden rounded-none border-0 bg-black/95 p-0 text-white"
+      >
+        <DialogTitle className="sr-only">{name}</DialogTitle>
+        <ImageStage url={url} name={name} close={() => setOpen(false)} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function ForwardedAttachment({
   attachment,
 }: {
   attachment: NonNullable<Collection["messages"][number]["attachment"]>;
 }) {
   const [url, setUrl] = useState<string>();
-  const [zoomed, setZoomed] = useState(false);
-  const [scale, setScale] = useState(1);
+
   useEffect(() => {
     const objectUrl = URL.createObjectURL(
       new Blob([new Uint8Array(attachment.bytes)], { type: attachment.mime }),
@@ -37,59 +123,7 @@ function ForwardedAttachment({
   }
   if (!url) return null;
   if (attachment.mime.startsWith("image/")) {
-    return (
-      <>
-        <button
-          type="button"
-          className="mt-2 block max-w-full cursor-zoom-in rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          aria-label={`Open ${attachment.name}`}
-          onClick={() => {
-            setScale(1);
-            setZoomed(true);
-          }}
-        >
-          <img
-            src={url}
-            alt={attachment.name}
-            className="max-h-[42rem] w-full max-w-full rounded-lg object-contain"
-          />
-        </button>
-        <Dialog open={zoomed} onOpenChange={setZoomed}>
-          <DialogContent
-            frame="workspace"
-            className="max-w-[min(96vw,100rem)] bg-black/95 p-3"
-          >
-            <DialogTitle className="sr-only">{attachment.name}</DialogTitle>
-            <div
-              className="flex min-h-0 items-center justify-center overflow-auto"
-              onWheel={(event) => {
-                event.preventDefault();
-                setScale((value) =>
-                  Math.min(
-                    4,
-                    Math.max(1, value + (event.deltaY < 0 ? 0.2 : -0.2)),
-                  ),
-                );
-              }}
-            >
-              <img
-                src={url}
-                alt={attachment.name}
-                className="max-h-[86vh] max-w-[94vw] select-none rounded-lg object-contain transition-transform"
-                style={{ transform: `scale(${scale})` }}
-                onClick={() =>
-                  setScale((value) => (value >= 4 ? 1 : Math.min(4, value + 1)))
-                }
-                onDoubleClick={() => setScale((value) => (value > 1 ? 1 : 2))}
-              />
-            </div>
-            <span className="text-center text-xs text-white/75">
-              {Math.round(scale * 100)}% · click to zoom · scroll to resize
-            </span>
-          </DialogContent>
-        </Dialog>
-      </>
-    );
+    return <ForwardedImage url={url} name={attachment.name} />;
   }
   if (attachment.mime.startsWith("video/")) {
     return (

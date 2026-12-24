@@ -39,3 +39,19 @@ it("does not offer nested chat records as forwardable sources", () => {
     }),
   ).toBe(false);
 });
+
+it("excludes recorded voice notes and legacy summaries", () => {
+  for (const media of [true, false])
+    expect(
+      canForward({
+        ...message,
+        file: {
+          name: media ? "voice-note-12s.ogg" : "voice-note.ogg",
+          mime: "audio/ogg",
+          media,
+          fileConv: "voice",
+          size: 64,
+        },
+      }),
+    ).toBe(false);
+});

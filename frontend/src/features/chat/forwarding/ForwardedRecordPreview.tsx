@@ -1,3 +1,4 @@
+import { ForwardedImage } from "./ForwardedCollectionPreview";
 import { useEffect, useState } from "react";
 import { MessagesSquare, ChevronRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -64,19 +65,14 @@ function RecordAttachment({
     setUrl(value);
     return () => URL.revokeObjectURL(value);
   }, [file]);
-  const image = /^(image\/(png|jpeg|gif|webp))$/.test(file.mime);
+  const image = /^(image\/(png|jpeg|gif|webp|bmp|avif|heic|heif))$/.test(
+    file.mime,
+  );
   const video = /^(video\/(mp4|webm|quicktime))$/.test(file.mime);
   const audio = /^(audio\/(mpeg|mp4|ogg|wav|webm))$/.test(file.mime);
   return (
     <div className="mt-2 min-w-0">
-      {url && image && (
-        <img
-          src={url}
-          alt={file.name}
-          loading="lazy"
-          className="max-h-96 max-w-full rounded-md object-contain"
-        />
-      )}
+      {url && image && <ForwardedImage url={url} name={file.name} />}
       {url && video && (
         <video
           src={url}
@@ -112,10 +108,11 @@ function RecordAttachment({
 /** The enclosing file bubble retains consent/save/reveal; this adds a typed read-only view. */
 export function ForwardedRecordPreview({
   fileConv,
-  name,
+  ready = true,
   size,
 }: {
   fileConv: string;
+  ready?: boolean;
   name: string;
   size: number;
   mime?: string;
@@ -137,7 +134,7 @@ export function ForwardedRecordPreview({
     loaded?.scope === scope && loaded.fileConv === fileConv
       ? loaded.record
       : null;
-  const sizeAllowed = size <= FORWARDED_RECORD_MAX_BYTES;
+  const sizeAllowed = ready && size <= FORWARDED_RECORD_MAX_BYTES;
   useEffect(() => {
     if (!open || !sizeAllowed) return;
     let active = true;
@@ -163,7 +160,13 @@ export function ForwardedRecordPreview({
     };
   }, [open, sizeAllowed, fileConv, scope]);
   return (
-    <Dialog open={open && sizeAllowed} onOpenChange={setOpen}>
+    <Dialog
+      open={open && sizeAllowed}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) setLoaded(null);
+      }}
+    >
       <DialogTrigger asChild>
         <button
           type="button"
@@ -180,15 +183,19 @@ export function ForwardedRecordPreview({
               {t("messageForwarding.recordTitle")}
             </span>
             <span className="block truncate text-xs text-muted-foreground">
-              {t("messageForwarding.mergedCardHint")} · {name}
+              {t(
+                ready
+                  ? "messageForwarding.mergedCardHint"
+                  : "messageForwarding.recordLoading",
+              )}
             </span>
           </span>
           <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
         </button>
       </DialogTrigger>
       <DialogContent
-        frame="browser"
-        className="min-w-0 overflow-x-hidden"
+        frame="workspace"
+        className="min-w-0 max-w-[min(90vw,80rem)] overflow-x-hidden"
         data-testid="forwarded-record-viewer"
       >
         <DialogHeader>

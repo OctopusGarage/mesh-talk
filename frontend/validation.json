@@ -3818,6 +3818,8 @@
       "id": "frontend-message-forwarding",
       "paths": [
         "frontend/src/features/chat/forwarding/",
+        "frontend/src/lib/forwardedRecord.ts",
+        "frontend/src/lib/forwardedRecord.test.ts",
         "frontend/src/lib/api/messageForwarding.ts",
         "frontend/src/lib/api/messageForwarding.test.ts",
         "frontend/e2e/forwarding.spec.ts"
@@ -3826,6 +3828,7 @@
         "src/features/chat/forwarding/ForwardDialog.test.ts",
         "src/features/chat/forwarding/selection.test.ts",
         "src/features/chat/forwarding/ForwardedRecordPreview.test.ts",
+        "src/lib/forwardedRecord.test.ts",
         "src/lib/api/messageForwarding.test.ts",
         "src/features/chat/channelPermissions.test.ts",
         "src/features/chat/useSerialPoll.test.ts",
@@ -3835,6 +3838,10 @@
         "summary": "Review exact forwarding sources and account-authorized destinations, preserve stable partial batch identities, and observe pending group admission within the current runtime.",
         "guide": "docs/features/message-forwarding.md",
         "invariants": [
+          {
+            "name": "Forwarded image viewing preserves original dimensions and allows zoom and pan. Archive decoding stays bounded for multi-megabyte images.",
+            "reference": "docs/features/message-forwarding.md#merged-record-format"
+          },
           {
             "name": "Reference-only member and owner accounts remain eligible independently of local signer availability; unknown, retired and invited accounts do not become writable targets.",
             "reference": "docs/features/message-forwarding.md#interaction"
@@ -4937,6 +4944,8 @@
       "id": "frontend-message-forwarding-acceptance",
       "paths": [
         "frontend/src/features/chat/forwarding/",
+        "frontend/src/lib/forwardedRecord.ts",
+        "frontend/src/lib/forwardedRecord.test.ts",
         "frontend/src/lib/api/messageForwarding.ts",
         "frontend/e2e/forwarding.spec.ts"
       ],

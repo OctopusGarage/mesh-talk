@@ -529,7 +529,7 @@ async fn forwarding_to_group_delivers_ordered_text_and_independent_merged_file()
         "Forwarder",
         sender_listener.local_addr().unwrap().port(),
     );
-    let (recipient, _, mut offers) = super::super::test_support::node_with_files(
+    let (recipient, _, _offers) = super::super::test_support::node_with_files(
         &directory.path().join("recipient"),
         recipient_identity,
         recipient_account,
@@ -568,8 +568,6 @@ async fn forwarding_to_group_delivers_ordered_text_and_independent_merged_file()
     let mut phase = "forwarding-start";
     let started = std::time::Instant::now();
     let mut phase_entries = Vec::new();
-    let mut offer_observed = false;
-    let mut consent_accepted = false;
     let mut last_file_ready = None;
     let mut verified_bytes = None;
     let mut individual_states = Vec::new();
@@ -679,6 +677,45 @@ async fn forwarding_to_group_delivers_ordered_text_and_independent_merged_file()
                 },
             ))
             .await?;
+            let path = directory.path().join("original.png");
+            let mut seed = 1u32;
+            let image = image::RgbImage::from_fn(1280, 720, |_, _| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                image::Rgb([(seed >> 24) as u8, (seed >> 16) as u8, (seed >> 8) as u8])
+            });
+            image.save(&path).unwrap();
+            let original = std::fs::read(&path).unwrap();
+            assert!(original.len() > crate::transport::MAX_FRAME);
+            let (source_id, _) = sender
+                .enqueue_file_to_account_progress_expiring_if(
+                    &sender.account_id(),
+                    &path,
+                    crate::file::FileKind::Media,
+                    |_| {},
+                    None,
+                    |c| c(),
+                )
+                .await
+                .unwrap();
+            let small_path = directory.path().join("second.png");
+            image::RgbImage::new(32, 16).save(&small_path).unwrap();
+            let small = std::fs::read(&small_path).unwrap();
+            let (second_id, _) = sender
+                .enqueue_file_to_account_progress_expiring_if(
+                    &sender.account_id(),
+                    &small_path,
+                    crate::file::FileKind::Media,
+                    |_| {},
+                    None,
+                    |c| c(),
+                )
+                .await
+                .unwrap();
+            request.source = FavoriteSource {
+                kind: "account".into(),
+                target: sender.account_id(),
+                message_ids: vec![source_id.to_hex(), second_id.to_hex()],
+            };
             request.operation_id = format!("{}-group-merged", super::super::node::now_millis());
             request.mode = "merged".into();
             crate::node::account_group::functional_account_convergence(async {
@@ -711,18 +748,10 @@ async fn forwarding_to_group_delivers_ordered_text_and_independent_merged_file()
                                 .into_iter()
                                 .find(|row| row.id.to_hex() == *archive_id)
                             {
-                                break row.file.map(|file| file.file_conv).or_else(|| {
-                                    let forwarded = row.forwarded.as_ref()?;
-                                    assert_eq!(
-                                        forwarded
-                                            .messages
-                                            .iter()
-                                            .map(|message| message.text.as_str())
-                                            .collect::<Vec<_>>(),
-                                        vec!["first", "second"]
-                                    );
-                                    None
-                                });
+                                break row
+                                    .file
+                                    .expect("original requires a chunked record")
+                                    .file_conv;
                             }
                         }
                         Err(NodeError::Log(crate::eventlog::LogError::StaleCursor)) => {}
@@ -730,17 +759,10 @@ async fn forwarding_to_group_delivers_ordered_text_and_independent_merged_file()
                     }
                     tokio::time::sleep(Duration::from_millis(20)).await;
                 };
-                if let Some(archive) = archive {
+                {
                     phase = "merged-transfer";
                     phase_entries.push((phase, started.elapsed().as_millis()));
                     sender.flush_channel_file(group, archive).await;
-                    phase = "merged-offer";
-                    phase_entries.push((phase, started.elapsed().as_millis()));
-                    let offer = offers.recv().await.unwrap();
-                    offer_observed = true;
-                    assert_eq!(offer.name, "Chat records.mtchat");
-                    recipient.decide_attachment(archive, true).unwrap();
-                    consent_accepted = true;
                     phase = "merged-bytes";
                     phase_entries.push((phase, started.elapsed().as_millis()));
                     loop {
@@ -753,12 +775,15 @@ async fn forwarding_to_group_delivers_ordered_text_and_independent_merged_file()
                         sender.pull_pending_files().await;
                         tokio::time::sleep(Duration::from_millis(20)).await;
                     }
-                    let received = recipient.read_file(archive).unwrap();
+                    let received = recipient.read_media(archive).unwrap();
                     verified_bytes = Some(received.len());
                     let record: serde_json::Value = serde_json::from_slice(&received).unwrap();
                     assert_eq!(record["format"], "MTCHAT1");
-                    assert_eq!(record["messages"][0]["text"], "first");
-                    assert_eq!(record["messages"][1]["text"], "second");
+                    assert!(record::attachment(&received, 1).unwrap() == small);
+                    assert!(
+                        record::attachment(&received, 0).unwrap() == original,
+                        "recipient must retain every original byte without manual acceptance"
+                    );
                 }
                 assert!(
                     recipient
@@ -779,7 +804,7 @@ async fn forwarding_to_group_delivers_ordered_text_and_independent_merged_file()
         node.sessions.clear();
     }
     eprintln!(
-        "group forwarding cached evidence: individual_admission={individual_states:?} merged_admission={merged_states:?} phase_entries_ms={phase_entries:?} offer_observed={offer_observed} consent_accepted={consent_accepted} last_file_ready={last_file_ready:?} verified_bytes={verified_bytes:?}"
+        "group forwarding cached evidence: individual_admission={individual_states:?} merged_admission={merged_states:?} phase_entries_ms={phase_entries:?} last_file_ready={last_file_ready:?} verified_bytes={verified_bytes:?}"
     );
     let operation_outcome = match &observed {
         Ok(Ok(())) => "completed",
@@ -1657,10 +1682,29 @@ async fn committed_group_progress_frees_batch_budget_and_survives_restart() {
             .events(&group)
             .unwrap()
             .iter()
-            .filter(|event| event.kind == EventKind::FileManifest)
+            .filter(|event| event.kind == EventKind::Message)
             .count(),
         3
     );
+    crate::node::test_support::settle_group_metadata(&node, group);
+    let history = crate::node::account_group::functional_account_convergence(async {
+        loop {
+            match node.channel_history(group, 10) {
+                Ok(rows) => break rows,
+                Err(NodeError::Log(crate::eventlog::LogError::StaleCursor)) => {
+                    tokio::task::yield_now().await
+                }
+                Err(error) => panic!("merged history failed: {error}"),
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(history.len(), 3);
+    for row in history {
+        assert!(row.file.is_none());
+        assert_eq!(row.forwarded.unwrap().messages[0].text, "second");
+    }
     let last = requests.pop().unwrap();
     drop(node);
     let reopened = open(directory.path(), &account);
@@ -1681,7 +1725,7 @@ async fn committed_group_progress_frees_batch_budget_and_survives_restart() {
             .events(&group)
             .unwrap()
             .iter()
-            .filter(|event| event.kind == EventKind::FileManifest)
+            .filter(|event| event.kind == EventKind::Message)
             .count(),
         3
     );

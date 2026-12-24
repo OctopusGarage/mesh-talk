@@ -3964,6 +3964,10 @@
         "guide": "docs/features/message-forwarding.md",
         "invariants": [
           {
+            "name": "Merged images preserve every original byte across encrypted loopback without manual approval. Generic attachments retain their consent policy.",
+            "reference": "docs/features/message-forwarding.md#merged-record-format"
+          },
+          {
             "name": "Certified reference-only account Owners and Members forward text, files and merged records through the existing group operation journal; metadata never grants physical membership or sender keys",
             "reference": "docs/features/message-forwarding.md#source-admission-and-lifecycle"
           },

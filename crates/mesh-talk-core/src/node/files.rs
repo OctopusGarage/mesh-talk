@@ -1679,9 +1679,10 @@ impl Node {
             .state(&channel)
             .map(|state| state.recipient_members());
         let automatic_inline = match self.files.lock().expect("files lock").manifest(file) {
-            Ok(manifest) => manifest
-                .as_ref()
-                .is_some_and(crate::node::media_store::automatic_inline_image),
+            Ok(manifest) => manifest.as_ref().is_some_and(|m| {
+                super::media_store::automatic_inline_image(m)
+                    || super::forwarding::inline_record(m, super::forwarding::IMAGE_RECORD)
+            }),
             Err(error) => {
                 log::warn!("channel file fanout deferred: {error}");
                 return;
@@ -3251,6 +3252,12 @@ fn publish_attachment_export(
 /// fallback, but a correct manifest MIME lets a typed blob (and any future consumer) pick a
 /// decoder. Unknown extensions stay `application/octet-stream`.
 pub(in crate::node) fn mime_from_name(name: &str) -> String {
+    if matches!(
+        name,
+        super::forwarding::IMAGE_RECORD | super::forwarding::VIDEO_RECORD
+    ) {
+        return super::forwarding::RECORD_MIME.to_owned();
+    }
     if let Some(mime) = super::media_store::voice_mime(name) {
         return mime.to_owned();
     }
