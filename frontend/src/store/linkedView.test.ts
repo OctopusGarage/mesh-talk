@@ -2091,3 +2091,68 @@ it("stops a capture which is muted before approval", async () => {
   ).rejects.toThrow();
   expect(muted.stop).toHaveBeenCalledOnce();
 });
+
+it.each(["pause", "close", "retire"] as const)(
+  "releases attended input exactly once on %s and caps relay sharing",
+  async (action) => {
+    const { video } = mockConnection();
+    mockInputHost();
+    const { source } = prepareCapture();
+    source.getSettings = () => ({
+      displaySurface: "monitor",
+      width: 1920,
+      height: 1080,
+    });
+    const view = host();
+    const end = vi.spyOn(linkedInput, "end").mockResolvedValue();
+    vi.spyOn(linkedInput, "authorize").mockImplementation(async () => {
+      if (action === "retire") view.close("ended");
+      return "attended";
+    });
+    expect(view.start()).toBe(true);
+    view.receive(
+      JSON.stringify({
+        id,
+        type: "offer",
+        sdp: "m=application 9 UDP/DTLS/SCTP webrtc-datachannel",
+      }),
+    );
+    await view.approve(true);
+    if (action === "retire") {
+      expect(video.sender.replaceTrack).not.toHaveBeenCalled();
+    } else {
+      const pc = vi.mocked(gatherComplete).mock.calls[0][0];
+      const stats = new Map<string, object>([
+        ["unselected", { type: "transport" }],
+        ["missing", { type: "transport", selectedCandidatePairId: "unknown" }],
+        ["active", { type: "transport", selectedCandidatePairId: "pair" }],
+        ["pair", { localCandidateId: "a", remoteCandidateId: "b" }],
+        ["a", { candidateType: "host" }],
+        ["b", { candidateType: "relay" }],
+      ]);
+      Object.assign(pc, {
+        connectionState: "connected",
+        getStats: async () => stats,
+      });
+      pc.onconnectionstatechange!.call(pc, new Event("connectionstatechange"));
+      await vi.advanceTimersByTimeAsync(1);
+      expect(video.sender.setParameters).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          encodings: [{ maxBitrate: 2000000, maxFramerate: 10 }],
+        }),
+      );
+      const channel = { label: "foreign", ordered: true, close: vi.fn() };
+      pc.ondatachannel!.call(pc, { channel } as unknown as RTCDataChannelEvent);
+      expect(channel.close).toHaveBeenCalledOnce();
+      if (action === "pause") {
+        view.pauseInput();
+        expect(end).toHaveBeenCalledOnce();
+      }
+      Object.assign(pc, { connectionState: "closed" });
+      pc.onconnectionstatechange!.call(pc, new Event("connectionstatechange"));
+    }
+    expect(end).toHaveBeenCalledExactlyOnceWith("attended");
+    expect(stop).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);

@@ -194,3 +194,30 @@ it("opens only the explicitly accepted current account as a separate conversatio
     change.current_account_id,
   );
 });
+
+it("requires a matching owner on both inspection and approval and restores focus after successful review", async () => {
+  api.bindingChanges
+    .mockResolvedValueOnce({ owner: "other", changes: [change] })
+    .mockRejectedValueOnce(Error("offline"));
+  await render();
+  const retry = () =>
+    act(async () =>
+      host.querySelector<HTMLButtonElement>('[role="alert"] button')!.click(),
+    );
+  expect(host.textContent).not.toContain(change.device_id);
+  await retry();
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+    "offline",
+  );
+  await retry();
+  api.acceptBindingChange.mockResolvedValueOnce({ owner: "other" });
+  await accept();
+  expect(host.querySelector('[role="status"]')).toBeNull();
+  expect(host.textContent).not.toContain(change.device_id);
+  await retry();
+  host
+    .querySelector<HTMLButtonElement>('[data-testid="accept-account-change"]')!
+    .focus();
+  await accept();
+  expect(document.activeElement).toBe(host.querySelector('[role="status"]'));
+});

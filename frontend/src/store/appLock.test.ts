@@ -188,3 +188,38 @@ it("keeps content covered when the native lock fails and retries before unlockin
     false,
   );
 });
+
+it("applies repeated lock notifications once and ignores notifications after sign-out", async () => {
+  const { refresh } = useAppLock.getState();
+  await refresh(true);
+  expect(useChat.getState().active).toBeNull();
+  const generation = useAuth.getState().generation;
+  await refresh(true);
+  expect(useAuth.getState().generation).toBe(generation);
+  useAuth.setState({ user: null });
+  useAppLock.setState({ locked: false });
+  await refresh(true);
+  expect(useAppLock.getState().locked).toBe(false);
+});
+it.each(["busy", "replacement", "failed replacement", "current"])(
+  "checks the runtime generation before accepting a foreground lock (%s)",
+  async (mode) => {
+    let finish!: (value: unknown) => void;
+    let fail!: (error: Error) => void;
+    invoke.mockImplementationOnce(
+      () =>
+        new Promise((resolve, reject) => {
+          finish = resolve;
+          fail = reject;
+        }),
+    );
+    const pending = useAppLock.getState().refresh();
+    if (mode.includes("replacement")) useAuth.setState({ generation: 1 });
+    if (mode === "busy") useAppLock.setState({ busy: true });
+    if (mode === "failed replacement") fail(Error("old session"));
+    else finish({ id: "owner" });
+    await pending;
+    expect(useAppLock.getState().locked).toBe(mode === "current");
+    expect(useChat.getState().active === null).toBe(mode === "current");
+  },
+);

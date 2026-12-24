@@ -1,6 +1,6 @@
 import { precedingText } from "./translationQueue";
 // @vitest-environment jsdom
-import { act, createElement } from "react";
+import { act, createElement, useContext } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import {
@@ -17,6 +17,28 @@ import {
   useMessageTranslation,
 } from "./useConversationTranslation";
 
+vi.mock("./SettingsDialog", () => ({
+  SettingsDialog: ({
+    initialTarget,
+    onCloseAutoFocus,
+    onOpenChange,
+  }: {
+    initialTarget: { controlId: string };
+    onCloseAutoFocus: (event: Event) => void;
+    onOpenChange: (open: boolean) => void;
+  }) =>
+    createElement(
+      "button",
+      {
+        "data-settings": initialTarget.controlId,
+        onClick: () => {
+          onOpenChange(false);
+          onCloseAutoFocus(new Event("close", { cancelable: true }));
+        },
+      },
+      "close settings",
+    ),
+}));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@/lib/platform", async (original) => ({
   ...(await original<typeof import("@/lib/platform")>()),
@@ -1246,6 +1268,15 @@ it("retires visible and late relay translations before a delayed policy reload",
 
 it("runs comparisons independently, reuses each result and includes visible history in the selected direction", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const copy = vi.fn();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
   const inspect = vi.spyOn(await import("./translationQueue"), "eligibleText");
   let historyVisible = false;
   const observers = new Set<() => void>();
@@ -1330,7 +1361,7 @@ it("runs comparisons independently, reuses each result and includes visible hist
       "span",
       { ref: tx.ref, "data-history": at === 100 ? "true" : undefined },
       results
-        ? createElement(ComparisonResults, { ...results, copy: vi.fn() })
+        ? createElement(ComparisonResults, { ...results, copy })
         : tx.result?.text,
     );
   }
@@ -1343,7 +1374,7 @@ it("runs comparisons independently, reuses each result and includes visible hist
       createElement(Message, { at: 310, text: "发出的消息", mine: true }),
     );
   }
-  const host = document.createElement("div");
+  const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   const mount = (show: boolean) =>
     act(async () =>
@@ -1451,8 +1482,34 @@ it("runs comparisons independently, reuses each result and includes visible hist
     expect(host.querySelector("[aria-pressed=true]")).toBeNull();
     act(() => button("translation.reveal").click());
     expect(host.textContent).not.toContain("✓");
+    host
+      .querySelector<HTMLButtonElement>('[title="translation.copy"]')!
+      .click();
+    expect(copy).toHaveBeenCalledWith("system result");
+    const menu = async (key: string) => {
+      await act(async () =>
+        host
+          .querySelector<HTMLButtonElement>(
+            '[aria-label="translation.compare · sidebar.moreActions"]',
+          )!
+          .click(),
+      );
+      const action = Array.from(document.body.querySelectorAll("button")).find(
+        (b) => b.textContent?.startsWith("translation." + key),
+      )!;
+      await act(async () => action.click());
+    };
+    await menu("blind");
+    expect(comparison.results!.blindOrder?.slice().sort()).toEqual([
+      "relay",
+      "system",
+    ]);
+    act(() => button("translation.reveal").click());
+    await menu("preferred");
+    expect(comparison.dialog).toBeFalsy();
     expect(requests).toHaveLength(6);
   } finally {
+    host.remove();
     inspect.mockRestore();
     release([0, "done"]);
     act(() => root.unmount());
@@ -2258,5 +2315,227 @@ it("recovers failed policy reads, keeps a failed quick switch open and disables 
     host.remove();
     vi.unstubAllGlobals();
     ipc.mockReset();
+  }
+});
+
+it("only hands recovery focus to a unique visible language pair and retries restoring device defaults", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  const { ConversationMain, ConversationMore } =
+    await import("./ConversationTranslation");
+  const policy = {
+    enabled: true,
+    provider: "system",
+    target: "en",
+    direction: "both",
+    native_available: true,
+    draft_target: "fr",
+    device_defaults: {
+      enabled: true,
+      provider: "google",
+      target: "de",
+      direction: "both",
+      draft_target: "fr",
+    },
+  };
+  const ipc = vi
+    .mocked(invoke)
+    .mockReset()
+    .mockImplementation(async (cmd, args) =>
+      cmd === "translate_message"
+        ? [0, '{"en":true,"fr":true}']
+        : {
+            ...policy,
+            inherited: (args as { reset?: boolean }).reset === true,
+          },
+    );
+  let current!: NonNullable<ReturnType<typeof useConversationTranslation>>;
+  function Controls() {
+    const state = useContext(TranslationContext);
+    if (state) current = state;
+    return createElement(ConversationMore, { children: null });
+  }
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const focus = vi.fn();
+  const find = (label: string) =>
+    Array.from(document.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("translation." + label),
+    )!;
+  try {
+    await act(async () =>
+      root.render(
+        createElement(
+          ConversationMain,
+          {
+            scope: {
+              owner: "local",
+              account: "account",
+              generation: 1,
+              peer: "pairs",
+            },
+          },
+          createElement(Controls),
+          ...["en", "fr", "de"].map((code) =>
+            createElement(
+              "button",
+              { key: code, "data-language-recovery": code },
+              code,
+            ),
+          ),
+        ),
+      ),
+    );
+    const main = host.querySelector("main")!;
+    const buttons = main.querySelectorAll<HTMLButtonElement>(
+      "[data-language-recovery]",
+    );
+    for (const el of [main, ...buttons])
+      el.getBoundingClientRect = () => new DOMRect(0, 0, 100, 100);
+    await act(async () => {
+      current.markMissing(new Set([Symbol()]));
+      current.pickTarget(true, focus, true);
+    });
+    expect(document.body.textContent).toContain("translation.onlineNotice");
+    await act(async () => find("pack").click());
+    expect(document.body.textContent).toContain("translation.pairHelp");
+    buttons[1].getBoundingClientRect = () => new DOMRect(0, 101, 10, 10);
+    await act(async () => find("pack").click());
+    await vi.waitFor(() => expect(document.activeElement).toBe(buttons[0]));
+    expect(focus).not.toHaveBeenCalled();
+    await act(async () => current.pickTarget(true, focus));
+    for (const [patch, label] of [
+      [{ history_limit: 10 }, "translation.history"],
+      [{ compare: { google: 1 } }, "translation.google"],
+      [{ enabled: false }, "translation.off"],
+      [{ provider: "relay" }, "translation.notSaved"],
+    ] as const) {
+      ipc.mockRejectedValueOnce(Error("offline"));
+      await act(async () => current.update(patch));
+      expect(document.querySelector("[role=alert]")?.textContent).toContain(
+        label,
+      );
+      expect(current.enabled).toBe(true);
+    }
+    ipc.mockRejectedValueOnce(Error("offline"));
+    await act(async () => find("reset").click());
+    expect(current.failed).toBe(true);
+    expect(document.querySelector("[role=alert]")?.textContent).toContain(
+      "translation.reset",
+    );
+    await act(async () => find("reset").click());
+    expect(current.inherited).toBe(true);
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>("[data-testid=conversation-more]")!
+        .click(),
+    );
+    await vi.waitFor(() => expect(focus).toHaveBeenCalledOnce());
+    const restore = vi.fn();
+    await act(async () => current.editRelay(true, restore));
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>(
+          '[data-settings="setting-chat-translation"]',
+        )!
+        .click(),
+    );
+    expect(restore).toHaveBeenCalledOnce();
+    expect(current.editingRelay).toBe(false);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    ipc.mockReset();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("offers draft recovery appropriate to the translation failure and retains focus through retry", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const { DraftTranslation } = await import("./ConversationTranslation");
+  const ipc = vi.mocked(invoke).mockReset().mockResolvedValue({
+    enabled: false,
+    provider: "system",
+    target: "en",
+    draft_target: "fr",
+    direction: "both",
+  });
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const request = vi.fn(),
+    focus = vi.fn(),
+    apply = vi.fn();
+  let current!: NonNullable<ReturnType<typeof useConversationTranslation>>;
+  function Draft({ status, editor }: { status: number; editor: boolean }) {
+    const state = useConversationTranslation({
+      owner: "local",
+      account: "account",
+      generation: 1,
+      peer: "draft-retry",
+    });
+    if (state) current = state;
+    const tx = useMessageTranslation("draft", "text", false, "draft");
+    return createElement(
+      TranslationContext.Provider,
+      { value: state },
+      createElement(DraftTranslation, {
+        tx: {
+          ...tx,
+          target: "fr",
+          request,
+          result: {
+            status,
+            key: "draft",
+            text: " text ",
+            installation: undefined,
+          },
+        },
+        unsafe: status === -1,
+        focusEditor: editor ? focus : undefined,
+        text: "text",
+        apply,
+      }),
+    );
+  }
+  const render = (status: number, editor = true) =>
+    act(async () => root.render(createElement(Draft, { status, editor })));
+  const button = () => host.querySelector("button")!;
+  try {
+    await render(-1);
+    expect(host.textContent).toContain("translation.unsafeDraft");
+    await render(0);
+    expect(host.textContent).toContain("translation.unchanged");
+    await render(2);
+    expect(button().dataset.languageRecovery).toBe("fr");
+    button().focus();
+    button().click();
+    expect(focus).toHaveBeenCalledOnce();
+    expect(request).toHaveBeenCalledWith(true);
+    await render(3, false);
+    button().focus();
+    button().click();
+    button().blur();
+    await render(4);
+    expect(document.activeElement).toBe(button());
+    await act(async () => button().click());
+    expect(current.pickingDraft).toBe(true);
+    await render(5);
+    expect(host.textContent).toContain("translation.relayError_rejectedModel");
+    await act(async () => button().click());
+    expect(current.editingRelay).toBe(true);
+    expect(current.relayReturn.current).toBe(focus);
+    expect(apply).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    ipc.mockReset();
+    vi.unstubAllGlobals();
   }
 });

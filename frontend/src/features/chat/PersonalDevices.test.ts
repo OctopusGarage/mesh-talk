@@ -17,6 +17,28 @@ import { usePresence } from "@/store/presence";
 import { LinkedViewDialog } from "./LinkedViewDialog";
 import { PersonalHeader } from "./ConversationHeaders";
 
+vi.mock("./SettingsDialog", () => ({
+  SettingsDialog: ({
+    initialTarget,
+    onCloseAutoFocus,
+    onOpenChange,
+  }: {
+    initialTarget: { controlId: string };
+    onCloseAutoFocus: (event: Event) => void;
+    onOpenChange: (open: boolean) => void;
+  }) =>
+    createElement(
+      "button",
+      {
+        "data-settings": initialTarget.controlId,
+        onClick: () => {
+          onOpenChange(false);
+          onCloseAutoFocus(new Event("close", { cancelable: true }));
+        },
+      },
+      "close settings",
+    ),
+}));
 vi.mock("./LinkDeviceDialog", () => ({
   LinkDeviceDialog: () => createElement("button", null, "Link a device"),
 }));
@@ -489,6 +511,14 @@ it("allows a routed sibling without fresh presence and revalidates membership on
     expect(
       signal.mock.calls.some(([, payload]) => payload.includes('"offer"')),
     ).toBe(false);
+    await act(async () =>
+      Array.from(document.querySelectorAll("button"))
+        .find((b) => b.textContent === "Close")!
+        .click(),
+    );
+    expect(document.activeElement).toBe(
+      host.querySelector("[data-testid=personal-devices-trigger]"),
+    );
   } finally {
     await act(async () => useSettings.setState(original));
   }
@@ -794,6 +824,21 @@ it("distinguishes local call settings, WebRTC support and a missing route withou
     expect(panel.textContent).not.toContain("View screen");
     expect(ice).not.toHaveBeenCalled();
     expect(signal).not.toHaveBeenCalled();
+    await act(async () =>
+      Array.from(panel.querySelectorAll("button"))
+        .find((b) => b.textContent === "Remote access settings")!
+        .click(),
+    );
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>(
+          '[data-settings="setting-remote-view"]',
+        )!
+        .click(),
+    );
+    expect(document.activeElement).toBe(
+      host.querySelector("[data-testid=personal-devices-trigger]"),
+    );
   } finally {
     await act(async () => useSettings.setState(original));
   }

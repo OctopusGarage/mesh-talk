@@ -9,6 +9,7 @@ import { useNotificationPermission } from "@/lib/notify";
 import { useSelectionOverlayPermission } from "@/lib/selectionOverlayPermission";
 import { SelectionOverlayPermissionHelp } from "./SelectionOverlayPermissionHelp";
 import {
+  PermissionsPage,
   DevicePermissions,
   PermissionLink,
   ScreenPermissionDialog,
@@ -16,7 +17,7 @@ import {
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@/lib/platform", () => ({
-  isMacOverlay: () => true,
+  isMacOverlay: vi.fn(() => true),
   supportsLinkedInputHost: () => true,
   isTauri: () => true,
 }));
@@ -240,6 +241,20 @@ it("includes notifications in review without requesting them on skip", async () 
   expect(document.activeElement?.id).toBe("permission-notifications");
   expect(document.activeElement?.textContent).toBe("permissions.enable");
   expect(invoke).toHaveBeenCalledTimes(1);
+  const refresh = vi.fn().mockResolvedValue(undefined);
+  useNotificationPermission.setState({ refresh });
+  const action = (key: string) =>
+    act(async () =>
+      Array.from(host.querySelectorAll("button"))
+        .find((b) => b.textContent === key)!
+        .click(),
+    );
+  await action("permissions.finish");
+  expect(host.textContent).not.toContain("permissions.finish");
+  invoke.mockResolvedValueOnce({ camera: "granted" });
+  await action("notificationPermission.checkAgain");
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(invoke).toHaveBeenCalledTimes(2);
   await act(async () => root.unmount());
   useNotificationPermission.setState(previous);
   host.remove();
@@ -616,3 +631,41 @@ it.each(["cancel", "escape", "disable"])(
     }
   },
 );
+it("uses Linux camera and microphone guidance without triggering native requests", async () => {
+  const { isMacOverlay } = await import("@/lib/platform");
+  vi.mocked(isMacOverlay).mockReturnValue(false);
+  const agent = vi
+    .spyOn(navigator, "userAgent", "get")
+    .mockReturnValue("X11 Linux");
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const controller = {
+    autostart: { loaded: true, on: false },
+    setAutostartEnabled: vi.fn(),
+  } as unknown as SettingsController;
+  invoke.mockReset();
+  try {
+    await act(async () =>
+      root.render(
+        createElement(PermissionsPage, {
+          controller,
+          presetDraft: null,
+          onDraftChange: vi.fn(),
+          onAgentSettings: vi.fn(),
+          onVisibility: vi.fn(),
+          onNotifications: vi.fn(),
+        }),
+      ),
+    );
+    expect(host.textContent?.match(/permissions\.linux/g)).toHaveLength(2);
+    expect(host.querySelector("#permission-login")).toBeTruthy();
+    expect(invoke).not.toHaveBeenCalledWith(
+      "request_device_permission",
+      expect.anything(),
+    );
+  } finally {
+    await act(async () => root.unmount());
+    agent.mockRestore();
+    vi.mocked(isMacOverlay).mockReturnValue(true);
+  }
+});

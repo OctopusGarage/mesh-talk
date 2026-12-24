@@ -803,3 +803,85 @@ it("reveals local arrival on the time button and dismisses with Escape", async (
     host.remove();
   }
 });
+
+it("retries unavailable times, caps secondary confirmations and discards stale account responses", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const { MessageTimes } = await import("./DeliveryDetails");
+  const { chat } = await import("@/lib/api/chat");
+  const downloads = await import("@/lib/savedDownloads");
+  const path = vi
+    .spyOn(downloads, "useSavedDownloadPath")
+    .mockReturnValue("file.txt");
+  const saved = vi
+    .spyOn(downloads, "savedDownloadTime")
+    .mockResolvedValue(120000);
+  const timing = { confirmed_at: 500, receipt_received_at: 1000 };
+  const rows = [
+    {
+      id: base.id!,
+      status: "delivered" as const,
+      other_confirmations: Array.from({ length: 9 }, () => timing),
+    },
+  ];
+  const statuses = vi
+    .spyOn(chat, "deliveryStatuses")
+    .mockRejectedValueOnce(Error("offline"))
+    .mockResolvedValueOnce(rows);
+  const user = useAuth.getState().user,
+    active = useChat.getState().active;
+  useAuth.setState({ user: { id: "me", username: "me", display_name: "Me" } });
+  useChat.setState({ active: { kind: "account", id: "peer", name: "Peer" } });
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const render = (id: string) =>
+    act(async () =>
+      root.render(
+        createElement(MessageTimes, {
+          message: {
+            ...base,
+            id,
+            delivery: "delivered",
+            deliveryTiming: timing,
+            file: {
+              name: "file",
+              size: 100,
+              mime: "text/plain",
+              fileConv: "file-id",
+              media: false,
+            },
+          },
+        }),
+      ),
+    );
+  try {
+    await render(base.id!);
+    expect(statuses).toHaveBeenCalledWith("me", "peer", [base.id!]);
+    expect(saved).toHaveBeenCalledWith("file-id");
+    expect(
+      host.querySelector('time[datetime="1970-01-01T00:02:00.000Z"]'),
+    ).not.toBeNull();
+    await act(async () => host.querySelector("button")!.click());
+    expect(document.activeElement).toBe(host.querySelector("dl"));
+    expect(host.querySelectorAll(".border-t")).toHaveLength(7);
+    let finish!: (value: typeof rows) => void;
+    statuses.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    await render("new");
+    useAuth.setState({ user: null });
+    await act(async () => finish([{ ...rows[0], id: "new" }]));
+    expect(host.querySelectorAll(".border-t")).toHaveLength(0);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    path.mockRestore();
+    saved.mockRestore();
+    statuses.mockRestore();
+    useAuth.setState({ user });
+    useChat.setState({ active });
+    vi.unstubAllGlobals();
+  }
+});

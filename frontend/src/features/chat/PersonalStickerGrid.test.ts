@@ -317,3 +317,29 @@ it("preserves the tag draft but blocks saving when the original disappears", asy
   await click("common.cancel");
   expect(host.querySelector("input[type=search]")).toBe(document.activeElement);
 });
+
+it("retires private tag edits and restores focus when the active sticker library disappears", async () => {
+  await render(1);
+  const search = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+  for (const event of [
+    new Event("pointerdown", { bubbles: true }),
+    new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
+    new CompositionEvent("compositionstart", { bubbles: true }),
+  ])
+    search.dispatchEvent(event);
+  await click("tag");
+  await change(
+    host.querySelector<HTMLInputElement>("#private-sticker-tag")!,
+    "private draft",
+  );
+  await act(async () => usePacks.setState({ scope: null }));
+  const alert = host.querySelector('[role="alert"]');
+  expect(alert?.textContent).toBe("personalStickers.libraryChanged");
+  expect(document.activeElement).toBe(alert);
+  await act(async () =>
+    usePacks.setState({ scope: { owner: "another", account: "different" } }),
+  );
+  expect(host.querySelector("#private-sticker-tag")).toBeNull();
+  expect(host.textContent).not.toContain("private draft");
+  expect(send).not.toHaveBeenCalled();
+});

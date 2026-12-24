@@ -82,7 +82,10 @@ vi.mock("@/lib/savedDownloads", () => ({
 vi.mock("@tauri-apps/plugin-opener", () => ({
   revealItemInDir: dialog.reveal,
 }));
-vi.mock("./ClearHistoryButton", () => ({ ClearHistoryButton: () => null }));
+vi.mock("./ClearHistoryButton", () => ({
+  ClearHistoryButton: ({ onCleared }: { onCleared: () => void }) =>
+    createElement("button", { onClick: onCleared }, "clear history"),
+}));
 vi.mock("./MediaPreview", () => ({ MediaPreview: () => null }));
 vi.mock(import("./ReceiveProgress"), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -239,6 +242,22 @@ it("explains when an older peer cannot page channel history", async () => {
     expect(container.textContent).toContain(
       i18n.t("createChannel.checkForUpdate"),
     );
+    const about = vi.fn();
+    window.addEventListener("mesh-talk:open-about", about);
+    const click = (text: string) =>
+      act(async () =>
+        Array.from(container.querySelectorAll("button"))
+          .find((b) => b.textContent === text)!
+          .click(),
+      );
+    try {
+      await click(i18n.t("createChannel.checkForUpdate"));
+      expect(about).toHaveBeenCalledOnce();
+      await click(i18n.t("history.retryRemote"));
+      expect(historyApi.fetchChannelHistoryPage).toHaveBeenCalledTimes(2);
+    } finally {
+      window.removeEventListener("mesh-talk:open-about", about);
+    }
   } finally {
     await act(async () => root.unmount());
   }
@@ -482,6 +501,50 @@ it("reveals a sent folder from history without a saved download or available rep
     expect(container.textContent).toContain(
       i18n.t("files.originalUnavailable"),
     );
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+it("retries a failed local read, filters links and removes cleared history", async () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const [item] = await historyApi.ownerHistory();
+  historyApi.ownerHistory
+    .mockRejectedValueOnce(Error("offline"))
+    .mockResolvedValueOnce([{ ...item, text: "https://example.org/read" }]);
+  try {
+    await act(async () =>
+      root.render(
+        createElement(ConversationHistoryDialog, {
+          conversation: { kind: "account", id: "alice", name: "Alice" },
+        }),
+      ),
+    );
+    await act(async () => dialog.onOpenChange?.(true));
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[role="alert"] button')!.click(),
+    );
+    const link = () => host.querySelector("[data-testid=history-link-item]");
+    expect(link()).toBeTruthy();
+    const input = host.querySelector("input")!;
+    const search = (value: string) =>
+      act(async () => {
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )!.set!.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    await search("not found");
+    expect(link()).toBeNull();
+    await search("example");
+    expect(link()).toBeTruthy();
+    await act(async () =>
+      Array.from(host.querySelectorAll("button"))
+        .find((b) => b.textContent === "clear history")!
+        .click(),
+    );
+    expect(link()).toBeNull();
   } finally {
     await act(async () => root.unmount());
   }
