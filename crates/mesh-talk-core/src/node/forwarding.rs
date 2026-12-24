@@ -595,7 +595,34 @@ impl Node {
                     authorize_item(&mut || {
                         self.inspect_forward_messages(&request.source).map(|_| ())
                     })?;
-                    if let Some(bytes) = &merged {
+                    if merged.is_some() && message.file.is_none() {
+                        if let MessageDestination::Account(account) = destination(target)? {
+                            let accepted = self
+                                .enqueue_message_once_if(
+                                    &OutgoingMessageRequest {
+                                        request_id: id,
+                                        destination: MessageDestination::Account(account),
+                                        text: Vec::new(),
+                                        reply_to: None,
+                                        expires_at_ms: None,
+                                        body: Some(self.forward_collection_body(&snapshot)?),
+                                    },
+                                    &mut authorize_item,
+                                )
+                                .await?;
+                            Ok(ForwardAcceptance::Message(accepted.message_id.to_hex()))
+                        } else {
+                            self.forward_bytes_once(
+                                target,
+                                merged.as_ref().unwrap(),
+                                "Chat records.mtchat",
+                                false,
+                                id,
+                                &mut authorize_item,
+                            )
+                            .await
+                        }
+                    } else if let Some(bytes) = &merged {
                         self.forward_bytes_once(
                             target,
                             bytes,
@@ -682,6 +709,7 @@ impl Node {
                                     text: message.text.as_bytes().to_vec(),
                                     reply_to: None,
                                     expires_at_ms: message.expires_at_ms,
+                                    body: None,
                                 },
                                 &mut authorize_item,
                             )
@@ -863,6 +891,31 @@ impl Node {
         let result = accepted.ok_or_else(|| invalid("Forward acceptance was not executed"))?;
         Ok(ForwardAcceptance::Message(result.to_hex()))
     }
+    fn forward_collection_body(&self, snapshot: &ForwardInspection) -> Result<Vec<u8>, NodeError> {
+        use super::message::{ForwardedCollection, ForwardedMessageSnapshot, MessageBody};
+        let mut messages = Vec::with_capacity(snapshot.messages.len());
+        for message in &snapshot.messages {
+            if message.sender_name.len() > 256 || message.text.len() > 256 * 1024 {
+                return Err(invalid("Forwarded message exceeds budget"));
+            }
+            if message.file.is_some() {
+                return Err(invalid(
+                    "Attachments in forwarded collections require the collection resource path",
+                ));
+            }
+            messages.push(ForwardedMessageSnapshot {
+                sender_id: message.who.clone(),
+                sender_name: message.sender_name.clone(),
+                wall_clock: message.wall_clock,
+                text: message.text.clone(),
+                sticker: message.sticker.clone(),
+            });
+        }
+        let mut title = snapshot.source_label.clone();
+        title.truncate(512);
+        Ok(MessageBody::forwarded_collection(ForwardedCollection { title, messages }).encode())
+    }
+
     fn forward_bundle(&self, snapshot: &ForwardInspection) -> Result<Vec<u8>, NodeError> {
         use base64::Engine;
         let mut messages = Vec::new();

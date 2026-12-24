@@ -5040,6 +5040,7 @@ async fn two_nodes_exchange_a_channel_message_over_loopback_tcp() {
         text: b"bot alert".to_vec(),
         reply_to: None,
         expires_at_ms: None,
+        body: None,
     };
     let accepted = alice_node
         .enqueue_message_once_if(&request, |accept| accept())
@@ -15902,6 +15903,7 @@ async fn send_authorization_never_retains_the_delivery_journal_lock() {
         text: b"request".to_vec(),
         reply_to: None,
         expires_at_ms: None,
+        body: None,
     };
     node.enqueue_message_once_if(&request, authorize)
         .await

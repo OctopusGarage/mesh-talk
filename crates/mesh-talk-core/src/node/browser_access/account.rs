@@ -222,6 +222,7 @@ impl BrowserAccess {
                 text: send.text.as_bytes().to_vec(),
                 reply_to: None,
                 expires_at_ms: None,
+                body: None,
             };
             accepted = Some(
                 self.enqueue_phone_text(&request, |accept| {
@@ -405,6 +406,7 @@ mod tests {
             text: b"gateway text".to_vec(),
             reply_to: None,
             expires_at_ms: None,
+            body: None,
         };
         let before = node.account_history_revision();
         let mut ui = node.subscribe_ui_changes();

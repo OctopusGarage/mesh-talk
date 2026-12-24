@@ -10540,6 +10540,7 @@ async fn outgoing_request_retries_are_durable_and_conflicts_are_rejected() {
         text: b"alert".to_vec(),
         reply_to: None,
         expires_at_ms: None,
+        body: None,
     };
     let (sender, _) = node(
         dir.path(),
@@ -10604,6 +10605,7 @@ async fn outgoing_channel_request_is_guarded_and_shared_with_ordinary_sends() {
         text: b"alert".to_vec(),
         reply_to: None,
         expires_at_ms: None,
+        body: None,
     };
     let before = sender
         .channels
@@ -10677,6 +10679,7 @@ async fn outgoing_request_concurrent_retry_and_revocation_do_not_advance_ratchet
         text: b"one alert".to_vec(),
         reply_to: None,
         expires_at_ms: None,
+        body: None,
     };
     let (one, two) = tokio::join!(
         sender.enqueue_message_once_if(&request, |accept| accept()),
@@ -10740,6 +10743,7 @@ async fn outgoing_channel_request_recovers_after_durable_acceptance_and_sidecar_
         text: b"accepted before crash".to_vec(),
         reply_to: None,
         expires_at_ms: None,
+        body: None,
     };
     let first = sender
         .enqueue_message_once_if(&request, |accept| accept())
@@ -10841,6 +10845,7 @@ async fn outgoing_reply_lookup_is_bounded_to_recent_borrowed_records() {
         text: b"reply".to_vec(),
         reply_to: Some(oldest),
         expires_at_ms: None,
+        body: None,
     };
     assert!(
         matches!(sender.enqueue_message_once_if(&request, |accept| accept()).await, Err(NodeError::InvalidInput(message)) if message.contains("500 records"))
