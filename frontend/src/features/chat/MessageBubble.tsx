@@ -1183,12 +1183,34 @@ export function MessageBubble({
               <span className="ml-1 text-muted-foreground">
                 {item.text || item.sticker || item.attachment?.name || "[消息]"}
               </span>
-              {item.attachment?.mime.startsWith("image/") && (
-                <img
-                  src={`data:${item.attachment.mime};base64,${btoa(String.fromCharCode(...item.attachment.bytes))}`}
-                  alt={item.attachment.name}
-                  className="mt-1 max-h-32 max-w-full rounded-lg object-contain"
-                />
+              {item.attachment && (
+                <>
+                  {item.attachment.mime.startsWith("image/") && (
+                    <img
+                      src={`data:${item.attachment.mime};base64,${btoa(String.fromCharCode(...item.attachment.bytes))}`}
+                      alt={item.attachment.name}
+                      className="mt-1 max-h-32 max-w-full rounded-lg object-contain"
+                    />
+                  )}
+                  <button
+                    type="button"
+                    className="mt-1 text-[11px] font-medium text-primary hover:underline"
+                    onClick={() => {
+                      const blob = new Blob(
+                        [new Uint8Array(item.attachment!.bytes)],
+                        { type: item.attachment!.mime },
+                      );
+                      const url = URL.createObjectURL(blob);
+                      const link = document.createElement("a");
+                      link.href = url;
+                      link.download = item.attachment!.name;
+                      link.click();
+                      URL.revokeObjectURL(url);
+                    }}
+                  >
+                    保存附件 · {item.attachment.name}
+                  </button>
+                </>
               )}
             </div>
           ))}
