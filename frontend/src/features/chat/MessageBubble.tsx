@@ -1155,6 +1155,7 @@ export function MessageBubble({
   // legacy `.mtchat` file bubble alongside it, otherwise one logical forward
   // appears twice and the file-shaped card steals the interaction surface.
   const isFile = !!m.file && !isForwardedRecord(m.file.name, m.file.mime);
+  const [forwardedExpanded, setForwardedExpanded] = useState(false);
   // Resource-backed expressions use the same compact message frame as text.
   // Keep the selected artwork and its version-skew fallback at the same size.
   const presentation = messageSticker(m, installedPacks);
@@ -1163,17 +1164,16 @@ export function MessageBubble({
   }: {
     collection: NonNullable<ChatMessage["forwarded"]>;
   }) {
-    const [expanded, setExpanded] = useState(false);
     return (
       <div className="mb-2 w-[min(22rem,calc(100vw-6rem))] overflow-hidden rounded-xl border border-border bg-muted text-left shadow-sm">
         <button
           type="button"
-          aria-expanded={expanded}
+          aria-expanded={forwardedExpanded}
           onPointerDown={(event) => event.stopPropagation()}
           onMouseDown={(event) => event.stopPropagation()}
           onClick={(event) => {
             event.stopPropagation();
-            setExpanded((value) => !value);
+            setForwardedExpanded((value) => !value);
           }}
           className="flex w-full cursor-pointer items-center gap-3 px-3 py-3 text-left hover:bg-accent"
         >
@@ -1182,22 +1182,25 @@ export function MessageBubble({
           </span>
           <span className="min-w-0 flex-1">
             <span className="block truncate text-sm font-semibold text-foreground">
-              Merged forward
+              {t("messageForwarding.mergedCard")}
             </span>
             <span className="block truncate text-xs text-muted-foreground">
-              Chat record collection · {collection.messages.length} messages
+              {t("messageForwarding.mergedCardHint")} ·{" "}
+              {t("messageForwarding.recordCount", {
+                count: collection.messages.length,
+              })}
             </span>
           </span>
           <span
             className={cn(
               "text-xl leading-none text-[#74847e] transition-transform",
-              expanded && "rotate-90",
+              forwardedExpanded && "rotate-90",
             )}
           >
             ›
           </span>
         </button>
-        {expanded && (
+        {forwardedExpanded && (
           <div className="border-t border-border bg-background/70 px-3 py-3">
             <div className="max-h-64 space-y-2 overflow-y-auto">
               {collection.messages.map((item, index) => (
