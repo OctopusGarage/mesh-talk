@@ -88,6 +88,7 @@ export interface HistoryItem {
       wall_clock: number;
       text: string;
       sticker: string | null;
+      attachment?: { name: string; mime: string; bytes: number[] } | null;
     }>;
   } | null;
 }

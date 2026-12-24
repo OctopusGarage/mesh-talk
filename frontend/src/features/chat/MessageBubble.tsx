@@ -1429,7 +1429,6 @@ export function MessageBubble({
         role="status"
         className="px-4 py-1 text-center text-xs text-muted-foreground"
       >
-        {m.forwarded && <ForwardedCollectionCard collection={m.forwarded} />}
         {t("protectedMessage.expired")}
       </p>
     );
@@ -1529,6 +1528,7 @@ export function MessageBubble({
         onRight && "flex-row-reverse",
       )}
     >
+      {m.forwarded && <ForwardedCollectionCard collection={m.forwarded} />}
       {openPack && packId && presentation && viewing === m.id && (
         <StickerPackDialog
           triggerRef={stickerTrigger}
