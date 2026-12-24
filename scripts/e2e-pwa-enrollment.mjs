@@ -1296,6 +1296,29 @@ try {
     await context.setOffline(true);
     await page.reload();
     await contact.waitFor();
+    // An offline row shares the live selection lock, including failure cleanup.
+    await contact.evaluate(async (button) => {
+      const list = document.querySelector("#contacts");
+      const request = navigator.locks.request;
+      let attempts = 0;
+      navigator.locks.request = function (name, ...args) {
+        if (name !== "mesh-talk-pwa/submission" || !args[0]?.ifAvailable)
+          return request.call(this, name, ...args);
+        attempts++;
+        return Promise.reject(Error("History read failed"));
+      };
+      try {
+        const first = button.onclick();
+        button.click();
+        if (!list.inert) throw Error("Cached selection was not locked");
+        await first;
+        if (list.inert) throw Error("Cached selection did not unlock");
+        if (attempts !== 1 || document.querySelector("#recipient-status").textContent !== "History read failed")
+          throw Error("Cached selection duplicated or lost its read failure");
+      } finally {
+        navigator.locks.request = request;
+      }
+    });
     await page.locator("#settings").click();
     await trust.locator("summary").click();
     assert.equal((await trust.locator("code").textContent()).replaceAll(" ", "").toLowerCase(), digest);

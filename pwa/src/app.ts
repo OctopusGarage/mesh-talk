@@ -1329,14 +1329,8 @@ $("recent").onclick = async () => {
   if (sending) return;
   const target = recipient;
   if (!target) return;
-  if (unopenedRecent === target) {
-    try {
-      await openChat(target, true);
-    } catch (error) {
-      $("recipient-status").textContent = describe(error);
-    }
-    return;
-  }
+  if (unopenedRecent === target)
+    return withRecipientSelection(() => openChat(target, true));
   show("chat");
   clearTimeout(timer);
   try {
@@ -2013,11 +2007,9 @@ async function loadContacts() {
       updatePreview(row, peer);
       contactPeers.set(row, peer);
       row.onclick = () =>
-        sending
-          ? undefined
-          : cached
-            ? openChat(peer)
-            : selectRecipient(peer.device, peer);
+        cached
+          ? withRecipientSelection(() => openChat(peer))
+          : selectRecipient(peer.device, peer);
       rows.append(row);
     }
     contactList.replaceChildren(rows);
@@ -2060,15 +2052,7 @@ async function loadContacts() {
   }
 }
 async function selectRecipient(id: string, expected?: Contact) {
-  if (sending) return;
-  const info = $("recipient-status");
-  info.textContent = t("Opening chat…", "正在打开对话…");
-  contactList.inert = true;
-  reloadContacts.disabled =
-    $("recent").disabled =
-    $("settings").disabled =
-      true;
-  try {
+  return withRecipientSelection(async () => {
     const peer = await findRecipient(id);
     if (
       expected &&
@@ -2081,6 +2065,21 @@ async function selectRecipient(id: string, expected?: Contact) {
         avatar: expected.avatar,
       });
     await openChat(peer);
+  });
+}
+
+// Live and cached contacts share one editor and one pending recipient.
+async function withRecipientSelection(open: () => Promise<void>) {
+  if (sending || contactList.inert) return;
+  const info = $("recipient-status");
+  info.textContent = t("Opening chat…", "正在打开对话…");
+  contactList.inert = true;
+  reloadContacts.disabled =
+    $("recent").disabled =
+    $("settings").disabled =
+      true;
+  try {
+    await open();
   } catch (error) {
     info.textContent = describe(error);
   } finally {
@@ -2412,12 +2411,14 @@ let lastRead: { key: string; epoch: number; at: number } | undefined;
 async function openChat(peer: Contact, restore = false, home = false) {
   await loadRecents();
   const rows = home ? null : await openHistory(peer);
+  let work: Awaited<ReturnType<typeof pendingWork>>;
 
   if (!recipient || chatKey(recipient) !== chatKey(peer)) {
     const choice = await localPreference<OfficeChoice>(
       "route/" + peer.account + "/" + peer.device,
     );
     const hints = await localPreference<Suggestion[]>(hintKey());
+    work = await pendingWork(peer, choice?.office);
     await restoreEditor(peer);
     longPoll.reset();
     dirty.clear();
@@ -2435,10 +2436,12 @@ async function openChat(peer: Contact, restore = false, home = false) {
     hideGrant();
     $("office-guide").hidden = true;
     $("office-status").textContent = "";
+  } else {
+    work = await pendingWork(peer, officeRoute);
   }
   if (!restore) await localPreference("last-recipient", peer).catch(() => {});
   recipient = peer;
-  await restoreRetry(peer);
+  showRetry(work);
   delay = 5000;
   unopenedRecent = home ? peer : undefined;
   if (home) {
@@ -2457,6 +2460,9 @@ async function restoreRetry(peer: Contact) {
   const via = officeRoute;
   const work = await pendingWork(peer, via);
   if (peer !== recipient || via !== officeRoute) return;
+  showRetry(work);
+}
+function showRetry(work: Awaited<ReturnType<typeof pendingWork>>) {
   retry.hidden = !work;
   recoveryStep = work === "ready" ? 0 : null;
   status.textContent =

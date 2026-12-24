@@ -2047,6 +2047,11 @@ or dismissal. Exercise denial after success and late completion after reopening
 in the [recovery key test](../frontend/src/features/recovery/BackupRecoveryKey.test.ts)
 and [phone enrollment fixture](../scripts/e2e-pwa-enrollment.mjs).
 
+Live and cached recipient selection share one admission check. Resolve history,
+route and pending work before replacing the active editor or remembered recipient.
+The [offline selection regression](../scripts/e2e-pwa-enrollment.mjs) checks a
+duplicate click, a failed read and restoration of the controls.
+
 Keep explicit navigation choices authoritative during asynchronous rendering.
 The public language owner in `site/i18n.js` carries the requested URL language
 through reader links while the first dictionary loads. The displayed language
