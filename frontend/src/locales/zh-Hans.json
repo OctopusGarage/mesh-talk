@@ -2295,6 +2295,12 @@
     "refreshContacts": "刷新联系人",
     "chooseDifferentMembers": "重新选择成员"
   },
+  "compatibility": {
+    "status": {
+      "offline": "客户端暂时离线",
+      "unknown": "客户端能力待确认"
+    }
+  },
   "about": {
     "title": "关于",
     "description": "应用版本与项目链接。",

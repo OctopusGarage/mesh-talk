@@ -2295,6 +2295,12 @@
     "refreshContacts": "Refresh contacts",
     "chooseDifferentMembers": "Choose different members"
   },
+  "compatibility": {
+    "status": {
+      "offline": "Client temporarily offline",
+      "unknown": "Client capability not confirmed"
+    }
+  },
   "about": {
     "title": "About",
     "description": "App version and project links.",
