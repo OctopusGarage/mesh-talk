@@ -1708,6 +1708,7 @@ async fn prepare_custody_channel(
     source: &std::sync::Arc<Node>,
     sibling: &std::sync::Arc<Node>,
     channel: crate::eventlog::ConversationId,
+    initial_holder: Option<&std::sync::Arc<Node>>,
 ) {
     use crate::{discovery::roster::PeerRecord, node::test_support::IndependentPeerRuntime};
     use futures_util::FutureExt;
@@ -1720,7 +1721,7 @@ async fn prepare_custody_channel(
     ];
     let mut hosts = Vec::new();
     let mut peers = Vec::new();
-    for node in [source, sibling] {
+    for node in [source, sibling].into_iter().chain(initial_holder) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         peers.push(PeerRecord {
             public: node.identity.public(),
@@ -1764,6 +1765,45 @@ async fn prepare_custody_channel(
                         && document.meta.writer_device == head.writer_device
                         && document.meta.order() >= head.order()
                 );
+            }
+            if let Some(holder) = initial_holder {
+                // Keep the initial public fanout out of the first concurrent
+                // History and document dials. No message or custody row exists
+                // yet. Only the source needs a route to the external holder.
+                for (member, peer) in [sibling, holder].into_iter().zip(&peers[1..]) {
+                    source.roster.lock().unwrap().update(
+                        &member.signed_announce("fixture", peer.addr.port()),
+                        peer.addr.ip(),
+                        &source.user_id(),
+                    );
+                    member.roster.lock().unwrap().update(
+                        &source.signed_announce("fixture", peers[0].addr.port()),
+                        peers[0].addr.ip(),
+                        &member.user_id(),
+                    );
+                }
+                Box::pin(source.distribute_channel(
+                    channel,
+                    &[sibling.identity.public(), holder.identity.public()],
+                ))
+                .await;
+                let members = source.channel_members(channel);
+                assert!(members.contains(&holder.identity.public()));
+                for member in [sibling, holder] {
+                    while member.channel_members(channel) != members {
+                        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                    }
+                    source
+                        .roster
+                        .lock()
+                        .unwrap()
+                        .forget(&member.identity.public());
+                    member
+                        .roster
+                        .lock()
+                        .unwrap()
+                        .forget(&source.identity.public());
+                }
             }
         })
         .await
@@ -1828,7 +1868,7 @@ async fn channel_custody_converges_while_directory_is_held() {
         )
         .await
         .unwrap();
-    prepare_custody_channel(&source, &sibling, channel).await;
+    prepare_custody_channel(&source, &sibling, channel, None).await;
     let release = Arc::new(Semaphore::new(0));
     let _release_on_drop = ReleaseOnDrop(release.clone());
     let (arrived, held) = oneshot::channel();
@@ -2075,7 +2115,7 @@ async fn channel_custody_sibling_scenario(external_online: bool) {
         )
         .await
         .unwrap();
-    prepare_custody_channel(&a, &sibling, channel).await;
+    prepare_custody_channel(&a, &sibling, channel, Some(&bob)).await;
     let mut servers = Vec::new();
     for (current, owner) in [(&a, &account), (&sibling, &account), (&bob, &other)] {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -2169,8 +2209,6 @@ async fn channel_custody_sibling_scenario(external_online: bool) {
     ];
     let outcome = std::panic::AssertUnwindSafe(Box::pin(async {
     for server in servers.iter_mut().flatten() { server.launch(); }
-    // Genesis was created without routes; deliver it through the real owner.
-    a.distribute_channel(channel, &[sibling.identity.public(), bob.identity.public()]).await;
     a.trace_account_client(&sibling.identity.public(), || {
         "fixture_channel_setup_complete".into()
     });
