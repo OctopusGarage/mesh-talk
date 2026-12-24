@@ -81,6 +81,7 @@ export function CreateChannelDialog({
   const { t, i18n } = useTranslation();
   const motionOK = useMotionOK();
   const rawPeers = useChat((s) => s.peers);
+  const compatibilityByAccount = useChat((s) => s.compatibilityByAccount ?? {});
   const myAccountId = useChat((s) => s.myAccountId);
   const accounts = useChat((s) => s.accounts);
   const favorites = useChat((s) => s.favorites);
@@ -104,6 +105,7 @@ export function CreateChannelDialog({
   const createChannel = useChat((s) => s.createChannel);
   const refreshRoster = useChat((s) => s.refreshRoster);
   const setCompatibilityNotice = useChat((s) => s.setCompatibilityNotice);
+  const setCompatibilityIssues = useChat((s) => s.setCompatibilityIssues);
 
   const [lifetime, setLifetime] = useState<Lifetime>(() =>
     closeTemporary ? { ...defaultLifetime, mode: "idle" } : defaultLifetime,
@@ -198,6 +200,7 @@ export function CreateChannelDialog({
       const issue = clientCompatibilityIssue(error);
       setCompatibilityIssue(issue);
       setCompatibilityNotice(issue);
+      if (issue) setCompatibilityIssues(ids, issue);
       setCreateError(
         issue
           ? t("createChannel.compatibilityError")
@@ -396,7 +399,12 @@ export function CreateChannelDialog({
                         />
                         <span className="block text-[11px] text-muted-foreground">
                           {t(
-                            `createChannel.peerStatus.${peerCompatibilityStatus(p)}`,
+                            `createChannel.peerStatus.${peerCompatibilityStatus(
+                              p,
+                              p.account_id
+                                ? compatibilityByAccount[p.account_id]
+                                : undefined,
+                            )}`,
                           )}
                         </span>
                       </div>

@@ -61,6 +61,7 @@ function MemberProfileContent({
 }) {
   const { t } = useTranslation();
   const peers = useChat((s) => s.peers);
+  const compatibilityByAccount = useChat((s) => s.compatibilityByAccount ?? {});
   const accounts = useChat((s) => s.accounts);
   const favorites = useChat((s) => s.favorites);
   const members = useChat((s) => s.members);
@@ -128,7 +129,12 @@ function MemberProfileContent({
           </p>
           {rosterPeer && (
             <p className="mt-1 pl-[68px] text-xs text-muted-foreground">
-              {t(`compatibility.status.${peerCompatibilityStatus(rosterPeer)}`)}
+              {t(
+                `compatibility.status.${peerCompatibilityStatus(
+                  rosterPeer,
+                  accountId ? compatibilityByAccount[accountId] : undefined,
+                )}`,
+              )}
             </p>
           )}
         </div>

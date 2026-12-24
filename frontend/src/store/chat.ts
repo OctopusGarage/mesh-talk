@@ -501,6 +501,7 @@ export interface ChatState
   favorites: Record<string, FavoriteInfo>;
   error: string | null; // transient action error (file/reaction send), surfaced to the user
   compatibilityNotice: ClientCompatibilityIssue | null;
+  compatibilityByAccount: Record<string, ClientCompatibilityIssue>;
   bootFailed: boolean; // identity did not resolve within the latest boot window
 
   resetForLock: () => void;
@@ -515,6 +516,10 @@ export interface ChatState
   dismissFile: (fileConv: string) => void;
   clearError: () => void;
   setCompatibilityNotice: (issue: ClientCompatibilityIssue | null) => void;
+  setCompatibilityIssues: (
+    accountIds: string[],
+    issue: ClientCompatibilityIssue | null,
+  ) => void;
   refreshRoster: () => Promise<void>;
   refreshChannels: (channelId?: string | null) => Promise<void>;
   deleteContact: (account: string, clearHistory?: boolean) => Promise<boolean>;
@@ -640,6 +645,7 @@ function emptySessionData() {
     favorites: NO_FAVORITES,
     error: null,
     compatibilityNotice: null,
+    compatibilityByAccount: {},
     bootFailed: false,
   };
 }
@@ -1099,6 +1105,15 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
 
   clearError: () => rawSet({ error: null }),
   setCompatibilityNotice: (issue) => rawSet({ compatibilityNotice: issue }),
+  setCompatibilityIssues: (accountIds, issue) =>
+    rawSet((state) => {
+      const next = { ...state.compatibilityByAccount };
+      for (const accountId of accountIds) {
+        if (issue) next[accountId] = issue;
+        else delete next[accountId];
+      }
+      return { compatibilityByAccount: next };
+    }),
   cancelGroupOperation: (id) => cancelGroupOperationIntent(rawSet, get, id),
   refreshGroupOperations: () => refreshGroupOperationIntents(rawSet, get),
   onGroupOperationTerminal: (status) => {

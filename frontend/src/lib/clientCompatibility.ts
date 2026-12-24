@@ -15,11 +15,14 @@ export type ClientCompatibilityIssue = {
   canChooseDifferentMembers: boolean;
 };
 
-export type PeerCompatibilityStatus = "offline" | "unknown";
+export type PeerCompatibilityStatus =
+  ClientCompatibilityReason | "offline" | "unknown";
 
 export function peerCompatibilityStatus(
-  peer: Pick<PeerInfo, "online">,
+  peer: Pick<PeerInfo, "online" | "account_id">,
+  known?: ClientCompatibilityIssue,
 ): PeerCompatibilityStatus {
+  if (known) return known.reason;
   return peer.online ? "unknown" : "offline";
 }
 

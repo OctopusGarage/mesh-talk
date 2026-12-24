@@ -2291,7 +2291,11 @@
     },
     "peerStatus": {
       "offline": "暂时离线",
-      "unknown": "客户端能力待确认"
+      "unknown": "客户端能力待确认",
+      "outdated": "客户端版本可能过旧",
+      "unreachable": "暂时无法连接",
+      "identity_changed": "身份信息已变化",
+      "temporarily_unavailable": "兼容性暂时无法确认"
     },
     "refreshContacts": "刷新联系人",
     "chooseDifferentMembers": "重新选择成员",
@@ -2300,7 +2304,11 @@
   "compatibility": {
     "status": {
       "offline": "客户端暂时离线",
-      "unknown": "客户端能力待确认"
+      "unknown": "客户端能力待确认",
+      "outdated": "客户端版本可能过旧",
+      "unreachable": "暂时无法连接",
+      "identity_changed": "身份信息已变化",
+      "temporarily_unavailable": "兼容性暂时无法确认"
     }
   },
   "about": {

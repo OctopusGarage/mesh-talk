@@ -59,4 +59,18 @@ describe("isClientCompatibilityError", () => {
     expect(peerCompatibilityStatus({ online: false })).toBe("offline");
     expect(peerCompatibilityStatus({ online: true })).toBe("unknown");
   });
+
+  it("prefers a known account capability issue over live presence", async () => {
+    const { peerCompatibilityStatus } = await import("./clientCompatibility");
+    expect(
+      peerCompatibilityStatus(
+        { online: true, account_id: "account-a" },
+        {
+          reason: "outdated",
+          retryable: true,
+          canChooseDifferentMembers: true,
+        },
+      ),
+    ).toBe("outdated");
+  });
 });

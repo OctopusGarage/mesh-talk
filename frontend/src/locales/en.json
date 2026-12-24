@@ -2291,7 +2291,11 @@
     },
     "peerStatus": {
       "offline": "Temporarily offline",
-      "unknown": "Client capability not confirmed"
+      "unknown": "Client capability not confirmed",
+      "outdated": "Client may need an update",
+      "unreachable": "Temporarily unreachable",
+      "identity_changed": "Identity changed",
+      "temporarily_unavailable": "Compatibility not confirmed"
     },
     "refreshContacts": "Refresh contacts",
     "chooseDifferentMembers": "Choose different members",
@@ -2300,7 +2304,11 @@
   "compatibility": {
     "status": {
       "offline": "Client temporarily offline",
-      "unknown": "Client capability not confirmed"
+      "unknown": "Client capability not confirmed",
+      "outdated": "Client may need an update",
+      "unreachable": "Temporarily unreachable",
+      "identity_changed": "Identity changed",
+      "temporarily_unavailable": "Compatibility not confirmed"
     }
   },
   "about": {
