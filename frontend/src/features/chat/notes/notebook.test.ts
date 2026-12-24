@@ -89,7 +89,7 @@ it("renders safe Markdown, autosaves locally and sends only the chosen static te
   const container = document.createElement("div");
   const root = createRoot(container);
   const text =
-    "# Test\n- [x] Done\n\n![image](https://example.com/1)\n<script>alert(1)</script>";
+    "# Test\n- [x] Done\n- [ ] Open\n\n![image](https://example.com/1)\n<script>alert(1)</script>";
   const target = "b".repeat(32);
   const click = async (label: string) =>
     act(async () => {
@@ -123,6 +123,10 @@ it("renders safe Markdown, autosaves locally and sends only the chosen static te
     expect(container.querySelector("h1")?.textContent).toBe("Test");
     expect(container.querySelector("img,script")).toBeNull();
     expect(container.querySelector("li")?.textContent).toContain("☑ Done");
+    expect(container.querySelectorAll("li")[1].textContent).toContain("☐ Open");
+    await click("Share");
+    await click("Share");
+    expect(container.querySelector("select")).toBeNull();
     await click("Share");
     expect(chat.enqueueText).not.toHaveBeenCalled();
     const select = container.querySelector("select")!;
@@ -140,6 +144,10 @@ it("renders safe Markdown, autosaves locally and sends only the chosen static te
       restored.value = target;
       restored.dispatchEvent(new Event("change", { bubbles: true }));
     });
+    vi.mocked(chat.enqueueText).mockRejectedValueOnce(new Error("offline"));
+    await click("Send copy");
+    expect(container.textContent).toContain(i18n.t("notes.shareError"));
+    expect(restored.value).toBe(target);
     await click("Send copy");
     expect(chat.enqueueText).toHaveBeenCalledWith(
       "alice",
@@ -252,6 +260,11 @@ it("reopens Markdown, finds body text and requires confirmation before removing 
     await click("secret ingredient");
     await click("Delete permanently");
     expect(put).toHaveBeenCalledTimes(5);
+    await click("Delete permanently");
+    expect(document.activeElement?.textContent).toBe(i18n.t("common.cancel"));
+    await click(i18n.t("common.cancel"));
+    expect(document.activeElement?.textContent).toBe(i18n.t("notes.delete"));
+    await click("Delete permanently");
     await click("Confirm permanent deletion");
     expect(document.body.textContent).toContain("Trash is empty");
     expect(put).toHaveBeenCalledTimes(6);
@@ -609,3 +622,438 @@ it("keeps a recovered copy protected when its source gains protection before Sav
     await act(async () => root.unmount());
   }
 });
+
+async function protectedNotebook(
+  run: (
+    submit: (secret: string) => Promise<void>,
+    clickRow: () => Promise<void>,
+  ) => Promise<void>,
+  recovered = false,
+) {
+  const { default: NotesContents } = await import("./NotesContents");
+  const { Dialog } = await import("@/components/ui/dialog");
+  const { stageDraft, protectedDrafts, retireDraft } =
+    await import("./notebook");
+  const local = { ...scope, owner: "challenge" };
+  await i18nReady;
+  await i18n.changeLanguage("en");
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const put = store();
+  const [row] = await persist(local, [], id, { ...draft, protected: true });
+  if (recovered) stageDraft(local, { ...draft, protected: true }, id, id);
+  vi.spyOn(accountDocuments, "list").mockResolvedValue({
+    items: recovered ? [] : [row.meta],
+    next: null,
+    digest: [],
+  });
+  vi.spyOn(accountDocuments, "read").mockResolvedValue(
+    Uint8Array.from(put.mock.calls[0][3]).buffer,
+  );
+  const root = createRoot(document.createElement("div"));
+  async function clickRow() {
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>("[data-note-row]")!.click(),
+    );
+  }
+  async function submit(secret: string) {
+    const input = document.querySelector<HTMLInputElement>(
+      "input[type=password]",
+    )!;
+    input.value = secret;
+    await act(async () => input.form!.requestSubmit());
+    expect(input.value).toBe("");
+  }
+  try {
+    await act(async () =>
+      root.render(
+        createElement(
+          Dialog,
+          { open: true },
+          createElement(NotesContents, {
+            ...local,
+            accounts: [],
+            lock: vi.fn(),
+          }),
+        ),
+      ),
+    );
+    expect(document.body.textContent).not.toContain(draft.body);
+    await clickRow();
+    await run(submit, clickRow);
+  } finally {
+    act(() => root.unmount());
+    for (const [slot, item] of protectedDrafts(local))
+      retireDraft(local, item.draft, slot);
+    vi.unstubAllGlobals();
+  }
+}
+it("refuses stale protected versions, reloads and verifies only the current family", async () => {
+  const reveal = vi
+    .spyOn(accountDocuments, "revealNote")
+    .mockRejectedValueOnce({ kind: "authentication" })
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce([draft]);
+  await protectedNotebook(async (submit, clickRow) => {
+    await submit("wrong");
+    expect(document.activeElement).toBe(
+      document.querySelector("input[type=password]"),
+    );
+    expect(document.querySelector("[role=alert]")).toBeTruthy();
+    await submit("stale");
+    expect(document.body.textContent).toContain(i18n.t("notes.stale"));
+    expect(document.querySelector("textarea")).toBeNull();
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>("form button")!.click(),
+    );
+    expect(accountDocuments.list).toHaveBeenCalledTimes(2);
+    expect(document.activeElement).toBe(
+      document.querySelector("[data-note-row]"),
+    );
+    await clickRow();
+    await submit("current");
+    expect(reveal).toHaveBeenLastCalledWith(
+      "challenge",
+      scope.account,
+      id,
+      [expect.objectContaining({ revision: 1 })],
+      [expect.objectContaining({ revision: 1 })],
+      "current",
+    );
+    expect(document.querySelector("textarea")?.value).toBe(draft.body);
+  });
+});
+it("cancels protected draft authentication without losing the pending copy", async () => {
+  const reveal = vi.spyOn(accountDocuments, "revealNote").mockResolvedValue([]);
+  await protectedNotebook(async (submit, clickRow) => {
+    await act(async () => {
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    expect(document.activeElement).toBe(
+      document.querySelector("[data-note-row]"),
+    );
+    expect(reveal).not.toHaveBeenCalled();
+    await clickRow();
+    await submit("resume");
+    expect(reveal).toHaveBeenCalledWith(
+      "challenge",
+      scope.account,
+      id,
+      [],
+      [],
+      "resume",
+    );
+    expect(document.querySelector("textarea")?.value).toBe(draft.body);
+    expect(document.body.textContent).toContain(i18n.t("notes.recovered"));
+  }, true);
+});
+
+it("retries listing, exports imported Markdown under a safe name and confirms discarding edits", async () => {
+  const { default: NotesContents } = await import("./NotesContents");
+  const { Dialog } = await import("@/components/ui/dialog");
+  const put = store();
+  vi.spyOn(accountDocuments, "list")
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValue({ items: [], next: null, digest: [] });
+  const root = createRoot(document.createElement("div"));
+  const find = (text: string) =>
+    Array.from(document.querySelectorAll("button")).find(
+      (b) => b.textContent === text,
+    )!;
+  const click = (text: string) => act(async () => find(text).click());
+  const revoke = vi.fn();
+  const download = vi
+    .spyOn(HTMLAnchorElement.prototype, "click")
+    .mockImplementation(() => {});
+  vi.stubGlobal(
+    "URL",
+    class extends URL {
+      static createObjectURL = () => "blob:example";
+      static revokeObjectURL = revoke;
+    },
+  );
+  vi.useFakeTimers();
+  try {
+    await act(async () =>
+      root.render(
+        createElement(
+          Dialog,
+          { open: true },
+          createElement(NotesContents, {
+            ...scope,
+            accounts: [],
+            lock: vi.fn(),
+          }),
+        ),
+      ),
+    );
+    expect(document.body.textContent).toContain(i18n.t("notes.failed"));
+    await click(i18n.t("notes.retry"));
+    const input = document.querySelector<HTMLInputElement>("input[type=file]")!;
+    const open = vi.spyOn(input, "click").mockImplementation(() => {});
+    await click(i18n.t("notes.import"));
+    expect(open).toHaveBeenCalledOnce();
+    const bytes = new TextEncoder().encode("# Imported");
+    Object.defineProperty(input, "files", {
+      value: [
+        {
+          name: "Draft.Markdown",
+          size: bytes.length,
+          arrayBuffer: async () => bytes.buffer,
+        },
+      ],
+    });
+    await act(async () => {
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(document.querySelector("textarea")?.value).toBe("# Imported");
+    const title = document.querySelector<HTMLInputElement>(
+      'input[aria-label="' + i18n.t("notes.untitled") + '"]',
+    )!;
+    expect(title.value).toBe("Draft");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(title, "A/B?");
+      title.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click(i18n.t("notes.export"));
+    expect(download.mock.contexts[0]).toMatchObject({ download: "A_B_.md" });
+    await click(i18n.t("notes.discard"));
+    await act(async () => {
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    expect(document.activeElement).toBe(find(i18n.t("notes.discard")));
+    expect(title.value).toBe("A/B?");
+    await click(i18n.t("notes.discard"));
+    await click(i18n.t("notes.discard"));
+    expect(document.querySelector("textarea")).toBeNull();
+    expect(revoke).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(revoke).toHaveBeenCalledWith("blob:example");
+    expect(put).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("coalesces invalidations during a private notebook read and blocks authentication of a retired draft", async () => {
+  const { notifySyncInvalidation } = await import("@/lib/syncInvalidation");
+  const { protectedDrafts, retireDraft } = await import("./notebook");
+  const reveal = vi.spyOn(accountDocuments, "revealNote").mockResolvedValue([]);
+  await protectedNotebook(async (submit) => {
+    const local = { ...scope, owner: "challenge" };
+    const list = vi.mocked(accountDocuments.list);
+    const response = { items: [], next: null, digest: [] };
+    let finish!: () => void;
+    list.mockClear().mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve(response);
+        }),
+    );
+    await act(async () => {
+      for (let i = 0; i < 3; i++)
+        notifySyncInvalidation({
+          owner: local.owner,
+          kind: "state",
+          scope: "documents",
+        });
+    });
+    expect(list).toHaveBeenCalledTimes(1);
+    await act(async () => finish());
+    expect(list).toHaveBeenCalledTimes(2);
+    for (const [slot, item] of protectedDrafts(local))
+      retireDraft(local, item.draft, slot);
+    await submit("expired");
+    expect(reveal).not.toHaveBeenCalled();
+    expect(document.querySelector("textarea")).toBeNull();
+  }, true);
+});
+
+it("resumes the local user's unfinished note through the notebook shortcut", async () => {
+  const { NotesDialog } = await import("./NotesDialog");
+  const { useChat } = await import("@/store/chat");
+  const { stageDraft, unfinished, retireDraft } = await import("./notebook");
+  const before = useChat.getState();
+  const local = { ...scope, owner: "resumed" };
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.useFakeTimers();
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const put = store();
+  vi.spyOn(accountDocuments, "list").mockResolvedValue({
+    items: [],
+    next: null,
+    digest: [],
+  });
+  try {
+    stageDraft(local, draft);
+    useChat.setState({
+      ready: false,
+      myAccountId: scope.account,
+      myId: scope.device,
+    });
+    await act(async () =>
+      root.render(
+        createElement(NotesDialog, { owner: local.owner, accounts: [] }),
+      ),
+    );
+    const trigger = host.querySelector("button")!;
+    expect(trigger.disabled).toBe(true);
+    await act(async () => useChat.setState({ ready: true }));
+    await act(async () => {
+      trigger.click();
+      await import("./NotesContents");
+    });
+    expect(document.querySelector("textarea")?.value).toBe(draft.body);
+    expect(document.body.textContent).toContain(i18n.t("notes.recovered"));
+    expect(put).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    useChat.setState(before, true);
+    const pending = unfinished(local);
+    if (pending) retireDraft(local, pending);
+    vi.unstubAllGlobals();
+  }
+});
+
+it("reopens the Markdown editor on an oversized preview and refocuses Save after a storage failure", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.useFakeTimers();
+  const local = { ...scope, owner: "size-limit" };
+  const { unfinished, retireDraft } = await import("./notebook");
+  const retry = vi.fn();
+  const put = store().mockRejectedValueOnce(Error("disk full"));
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const click = (label: string) =>
+    act(async () =>
+      [...host.querySelectorAll("button")]
+        .find((b) => b.textContent === label)!
+        .click(),
+    );
+  const change = async (value: string) =>
+    act(async () => {
+      const field = host.querySelector("textarea")!;
+      Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value",
+      )!.set!.call(field, value);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  try {
+    await act(async () =>
+      root.render(
+        createElement(Editor, {
+          ...local,
+          id,
+          initial: [],
+          draft: { ...draft, body: "a".repeat(65536) },
+          imported: true,
+          conflict: false,
+          retry,
+          lock: vi.fn(),
+          back: vi.fn(),
+          accounts: [],
+        }),
+      ),
+    );
+    expect(host.textContent).toContain(i18n.t("notes.large"));
+    await change("b".repeat(65536));
+    await click("Preview");
+    await click("Save");
+    expect(host.querySelector("article")).toBeNull();
+    expect(document.activeElement).toBe(host.querySelector("textarea"));
+    expect(put).not.toHaveBeenCalled();
+    expect(retry).not.toHaveBeenCalled();
+    await change("short");
+    host.querySelector("textarea")!.blur();
+    await click("Save");
+    expect(retry).toHaveBeenCalledOnce();
+    expect(document.activeElement?.textContent).toBe("Save");
+    expect(host.querySelector("textarea")?.value).toBe("short");
+    await click("Save");
+    expect(put).toHaveBeenCalledTimes(2);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    const pending = unfinished(local);
+    if (pending) retireDraft(local, pending);
+    vi.unstubAllGlobals();
+  }
+});
+
+it("uses the native verification prompt on macOS and refuses a stale protected copy", async () => {
+  const platform = await import("@/lib/platform");
+  vi.spyOn(platform, "isMacOverlay").mockReturnValue(true);
+  const reveal = vi
+    .spyOn(accountDocuments, "revealNote")
+    .mockRejectedValueOnce({
+      kind: "authentication-canceled",
+      message: "cancelled",
+    })
+    .mockRejectedValueOnce({ kind: "invalid-input", message: "outdated" });
+  await protectedNotebook(async () => {
+    const submit = document.querySelector<HTMLButtonElement>(
+      'form button[type="submit"]',
+    )!;
+    expect(document.querySelector("input[type=password]")).toBeNull();
+    await act(async () => submit.click());
+    expect(document.activeElement).toBe(submit);
+    expect(document.body.textContent).toContain(i18n.t("notes.verifyFailed"));
+    await act(async () => submit.click());
+    expect(document.body.textContent).toContain(i18n.t("notes.stale"));
+    expect(reveal.mock.calls[1][5]).toBeUndefined();
+  });
+});
+
+it.each(["revealed", "rejected"])(
+  "ignores a late %s response after cancelling protected note verification",
+  async (result) => {
+    let finish!: () => void;
+    const reveal = vi
+      .spyOn(accountDocuments, "revealNote")
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve, reject) => {
+            finish = () =>
+              result === "revealed"
+                ? resolve([draft])
+                : reject(Error("late failure"));
+          }),
+      );
+    await protectedNotebook(async (submit) => {
+      await submit("pending");
+      expect(reveal).toHaveBeenCalledOnce();
+      await act(async () =>
+        document
+          .querySelector<HTMLButtonElement>("form button[type=button]")!
+          .click(),
+      );
+      await act(async () => finish());
+      expect(document.querySelector("[data-note-row]")).toBeTruthy();
+      expect(document.querySelector("textarea")).toBeNull();
+      expect(document.body.textContent).not.toContain(draft.body);
+      expect(document.body.textContent).not.toContain(
+        i18n.t("notes.verifyUnavailable"),
+      );
+    });
+  },
+);

@@ -295,6 +295,9 @@ it("keeps the saved revision as an edit precondition and requires confirmation t
   expect(document.body.textContent).toContain("My text");
   await click("Withdraw");
   expect(document.activeElement).toBe(button("Cancel"));
+  await escapeFrom(button("Cancel"));
+  expect(document.activeElement).toBe(button("Withdraw"));
+  await click("Withdraw");
   await click("Confirm withdrawal");
   expect(invoke).toHaveBeenCalledWith("nearby_write", {
     owner: "owner",
@@ -316,6 +319,12 @@ it("advances an author's cursor without another body request", async () => {
   });
   board.peers = [post.device];
   await click("Forum");
+  const history = button("Older posts from Author").closest("details")!;
+  history.open = true;
+  await escapeFrom(button("Older posts from Author"));
+  expect(history.open).toBe(false);
+  expect(document.activeElement).toBe(history.querySelector("summary"));
+  history.open = true;
   await click("Older posts from Author");
   expect(invoke).toHaveBeenCalledWith("nearby_refresh", {
     owner: "owner",
@@ -741,7 +750,7 @@ it("resolves the displayed conflicting heads with the reviewed body and permits 
   await click("Save merged version");
   expect(document.body.textContent).toContain("heads changed");
   expect(button("Save merged version").disabled).toBe(true);
-  await click("Review concurrent edits");
+  await click(i18n.t("nearby.refresh"));
   expect(field.value).toBe("Merged text");
   await click("Save merged version");
   expect(invoke).toHaveBeenCalledWith("nearby_resolve", {
@@ -1626,6 +1635,9 @@ it("hides the retained body when a new visit cannot verify visibility", async ()
   await show("visible");
   expect(document.body.textContent).not.toContain("Last verified copy");
   expect(document.body.textContent).toContain("Visibility unavailable");
+  await escapeFrom(document.querySelector("[data-forum-surface]")!);
+  await click("Back to posts");
+  expect(document.body.textContent).not.toContain("Back to posts");
 });
 
 it("keeps the acknowledged draft version across a chat interruption during save", async () => {
@@ -2958,4 +2970,1340 @@ it("retains the Moments read slot past the watchdog and recovers after real sett
     activity.dispose();
     vi.useRealTimers();
   }
+});
+
+it("preserves a local note through unavailable copies, explicit retries, and discard cancellation", async () => {
+  const item = {
+    post: { ...post, carry: true },
+    saved_revision: 2,
+    body: "Loaded",
+    note: "private",
+    withdrawn: false,
+  };
+  let detail: typeof item | null = item;
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((cmd, args, opt) => {
+    if (cmd === "nearby_favorites")
+      return Promise.resolve([[item], !(args as { offset: number }).offset]);
+    if (cmd === "nearby_favorite") return Promise.resolve(detail);
+    return base(cmd, args, opt);
+  });
+  await click("Forum");
+  await click("Saved posts");
+  await click("Next page");
+  await click(i18n.t("nearby.previous"));
+  expect(invoke).toHaveBeenCalledWith("nearby_favorites", {
+    owner: "owner",
+    offset: 0,
+  });
+  await click(post.preview);
+  vi.mocked(invoke).mockRejectedValueOnce(Error("busy"));
+  await click(i18n.t("workspace.stop"));
+  expect(document.body.textContent).toContain("busy");
+  await click(i18n.t("workspace.stop"));
+  expect(invoke).toHaveBeenCalledWith("nearby_stop_saved_carry", {
+    author: post.author,
+    owner: "owner",
+    id: post.id,
+  });
+  expect(document.body.textContent).not.toContain(i18n.t("workspace.stop"));
+  const field = () => document.querySelector("textarea")!;
+  await setText(field(), "local draft");
+  detail = null;
+  await click(i18n.t("nearby.checkCopy"));
+  expect(document.body.textContent).toContain(i18n.t("common.loadFailed"));
+  vi.mocked(invoke).mockRejectedValueOnce(Error("temporarily unavailable"));
+  await click(i18n.t("common.retry"));
+  expect(document.body.textContent).toContain("temporarily unavailable");
+  detail = { ...item, note: "remote update" };
+  await click(i18n.t("common.retry"));
+  expect(field().value).toBe("local draft");
+  expect(document.body.textContent).toContain("remote update");
+  await setText(field(), "remote update");
+  await setText(field(), "pending");
+  const escape = () =>
+    act(async () => {
+      field().dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+  await escape();
+  expect(button(i18n.t("workspace.discard"))).toBeDefined();
+  await escape();
+  expect(field().value).toBe("pending");
+  await escape();
+  await click("Cancel");
+  expect(field().value).toBe("pending");
+  await escape();
+  await click(i18n.t("workspace.discard"));
+  expect(document.querySelector("textarea")).toBeNull();
+  expect(invoke).not.toHaveBeenCalledWith(
+    "nearby_set_saved_note",
+    expect.anything(),
+  );
+});
+
+it("requires explicit replacement or discard of a parked merge and accepts new work only below the draft limit", async () => {
+  const { NearbyConflictEditor } = await import("./NearbyConflictEditor");
+  const { nearbyApi } = await import("@/lib/api/nearby");
+  const api = nearbyApi("owner", "view");
+  const saved = { text: "retained", markdown: false, images: [] };
+  const drafts = new Map([[post.id, saved]]);
+  const onReview = vi.fn();
+  const render = (id: string) =>
+    act(async () =>
+      root.render(
+        createElement(NearbyConflictEditor, {
+          key: id,
+          id,
+          api,
+          drafts,
+          onResolved: vi.fn(),
+          onReview,
+        }),
+      ),
+    );
+  vi.spyOn(api, "conflicts").mockResolvedValue([
+    { head: "one", body: "updated", markdown: false },
+    { head: "two", body: "other", markdown: false },
+  ]);
+  await render(post.id);
+  await click("Review concurrent edits");
+  await click("Use this version");
+  await click("Cancel");
+  expect(drafts.get(post.id)).toBe(saved);
+  await click(i18n.t("nearby.resume"));
+  expect(document.querySelector("textarea")?.value).toBe("retained");
+  await click(i18n.t("nearby.edit"));
+  expect(onReview).toHaveBeenLastCalledWith(false);
+  await click("Review concurrent edits");
+  await click("Use this version");
+  await click(i18n.t("workspace.replace"));
+  expect(drafts.get(post.id)?.text).toBe("updated");
+  await click(i18n.t("nearby.edit"));
+  await click(i18n.t("workspace.discard"));
+  await click("Cancel");
+  expect(drafts.has(post.id)).toBe(true);
+  await click(i18n.t("workspace.discard"));
+  await click(i18n.t("nearby.confirmDraft"));
+  expect(drafts.size).toBe(0);
+  for (let i = 0; i < 8; i++) drafts.set(String(i), saved);
+  await render("new");
+  await click("Review concurrent edits");
+  expect(document.body.textContent).toContain(i18n.t("workspace.mergeLimit"));
+  expect(api.conflicts).toHaveBeenCalledTimes(2);
+});
+
+async function escapeFrom(field: Element, composing = false) {
+  await act(async () => {
+    field.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+        isComposing: composing,
+      }),
+    );
+  });
+}
+
+it("unwinds Forum overlays, query and reader before returning to chat", async () => {
+  await click("Forum");
+  const panel = document.querySelector("[data-forum-surface]")!;
+  const query = document.querySelector<HTMLInputElement>("input[type=search]")!;
+  await setText(query, "latest");
+  await escapeFrom(query, true);
+  expect(query.value).toBe("latest");
+  await escapeFrom(query);
+  expect(query.value).toBe("");
+  const checkbox = [
+    ...panel.querySelectorAll<HTMLInputElement>("input[type=checkbox]"),
+  ].find((el) =>
+    el.parentElement?.textContent?.includes(i18n.t("nearby.hosting")),
+  )!;
+  const details = checkbox.closest("details")!;
+  details.open = true;
+  await act(async () => checkbox.click());
+  expect(invoke).toHaveBeenCalledWith("nearby_scope", {
+    owner: "owner",
+    hosting: true,
+    scope: "off",
+  });
+  await escapeFrom(checkbox);
+  expect(details.open).toBe(false);
+  expect(document.activeElement).toBe(details.querySelector("summary"));
+  details.open = true;
+  await escapeFrom(panel);
+  expect(details.open).toBe(false);
+  vi.mocked(invoke).mockResolvedValueOnce(123);
+  await click("Clear browsing cache");
+  expect(panel.textContent).toContain("123");
+  await escapeFrom(panel);
+  expect(panel.textContent).not.toContain("123");
+  expect(invoke).not.toHaveBeenCalledWith(
+    "nearby_clear_cache",
+    expect.anything(),
+  );
+  await click(post.preview);
+  expect(panel.textContent).toContain("Last verified copy");
+  await escapeFrom(panel);
+  expect(panel.textContent).not.toContain("Last verified copy");
+  await click("Write a post");
+  await setText(document.querySelector("textarea")!, "draft");
+  await click("Cancel");
+  await escapeFrom(panel);
+  expect(document.querySelector("textarea")?.value).toBe("draft");
+  await click("Cancel");
+  await click("Cancel");
+  expect(document.querySelector("textarea")?.value).toBe("draft");
+  await click("Cancel");
+  await click(i18n.t("workspace.discard"));
+  expect(document.querySelector("textarea")).toBeNull();
+  await escapeFrom(panel);
+  expect(document.querySelector("[data-forum-surface]")).toBeNull();
+});
+
+it.each([true, false])(
+  "publishes a resumed draft once and handles independent follow-up failures (%s)",
+  async (fails) => {
+    const saved = JSON.stringify({
+      id: "a".repeat(32),
+      title: "Saved",
+      text: "Pending publication",
+      revision: 0,
+      markdown: true,
+      images: [],
+    });
+    board.workspace = { draft: saved, history: true, seen: [] };
+    const base = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (cmd, args, opt) => {
+      if (cmd === "nearby_personal") {
+        const { change } = args as { change: { kind: string; draft: string } };
+        if (fails) throw Error("rejected " + change.kind);
+        if (change.kind === "draft")
+          board.workspace = { draft: change.draft, history: true, seen: [] };
+      }
+      return base(cmd, args, opt);
+    });
+    await click("Forum");
+    await click(i18n.t("nearby.deleteDraft"));
+    await escapeFrom(document.querySelector("[data-forum-surface]")!);
+    expect(document.activeElement).toBe(button(i18n.t("nearby.deleteDraft")));
+    await click(i18n.t("nearby.resume"));
+    const grant = [...document.querySelectorAll("label")]
+      .find((label) =>
+        label.textContent?.includes(i18n.t("workspace.permission")),
+      )!
+      .querySelector("input")!;
+    for (let n = 0; n < 3; n++) await act(async () => grant.click());
+    await click("Publish");
+    expect(
+      vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "nearby_write"),
+    ).toHaveLength(1);
+    expect(invoke).toHaveBeenCalledWith(
+      "nearby_personal",
+      expect.objectContaining({
+        change: expect.objectContaining({
+          kind: "carry",
+          enabled: true,
+          revision: 1,
+        }),
+      }),
+    );
+    expect(invoke).toHaveBeenCalledWith(
+      "nearby_personal",
+      expect.objectContaining({
+        change: { kind: "draft", previous: saved, draft: null },
+      }),
+    );
+    if (fails) {
+      expect(document.body.textContent).toContain("rejected carry");
+      expect(document.body.textContent).toContain("rejected draft");
+      expect(button(i18n.t("nearby.resume"))).toBeDefined();
+    } else
+      expect(document.body.textContent).not.toContain(i18n.t("nearby.resume"));
+  },
+);
+
+it("restores a failed Moments page transition, retains the visible anchor and retries a denied deletion", async () => {
+  const posts = Array.from({ length: 8 }, (_, i) => ({
+    ...post,
+    id: String(i),
+    owned: true,
+    stamp: 1,
+    text: "Moment " + i,
+    images: [],
+  }));
+  await openMomentsPage(posts);
+  vi.mocked(invoke).mockRejectedValueOnce(Error("listing unavailable"));
+  await click(i18n.t("nearby.next"));
+  await click(i18n.t("moments.returnView"));
+  expect(document.body.textContent).toContain("Moment 0");
+  const first = document.querySelector<HTMLElement>("article[data-post]")!;
+  const pane = first.closest<HTMLElement>(".overflow-y-auto")!;
+  Object.defineProperty(pane, "clientHeight", {
+    value: 400,
+    configurable: true,
+  });
+  vi.spyOn(first, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 55, 200, 40),
+  );
+  pane.scrollTop = 100;
+  pane.dispatchEvent(new Event("scroll"));
+  await click("Refresh");
+  expect(pane.scrollTop).toBe(100);
+  await click("Delete moment");
+  vi.mocked(invoke).mockResolvedValueOnce("unavailable");
+  await click("Delete moment");
+  expect(document.body.textContent).toContain(i18n.t("moments.deleteFailed"));
+  await click("Cancel");
+  await click(i18n.t("common.retry"));
+  await click("Delete moment");
+  expect(document.body.textContent).toContain(i18n.t("moments.deleted"));
+});
+
+it("keeps the draft when escaping the audience, closing the editor and reviewing full storage", async () => {
+  await openMomentsPage([]);
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation(async (cmd, args, opt) => {
+    if (cmd === "moment_write") return "full";
+    if (cmd === "moment_feed")
+      return {
+        audience: "snapshot",
+        readers: 1,
+        recipients: [["account", "device"]],
+        posts: [],
+        peers: [],
+        more: false,
+      };
+    return base(cmd, args, opt);
+  });
+  await click("Refresh");
+  await click("New moment");
+  const text = document.querySelector("textarea")!;
+  await setText(text, "kept");
+  const details = document.querySelector("form details")!;
+  details.setAttribute("open", "");
+  details.querySelector("summary")!.focus();
+  await escapeFrom(details.querySelector("summary")!);
+  expect(details.hasAttribute("open")).toBe(false);
+  await escapeFrom(text, true);
+  expect(document.querySelector("textarea")).toBe(text);
+  await escapeFrom(text);
+  await click("Resume draft");
+  expect(document.querySelector("textarea")?.value).toBe("kept");
+  await click("Publish");
+  await click(i18n.t("moments.keep") + " · " + i18n.t("moments.mine"));
+  await click("Resume draft");
+  expect(document.querySelector("textarea")?.value).toBe("kept");
+});
+
+it("restores the visible post anchor after browsing saved posts", async () => {
+  await click("Forum");
+  const row = button(post.preview).closest<HTMLElement>("[data-forum-focus]")!;
+  const pane = row.closest<HTMLElement>('[tabindex="-1"]')!;
+  Object.defineProperty(pane, "clientHeight", { value: 200 });
+  pane.getBoundingClientRect = () => new DOMRect(0, 10, 300, 200);
+  row.getBoundingClientRect = () => new DOMRect(0, 60, 300, 80);
+  pane.scrollTop = 180;
+  pane.dispatchEvent(new Event("scroll"));
+  vi.mocked(invoke).mockResolvedValueOnce([[], false]);
+  await click("Saved posts");
+  const measure = vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: HTMLElement) {
+      return this.dataset.forumFocus === row.dataset.forumFocus
+        ? new DOMRect(0, 100, 300, 80)
+        : new DOMRect();
+    });
+  try {
+    await click(i18n.t("nearby.back"));
+  } finally {
+    measure.mockRestore();
+  }
+  expect(pane.scrollTop).toBe(220);
+  expect(invoke).not.toHaveBeenCalledWith("nearby_read", expect.anything());
+});
+
+it("invalidates cached previews only when permission membership changes", async () => {
+  const privacy = (ids: string[], blocked: string[] = []) =>
+    act(async () =>
+      usePrivacy.setState({
+        snapshot: {
+          owner: "owner",
+          version: 1,
+          invisible: false,
+          blocked_accounts: blocked,
+          allowed_accounts: ids.map((id) => ({
+            id,
+            name: id,
+            source: "Manual",
+          })),
+        },
+      }),
+    );
+  await privacy(["one", "two"]);
+  await click("Forum");
+  const boards = () =>
+    vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === "nearby_board")
+      .length;
+  const count = boards();
+  await privacy(["two", "one"]);
+  expect(boards()).toBe(count);
+  board = { ...board, posts: [] };
+  await privacy(["two", "three"]);
+  expect(document.body.textContent).not.toContain(post.preview);
+  board = { ...board, posts: [post] };
+  await privacy(["two", "three"], ["other"]);
+  expect(document.body.textContent).toContain(post.preview);
+  await changeMembership();
+  board = { ...board, posts: [] };
+  await act(async () =>
+    useContactPolicy.setState({
+      contacts: { second: { account_id: "second", name: "Second" } },
+    }),
+  );
+  expect(document.body.textContent).not.toContain(post.preview);
+});
+
+it("discards corrupt parked data without overwriting active edits or losing a failed save", async () => {
+  board.workspace = { draft: "{", history: true, seen: [] };
+  await show("visible");
+  await click("Forum");
+  expect(document.body.textContent).not.toContain(i18n.t("nearby.resume"));
+  await click("Write a post");
+  await setText(document.querySelector("textarea")!, "preserve me");
+  vi.mocked(invoke).mockRejectedValueOnce(Error("busy store"));
+  await click(i18n.t("nearby.keep"));
+  expect(document.body.textContent).toContain("busy store");
+  await show("hidden");
+  board.workspace = { ...board.workspace, draft: "{}" };
+  await show("visible");
+  expect(document.querySelector("textarea")?.value).toBe("preserve me");
+  await click(i18n.t("common.cancel"));
+  await click(i18n.t("workspace.discard"));
+  expect(document.querySelector("textarea")).toBeNull();
+  expect(document.body.textContent).not.toContain(i18n.t("nearby.resume"));
+  expect(invoke).not.toHaveBeenCalledWith("nearby_write", expect.anything());
+});
+
+it.each(["Offline", "#help"])(
+  "leaves the author feed when applying %s",
+  async (filter) => {
+    board.posts = [{ ...post, preview: "Latest preview #help" }];
+    await click("Forum");
+    await click("Latest preview");
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>("p button")!.click(),
+    );
+    expect(document.querySelector("h3")).toBeTruthy();
+    await click(filter);
+    if (filter === "Offline")
+      expect(button(filter).getAttribute("aria-pressed")).toBe("true");
+    else
+      expect(
+        document.querySelector<HTMLInputElement>("input[type=search]")?.value,
+      ).toBe(filter);
+    expect(document.body.textContent).toContain("Latest preview");
+  },
+);
+
+it("restores the body selection and scroll after keyboard entry and preview", async () => {
+  await click("Forum");
+  await click("Write a post");
+  const title = document.querySelector<HTMLInputElement>(
+    'form input[maxlength="80"]',
+  )!;
+  const body = document.querySelector("textarea")!;
+  await act(async () => {
+    title.focus();
+    title.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Enter",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  expect(document.activeElement).toBe(body);
+  await setText(body, "Visible text");
+  await act(async () => {
+    body.setSelectionRange(2, 6);
+    body.scrollTop = 25;
+    button(i18n.t("messageFavorites.preview")).focus();
+  });
+  Object.defineProperty(body, "getClientRects", {
+    value: () => [new DOMRect(0, 0, 100, 80)],
+  });
+  body.scrollTop = 35;
+  body.dispatchEvent(new Event("scroll"));
+  await click(i18n.t("messageFavorites.preview"));
+  expect(body.closest("label")?.hidden).toBe(true);
+  body.scrollTop = 0;
+  await click(i18n.t("nearby.edit"));
+  expect(document.activeElement).toBe(body);
+  expect([body.selectionStart, body.selectionEnd, body.scrollTop]).toEqual([
+    2, 6, 35,
+  ]);
+});
+
+it("retries the failed saved page, invalidates changed previews and retires an unavailable detail", async () => {
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  const item = { post, withdrawn: false, saved_revision: 2, body: "verified" };
+  const pages = vi
+    .fn()
+    .mockRejectedValueOnce(Error("index unavailable"))
+    .mockResolvedValue([[item], false]);
+  let missing = false;
+  vi.mocked(invoke).mockImplementation((cmd, args, opt) => {
+    if (cmd === "nearby_favorites") return pages(args);
+    if (cmd === "nearby_favorite")
+      return missing
+        ? Promise.reject(Error("gone offline"))
+        : Promise.resolve(item);
+    return base(cmd, args, opt);
+  });
+  await show("visible");
+  await click("Forum");
+  await click("Saved posts");
+  expect(document.body.textContent).toContain("index unavailable");
+  await click(i18n.t("common.retry"));
+  expect(pages).toHaveBeenCalledTimes(2);
+  board = { ...board, posts: [{ ...post, revision: 3 }] };
+  await changeMembership();
+  expect(pages).toHaveBeenCalledTimes(3);
+  await click(post.preview);
+  expect(document.body.textContent).toContain("verified");
+  missing = true;
+  await show("hidden");
+  await show("visible");
+  expect(document.body.textContent).toContain("gone offline");
+  const prior = pages.mock.calls.length;
+  await click("Saved posts");
+  expect(pages).toHaveBeenCalledTimes(prior + 1);
+  expect(document.querySelector("textarea")).toBeNull();
+});
+
+it("returns to the reader after stopping redistribution even when refreshing the board fails", async () => {
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  board.posts = [{ ...post, carry: true }];
+  const item = {
+    post: board.posts[0],
+    note: "",
+    saved_revision: 2,
+    body: "saved",
+    withdrawn: false,
+  };
+  let stopped = false;
+  vi.mocked(invoke).mockImplementation((cmd, args, opt) => {
+    if (cmd === "nearby_favorites") return Promise.resolve([[item], false]);
+    if (cmd === "nearby_favorite") return Promise.resolve(item);
+    if (cmd === "nearby_stop_saved_carry") {
+      stopped = true;
+      return Promise.resolve();
+    }
+    if (cmd === "nearby_board" && stopped)
+      return Promise.reject(Error("offline"));
+    return base(cmd, args, opt);
+  });
+  read = async () => ({ body: "verified", revision: 2 });
+  await click("Forum");
+  await click(post.preview);
+  await click("Saved posts");
+  await click(post.preview);
+  await click(i18n.t("workspace.stop"));
+  await click("Saved posts");
+  await click(i18n.t("nearby.backToReader"));
+  expect(document.body.textContent).toContain("verified");
+  const assist = [
+    ...document.querySelectorAll<HTMLInputElement>("input[type=checkbox]"),
+  ].find((el) =>
+    el.parentElement?.textContent?.includes("Save and help distribute"),
+  );
+  expect(assist?.checked).toBe(false);
+});
+
+it.each(["photo", "delete"])(
+  "retires the %s overlay if a refreshed Moment disappears",
+  async (mode) => {
+    const posts = [
+      { ...post, owned: true, stamp: 1, text: "Retire me", images: ["YQ=="] },
+    ];
+    await openMomentsPage(posts);
+    if (mode === "delete") await click("Delete moment");
+    else
+      await act(async () =>
+        document
+          .querySelector<HTMLButtonElement>("article img")!
+          .closest("button")!
+          .click(),
+      );
+    posts.length = 0;
+    await click(i18n.t("nearby.refresh"));
+    expect(document.body.textContent).not.toContain("Retire me");
+    expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+    expect(invoke).not.toHaveBeenCalledWith("moment_write", expect.anything());
+  },
+);
+
+it("keeps the first visible Moment in place when refresh inserts a post before it", async () => {
+  const posts = [0, 1].map((i) => ({
+    ...post,
+    id: String(i),
+    owned: true,
+    stamp: 1,
+    text: "Story " + i,
+    images: [],
+  }));
+  await openMomentsPage(posts);
+  const pane = document
+    .querySelector("article")!
+    .closest<HTMLElement>(".overflow-y-auto")!;
+  Object.defineProperty(pane, "clientHeight", { value: 200 });
+  pane.scrollTop = 100;
+  pane.dispatchEvent(new Event("scroll"));
+  const rows = document.querySelectorAll("article");
+  rows[0].getBoundingClientRect = () => new DOMRect(0, -100, 200, 80);
+  rows[1].getBoundingClientRect = () => new DOMRect(0, 20, 200, 80);
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((cmd, args, opt) => {
+    if (cmd === "moment_feed") {
+      posts.unshift({ ...posts[0], id: "new", text: "Inserted" });
+      rows[1].getBoundingClientRect = () => new DOMRect(0, 120, 200, 80);
+    }
+    return base(cmd, args, opt);
+  });
+  await click(i18n.t("nearby.refresh"));
+  expect(document.body.textContent).toContain("Inserted");
+  expect(pane.scrollTop).toBe(200);
+});
+
+it.each([true, false])(
+  "clears a resumed edit after resolving its reviewed heads only when draft cleanup succeeds (%s)",
+  async (failCleanup) => {
+    const id = "a".repeat(32);
+    const saved = JSON.stringify({
+      id,
+      title: "Saved",
+      text: "reviewed draft",
+      revision: 2,
+      markdown: true,
+      images: [],
+    });
+    board.workspace = { draft: saved, history: true, seen: [] };
+    const base = vi.mocked(invoke).getMockImplementation()!;
+    let resolved = false;
+    vi.mocked(invoke).mockImplementation(async (cmd, args, opt) => {
+      if (cmd === "nearby_write") throw Error("revision changed");
+      if (cmd === "nearby_conflicts")
+        return [
+          { head: "one", body: "other", markdown: false },
+          { head: "two", body: "latest", markdown: false },
+        ];
+      if (cmd === "nearby_resolve") {
+        resolved = true;
+        return;
+      }
+      if (cmd === "nearby_personal") {
+        if (failCleanup) throw Error("draft cleanup failed");
+        board.workspace = { draft: null, history: true, seen: [] };
+        return;
+      }
+      if (resolved && cmd === "nearby_board" && !failCleanup)
+        throw Error("board failed");
+      return base(cmd, args, opt);
+    });
+    await click("Forum");
+    await click(i18n.t("nearby.resume"));
+    await click("Save");
+    await click(i18n.t("messageFavorites.preview"));
+    await click("Review concurrent edits");
+    await click("Save merged version");
+    expect(invoke).toHaveBeenCalledWith(
+      "nearby_resolve",
+      expect.objectContaining({ id, heads: ["one", "two"] }),
+    );
+    expect(invoke).toHaveBeenCalledWith(
+      "nearby_personal",
+      expect.objectContaining({
+        change: expect.objectContaining({ previous: saved, draft: null }),
+      }),
+    );
+    expect(document.querySelector("textarea")).toBeNull();
+    if (failCleanup) {
+      expect(document.body.textContent).toContain("draft cleanup failed");
+      await click(i18n.t("nearby.resume"));
+      expect(document.querySelector("textarea")?.value).toBe("reviewed draft");
+    } else {
+      expect(document.body.textContent).toContain(i18n.t("common.loadFailed"));
+      expect(document.body.textContent).not.toContain(i18n.t("nearby.resume"));
+    }
+  },
+);
+
+it("coalesces changed Moment projections, retries failed previews and rejects malformed exchange replies", async () => {
+  const { refreshMoments } = await import("./momentRefresh");
+  const args = { owner: "owner", view: "combined" };
+  const cursor = { current: "", cooldowns: new Map() };
+  const reread = vi
+    .fn(async () => {})
+    .mockRejectedValueOnce(Error("local read"));
+  vi.mocked(invoke).mockImplementation(async (_cmd, args) =>
+    (args as { device: string }).device === "bad" ? [true, 1] : [true, false],
+  );
+  expect(
+    await refreshMoments(
+      args,
+      ["one", "two", "bad"],
+      cursor,
+      () => true,
+      reread,
+    ),
+  ).toBe("moments.partial");
+  expect(reread).toHaveBeenCalledTimes(2);
+  expect([...cursor.cooldowns.keys()]).toEqual(["bad"]);
+  expect(await refreshMoments(args, ["bad"], cursor, () => true, reread)).toBe(
+    "moments.noPeers",
+  );
+  expect(
+    await refreshMoments(
+      args,
+      ["bad"],
+      cursor,
+      () => true,
+      reread,
+      undefined,
+      true,
+    ),
+  ).toBe("moments.cached");
+  expect(cursor.cooldowns.get("bad").delay).toBe(10000);
+});
+
+it.each(["detail", "remove", "note", "stop"] as const)(
+  "isolates a retired saved %s request from the next visit",
+  async (op) => {
+    const item = {
+      post: { ...post, carry: true },
+      saved_revision: 2,
+      withdrawn: false,
+      body: "Local body",
+    };
+    const base = vi.mocked(invoke).getMockImplementation()!;
+    const commands = {
+      detail: "nearby_favorite",
+      remove: "nearby_remove_bookmark",
+      note: "nearby_set_saved_note",
+      stop: "nearby_stop_saved_carry",
+    };
+    const pending = commands[op];
+    let release!: (value: unknown) => void;
+    const held = new Promise((resolve) => {
+      release = resolve;
+    });
+    vi.mocked(invoke).mockImplementation((cmd, args, opt) => {
+      if (cmd === pending) return held;
+      if (cmd === "nearby_favorites")
+        return Promise.resolve([
+          [
+            item,
+            {
+              ...item,
+              post: { ...post, id: "other", preview: "Another title" },
+            },
+          ],
+          false,
+        ]);
+      if (cmd === "nearby_favorite") return Promise.resolve(item);
+      return base(cmd, args, opt);
+    });
+    await show("visible");
+    await click("Forum");
+    await click("Saved posts");
+    await click(post.preview);
+    if (op === "remove") {
+      await click("Remove from saved posts");
+      await click("Remove");
+    }
+    if (op === "note") {
+      await setText(document.querySelector("textarea")!, "change");
+      await click("Save");
+    }
+    if (op === "stop") await click(i18n.t("workspace.stop"));
+    expect(invoke).toHaveBeenCalledWith(pending, expect.anything());
+    await escapeFrom(button(op === "detail" ? "Back to posts" : "Saved posts"));
+    await show("hidden");
+    await act(async () => {
+      release(op === "detail" ? item : true);
+      await held;
+    });
+    await act(async () =>
+      root.render(createElement(NearbyDialog, { ready: true })),
+    );
+    await click("Forum");
+    expect(document.body.textContent).not.toContain("Local body");
+    expect(document.querySelector("textarea")).toBeNull();
+    expect(
+      vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === pending),
+    ).toHaveLength(1);
+  },
+);
+
+it("reports unexpected prefetch failures and restores focus on a failed manual read", async () => {
+  board.peers = [post.device];
+  board.posts = [{ ...post, cached: false }];
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((cmd, args, opt) =>
+    cmd === "nearby_refresh"
+      ? Promise.resolve({ next: null })
+      : base(cmd, args, opt),
+  );
+  read = async () => {
+    throw Error("corrupt local body");
+  };
+  await click("Forum");
+  await act(async () =>
+    document.querySelector<HTMLInputElement>("input[type=checkbox]")!.click(),
+  );
+  expect(document.body.textContent).toContain("corrupt local body");
+  await act(async () => {
+    (document.activeElement as HTMLElement).blur();
+    button(post.preview).click();
+  });
+  expect(document.activeElement?.getAttribute("data-forum-focus")).toBe(
+    post.author + ":" + post.id,
+  );
+  expect(invoke).not.toHaveBeenCalledWith("nearby_personal", expect.anything());
+});
+
+it.each([
+  "prefetch",
+  "hosting",
+  "scope",
+  "size",
+  "clear",
+  "read",
+  "assist",
+  "history",
+])(
+  "avoids follow-up requests after the Forum visit ends during %s",
+  async (op) => {
+    board.posts = [{ ...post, carry: false }];
+    if (op === "prefetch" || op === "history") {
+      board.peers = [post.device];
+      board.posts = [{ ...post, cached: false }];
+      const base = vi.mocked(invoke).getMockImplementation()!;
+      vi.mocked(invoke).mockImplementation((cmd, args, opt) =>
+        cmd === "nearby_refresh"
+          ? Promise.resolve({ next: 10 })
+          : base(cmd, args, opt),
+      );
+    }
+    read = async () => ({ body: "current", revision: 2 });
+    await click("Forum");
+    if (op === "assist") await click(post.preview);
+    if (op === "clear") {
+      vi.mocked(invoke).mockResolvedValueOnce(300);
+      await click("Clear browsing cache");
+    }
+    let release!: (result: unknown) => void;
+    const pending = new Promise((resolve) => {
+      release = resolve;
+    });
+    const hold = vi.fn(() => pending);
+    if (op === "read")
+      vi.mocked(invoke).mockResolvedValueOnce({ body: "current", revision: 2 });
+    vi.mocked(invoke).mockImplementationOnce(hold);
+    if (["prefetch", "hosting", "assist"].includes(op)) {
+      const field = [
+        ...document.querySelectorAll<HTMLInputElement>("input[type=checkbox]"),
+      ].find((el) =>
+        el.parentElement?.textContent?.includes(
+          i18n.t(op === "assist" ? "workspace.assist" : "nearby." + op),
+        ),
+      )!;
+      await act(async () => field.click());
+    } else if (op === "scope") {
+      await act(async () => {
+        const select = document.querySelector("select")!;
+        select.value = "lan";
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    } else if (op === "size") await click("Clear browsing cache");
+    else if (op === "clear")
+      await click("Clear browsing cache and keep saved posts?");
+    else if (op === "history") await click("Older posts from Author");
+    else await click(post.preview);
+    expect(hold).toHaveBeenCalledOnce();
+    await act(async () => root.render(null));
+    vi.mocked(invoke).mockClear();
+    await act(async () => {
+      release(
+        op === "history"
+          ? { next: null }
+          : op === "size"
+            ? 300
+            : { body: "retired", revision: 2 },
+      );
+      await pending;
+    });
+    expect(invoke).not.toHaveBeenCalled();
+    expect(host.textContent).not.toContain("retired");
+  },
+);
+
+it.each(["keep", "write", "grant", "cleanup"])(
+  "stops a retired runtime from committing a late %s result to the editor",
+  async (step) => {
+    const raw = JSON.stringify({
+      id: "b".repeat(32),
+      revision: 0,
+      text: "pending",
+      title: "Saved",
+      markdown: false,
+      images: [],
+    });
+    board.workspace = { draft: raw, history: true, seen: [] };
+    await click("Forum");
+    await click(i18n.t("nearby.resume"));
+    if (step === "grant") {
+      const allow = [...document.querySelectorAll("label")]
+        .find((l) => l.textContent?.includes(i18n.t("workspace.permission")))!
+        .querySelector("input")!;
+      await act(async () => allow.click());
+    }
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const base = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation((cmd, args, opt) =>
+      cmd === (step === "write" ? "nearby_write" : "nearby_personal")
+        ? pending
+        : base(cmd, args, opt),
+    );
+    await click(step === "keep" ? i18n.t("nearby.keep") : "Publish");
+    expect(invoke).toHaveBeenCalledWith(
+      step === "write" ? "nearby_write" : "nearby_personal",
+      expect.anything(),
+    );
+    session.current = false;
+    vi.mocked(invoke).mockClear();
+    await act(async () => {
+      release();
+      await pending;
+    });
+    expect(invoke).not.toHaveBeenCalled();
+    expect(document.querySelector("textarea")?.value).toBe("pending");
+  },
+);
+
+it("retains a replacement merge draft when the reviewed write completes on an earlier draft", async () => {
+  const { NearbyConflictEditor } = await import("./NearbyConflictEditor");
+  const { nearbyApi } = await import("@/lib/api/nearby");
+  const api = nearbyApi("owner", "view");
+  const drafts = new Map();
+  const resolved = vi.fn();
+  const review = vi.fn();
+  const initial = { text: "my draft", images: [], markdown: false };
+  vi.spyOn(api, "conflicts").mockResolvedValue([
+    { head: "one", body: "one", markdown: false },
+    { head: "two", body: "two", markdown: false },
+  ]);
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  vi.spyOn(api, "resolve").mockImplementationOnce(() => pending);
+  await act(async () =>
+    root.render(
+      createElement(NearbyConflictEditor, {
+        id: post.id,
+        api,
+        drafts,
+        initial,
+        onResolved: resolved,
+        onReview: review,
+      }),
+    ),
+  );
+  await click("Review concurrent edits");
+  await click("Save merged version");
+  expect(api.resolve).toHaveBeenCalledOnce();
+  drafts.set(post.id, { ...initial, text: "newer" });
+  await act(async () => {
+    finish();
+    await pending;
+  });
+  expect(drafts.get(post.id).text).toBe("newer");
+  expect(resolved).not.toHaveBeenCalled();
+  expect(review).toHaveBeenLastCalledWith(false);
+});
+
+it("parks photo conversion, restores a retry and lets Escape dismiss the audience before the composer", async () => {
+  const { WorkspaceProvider } = await import("../WorkspacePanel");
+  const { Dialog } = await import("@/components/ui/dialog");
+  const { useMomentDraft } = await import("./useMomentDraft");
+  const { default: Moments } = await import("./MomentsContents");
+  const media = await import("./forumContent");
+  const platform = await import("@/lib/platform");
+  const mac = vi.spyOn(platform, "isMacOverlay").mockReturnValue(true);
+  let fail!: (reason: Error) => void;
+  const prepare = vi.spyOn(media, "prepareForumImage").mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        fail = reject;
+      }),
+  );
+  vi.mocked(invoke).mockImplementation(async (cmd) =>
+    cmd === "moment_feed"
+      ? {
+          audience: "local",
+          posts: [],
+          peers: [],
+          more: false,
+          readers: 1,
+          recipients: [["a", "b"]],
+        }
+      : undefined,
+  );
+  function Panel() {
+    return createElement(Moments, useMomentDraft());
+  }
+  const render = (mode: "visible" | "hidden") =>
+    act(async () =>
+      root.render(
+        createElement(
+          Dialog,
+          { open: true },
+          createElement(
+            WorkspaceProvider,
+            { value: true },
+            createElement(Activity, { mode, children: createElement(Panel) }),
+          ),
+        ),
+      ),
+    );
+  try {
+    await render("visible");
+    await click("New moment");
+    const field = document.querySelector("textarea")!;
+    await setText(field, "restore");
+    const input = document.querySelector<HTMLInputElement>("input[type=file]")!;
+    Object.defineProperty(input, "files", {
+      value: [new File(["x"], "lake.png")],
+    });
+    await act(async () => {
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await render("hidden");
+    await act(async () => fail(Error("stale")));
+    await render("visible");
+    expect(host.textContent).toContain("lake.png");
+    const pick = vi.spyOn(input, "click").mockImplementation(() => {});
+    await click(i18n.t("common.retry") + " · " + i18n.t("nearby.addImage"));
+    expect(pick).toHaveBeenCalledOnce();
+    await click(i18n.t("common.dismiss"));
+    const details = host.querySelector<HTMLDetailsElement>("form details")!;
+    details.open = true;
+    await escapeFrom(details.querySelector("summary")!, true);
+    expect(details.open).toBe(true);
+    await escapeFrom(details.querySelector("summary")!);
+    expect(details.open).toBe(false);
+    await escapeFrom(field);
+    expect(host.querySelector("textarea")).toBeNull();
+    await click("Resume draft");
+    expect(host.querySelector("textarea")?.value).toBe("restore");
+  } finally {
+    prepare.mockRestore();
+    mac.mockRestore();
+  }
+});
+
+it.each([true, false])(
+  "refreshes a paginated Moments view from the first page (own feed %s)",
+  async (own) => {
+    const posts = Array.from({ length: 8 }, (_, i) => ({
+      ...post,
+      owned: true,
+      id: String(i),
+      text: "First " + i,
+      images: [],
+      stamp: 1,
+    }));
+    await openMomentsPage(posts);
+    const base = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation((cmd, args, opt) =>
+      cmd === "moment_feed" && (args as { offset: number }).offset === 8
+        ? Promise.resolve({
+            audience: "snapshot",
+            posts: [{ ...posts[0], text: "Later" }],
+            readers: 1,
+            more: false,
+            peers: [],
+          })
+        : base(cmd, args, opt),
+    );
+    if (own) await click(i18n.t("moments.mine"));
+    await click(i18n.t("nearby.next"));
+    expect(document.body.textContent).toContain("Later");
+    await click(i18n.t("workspace.latestMoments"));
+    expect(document.body.textContent).toContain("First 0");
+    expect(invoke).toHaveBeenLastCalledWith(
+      "moment_feed",
+      expect.objectContaining({ offset: 0, author: own ? "me" : null }),
+    );
+  },
+);
+
+it("filters sibling devices and reloads after a timed out Moment arrives without launching another exchange", async () => {
+  const old = useChat.getState();
+  const peer = {
+    user_id: "sibling",
+    account_id: "self",
+    name: "Sibling",
+    post_office: false,
+    addr: "localhost",
+  };
+  useChat.setState({
+    myId: "here",
+    myAccountId: "self",
+    peers: [peer, { ...peer, user_id: "other", account_id: "friend" }],
+  });
+  let release!: (data: boolean[]) => void;
+  const response = new Promise<boolean[]>((resolve) => {
+    release = resolve;
+  });
+  const { MomentsDialog } = await import("./MomentsDialog");
+  vi.useFakeTimers();
+  vi.mocked(invoke).mockImplementation(async (cmd) => {
+    if (cmd === "moment_feed")
+      return {
+        audience: "snapshot",
+        posts: [],
+        readers: 1,
+        more: false,
+        peers: ["here", "sibling", "other"],
+      };
+    if (cmd === "moment_refresh") return response;
+  });
+  try {
+    await act(async () =>
+      root.render(createElement(MomentsDialog, { ready: true })),
+    );
+    await act(async () => {
+      button("Moments").click();
+      await import("./MomentsContents");
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(18001));
+    expect(invoke).toHaveBeenCalledWith(
+      "moment_refresh",
+      expect.objectContaining({ device: "other" }),
+    );
+    const count = (name: string) =>
+      vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === name).length;
+    const before = count("moment_feed");
+    await act(async () => release([true, false]));
+    expect(count("moment_feed")).toBe(before + 1);
+    expect(count("moment_refresh")).toBe(1);
+  } finally {
+    await act(async () => useChat.setState(old, true));
+  }
+});
+
+it("reports unexpected refresh errors without dropping local posts", async () => {
+  board.peers = [post.device];
+  const base = vi.mocked(invoke).getMockImplementation()!;
+  vi.mocked(invoke).mockImplementation((cmd, args, opt) =>
+    cmd === "nearby_refresh"
+      ? Promise.reject(Error("malformed response"))
+      : base(cmd, args, opt),
+  );
+  await click("Forum");
+  expect(document.body.textContent).toContain("malformed response");
+  expect(document.body.textContent).toContain(post.preview);
+});
+
+it.each(["publish", "resolve"])(
+  "reports a failed snapshot without repeating an accepted %s",
+  async (op) => {
+    board.posts = [{ ...post, owned: true }];
+    const base = vi.mocked(invoke).getMockImplementation()!;
+    let accepted = false;
+    const write = op === "publish" ? "nearby_write" : "nearby_resolve";
+    vi.mocked(invoke).mockImplementation(async (cmd, args, opt) => {
+      if (cmd === "nearby_conflicts")
+        return [
+          { head: "a", body: "first", markdown: false },
+          { head: "b", body: "second", markdown: false },
+        ];
+      if (cmd === write) {
+        accepted = true;
+        return;
+      }
+      if (accepted && cmd === "nearby_board") throw Error("missed snapshot");
+      return base(cmd, args, opt);
+    });
+    await click("Forum");
+    if (op === "publish") {
+      await click("Write a post");
+      await setText(document.querySelector("textarea")!, "Publish once");
+      await click("Publish");
+    } else {
+      await click(post.preview);
+      await click("Review concurrent edits");
+      await click("Use this version");
+      await click("Save merged version");
+    }
+    expect(document.body.textContent).toContain(i18n.t("common.loadFailed"));
+    expect(
+      vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === write),
+    ).toHaveLength(1);
+    expect(document.querySelector("textarea")).toBeNull();
+  },
+);
+
+it("handles a failed initial snapshot from a retired runtime by opening a fresh view", async () => {
+  vi.mocked(invoke).mockRejectedValueOnce(Error("inactive runtime"));
+  await click("Forum");
+  expect(document.body.textContent).toContain("inactive runtime");
+  session.current = false;
+  await click("Refresh");
+  expect(invoke).toHaveBeenCalledWith("nearby_close", expect.anything());
+  session.current = true;
+  await click("Refresh");
+  expect(document.body.textContent).toContain(post.preview);
+});
+
+it.each(["heads", "failure", "read"])(
+  "drops stale %s when the editor closes during conflict review",
+  async (phase) => {
+    const { NearbyConflictEditor } = await import("./NearbyConflictEditor");
+    const { nearbyApi } = await import("@/lib/api/nearby");
+    const api = nearbyApi("owner", "view");
+    let settle!: () => void;
+    const pending = new Promise<never[]>((resolve, reject) => {
+      settle = () =>
+        phase === "failure" ? reject(Error("old error")) : resolve([]);
+    });
+    vi.mocked(invoke).mockImplementation(async (cmd) =>
+      cmd === "nearby_conflicts" && phase === "read" ? [] : pending,
+    );
+    const review = vi.fn(),
+      rebase = vi.fn();
+    await act(async () =>
+      root.render(
+        createElement(NearbyConflictEditor, {
+          id: post.id,
+          api,
+          drafts: new Map(),
+          device: post.device,
+          baseRevision: 1,
+          onResolved: vi.fn(),
+          onReview: review,
+          onRebase: rebase,
+        }),
+      ),
+    );
+    await click("Review concurrent edits");
+    expect(invoke).toHaveBeenCalledWith(
+      phase === "read" ? "nearby_read" : "nearby_conflicts",
+      expect.anything(),
+    );
+    await act(async () => root.render(null));
+    review.mockClear();
+    await act(async () => {
+      settle();
+      await pending.catch(() => {});
+    });
+    expect(review).not.toHaveBeenCalled();
+    expect(rebase).not.toHaveBeenCalled();
+  },
+);
+
+it("keeps extra tags in the excerpt and derives author availability only from live non-office peers", async () => {
+  board.posts = [
+    { ...post, preview: "Title\n\nSummary #one #two #three #four" },
+  ];
+  const peer = {
+    user_id: "account-office",
+    name: "Office",
+    post_office: true,
+    account_id: post.author,
+    addr: "localhost",
+  };
+  useChat.setState({ peers: [peer] });
+  await click("Forum");
+  const card = button("Summary");
+  expect(card.textContent).toContain("#four");
+  expect(card.textContent).not.toContain("#one");
+  await act(async () => card.click());
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>("p button")!.click(),
+  );
+  const status = () => document.querySelector("h3")?.parentElement?.textContent;
+  expect(status()).toContain(i18n.t("presence.offline"));
+  await act(async () =>
+    useChat.setState({
+      peers: [{ ...peer, post_office: false, online: true }],
+    }),
+  );
+  expect(status()).toContain(i18n.t("presence.online"));
+});
+
+it("confirms replacing a parked merge with the selected alternative instead of applying a stale head", async () => {
+  const { NearbyConflictEditor } = await import("./NearbyConflictEditor");
+  const { nearbyApi } = await import("@/lib/api/nearby");
+  const api = nearbyApi("owner", "view");
+  const saved = { text: "previous", markdown: false, images: [] };
+  const drafts = new Map([[post.id, saved]]);
+  vi.spyOn(api, "conflicts").mockResolvedValue([
+    { head: "one", body: "current", markdown: false },
+    { head: "two", body: "other", markdown: false },
+  ]);
+  await act(async () =>
+    root.render(
+      createElement(NearbyConflictEditor, {
+        id: post.id,
+        api,
+        drafts,
+        onResolved: vi.fn(),
+      }),
+    ),
+  );
+  await click("Review concurrent edits");
+  await click("Use this version");
+  expect(drafts.get(post.id)).toBe(saved);
+  await click(i18n.t("workspace.replace"));
+  expect(drafts.get(post.id)?.text).toBe("current");
+  expect(invoke).not.toHaveBeenCalledWith("nearby_resolve", expect.anything());
+});
+
+it("refuses a broken image manifest when restoring parked text", async () => {
+  const { restoreDraft } = await import("./forumWorkspace");
+  const image = { digest: "a".repeat(64), bytes: 1, data: "YQ==" };
+  const restore = (value: unknown) =>
+    restoreDraft(
+      JSON.stringify({
+        id: "a".repeat(32),
+        title: "Saved",
+        text: "body",
+        markdown: true,
+        revision: 1,
+        images: [value],
+      }),
+    );
+  expect(restore(image).images).toEqual([image]);
+  for (const invalid of [
+    null,
+    { ...image, digest: "unknown" },
+    { ...image, bytes: 0 },
+    { ...image, data: null },
+    { ...image, bytes: 1.5 },
+    { ...image, bytes: 1024 * 1024 },
+  ])
+    expect(() => restore(invalid)).toThrow("Invalid forum draft");
 });

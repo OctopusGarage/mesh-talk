@@ -2,7 +2,7 @@
 import { act, createElement, Profiler } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import "@/lib/i18n";
+import i18n from "@/lib/i18n";
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
@@ -497,6 +497,80 @@ it("limits status requests to the visible files of a large selection", async () 
     expect(owner.invoke).toHaveBeenCalledTimes(40);
     expect(receipt.textContent).toContain("file-99.zip");
     expect(receipt.textContent).not.toContain("file-0.zip");
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("requires confirmation for unsaved metadata and restores edits after cancelling discard", async () => {
+  const root = createRoot(document.createElement("div"));
+  const onClose = vi.fn();
+  const click = (text: string) =>
+    act(async () =>
+      [...document.querySelectorAll("button")]
+        .reverse()
+        .find((b) => b.textContent === text)!
+        .click(),
+    );
+  try {
+    await act(async () =>
+      root.render(createElement(FavoriteEditor, { draft, onClose })),
+    );
+    const title = document.querySelector<HTMLInputElement>("form input")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(title, "edited");
+      title.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click(i18n.t("common.cancel"));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain(i18n.t("notes.discardPrompt"));
+    await click(i18n.t("common.cancel"));
+    expect(title.value).toBe("edited");
+    await act(async () => {
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    await click(i18n.t("notes.discard"));
+    expect(onClose).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("returns focus to Save on a rejected write and closes an unchanged form without a discard prompt", async () => {
+  owner.save.mockRejectedValueOnce(Error("write unavailable"));
+  const root = createRoot(document.createElement("div"));
+  const onClose = vi.fn();
+  try {
+    await act(async () =>
+      root.render(createElement(FavoriteEditor, { draft, onClose })),
+    );
+    const save = document.querySelector<HTMLButtonElement>(
+      '[data-testid="favorite-save"]',
+    )!;
+    await act(async () => {
+      (document.activeElement as HTMLElement)?.blur();
+      save.click();
+    });
+    expect(document.body.textContent).toContain("write unavailable");
+    expect(document.activeElement).toBe(save);
+    await act(async () =>
+      [...document.querySelectorAll("button")]
+        .find((b) => b.textContent === i18n.t("common.cancel"))!
+        .click(),
+    );
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(document.body.textContent).not.toContain(
+      i18n.t("notes.discardPrompt"),
+    );
   } finally {
     await act(async () => root.unmount());
   }

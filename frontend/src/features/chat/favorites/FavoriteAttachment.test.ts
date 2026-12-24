@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import "@/lib/i18n";
+import i18n from "@/lib/i18n";
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: bridge.invoke }));
 import { FavoriteAttachment } from "./FavoriteAttachment";
@@ -523,3 +523,94 @@ it("suppresses progress and cancellation errors from the previous account", asyn
   expect(host.textContent).not.toContain("old account");
   expect(action("Canceling…").disabled).toBe(true);
 });
+
+it("saves a retained copy only after an accepted path and permits retry after failure", async () => {
+  const api = await import("@/lib/attachmentSave");
+  const save = vi
+    .spyOn(api, "saveAttachment")
+    .mockRejectedValueOnce(Error("disk full"))
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce("/chosen");
+  try {
+    bridge.invoke.mockResolvedValue("retained");
+    await mount();
+    await press("Save");
+    expect(host.textContent).toContain("disk full");
+    await press("Save");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).not.toContain(i18n.t("personal.saved"));
+    await press("Save");
+    expect(host.textContent).toContain(i18n.t("personal.saved"));
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({ fileConv: file.file_conv }),
+      expect.objectContaining({ owner: "alice" }),
+      { mode: "as", source: "favorite" },
+    );
+  } finally {
+    save.mockRestore();
+  }
+});
+
+it.each([
+  ["img", "a.png", "image/png"],
+  ["video", "b.mp4", "video/mp4"],
+])(
+  "releases an unreadable %s preview and keeps the original available",
+  async (tag, name, mime) => {
+    const revoke = vi.fn();
+    vi.stubGlobal(
+      "URL",
+      class extends URL {
+        static createObjectURL = () => "blob:retained";
+        static revokeObjectURL = revoke;
+      },
+    );
+    bridge.invoke.mockImplementation(async (command) =>
+      command === "owner_favorite_file_status" ? "retained" : [0, 1],
+    );
+    await act(async () =>
+      root.render(
+        createElement(FavoriteAttachment, { file: { ...file, name, mime } }),
+      ),
+    );
+    await press("Preview");
+    const media = host.querySelector(tag)!;
+    expect(media.getAttribute("src")).toBe("blob:retained");
+    await act(async () => {
+      media.dispatchEvent(new Event("error"));
+    });
+    expect(host.querySelector(tag)).toBeNull();
+    expect(revoke).toHaveBeenCalledWith("blob:retained");
+    expect(host.textContent).toContain(i18n.t("workspace.previewError"));
+    expect(saveButton().disabled).toBe(false);
+  },
+);
+
+it.each(["Save", "Preview"])(
+  "ignores a %s failure after the local account is replaced",
+  async (label) => {
+    let fail!: (error: Error) => void;
+    const pending = new Promise<never>((_, reject) => {
+      fail = reject;
+    });
+    const api = await import("@/lib/attachmentSave");
+    const save = vi.spyOn(api, "saveAttachment").mockReturnValue(pending);
+    try {
+      bridge.invoke.mockImplementation(async (cmd) =>
+        cmd === "owner_favorite_file_status" ? "retained" : pending,
+      );
+      await mount();
+      await press(label);
+      expect(saveButton().disabled).toBe(true);
+      await act(async () => useAuth.setState({ user: null, generation: 4 }));
+      await act(async () => {
+        fail(Error("old account"));
+        await pending.catch(() => {});
+      });
+      expect(host.textContent).not.toContain("old account");
+      expect(host.querySelector("img")).toBeNull();
+    } finally {
+      save.mockRestore();
+    }
+  },
+);

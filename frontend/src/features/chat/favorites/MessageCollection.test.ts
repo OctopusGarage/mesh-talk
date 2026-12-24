@@ -139,3 +139,29 @@ it.each(["click", "authenticate"] as const)(
     }
   },
 );
+
+it("starts a fresh selection and refuses an expired initial message", async () => {
+  const root = createRoot(document.createElement("div"));
+  const message = {
+    id: "first",
+    fromMe: false,
+    who: "Bob",
+    text: "Hello",
+    wallClock: 1,
+    replyTo: null,
+  };
+  try {
+    await act(async () => root.render(createElement(Harness, { scope: "a" })));
+    await act(async () => current.start(message));
+    expect(current.selecting).toBe(true);
+    expect(current.selected).toEqual([message]);
+    await act(async () =>
+      current.start({ ...message, id: "expired", expiresAtMs: 1 }),
+    );
+    expect(current.selected).toEqual([]);
+    expect(current.inspecting).toBe(false);
+    expect(inspect).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

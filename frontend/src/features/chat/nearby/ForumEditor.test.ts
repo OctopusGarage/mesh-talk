@@ -5,9 +5,10 @@ import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { nearbyApi } from "@/lib/api/nearby";
 import { invoke } from "@tauri-apps/api/core";
 import { ForumEditor, type ForumDraft } from "./ForumEditor";
-import { prepareForumImage } from "./forumContent";
+import { prepareForumImage, packForumBody } from "./forumContent";
 import i18n from "@/lib/i18n";
 
+vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 const native = vi.hoisted(() => ({ listen: vi.fn(), stop: vi.fn() }));
 vi.mock("@tauri-apps/api/webview", () => ({
   getCurrentWebview: () => ({ onDragDropEvent: native.listen }),
@@ -242,7 +243,73 @@ it("retires pending image preparation across a hidden and resumed editor", async
   expect(host.querySelector('[role="alert"]')?.textContent).toContain(
     "late.jpg",
   );
+  const input = host.querySelector<HTMLInputElement>("input[type=file]")!;
+  const pick = vi.spyOn(input, "click").mockImplementation(() => {});
+  const actions = host.querySelectorAll<HTMLButtonElement>(
+    "[role=alert] button",
+  );
+  await act(async () => actions[0].click());
+  expect(pick).toHaveBeenCalledOnce();
+  await act(async () => actions[1].click());
+  expect(host.querySelector("[role=alert]")).toBeNull();
   await act(async () => finish(image));
   expect(host.querySelector("textarea")!.value).toBe("before after");
   expect(busy.mock.calls.flat()).toEqual([true, false]);
+});
+
+it("keeps paste available after native drop registration fails, then removes only the selected photo", async () => {
+  native.listen.mockRejectedValueOnce(Error("no native drops"));
+  await act(async () => root.render(createElement(Editor, { key: "retry" })));
+  expect(host.querySelector("[role=alert]")?.textContent).toContain(
+    i18n.t("nearby.addImage"),
+  );
+  vi.mocked(prepareForumImage)
+    .mockResolvedValueOnce(image)
+    .mockResolvedValueOnce({ ...image, digest: "b".repeat(64) });
+  await act(async () => {
+    transfer("paste", [new File(["a"], "one.jpg"), new File(["b"], "two.jpg")]);
+  });
+  const remove = host.querySelector<HTMLButtonElement>(
+    '[aria-label="Remove one.jpg"]',
+  )!;
+  await act(async () => remove.click());
+  const field = host.querySelector("textarea")!;
+  expect(field.value).not.toContain("one.jpg");
+  expect(field.value).toContain("two.jpg");
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      "value",
+    )!.set!.call(field, "No images left");
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(host.querySelector("img")).toBeNull();
+});
+
+it("retries opening a Markdown link without navigating the editor", async () => {
+  const opener = await import("@tauri-apps/plugin-opener");
+  const launch = vi
+    .mocked(opener.openUrl)
+    .mockRejectedValueOnce(Error("offline"))
+    .mockResolvedValue(undefined);
+  try {
+    const { ForumBody } = await import("./ForumBody");
+    await act(async () =>
+      root.render(
+        createElement(ForumBody, {
+          body: packForumBody("[Docs](https://example.org/help)", true, [])
+            .body,
+          markdown: true,
+        }),
+      ),
+    );
+    const link = host.querySelector("button")!;
+    await act(async () => link.click());
+    expect(host.textContent).toContain(i18n.t("nearby.linkFailed"));
+    await act(async () => link.click());
+    expect(host.querySelector("[role=alert]")).toBeNull();
+    expect(launch).toHaveBeenLastCalledWith("https://example.org/help");
+  } finally {
+    launch.mockReset();
+  }
 });

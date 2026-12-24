@@ -156,3 +156,35 @@ it("prioritizes new peers and bounds repeated failures until a route changes", a
   await reader.run(true);
   expect(order.slice(3)).toEqual(["slow", "new", "slow"]);
 });
+
+it("continues to later authors after an intermediate snapshot fails and queues a hidden final projection", async () => {
+  let visible = true;
+  const queue = vi.fn();
+  const onError = vi.fn();
+  const snapshot = vi
+    .fn(async () => ["first", "last"])
+    .mockResolvedValueOnce(["first", "last"])
+    .mockRejectedValueOnce(Error("projection failed"));
+  const refresh = vi.fn(async (device: string) => {
+    if (device === "last") visible = false;
+  });
+  const reader = createNearbyReader(
+    snapshot,
+    refresh,
+    () => true,
+    onError,
+    vi.fn(),
+    { visible: () => visible, queue },
+  );
+  await reader.run(true);
+  expect(refresh.mock.calls.flat()).toEqual(["first", "last"]);
+  expect(onError).toHaveBeenCalledWith(
+    expect.objectContaining({ message: "projection failed" }),
+  );
+  expect(queue).toHaveBeenCalledExactlyOnceWith(false);
+  expect(snapshot).toHaveBeenCalledTimes(2);
+  visible = true;
+  await reader.run(false);
+  expect(snapshot).toHaveBeenCalledTimes(3);
+  expect(refresh).toHaveBeenCalledTimes(2);
+});
