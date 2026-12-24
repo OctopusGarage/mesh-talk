@@ -901,6 +901,15 @@ impl Node {
                     .read_media(conv)
                     .map(Ok)
                     .unwrap_or_else(|| self.read_file(conv))?;
+                // Keep an actual image preview in the typed message. The original
+                // media stays out of the message frame and can never make forwarding
+                // fail just because the source file is large.
+                let bytes = if file.mime.starts_with("image/") {
+                    super::files::static_preview_at(&bytes, 256, 16 * 1024 * 1024)
+                        .unwrap_or_else(|_| bytes.clone())
+                } else {
+                    bytes
+                };
                 Some(ForwardedAttachmentSnapshot {
                     name: file.name.clone(),
                     mime: file.mime.clone(),

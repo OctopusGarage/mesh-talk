@@ -19,6 +19,15 @@ pub struct ChannelInviteCompatibility {
     pub status: &'static str,
 }
 
+fn invite_compatibility_status(error: Option<&str>) -> &'static str {
+    match error {
+        None => "supported",
+        Some(message) if message.contains("offline or unreachable") => "offline",
+        Some(message) if message.contains("capability unavailable") => "outdated",
+        Some(_) => "unknown",
+    }
+}
+
 #[tauri::command]
 pub async fn check_channel_invite_compatibility(
     app: tauri::State<'_, AppState>,
@@ -32,22 +41,45 @@ pub async fn check_channel_invite_compatibility(
                 let node = admission.checked(runtime, || Ok(runtime.handle()))?;
                 let mut results = Vec::with_capacity(member_account_ids.len());
                 for account_id in member_account_ids {
-                    let status = match node.check_account_invitation_target(&account_id).await {
-                        Ok(()) => "supported",
-                        Err(error) if error.to_string().contains("offline or unreachable") => {
-                            "offline"
-                        }
-                        Err(error) if error.to_string().contains("capability unavailable") => {
-                            "outdated"
-                        }
-                        Err(_) => "unknown",
-                    };
+                    let status = invite_compatibility_status(
+                        node.check_account_invitation_target(&account_id)
+                            .await
+                            .err()
+                            .map(|error| error.to_string())
+                            .as_deref(),
+                    );
                     results.push(ChannelInviteCompatibility { account_id, status });
                 }
                 Ok(results)
             })
         })
         .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::invite_compatibility_status;
+
+    #[test]
+    fn invite_compatibility_status_has_stable_matrix() {
+        assert_eq!(invite_compatibility_status(None), "supported");
+        assert_eq!(
+            invite_compatibility_status(Some(
+                "account invitation compatibility: offline or unreachable"
+            )),
+            "offline"
+        );
+        assert_eq!(
+            invite_compatibility_status(Some(
+                "account invitation compatibility: capability unavailable; update the invited client"
+            )),
+            "outdated"
+        );
+        assert_eq!(
+            invite_compatibility_status(Some("transport timed out")),
+            "unknown"
+        );
+    }
 }
 
 #[derive(Serialize)]
