@@ -1,5 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { X } from "lucide-react";
 
 export function CompatibilityNotice({
   message,
@@ -8,6 +9,9 @@ export function CompatibilityNotice({
   chooseLabel,
   onRefresh,
   onChoose,
+  onDismiss,
+  dismissLabel,
+  testId = "compatibility-notice",
   className,
 }: {
   message: string;
@@ -16,12 +20,15 @@ export function CompatibilityNotice({
   chooseLabel?: string;
   onRefresh: () => void;
   onChoose?: () => void;
+  onDismiss?: () => void;
+  dismissLabel?: string;
+  testId?: string;
   className?: string;
 }) {
   return (
     <div
       role="alert"
-      data-testid="compatibility-notice"
+      data-testid={testId}
       className={cn(
         "space-y-2 rounded-md border border-amber-300/70 bg-amber-50 p-3 text-xs text-amber-950 dark:border-amber-700/60 dark:bg-amber-950/20 dark:text-amber-100",
         className,
@@ -36,6 +43,18 @@ export function CompatibilityNotice({
         {onChoose && chooseLabel && (
           <Button variant="ghost" size="sm" onClick={onChoose}>
             {chooseLabel}
+          </Button>
+        )}
+        {onDismiss && dismissLabel && (
+          <Button
+            variant="ghost"
+            size="icon"
+            className="ml-auto h-8 w-8 shrink-0"
+            aria-label={dismissLabel}
+            title={dismissLabel}
+            onClick={onDismiss}
+          >
+            <X className="h-3.5 w-3.5" />
           </Button>
         )}
       </div>

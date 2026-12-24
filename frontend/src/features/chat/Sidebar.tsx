@@ -72,6 +72,7 @@ import { useConversationNavigation } from "./sidebar/useConversationNavigation";
 import { useSidebarNetwork } from "./sidebar/useSidebarNetwork";
 import { CONNECTION_LABEL, connectionState } from "./connectionState";
 import { PresenceAvailability } from "./PresenceAvailability";
+import { CompatibilityNotice } from "./CompatibilityNotice";
 
 function SectionLabel({ children }: { children: React.ReactNode }) {
   return (
@@ -857,40 +858,23 @@ export function Sidebar({
       )}
 
       {compatibilityNotice && (
-        <div
-          data-testid="compatibility-summary"
-          className="flex items-center gap-2 border-t border-amber-300/50 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-950 dark:border-amber-700/50 dark:bg-amber-950/20 dark:text-amber-100"
-        >
-          <span className="min-w-0 flex-1">
-            {t(`createChannel.compatibility.${compatibilityNotice.reason}`, {
-              defaultValue: t("createChannel.compatibilityError"),
-            })}
-          </span>
-          <button
-            type="button"
-            className="shrink-0 underline"
-            onClick={() => void refreshRoster()}
-          >
-            {t("createChannel.refreshContacts")}
-          </button>
-          <button
-            type="button"
-            className="shrink-0 underline"
-            onClick={() =>
-              window.dispatchEvent(new Event("mesh-talk:open-about"))
-            }
-          >
-            {t("createChannel.checkForUpdate")}
-          </button>
-          <button
-            type="button"
-            aria-label={t("common.dismiss")}
-            className="shrink-0 rounded p-1 hover:bg-amber-200/50"
-            onClick={() => clearCompatibilityNotice(null)}
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
+        <CompatibilityNotice
+          testId="compatibility-summary"
+          message={t(
+            `createChannel.compatibility.${compatibilityNotice.reason}`,
+            { defaultValue: t("createChannel.compatibilityError") },
+          )}
+          help={t("createChannel.compatibilityHelp")}
+          refreshLabel={t("createChannel.refreshContacts")}
+          chooseLabel={t("createChannel.checkForUpdate")}
+          onRefresh={() => void refreshRoster()}
+          onChoose={() =>
+            window.dispatchEvent(new Event("mesh-talk:open-about"))
+          }
+          onDismiss={() => clearCompatibilityNotice(null)}
+          dismissLabel={t("common.dismiss")}
+          className="rounded-none border-x-0 border-b-0 border-t border-amber-300/50 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-950 dark:border-amber-700/50 dark:bg-amber-950/20 dark:text-amber-100"
+        />
       )}
       <OfflineConnectDialog
         open={offlineOpen}
