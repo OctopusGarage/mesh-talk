@@ -22,7 +22,6 @@ import { suggestedImageName } from "@/lib/attachmentSave";
 import { humanSize } from "@/lib/format";
 import { captureChatOwnership, useChat } from "@/store/chat";
 import { useAuth } from "@/store/auth";
-import { useFileStatus } from "@/store/fileAvailability";
 
 /** Object URLs belong to this mounted transcript, never to the source conversation. */
 function RecordAttachment({
@@ -122,7 +121,6 @@ export function ForwardedRecordPreview({
   mime?: string;
 }) {
   const { t } = useTranslation();
-  const status = useFileStatus(fileConv);
   const authScope = useAuth((state) => `${state.user?.id}:${state.generation}`);
   const runtimeScope = useChat(
     (state) => `${state.runEpoch}:${state.identityEpoch}:${state.ready}`,
@@ -139,9 +137,9 @@ export function ForwardedRecordPreview({
     loaded?.scope === scope && loaded.fileConv === fileConv
       ? loaded.record
       : null;
-  const ready = !!status?.ready && size <= FORWARDED_RECORD_MAX_BYTES;
+  const sizeAllowed = size <= FORWARDED_RECORD_MAX_BYTES;
   useEffect(() => {
-    if (!open || !ready) return;
+    if (!open || !sizeAllowed) return;
     let active = true;
     const lease = captureChatOwnership();
     setError(false);
@@ -163,21 +161,23 @@ export function ForwardedRecordPreview({
     return () => {
       active = false;
     };
-  }, [open, ready, fileConv, scope]);
+  }, [open, sizeAllowed, fileConv, scope]);
   return (
-    <Dialog open={open && ready} onOpenChange={setOpen}>
+    <Dialog open={open && sizeAllowed} onOpenChange={setOpen}>
       <DialogTrigger asChild>
         <button
           type="button"
-          disabled={!ready}
+          disabled={!sizeAllowed}
           data-testid="forwarded-record-open"
           className="mt-2 flex w-full min-w-0 items-center gap-3 rounded-2xl border border-primary/15 bg-primary/[0.06] p-3.5 text-left shadow-sm transition-colors hover:bg-primary/[0.1] disabled:opacity-60"
-          title={!ready ? t("messageForwarding.recordUnavailable") : undefined}
+          title={
+            !sizeAllowed ? t("messageForwarding.recordUnavailable") : undefined
+          }
         >
           <MessagesSquare className="h-6 w-6 shrink-0 text-primary" />
           <span className="min-w-0 flex-1">
             <span className="block text-sm font-medium">
-              {t("messageForwarding.mergedCard")}
+              {t("messageForwarding.recordTitle")}
             </span>
             <span className="block truncate text-xs text-muted-foreground">
               {t("messageForwarding.mergedCardHint")} · {name}

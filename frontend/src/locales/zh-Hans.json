@@ -3129,7 +3129,7 @@
     "sensitiveUnsupported": "语音消息暂不支持转发，请改用文字。",
     "selectedRecipients": "已选联系人",
     "removeRecipient": "移除 {{name}}",
-    "mergedCard": "合并转发",
+    "mergedCard": "聊天记录",
     "mergedCardHint": "聊天记录集合"
   },
   "voiceCapture": {
