@@ -58,6 +58,7 @@ pub struct ForwardedCollection {
     pub messages: Vec<ForwardedMessageSnapshot>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MessageBody {
     pub protection: Option<MessageProtection>,
     pub text: Vec<u8>,
