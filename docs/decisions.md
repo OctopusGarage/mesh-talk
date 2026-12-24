@@ -2981,3 +2981,16 @@ Eligible desktop installations can prepare signed releases while chat stays acti
 Only a user restart action may hand off to the installer. Keep cached bytes disposable
 and renew trust from the current release on reuse. Preserve the two-base catalog for
 existing clients when publishing [extended Stable coverage](updates.md#incremental-download-preparation).
+
+## Keep one modular core and explicit host authority
+
+Keep `mesh-talk-core` and NodeRuntime as one modular core with subdomain owners.
+Tauri and PWA remain adapters, while protocol authority stays with the core.
+The SDK supplies reusable mechanisms, while Mesh-Talk retains business policy,
+delivery, custody and recipient evidence. See [ADR 0003](adr/0003-modular-core-and-host-authority.md).
+
+## Classify TURN as explicit site-managed call infrastructure
+
+TURN media relay and mailbox-backed call signaling are opt-in site-managed call
+paths with pinned issuers, fresh approval and expiring credentials. Native WebView
+media and three-site topology remain unverified evidence gaps. See [ADR 0004](adr/0004-opt_in_site_managed_turn.md).

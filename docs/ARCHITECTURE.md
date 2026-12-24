@@ -8,7 +8,8 @@ channel, and store messages as an append-only, hash-linked **event log** that sy
 When a peer is offline, a peer-operated **post office** node stores-and-forwards the (still-encrypted)
 events. Existing routed networks can supply optional peer discovery; opted-in
 post-office bridges introduce registered peers across sites without merging
-their IP subnets. See [routed discovery](network/routed-network-discovery.md) and
+their IP subnets. Optional site-managed TURN can relay WebRTC media after an
+explicit call approval. See [routed discovery](network/routed-network-discovery.md) and
 [Network Topology and Communication Architecture](network-design-reference.md)
 for cross-module design contracts, illustrated scenarios and development guardrails;
 [network topologies](network/network-topologies.md) provides the compact overview.

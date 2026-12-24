@@ -4592,7 +4592,7 @@ A client and relay on the mini are different application identities but share on
 | Multiple equal relays and automatic alternatives.         | Implemented under reachability/trust. Same role does not mean cloned keys or automatic enrollment.                                                        |
 | Direct Tailscale app-to-relay participation.              | Implemented, including preferred-relay UI selection and eligible participant introductions.                                                               |
 | Any reachable relay automatically federates everything.   | Not the baseline. Federation trust is explicit and presence is opt-in.                                                                                    |
-| One TCP connection carries every conversation to a relay. | Not implemented. Bounded exclusive sequential reuse is current; true multiplexing is a separate design.                                                   |
+| One TCP connection carries every conversation to a relay. | Not the baseline. Bounded exclusive sequential reuse is current; true multiplexing remains a separate design.                                                   |
 | One connection bound for the whole machine.               | Not implemented or claimed. The ordinary Node-managed TCP budget is 32, plus four bounded outgoing mailbox watches and the other specified exclusions.    |
 | Member chains can carry group messages across sites.      | Implemented for authorized connected sharing holders; physical three-site acceptance remains separate.                                                    |
 | Every feature works through opaque federation alone.      | Not implemented or claimed. Calls and full sibling replay require their own live authenticated routes.                                                    |
@@ -4630,7 +4630,7 @@ Use affected unit/integration tests during ordinary development. Add a real loop
 
 ### Extensions requiring a separate design decision
 
-True stream multiplexing, trust of unapproved discovered relays, hot federation revocation, anonymity, TURN/media relay, mailbox-backed call signaling, stronger replicated-storage guarantees and unrestricted cross-site IP routing are not implied by this baseline. Each would change authority, resource or wire semantics and needs explicit requirements, compatibility/security analysis and its own acceptance evidence.
+True stream multiplexing, trust of unapproved discovered relays, hot federation revocation, anonymity, stronger replicated-storage guarantees and unrestricted cross-site IP routing are not implied by this baseline. Each would change authority, resource or wire semantics and needs explicit requirements, compatibility/security analysis and its own acceptance evidence. TURN media relay and mailbox-backed call signaling are different: they are implemented as explicit opt-in, site-managed call paths under the deployment contract, while native WebView media and three-independent-site acceptance remain unverified evidence gaps.
 
 The guiding question for future changes is: **Does this preserve local-first communication, explicit authority, equal trusted relay roles, endpoint-owned delivery truth and bounded recoverable work across the actual reachable graph?** If not, revise the design deliberately before presenting the behavior as compatible.
 
