@@ -28,9 +28,10 @@ existing owners rather than duplicating their product contracts.
 
 ## Shared domain language
 
-[CONTEXT.md](../CONTEXT.md) owns domain definitions; [DDD conventions](architecture/domain-design.md)
-own modeling vocabulary, identifier mappings and the reference index. Use those
-terms in guides, code comments and reviews. Keep technical invariants in the
+[GLOSSARY.md](../GLOSSARY.md) owns domain definitions and compatibility notes.
+[DDD conventions](architecture/domain-design.md) own modeling vocabulary,
+identifier mappings and the reference index. Use those terms in guides, code
+comments and reviews. Keep technical invariants in the
 architecture/network references and implementation ownership in the module map.
 Do not create feature-local glossaries that redefine account/device identity,
 conversation membership, lifecycle or delivery outcomes.
@@ -69,7 +70,7 @@ Keep outcomes precise: local acceptance, relay custody, recipient confirmation,
 reading, file-card visibility and file-byte availability are distinct. A completed
 peer recovery check is a local observation, not proof that every offline device
 has no additional history. Calls and linked-device synchronization have their own
-reachability requirements. Link to [the glossary](../CONTEXT.md),
+reachability requirements. Link to [the glossary](../GLOSSARY.md),
 [network contracts](network-design-reference.md) and
 [group reception](features/group-conversation-reception.md) for the authoritative definitions.
 

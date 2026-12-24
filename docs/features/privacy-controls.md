@@ -214,7 +214,7 @@ and completed erasure cannot be undone. Other accounts keep their own copies.
 Deletion survives restarts and is separate from Hidden contacts. Discovery alone
 does not reopen a removed chat; a new incoming message can make it visible again.
 Deletion does not block new messages, revoke verified identities or change shared
-groups. See [personal conversation removal](../../CONTEXT.md#conversations-and-history).
+groups. See [personal conversation removal](../../GLOSSARY.md#conversations-and-history).
 
 ### Discovered contacts without chat history
 

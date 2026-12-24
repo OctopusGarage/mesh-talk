@@ -15,7 +15,7 @@ for cross-module design contracts, illustrated scenarios and development guardra
 
 ---
 
-Use the [canonical domain glossary](../CONTEXT.md) and
+Use the [canonical domain glossary](../GLOSSARY.md) and
 [DDD conventions](architecture/domain-design.md) for terminology and identifier translations.
 This reference owns technical mechanisms and invariants.
 

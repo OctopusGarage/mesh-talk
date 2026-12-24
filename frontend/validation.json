@@ -1415,7 +1415,7 @@
           },
           {
             "name": "Presentation failure preserves backend acceptance",
-            "reference": "CONTEXT.md#acceptance-and-delivery"
+            "reference": "GLOSSARY.md#acceptance-and-delivery"
           },
           {
             "name": "Retired frontend owners cannot publish send completion",
@@ -1800,7 +1800,7 @@
         "invariants": [
           {
             "name": "Each submission has one retry owner; acceptance and recipient confirmation remain separate",
-            "reference": "CONTEXT.md#acceptance-and-delivery"
+            "reference": "GLOSSARY.md#acceptance-and-delivery"
           },
           {
             "name": "Late acceptance or failure never restores submitted text over the next draft",
@@ -1823,11 +1823,11 @@
         "invariants": [
           {
             "name": "Live DM and account history share a logical message identity",
-            "reference": "CONTEXT.md#conversations-and-history"
+            "reference": "GLOSSARY.md#conversations-and-history"
           },
           {
             "name": "Equal message text does not imply equal identity or read state",
-            "reference": "CONTEXT.md#acceptance-and-delivery"
+            "reference": "GLOSSARY.md#acceptance-and-delivery"
           }
         ]
       }
@@ -3302,7 +3302,7 @@
           },
           {
             "name": "Publication cards and private dismissal never fabricate message unread counts, recipient delivery or public read receipts.",
-            "reference": "CONTEXT.md"
+            "reference": "GLOSSARY.md"
           }
         ]
       },

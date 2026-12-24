@@ -36,7 +36,7 @@ for deferred work.
 
 ## Architecture
 
-- **System model** — [Architecture](ARCHITECTURE.md), [domain glossary](../CONTEXT.md),
+- **System model** — [Architecture](ARCHITECTURE.md), [domain glossary](../GLOSSARY.md),
   [domain conventions](architecture/domain-design.md), [network contracts](network-design-reference.md).
 - **Ownership** — [Module boundaries](architecture/module-boundaries.md),
   [SDK and application responsibilities](architecture/sdk-business-boundary.md),

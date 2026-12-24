@@ -114,7 +114,7 @@ TEST_PACKAGE=mesh-talk-core TEST_FILTER=node::account_sync` selects Rust unit
 
 ## Domain Language
 
-- `CONTEXT.md` is the canonical domain glossary. `docs/architecture/domain-design.md` indexes
+- `GLOSSARY.md` is the canonical domain glossary. `docs/architecture/domain-design.md` indexes
   the modeling references and defines DDD vocabulary and naming translations.
 - Distinguish local users, accounts and devices; desktop, transport and ratchet
   sessions; discovery, presence, custody, recipient delivery and read state.

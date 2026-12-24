@@ -1,6 +1,6 @@
 # Domain language and DDD conventions
 
-Use [CONTEXT.md](../../CONTEXT.md) as the single domain glossary. This guide owns DDD
+Use [GLOSSARY.md](../../GLOSSARY.md) as the single domain glossary. This guide owns DDD
 vocabulary, identifier translations and modeling conventions; it does not replace
 protocol specifications or require a directory/class for every DDD pattern.
 
@@ -8,7 +8,7 @@ protocol specifications or require a directory/class for every DDD pattern.
 
 | Question                                               | Authoritative reference                                                 |
 | ------------------------------------------------------ | ----------------------------------------------------------------------- |
-| What does a product/domain term mean?                  | [Canonical glossary](../../CONTEXT.md)                                     |
+| What does a product/domain term mean?                  | [Canonical glossary](../../GLOSSARY.md)                                     |
 | How do we model and name responsibilities?             | This guide                                                              |
 | Which implementation owns a decision?                  | [Module ownership](module-boundaries.md)                                |
 | What are the protocol and security invariants?         | [Architecture](../ARCHITECTURE.md)                                         |
@@ -25,7 +25,7 @@ For ambiguous existing symbols, use the translation table below.
 
 | Term                      | Repository convention                                                                                                                                                                                                 |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Ubiquitous language       | The shared domain terms in `CONTEXT.md`, used in code, tests, docs and review discussions. Existing wire identifiers may retain historical spellings.                                                                 |
+| Ubiquitous language       | The shared domain terms in `GLOSSARY.md`, used in code, tests, docs and review discussions. Existing wire identifiers may retain historical spellings.                                                                 |
 | Domain                    | The problem of authenticated private conversations, authorized history and optional encrypted custody. A cryptographic domain separator is a different use of “domain.”                                               |
 | Bounded context           | A scope in which a model and its terms have one consistent meaning. A crate, directory, deployment process or React feature is not automatically a bounded context.                                                   |
 | Entity                    | A domain concept tracked by identity through change, such as an account, device or channel. A struct alone does not establish entity identity.                                                                        |
@@ -48,6 +48,9 @@ contexts and a context map only when distinct models, translations and ownership
 are demonstrated; do not relabel architectural layers as contexts.
 
 ## Existing symbols and overloaded names
+
+The root [`GLOSSARY.md`](../../GLOSSARY.md) is the detailed domain reference,
+including compatibility notes. This guide indexes it and owns modeling rules.
 
 Paths below are repository-relative. The table describes current representations;
 it does not authorize interchangeable identifiers or silent wire migrations.

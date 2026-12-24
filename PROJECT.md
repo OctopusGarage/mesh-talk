@@ -13,7 +13,7 @@ vendor-operated account service is required.
 | Product overview and first run                          | [README](README.md)                                                                       |
 | Communication principles, topology and module contracts | [Network architecture baseline](docs/network-design-reference.md)                         |
 | Crypto, protocol, wire compatibility and storage        | [Architecture](docs/ARCHITECTURE.md)                                                      |
-| Domain terminology and DDD conventions                  | [Canonical glossary](CONTEXT.md) · [DDD guide and reference index](docs/architecture/domain-design.md) |
+| Domain terminology and DDD conventions                  | [Canonical glossary](GLOSSARY.md) · [DDD guide and reference index](docs/architecture/domain-design.md) |
 | Current capabilities and acceptance boundaries          | [Implementation status](specifications/TODO.md)                                           |
 | Development commands, agent rules and PR gates          | [Repository guidelines](AGENTS.md) · [Contributing](CONTRIBUTING.md)                      |
 | Reliable implementation, deadlocks and failure-path review | [AI coding reliability guide](docs/ai-coding-reliability.md)                             |

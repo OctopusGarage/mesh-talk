@@ -20,7 +20,7 @@ for ordinary desktop use.
 **One running owner per local device profile.** Attaching another interface
 does not enroll a device. The owner alone manages keys, writable stores, the
 participant node, pending work and delivery state. Keep [local users, accounts
-and devices](../../CONTEXT.md) distinct. Preserve existing profile locations, wire
+and devices](../../GLOSSARY.md) distinct. Preserve existing profile locations, wire
 formats and storage compatibility throughout the UI extraction.
 
 ## Components and dependencies

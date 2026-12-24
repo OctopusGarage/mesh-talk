@@ -82,7 +82,7 @@ Quick local equivalents are wrapped in the **`/audit`** Claude command.
 
 ## Architecture
 
-Use the [canonical glossary](CONTEXT.md) and [DDD conventions](docs/architecture/domain-design.md)
+Use the [canonical glossary](GLOSSARY.md) and [DDD conventions](docs/architecture/domain-design.md)
 for domain terms, identity kinds and identifier translations. See
 [module ownership](docs/architecture/module-boundaries.md) for layering and
 [`AGENTS.md`](AGENTS.md) for repository conventions. The frontend invokes Tauri

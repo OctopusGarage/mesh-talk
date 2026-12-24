@@ -14,7 +14,7 @@ export function eligibleAsanInputs(files) {
     return /^(?:frontend|site)\//u.test(path) ||
       /^src-tauri\/(?:src|tests|icons|icons-src|capabilities|macos|wix)\//u.test(path) ||
       /^src-tauri\/(?:Info\.plist|entitlements\.plist|windows\.manifest|tauri(?:\.macos)?\.conf\.json|validation\.json)$/u.test(path) ||
-      /^(?:README|CHANGELOG|CONTRIBUTING|CONTEXT|PROJECT|CODE_OF_CONDUCT)\.md$/u.test(path) ||
+      /^(?:README|CHANGELOG|CONTRIBUTING|GLOSSARY|PROJECT|CODE_OF_CONDUCT)\.md$/u.test(path) ||
       /^docs\/.+\.md$/u.test(path) ||
       [".github/workflows/e2e-ui.yml", ".github/workflows/pages.yml",
         "scripts/diagnostics/ui-shard-orchestration.test.mjs"].includes(path);

@@ -271,7 +271,7 @@ event reconciliation transfers only missing ciphertext chunks. This is scoped
 reuse, not global hash-based discovery or convergent encryption.
 
 A file or sticker sent to several devices is one
-[logical file message](../../CONTEXT.md#conversations-and-history). The sender's
+[logical file message](../../GLOSSARY.md#conversations-and-history). The sender's
 signed identity binding associates its exact destination manifests with that
 message; account history, recall and local deletion resolve the binding while
 consent and completion keep their device-specific event IDs. Equal artwork,

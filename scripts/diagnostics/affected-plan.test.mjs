@@ -299,7 +299,7 @@ test("business capability references accompany owners without changing mandatory
   const capability = {
     summary: "Keep local intents distinct from accepted events",
     guide: "docs/rules.md",
-    invariants: [{ name: "Exact accepted identity", reference: "CONTEXT.md#acceptance-and-delivery" }],
+    invariants: [{ name: "Exact accepted identity", reference: "GLOSSARY.md#acceptance-and-delivery" }],
   };
   const plan = buildAffectedPlan(["core/profile.rs"], {
     contracts: contracts.map(item => item.id === "profile" ? { ...item, capability } : item),
@@ -309,7 +309,7 @@ test("business capability references accompany owners without changing mandatory
 });
 
 test("capability contracts reject misspellings, missing obligations and nonlocal references", () => {
-  const valid = { summary: "Session authority", guide: "docs/rules.md", invariants: [{ name: "Session generation", reference: "CONTEXT.md#identity-and-access" }] };
+  const valid = { summary: "Session authority", guide: "docs/rules.md", invariants: [{ name: "Session generation", reference: "GLOSSARY.md#identity-and-access" }] };
   for (const capability of [
     { ...valid, typo: true }, { ...valid, summary: "" }, { ...valid, invariants: [] },
     { ...valid, guide: "https://example.com/rules.md" }, { ...valid, guide: "../rules.md" },

@@ -371,7 +371,7 @@
         "invariants": [
           {
             "name": "The installed session must be unlocked and the device must resolve to an accepted account in the exact group.",
-            "reference": "CONTEXT.md"
+            "reference": "GLOSSARY.md"
           }
         ]
       },
@@ -414,7 +414,7 @@
           },
           {
             "name": "Publication cards and private dismissal never fabricate message unread counts, recipient delivery or public read receipts.",
-            "reference": "CONTEXT.md"
+            "reference": "GLOSSARY.md"
           }
         ]
       },

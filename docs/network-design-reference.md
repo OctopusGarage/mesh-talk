@@ -111,7 +111,7 @@ The drawing shows ownership and dependencies, not a requirement that every messa
 
 ### Glossary
 
-The [canonical domain glossary](../CONTEXT.md) defines identity, conversations,
+The [canonical domain glossary](../GLOSSARY.md) defines identity, conversations,
 network availability, acceptance and delivery. Use its terms here rather than
 maintaining a second set of definitions. [DDD conventions](architecture/domain-design.md)
 explain overloaded code identifiers and translation rules.
@@ -1792,7 +1792,7 @@ requiring an upgrade, even while the older supported domains continue.
 
 ### Device-local reception source
 
-[Reception source](../CONTEXT.md#acceptance-and-delivery) names the authenticated
+[Reception source](../GLOSSARY.md#acceptance-and-delivery) names the authenticated
 application peer at the first retained ingress, independently of live versus
 catch-up timing. The message footer distinguishes the sender account, another
 member, a post office and a linked device. A routed connection pinned to a member

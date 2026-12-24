@@ -1,9 +1,9 @@
-# Mesh-Talk domain language
+# Mesh-Talk glossary
 
 Mesh-Talk supports private conversations between authenticated participants across
 local and existing routed networks, with optional peer-operated encrypted custody.
-This is the canonical glossary; [DDD conventions](docs/architecture/domain-design.md) own its
-use in code, ownership decisions and documentation.
+This is the canonical domain glossary. [DDD conventions](docs/architecture/domain-design.md) own
+modeling rules, identifier mappings and documentation references.
 
 ## Identity and access
 

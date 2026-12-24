@@ -4,7 +4,7 @@ This document outlines the development conventions, coding standards, and best p
 
 ## Domain language and modeling
 
-Use [CONTEXT.md](../CONTEXT.md) for canonical domain definitions and the
+Use [GLOSSARY.md](../GLOSSARY.md) for canonical domain definitions and the
 [DDD guide](../docs/architecture/domain-design.md) for modeling terms, identifier meanings and
 translation conventions. Do not equate a local user UUID with an account or device
 ID, or a UI projection with authorization. New names should make identity kind

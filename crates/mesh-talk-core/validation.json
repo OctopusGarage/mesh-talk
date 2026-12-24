@@ -3661,7 +3661,7 @@
         "invariants": [
           {
             "name": "Only a sender-signed binding of exact manifest IDs, source certificate, recipient account and manifest bytes establishes equivalence; artwork, transfer IDs and send time do not.",
-            "reference": "CONTEXT.md#conversations-and-history"
+            "reference": "GLOSSARY.md#conversations-and-history"
           },
           {
             "name": "Selected recall reads the logical key and verified aliases under one guard, including misses. Canonical history identity and alias suppression survive private synchronization, deletion, recall and recovery; deployed manifest/account-card encodings and exact delivery receipts remain unchanged.",
