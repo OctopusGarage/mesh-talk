@@ -218,6 +218,7 @@ impl IntegrationService {
                     text: command.text.as_bytes().to_vec(),
                     reply_to,
                     expires_at_ms: command.expires_at_ms,
+                    body: None,
                 };
                 let accepted = self
                     .host
