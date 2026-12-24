@@ -109,6 +109,15 @@ export function SidebarUtilities({ host }: { host?: HTMLElement | null } = {}) {
     setSettingsTarget(undefined);
   }, [destination]);
   useEffect(() => {
+    const openAbout = () => {
+      fromMenu.current = false;
+      setOpen(false);
+      setAboutOpen(true);
+    };
+    window.addEventListener("mesh-talk:open-about", openAbout);
+    return () => window.removeEventListener("mesh-talk:open-about", openAbout);
+  }, []);
+  useEffect(() => {
     if (!destination) return;
     const shown = {
       settings: settingsOpen,

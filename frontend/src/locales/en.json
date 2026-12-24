@@ -2293,7 +2293,8 @@
       "unknown": "Client capability not confirmed"
     },
     "refreshContacts": "Refresh contacts",
-    "chooseDifferentMembers": "Choose different members"
+    "chooseDifferentMembers": "Choose different members",
+    "checkForUpdate": "Check for client updates"
   },
   "compatibility": {
     "status": {

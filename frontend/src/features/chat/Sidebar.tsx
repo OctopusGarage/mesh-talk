@@ -875,6 +875,15 @@ export function Sidebar({
           </button>
           <button
             type="button"
+            className="shrink-0 underline"
+            onClick={() =>
+              window.dispatchEvent(new Event("mesh-talk:open-about"))
+            }
+          >
+            {t("createChannel.checkForUpdate")}
+          </button>
+          <button
+            type="button"
             aria-label={t("common.dismiss")}
             className="shrink-0 rounded p-1 hover:bg-amber-200/50"
             onClick={() => clearCompatibilityNotice(null)}

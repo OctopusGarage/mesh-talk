@@ -2293,7 +2293,8 @@
       "unknown": "客户端能力待确认"
     },
     "refreshContacts": "刷新联系人",
-    "chooseDifferentMembers": "重新选择成员"
+    "chooseDifferentMembers": "重新选择成员",
+    "checkForUpdate": "检查客户端更新"
   },
   "compatibility": {
     "status": {
