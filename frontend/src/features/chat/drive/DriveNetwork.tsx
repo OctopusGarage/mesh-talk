@@ -595,7 +595,8 @@ export function DriveNetwork({
       else pane.scrollTop = scroll.current;
       if (!session.current?.queue.some((c) => c.recheck)) anchor.current = null;
     } else if (scroll.current) pane.scrollTop = scroll.current;
-    scroll.current = 0;
+    // A retained row can disappear on a later page of the same recheck.
+    if (!anchor.current) scroll.current = 0;
     resumeWorkspaceRow(
       pane,
       !!failed.length || session.current?.queue.some((c) => c.recheck),

@@ -1547,7 +1547,11 @@ A failed listing cannot establish an empty collection. Count discovered
 sources separately from returned items. The [Drive network tests](../frontend/src/features/chat/drive/DriveActions.test.ts)
 cover an empty success, failure, watchdog expiry and account replacement.
 Revalidate the same identity on reconnect and drain the retired read before
-admitting a fresh request.
+admitting a fresh request. When resuming a paged listing, keep the saved
+scroll offset until the anchor is resolved or the reader navigates. A row
+still mounted from the previous listing may disappear during revalidation.
+The prioritized network page regression removes that row across two bounded
+passes and checks the original offset on the same pane.
 
 Observing a completed projection must not manufacture and immediately retire
 durable work on every poll. Qualify quiet reads against the owning source and

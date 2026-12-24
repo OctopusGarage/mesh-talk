@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, createElement } from "react";
+import { act, createElement, Activity } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import i18n from "@/lib/i18n";
@@ -346,6 +346,17 @@ it("sends an independent group copy and never offers the local account as a reci
     target: group,
   });
   expect(document.body.textContent).toContain(
+    i18n.t("meshDrive.queued", {
+      file: file.name,
+      recipient: i18n.t("meshDrive.group") + " · Design",
+    }),
+  );
+  await act(async () =>
+    Array.from(document.querySelectorAll("button"))
+      .find((b) => b.textContent === i18n.t("common.dismiss"))!
+      .click(),
+  );
+  expect(document.body.textContent).not.toContain(
     i18n.t("meshDrive.queued", {
       file: file.name,
       recipient: i18n.t("meshDrive.group") + " · Design",
@@ -1742,4 +1753,1230 @@ it("explains a sharing pause when browsing an individual device", async () => {
   expect(document.body.textContent).toContain(key("sharingOff"));
   expect(document.body.textContent).not.toContain(key("empty"));
   expect(document.querySelector("[role=alert]")).toBeNull();
+});
+
+it("returns from a search result folder to its exact query and selected row", async () => {
+  await change("search", "Plans");
+  await click("search");
+  await pick(1);
+  await click("open");
+  local("list", { parent: "dir", query: "" });
+  await click("back");
+  expect(bridge.invoke).toHaveBeenLastCalledWith("owner_drive", {
+    owner,
+    action: { op: "list", parent: "", trash: false, query: "Plans", offset: 0 },
+  });
+  expect(
+    document.querySelector("button[aria-pressed=true]")?.textContent,
+  ).toContain("Plans");
+});
+
+it("revalidates the visible network window after suspension and drops removed sources", async () => {
+  const { DriveNetwork } = await import("./DriveNetwork");
+  const { WorkspaceProvider } = await import("../WorkspacePanel");
+  const { Dialog } = await import("@/components/ui/dialog");
+  const leave = vi.fn();
+  const render = (mode: "hidden" | "visible") =>
+    act(async () =>
+      root.render(
+        createElement(
+          Dialog,
+          { open: true },
+          createElement(
+            WorkspaceProvider,
+            { value: true },
+            createElement(Activity, {
+              mode,
+              children: createElement(DriveNetwork, {
+                owner,
+                channels: [],
+                busy: false,
+                error: "",
+                notice: "",
+                leave,
+                transfer: vi.fn(),
+              }),
+            }),
+          ),
+        ),
+      ),
+    );
+  let version = 1;
+  bridge.invoke
+    .mockClear()
+    .mockImplementation(async (_, { device, action }) => ({
+      entries: [
+        {
+          ...file,
+          id: device,
+          name: device + version + ".txt",
+          size: device === "relay" ? 100 : 1,
+          access_mask: 2,
+        },
+      ],
+      more: !action.offset,
+    }));
+  await render("visible");
+  expect(host.textContent).toContain("relay1.txt");
+  await change("order", "name");
+  expect(host.querySelector("li")?.textContent).toContain("relay1.txt");
+  await change("order", "size");
+  expect(host.querySelector("li")?.textContent).toContain("relay1.txt");
+  await change("order", "modified");
+  const pane = host.querySelector<HTMLElement>("[data-workspace-panel]")!;
+  const keydown = (el: Element, key: string) =>
+    act(async () => {
+      el.dispatchEvent(
+        new KeyboardEvent("keydown", { key, cancelable: true, bubbles: true }),
+      );
+    });
+  await keydown(pane, "PageDown");
+  pane.scrollTop = 12;
+  pane.dispatchEvent(new Event("scroll"));
+  const row = pane.querySelector<HTMLElement>("[data-drive-file]")!;
+  vi.spyOn(row, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 20, 100, 35),
+  );
+  await render("hidden");
+  version = 2;
+  const peers = useChat.getState().peers;
+  await act(async () => useChat.setState({ peers: peers.slice(0, 1) }));
+  await render("visible");
+  expect(host.textContent).toContain("relay2.txt");
+  expect(host.textContent).not.toContain("there1.txt");
+  expect(bridge.invoke.mock.calls.map(([, args]) => args.device)).toEqual([
+    "relay",
+    "there",
+    "relay",
+    "relay",
+  ]);
+  const search = host.querySelector("input")!;
+  await change("findLoaded", "relay");
+  await keydown(search, "Enter");
+  expect(bridge.invoke.mock.calls.slice(-1)[0][1].action.offset).toBe(20);
+  await keydown(search, "Escape");
+  expect(search.value).toBe("");
+  expect(leave).not.toHaveBeenCalled();
+  await act(async () =>
+    pane
+      .querySelector<HTMLButtonElement>('[data-workspace-row^="source:"]')!
+      .click(),
+  );
+  expect(leave).toHaveBeenCalledWith(
+    expect.objectContaining({ device: "relay" }),
+    undefined,
+  );
+  await keydown(pane, "Escape");
+  expect(leave).toHaveBeenLastCalledWith();
+});
+
+it("restores the exact grant, bounds saved scroll offsets and cancels a removal without mutation", async () => {
+  const { DriveAccess } = await import("./DriveAccess");
+  const scroll = {
+    current: new Map(Array.from({ length: 32 }, (_, i) => [i + 1, i])),
+  };
+  const remember = vi.fn();
+  const onChange = vi.fn();
+  const props = {
+    entry: file,
+    owner,
+    trash: false,
+    targets: [],
+    remember,
+    scroll,
+    onChange,
+    working: vi.fn(),
+    onClose: vi.fn(),
+    position: { offset: 0, recipient: "bob" },
+  };
+  await act(async () => root.render(createElement(DriveAccess, props)));
+  const target = button("remove");
+  expect(document.activeElement).toBe(target);
+  const pane = host.querySelector<HTMLElement>("div.overflow-auto")!;
+  pane.scrollTop = 44;
+  pane.dispatchEvent(new Event("scroll"));
+  expect(scroll.current.size).toBe(32);
+  expect(scroll.current.get(0)).toBe(44);
+  expect(scroll.current.has(1)).toBe(false);
+  await click("remove");
+  await act(async () => {
+    target.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  expect(document.activeElement).toBe(target);
+  expect(onChange).not.toHaveBeenCalled();
+  await click("remove");
+  bridge.invoke.mockRejectedValueOnce(Error("access changed"));
+  await confirmRemoval();
+  expect(host.textContent).toContain("access changed");
+  await act(async () => {
+    target.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  expect(host.textContent).not.toContain("access changed");
+  expect(onChange).not.toHaveBeenCalled();
+});
+it("rechecks a vanished grant page from the beginning and refocuses the read-only review", async () => {
+  const { DriveAccess } = await import("./DriveAccess");
+  const remember = vi.fn();
+  const original = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(async (cmd, args) =>
+    args.action.offset ? { access: [], more: false } : original(cmd, args),
+  );
+  await act(async () =>
+    root.render(
+      createElement(DriveAccess, {
+        entry: file,
+        owner,
+        trash: false,
+        targets: [],
+        readOnly: true,
+        remember,
+        onChange: vi.fn(),
+        working: vi.fn(),
+        onClose: vi.fn(),
+      }),
+    ),
+  );
+  await click("next");
+  expect(remember).toHaveBeenLastCalledWith({ offset: 0, recipient: "" });
+  expect(host.querySelector('[title="bob"]')).toBeTruthy();
+  expect(document.activeElement).toBe(host.querySelector("section"));
+});
+
+async function library(
+  drafts: import("./DriveContents").NameDrafts = new Map(),
+) {
+  const { default: Contents } = await import("./DriveContents");
+  const { DrivePlacement } = await import("./drivePlacement");
+  const { WorkspaceProvider } = await import("../WorkspacePanel");
+  const { Dialog } = await import("@/components/ui/dialog");
+  const placement = new DrivePlacement(vi.fn());
+  const render = (mode: "hidden" | "visible") =>
+    act(async () =>
+      root.render(
+        createElement(
+          Dialog,
+          { open: true },
+          createElement(
+            WorkspaceProvider,
+            { value: true },
+            createElement(Activity, {
+              mode,
+              children: createElement(Contents, {
+                owner,
+                drafts,
+                placement,
+                accounts: [
+                  { account_id: "bob", names: ["Bob"], device_count: 1 },
+                ],
+                channels: [],
+              }),
+            }),
+          ),
+        ),
+      ),
+    );
+  await render("visible");
+  return render;
+}
+async function escape(target: Element) {
+  await act(async () => {
+    target.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+}
+const byText = (label: string) =>
+  [...host.querySelectorAll("button")].find((b) => b.textContent === label)!;
+it.each(["missing", "changed", "adjacent"])(
+  "rechecks a %s source after suspending a move inside another folder",
+  async (state) => {
+    const show = await library();
+    await pick();
+    await click("move");
+    await pick(1);
+    await show("hidden");
+    bridge.invoke.mockClear().mockImplementation(async (_, { action }) => {
+      if (action.op !== "list") return {};
+      if (action.parent)
+        return { entries: [], more: false, trail: [["dir", "Updated plans"]] };
+      return {
+        entries:
+          action.offset && state !== "missing"
+            ? [{ ...file, revision: state === "changed" ? 8 : 7 }]
+            : [folder],
+        more: !action.offset,
+      };
+    });
+    await show("visible");
+    local("list", { parent: "", offset: 100 });
+    expect(host.textContent).toContain("Updated plans");
+    if (state === "adjacent") {
+      expect(button("here").disabled).toBe(false);
+      await escape(host.querySelector("[data-workspace-panel]")!);
+      expect(
+        host.querySelector("button[aria-pressed=true]")?.textContent,
+      ).toContain(file.name);
+    } else {
+      expect(host.textContent).toContain(i18n.t("workspace.changedFile"));
+      expect(byText(key("here"))).toBeUndefined();
+    }
+    expect(
+      bridge.invoke.mock.calls.every(([, args]) => args.action.op === "list"),
+    ).toBe(true);
+  },
+);
+it("keeps unfinished names on Escape and drops one only after explicit confirmation", async () => {
+  const drafts = new Map();
+  await library(drafts);
+  await click("folder");
+  await change("folder", "Review");
+  const field = host.querySelector<HTMLInputElement>(
+    "form input[aria-label='" + key("folder") + "']",
+  )!;
+  await escape(field);
+  expect(drafts.size).toBe(1);
+  const discard = () => byText(i18n.t("workspace.discard"));
+  const disclosure = discard().closest("details")!;
+  disclosure.open = true;
+  await change("folder", "Revised");
+  const saved = disclosure.querySelector("input")!;
+  await act(async () => {
+    saved.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+  });
+  expect(saved.selectionEnd).toBe(7);
+  expect(saved.selectionStart).toBe(0);
+  await act(async () => discard().click());
+  await escape(discard());
+  expect(document.activeElement).toBe(discard());
+  expect(drafts.size).toBe(1);
+  await escape(saved);
+  expect(disclosure.open).toBe(false);
+  disclosure.open = true;
+  await act(async () => discard().click());
+  await act(async () => byText(i18n.t("nearby.confirmDraft")).click());
+  expect(drafts.size).toBe(0);
+  expect(host.contains(disclosure)).toBe(false);
+});
+it("protects parked names at capacity and cancels a pending store removal before closing its disclosure", async () => {
+  const drafts = new Map(
+    Array.from({ length: 16 }, (_, i) => [
+      JSON.stringify(["folder", "dir" + i, null]),
+      { name: "folder " + i, range: null },
+    ]),
+  );
+  await library(drafts);
+  await click("folder");
+  expect(host.textContent).toContain(i18n.t("workspace.nameLimit"));
+  expect(drafts.size).toBe(16);
+  const trigger = button("removeStore");
+  const details = trigger.closest("details")!;
+  details.open = true;
+  await click("removeStore");
+  await escape(trigger);
+  expect(document.activeElement).toBe(trigger);
+  expect(details.open).toBe(true);
+  await escape(trigger);
+  expect(details.open).toBe(false);
+  expect(bridge.invoke).not.toHaveBeenCalledWith(
+    "owner_drive",
+    expect.objectContaining({
+      action: expect.objectContaining({ op: "removeStore" }),
+    }),
+  );
+});
+it("preserves a rename as a draft when its revision disappears while parked", async () => {
+  const drafts = new Map();
+  const show = await library(drafts);
+  await pick();
+  await click("rename");
+  await change("rename", "proposed.txt");
+  await show("hidden");
+  bridge.invoke.mockResolvedValueOnce({ entries: [], bytes: 0, more: false });
+  await show("visible");
+  await act(async () => byText(i18n.t("workspace.keepName")).click());
+  expect([...drafts.values()]).toContainEqual(
+    expect.objectContaining({ name: "proposed.txt" }),
+  );
+});
+
+it("queues a failed source for the next window and requires explicit confirmation before replacing results", async () => {
+  bridge.invoke
+    .mockClear()
+    .mockRejectedValueOnce(Error("offline"))
+    .mockImplementation(async (_, { device, action }) => ({
+      entries: Array.from({ length: 20 }, (_, i) => ({
+        ...file,
+        id: device + (i + action.offset),
+        name: device + (i + action.offset) + ".txt",
+      })),
+      more: true,
+    }));
+  await click("network");
+  await change("findLoaded", "absent");
+  const search = document.querySelector<HTMLInputElement>(
+    'input[aria-label="' + key("findLoaded") + '"]',
+  )!;
+  const enter = () =>
+    act(async () => {
+      search.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Enter",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+  for (let page = 0; page < 5; page++) await enter();
+  expect(bridge.invoke).toHaveBeenCalledTimes(101);
+  await enter();
+  expect(document.activeElement).toBe(button("nextWindow"));
+  await act(async () => {
+    button("retryNext").focus();
+    button("retryNext").click();
+  });
+  expect(bridge.invoke).toHaveBeenCalledTimes(101);
+  await click("nextWindow");
+  expect(bridge.invoke.mock.calls[101][1]).toMatchObject({
+    device: "relay",
+    action: { offset: 0 },
+  });
+  await change("findLoaded", "");
+  expect(document.body.textContent).toContain("relay0.txt");
+  expect(document.body.textContent).not.toContain("there0.txt");
+  expect(document.querySelectorAll("[data-drive-file]")).toHaveLength(60);
+  await click("moreFiles");
+  expect(document.querySelectorAll("[data-drive-file]")).toHaveLength(120);
+});
+
+it("returns from repeated listing failures to the first available result", async () => {
+  bridge.invoke
+    .mockRejectedValueOnce(Error("offline"))
+    .mockResolvedValueOnce({ entries: [file] })
+    .mockRejectedValueOnce(Error("Native read timed out"));
+  await click("network");
+  const details = document.querySelector("details[open]")!;
+  const retry = details.querySelector<HTMLButtonElement>("button[aria-label]")!;
+  await act(async () => retry.click());
+  expect(document.body.textContent).toContain(file.name);
+  const row = document.querySelector<HTMLElement>("[data-drive-file]")!;
+  row.scrollIntoView = vi.fn();
+  await click("resumeTop");
+  expect(row.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+  expect(row.contains(document.activeElement)).toBe(true);
+});
+
+it.each(["revoked", "expired", "invalid"])(
+  "keeps a %s bearer link off the clipboard",
+  async (reason) => {
+    const writeText = vi.fn();
+    vi.stubGlobal(
+      "navigator",
+      Object.create(navigator, { clipboard: { value: { writeText } } }),
+    );
+    await pick();
+    await click("createLink");
+    await choose("bearer/*");
+    if (reason === "invalid")
+      bridge.invoke.mockResolvedValueOnce({
+        link: "meshdrive://publisher/report",
+      });
+    await click("createLink");
+    bridge.invoke.mockResolvedValueOnce({
+      access: [["once:*:1122", reason === "revoked" ? null : Date.now() - 1]],
+      more: false,
+    });
+    const copy = [...document.querySelectorAll("button")].find(
+      (b) => b.textContent === i18n.t("lanReview.copy"),
+    )!;
+    await act(async () => copy.click());
+    expect(document.body.textContent).toContain(
+      reason === "invalid" ? i18n.t("common.loadFailed") : key("linkExpired"),
+    );
+    expect(writeText).not.toHaveBeenCalled();
+  },
+);
+
+it("stops page synchronization at the first completed file after leaving the workspace", async () => {
+  const show = await library();
+  bridge.invoke.mockResolvedValueOnce({
+    entries: [file, { ...file, id: "next", name: "new.txt" }],
+  });
+  await change("incoming", "self/there");
+  let finish!: (value: object) => void;
+  bridge.invoke.mockClear().mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  await click("sync");
+  await show("hidden");
+  await act(async () => finish({}));
+  await show("visible");
+  expect(
+    bridge.invoke.mock.calls.filter(([, args]) => args.action.op === "save"),
+  ).toHaveLength(1);
+  expect(host.textContent).toContain(key("syncInterrupted"));
+  expect(host.textContent).toContain("1/2");
+});
+
+it("rejects a suspended rename when the sharing scope changes on the same revision", async () => {
+  const show = await library();
+  await pick();
+  await click("rename");
+  await change("rename", "private.txt");
+  await show("hidden");
+  bridge.invoke.mockImplementation(async (_, { action }) =>
+    action.op === "list"
+      ? { entries: [{ ...file, shared: false }] }
+      : { access: [] },
+  );
+  await show("visible");
+  expect(host.textContent).toContain(i18n.t("workspace.sharingChanged"));
+  expect(
+    bridge.invoke.mock.calls.some(([, args]) => args.action.op === "rename"),
+  ).toBe(false);
+});
+
+it("cancels creation before the network request, then reloads the file selection", async () => {
+  await pick();
+  await click("createLink");
+  bridge.invoke.mockClear();
+  await click("back");
+  local("list");
+  expect(
+    bridge.invoke.mock.calls.some(
+      ([, args]) => args.action.op === "createLink",
+    ),
+  ).toBe(false);
+  expect(
+    document.querySelector("button[aria-pressed=true]")?.textContent,
+  ).toContain(file.name);
+});
+
+it("opens the device named in a network result", async () => {
+  await click("network");
+  const source = document.querySelector<HTMLButtonElement>(
+    '[data-workspace-row^="source:"]',
+  )!;
+  bridge.invoke.mockClear();
+  await act(async () => source.click());
+  expect(bridge.invoke).toHaveBeenCalledWith(
+    "owner_drive_remote",
+    expect.objectContaining({
+      source: "office",
+      device: "relay",
+      action: expect.objectContaining({ op: "list" }),
+    }),
+  );
+});
+
+it("closes nested controls in order before backing out of the library", async () => {
+  await click("backupMenu");
+  await escape(button("backup"));
+  await pick();
+  await click("move");
+  await escape(button("here"));
+  expect(document.body.textContent).not.toContain(key("here"));
+  await click("rename");
+  const field = document.querySelector<HTMLInputElement>(
+    "form input[aria-label='" + key("rename") + "']",
+  )!;
+  await change("rename", "replacement");
+  await change("rename", file.name);
+  await escape(field);
+  expect(document.body.contains(field)).toBe(false);
+});
+
+it("allows cancelling a recipient choice without sending after losing the listing", async () => {
+  const show = await library();
+  await pick();
+  await click("send");
+  await choose("account/bob");
+  await show("hidden");
+  bridge.invoke.mockRejectedValueOnce(Error("no listing"));
+  await show("visible");
+  expect(host.textContent).toContain("no listing");
+  await act(async () => byText(i18n.t("common.cancel")).click());
+  expect(
+    bridge.invoke.mock.calls.some(([cmd]) => cmd === "owner_drive_send_copy"),
+  ).toBe(false);
+});
+it("retries failed history, cancels a pending replacement and refreshes after a stale deletion", async () => {
+  await library();
+  await pick();
+  bridge.invoke.mockRejectedValueOnce(Error("offline history"));
+  await click("versions");
+  expect(host.textContent).toContain("offline history");
+  await act(async () => byText(i18n.t("common.retry")).click());
+  await click("replace");
+  await escape(button("replace"));
+  expect(bridge.open).not.toHaveBeenCalled();
+  await click("deleteVersion");
+  bridge.invoke.mockRejectedValueOnce(Error("obsolete"));
+  await click("deleteVersion");
+  expect(host.textContent).toContain("obsolete");
+  bridge.invoke.mockClear();
+  await act(async () => byText(i18n.t("nearby.refresh")).click());
+  local("list");
+  expect(host.textContent).not.toContain("obsolete");
+});
+it.each(["input", "escape"])(
+  "returns from search via %s and restores reading position",
+  async (via) => {
+    await library();
+    const pane =
+      host.querySelector<HTMLElement>("[data-reading-row]")!.parentElement!;
+    Object.defineProperties(pane, {
+      clientHeight: { value: 200 },
+      scrollHeight: { value: 500 },
+    });
+    pane.scrollTop = 120;
+    pane.dispatchEvent(new Event("scroll"));
+    await change("search", "report");
+    await click("search");
+    const field = host.querySelector<HTMLInputElement>(
+      '[data-workspace-row="drive-search"]',
+    )!;
+    if (via === "escape") await escape(field);
+    else await change("search", "");
+    expect(field.value).toBe("");
+    expect(host.textContent).toContain(folder.name);
+    expect(pane.scrollTop).toBe(120);
+  },
+);
+
+it("waits for a timed-out native request to drain before resuming the next source", async () => {
+  vi.useFakeTimers({
+    toFake: ["Date", "performance", "setTimeout", "clearTimeout"],
+  });
+  let finish!: (value: object) => void;
+  bridge.invoke
+    .mockClear()
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    )
+    .mockResolvedValue({ entries: [{ ...file, name: "second.txt" }] });
+  try {
+    await click("network");
+    await act(async () => vi.advanceTimersByTimeAsync(20001));
+    expect(document.body.textContent).toContain(key("listingBusy"));
+    expect(bridge.invoke).toHaveBeenCalledTimes(1);
+    await act(async () => finish({ entries: [file] }));
+    const retry = document.querySelector<HTMLButtonElement>(
+      "[role=alert] [data-restore-results]",
+    )!;
+    await act(async () => retry.click());
+    expect(bridge.invoke).toHaveBeenCalledTimes(2);
+    expect(document.body.textContent).not.toContain(file.name);
+    expect(document.body.textContent).toContain("second.txt");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("restarts grant pagination if the reviewed summary expires while the next page loads", async () => {
+  const { DriveAccess } = await import("./DriveAccess");
+  const remember = vi.fn();
+  vi.useFakeTimers({
+    toFake: ["Date", "performance", "setTimeout", "clearTimeout"],
+  });
+  try {
+    const expiry = Date.now() + 1000;
+    bridge.invoke.mockImplementation(async (_, { action }) => {
+      if (action.offset) {
+        vi.setSystemTime(expiry + 1);
+        return { access: [["later", expiry + 10000]], more: false };
+      }
+      return {
+        access: [
+          ["temporary", expiry],
+          ["permanent", null],
+        ],
+        more: true,
+      };
+    });
+    await act(async () =>
+      root.render(
+        createElement(DriveAccess, {
+          entry: file,
+          owner,
+          trash: false,
+          targets: [],
+          readOnly: true,
+          remember,
+          onChange: vi.fn(),
+          working: vi.fn(),
+          onClose: vi.fn(),
+        }),
+      ),
+    );
+    await click("next");
+    expect(remember).toHaveBeenLastCalledWith({ offset: 0, recipient: "" });
+    expect(host.textContent).not.toContain("temporary");
+    expect(host.textContent).toContain("permanent");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each(["retry", "back"])(
+  "offers %s after a resumed link loses its source listing",
+  async (action) => {
+    const show = await library();
+    await pick();
+    await click("createLink");
+    await choose("account/bob");
+    await show("hidden");
+    const base = bridge.invoke.getMockImplementation()!;
+    bridge.invoke.mockImplementation(async (cmd, args) => {
+      if (args.action.op === "list") {
+        bridge.invoke.mockImplementation(base);
+        throw Error("offline listing");
+      }
+      return base(cmd, args);
+    });
+    await show("visible");
+    expect(host.textContent).toContain("offline listing");
+    if (action === "retry") {
+      await act(async () => byText(i18n.t("common.retry")).click());
+      expect(
+        host.querySelector<HTMLInputElement>('input[value="account/bob"]')
+          ?.checked,
+      ).toBe(true);
+    } else {
+      await click("back");
+      expect(host.textContent).toContain(file.name);
+    }
+    expect(
+      bridge.invoke.mock.calls.some(([, p]) => p.action.op === "createLink"),
+    ).toBe(false);
+  },
+);
+
+it("rechecks the grant summary on an explicit retry after a failed read", async () => {
+  await pick();
+  bridge.invoke.mockRejectedValueOnce(Error("grant read failed"));
+  await click("access");
+  expect(document.body.textContent).toContain("grant read failed");
+  const retry = document.querySelector<HTMLButtonElement>(
+    "[role=alert] button",
+  )!;
+  await act(async () => retry.click());
+  expect(document.body.textContent).not.toContain("grant read failed");
+  expect(document.querySelector('[title="bob"]')).toBeTruthy();
+});
+
+it("reports a failed revocation to the workspace after the initiating review retires", async () => {
+  const show = await library();
+  await pick();
+  await click("access");
+  await click("remove");
+  let fail!: (error: Error) => void;
+  bridge.invoke.mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        fail = reject;
+      }),
+  );
+  await confirmRemoval();
+  await show("hidden");
+  await act(async () => fail(Error("grant revision changed")));
+  await show("visible");
+  expect(host.textContent).toContain("grant revision changed");
+  expect(
+    bridge.invoke.mock.calls.filter(([, a]) => a.action.op === "removeGrant"),
+  ).toHaveLength(1);
+});
+
+it("rejects expired grants both before and during a slow clipboard check", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    await pick();
+    await click("createLink");
+    await choose("account/bob");
+    await click("createLink");
+    const copy = () =>
+      [...document.querySelectorAll("button")].find(
+        (b) => b.textContent === i18n.t("lanReview.copy"),
+      )!;
+    bridge.invoke.mockImplementationOnce(async () => {
+      vi.setSystemTime(Date.now() + 86400001);
+      return { access: [["once:bob:1122", Date.now() + 10000]], more: false };
+    });
+    await act(async () => copy().click());
+    expect(document.body.textContent).toContain(key("linkExpired"));
+    await click("createLink");
+    await click("createLink");
+    vi.setSystemTime(Date.now() + 86400001);
+    bridge.invoke.mockClear();
+    await act(async () => copy().click());
+    expect(bridge.invoke).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain(key("linkExpired"));
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("keeps a selected recipient visible above a partial match and reveals offscreen selections", async () => {
+  const { DriveAudience } = await import("./DriveAudience");
+  const choices = [
+    { id: "account/first", label: "Alex" },
+    { id: "account/second", label: "Alex" },
+    { id: "account/last", label: "Other" },
+  ];
+  const onChange = vi.fn();
+  const render = (value: string) =>
+    act(async () =>
+      root.render(createElement(DriveAudience, { value, choices, onChange })),
+    );
+  await render("");
+  const field = host.querySelector<HTMLInputElement>("input[type=search]")!;
+  const rows = () => Array.from(host.querySelectorAll("label"));
+  expect(rows()[0].textContent).toContain("first");
+  const pane = rows()[0].parentElement!;
+  pane.getBoundingClientRect = () => new DOMRect(0, 30, 300, 100);
+  rows()[2].getBoundingClientRect = () => new DOMRect(0, 140, 300, 30);
+  rows()[0].getBoundingClientRect = () => new DOMRect(0, 10, 300, 30);
+  await render("account/last");
+  expect(pane.scrollTop).toBe(40);
+  pane.dispatchEvent(new Event("scroll"));
+  await render("account/first");
+  expect(pane.scrollTop).toBe(20);
+  await render("account/last");
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!.call(field, "Alex");
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    field.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "a", bubbles: true }),
+    );
+  });
+  expect(rows()[0].querySelector("input")?.value).toBe("account/last");
+  await escape(field);
+  expect(field.value).toBe("");
+  await render("");
+  expect(host.querySelector("input:checked")).toBeNull();
+});
+
+it("does not transfer a recipient choice to a changed file revision", async () => {
+  const show = await library();
+  await pick();
+  await click("send");
+  await choose("account/bob");
+  await show("hidden");
+  bridge.invoke.mockResolvedValueOnce({
+    entries: [{ ...file, revision: 8 }],
+    more: false,
+  });
+  await show("visible");
+  expect(host.textContent).toContain(i18n.t("workspace.changedFile"));
+  await pick();
+  await click("send");
+  expect(host.textContent).toContain(i18n.t("workspace.previousRecipient"));
+  expect(host.querySelector("input:checked")).toBeNull();
+  expect(button("send").disabled).toBe(true);
+});
+
+it("restores the original folder and saved row when a move is interrupted at its source", async () => {
+  const show = await library();
+  const pane =
+    host.querySelector<HTMLElement>("[data-reading-row]")!.parentElement!;
+  Object.defineProperties(pane, {
+    clientHeight: { value: 180 },
+    scrollHeight: { value: 540 },
+  });
+  pane.scrollTop = 120;
+  pane.dispatchEvent(new Event("scroll"));
+  await pick();
+  await pick();
+  await click("move");
+  await pick();
+  expect(button("here").disabled).toBe(false);
+  await show("hidden");
+  pane.scrollTop = 0;
+  await show("visible");
+  expect(pane.scrollTop).toBe(120);
+  await click("cancel");
+  expect(host.querySelector("[aria-pressed=true]")?.textContent).toContain(
+    file.name,
+  );
+});
+
+it("isolates a network transfer failure from a rejected local revocation", async () => {
+  await click("network");
+  bridge.invoke.mockRejectedValueOnce(Error("transfer denied"));
+  await click("saveIn");
+  expect(document.body.textContent).toContain("transfer denied");
+  expect(document.body.textContent).toContain("#report");
+  await click("back");
+  await pick();
+  await click("revoke");
+  bridge.invoke.mockRejectedValueOnce(Error("scope changed"));
+  await click("revoke");
+  expect(document.body.textContent).toContain("scope changed");
+  expect(document.body.textContent).toContain(file.name);
+});
+
+it("discards a late picker path after leaving the workspace and checks the listing again", async () => {
+  const show = await library();
+  let finish!: (path: string) => void;
+  bridge.open.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  await click("import");
+  await show("hidden");
+  await show("visible");
+  bridge.invoke.mockClear();
+  await act(async () => finish("/old"));
+  local("list");
+  expect(
+    bridge.invoke.mock.calls.some(([, p]) => p.action.op === "import"),
+  ).toBe(false);
+});
+
+it("clears a nested search without leaving the current folder", async () => {
+  await pick(1);
+  await click("open");
+  await change("search", "docs");
+  await click("search");
+  expect(document.body.textContent).toContain(
+    key("searchScope") + " · " + key("files") + " / Plans",
+  );
+  const clear = [...document.querySelectorAll("button")].find((b) =>
+    b.textContent?.includes(i18n.t("help.clearSearch")),
+  )!;
+  bridge.invoke.mockClear();
+  await act(async () => clear.click());
+  local("list", { parent: "dir", query: "" });
+});
+
+it("conceals a reusable link while hidden and checks the exact grant before restoring without copying", async () => {
+  const visibility = vi.spyOn(document, "visibilityState", "get");
+  const writeText = vi.fn();
+  vi.stubGlobal(
+    "navigator",
+    Object.create(navigator, { clipboard: { value: { writeText } } }),
+  );
+  const visible = (state: "visible" | "hidden") =>
+    act(async () => {
+      visibility.mockReturnValue(state);
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+  try {
+    const show = await library();
+    await pick();
+    await click("createLink");
+    await choose("account/bob");
+    await act(async () =>
+      host.querySelector<HTMLInputElement>("input[type=checkbox]")!.click(),
+    );
+    await click("createLink");
+    const secret = () =>
+      host.querySelector<HTMLInputElement>("input[readonly]")!.value;
+    expect(secret()).toContain("#secret");
+    const original = bridge.invoke.getMockImplementation()!;
+    bridge.invoke
+      .mockClear()
+      .mockImplementation(async (cmd, args) =>
+        args.action.op === "access"
+          ? { access: [["link:bob:1122", grantExpiry]], more: false }
+          : original(cmd, args),
+      );
+    await visible("hidden");
+    expect(secret()).toBe("");
+    await act(async () => byText(i18n.t("lanReview.copy")).click());
+    expect(bridge.invoke).not.toHaveBeenCalled();
+    await visible("visible");
+    expect(secret()).toContain("#secret");
+    await show("hidden");
+    await show("visible");
+    expect(secret()).toContain("#secret");
+    expect(writeText).not.toHaveBeenCalled();
+    await act(async () => byText(i18n.t("lanReview.copy")).click());
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(secret());
+  } finally {
+    visibility.mockRestore();
+  }
+});
+
+it.each(["access", "clipboard", "failure"])(
+  "retires a link copy at the %s boundary without leaking its outcome on resume",
+  async (phase) => {
+    const show = await library();
+    await pick();
+    await click("createLink");
+    await choose("account/bob");
+    await click("createLink");
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve, reject) => {
+      finish = () =>
+        phase === "failure" ? reject(Error("denied")) : resolve();
+    });
+    const writeText = vi.fn(() => pending);
+    vi.stubGlobal(
+      "navigator",
+      Object.create(navigator, { clipboard: { value: { writeText } } }),
+    );
+    if (phase === "access")
+      bridge.invoke.mockImplementationOnce(async () => {
+        await pending;
+        return { access: [["once:bob:1122", grantExpiry]] };
+      });
+    await act(async () => byText(i18n.t("lanReview.copy")).click());
+    await show("hidden");
+    await act(async () => {
+      finish();
+      await pending.catch(() => {});
+    });
+    await show("visible");
+    expect(writeText).toHaveBeenCalledTimes(phase === "access" ? 0 : 1);
+    expect(host.textContent).not.toContain(i18n.t("lanReview.copied"));
+    expect(host.textContent).not.toContain(i18n.t("lanReview.copyFailed"));
+  },
+);
+
+it("retires paused network sources across visits and releases them when disconnected", async () => {
+  const show = await library();
+  const peers = useChat.getState().peers;
+  bridge.invoke
+    .mockClear()
+    .mockResolvedValueOnce({ entries: [], sharing_disabled: true })
+    .mockRejectedValueOnce(Error("offline"));
+  await click("network");
+  expect(host.textContent).not.toContain(key("sharingOff"));
+  const details = host.querySelector<HTMLDetailsElement>("details[open]")!;
+  await escape(details.querySelector("summary")!);
+  expect(details.open).toBe(false);
+  await show("hidden");
+  await show("visible");
+  expect(bridge.invoke).toHaveBeenCalledTimes(2);
+  await act(async () => useChat.setState({ peers: peers.slice(1) }));
+  expect(host.textContent).not.toContain(key("sharingOff"));
+  await act(async () => useChat.setState({ ready: true }));
+  expect(bridge.invoke).toHaveBeenCalledTimes(2);
+});
+
+it("resumes the network window with multiple verified copies and keeps composition keystrokes out of search", async () => {
+  const show = await library();
+  bridge.invoke.mockClear().mockImplementation(async (_, { device }) => ({
+    entries: [{ ...file, id: device, name: device + ".txt" }],
+    more: true,
+  }));
+  await click("network");
+  const pane = host.querySelector<HTMLElement>("[data-workspace-panel]")!;
+  const field = host.querySelector<HTMLInputElement>("input[type=search]")!;
+  await change("findLoaded", "relay");
+  await act(async () => {
+    field.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Enter",
+        bubbles: true,
+        isComposing: true,
+      }),
+    );
+  });
+  expect(bridge.invoke).toHaveBeenCalledTimes(2);
+  await escape(field);
+  expect(field.value).toBe("");
+  pane.scrollTop = 75;
+  pane.dispatchEvent(new Event("scroll"));
+  await show("hidden");
+  await show("visible");
+  expect(
+    [...host.querySelectorAll("[data-drive-file]")].map(
+      (el) => el.textContent?.split(".txt")[0],
+    ),
+  ).toEqual([
+    expect.stringContaining("relay"),
+    expect.stringContaining("there"),
+  ]);
+});
+
+it("closes a dialog disclosure and consumes the first Escape inside a populated link search", async () => {
+  await pick();
+  const disclosure = button("versions").closest("details")!;
+  disclosure.open = true;
+  await escape(button("versions"));
+  expect(disclosure.open).toBe(false);
+  expect(document.activeElement).toBe(disclosure.querySelector("summary"));
+  await click("createLink");
+  await change("audienceSearch", "bob");
+  const query = document.querySelector<HTMLInputElement>("input[type=search]")!;
+  await escape(query);
+  expect(query.value).toBe("");
+  expect(query.isConnected).toBe(true);
+  await escape(query);
+  expect(query.isConnected).toBe(false);
+});
+
+it("holds the final placement listing while hidden, preserving only the selected revision", async () => {
+  const visibility = vi.spyOn(document, "visibilityState", "get");
+  let finish!: () => void;
+  const held = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  bridge.invoke
+    .mockClear()
+    .mockResolvedValueOnce({
+      entries: [file, { ...file, id: "placing" }],
+      protection: [["placing", 0]],
+    })
+    .mockImplementationOnce(() => held)
+    .mockResolvedValueOnce({ entries: [{ ...file, replicas: 2 }] });
+  try {
+    await click("files");
+    await pick();
+    visibility.mockReturnValue("hidden");
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      finish();
+    });
+    expect(bridge.invoke).toHaveBeenCalledTimes(2);
+    visibility.mockReturnValue("visible");
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(bridge.invoke.mock.calls.map(([, p]) => p.action.op)).toEqual([
+      "list",
+      "place",
+      "list",
+    ]);
+    expect(
+      document.querySelector("button[aria-pressed=true]")?.textContent,
+    ).toContain(file.name);
+  } finally {
+    visibility.mockRestore();
+    finish();
+  }
+});
+
+it("dismisses the prior removal error after a foreground grant refresh", async () => {
+  const visibility = vi.spyOn(document, "visibilityState", "get");
+  try {
+    await pick();
+    await click("access");
+    await click("remove");
+    bridge.invoke.mockRejectedValueOnce(Error("not removed"));
+    await confirmRemoval();
+    expect(document.body.textContent).toContain("not removed");
+    for (const state of ["hidden", "visible"] as const) {
+      visibility.mockReturnValue(state);
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+    }
+    const dismiss = [...document.querySelectorAll("button")].find(
+      (b) => b.textContent === i18n.t("common.dismiss"),
+    )!;
+    await act(async () => dismiss.click());
+    expect(document.body.textContent).not.toContain("not removed");
+    expect(
+      bridge.invoke.mock.calls.filter(([, p]) => p.action.op === "removeGrant"),
+    ).toHaveLength(1);
+  } finally {
+    visibility.mockRestore();
+  }
+});
+
+it("reports a retired version write once and closes history without sending another request", async () => {
+  const show = await library();
+  await pick();
+  await click("versions");
+  await click("deleteVersion");
+  let reject!: (reason: Error) => void;
+  bridge.invoke.mockImplementationOnce(
+    () =>
+      new Promise((_, fail) => {
+        reject = fail;
+      }),
+  );
+  await click("deleteVersion");
+  await escape(button("deleteVersion"));
+  await show("hidden");
+  await act(async () => reject(Error("revision retired")));
+  await show("visible");
+  expect(host.textContent).toContain("revision retired");
+  await escape(host.querySelector("[data-drive-versions]")!);
+  expect(host.querySelector("[data-drive-versions]")).toBeNull();
+  expect(
+    bridge.invoke.mock.calls.filter(([, p]) => p.action.op === "deleteVersion"),
+  ).toHaveLength(1);
+});
+
+it("restores the saved scroll offset when the prioritized network page loses its anchor during a multi-batch recheck", async () => {
+  const show = await library();
+  const peer = useChat.getState().peers[1];
+  await act(async () => useChat.setState({ peers: [peer] }));
+  let removed = false;
+  bridge.invoke.mockClear().mockImplementation(async (_, { action }) => ({
+    entries:
+      removed && action.offset === 400
+        ? []
+        : [
+            {
+              ...file,
+              id: String(action.offset),
+              name: "page-" + action.offset + ".txt",
+            },
+          ],
+    more: true,
+  }));
+  await click("network");
+  await change("findLoaded", "absent");
+  await click("searchFurther");
+  await change("findLoaded", "");
+  const pane = host.querySelector<HTMLElement>("[data-workspace-panel]")!;
+  Object.defineProperties(pane, {
+    clientHeight: { value: 140 },
+    scrollHeight: { value: 1200 },
+  });
+  pane.scrollTop = 225;
+  pane.dispatchEvent(new Event("scroll"));
+  const anchor = [
+    ...host.querySelectorAll<HTMLElement>("[data-drive-file]"),
+  ].find((row) => row.textContent?.includes("page-400.txt"))!;
+  anchor.getBoundingClientRect = () => new DOMRect(0, 0, 300, 70);
+  anchor.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+  await show("hidden");
+  removed = true;
+  bridge.invoke.mockClear();
+  await show("visible");
+  expect(host.querySelector("[data-workspace-panel]")).toBe(pane);
+  expect(pane.scrollTop).toBe(225);
+  expect(bridge.invoke).toHaveBeenCalledTimes(20);
+  expect(
+    bridge.invoke.mock.calls.slice(0, 2).map(([, p]) => p.action.offset),
+  ).toEqual([380, 400]);
+  await click("resumeListing");
+  expect(host.querySelector("[data-workspace-panel]")).toBe(pane);
+
+  expect(host.textContent).not.toContain("page-400.txt");
+
+  expect(host.querySelectorAll("[data-drive-file]")).toHaveLength(21);
+  expect(pane.scrollTop).toBe(225);
 });
