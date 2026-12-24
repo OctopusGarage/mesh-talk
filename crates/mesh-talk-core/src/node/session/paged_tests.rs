@@ -4060,12 +4060,12 @@ async fn budgeted_federation_reconciles_chunk_frames_in_bounded_bursts_after_dis
             }
             (groups, imported)
         };
-        let (result, (groups, imported)) =
-            tokio::time::timeout(std::time::Duration::from_secs(30), async {
-                tokio::join!(send, receive)
-            })
-            .await
-            .expect("federation round stalled");
+        let (result, (groups, imported)) = Box::pin(tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            async { tokio::join!(send, receive) },
+        ))
+        .await
+        .expect("federation round stalled");
         eprintln!("disconnect={disconnect}, outgoing frames per request {groups:?}");
         if disconnect {
             assert!(result.is_err());

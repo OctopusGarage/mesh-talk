@@ -43,7 +43,10 @@ use mesh_replication::session::receive_have;
 
 type ReconciliationPeer = crate::identity::device::PublicIdentity;
 
-trait ReconciliationSession: SdkSession<Peer = ReconciliationPeer, Error = SessionError> {}
+pub(in crate::node) trait ReconciliationSession:
+    SdkSession<Peer = ReconciliationPeer, Error = SessionError>
+{
+}
 impl<T: SdkSession<Peer = ReconciliationPeer, Error = SessionError>> ReconciliationSession for T {}
 
 impl<IO: AsyncRead + AsyncWrite + Unpin + Send> SdkSession for SecureChannel<IO> {
