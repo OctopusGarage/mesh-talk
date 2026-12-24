@@ -504,7 +504,8 @@
         "frontend/src/locales/en.json",
         "frontend/src/features/chat/forwarding/ForwardDialog.test.ts",
         "frontend/src/features/chat/useSerialPoll.ts",
-        "frontend/src/lib/api/messageForwarding.ts"
+        "frontend/src/lib/api/messageForwarding.ts",
+        "frontend/src/features/chat/forwarding/ForwardedCollectionPreview.tsx"
       ],
       "context_json_sections": {
         "frontend/src/locales/en.json": [
