@@ -2022,6 +2022,11 @@ on each demand and retain the normal committed-source discovery recovery.
 
 ## R06: Exact authority and stale completions
 
+Scope an explicit preview request and its decoded content to the same session,
+resource and uninterrupted availability. Require a new click after replacement
+or recovery. The [record preview tests](../frontend/src/features/chat/forwarding/ForwardedRecordPreview.test.ts)
+check the read count as well as dialog visibility.
+
 Retain the initiating feature lease across resource retries. A host guard
 can retire the feature before invoking its commit callback. Recheck inside
 that callback before publishing the staged file. Exercise reactivation at

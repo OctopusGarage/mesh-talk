@@ -525,3 +525,56 @@ it("only exposes ordinary text to selection and copy translation", () => {
     expect(render(row)).not.toContain("data-selection-source");
   }
 });
+
+it("identifies a pending record before asking for file consent", () => {
+  attachmentStatus.value = {
+    file_conv: "pending",
+    total: 1,
+    done: 0,
+    ready: false,
+    consent: "pending",
+  };
+  try {
+    const html = renderReactions([], false, undefined, "", {
+      file: {
+        name: "meeting.mtchat",
+        mime: "application/octet-stream",
+        size: 100,
+        media: false,
+        fileConv: "pending",
+      },
+    });
+    expect(html).toContain(">meeting.mtchat<");
+    expect(html).not.toContain("forwarded-record-open");
+  } finally {
+    attachmentStatus.value = undefined;
+  }
+});
+
+it.each([true, false])(
+  "keeps oversized records savable (media=%s)",
+  (media) => {
+    attachmentStatus.value = {
+      file_conv: "large",
+      total: 1,
+      done: 1,
+      ready: true,
+    };
+    try {
+      const html = renderReactions([], false, undefined, "", {
+        file: {
+          name: "large.mtchat",
+          mime: "application/octet-stream",
+          size: 70000000,
+          media,
+          fileConv: "large",
+        },
+      });
+      expect(html).toContain(">large.mtchat<");
+      expect(html).toContain('aria-label="Save"');
+      expect(html).not.toContain("forwarded-record-open");
+    } finally {
+      attachmentStatus.value = undefined;
+    }
+  },
+);

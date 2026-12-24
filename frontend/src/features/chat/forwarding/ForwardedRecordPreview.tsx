@@ -117,30 +117,44 @@ export function ForwardedRecordPreview({
   size: number;
   mime?: string;
 }) {
-  const { t } = useTranslation();
   const authScope = useAuth((state) => `${state.user?.id}:${state.generation}`);
+  const runtimeReady = useChat((state) => state.ready);
   const runtimeScope = useChat(
-    (state) => `${state.runEpoch}:${state.identityEpoch}:${state.ready}`,
+    (state) => `${state.runEpoch}:${state.identityEpoch}`,
   );
-  const scope = `${authScope}:${runtimeScope}`;
+  const available = ready && runtimeReady;
+  // An open dialog and its decoded bytes belong only to this file and session.
+  return (
+    <RecordDialog
+      key={JSON.stringify([authScope, runtimeScope, fileConv, available, size])}
+      fileConv={fileConv}
+      ready={available}
+      size={size}
+    />
+  );
+}
+
+function RecordDialog({
+  fileConv,
+  ready,
+  size,
+}: {
+  fileConv: string;
+  ready: boolean;
+  size: number;
+}) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
-  const [loaded, setLoaded] = useState<{
-    scope: string;
-    fileConv: string;
-    record: ForwardedRecord;
-  } | null>(null);
+  const [record, setRecord] = useState<ForwardedRecord | null>(null);
   const [error, setError] = useState(false);
-  const record =
-    loaded?.scope === scope && loaded.fileConv === fileConv
-      ? loaded.record
-      : null;
   const sizeAllowed = ready && size <= FORWARDED_RECORD_MAX_BYTES;
   useEffect(() => {
     if (!open || !sizeAllowed) return;
     let active = true;
     const lease = captureChatOwnership();
+    if (!lease.owner || !lease.current()) return;
     setError(false);
-    setLoaded(null);
+    setRecord(null);
     void (async () => {
       let bytes: ArrayBuffer;
       try {
@@ -151,20 +165,20 @@ export function ForwardedRecordPreview({
       }
       if (!active || !lease.current()) return;
       const parsed = decodeForwardedRecord(bytes);
-      setLoaded({ scope, fileConv, record: parsed });
+      setRecord(parsed);
     })().catch(() => {
       if (active && lease.current()) setError(true);
     });
     return () => {
       active = false;
     };
-  }, [open, sizeAllowed, fileConv, scope]);
+  }, [open, sizeAllowed, fileConv]);
   return (
     <Dialog
       open={open && sizeAllowed}
       onOpenChange={(next) => {
         setOpen(next);
-        if (!next) setLoaded(null);
+        if (!next) setRecord(null);
       }}
     >
       <DialogTrigger asChild>

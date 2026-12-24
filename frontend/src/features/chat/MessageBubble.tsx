@@ -23,7 +23,10 @@ import { CodeBlockView } from "./CodeBlockView";
 import { canForward } from "./forwarding/selection";
 import { ForwardedRecordPreview } from "./forwarding/ForwardedRecordPreview";
 import { ForwardedCollectionPreview } from "./forwarding/ForwardedCollectionPreview";
-import { isForwardedRecord } from "@/lib/forwardedRecord";
+import {
+  FORWARDED_RECORD_MAX_BYTES,
+  isForwardedRecord,
+} from "@/lib/forwardedRecord";
 import { invoke } from "@tauri-apps/api/core";
 import { HardDrive } from "lucide-react";
 import { canCollect, selectionSource } from "./favorites/selection";
@@ -643,14 +646,12 @@ function FileBubble({
     );
   }
 
-  if (
-    file.media &&
+  const previewRecord =
     isForwardedRecord(file.name, file.mime) &&
+    file.size <= FORWARDED_RECORD_MAX_BYTES &&
     !approvalNeeded &&
-    !failed &&
-    !status?.unavailable &&
-    !readOnly
-  ) {
+    !readOnly;
+  if (file.media && previewRecord && !failed && !status?.unavailable) {
     return (
       <ForwardedRecordPreview
         key={file.fileConv}
@@ -756,19 +757,14 @@ function FileBubble({
       ) : (
         videoFrame
       )}
-      {!readOnly &&
-        !metadataPending &&
-        !approvalNeeded &&
-        available &&
-        isForwardedRecord(file.name, file.mime) && (
-          <ForwardedRecordPreview
-            fileConv={file.fileConv}
-            name={file.name}
-            size={file.size}
-            mime={file.mime}
-          />
-        )}
-      {!isForwardedRecord(file.name, file.mime) && (
+      {previewRecord && !metadataPending && available ? (
+        <ForwardedRecordPreview
+          fileConv={file.fileConv}
+          name={file.name}
+          size={file.size}
+          mime={file.mime}
+        />
+      ) : (
         <div className="flex items-center gap-2">
           {fileGlyph(file.name, file.mime)}
           <div className="min-w-0 flex-1">

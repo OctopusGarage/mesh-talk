@@ -8,6 +8,7 @@ const state = vi.hoisted(() => ({
   save: vi.fn(),
   exportAttachment: vi.fn(),
   current: true,
+  generation: 1,
 }));
 vi.mock("react-i18next", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react-i18next")>()),
@@ -22,7 +23,7 @@ vi.mock("@/lib/api/messageForwarding", () => ({
 vi.mock("@tauri-apps/plugin-dialog", () => ({ save: state.save }));
 vi.mock("@/store/auth", () => ({
   useAuth: (selector: (value: unknown) => unknown) =>
-    selector({ user: { id: "owner" }, generation: 1 }),
+    selector({ user: { id: "owner" }, generation: state.generation }),
 }));
 vi.mock("@/store/chat", () => ({
   useChat: (selector: (value: unknown) => unknown) =>
@@ -42,6 +43,7 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("TextDecoder", globalThis.TextDecoder);
   state.current = true;
+  state.generation = 1;
   state.save.mockReset().mockResolvedValue(null);
   state.exportAttachment.mockReset().mockResolvedValue("/tmp/export.bin");
   vi.stubGlobal(
@@ -109,21 +111,40 @@ it("shows the collection count and a localized empty row", async () => {
   ).toContain("composer.message");
 });
 
-async function open() {
+async function renderRecord(fileConv = "archive", ready = true) {
   await act(async () =>
     root.render(
       createElement(ForwardedRecordPreview, {
-        fileConv: "archive",
+        fileConv,
+        ready,
         name: "history.mtchat",
         size: 100,
         mime: "application/octet-stream",
       }),
     ),
   );
+}
+async function open() {
+  await renderRecord();
   await act(async () =>
     host.querySelector<HTMLButtonElement>("button")!.click(),
   );
 }
+it.each(["owner", "file", "availability"])(
+  "requires a fresh click after a change of %s",
+  async (change) => {
+    await open();
+    if (change === "owner") state.generation++;
+    if (change === "availability") await renderRecord("archive", false);
+    await renderRecord(change === "file" ? "replacement" : "archive");
+    expect(state.readMedia).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>("button")!.click(),
+    );
+    expect(state.readMedia).toHaveBeenCalledTimes(2);
+  },
+);
 it("uses durable-first fallback and renders historical text without HTML", async () => {
   await open();
   expect(state.readMedia).toHaveBeenCalledWith("archive");
