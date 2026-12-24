@@ -2000,3 +2000,94 @@ it("keeps an unavailable stored policy revocable without admitting an offer", as
   expect(read).toHaveBeenLastCalledWith("owner", true);
   detachDesktop();
 });
+
+it.each([
+  { monitors: 0 },
+  { monitors: 9 },
+  { monitors: 1.5 },
+  { monitors: 1, visitMinutes: 3 },
+])(
+  "rejects invalid desktop answer metadata %j before WebRTC",
+  async (metadata) => {
+    const { pc, view } = await startViewer();
+    const visit = JSON.parse(
+      vi.mocked(calls.signal).mock.calls[0][1].slice("linked-view/1 ".length),
+    ).id;
+    view.receive(
+      JSON.stringify({ id: visit, type: "answer", sdp: "remote", ...metadata }),
+    );
+    expect(pc.setRemoteDescription).not.toHaveBeenCalled();
+    expect(pc.close).toHaveBeenCalledOnce();
+    expect(update).toHaveBeenLastCalledWith(
+      expect.objectContaining({ phase: "failed" }),
+    );
+  },
+);
+it.each([true, false])(
+  "applies exactly one matching answer and handles a rejected remote description (%s)",
+  async (reject) => {
+    const { pc, view } = await startViewer();
+    const visit = JSON.parse(
+      vi.mocked(calls.signal).mock.calls[0][1].slice("linked-view/1 ".length),
+    ).id;
+    if (reject)
+      pc.setRemoteDescription.mockRejectedValueOnce(new Error("invalid SDP"));
+    const answer = {
+      id: visit,
+      type: "answer",
+      sdp: "remote",
+      monitors: 2,
+      visitMinutes: 10,
+    };
+    view.receive(JSON.stringify({ ...answer, id: "bad" }));
+    view.receive(JSON.stringify({ ...answer, sdp: "" }));
+    expect(pc.setRemoteDescription).not.toHaveBeenCalled();
+    view.receive(JSON.stringify(answer));
+    view.receive(JSON.stringify(answer));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(pc.setRemoteDescription).toHaveBeenCalledExactlyOnceWith({
+      type: "answer",
+      sdp: "remote",
+    });
+    expect(pc.close).toHaveBeenCalledTimes(reject ? 1 : 0);
+  },
+);
+it("closes an extra video track and ignores audio during a linked visit", async () => {
+  const { pc } = await startViewer();
+  pc.ontrack!({ track: { kind: "audio" } as MediaStreamTrack });
+  expect(pc.close).not.toHaveBeenCalled();
+  pc.ontrack!({ track: { kind: "video" } as MediaStreamTrack });
+  expect(pc.close).toHaveBeenCalledOnce();
+});
+it("refuses an unauthenticated controller before sending any offer", async () => {
+  mockConnection();
+  vi.spyOn(linkedInput, "verifyController").mockRejectedValueOnce(
+    new Error("cancelled"),
+  );
+  const view = new LinkedView(
+    "viewer",
+    "owner",
+    false,
+    update,
+    undefined,
+    true,
+  );
+  expect(view.start()).toBe(true);
+  await view.verify();
+  expect(update).toHaveBeenLastCalledWith({
+    phase: "failed",
+    endReason: "verifyFailed",
+  });
+  expect(calls.signal).not.toHaveBeenCalled();
+});
+it("stops a capture which is muted before approval", async () => {
+  const muted = { ...track, muted: true, stop: vi.fn() };
+  picker.mockResolvedValueOnce({
+    getTracks: () => [muted],
+    getVideoTracks: () => [muted],
+  });
+  await expect(
+    chooseDisplay("owner", vi.fn(), new AbortController().signal),
+  ).rejects.toThrow();
+  expect(muted.stop).toHaveBeenCalledOnce();
+});

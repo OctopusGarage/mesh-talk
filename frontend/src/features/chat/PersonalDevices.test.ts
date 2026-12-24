@@ -798,3 +798,62 @@ it("distinguishes local call settings, WebRTC support and a missing route withou
     await act(async () => useSettings.setState(original));
   }
 });
+
+it("requires a host gesture to approve sharing and keeps the current display when a change is cancelled", async () => {
+  const platform = await import("@/lib/platform");
+  vi.spyOn(platform, "supportsLinkedInputHost").mockReturnValue(true);
+  let publish!: (state: ViewState) => void;
+  vi.spyOn(LinkedView.prototype, "start").mockImplementation(function (
+    this: LinkedView,
+  ) {
+    publish = (this as unknown as { update: typeof publish }).update;
+    return true;
+  });
+  const approve = vi.spyOn(LinkedView.prototype, "approve").mockResolvedValue();
+  const change = vi
+    .spyOn(LinkedView.prototype, "changeDisplay")
+    .mockResolvedValueOnce(false)
+    .mockResolvedValueOnce(true);
+  const pause = vi
+    .spyOn(LinkedView.prototype, "pauseInput")
+    .mockImplementation(() => {});
+  const close = vi
+    .spyOn(LinkedView.prototype, "close")
+    .mockImplementation(() => {});
+  const dismiss = vi.fn();
+  const click = async (name: string) =>
+    act(async () =>
+      Array.from(document.querySelectorAll("button"))
+        .find((b) => b.textContent === name)!
+        .click(),
+    );
+  await act(async () =>
+    root.render(
+      createElement(LinkedViewDialog, {
+        owner: "owner",
+        peer: "viewer",
+        host: true,
+        allowed: true,
+        dismiss,
+      }),
+    ),
+  );
+  act(() => publish({ phase: "approve", requested: true }));
+  expect(approve).not.toHaveBeenCalled();
+  await click("Allow keyboard and mouse");
+  expect(approve).toHaveBeenCalledWith(true);
+  act(() => publish({ phase: "sharing", control: true }));
+  await click("Switch to view only");
+  expect(pause).toHaveBeenCalledOnce();
+  act(() => publish({ phase: "sharing", canChangeDisplay: true }));
+  await click("Choose screen or window");
+  const warning = "The original display is still being shared.";
+  expect(document.body.textContent).toContain(warning);
+  expect(close).not.toHaveBeenCalled();
+  await click("Choose screen or window");
+  expect(change).toHaveBeenCalledTimes(2);
+  expect(document.body.textContent).not.toContain(warning);
+  await click("Stop sharing");
+  expect(close).toHaveBeenCalledOnce();
+  expect(dismiss).toHaveBeenCalledOnce();
+});

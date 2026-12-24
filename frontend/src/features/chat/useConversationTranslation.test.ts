@@ -1980,3 +1980,283 @@ it.each(["direct", "group"])(
     }
   },
 );
+
+it("keeps acknowledged defaults on write failure and retries the exact setting before switching services", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const { TranslationDefaults } = await import("./ConversationTranslation");
+  const ipc = vi.mocked(invoke).mockReset();
+  let policy = {
+    enabled: false,
+    direction: "both",
+    target: "en",
+    preview: false,
+    provider: "system",
+    native_available: true,
+  };
+  let reject = false;
+  const writes: object[] = [];
+  ipc.mockImplementation(async (command, args) => {
+    const input = args as { mode: number; policy?: object };
+    if (command === "translate_message")
+      return input.mode === 1
+        ? [0, JSON.stringify({ en: true, zh: true, ja: false })]
+        : [0, ""];
+    if (input.policy) {
+      writes.push(input.policy);
+      if (reject) throw Error("offline");
+      policy = { ...policy, ...input.policy };
+    }
+    return policy;
+  });
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const select = (selector: string) =>
+    host.querySelector<HTMLSelectElement>(selector)!;
+  async function change(selector: string, value: string) {
+    const field = select(selector);
+    field.focus();
+    await act(async () => {
+      field.value = value;
+      field.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  }
+  try {
+    await act(async () => root.render(createElement(TranslationDefaults)));
+    const mode = "[data-draft-mode]",
+      draft = "[data-draft-target]",
+      target = "[data-translation-target]",
+      provider = "[data-testid=translation-provider]";
+    await change(mode, "manual");
+    expect(select(mode).value).toBe("manual");
+    await change(draft, "ja");
+    expect(select(draft).value).toBe("ja");
+    await change(draft, "");
+    expect(select(draft).value).toBe("");
+    await change(target, "ja");
+    expect(select(target).value).toBe("ja");
+    const direction = Array.from(host.querySelectorAll("select")).find((s) =>
+      s.querySelector("option[value=incoming]"),
+    )!;
+    direction.dataset.direction = "";
+    for (const [selector, value, label] of [
+      [mode, "autoPreview", "translation.inputMode"],
+      [draft, "zh", "translation.draftTarget"],
+      [target, "zh", "translation.translate"],
+      ["[data-direction]", "incoming", "translation.direction"],
+      [provider, "google", "translation.google"],
+    ]) {
+      reject = true;
+      const before = select(selector).value;
+      await change(selector, value);
+      expect(select(selector).value).toBe(before);
+      const retry = Array.from(host.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("translation.retry"),
+      )!;
+      expect(retry.textContent).toContain(label);
+      const attempted = writes[writes.length - 1];
+      reject = false;
+      await act(async () => retry.click());
+      expect(writes[writes.length - 1]).toEqual(attempted);
+      expect(select(selector).value).toBe(value);
+    }
+    expect(policy).toMatchObject({
+      provider: "google",
+      enabled: false,
+      preview: false,
+      manual_draft: false,
+    });
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    ipc.mockReset();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("bounds blind one-off comparisons without saving them as automatic alternatives", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const { CompareDialog, ComparisonSettings } =
+    await import("./TranslationComparison");
+  const ipc = vi.mocked(invoke).mockReset();
+  const relay = {
+    endpoint: "https://example.org/v1",
+    model: "small",
+    revision: "1",
+  };
+  const policy = {
+    enabled: true,
+    target: "en",
+    provider: "system",
+    direction: "both",
+    preview: false,
+    relay,
+    relays: { relay2: { ...relay, model: "large" } },
+  };
+  ipc.mockImplementation(async (_, args) => ({
+    ...policy,
+    ...(args as { policy?: object }).policy,
+  }));
+  const confirm = vi.fn(),
+    close = vi.fn();
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const message = { current: document.createElement("span") };
+  function Settings({ once }: { once: boolean }) {
+    const state = useConversationTranslation({
+      owner: "local",
+      account: "account",
+      generation: 1,
+      peer: "comparison",
+    });
+    if (!state) return null;
+    return once
+      ? createElement(CompareDialog, {
+          message,
+          hidden: false,
+          initial: [],
+          state,
+          close,
+          confirm,
+        })
+      : createElement(ComparisonSettings, { state });
+  }
+  try {
+    await act(async () => root.render(createElement(Settings, { once: true })));
+    const dialog = document.querySelector("[role=dialog]")!;
+    const [primary, google, first, second, blind] =
+      dialog.querySelectorAll<HTMLInputElement>("input[type=checkbox]");
+    const submit = Array.from(dialog.querySelectorAll("button")).find(
+      (b) => b.textContent === "translation.compare",
+    )!;
+    expect(primary.disabled && primary.checked).toBe(true);
+    expect(submit.disabled).toBe(true);
+    await act(async () => google.click());
+    await act(async () => first.click());
+    expect(second.disabled).toBe(true);
+    await act(async () => first.click());
+    expect(second.disabled).toBe(false);
+    await act(async () => second.click());
+    await act(async () => blind.click());
+    await act(async () => submit.click());
+    expect(confirm).toHaveBeenCalledOnce();
+    const [selected, order] = confirm.mock.calls[0];
+    expect(selected).toEqual(["google", "relay2"]);
+    expect([...order].sort()).toEqual(["google", "relay2", "system"]);
+    expect(ipc).toHaveBeenCalledTimes(1);
+    await act(async () =>
+      root.render(createElement(Settings, { once: false })),
+    );
+    const automatic = host.querySelector<HTMLInputElement>("input")!;
+    expect(automatic.checked).toBe(false);
+    await act(async () => automatic.click());
+    expect(automatic.checked).toBe(true);
+    await act(async () => automatic.click());
+    expect(automatic.checked).toBe(false);
+    expect(ipc).toHaveBeenLastCalledWith(
+      "conversation_translation",
+      expect.objectContaining({
+        policy: expect.objectContaining({ compare: {} }),
+      }),
+    );
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    ipc.mockReset();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("recovers failed policy reads, keeps a failed quick switch open and disables automatic translation on retry", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  const { ConversationMore } = await import("./ConversationTranslation");
+  const policy = {
+    enabled: true,
+    preview: true,
+    provider: "system",
+    target: "en",
+    direction: "both",
+    native_available: true,
+    relay: {
+      endpoint: "https://example.org/api",
+      model: "small",
+      revision: "a",
+    },
+  };
+  const ipc = vi
+    .mocked(invoke)
+    .mockReset()
+    .mockRejectedValueOnce(Error("offline"))
+    .mockImplementation(async (cmd, args) =>
+      cmd === "translate_message"
+        ? [0, '{"en":true}']
+        : { ...policy, ...(args as { policy?: object }).policy },
+    );
+  let current!: NonNullable<ReturnType<typeof useConversationTranslation>>;
+  function Menu() {
+    const state = useConversationTranslation({
+      owner: "local",
+      account: "account",
+      peer: "bob",
+      generation: 1,
+    });
+    if (state) current = state;
+    return createElement(
+      TranslationContext.Provider,
+      { value: state },
+      createElement(ConversationMore, { children: null }),
+    );
+  }
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(createElement(Menu)));
+    const click = async (selector: string) =>
+      act(async () =>
+        document.querySelector<HTMLButtonElement>(selector)!.click(),
+      );
+    await click("[data-testid=conversation-more]");
+    await click("[data-testid=translation-menu]");
+    expect(document.querySelector("[role=alert]")?.textContent).toContain(
+      "translation.failed",
+    );
+    await click("[role=alert] button");
+    expect(current.enabled).toBe(true);
+    await act(async () =>
+      current.pickPreferred(["system", "google", "relay"], vi.fn()),
+    );
+    const choices = () =>
+      document.querySelectorAll<HTMLButtonElement>(
+        "[data-testid=translation-options] fieldset button",
+      );
+    expect(choices()[0].disabled).toBe(true);
+    ipc.mockRejectedValueOnce(Error("not saved"));
+    await act(async () => choices()[1].click());
+    expect(current.provider).toBe("system");
+    expect(document.querySelector("[role=alert]")?.textContent).toContain(
+      "translation.notSaved",
+    );
+    await act(async () => choices()[1].click());
+    expect(current).toMatchObject({
+      picking: false,
+      provider: "google",
+      enabled: false,
+      preview: false,
+      manual_draft: false,
+      compare: {},
+    });
+    expect(current.preferred).toBeUndefined();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+    ipc.mockReset();
+  }
+});

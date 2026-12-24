@@ -158,3 +158,24 @@ it("restores the draft when the recording is replaced", () => {
   expect(d.field.value).toBe("one three");
   expect(d.voice.review).toBeNull();
 });
+
+it.each(["keyup", "blur"])("ends the held microphone gesture on %s", (kind) => {
+  const d = draft();
+  const shortcut = new KeyboardEvent("keydown", {
+    code: "KeyM",
+    ctrlKey: true,
+    shiftKey: true,
+    cancelable: true,
+  });
+  expect(d.voice.start(shortcut)).toBe(false);
+  d.field.focus();
+  act(() => {
+    expect(d.voice.start(shortcut)).toBe(true);
+  });
+  expect(shortcut.defaultPrevented).toBe(true);
+  const release = d.speech.release!;
+  window.dispatchEvent(new KeyboardEvent("keyup", { code: "KeyQ" }));
+  expect(release.aborted).toBe(false);
+  window.dispatchEvent(new KeyboardEvent(kind, { code: "KeyM" }));
+  expect(release.aborted).toBe(true);
+});
