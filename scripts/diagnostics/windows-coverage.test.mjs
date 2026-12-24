@@ -794,7 +794,12 @@ test("Mac debug bundles follow exactly selected executable metadata, including e
   const binaries = {
     "rust-build-meta": {
       "target-directory": target,
-      "non-test-binaries": { pkg: [{ kind: "bin-exe", path: "debug/helper" }] },
+      "non-test-binaries": {
+        pkg: [
+          { kind: "bin-exe", path: "debug/helper" },
+          { kind: "dylib", path: "debug/build/verifier/out/libverifier.rlib" },
+        ],
+      },
     },
     "rust-binaries": { lib: { "binary-path": path.join(target, "debug", "deps", "unit") } },
   };

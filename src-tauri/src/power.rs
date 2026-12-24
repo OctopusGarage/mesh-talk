@@ -256,7 +256,8 @@ mod platform {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     static ACQUIRED: AtomicUsize = AtomicUsize::new(0);
-    static RELEASED: AtomicUsize = AtomicUsize::new(0);
+    static RELEASED: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
+    static RELEASE_CHANGED: std::sync::Condvar = std::sync::Condvar::new();
 
     pub(super) struct Assertion;
 
@@ -267,13 +268,14 @@ mod platform {
 
     impl Drop for Assertion {
         fn drop(&mut self) {
-            RELEASED.fetch_add(1, Ordering::SeqCst);
+            *RELEASED.lock().unwrap() += 1;
+            RELEASE_CHANGED.notify_all();
         }
     }
 
     pub(super) fn reset() {
         ACQUIRED.store(0, Ordering::SeqCst);
-        RELEASED.store(0, Ordering::SeqCst);
+        *RELEASED.lock().unwrap() = 0;
     }
 
     pub(super) fn acquired() -> usize {
@@ -281,7 +283,18 @@ mod platform {
     }
 
     pub(super) fn released() -> usize {
-        RELEASED.load(Ordering::SeqCst)
+        *RELEASED.lock().unwrap()
+    }
+
+    pub(super) fn wait_for_releases(expected: usize) {
+        let (count, _) = RELEASE_CHANGED
+            .wait_timeout_while(
+                RELEASED.lock().unwrap(),
+                std::time::Duration::from_secs(2),
+                |n| *n < expected,
+            )
+            .unwrap();
+        assert_eq!(*count, expected, "wake assertion release count");
     }
 }
 
@@ -490,7 +503,6 @@ mod tests {
         wake_platform,
     };
     use std::sync::Mutex;
-    use std::thread;
     use std::time::{Duration, SystemTime};
 
     static TEST_LOCK: Mutex<()> = Mutex::new(());
@@ -506,8 +518,7 @@ mod tests {
         assert_eq!(platform::released(), 0);
         drop(second);
         assert_eq!(platform::released(), 0);
-        thread::sleep(super::release_grace() + Duration::from_millis(20));
-        assert_eq!(platform::released(), 1);
+        platform::wait_for_releases(1);
     }
 
     #[test]
@@ -518,13 +529,11 @@ mod tests {
         drop(lease);
         assert_eq!(platform::acquired(), 1);
         assert_eq!(platform::released(), 0);
-        thread::sleep(super::release_grace() + Duration::from_millis(20));
-        assert_eq!(platform::released(), 1);
+        platform::wait_for_releases(1);
         let lease = acquire().expect("second");
         assert_eq!(platform::acquired(), 2);
         drop(lease);
-        thread::sleep(super::release_grace() + Duration::from_millis(20));
-        assert_eq!(platform::released(), 2);
+        platform::wait_for_releases(2);
     }
 
     #[test]
@@ -535,12 +544,10 @@ mod tests {
         drop(first);
         assert_eq!(platform::acquired(), 1);
         assert_eq!(platform::released(), 0);
-        thread::sleep(Duration::from_millis(10));
         let second = acquire().expect("second");
         assert_eq!(platform::acquired(), 1);
         drop(second);
-        thread::sleep(super::release_grace() + Duration::from_millis(20));
-        assert_eq!(platform::released(), 1);
+        platform::wait_for_releases(1);
     }
 
     #[test]
