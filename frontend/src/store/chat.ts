@@ -1152,10 +1152,12 @@ const createChatState = (rawSet: Set, get: Get): ChatState => ({
         .reconcileCommitted(status)
         .catch(() => {});
   },
-  setError: (msg) => {
-    const compatibility = clientCompatibilityIssue(msg);
+  setError: (error) => {
+    const message = errorMessage(error);
+    const compatibility =
+      clientCompatibilityIssue(error) ?? clientCompatibilityIssue(message);
     rawSet({
-      error: msg,
+      error: message,
       ...(compatibility ? { compatibilityNotice: compatibility } : {}),
     });
   },

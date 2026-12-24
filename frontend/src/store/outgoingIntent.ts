@@ -64,7 +64,7 @@ export interface OutgoingIntentContext extends OutgoingIntentState {
     conversation?: Conversation,
     invalidate?: boolean,
   ) => Promise<void>;
-  setError: (message: string) => void;
+  setError: (error: unknown) => void;
 }
 
 type Get = () => OutgoingIntentContext;

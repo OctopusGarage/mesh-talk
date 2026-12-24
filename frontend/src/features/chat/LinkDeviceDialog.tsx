@@ -376,7 +376,7 @@ function OwnedLinkDeviceDialog({
   const stopLinking = () => {
     if (!ownsSession()) return Promise.resolve();
     const pending = chat.stopLinking().catch((e) => {
-      if (ownsSession()) setError(errorMessage(e));
+      if (ownsSession()) setError(e);
     });
     stopRef.current = pending;
     void pending.finally(() => {
