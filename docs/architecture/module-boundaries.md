@@ -283,7 +283,10 @@ geometry supports virtualized remounts. Each retained decode also records its
 last committed display frame: a remount during active scrolling must retain that
 frame, even if decoding has already discovered a different ratio. The same
 64-entry, session-owned image cache owns both values. Scroll settlement publishes
-the decoded ratio without another cache or background task. Keep the latest
+the decoded ratio without another cache or background task. When a decoded
+photo still needs a different frame, keep its pixels hidden and its open action
+disabled until that frame commits. Already fitted photos stay visible during
+scrolling. Keep the latest
 displayed frame by attachment identity when a thumbnail URL expires. Both the
 row estimate and renderer may reuse that frame for missing dimensions. Only an
 exact live URL can skip preparation. Selected local previews remain URL-scoped.

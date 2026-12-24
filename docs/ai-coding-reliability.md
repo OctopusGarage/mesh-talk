@@ -3951,9 +3951,10 @@ capture. The late-predecessor regression rejects anchoring a later row while the
 first visible image grows. Decode readiness does not imply that deferred display
 geometry has committed: virtualized remounts during a gesture must retain the
 last displayed frame in the existing bounded decode owner, then settle to the
-actual ratio after scrolling. MediaPreview remount regressions cover both pending
-and already-settled geometry. Start geometry deferral at input admission, before
-the virtualizer's movement notification, and retain it through the owning quiet
+actual ratio after scrolling. In MediaPreview tests, assert visibility and activation
+alongside the exact frame before and after settlement. A correct final ratio
+alone can miss a visible resize. Cover pending and already-settled remounts.
+Start geometry deferral at input admission, before the virtualizer's movement notification, and retain it through the owning quiet
 deadline. Keep one replaceable deadline, use current read-visibility rules at
 settlement, and prove zero retained timers after idle, conversation change and
 unmount. Completed disclosure

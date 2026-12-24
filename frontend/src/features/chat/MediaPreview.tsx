@@ -107,7 +107,7 @@ function useInlineImageDecode(
         ? selectedDecoded.image
         : decodedImageFor(fileConv, selectedPreview.url),
     );
-  const imageReady = !!url && !!canonicalImage;
+  const imageDecoded = !!url && !!canonicalImage;
   const imageSource = useRef<{
     fileConv: string;
     url: string | null;
@@ -176,7 +176,7 @@ function useInlineImageDecode(
       setFailedSelected(selectedPreview.url);
   };
   return {
-    imageReady,
+    imageDecoded,
     previousFrame: previousImage?.presentation?.frame,
     decodedDimensions: canonicalImage?.dimensions ?? selectedImage?.dimensions,
     decodedImage: canonicalImage ?? selectedImage,
@@ -355,7 +355,7 @@ export function MediaPreview({
     triggerRef.current?.focus({ preventScroll: true });
   });
   const {
-    imageReady,
+    imageDecoded,
     previousFrame,
     decodedDimensions,
     decodedImage,
@@ -374,13 +374,21 @@ export function MediaPreview({
   );
   const frameClass = `relative ${outgoing && !video ? "w-48" : "w-80"} max-w-full overflow-hidden rounded-lg ${video ? "aspect-video bg-muted/40" : "aspect-[4/3] bg-card text-card-foreground ring-1 ring-inset ring-border"}`;
   const suppliedFrame = inlineImageFrame(imageDimensions);
-  // A legacy message without persisted dimensions must keep its first layout
-  // frame.  Switching the outer frame from the 4:3 placeholder to decoded
-  // pixels after paint changes the virtual row height and produces the visible
-  // small-to-large jump.  New messages use the supplied frame immediately,
-  // while remounted legacy messages may reuse their already displayed frame.
-  // The decoded image remains contained inside that stable frame.
-  const resolvedFrame = video ? undefined : (suppliedFrame ?? previousFrame);
+  const decodedFrame = inlineImageFrame(decodedDimensions);
+  // Header hints reserve space, but the owned displayed source settles its shape.
+  // Preserve matching hints through at most one decoded pixel of thumbnail rounding.
+  const matchingShape =
+    imageDimensions &&
+    decodedDimensions &&
+    Math.abs(
+      decodedDimensions[0] * imageDimensions[1] -
+        decodedDimensions[1] * imageDimensions[0],
+    ) <= Math.max(...imageDimensions);
+  const resolvedFrame = video
+    ? undefined
+    : suppliedFrame && (!decodedFrame || matchingShape)
+      ? suppliedFrame
+      : (decodedFrame ?? previousFrame);
   const scrolling = useContext(InlineMediaScrollingContext);
   const [settledGeometry, setSettledGeometry] = useState({
     fileConv,
@@ -391,16 +399,21 @@ export function MediaPreview({
   });
   const deferGeometry =
     !suppliedFrame && scrolling && settledGeometry.fileConv === fileConv;
+  const frameChanged =
+    settledGeometry.frame?.width !== resolvedFrame?.width ||
+    settledGeometry.frame?.height !== resolvedFrame?.height;
   if (
     !deferGeometry &&
-    (settledGeometry.fileConv !== fileConv ||
-      settledGeometry.frame?.width !== resolvedFrame?.width ||
-      settledGeometry.frame?.height !== resolvedFrame?.height)
+    (settledGeometry.fileConv !== fileConv || frameChanged)
   ) {
     setSettledGeometry({ fileConv, frame: resolvedFrame });
   }
   // The viewport publishes scrolling=false only after capturing its reading anchor.
   // Legacy decode can then settle without moving rows against the active gesture.
+  // Reveal pixels and enable opening in the same commit as their fitted frame.
+  // A cached image whose frame already fits stays visible throughout scrolling.
+  const waitingForFrame = deferGeometry && frameChanged;
+  const imageReady = imageDecoded && !waitingForFrame;
   const frame = deferGeometry ? settledGeometry.frame : resolvedFrame;
   useLayoutEffect(() => {
     // Decode readiness and displayed geometry have different commit points.
@@ -1138,7 +1151,7 @@ export function MediaPreview({
 
   // This source is presentation-only: it never enables Save, lightbox or file readiness.
   const selectedArtwork =
-    selectedPreview && !imageReady ? (
+    selectedPreview && !imageDecoded ? (
       <img
         key={selectedPreview.url}
         src={selectedPreview.url}
@@ -1147,6 +1160,9 @@ export function MediaPreview({
         alt={displayName}
         draggable={false}
         data-testid="outgoing-media-preview"
+        style={{
+          visibility: !decodedImage || waitingForFrame ? "hidden" : "visible",
+        }}
         className="absolute inset-0 h-full w-full select-none object-contain"
       />
     ) : null;

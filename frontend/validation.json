@@ -3399,7 +3399,7 @@
             "reference": "docs/architecture/module-boundaries.md#inline-media-presentation"
           },
           {
-            "name": "Image rows use available dimension metadata immediately; legacy rows fit the frame to decoded dimensions and reuse owned geometry on remount. Active-scroll remounts preserve the last committed display frame until gesture settlement, including when decode has completed. Input admits deferral before virtualizer movement; one cancelable quiet deadline settles it without idle polling. Decoded pixels retain their original ratio without upscaling or extra frame padding, and user scroll intent prevents stale anchor restoration.",
+            "name": "Image rows use available dimension metadata immediately; legacy rows fit the frame to decoded dimensions and reuse owned geometry on remount. Active-scroll remounts preserve the last committed display frame until gesture settlement, including when decode has completed. Reveal and enable decoded photos only with their fitted frame. Already fitted photos stay visible through gestures. Input admits deferral before virtualizer movement; one cancelable quiet deadline settles it without idle polling. Decoded pixels retain their original ratio without upscaling or extra frame padding, and user scroll intent prevents stale anchor restoration.",
             "reference": "docs/architecture/module-boundaries.md#inline-media-presentation"
           },
           {
