@@ -1,5 +1,5 @@
 import { ChevronRight, MessagesSquare } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ChatMessage } from "@/store/chat";
 import {
@@ -12,6 +12,46 @@ import {
 } from "@/components/ui/dialog";
 
 type Collection = NonNullable<ChatMessage["forwarded"]>;
+
+function ForwardedAttachment({
+  attachment,
+}: {
+  attachment: NonNullable<Collection["messages"][number]["attachment"]>;
+}) {
+  const [url, setUrl] = useState<string>();
+  useEffect(() => {
+    const objectUrl = URL.createObjectURL(
+      new Blob([new Uint8Array(attachment.bytes)], { type: attachment.mime }),
+    );
+    setUrl(objectUrl);
+    return () => URL.revokeObjectURL(objectUrl);
+  }, [attachment]);
+  if (!url) return null;
+  if (attachment.mime.startsWith("image/")) {
+    return (
+      <img
+        src={url}
+        alt={attachment.name}
+        className="mt-2 max-h-64 max-w-full rounded-lg object-contain"
+      />
+    );
+  }
+  if (attachment.mime.startsWith("video/")) {
+    return (
+      <video
+        src={url}
+        controls
+        preload="metadata"
+        className="mt-2 max-h-64 max-w-full rounded-lg"
+      />
+    );
+  }
+  return (
+    <span className="mt-1 block text-xs text-muted-foreground">
+      {attachment.name}
+    </span>
+  );
+}
 
 export function ForwardedCollectionPreview({
   collection,
@@ -66,8 +106,11 @@ export function ForwardedCollectionPreview({
                 </time>
               </div>
               <p className="whitespace-pre-wrap break-words text-sm">
-                {item.text || item.sticker || item.attachment?.name || "[消息]"}
+                {item.text || item.sticker || (!item.attachment && "[消息]")}
               </p>
+              {item.attachment && (
+                <ForwardedAttachment attachment={item.attachment} />
+              )}
             </li>
           ))}
         </ol>

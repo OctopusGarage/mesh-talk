@@ -100,7 +100,8 @@ impl CommandError {
 impl std::fmt::Display for CommandError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            CommandError::PeerUnknown(msg)
+            CommandError::Compatibility(msg)
+            | CommandError::PeerUnknown(msg)
             | CommandError::LinkNoDirectRoute(msg)
             | CommandError::LinkConnection(msg)
             | CommandError::LinkTimeout(msg)
