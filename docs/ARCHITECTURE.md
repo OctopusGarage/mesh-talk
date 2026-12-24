@@ -100,6 +100,11 @@ chunk store and returns a verified object.
 
 ### Protected messages
 
+The complete user-facing contract is maintained in
+[privacy controls](features/privacy-controls.md#protected-messages). This
+section records only the protocol and host invariants needed to understand the
+architecture.
+
 Text and image messages can carry an authenticated `MessageProtection` policy: explicit
 click-to-view, or authentication with the viewing device's existing app-lock
 mechanism. Core history, search and received-event projections omit protected
@@ -2981,6 +2986,10 @@ causal closure and latest-profile projection remain unchanged.
 
 ### Manual encrypted backup and recovery
 
+User workflows and recovery operations are maintained in
+[backup and recovery](features/backup-recovery.md). This section is the
+protocol-format and ownership summary, including compatibility constraints.
+
 `recovery/{snapshot,archive,key}.rs` defines a versioned logical snapshot inside
 an authenticated `MTBACK1` stream. Desktop setup generates one 256-bit recovery
 key, which the user saves separately and acknowledges once. The desktop host
@@ -3060,6 +3069,10 @@ backup require a later peer sync. Recovery cannot revoke an old certified device
 the UI sends users who suspect compromise to new identity creation.
 
 ## Local bot and agent integrations
+
+Setup, API discovery, lifecycle operations and validation are maintained in
+[bot integrations](features/bot-integrations.md). This section records the
+application boundary and authority handoff.
 
 `crates/mesh-talk-integrations` owns a transport-independent service for scoped
 text/reply sends, encrypted profile-bound grants and recent metadata-only audit.
@@ -3483,6 +3496,10 @@ new exports omit them. Existing `language.log` sidecars are not opened or applie
 
 ## Account profiles and creation metadata
 
+The complete profile and verification lifecycle is maintained in
+[peer trust](features/peer-trust.md). This section records storage and
+compatibility invariants only.
+
 Ordinary profile editing owns one nickname, an optional biography and an avatar.
 Signing and authenticated replication are automatic. Public introduction,
 creation-witness and JSON artifact workflows are retired. Private first-observed
@@ -3503,6 +3520,10 @@ The [profile and verification guide](features/peer-trust.md) owns the complete l
 resource limits, compatibility and delivery invariants.
 
 ## Experimental native Bluetooth boundary
+
+The rehearsal and operator contract live in the
+[native Bluetooth guide](network/native-bluetooth.md). This section records the
+architecture boundary only.
 
 The [native Bluetooth guide](network/native-bluetooth.md) owns the explicit two-host macOS
 rehearsal and its bounded adapter contract. It reuses device-bound Noise channels
