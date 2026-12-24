@@ -169,7 +169,7 @@ export function ForwardedRecordPreview({
           type="button"
           disabled={!sizeAllowed}
           data-testid="forwarded-record-open"
-          className="mt-2 flex w-full min-w-0 items-center gap-3 rounded-2xl border border-primary/15 bg-primary/[0.06] p-3.5 text-left shadow-sm transition-colors hover:bg-primary/[0.1] disabled:opacity-60"
+          className="mt-2 flex w-[min(20rem,calc(100vw-6rem))] min-w-0 items-center gap-3 rounded-xl border border-primary/20 bg-[#f1ddd1] p-3 text-left shadow-sm transition-colors hover:bg-[#ead1c3] disabled:opacity-60"
           title={
             !sizeAllowed ? t("messageForwarding.recordUnavailable") : undefined
           }

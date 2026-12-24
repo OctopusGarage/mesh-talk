@@ -26,12 +26,12 @@ export function ForwardedCollectionPreview({
         <button
           type="button"
           data-testid="forwarded-collection-open"
-          className="mt-2 flex w-full min-w-0 items-center gap-3 rounded-2xl border border-primary/15 bg-primary/[0.06] p-3.5 text-left shadow-sm transition-colors hover:bg-primary/[0.1]"
+          className="mt-2 flex w-[min(20rem,calc(100vw-6rem))] min-w-0 items-center gap-3 rounded-xl border border-primary/20 bg-[#f1ddd1] p-3 text-left shadow-sm transition-colors hover:bg-[#ead1c3]"
         >
           <MessagesSquare className="h-6 w-6 shrink-0 text-primary" />
           <span className="min-w-0 flex-1">
             <span className="block truncate text-sm font-medium">
-              {t("messageForwarding.mergedCard")}
+              {t("messageForwarding.recordTitle")}
             </span>
             <span className="block truncate text-xs text-muted-foreground">
               {t("messageForwarding.mergedCardHint")} ·{" "}
