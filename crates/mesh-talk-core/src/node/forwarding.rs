@@ -595,7 +595,9 @@ impl Node {
                     authorize_item(&mut || {
                         self.inspect_forward_messages(&request.source).map(|_| ())
                     })?;
-                    if merged.is_some() && message.file.is_none() {
+                    if let Some(merged_bytes) = &merged
+                        && message.file.is_none()
+                    {
                         if let MessageDestination::Channel(group) = destination(target)? {
                             let status = self.submit_account_group_forwarded_if(
                                 &self.account_id(),
@@ -623,7 +625,7 @@ impl Node {
                         } else {
                             self.forward_bytes_once(
                                 target,
-                                merged.as_ref().unwrap(),
+                                merged_bytes,
                                 "Chat records.mtchat",
                                 false,
                                 id,
