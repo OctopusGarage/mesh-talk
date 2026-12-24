@@ -1721,7 +1721,7 @@ async fn prepare_custody_channel(
     ];
     let mut hosts = Vec::new();
     let mut peers = Vec::new();
-    for node in [source, sibling].into_iter().chain(initial_holder) {
+    for node in [source, sibling] {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         peers.push(PeerRecord {
             public: node.identity.public(),
@@ -1767,42 +1767,25 @@ async fn prepare_custody_channel(
                 );
             }
             if let Some(holder) = initial_holder {
-                // Keep the initial public fanout out of the first concurrent
-                // History and document dials. No message or custody row exists
-                // yet. Only the source needs a route to the external holder.
-                for (member, peer) in [sibling, holder].into_iter().zip(&peers[1..]) {
-                    source.roster.lock().unwrap().update(
-                        &member.signed_announce("fixture", peer.addr.port()),
-                        peer.addr.ip(),
-                        &source.user_id(),
-                    );
-                    member.roster.lock().unwrap().update(
-                        &source.signed_announce("fixture", peers[0].addr.port()),
-                        peers[0].addr.ip(),
-                        &member.user_id(),
-                    );
-                }
-                Box::pin(source.distribute_channel(
-                    channel,
-                    &[sibling.identity.public(), holder.identity.public()],
-                ))
-                .await;
+                // These inbound-only hosts have no recovery worker. Pull
+                // genesis over the real session and finish local reception
+                // before starting History. No message or custody row exists.
                 let members = source.channel_members(channel);
                 assert!(members.contains(&holder.identity.public()));
                 for member in [sibling, holder] {
-                    while member.channel_members(channel) != members {
-                        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-                    }
-                    source
-                        .roster
-                        .lock()
-                        .unwrap()
-                        .forget(&member.identity.public());
+                    let public = source.identity.public();
+                    let mut conn = member.privacy_dial(peers[0].addr, &public).await.unwrap();
+                    let store = member.sync_store(&public);
+                    Box::pin(crate::node::session::request_round(
+                        &mut conn, &store, channel,
+                    ))
+                    .await
+                    .unwrap();
+                    member.await_channel_metadata(channel).await.unwrap();
                     member
-                        .roster
-                        .lock()
-                        .unwrap()
-                        .forget(&source.identity.public());
+                        .process_channel_reception_inner(channel, "live")
+                        .unwrap();
+                    assert_eq!(member.channel_members(channel), members);
                 }
             }
         })
