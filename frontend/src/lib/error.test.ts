@@ -73,6 +73,10 @@ describe("isClientCompatibilityError", () => {
     expect(compatibilityIssueFromStatus("outdated")).toMatchObject({
       reason: "outdated",
     });
+    expect(compatibilityIssueFromStatus("identity_changed")).toMatchObject({
+      reason: "identity_changed",
+      canChooseDifferentMembers: false,
+    });
     expect(compatibilityStatusMessage("unknown")).toContain(
       "capability unavailable",
     );

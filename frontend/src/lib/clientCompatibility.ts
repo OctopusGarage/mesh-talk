@@ -17,7 +17,7 @@ export type ClientCompatibilityIssue = {
 
 /** Result vocabulary shared by capability probes and their UI adapters. */
 export type ClientCapabilityStatus =
-  "supported" | "offline" | "outdated" | "unknown";
+  "supported" | "offline" | "outdated" | "identity_changed" | "unknown";
 
 export function compatibilityIssueFromStatus(
   status: Exclude<ClientCapabilityStatus, "supported">,
@@ -34,6 +34,12 @@ export function compatibilityIssueFromStatus(
       retryable: true,
       canChooseDifferentMembers: true,
     };
+  if (status === "identity_changed")
+    return {
+      reason: "identity_changed",
+      retryable: true,
+      canChooseDifferentMembers: false,
+    };
   return {
     reason: "temporarily_unavailable",
     retryable: true,
@@ -48,6 +54,8 @@ export function compatibilityStatusMessage(
     return "account invitation compatibility: offline or unreachable";
   if (status === "outdated")
     return "account invitation compatibility: capability unavailable; update the invited client";
+  if (status === "identity_changed")
+    return "account invitation compatibility: identity changed; refresh contacts and retry";
   return "account invitation compatibility: capability unavailable";
 }
 

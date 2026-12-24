@@ -24,6 +24,7 @@ fn invite_compatibility_status(error: Option<&str>) -> &'static str {
         None => "supported",
         Some(message) if message.contains("offline or unreachable") => "offline",
         Some(message) if message.contains("capability unavailable") => "outdated",
+        Some(message) if message.contains("identity changed") => "identity_changed",
         Some(_) => "unknown",
     }
 }
@@ -74,6 +75,12 @@ mod tests {
                 "account invitation compatibility: capability unavailable; update the invited client"
             )),
             "outdated"
+        );
+        assert_eq!(
+            invite_compatibility_status(Some(
+                "account invitation compatibility: identity changed; refresh contacts and retry"
+            )),
+            "identity_changed"
         );
         assert_eq!(
             invite_compatibility_status(Some("transport timed out")),
