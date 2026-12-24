@@ -1160,41 +1160,53 @@ export function MessageBubble({
   }: {
     collection: NonNullable<ChatMessage["forwarded"]>;
   }) {
+    const firstSender =
+      collection.messages[0]?.sender_name || collection.title || "聊天记录";
     return (
-      <details className="mb-2 max-w-sm rounded-2xl border border-primary/20 bg-primary/[0.06] p-3">
-        <summary className="cursor-pointer list-none text-sm font-semibold [&::-webkit-details-marker]:hidden">
-          <span className="mr-2 inline-flex h-7 w-7 items-center justify-center rounded-full bg-primary/15 text-primary">
+      <details className="group mb-2 w-[min(19rem,calc(100vw-6rem))] overflow-hidden rounded-2xl border border-[#e5b5a8]/70 bg-[#fffaf7]/95 text-left shadow-sm">
+        <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3 [&::-webkit-details-marker]:hidden">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#fff0eb] text-lg text-[#c44b2f]">
             ▤
           </span>
-          {collection.title || "聊天记录"}
-          <span className="ml-2 text-xs font-normal text-muted-foreground">
-            {collection.messages.length} 条消息
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[15px] font-semibold text-[#263d38]">
+              {firstSender}
+            </span>
+            <span className="block text-xs text-[#60736d]">
+              {collection.messages.length} 条消息
+            </span>
+          </span>
+          <span className="text-xl leading-none text-[#74847e] transition-transform group-open:rotate-90">
+            ›
           </span>
         </summary>
-        <div className="mt-2 space-y-1.5 border-t border-primary/10 pt-2">
-          {collection.messages.map((item, index) => (
-            <div
-              key={`${item.sender_id}-${index}`}
-              className="rounded-lg bg-background/40 px-2 py-1.5 text-xs"
-            >
-              <span className="font-medium text-foreground/80">
-                {item.sender_name}
-              </span>
-              <span className="ml-1 text-muted-foreground">
-                {item.text || item.sticker || item.attachment?.name || "[消息]"}
-              </span>
-              {item.attachment && (
-                <>
-                  {item.attachment.mime.startsWith("image/") && (
-                    <img
-                      src={`data:${item.attachment.mime};base64,${btoa(String.fromCharCode(...item.attachment.bytes))}`}
-                      alt={item.attachment.name}
-                      className="mt-1 max-h-32 max-w-full rounded-lg object-contain"
-                    />
-                  )}
+        <div className="border-t border-[#ead8d2] bg-white/70 px-4 py-3">
+          <div className="max-h-64 space-y-2 overflow-y-auto">
+            {collection.messages.map((item, index) => (
+              <div
+                key={`${item.sender_id}-${index}`}
+                className="rounded-lg bg-[#f7f4f1] px-2.5 py-2 text-xs"
+              >
+                <span className="font-medium text-[#314943]">
+                  {item.sender_name}
+                </span>
+                <span className="ml-1 text-[#687873]">
+                  {item.text ||
+                    item.sticker ||
+                    item.attachment?.name ||
+                    "[消息]"}
+                </span>
+                {item.attachment?.mime.startsWith("image/") && (
+                  <img
+                    src={`data:${item.attachment.mime};base64,${btoa(String.fromCharCode(...item.attachment.bytes))}`}
+                    alt={item.attachment.name}
+                    className="mt-1 max-h-32 max-w-full rounded-lg object-contain"
+                  />
+                )}
+                {item.attachment && (
                   <button
                     type="button"
-                    className="mt-1 text-[11px] font-medium text-primary hover:underline"
+                    className="mt-1 block text-[11px] font-medium text-[#c44b2f] hover:underline"
                     onClick={() => {
                       const blob = new Blob(
                         [new Uint8Array(item.attachment!.bytes)],
@@ -1210,10 +1222,10 @@ export function MessageBubble({
                   >
                     保存附件 · {item.attachment.name}
                   </button>
-                </>
-              )}
-            </div>
-          ))}
+                )}
+              </div>
+            ))}
+          </div>
         </div>
       </details>
     );
