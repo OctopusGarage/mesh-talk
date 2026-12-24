@@ -595,9 +595,7 @@ impl Node {
                     authorize_item(&mut || {
                         self.inspect_forward_messages(&request.source).map(|_| ())
                     })?;
-                    if let Some(merged_bytes) = &merged
-                        && message.file.is_none()
-                    {
+                    if merged.is_some() {
                         if let MessageDestination::Channel(group) = destination(target)? {
                             let status = self.submit_account_group_forwarded_if(
                                 &self.account_id(),
@@ -623,26 +621,8 @@ impl Node {
                                 .await?;
                             Ok(ForwardAcceptance::Message(accepted.message_id.to_hex()))
                         } else {
-                            self.forward_bytes_once(
-                                target,
-                                merged_bytes,
-                                "Chat records.mtchat",
-                                false,
-                                id,
-                                &mut authorize_item,
-                            )
-                            .await
+                            Err(invalid("Invalid forwarding destination"))
                         }
-                    } else if let Some(bytes) = &merged {
-                        self.forward_bytes_once(
-                            target,
-                            bytes,
-                            "Chat records.mtchat",
-                            false,
-                            id,
-                            &mut authorize_item,
-                        )
-                        .await
                     } else if let Some(file) = &message.file {
                         if message.expires_at_ms.is_some() {
                             return Err(invalid("Expiring attachments cannot be forwarded"));
