@@ -4229,6 +4229,13 @@ a new natural read invalidates prior settlement even when the signed tail matche
 Once both publisher inputs are consumed and neither pair is outstanding, B can
 request one fresh comparison for that exact invalidated corpus. Keep the original
 setup deadline and require current settlement before releasing the paid read.
+If B holds newer rows, first let A import them. Matching stores after that
+import can authorize the one forward comparison after the previous child
+retires. Only its actual scope completion can certify the new tail.
+For [incoming request preemption](../crates/mesh-talk-core/src/node/account_group/tests/selected_source_request_latency.rs),
+retain Control failures independently of aggregate peer status. Require an
+interrupted profile exchange to recover on the matching peer within the
+existing observation window.
 When a protected continuation takes the initial demand for a natural read, renew
 that demand at most once after the observed unpaired child retires. An older
 page, missing lifetime, or outstanding pair cannot establish this condition.

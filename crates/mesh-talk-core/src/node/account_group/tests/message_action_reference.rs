@@ -1091,6 +1091,9 @@ async fn reference_message_action(recall: bool) {
                 );
             }
         }
+        // Stabilize the signed discovery proofs used by finite public sync
+        // views before the hosts start their own delivery work.
+        left.cached_peer_snapshot_async().await.unwrap();
     }
     let trace: ActionTrace = Arc::new(std::sync::Mutex::new((
         std::collections::VecDeque::new(),
@@ -1405,6 +1408,11 @@ async fn reference_message_action(recall: bool) {
             }
         }
     }
+    // Introducing D changes the proof set on both sides of the later pull.
+    // Finish all roster updates before yielding to the active hosts.
+    for node in nodes {
+        node.cached_peer_snapshot_async().await.unwrap();
+    }
     sibling.publish_account_group_access(&mut None);
     let kind = if recall {
         AccountGroupOperationKind::Recall
@@ -1508,6 +1516,8 @@ async fn reference_message_action(recall: bool) {
             format!("admitted turn={turn}"),
         );
         let mut observed_phases = [false; 3];
+        let receipt_deadline =
+            tokio::time::Instant::now() + super::FUNCTIONAL_ACCOUNT_CONVERGENCE_BUDGET;
         wait_action_fixture_diagnosed(
             || {
                 for (index, label, ready) in [
@@ -1597,6 +1607,16 @@ async fn reference_message_action(recall: bool) {
             private_effect.author.ed25519_pub(),
             &selected.identity.public().ed25519_pub
         );
+        assert!(
+            selected
+                .log
+                .lock()
+                .unwrap()
+                .get(&effect_id)
+                .unwrap()
+                .is_some(),
+            "the selected executor must retain the committed public effect before the pull"
+        );
         if recall {
             assert!(
                 reference
@@ -1672,13 +1692,21 @@ async fn reference_message_action(recall: bool) {
         effect_ids.push(effect_id);
         assert_eq!(status.id, id);
         assert_eq!(status.committed_events, vec![effect_id]);
-        let effect = external
-            .log
-            .lock()
-            .unwrap()
-            .get(&effect_id)
-            .unwrap()
-            .unwrap();
+        // A successful round can race the executor's existing fanout. Observe
+        // durable receipt of this exact effect within the same turn budget,
+        // without another pull or copying the private result into the log.
+        let effect = tokio::time::timeout_at(receipt_deadline, async {
+            loop {
+                if let Some(effect) = external.log.lock().unwrap().get(&effect_id).unwrap() {
+                    break effect;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| {
+            panic!("external member did not receive the signed effect for turn {turn}")
+        });
         assert!(effect.verify_integrity() && effect.verify_signature());
         assert_eq!(
             effect.kind,

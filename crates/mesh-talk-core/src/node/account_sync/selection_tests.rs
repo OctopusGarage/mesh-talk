@@ -3930,6 +3930,9 @@ async fn mandatory_account_wake_case(hold_inventory: bool) {
         }
     }));
     let mut appearance_enable_phases = Vec::new();
+    // Optional categories are disabled. Record the authenticated mandatory
+    // comparisons by direction, independently of the bounded diagnostic ring.
+    let settled_scopes = Arc::new(std::sync::Mutex::new([[false; 2]; 2]));
     let mut previous_hooks = Vec::new();
     for (index, (node, peer)) in [(&source, &receiver), (&receiver, &source)]
         .into_iter()
@@ -3942,6 +3945,7 @@ async fn mandatory_account_wake_case(hold_inventory: bool) {
         let publication_phases = publication_phases.clone();
         let phases = phases.clone();
         let history_phases = history_phases.clone();
+        let settled_scopes = settled_scopes.clone();
         *node.account_client_test_hook.lock().unwrap() = Some(Arc::new(move |actual, phase| {
             if actual == own && phase.starts_with("inventory_publication_") {
                 let mut publications = publication_phases.lock().unwrap();
@@ -3951,6 +3955,14 @@ async fn mandatory_account_wake_case(hold_inventory: bool) {
                 publications.push_back((started.elapsed().as_millis(), index, phase.clone()));
             }
             if actual == expected {
+                let scope = match phase.as_str() {
+                    "document_scope_settled scope=Control" => Some(0),
+                    "document_scope_settled scope=Directory" => Some(1),
+                    _ => None,
+                };
+                if let Some(scope) = scope {
+                    settled_scopes.lock().unwrap()[index][scope] = true;
+                }
                 let observed = if phase.starts_with("page_begin ")
                     || phase.starts_with("page_end ")
                     || phase.starts_with("document_scope_")
@@ -4012,14 +4024,10 @@ async fn mandatory_account_wake_case(hold_inventory: bool) {
         // Cold reciprocal authentication/document setup is a prerequisite,
         // not part of either subsequent publication's wake observation.
         tokio::time::timeout(Duration::from_secs(30), async {
-            loop {
-                if [&source, &receiver].iter().all(|node| {
-                    node.device_sync_status()
-                        .iter()
-                        .any(|status| status.document_phase == SyncPhase::UpToDate)
-                }) {
-                    break;
-                }
+            // A startup wake can begin a new comparison before the other
+            // direction settles. The peers and pre-trigger corpus are unchanged,
+            // so a later refresh cannot erase an already completed comparison.
+            while *settled_scopes.lock().unwrap() != [[true; 2]; 2] {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
             if hold_inventory {

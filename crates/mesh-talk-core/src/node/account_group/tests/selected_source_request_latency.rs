@@ -12,6 +12,69 @@ impl Drop for ReleaseDirectoryOnDrop {
     }
 }
 
+// The peer status combines all three lanes. An independent profile exchange
+// can still be in its transport cooldown when Control and Inventory finish.
+// Only the same peer's real profile retry can discharge that recovery debt.
+#[derive(Default)]
+struct ProfileRecovery {
+    attempt: Option<tokio::task::Id>,
+    interrupted: bool,
+    recovered: bool,
+    control_failed: bool,
+}
+
+impl ProfileRecovery {
+    fn observe(&mut self, event: &str, task: Option<tokio::task::Id>) {
+        if event == "negotiation_begin domain=Some(PublicProfile)" {
+            self.attempt = task;
+            return;
+        }
+        if !event.starts_with("page_end ") {
+            return;
+        }
+        let has = |field| event.split_ascii_whitespace().any(|part| part == field);
+        if has("scope=Control") && !has("outcome=ok") && !has("deferred=true") {
+            self.control_failed = true;
+        }
+        if !has("scope=Optional") || task.is_none() || self.attempt != task {
+            return;
+        }
+        self.attempt = None;
+        if has("outcome=transport") && has("completed=false") && has("domain=PublicProfile") {
+            self.interrupted = true;
+            self.recovered = false;
+        } else if self.interrupted && has("outcome=ok") && has("completed=true") {
+            self.recovered = true;
+        }
+    }
+}
+
+#[tokio::test]
+async fn profile_recovery_requires_the_matching_retry_and_preserves_control_failure() {
+    let first = tokio::spawn(async {});
+    let retry = tokio::spawn(async {});
+    let mut state = ProfileRecovery::default();
+    let start = "negotiation_begin domain=Some(PublicProfile)";
+    let success = "page_end scope=Optional outcome=ok completed=true domain=GroupActivity";
+    state.observe(start, Some(first.id()));
+    state.observe(
+        "page_end scope=Optional domain=PublicProfile outcome=transport completed=false",
+        Some(first.id()),
+    );
+    assert!(state.interrupted && !state.recovered);
+    state.observe(
+        "page_end scope=Control outcome=transport completed=false",
+        Some(first.id()),
+    );
+    state.observe(start, Some(retry.id()));
+    state.observe(success, Some(first.id()));
+    assert!(!state.recovered);
+    state.observe(success, Some(retry.id()));
+    assert!(state.recovered && state.control_failed);
+    first.await.unwrap();
+    retry.await.unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn incoming_selected_source_request_overtakes_another_siblings_held_control_over_noise() {
     incoming_request_over_held_control(false).await;
@@ -116,10 +179,12 @@ async fn incoming_request_over_held_control(naturally_hinted: bool) {
     // Observe producer admission before startup. The later hold hook still
     // arms only after bootstrap; this bounded weak ledger never blocks setup.
     let pages = Arc::new(Mutex::new(ControlTestPages::default()));
+    let profile = Arc::new(Mutex::new(ProfileRecovery::default()));
     let diagnostic_started = std::time::Instant::now();
     let diagnostic_tail = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
     *owner.account_client_test_hook.lock().unwrap() = Some(Arc::new({
         let pages = pages.clone();
+        let profile = profile.clone();
         let other_public = other.identity.public();
         let reference_public = reference.identity.public();
         let diagnostic_tail = diagnostic_tail.clone();
@@ -162,6 +227,10 @@ async fn incoming_request_over_held_control(naturally_hinted: bool) {
             if peer != other_public {
                 return;
             }
+            profile
+                .lock()
+                .unwrap()
+                .observe(&event, tokio::task::try_id());
             pages.lock().unwrap().observe(&event);
         }
     }));
@@ -466,19 +535,35 @@ async fn incoming_request_over_held_control(naturally_hinted: bool) {
         channel: hex::encode(group.as_bytes()),
         source_device: owner.user_id(),
     };
-    let resumed =
-        tokio::time::timeout(Duration::from_secs(8), async {
-            loop {
-                if reference.account_document(&inventory_key).unwrap().is_some_and(|document| {
-                serde_json::from_slice::<serde_json::Value>(document.payload()).unwrap()["name"]
-                    == "After directory hold"
-            }) {
+    let resumed = tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            let inventory_ready = reference
+                .account_document(&inventory_key)
+                .unwrap()
+                .is_some_and(|document| {
+                    serde_json::from_slice::<serde_json::Value>(document.payload()).unwrap()["name"]
+                        == "After directory hold"
+                });
+            let (interrupted, recovered) = {
+                let state = profile.lock().unwrap();
+                (state.interrupted, state.recovered)
+            };
+            // The worker publishes its status after page_end. Keep both the
+            // real retry and the status update inside the Inventory deadline.
+            if inventory_ready
+                && (!interrupted
+                    || recovered
+                        && owner.device_sync_status().iter().any(|status| {
+                            status.device_id == other.user_id() && status.document_error.is_none()
+                        }))
+            {
                 break;
             }
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await;
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    let control_failed = profile.lock().unwrap().control_failed;
     let error_snapshot = || {
         owner
             .device_sync_status()
@@ -551,7 +636,14 @@ async fn incoming_request_over_held_control(naturally_hinted: bool) {
             .is_some_and(|status| status.phase == AccountGroupOperationPhase::Committed),
         "the requester must receive its exact private terminal receipt independently of the held Control"
     );
-    assert!(resumed.is_ok(), "the released Inventory page must resume");
+    assert!(
+        resumed.is_ok(),
+        "the released Inventory page and any interrupted Optional profile must recover"
+    );
+    assert!(
+        !control_failed,
+        "profile recovery must not mask a failed Control page"
+    );
     assert!(
         control_resumed.is_ok(),
         "unrelated sibling control must resume after the selected operation settles"

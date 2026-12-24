@@ -387,6 +387,10 @@ fn registered_hide_keeps_real_multi_device_delivery_and_restart_history() {
                 .any(|e| e.from_me && e.text == b"outbound while hidden")
     });
 
+    // The second device has completed its bidirectional delivery checks. Join
+    // its sync producers before the independent two-member group scenario.
+    stop_and_close(bob_two);
+
     // Standalone group removal is a real public-member departure followed by
     // guarded personal cleanup. Canonical membership remains available to core.
     let group = tauri::async_runtime::block_on(bob_handle.create_channel(
@@ -424,8 +428,10 @@ fn registered_hide_keeps_real_multi_device_delivery_and_restart_history() {
         })
     });
     tauri::async_runtime::block_on(alice_handle.leave_channel(group)).unwrap();
-    // Live distribution can invalidate the membership projection after leave.
-    // Observe the same role used by deletion before issuing the mutation once.
+    // Keep the owner online through leave distribution, then join the last
+    // remote producer before testing local deletion and the two list views.
+    drop(bob_handle);
+    stop_and_close(bob);
     until("Alice's departure is visible to personal cleanup", || {
         has_role(AccountGroupRole::Left)
     });
@@ -437,20 +443,31 @@ fn registered_hide_keeps_real_multi_device_delivery_and_restart_history() {
             .unwrap()
             .is_null()
     );
-    until("group history is readable after personal cleanup", || {
-        let Some(history) = ready_group_snapshot(alice_handle.channel_history(group, 20)) else {
-            return false;
-        };
-        assert!(history.is_empty());
-        let Some(rows) = ready_group_snapshot(alice_handle.list_channels()) else {
-            return false;
-        };
-        assert!(
-            rows.iter().any(|row| row.id == group),
-            "raw core membership/proof inventory must remain intact"
-        );
-        true
-    });
+    // The local history cut can also invalidate Alice's canonical projection.
+    // Require a current departure proof before the one-shot list IPC.
+    until(
+        "group history and departure proof after personal cleanup",
+        || {
+            let Some(access) = ready_group_snapshot(alice_handle.account_group_access(group))
+            else {
+                return false;
+            };
+            assert_eq!(access.role, AccountGroupRole::Left);
+            let Some(history) = ready_group_snapshot(alice_handle.channel_history(group, 20))
+            else {
+                return false;
+            };
+            assert!(history.is_empty());
+            let Some(rows) = ready_group_snapshot(alice_handle.list_channels()) else {
+                return false;
+            };
+            assert!(
+                rows.iter().any(|row| row.id == group),
+                "raw core membership/proof inventory must remain intact"
+            );
+            true
+        },
+    );
     let visible_groups = invoke_raw("list_channels", serde_json::json!({}))
         .unwrap()
         .deserialize::<serde_json::Value>()
@@ -490,9 +507,6 @@ fn registered_hide_keeps_real_multi_device_delivery_and_restart_history() {
     drop(alice_handle);
     stop_and_close(retiring);
     assert!(old_node.upgrade().is_none());
-    drop(bob_handle);
-    stop_and_close(bob);
-    stop_and_close(bob_two);
     let (restarted, _) = start(root.path(), "alice", "Alice", a_port);
     assert_eq!(restarted.account_id(), alice_account);
     assert_eq!(

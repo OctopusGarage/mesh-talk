@@ -201,6 +201,7 @@ pub(super) struct ColdControlScope {
     paired: bool,
     settled_corpus: Option<ColdControlCorpus>,
     latest_read: Option<std::sync::Weak<()>>,
+    capability_requested: bool,
 }
 impl ColdControlScope {
     pub(super) fn invalidate(&mut self) {
@@ -245,6 +246,28 @@ impl ColdControlScope {
         self.latest_read
             .as_ref()
             .is_some_and(|child| child.strong_count() == 0)
+    }
+    // The prefix may arrive through a third sibling. Never use it as
+    // evidence for this direction's authenticated operation probe.
+    fn take_capability_request(&mut self, capable: bool) -> bool {
+        if capable
+            || self.capability_requested
+            || self.paired
+            || self
+                .latest_read
+                .as_ref()
+                .is_some_and(|read| read.strong_count() > 0)
+        {
+            return false;
+        }
+        self.capability_requested = true;
+        true
+    }
+    // A reverse import can align both stores without ever having settled
+    // the forward direction on this tail. It can authorize a comparison,
+    // but only the forward worker's settlement can certify the corpus.
+    fn needs_post_import_read(&self, corpus: ColdControlCorpus) -> bool {
+        !self.ready_for(corpus) && self.pair_retired() && self.latest_read_retired()
     }
     fn needs_fresh_read(&self, corpus: ColdControlCorpus) -> bool {
         !self.settled
@@ -507,6 +530,29 @@ async fn canonical_prefix_preparation_uses_verified_inputs_after_an_early_empty_
 }
 
 #[test]
+fn cold_capability_demand_is_once_per_missing_idle_direction() {
+    let mut forward = ColdControlScope::default();
+    assert!(!forward.take_capability_request(true));
+    let child = Arc::new(());
+    let mut reverse = ColdControlScope {
+        latest_read: Some(Arc::downgrade(&child)),
+        ..Default::default()
+    };
+    assert!(!reverse.take_capability_request(false));
+    drop(child);
+    reverse.observe("control_task paired=true protected=true", false);
+    assert!(!reverse.take_capability_request(false));
+    reverse.observe("control_pair_retired", false);
+    assert!(reverse.take_capability_request(false));
+    assert!(!reverse.take_capability_request(false));
+    assert!(
+        forward.take_capability_request(false),
+        "a later failed probe can retire earlier support"
+    );
+    assert!(!forward.take_capability_request(false));
+}
+
+#[test]
 fn cold_control_corpus_observer_preserves_strict_tail_across_natural_reads_and_pair_debt() {
     let old = ColdControlCorpus {
         rows: 65,
@@ -537,7 +583,10 @@ fn cold_control_corpus_observer_preserves_strict_tail_across_natural_reads_and_p
     drop(child);
     assert!(scope.needs_fresh_read(old));
     assert!(!scope.needs_fresh_read(new));
+    assert!(scope.needs_post_import_read(new));
+    assert!(!scope.ready_for(new));
     scope.observe_corpus("document_scope_settled scope=Control", Some(new));
+    assert!(!scope.needs_post_import_read(new));
     assert!(scope.ready_for(new));
     assert!(!scope.needs_fresh_read(new));
     assert!(
@@ -549,7 +598,10 @@ fn cold_control_corpus_observer_preserves_strict_tail_across_natural_reads_and_p
     scope.latest_read = Some(Arc::downgrade(&paired));
     drop(paired);
     assert!(!scope.needs_fresh_read(new));
+    assert!(!scope.needs_post_import_read(new));
+    assert!(!scope.ready_for(new));
     scope.observe_corpus("document_scope_settled scope=Control", Some(new));
+    assert!(!scope.needs_post_import_read(new));
     assert!(
         !scope.ready_for(new),
         "completed rows do not pay the live pair debt"
@@ -2090,24 +2142,40 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
             .map(|node| verified_prefix_counts(node, &prefix_metadata))
             .collect::<Vec<_>>()
     };
-    let cold = super::cold_account_setup(super::observe_account_fixture_condition(|| {
-        let counts = current_prefix_counts();
-        cold_scopes.iter().fold(
-            true,
-            |all_ready, (target_index, peer_index, node, peer, scope)| {
-                let required = (prefix_metadata.len(), prefix_metadata.len());
-                let prepared = counts[*target_index] == required
-                    && counts[*peer_index] == required
-                    && !scope.lock().unwrap().paired;
+    let cold = super::cold_account_setup(async {
+        let required = (prefix_metadata.len(), prefix_metadata.len());
+        loop {
+            let counts = current_prefix_counts();
+            let mut all_ready = true;
+            for (target_index, peer_index, node, peer, scope) in &cold_scopes {
+                if counts[*target_index] != required || counts[*peer_index] != required {
+                    all_ready = false;
+                    continue;
+                }
                 let capable = super::has_account_group_operation_support(
                     node,
                     peer,
                     Some(AccountGroupOperationKind::Rename),
                 );
-                all_ready && capable && prepared
-            },
-        )
-    }))
+                // A failed probe retires cached support even after every row
+                // was consumed. The next periodic reconciliation is outside
+                // the cold budget. Ask the receiver's worker once, then wait
+                // for real authenticated support in this exact direction.
+                let request = {
+                    let mut state = scope.lock().unwrap();
+                    all_ready &= capable && state.pair_retired();
+                    state.take_capability_request(capable)
+                };
+                if request {
+                    node.request_sibling_pull_for_test(&peer.identity.public());
+                }
+            }
+            if all_ready {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
     .await;
     if let Err(error) = cold {
         let counts = current_prefix_counts();
@@ -2121,7 +2189,7 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
                 );
                 let state = {
                     let scope = scope.lock().unwrap();
-                    (scope.settled, scope.paired)
+                    (scope.settled, scope.paired, scope.capability_requested)
                 };
                 (
                     *target,
@@ -2153,7 +2221,7 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
             );
         }
         panic!(
-            "real capabilities and required cold state must precede role-page bootstrap: {error:?}; expected_prefix={} siblings=(owner,reference,other) directions=(target,peer,capability,target_(present,consumed),peer_(present,consumed),(settled,paired)) {directions:?}",
+            "real capabilities and required cold state must precede role-page bootstrap: {error:?}; expected_prefix={} siblings=(owner,reference,other) directions=(target,peer,capability,target_(present,consumed),peer_(present,consumed),(settled,paired,requested)) {directions:?}",
             prefix_metadata.len()
         );
     }
@@ -3094,13 +3162,16 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
                                     owner.request_sibling_pull_for_test(&other.identity.public());
                                 }
                             } else {
+                                let aligned_after_import = reverse_requested
+                                    && !control_source_behind(other, &owner);
                                 // Recheck settlement after the store reads.
                                 let renew = {
                                     let state = scope.lock().unwrap();
                                     if state.ready_for(expected) {
                                         break;
                                     }
-                                    !requested && state.needs_fresh_read(expected)
+                                    !requested && (state.needs_fresh_read(expected)
+                                        || aligned_after_import && state.needs_post_import_read(expected))
                                 };
                                 if renew {
                                     requested = true;
