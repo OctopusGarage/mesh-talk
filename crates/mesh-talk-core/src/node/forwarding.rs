@@ -433,7 +433,6 @@ impl Node {
             || request.destinations.is_empty()
             || request.destinations.len() > 5
             || !["individual", "merged"].contains(&request.mode.as_str())
-            || (request.mode == "individual" && request.source.message_ids.len() > 1)
         {
             return Err(invalid("Invalid forwarding request"));
         }

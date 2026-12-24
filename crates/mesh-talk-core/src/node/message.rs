@@ -16,6 +16,8 @@ const MSG_MAGIC: &[u8] = b"MTB1";
 /// when a field beyond the `MTB1` layout is set (today: an animated-sticker reference), so
 /// plain text/replies keep shipping as `MTB1` and old peers keep parsing those verbatim.
 const MSG_MAGIC_V2: &[u8] = b"MTB2";
+const MSG_MAGIC_V3: &[u8] = b"MTB3";
+const MTB3_V_FORWARDED_COLLECTION: u8 = 1;
 /// `MTB2` body version that carries the optional `sticker` field (text + reply_to + sticker).
 const MTB2_V_STICKER: u8 = 1;
 
@@ -41,12 +43,27 @@ fn protected_wire(bytes: &[u8]) -> Option<ProtectedWire> {
 /// id (an emoji codepoint string like `1f602`) sent by reference — both peers bundle the
 /// same set, and `text` carries the emoji char so a peer without that sticker still shows
 /// something.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForwardedMessageSnapshot {
+    pub sender_id: String,
+    pub sender_name: String,
+    pub wall_clock: u64,
+    pub text: String,
+    pub sticker: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForwardedCollection {
+    pub title: String,
+    pub messages: Vec<ForwardedMessageSnapshot>,
+}
+
 pub struct MessageBody {
     pub protection: Option<MessageProtection>,
     pub text: Vec<u8>,
     pub reply_to: Option<EventId>,
     pub sticker: Option<String>,
+    pub forwarded: Option<ForwardedCollection>,
 }
 
 /// `MTB1` wire body — the original 2-field layout. Kept BYTE-IDENTICAL (its own struct, in
@@ -76,6 +93,17 @@ impl MessageBody {
             reply_to,
             sticker: None,
             protection: None,
+            forwarded: None,
+        }
+    }
+
+    pub fn forwarded_collection(collection: ForwardedCollection) -> Self {
+        Self {
+            protection: None,
+            text: Vec::new(),
+            reply_to: None,
+            sticker: None,
+            forwarded: Some(collection),
         }
     }
 
@@ -87,6 +115,7 @@ impl MessageBody {
             reply_to: None,
             sticker: Some(sticker_id),
             protection: None,
+            forwarded: None,
         }
     }
 
@@ -101,6 +130,7 @@ impl MessageBody {
             reply_to,
             sticker: None,
             protection: Some(protection),
+            forwarded: None,
         }
     }
 
@@ -116,6 +146,17 @@ impl MessageBody {
     // peers that don't advertise sticker support) needs capability negotiation in the
     // announce — deferred; the steady state on this LAN app is all peers updated together.
     pub fn encode(&self) -> Vec<u8> {
+        if let Some(collection) = &self.forwarded {
+            let mut out = Vec::new();
+            out.extend_from_slice(MSG_MAGIC_V3);
+            out.push(MTB3_V_FORWARDED_COLLECTION);
+            out.extend(
+                opts()
+                    .serialize(collection)
+                    .expect("forwarded collection serializes"),
+            );
+            return out;
+        }
         if let Some(protection) = self.protection {
             let body = opts()
                 .serialize(&ProtectedWire {
@@ -191,6 +232,7 @@ impl MessageBody {
                     reply_to: b.reply_to,
                     sticker: None,
                     protection: None,
+                    forwarded: None,
                 };
             }
         } else if let Some(rest) = bytes.strip_prefix(MSG_MAGIC_V2)
@@ -203,13 +245,23 @@ impl MessageBody {
                 reply_to: b.reply_to,
                 sticker: b.sticker,
                 protection: None,
+                forwarded: None,
             };
+        } else if let Some(rest) = bytes.strip_prefix(MSG_MAGIC_V3)
+            && let Some((&version, body)) = rest.split_first()
+            && version == MTB3_V_FORWARDED_COLLECTION
+            && let Ok(collection) = opts()
+                .reject_trailing_bytes()
+                .deserialize::<ForwardedCollection>(body)
+        {
+            return MessageBody::forwarded_collection(collection);
         }
         MessageBody {
             text: bytes.to_vec(),
             reply_to: None,
             sticker: None,
             protection: None,
+            forwarded: None,
         }
     }
 }
@@ -369,6 +421,23 @@ mod tests {
                 .encode()
                 .starts_with(b"MTB1")
         );
+    }
+
+    #[test]
+    fn forwarded_collection_round_trips_via_mtb3() {
+        let body = MessageBody::forwarded_collection(ForwardedCollection {
+            title: "聊天记录".into(),
+            messages: vec![ForwardedMessageSnapshot {
+                sender_id: "alice".into(),
+                sender_name: "Alice".into(),
+                wall_clock: 42,
+                text: "hello".into(),
+                sticker: None,
+            }],
+        });
+        let encoded = body.encode();
+        assert!(encoded.starts_with(b"MTB3"));
+        assert_eq!(MessageBody::decode(&encoded), body);
     }
 
     #[test]

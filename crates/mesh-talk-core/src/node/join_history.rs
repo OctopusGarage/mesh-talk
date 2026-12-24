@@ -721,6 +721,7 @@ impl Node {
                     reply_to: row.reply_to,
                     sticker: row.sticker,
                     protection: None,
+                    forwarded: None,
                 }
                 .encode();
                 let body = crate::expiry::wrap(&body, row.expires_at_ms);
