@@ -169,7 +169,7 @@ pub(in crate::node) struct DocumentSyncCursor {
     personal_upgrade: bool,
     personal_required: bool,
     pub(in crate::node) retry_at: Option<Instant>,
-    admission_deferred: bool,
+    admission_deferrals: u8,
     optional_close_retried: bool,
     page_completed: bool,
     last_failure_at: Option<Instant>,
@@ -211,7 +211,7 @@ impl Default for DocumentSyncCursor {
             personal_upgrade: false,
             personal_required: false,
             retry_at: None,
-            admission_deferred: false,
+            admission_deferrals: 0,
             optional_close_retried: false,
             page_completed: false,
             last_failure_at: None,
@@ -276,7 +276,7 @@ impl DocumentSyncCursor {
             DOMAINS[self.domain],
             self.pending,
             self.after.is_some(),
-            self.admission_deferred,
+            self.admission_deferred(),
             self.retry_at.map_or(0, |retry| retry
                 .saturating_duration_since(Instant::now())
                 .as_millis()),
@@ -294,7 +294,7 @@ impl DocumentSyncCursor {
     /// Start one new comparison sweep after an external wake. A partial page or
     /// cycle must finish first; its owner retains one coalesced follow-up wake.
     pub(in crate::node) fn begin_refresh(&mut self) -> bool {
-        if self.pending || self.after.is_some() || self.admission_deferred {
+        if self.pending || self.after.is_some() || self.admission_deferred() {
             return false;
         }
         self.visited = 0;
@@ -308,7 +308,7 @@ impl DocumentSyncCursor {
             || self.domain != AccountDocumentDomain::GroupControl as usize
             || self.after.is_some()
             || self.pending
-            || self.admission_deferred
+            || self.admission_deferred()
             || self.group_retry_at.is_some()
             || self.error_domain != Some(AccountDocumentDomain::GroupControl)
             || self
@@ -345,7 +345,7 @@ impl DocumentSyncCursor {
         debug_assert!(self.scope == DocumentSyncScope::Control);
         self.after.is_none()
             && !self.pending
-            && !self.admission_deferred
+            && !self.admission_deferred()
             && self.error.is_none()
             && self.visited & self.scope.mask() == self.scope.mask()
     }
@@ -377,7 +377,7 @@ impl DocumentSyncCursor {
     }
 
     pub(in crate::node) fn admission_deferred(&self) -> bool {
-        self.admission_deferred
+        self.admission_deferrals != 0
     }
 
     #[cfg(test)]
@@ -956,8 +956,7 @@ impl Node {
         if cursor.retry_at.is_some_and(|at| Instant::now() < at) {
             return Ok(());
         }
-        let retrying_admission = cursor.admission_deferred;
-        cursor.admission_deferred = false;
+        let prior_deferrals = std::mem::take(&mut cursor.admission_deferrals);
         cursor.failed_control_negotiation_started_at = None;
         cursor.error = None;
         cursor.error_domain = None;
@@ -1054,22 +1053,24 @@ impl Node {
             // No bytes were exchanged: preserve the page, digest, and verified
             // peer capabilities. Release the worker and retry on a later tick.
             cursor.pending = false;
-            cursor.admission_deferred = true;
+            cursor.admission_deferrals = prior_deferrals.saturating_add(1);
             cursor.operation_digest = operation_digest;
             cursor.up_to_date = false;
-            // A sibling wake can race a short authentication reservation.
-            // One early retry also keeps a deferred Draft page from blocking
-            // later custody observations in the same optional sweep.
-            let delay = if matches!(
-                cursor.scope,
-                DocumentSyncScope::Control
+            // A fresh inventory can race consecutive authentication reservations.
+            // Keep one extra due turn for this mandatory page only. Continuous
+            // pressure still backs off, even if another wake arrives.
+            let delay = match (cursor.scope, attempted_domain, prior_deferrals) {
+                (
+                    DocumentSyncScope::Control
                     | DocumentSyncScope::Directory
-                    | DocumentSyncScope::Optional
-            ) && !retrying_admission
-            {
-                Duration::from_millis(250)
-            } else {
-                Duration::from_secs(5)
+                    | DocumentSyncScope::Optional,
+                    _,
+                    0,
+                ) => Duration::from_millis(250),
+                (DocumentSyncScope::Directory, AccountDocumentDomain::GroupInventory, 1) => {
+                    Duration::from_millis(500)
+                }
+                _ => Duration::from_secs(5),
             };
             cursor.retry_at = Some(Instant::now() + delay);
             return result;
@@ -1954,9 +1955,9 @@ mod status_tests {
         assert_eq!(fresh.group_upgrade, original.group_upgrade);
         let mut complete = DocumentSyncCursor::control_test_page(None);
         assert!(complete.control_comparison_complete());
-        complete.admission_deferred = true;
+        complete.admission_deferrals = 1;
         assert!(!complete.control_comparison_complete());
-        complete.admission_deferred = false;
+        complete.admission_deferrals = 0;
         complete.error = Some("test transport failure".into());
         assert!(!complete.control_comparison_complete());
     }
@@ -2092,7 +2093,7 @@ mod group_control_tests {
                     })
                 }
                 1 => protected.pending = true,
-                2 => protected.admission_deferred = true,
+                2 => protected.admission_deferrals = 1,
                 3 => protected.group_retry_at = Some(failed + Duration::from_secs(300)),
                 4 => protected.failed_control_negotiation_started_at = None,
                 5 => protected.scope = DocumentSyncScope::Directory,
@@ -2111,7 +2112,7 @@ mod group_control_tests {
     }
 
     #[tokio::test]
-    async fn directory_admission_retries_once_early_then_preserves_backoff() {
+    async fn directory_admission_bounds_inventory_retries_then_preserves_backoff() {
         let mut fixture = UpgradeFixture::new().await;
         let target = &fixture.target;
         let peer = &fixture.peer;
@@ -2139,7 +2140,12 @@ mod group_control_tests {
         for cursor in &mut cursors {
             let domain = cursor.domain;
             cursor.digests[domain] = [7; 32];
-            for millis in [250, 5000, 5000] {
+            let second = if cursor.scope == DocumentSyncScope::Directory {
+                500
+            } else {
+                5000
+            };
+            for millis in [250, second, 5000, 5000] {
                 let before = Instant::now();
                 let error = target
                     .pull_account_documents_page(peer, cursor)
@@ -3497,7 +3503,7 @@ mod group_control_tests {
             cursor.visited,
             cursor.up_to_date,
             cursor.error.is_some(),
-            cursor.admission_deferred,
+            cursor.admission_deferred(),
             cursor.retry_at.is_some(),
             cursor.group_upgrade,
             cursor.personal_upgrade,

@@ -92,12 +92,13 @@ for (const result of ["pending", "not_admitted"] as const) {
       await page.getByTestId(`conversation-row-${CHANNEL.id}`).click();
       await page.getByTestId("conversation-more").click();
       await page.getByTestId("group-settings-trigger").click();
-      await dialog
-        .getByRole("button", { name: "Leave channel", exact: true })
-        .click();
+      await expect(confirm).toBeDisabled();
       await expect(
-        dialog.getByRole("button", { name: "Leave channel", exact: true }),
-      ).toBeDisabled();
+        dialog.getByRole("status").filter({
+          hasText:
+            "Waiting for one of your linked devices to execute this account action.",
+        }),
+      ).toBeVisible();
     }
     expect(
       await page.evaluate(

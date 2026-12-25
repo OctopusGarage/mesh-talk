@@ -50,7 +50,7 @@ vi.mock("react-virtuoso", () => ({
     data: ChatMessage[];
     itemContent: (index: number, message: ChatMessage) => ReactNode;
     computeItemKey: (index: number, message: ChatMessage) => string;
-    rangeChanged?: (range: { startIndex: number }) => void;
+    rangeChanged?: (range: { startIndex: number; endIndex: number }) => void;
   }) => {
     observed.viewport();
     observed.keys = props.data.map((message, index) =>
@@ -60,7 +60,7 @@ vi.mock("react-virtuoso", () => ({
       "div",
       {
         "data-testid": "message-viewport",
-        onScroll: () => props.rangeChanged?.({ startIndex: 1 }),
+        onScroll: () => props.rangeChanged?.({ startIndex: 0, endIndex: 1 }),
       },
       observed.renderRows
         ? props.data.map((message, index) =>
@@ -661,7 +661,7 @@ it("keeps virtual row identity, group presentation and message actions wired thr
         .querySelector('[data-testid="message-viewport"]')!
         .dispatchEvent(new Event("scroll")),
     );
-    expect(observed.range).toHaveBeenCalledWith(1);
+    expect(observed.range).toHaveBeenCalledWith(0, 1);
     expect(
       host.querySelector<HTMLInputElement>(
         '[data-testid="favorite-select-first"]',

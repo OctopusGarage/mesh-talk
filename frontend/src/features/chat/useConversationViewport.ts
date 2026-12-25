@@ -360,6 +360,7 @@ export function useConversationViewport(
     pinLiveEdge,
   ]);
 
+  const searchCorrection = useRef<number | null>(null);
   const handledSearch = useRef<number | null>(null);
 
   useEffect(() => {
@@ -478,6 +479,7 @@ export function useConversationViewport(
     }
     setSearchMiss(false);
     if (handledSearch.current === searchTarget.request) return;
+    searchCorrection.current = exactSearch ? searchTarget.request : null;
     setHighlightedKey(messageRowKey(messages[index], index));
     const frame = requestAnimationFrame(() => {
       if (restoringScroll.current === key) restoringScroll.current = null;
@@ -492,7 +494,15 @@ export function useConversationViewport(
       handledSearch.current = searchTarget.request;
     });
     return () => cancelAnimationFrame(frame);
-  }, [searchTarget, conversationKey, key, loading, historyError, messages]);
+  }, [
+    searchTarget,
+    conversationKey,
+    key,
+    loading,
+    historyError,
+    messages,
+    exactSearch,
+  ]);
 
   useEffect(() => {
     if (!highlightedKey) return;
@@ -587,6 +597,7 @@ export function useConversationViewport(
       scrollerRef.current = element instanceof HTMLElement ? element : null;
     },
     stopRestoring(event?: React.SyntheticEvent) {
+      searchCorrection.current = null;
       wheelDirection.current =
         event?.type === "wheel"
           ? Math.sign((event as React.WheelEvent).deltaY)
@@ -674,10 +685,36 @@ export function useConversationViewport(
       }
       setShowJump(!observedBottom);
     },
-    rangeChanged(startIndex: number) {
+    rangeChanged(startIndex: number, endIndex?: number) {
       lastVisibleRows.current.set(key, startIndex);
       if (atBottom.current.get(key) === false)
         scrollPositions.current.set(key, startIndex);
+
+      // Measuring a tall predecessor can evict the highlighted row after
+      // the initial scroll. Correct once, only while this request owns it.
+      if (
+        endIndex === undefined ||
+        !exactSearch ||
+        !highlightedKey ||
+        searchCorrection.current !== searchTarget.request ||
+        handledSearch.current !== searchTarget.request
+      )
+        return;
+      const index = messages.findIndex(
+        (row) => row.id === searchTarget.reference.message_id,
+      );
+      if (
+        index < 0 ||
+        (index >= startIndex && index <= endIndex) ||
+        messageRowKey(messages[index], index) !== highlightedKey
+      )
+        return;
+      searchCorrection.current = null;
+      virtuosoRef.current?.scrollToIndex({
+        index,
+        align: "center",
+        behavior: "auto",
+      });
     },
     onScroll(event: React.UIEvent<HTMLElement>) {
       if (restoringScroll.current === key) {

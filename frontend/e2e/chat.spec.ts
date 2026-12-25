@@ -699,7 +699,7 @@ test.describe("Mesh-Talk UI flow", () => {
       "exact-one",
     );
     const selected = page.locator('[data-message-id="exact-two"]');
-    await expect(selected).toBeVisible();
+    await expect(selected).toBeInViewport();
     await expect(page.locator('[data-message-id="exact-one"]')).not.toHaveClass(
       /bg-signal/,
     );

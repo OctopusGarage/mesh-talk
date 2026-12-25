@@ -275,13 +275,11 @@ pub(super) struct OperationTrace<'a> {
     previous: Option<Arc<crate::node::account_session::AccountClientTestHook>>,
     installed: Arc<crate::node::account_session::AccountClientTestHook>,
     progress: Arc<Mutex<OperationProgress>>,
-    initial_wake: u64,
 }
 
 impl<'a> OperationTrace<'a> {
     pub(super) fn install(target: &'a Node, source: &Node, clock: std::time::Instant) -> Self {
         let progress = Arc::new(Mutex::new(OperationProgress::default()));
-        let initial_wake = target.account_wake_token_for_test().1;
         let mut owner = target.account_client_test_hook.lock().unwrap();
         let previous = owner.clone();
         let installed: Arc<crate::node::account_session::AccountClientTestHook> = Arc::new({
@@ -297,20 +295,16 @@ impl<'a> OperationTrace<'a> {
                         .observe(phase, clock.elapsed().as_millis(), detail);
                 };
                 if peer == local {
-                    if let Some(revision) = event
-                        .strip_prefix("operation_local_published revision=")
-                        .and_then(|r| r.parse::<u64>().ok())
-                    {
-                        record("published", revision.to_string());
+                    if event.starts_with("operation_local_published revision=") {
+                        record("published", String::new());
                     }
                 } else if peer == sibling {
                     for phase in ["wake_send_begin", "wake_received", "wake_send_ack"] {
-                        if let Some(revision) = event
+                        if event
                             .strip_prefix(phase)
-                            .and_then(|r| r.strip_prefix(" revision="))
-                            .and_then(|r| r.parse::<u64>().ok())
+                            .is_some_and(|r| r.starts_with(" revision="))
                         {
-                            record(phase, revision.to_string());
+                            record(phase, String::new());
                         }
                     }
                     if let Some(encoded) = event.strip_prefix("control_request_body=")
@@ -332,7 +326,7 @@ impl<'a> OperationTrace<'a> {
                     if event.contains("scope=Control") {
                         for phase in ["page_begin", "page_end"] {
                             if event.starts_with(phase) {
-                                record(phase, event.chars().take(256).collect());
+                                record(phase, String::new());
                             }
                         }
                     }
@@ -348,17 +342,12 @@ impl<'a> OperationTrace<'a> {
             previous,
             installed,
             progress,
-            initial_wake,
         }
     }
 
     pub(super) fn report(&self, label: &str) {
-        let current = self.target.account_wake_token_for_test().1;
         let progress = self.progress.lock().unwrap().0.clone();
-        eprintln!(
-            "{label} wake revision {} -> {current}, operation phases (count, last_ms, detail)={progress:?}",
-            self.initial_wake
-        );
+        eprintln!("{label} operation phases (count, last_ms, detail)={progress:?}");
     }
 }
 

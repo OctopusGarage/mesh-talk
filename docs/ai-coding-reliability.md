@@ -1752,10 +1752,13 @@ regression in [account sync tests](../crates/mesh-talk-core/src/node/account_syn
 checks real admission contention, retained work and the unchanged backoff.
 When a local reservation can consume an entire delivery window, test transient
 and sustained pressure separately. The
-`directory_admission_retries_once_early_then_preserves_backoff` regression in
+`directory_admission_bounds_inventory_retries_then_preserves_backoff` regression in
 [document sync](../crates/mesh-talk-core/src/node/account_documents/sync.rs)
 holds real authentication capacity, checks the first and repeated deadlines,
-and verifies that the saved page completes after release.
+and verifies that the saved page completes after release. Only mandatory group
+inventory gets a second short local admission retry (500 ms after the first
+250 ms delay). Sustained pressure returns to five seconds on the same cursor.
+A wake cannot reset the counter or add a worker.
 
 Keep count, byte, task and concurrency budgets intact. Fair scheduling does not
 guarantee a successful write into a full store, justify eviction of durable intent
@@ -4013,6 +4016,12 @@ Zero pending IPC calls does not prove that scheduled startup recovery has finish
 Before measuring idle event handling, drive the real owned startup callback with
 the browser clock and observe its completion; keep the subsequent call-count
 assertions intact. The resource-idle fixture covers this startup boundary.
+For exact search, a transient highlight alone cannot prove navigation. A tall
+preceding row may push the target out of the rendered range during measurement.
+Check that the selected identity reaches the viewport. The
+[viewport tests](../frontend/src/features/chat/useConversationViewport.test.ts)
+exercise a single range correction and verify that reader input cancels it.
+
 For saved reading positions, exhausting bounded animation-frame polling does not
 prove geometry is ready: retain the conversation-owned target and resume on
 geometry changes, cancelling observers on cleanup and reader intent. Keep one
@@ -4167,6 +4176,11 @@ live while the real owners converge. Stop refreshes before taking the baseline
 and require each expected peer's lease to cover the full observation window.
 The `accept_owner_slow_setup_keeps_presence_until_idle_only` regression exercises
 that boundary. Preserve the measured source and control-work equality checks.
+
+For browser overflow assertions, compare scroll and client widths on boxes
+with a scroll area. Inline text can have zero client width even when it fits.
+Check each inline fragment against the containing region, including wrapped
+lines, as in the [delivery details scenarios](../frontend/e2e/automatic-delivery.spec.ts).
 
 Concurrent actual-tool fixtures must own output directories, not only source
 and temporary data. A second Playwright invocation can otherwise clean a running

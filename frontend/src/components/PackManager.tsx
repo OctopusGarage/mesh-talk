@@ -21,6 +21,10 @@ import {
 import { captureRuntimeOwner } from "@/store/ownership";
 import { readWithDeadline } from "@/lib/readDeadline";
 
+function marketKey(item: CatalogEntry, source: MarketplaceSource) {
+  return `${source.url}/${item.file}`;
+}
+
 export function PackManager({
   kind,
   category,
@@ -57,11 +61,9 @@ export function PackManager({
   const [completed, setCompleted] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [removing, setRemoving] = useState<(typeof packs)[number]>();
-  const [error, setError] = useState("");
-  const [marketError, setMarketError] = useState<{
-    key: string;
-    message: string;
-  }>();
+  const [error, setError] = useState<string | { key: string; message: string }>(
+    "",
+  );
   const errorMessage = (cause: unknown) =>
     cause instanceof PackIdConflictError
       ? t("packs.idConflict")
@@ -125,7 +127,7 @@ export function PackManager({
       !controller.signal.aborted &&
       registry.current(source);
     const activeRuntime = () => runtime.current() && !controller.signal.aborted;
-    const key = `${source.url}/${item.file}`;
+    const key = marketKey(item, source);
     // Load durable metadata before authorizing replacement, including a pack
     // installed while this manager was closed.
     const store = usePacks.getState();
@@ -134,7 +136,6 @@ export function PackManager({
     setInstalling(item.name);
     setBusy(key);
     setError("");
-    setMarketError(undefined);
     try {
       await readWithDeadline(() => store.load(), 15_000);
       // Account retirement or dialog teardown is an intentional cancellation.
@@ -187,9 +188,7 @@ export function PackManager({
       if (current()) setCompleted(item.name);
     } catch (cause) {
       if (activeRuntime()) {
-        const message = errorMessage(cause);
-        setMarketError({ key, message });
-        setError(message);
+        setError({ key, message: errorMessage(cause) });
       }
     } finally {
       setInstalling("");
@@ -228,8 +227,15 @@ export function PackManager({
           item.kind === kind &&
           (kind !== "avatar" || item.category === category),
       )
-      .map((item) => ({ item, source })),
+      .map((item) => ({ item, source, key: marketKey(item, source) })),
   );
+  const marketError = typeof error === "string" ? undefined : error;
+  const generalError =
+    typeof error === "string"
+      ? error
+      : available.some(({ key }) => key === error.key)
+        ? ""
+        : error.message;
   const sourceName = (source: MarketplaceSource) =>
     source.id === officialMarketplace.id
       ? t("packs.marketOfficial")
@@ -351,8 +357,7 @@ export function PackManager({
           <p className="text-xs font-medium text-muted-foreground">
             {t("packs.marketplace")}
           </p>
-          {available.map(({ item, source }) => {
-            const key = `${source.url}/${item.file}`;
+          {available.map(({ item, source, key }) => {
             const confirming = replacement?.key === key;
             const installed = packs.find((pack) => pack.id === item.id);
             const changesSource =
@@ -443,9 +448,9 @@ export function PackManager({
           {installing || completed}
         </p>
       )}
-      {error && (
+      {generalError && (
         <p role="alert" className="text-xs text-destructive">
-          {error}
+          {generalError}
         </p>
       )}
       <a

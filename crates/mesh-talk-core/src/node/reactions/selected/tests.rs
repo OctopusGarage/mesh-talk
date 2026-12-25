@@ -705,14 +705,12 @@ fn empty_reaction_targets_share_bounded_turns_and_preserve_account_documents() {
         }
         panic!("reaction preparation did not settle");
     };
-    let (direct, items) = read(false);
+    let (direct_turns, items) = read(false);
     assert!(items.is_empty());
-    let (account, items) = read(true);
+    let (account_turns, items) = read(true);
     assert!(items.is_empty());
-    assert!(
-        direct <= 22 && account <= 30,
-        "direct={direct}, account={account}"
-    );
+    assert!(direct_turns <= 22, "direct reaction turn budget exceeded");
+    assert!(account_turns <= 30, "account reaction turn budget exceeded");
     for index in [7, 8, 63] {
         node.publish_own_account_reaction(
             &peer,

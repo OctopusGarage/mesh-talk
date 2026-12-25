@@ -58,6 +58,12 @@ test("offline deletion requires confirmation and erases history across restart a
   await expect(
     page.getByRole("log").getByText("private history to erase"),
   ).toBeVisible();
+  // The message log can update before the roster moves Carol out of the
+  // never-chatted section. That move remounts the row and its context menu.
+  await expect(page.getByTestId("offline-contacts-toggle")).toHaveCount(0);
+  await expect(page.getByTestId(`conversation-row-${carol}`)).toContainText(
+    "private history to erase",
+  );
   await confirmCarol(page);
   await expect(page.getByTestId("delete-contact-dialog")).toContainText(
     "linked devices",

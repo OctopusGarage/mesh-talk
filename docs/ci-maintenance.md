@@ -262,6 +262,11 @@ Each checks the producer artifact ID, manifest digest, clean source, platform,
 paths and bytes before running its own multicast and desktop checks. Windows
 builds independently. Never reuse a Linux session as macOS evidence.
 
+Windows CI allows three Cargo jobs in the native build step only. The cold
+production build reached the 30-minute command limit with both two and three
+jobs. Allow 40 minutes for that Windows CI release command. Retain the
+30-minute frontend and driver command limits and the 60-minute job limit
+including scenario execution and evidence upload.
 Windows CI passes `--ci-driver` only for the native evaluation build. Keep the
 production app and CLI on the original locked release command. The separate
 example build uses optimization level 1 for `mesh-talk` and `mesh-talk-core`,
@@ -1116,10 +1121,11 @@ Concurrency groups do not supply merge-candidate validation. Follow GitHub's
 [concurrency semantics](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
 and the project's [merge-check rules](testing-feedback-loop.md#merge-queues-and-required-merge-checks).
 
-On Linux the four-host selected-source receipt fixture starts at high priority
-and reserves all four default Nextest slots during its Noise exchange. Keep
-its eight-second held-operation, checkpoint recovery and Inventory recovery
-deadlines intact. Verify the exact case in the Linux default shard and check
+On Linux the held sibling receipt, cold reference member send and interrupted
+same-source preparation fixtures each start at high priority and reserve all
+four default Nextest slots during their Noise exchanges. Keep operation,
+checkpoint recovery and Inventory recovery deadlines intact. Verify each
+exact case in its Linux default shard and check
 the complete union. Isolation limits contention without establishing the cause
 of an individual recovery timeout.
 

@@ -13,6 +13,14 @@ have an ADR in `docs/adr/`.
 See the [ADR index](adr/README.md) for the small set of decisions promoted to
 long-term records.
 
+## Bound local admission retries for mandatory group inventory
+
+Two consecutive authentication reservations could push the first inventory
+page past the five-second wake window even after group access arrived. Allow
+one additional early attempt on the existing directory cursor. Keep optional
+pages, remote errors and sustained contention on their existing schedules.
+See the [admission regression](ai-coding-reliability.md).
+
 ## Isolate delivery control scheduling state
 
 Keep control-work keys, route snapshots, task ownership and retry completion
