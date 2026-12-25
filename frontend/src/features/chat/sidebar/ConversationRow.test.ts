@@ -496,3 +496,33 @@ it("retires an unopened message preview at its deadline without rereading histor
     vi.useRealTimers();
   }
 });
+
+it.each([
+  ["Chat images.mtchat", "application/octet-stream", "[Chat history]"],
+  ["archive", "application/vnd.mesh-talk.chat+json", "[Chat history]"],
+  ["voice-note-3s.ogg", "audio/ogg", "[Voice]"],
+  ["music.ogg", "audio/ogg", "music.ogg"],
+])("summarizes %s in the sidebar and tooltip", async (name, mime, label) => {
+  vi.spyOn(chat, "ownerHistory").mockResolvedValue([
+    {
+      ...lastMessage(""),
+      file: { name, mime, media: true, size: 42, file_conv: "file" },
+    },
+  ]);
+  const row = await renderContact();
+  expect(row.textContent).toContain(label);
+  expect(row.querySelector(`[title*="${label}"]`)).not.toBeNull();
+  if (name !== label) expect(row.innerHTML).not.toContain(name);
+});
+
+it("uses the chat history label for inline collections without exposing their title", async () => {
+  vi.spyOn(chat, "ownerHistory").mockResolvedValue([
+    {
+      ...lastMessage(""),
+      forwarded: { title: "Private discussion", messages: [] },
+    },
+  ]);
+  const row = await renderContact();
+  expect(row.textContent).toContain("[Chat history]");
+  expect(row.innerHTML).not.toContain("Private discussion");
+});
