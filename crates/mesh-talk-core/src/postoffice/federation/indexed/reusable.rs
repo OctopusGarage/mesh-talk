@@ -51,6 +51,12 @@ fn reuse_until(created: Instant, completed: Instant) -> Instant {
     (completed + IDLE).min(created + (MAX_AGE - ROUND_TIMEOUT))
 }
 
+/// Only V6 has a scheduler-owned connection to carry a short batch forward.
+pub(super) struct MailboxBudget {
+    pub(super) deadline: tokio::time::Instant,
+    pub(super) deferred: bool,
+}
+
 struct Established {
     channel: SecureChannel<TcpStream>,
     endpoint: Arc<ReuseState>,
@@ -65,12 +71,19 @@ struct Established {
 pub struct FederationConnection {
     socket: Option<Established>,
     local_wait: Option<u64>,
+    deferred: bool,
 }
 impl FederationConnection {
     /// Only a local preparation miss can be released by this office's publication.
     /// A peer may return the same error class over the wire.
     pub fn local_preparation_wait(&self) -> Option<u64> {
         self.local_wait
+    }
+
+    /// A successful short V6 batch left selected mailboxes for a paced follow-up.
+    /// This is independent of whether the peer retained the transport.
+    pub fn deferred_mailboxes(&self) -> bool {
+        self.deferred
     }
 
     pub fn is_connected(&self) -> bool {
@@ -96,6 +109,7 @@ impl IndexedRelayEndpoint {
         connection: &mut FederationConnection,
     ) -> Result<usize, IndexedRelayError> {
         let started = Instant::now();
+        connection.deferred = false;
         connection.expire(started);
         let existing = connection.socket.take().filter(|s| {
             s.addr == addr
@@ -160,9 +174,21 @@ impl IndexedRelayEndpoint {
                 }
                 Err(error) => return Err(error),
             };
+            let mut budget = MailboxBudget {
+                deadline: deadline.into(),
+                deferred: false,
+            };
             let result = self
-                .sync_conditional_on(&mut socket.channel, expected, started, owner)
+                .sync_conditional_on(
+                    &mut socket.channel,
+                    expected,
+                    started,
+                    owner,
+                    Some(&mut budget),
+                )
                 .await?;
+            // Only a validated END/ACK can turn a short batch into a success.
+            connection.deferred = budget.deferred;
             socket.rounds += 1;
             socket.idle_deadline = reuse_until(socket.created, Instant::now());
             if keep && socket.rounds < MAX_ROUNDS && Instant::now() < socket.idle_deadline {
@@ -256,6 +282,115 @@ mod tests {
     use super::*;
     use crate::eventlog::sync::network::NetworkSyncStore;
     use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn slow_mailbox_finishes_before_resuming_on_the_same_socket() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let pair = pair_fixture();
+        let events = Arc::new(std::array::from_fn::<_, 2, _>(|_| {
+            opaque_event(1, &DeviceIdentity::generate(), &DeviceIdentity::generate())
+        }));
+        for event in events.iter() {
+            pair.local
+                .office
+                .state
+                .record(event, unix_now(), None)
+                .unwrap();
+        }
+        prepare(&pair.local.office);
+        let expected = pair.server.public();
+        let remote = pair.remote.clone();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let slow = Arc::new(AtomicBool::new(true));
+        let delaying = slow.clone();
+        let watched = events.clone();
+        let task = tokio::spawn(async move {
+            let (mut tcp, _) = listener.accept().await.unwrap();
+            tcp.set_nodelay(true).unwrap();
+            let (server, relay) = tokio::io::duplex(65536);
+            let (mut responses, mut requests) = tokio::io::split(relay);
+            let (mut reader, mut writer) = tcp.split();
+            let serve = async {
+                let channel = SecureChannel::accept(server, &pair.server).await.unwrap();
+                remote
+                    .serve_connection_checked(channel, None)
+                    .await
+                    .unwrap();
+            };
+            let upload = async {
+                tokio::io::copy(&mut reader, &mut requests).await.unwrap();
+                requests.shutdown().await.unwrap();
+            };
+            let download = async {
+                let mut buf = [0; 8192];
+                let mut delivered = 0;
+                loop {
+                    let n = responses.read(&mut buf).await.unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    // Delay the reply after each new durable mailbox, without
+                    // parsing the encrypted stream or sleeping in real time.
+                    let count = watched
+                        .iter()
+                        .filter(|e| {
+                            remote
+                                .office
+                                .durable_have(&e.conversation_id, &e.id)
+                                .unwrap()
+                        })
+                        .count();
+                    if count > delivered && delaying.load(Ordering::Relaxed) {
+                        tokio::time::pause();
+                        tokio::time::advance(Duration::from_secs(16)).await;
+                        tokio::time::resume();
+                    }
+                    delivered = count;
+                    writer.write_all(&buf[..n]).await.unwrap();
+                }
+            };
+            tokio::join!(serve, upload, download);
+        });
+        let mut connection = FederationConnection::default();
+        for (count, deferred) in [(1, true), (1, false), (0, false)] {
+            let result = pair
+                .local
+                .sync_with_relay_reusing(addr, &pair.client, &expected, &mut connection)
+                .await;
+            assert_eq!(result.unwrap(), count);
+            assert!(connection.is_connected());
+            assert_eq!(connection.deferred_mailboxes(), deferred);
+            if deferred {
+                assert_eq!(
+                    events
+                        .iter()
+                        .filter(|event| pair
+                            .remote
+                            .office
+                            .durable_have(&event.conversation_id, &event.id)
+                            .unwrap())
+                        .count(),
+                    1
+                );
+            }
+            slow.store(false, Ordering::Relaxed);
+            prepare(&pair.remote.office);
+            prepare(&pair.local.office);
+        }
+        for event in events.iter() {
+            assert!(
+                pair.remote
+                    .office
+                    .durable_have(&event.conversation_id, &event.id)
+                    .unwrap()
+            );
+        }
+        drop(connection);
+        task.await.unwrap();
+    }
 
     #[test]
     fn idle_checkout_preserves_the_whole_next_round() {

@@ -428,6 +428,12 @@ as a stale local view. Keep remote failures on the existing cooldown and
 require fresh authorization before retrying. See the
 [delivery owner](../crates/mesh-talk-core/src/node/delivery_runtime.rs).
 
+## Finish slow federation batches at mailbox boundaries
+
+Reserve time for acknowledgement before starting more work. Route the
+remaining mail through the existing [paced continuation](network/post-office-federation.md#unchanged-federation-refreshes)
+without certifying convergence or extending the round deadline.
+
 ## Federation retries separate route and local pressure
 
 One failed address must not increase the delay of a later local retry on a

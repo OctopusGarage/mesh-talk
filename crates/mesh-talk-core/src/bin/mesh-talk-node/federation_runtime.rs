@@ -224,14 +224,14 @@ impl Edge {
         }
     }
 
-    fn succeeded(&mut self, count: usize, now: Instant) {
+    fn succeeded(&mut self, count: usize, deferred: bool, now: Instant) {
         self.waiting_preparation = None;
         self.preparation_misses = 0;
         self.expedited = false;
         self.last_success = Some(now);
         self.local_failures = 0;
-        if count == MAX_MAILBOXES_PER_EXCHANGE {
-            // A full batch is not proof that inventories are converging: a peer
+        if deferred || count == MAX_MAILBOXES_PER_EXCHANGE {
+            // Neither a time limit nor a full batch proves convergence. A peer
             // may reject data or retain less than its neighbor. Pace successive
             // batches independently per edge instead of reconnecting forever.
             self.continuation_batches = self.continuation_batches.saturating_add(1);
@@ -568,11 +568,12 @@ async fn run_federation_loop_inner(
                 edge.health.observe(&result);
                 match result {
                     Ok(count) => {
+                        let deferred = connection.deferred_mailboxes();
                         if let Some(deadline) = connection.idle_deadline() {
                             idle_connections.insert(key, (deadline, connection));
                         }
                         edge.route_succeeded(addr, Instant::now());
-                        edge.succeeded(count, Instant::now());
+                        edge.succeeded(count, deferred, Instant::now());
                         #[cfg(test)]
                         if let Some(control) = &control {
                             control.observations.send_modify(|observed| {
@@ -780,7 +781,7 @@ mod tests {
             edge.wait_for_preparation(i as u64, i as u64 + 1, now);
             now = edge.ready_at();
         }
-        edge.succeeded(0, now);
+        edge.succeeded(0, false, now);
         for i in 0..131 {
             edge.wait_for_preparation(i, i, now);
             edge.preparation_published(i + 1, now);
@@ -819,7 +820,7 @@ mod tests {
         );
         edge.preparation_published(9, now);
         assert_eq!(edge.ready_at(), now + Duration::from_millis(100));
-        edge.succeeded(MAX_MAILBOXES_PER_EXCHANGE, now);
+        edge.succeeded(MAX_MAILBOXES_PER_EXCHANGE, false, now);
         edge.preparation_published(10, now);
         assert_eq!(edge.ready_at(), now + Duration::from_millis(100));
     }
@@ -846,7 +847,7 @@ mod tests {
             assert_eq!(edge.routes[&first].retry_at, route_deadline);
             now = edge.ready_at();
         }
-        edge.succeeded(0, now);
+        edge.succeeded(0, false, now);
         edge.failed(alternate, &IndexedRelayError::PreparationPending, now);
         assert_eq!(edge.ready_at(), now + Duration::from_millis(100));
     }
@@ -876,7 +877,7 @@ mod tests {
             "discovery cannot erase route failure backoff"
         );
         edge.route_succeeded(alternate, now);
-        edge.succeeded(0, now);
+        edge.succeeded(0, false, now);
         assert_eq!(
             edge.next_route(failed_retry),
             alternate,
@@ -884,7 +885,7 @@ mod tests {
         );
 
         edge.pending = true; // A mail wake received while the worker is active.
-        edge.succeeded(0, now);
+        edge.succeeded(0, false, now);
         assert!(edge.pending, "completion must retain a newer mail wake");
     }
 
@@ -904,7 +905,7 @@ mod tests {
             "a timer during an exchange cannot queue a duplicate"
         );
         edge.active = false;
-        edge.succeeded(0, now);
+        edge.succeeded(0, false, now);
         edge.request_fallback(now + Duration::from_secs(5));
         assert!(
             !edge.pending,
@@ -942,7 +943,7 @@ mod tests {
         edge.observe_route(active, now);
         edge.active = true;
         edge.active_addr = Some(active);
-        edge.succeeded(MAX_MAILBOXES_PER_EXCHANGE, now);
+        edge.succeeded(MAX_MAILBOXES_PER_EXCHANGE, false, now);
         let continuation = edge.retry_at;
         for port in 48000..48032 {
             edge.observe_route(SocketAddr::from(([127, 0, 0, 1], port)), now);
@@ -1032,7 +1033,7 @@ mod tests {
         let mut completed_at = now;
         for delay_ms in [100, 200, 400, 800, 1600, 3200, 5000, 5000] {
             saturated.pending = false; // The exchange consumes the pending turn.
-            saturated.succeeded(MAX_MAILBOXES_PER_EXCHANGE, completed_at);
+            saturated.succeeded(MAX_MAILBOXES_PER_EXCHANGE, false, completed_at);
             assert!(saturated.pending);
             assert_eq!(
                 saturated.retry_at.duration_since(completed_at),
@@ -1049,10 +1050,31 @@ mod tests {
             .get_mut(&(healthy.ed25519_pub, healthy.x25519_pub))
             .unwrap();
         healthy.pending = false;
-        healthy.succeeded(0, now);
+        healthy.succeeded(0, false, now);
         healthy.pending = true; // New mail after an idle complete exchange.
         assert!(healthy.retry_at <= now);
         assert!(saturated_retry > now);
+    }
+
+    #[test]
+    fn deferred_mailboxes_share_full_batch_backoff_until_drained() {
+        let peer = DeviceIdentity::generate().public();
+        let mut edges = HashMap::new();
+        observe_edge(&mut edges, "127.0.0.1:47479".parse().unwrap(), peer.clone());
+        let edge = edges.get_mut(&(peer.ed25519_pub, peer.x25519_pub)).unwrap();
+        let mut now = Instant::now();
+        for (count, deferred, delay) in [
+            (1, true, 100),
+            (MAX_MAILBOXES_PER_EXCHANGE, false, 200),
+            (2, true, 400),
+            (1, false, 0),
+        ] {
+            edge.pending = false;
+            edge.succeeded(count, deferred, now);
+            assert_eq!(edge.pending, delay != 0);
+            assert_eq!(edge.retry_at, now + Duration::from_millis(delay));
+            now = edge.retry_at;
+        }
     }
 
     #[test]
@@ -1065,15 +1087,15 @@ mod tests {
         let mut now = Instant::now();
         for _ in 0..8 {
             edge.pending = false;
-            edge.succeeded(MAX_MAILBOXES_PER_EXCHANGE, now);
+            edge.succeeded(MAX_MAILBOXES_PER_EXCHANGE, false, now);
             now = edge.retry_at;
         }
         edge.pending = false;
-        edge.succeeded(MAX_MAILBOXES_PER_EXCHANGE - 1, now);
+        edge.succeeded(MAX_MAILBOXES_PER_EXCHANGE - 1, false, now);
         assert!(!edge.pending);
         assert_eq!(edge.retry_at, now);
         edge.pending = false;
-        edge.succeeded(MAX_MAILBOXES_PER_EXCHANGE, now);
+        edge.succeeded(MAX_MAILBOXES_PER_EXCHANGE, false, now);
         assert_eq!(
             edge.retry_at.duration_since(now),
             Duration::from_millis(100)

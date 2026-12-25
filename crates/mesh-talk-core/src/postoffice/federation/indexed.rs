@@ -376,7 +376,7 @@ impl IndexedRelayEndpoint {
         let owner = self.begin_outbound(started)?;
         let mut channel = connect_outbound(addr, identity, expected, network).await?;
         send_frame(&mut channel, request).await?;
-        self.sync_inventory_on(&mut channel, expected, request, owner, None)
+        self.sync_inventory_on(&mut channel, expected, request, owner, None, None)
             .await
     }
     fn begin_outbound(&self, started: Instant) -> Result<SessionOwner, IndexedRelayError> {
@@ -396,6 +396,7 @@ impl IndexedRelayEndpoint {
         request: &[u8],
         owner: SessionOwner,
         conditional: Option<&ProofContext>,
+        mut budget: Option<&mut reusable::MailboxBudget>,
     ) -> Result<usize, IndexedRelayError> {
         let lease = owner.lease();
         let (limit, routed, origins) = inventory_presence_profile(request);
@@ -455,13 +456,27 @@ impl IndexedRelayEndpoint {
             .office
             .state
             .prioritize_local_arrival(expected, &mut ids);
+        let mut completed = 0;
+        let mut slowest = Duration::ZERO;
         for (index, id) in ids.iter().enumerate() {
+            let started = tokio::time::Instant::now();
+            // Always try one mailbox. Before moving the fair cursor again,
+            // allow one observed mailbox cost for work and one for END/ACK.
+            if let Some(batch) = budget.as_deref_mut()
+                && index != 0
+                && batch.deadline.saturating_duration_since(started) <= slowest * 2
+            {
+                batch.deferred = true;
+                break;
+            }
             if index != 0 || !expedited {
                 self.office.state.advance_federation_cursor(expected, *id);
             }
             request_round_budgeted(channel, &store, *id, &self.budget)
                 .await
                 .map_err(IndexedRelayError::from)?;
+            completed += 1;
+            slowest = slowest.max(started.elapsed());
         }
         if let Some(proof) = conditional {
             self.finish_conditional_client(channel, proof, ids.is_empty())
@@ -470,7 +485,7 @@ impl IndexedRelayEndpoint {
         // `owner` remains live through every round and transport await. A cloned
         // store/view/lease cannot extend this authority after return/cancellation.
         drop(owner);
-        Ok(ids.len())
+        Ok(completed)
     }
     async fn correct_origins(&self, lease: &SessionLease) -> Result<(), IndexedRelayError> {
         let mut after = None;

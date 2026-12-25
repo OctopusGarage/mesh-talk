@@ -828,6 +828,12 @@ the same host and event in a single snapshot. Never reuse the result across
 a network wait or substitute it for logical alias resolution. Test each
 marker independently on a warm attempt and reject cross-host matches in
 `group_file_warm_offer_rechecks_both_local_marks_in_one_read`.
+Before advancing a batch cursor, allow time to finish the next unit and
+acknowledge the batch under the original deadline. A short batch can still
+have pending work. Preserve its continuation separately from the actual
+completion count. In the [relay tests](../crates/mesh-talk-core/src/postoffice/federation/indexed/reusable.rs),
+`slow_mailbox_finishes_before_resuming_on_the_same_socket` checks a delayed
+reply, the next selected mailbox and the return to idle.
 For a batched transfer, count inventory exchanges and payload frames separately.
 When a selection crosses a network wait, distinguish the evidence required
 to transfer selected data from the evidence required to certify convergence.

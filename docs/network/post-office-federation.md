@@ -424,6 +424,16 @@ work may return a matching unused socket to the same bounded idle cache without
 extending its expiry or counting a reuse. Cancelling a partial round discards its socket. A route
 change, idle expiry or retirement forces a new handshake.
 
+A scheduled V6 requester attempts at least one selected mailbox. Before
+starting each additional mailbox, it reserves the slowest completed mailbox
+duration in this round for the next transfer and the same amount for the
+final acknowledgement. When the remaining time cannot cover both, leave the
+next mailbox unvisited and finish with no equality claim. Only a valid final
+response permits success. Report the actual count and pace the remaining
+work like a full batch, even when the peer declines socket retention. The
+next round compares current inventories again. Transport failure still
+discards the connection. The first mailbox and final response can still time out.
+
 The runtime schedules one exchange per exact relay identity, retaining at most
 eight address candidates within its existing bounded identity inventory. Successful
 addresses remain preferred; alternate candidates retain their own backoff.

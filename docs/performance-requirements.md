@@ -955,6 +955,14 @@ than 256 cumulative SQLite row changes across both endpoints, durable receipt
 of the new event and zero changed rows on the next unchanged refresh after
 convergence.
 
+For scheduled V6 [inventory rounds](network/post-office-federation.md#unchanged-federation-refreshes),
+bound work by both the existing mailbox count and remaining time. Track one
+maximum duration per active round and a continuation flag per connection.
+Keep the 30-second deadline and existing per-peer continuation delay of
+100 ms to 5 seconds. No new idle timer, storage or startup work is needed.
+Exercise two mailboxes with simulated 16-second reply delays, then clear the
+delay and require both exact events on one connection and a drained refresh.
+
 For active indexed federation, bound the requester to four Followup frames
 per Have exchange. Each frame retains the existing 512-event, wire-size and
 4 MiB allocation accounting limits. This allows up to 16 MiB of selected

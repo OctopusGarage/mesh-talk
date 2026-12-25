@@ -2565,6 +2565,7 @@
         }
       ],
       "escalation": [
+        "For scheduled V6 batch admission, run slow_mailbox_finishes_before_resuming_on_the_same_socket and the federation_runtime:: binary tests. Require exact counts, paced continuation after a short batch, both durable IDs, socket reuse and a drained refresh.",
         "For conditional inventory staging, run selected_tail_keeps_a_second_append_in_the_same_mailbox_without_certifying_it and a_selected_tail_cannot_expand_to_another_mailbox_or_skip_an_unbounded_gap. Verify exact durable IDs, fresh equality confirmation and unchanged mailbox bounds.",
         "Require preparation_churn_does_not_erase_pressure_or_spin and repeated_rounds_share_one_handshake_and_deliver_new_mail for mixed pressure and idle expiry. For readiness run cargo test -p mesh-talk-core --lib -- postoffice::federation::indexed::reusable::tests:: digest_publications_coalesce_one_preparation_ready_wake. For federation timing run cargo test -p mesh-talk-core --bin mesh-talk-node federation_runtime:: and cargo test -p mesh-talk-core --test indexed_relay_cli. Preserve preparation and retry gaps, reset on suppressed success and bound reporting across peers.",
         "Relay capacity changes must exercise indexed_capacity_preserves_count_and_byte_slack, full_attachment_budget_recovers_before_another_append, plain_reservations_reduce_space_without_creating_futile_retirements and postoffice::plain_custody::tests:: with MESH_TALK_INDEXED_RELAY_MIB set to 512 and 1024. Verify read-only capacity queries, bounded retirement across restart, and successful recipient export on a previously full relay.",
@@ -4474,6 +4475,8 @@
     {
       "id": "core-federation-reconciliation",
       "paths": [
+        "crates/mesh-talk-core/src/bin/mesh-talk-node/federation_runtime.rs",
+        "crates/mesh-talk-core/src/postoffice/federation/indexed/reusable.rs",
         "crates/mesh-talk-core/src/node/session.rs",
         "crates/mesh-talk-core/src/node/session/paged_tests.rs",
         "crates/mesh-talk-core/src/postoffice/federation/indexed.rs",
@@ -4487,6 +4490,7 @@
         {
           "package": "mesh-talk-core",
           "filters": [
+            "slow_mailbox_finishes_before_resuming_on_the_same_socket",
             "missed_equality_ack_keeps_the_last_shared_append_base",
             "previous_base_requires_both_exact_stamps_and_is_bounded",
             "fresh_local_mail_gets_one_turn_without_skipping_a_blocked_fair_cursor",
@@ -4503,6 +4507,10 @@
         "summary": "Reconcile indexed relay mailboxes with bounded inventory and ordered frame bursts.",
         "guide": "docs/network/post-office-federation.md",
         "invariants": [
+          {
+            "name": "Scheduled V6 rounds finish slow batches between mailboxes. Acknowledged short batches retain their actual count and pace remaining work without advancing the cursor over it.",
+            "reference": "docs/network/post-office-federation.md#unchanged-federation-refreshes"
+          },
           {
             "name": "A preceding comparison can answer only an exact bounded append proposal after a missed acknowledgement. It cannot skip inventory directly.",
             "reference": "docs/network/post-office-federation.md#unchanged-federation-refreshes"

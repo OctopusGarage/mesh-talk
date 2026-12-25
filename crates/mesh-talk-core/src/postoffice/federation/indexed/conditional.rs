@@ -252,7 +252,7 @@ impl IndexedRelayEndpoint {
         if receive_acceptance(&mut channel).await? != SUPPORTED {
             return Err("invalid conditional version acceptance".into());
         }
-        self.sync_conditional_on(&mut channel, expected, started, owner)
+        self.sync_conditional_on(&mut channel, expected, started, owner, None)
             .await
     }
     pub(super) fn conditional_owner(
@@ -279,6 +279,7 @@ impl IndexedRelayEndpoint {
         expected: &PublicIdentity,
         started: Instant,
         owner: Option<SessionOwner>,
+        budget: Option<&mut reusable::MailboxBudget>,
     ) -> Result<usize, IndexedRelayError> {
         let snapshot = self.conditional_snapshot()?;
         let local = snapshot.map(|s| s.0);
@@ -327,7 +328,7 @@ impl IndexedRelayEndpoint {
                     Some(owner) => owner,
                     None => self.begin_outbound(started)?,
                 };
-                self.sync_inventory_on(channel, expected, REQUEST_V4, owner, Some(&proof))
+                self.sync_inventory_on(channel, expected, REQUEST_V4, owner, Some(&proof), budget)
                     .await
             }
         }
