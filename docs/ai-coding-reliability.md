@@ -3610,6 +3610,13 @@ For a cold handshake expected to carry a signed row, establish the source
 row before launching background exchanges and verify its absence at the
 requester. The [file fixture](../crates/mesh-talk-core/src/node/account_group/tests/files.rs)
 checks the imported role independently of reverse File capability negotiation.
+For the deliberately held reverse File response, start requester Wake after
+the reverse Control page retires and before submitting the file. Keep both
+history workers live and retain simultaneous startup in ordinary roundtrips.
+The [reference-only legacy leave](../crates/mesh-talk-core/src/node/account_group/tests/legacy_leave_reference.rs)
+requires current support on both devices before admission. A signed role
+on the requester alone cannot prove the executor has negotiated the reverse
+operation. Keep the original commit deadline and verify the signed leave.
 Attach all participating listeners to their runtimes before starting outbound
 work. Observe both directions separately, including the cold state.
 

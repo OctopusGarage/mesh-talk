@@ -39,8 +39,23 @@ async fn reference_only_legacy_account_leave_uses_original_source_over_noise_wit
         tasks.spawn(node.clone().run_accept_loop(listener));
     }
     source.publish_account_group_access(&mut None);
-    pull_group_control(&reference, &source, addresses[0], group).await;
+    // A signed role proves the reference can read the source. The source
+    // must also negotiate legacy operations to pull the eventual leave.
+    cold_account_control_setup(
+        observe_account_fixture_condition(|| {
+            reference.legacy_group_leave_ready(&source.identity.public())
+                && source.legacy_group_leave_ready(&reference.identity.public())
+        }),
+        message_action_reference::pull_reference_action_control(
+            &reference,
+            &source,
+            addresses[0],
+            group,
+        ),
+    )
+    .await;
     assert!(reference.legacy_group_leave_ready(&source.identity.public()));
+    assert!(source.legacy_group_leave_ready(&reference.identity.public()));
     assert_eq!(
         reference.account_group_access(group).unwrap().role,
         AccountGroupRole::Member

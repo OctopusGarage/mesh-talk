@@ -1309,8 +1309,22 @@ async fn file_result_roundtrip(mode: u8) {
         "the requester must still obtain the source role over the authenticated connection"
     );
     let mut peer_runtimes = Vec::new();
+    let mut origin_wake_start = None;
     for (target, listener) in [&source, &origin, &external].into_iter().zip(listeners) {
-        let runtime = IndependentPeerRuntime::start_multithreaded(target.clone(), listener).await;
+        // Only the deliberately held reverse probe isolates bootstrap Wake.
+        // Keep the requester serving and pulling throughout the hold.
+        let runtime = if mode == 6 && Arc::ptr_eq(target, &origin) {
+            let (start, gate) = tokio::sync::oneshot::channel();
+            origin_wake_start = Some(start);
+            IndependentPeerRuntime::start_multithreaded_with(
+                target.clone(),
+                listener,
+                move |node, listener| node.run_accept_loop_with_wake_gate(listener, gate),
+            )
+            .await
+        } else {
+            IndependentPeerRuntime::start_multithreaded(target.clone(), listener).await
+        };
         peer_runtimes.push(runtime);
     }
     // Transfer every listener to its final reactor before the source can dial
@@ -1377,8 +1391,9 @@ async fn file_result_roundtrip(mode: u8) {
         panic!("reverse File bootstrap must finish within the cold setup budget: forward={forward} reverse={reverse}");
     });
     *source.account_client_test_hook.lock().unwrap() = None;
-    if mode == 6 {
+    if let Some(start) = origin_wake_start {
         *origin.account_session_test_hook.lock().unwrap() = None;
+        start.send(()).expect("requester must survive the reverse File probe");
     }
     let initial_trace = Arc::new(Mutex::new(InitialFileTrace::default()));
     initial_trace
