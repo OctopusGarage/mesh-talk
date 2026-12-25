@@ -263,8 +263,10 @@ paths and bytes before running its own multicast and desktop checks. Windows
 builds independently. Never reuse a Linux session as macOS evidence.
 
 Windows CI allows three Cargo jobs in the native build step only. The cold
-production build reached the 30-minute command limit with two jobs. Keep the
-command and job deadlines unchanged when comparing runner evidence.
+production build reached the 30-minute command limit with both two and three
+jobs. Allow 40 minutes for that Windows CI release command. Retain the
+30-minute frontend and driver command limits and the 60-minute job limit
+including scenario execution and evidence upload.
 Windows CI passes `--ci-driver` only for the native evaluation build. Keep the
 production app and CLI on the original locked release command. The separate
 example build uses optimization level 1 for `mesh-talk` and `mesh-talk-core`,

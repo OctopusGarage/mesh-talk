@@ -94,7 +94,10 @@ export async function buildNative({ root = process.cwd(), env = process.env, run
   ];
   for (const command of commands) {
     log(`[native-build] ${command.program} ${command.args.join(" ")}`);
-    const result = await run(command.program, command.args, { cwd: command.cwd, env, timeoutMs: 1_800_000 });
+    // Windows builds the production binaries cold before compiling the driver.
+    const coldWindowsRelease = ciDriver && env.RUNNER_OS === "Windows" && command.executables?.productionApp;
+    const timeoutMs = coldWindowsRelease ? 2_400_000 : 1_800_000;
+    const result = await run(command.program, command.args, { cwd: command.cwd, env, timeoutMs });
     if (result.output) log(result.output);
     if (result.code !== 0 || result.timedOut || result.error || result.cancelled || result.cleanupUnverified) throw Error(`Native build failed: ${result.error || result.output || (result.timedOut ? "command timed out" : `exit ${result.code}`)}`);
     if (command.executables) await requireCargoExecutables(requireCommandStdout(result), command.executables, paths, root);
