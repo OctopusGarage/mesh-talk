@@ -764,6 +764,7 @@ struct ChannelSyncTurn {
 }
 
 const SMALL_CHANNEL_MEMBER_LIMIT: usize = 5;
+const SMALL_CHANNEL_RELAY_GRACE: Duration = Duration::from_secs(2);
 const LARGE_CHANNEL_INITIAL_FANOUT: usize = 2;
 const CHANNEL_CONTROL_FANOUT_CONCURRENCY: usize = 4;
 const CHANNEL_CUSTODY_SCAN_PER_TICK: usize = 128;
@@ -832,6 +833,36 @@ async fn join_message_routes<T, R>(
 ) -> T {
     let (_, result) = tokio::join!(biased; Box::pin(relay), Box::pin(direct));
     result
+}
+
+fn prioritize_present_members(
+    recipients: &mut [PublicIdentity],
+    peers: &[PeerRecord],
+    now: Instant,
+) {
+    // Presence affects order only. A cached dial route is not live evidence.
+    recipients.sort_by_key(|member| {
+        !peers
+            .iter()
+            .any(|peer| peer.public == *member && peer.presence_deadline(now).is_some())
+    });
+}
+
+async fn publish_small_group<F: std::future::Future<Output = ()>>(
+    publications: impl Iterator<Item = F>,
+) {
+    let mut pending = futures_util::stream::FuturesUnordered::new();
+    for publication in publications {
+        if pending.len() == 2 {
+            pending.next().await;
+        } else if !pending.is_empty() {
+            // Time out only the wait for a free lane. The first publication
+            // stays owned by this send and keeps its original network deadline.
+            let _ = tokio::time::timeout(SMALL_CHANNEL_RELAY_GRACE, pending.next()).await;
+        }
+        pending.push(publication);
+    }
+    while pending.next().await.is_some() {}
 }
 
 fn select_channel_targets(
@@ -4169,15 +4200,39 @@ impl Node {
             .await
             .unwrap_or_default()
         }));
-        let relay = self.replicate_to_post_office_targets_confirming(
-            channel,
-            members
-                .iter()
-                .filter(|member| member.user_id() != me)
-                .cloned()
-                .collect(),
-            Some(event_id),
-        );
+        let mut recipients: Vec<_> = members
+            .iter()
+            .filter(|member| member.user_id() != me)
+            .cloned()
+            .collect();
+        let small_group = members.len() <= SMALL_CHANNEL_MEMBER_LIMIT && recipients.len() > 1;
+        if small_group {
+            prioritize_present_members(&mut recipients, &targets, started);
+        }
+        let relay = async {
+            // A failed or slow mailbox must not suppress the next small-group
+            // recipient. Keep live-chat admission and cancellation on this task.
+            if small_group {
+                publish_small_group(recipients.into_iter().map(|recipient| async move {
+                    let _ = self
+                        .replicate_to_post_office_targets_confirming(
+                            channel,
+                            vec![recipient],
+                            Some(event_id),
+                        )
+                        .await;
+                }))
+                .await;
+            } else {
+                let _ = self
+                    .replicate_to_post_office_targets_confirming(
+                        channel,
+                        recipients,
+                        Some(event_id),
+                    )
+                    .await;
+            }
+        };
         let (sent_frame_bytes, legacy_replies) = join_message_routes(direct, relay)
             .await
             .into_iter()
@@ -5984,6 +6039,67 @@ impl Node {
 #[cfg(test)]
 mod fanout_tests {
     use super::*;
+    #[test]
+    fn live_channel_relay_priority_expires_without_losing_a_recipient() {
+        use crate::{
+            discovery::Announce,
+            identity::{account::Account, device::DeviceIdentity},
+            node::test_support::node_with_files,
+        };
+        let root = tempfile::tempdir().unwrap();
+        let present = DeviceIdentity::generate();
+        let proof = Announce::new_with_account(&present, &Account::generate(), "recent", 1);
+        let (source, _, _) = node_with_files(
+            root.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &proof,
+        );
+        source.roster.lock().unwrap().forget(&proof.public());
+        source.observe_directory_for_test(&proof);
+        let peer = source.routing_peer(&proof.user_id).unwrap();
+        let first = DeviceIdentity::generate().public();
+        let last = DeviceIdentity::generate().public();
+        let original = [first.clone(), present.public(), last.clone()];
+        let now = std::time::Instant::now();
+        let mut current = original.clone();
+        prioritize_present_members(&mut current, std::slice::from_ref(&peer), now);
+        assert_eq!(current, [present.public(), first, last]);
+        let mut expired = original.clone();
+        prioritize_present_members(&mut expired, &[peer], now + Duration::from_secs(16));
+        assert_eq!(expired, original);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn live_channel_relay_staggers_only_while_waiting_and_caps_active_requests() {
+        use futures_util::FutureExt;
+        let gates = [Notify::new(), Notify::new()];
+        let order = std::cell::RefCell::new(Vec::new());
+        let publish = publish_small_group((0..4).map(|index| {
+            let gates = &gates;
+            let order = &order;
+            async move {
+                order.borrow_mut().push(index);
+                if let Some(gate) = gates.get(index) {
+                    gate.notified().await;
+                }
+            }
+        }));
+        tokio::pin!(publish);
+        assert!(publish.as_mut().now_or_never().is_none());
+        assert_eq!(*order.borrow(), [0]);
+        tokio::time::advance(SMALL_CHANNEL_RELAY_GRACE).await;
+        assert!(publish.as_mut().now_or_never().is_none());
+        assert_eq!(*order.borrow(), [0, 1]);
+        tokio::time::advance(SMALL_CHANNEL_RELAY_GRACE).await;
+        assert!(publish.as_mut().now_or_never().is_none());
+        assert_eq!(*order.borrow(), [0, 1]);
+        gates[0].notify_one();
+        assert!(publish.as_mut().now_or_never().is_none());
+        assert_eq!(*order.borrow(), [0, 1, 2, 3]);
+        gates[1].notify_one();
+        assert!(publish.as_mut().now_or_never().is_some());
+    }
 
     // Keep paused Tokio time fixed while a real blocking worker acknowledges
     // its phase. A fixed count of reactor yields cannot certify OS-thread work.

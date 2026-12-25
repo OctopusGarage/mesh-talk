@@ -1242,6 +1242,8 @@
             "account_preference_local_edit_wakes_sibling_before_periodic_retry",
             "legacy_sibling_rejects_optional_wake_once_and_periodic_history_still_repairs",
             "channel_custody_noop_",
+            "node::serving::custody_notification_tests::live_channel_relay_",
+            "node::channels::fanout_tests::live_channel_relay_",
             "node::channels::fanout_tests::channel_custody_failed_remote_work_backs_off_without_losing_event_recovery",
             "node::channels::fanout_tests::channel_custody_blocked_group_does_not_delay_other_groups_or_keep_rescanning",
             "node::channels::fanout_tests::custody_retry_backoff_is_bounded_without_changing_other_recovery_limits",

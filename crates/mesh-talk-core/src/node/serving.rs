@@ -6478,6 +6478,109 @@ mod custody_notification_tests {
     }
 
     #[tokio::test]
+    async fn live_channel_relay_failure_does_not_skip_another_recipient() {
+        independent_channel_mailboxes(false).await;
+    }
+
+    #[tokio::test]
+    async fn live_channel_relay_stall_does_not_block_another_recipient() {
+        independent_channel_mailboxes(true).await;
+    }
+
+    async fn independent_channel_mailboxes(stall: bool) {
+        use crate::node::{postbox::serve_relay_connection, transport::secure_accept};
+        let dir = tempfile::tempdir().unwrap();
+        let first = DeviceIdentity::generate();
+        let second = DeviceIdentity::generate();
+        let proof = Announce::new_with_account(&first, &Account::generate(), "first", 1);
+        let (source, _, _) = node_with_files(
+            &dir.path().join("source"),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &proof,
+        );
+        source.roster.lock().unwrap().forget(&proof.public());
+        let recipients = [first.public(), second.public()];
+        let group = source
+            .create_channel("independent mailboxes", recipients.to_vec())
+            .await
+            .unwrap();
+        let id = source
+            .enqueue_channel_message_reply_expiring_if(
+                group,
+                b"one message",
+                None,
+                None,
+                |commit| commit(),
+            )
+            .unwrap();
+        let original = source.log.lock().unwrap().get(&id).unwrap().unwrap();
+        let identity = DeviceIdentity::generate();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let office = Announce::new_post_office(&identity, "office", address.port());
+        source
+            .roster
+            .lock()
+            .unwrap()
+            .update(&office, address.ip(), &source.user_id());
+        let secret = identity.secret_bytes();
+        let relay = Arc::new(Mutex::new(
+            crate::postoffice::PostOffice::open(
+                &dir.path().join("office"),
+                "pw",
+                DeviceIdentity::from_secret_bytes(secret.0, secret.1),
+            )
+            .unwrap(),
+        ));
+        let wrappers = recipients.each_ref().map(|peer| {
+            crate::postoffice::opaque::RelayMailbox::new(&source.identity, peer, &identity.public())
+                .unwrap()
+                .wrap(&original)
+                .unwrap()
+                .id
+        });
+        let serve = async {
+            let mut broken = secure_accept(listener.accept().await.unwrap().0, &identity)
+                .await
+                .unwrap();
+            broken.recv().await.unwrap();
+            let mut gate = Some(broken);
+            if !stall {
+                drop(gate.take());
+            }
+            let healthy = secure_accept(listener.accept().await.unwrap().0, &identity)
+                .await
+                .unwrap();
+            let release = async {
+                if let Some(broken) = gate {
+                    // Only evidence on the healthy connection may release the stall.
+                    while !wrappers.iter().any(|id| relay.lock().unwrap().has(id)) {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                    drop(broken);
+                }
+            };
+            tokio::join!(serve_relay_connection(healthy, relay.clone()), release);
+        };
+        tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::select! {
+                _ = Box::pin(serve) => panic!("the healthy relay connection ended early"),
+                _ = Box::pin(source.distribute_channel_message(group, &recipients, id)) => {}
+            }
+        })
+        .await
+        .unwrap();
+        source.sessions.clear();
+        let store = relay.lock().unwrap();
+        assert_eq!(
+            wrappers.iter().filter(|wrapper| store.has(wrapper)).count(),
+            1,
+            "closing one authenticated request must leave the other recipient's encrypted message on the office"
+        );
+    }
+
+    #[tokio::test]
     async fn channel_custody_noop_relay_confirmation_does_not_notify_delivery_status() {
         let dir = tempfile::tempdir().unwrap();
         let recipient = DeviceIdentity::generate();

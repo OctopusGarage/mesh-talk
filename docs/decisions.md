@@ -441,6 +441,14 @@ Reserve time for acknowledgement before starting more work. Route the
 remaining mail through the existing [paced continuation](network/post-office-federation.md#unchanged-federation-refreshes)
 without certifying convergence or extending the round deadline.
 
+## Isolate small-group recipients during live relay publication
+
+For a small group, use [staggered publication](performance-requirements.md#preserve-interactive-send-and-receive-capacity)
+so one stalled or disconnected mailbox cannot suppress all later recipients.
+Prefer members with fresh presence while preserving offline custody attempts.
+Retain the existing large-group, file and control paths. Each successful
+office confirmation still applies only to its own wrapper.
+
 ## Federation retries separate route and local pressure
 
 One failed address must not increase the delay of a later local retry on a

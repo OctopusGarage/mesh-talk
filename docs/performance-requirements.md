@@ -42,6 +42,17 @@ cannot borrow them while the window is hidden. Classify each operation at its
 trigger. Carry immediate priority through direct and relay alternatives without
 promoting later repair, attachment traffic or unrelated work on the same peer.
 
+For a newly accepted chat message in a group of at most five members,
+order the existing recipient list by current presence, keeping ties stable.
+Retain every offline recipient. Start the next mailbox publication on
+completion or after a two-second wait, with at most two active per message.
+That wait overlaps slow requests without resetting their network deadlines.
+Reuse normal socket admission and each recipient's sequential office choices.
+Cancellation drops both futures and the wait. This adds no startup work,
+idle poll, retry queue or persistent state. The `live_channel_relay_`
+tests cover the concurrency limit, presence expiry and independent encrypted
+delivery when another recipient's request stalls or fails.
+
 For phone directory identity checks, run at most two challenges concurrently
 with a three-second network timeout per host. Share the batch guard with
 certificate groups. Stop taking hosts on dialog close, directory replacement,
