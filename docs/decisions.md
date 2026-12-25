@@ -13,6 +13,12 @@ have an ADR in `docs/adr/`.
 See the [ADR index](adr/README.md) for the small set of decisions promoted to
 long-term records.
 
+## Distinguish Wake acknowledgement from Control eligibility
+
+An authenticated Wake can arrive while the requester is still cooling down.
+The [Control fixtures](ai-coding-reliability.md) observe scheduler readiness
+within the operation deadline and track interrupted pages by peer and lane.
+
 ## Keep first recovery within the active operation
 
 A shared admission turn can briefly hide available session capacity. Let

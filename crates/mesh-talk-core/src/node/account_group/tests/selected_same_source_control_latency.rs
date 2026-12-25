@@ -1355,6 +1355,8 @@ struct PaidBoundaryEvidence {
     source_aborts: usize,
     pair_retirements: usize,
     requester_wake: bool,
+    awaiting_hint: bool,
+    hint_ready: Arc<tokio::sync::Notify>,
     ready_requester_hint: Option<String>,
     requester_control: Option<(u128, String)>,
     requester_page: Option<tokio::task::Id>,
@@ -1497,13 +1499,15 @@ async fn hold_original_pair_resume(
             }
             if peer == requester {
                 let mut data = evidence.lock().unwrap();
-                if data.requester_wake
+                if data.awaiting_hint
                     && event.starts_with("control_queue")
+                    && event.contains("active_other=true")
                     && event.contains("hint=true ready=true")
                     && data.ready_requester_hint.is_none()
                 {
                     data.ready_requester_hint = Some(event.clone());
                     data.record(clock, "requester_hint_ready");
+                    data.hint_ready.notify_one();
                 }
                 if data.requester_wake
                     && data.requester_nonce.is_none()
@@ -3563,6 +3567,13 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
                         }) {
                             tokio::time::sleep(Duration::from_millis(10)).await;
                         }
+                        // The scheduler can see the authenticated hint before the
+                        // sender receives its ACK. Arm first and retain that signal.
+                        let ready = {
+                            let mut data = boundary.evidence.lock().unwrap();
+                            data.awaiting_hint = true;
+                            data.hint_ready.clone()
+                        };
                         send_boundary_wake(&reference, other).await;
                         {
                             let mut data = boundary.evidence.lock().unwrap();
@@ -3575,6 +3586,9 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
                             "fixture",
                             "incoming_request_wake_acknowledged_before_paid_resume".into(),
                         );
+                        // Acknowledgement alone does not discharge a prior retry
+                        // deadline. Keep this wait inside B's original budget.
+                        ready.notified().await;
                         boundary.resume.close();
                     }
                     // Observe this one submitted B demand without generating
@@ -3858,6 +3872,7 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
             evidence.prefix_paid
                 && evidence.resume_paid
                 && evidence.requester_wake
+                && evidence.ready_requester_hint.is_some()
                 && evidence.original == evidence.resumed
                 && evidence.source_aborts == 1
                 && evidence.invalid.is_none(),

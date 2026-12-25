@@ -470,8 +470,24 @@ async fn reference_member_send_fixture(fail_receive: bool, held_cold_control: bo
     use crate::node::test_support::IndependentPeerRuntime;
     let mut source_host =
         IndependentPeerRuntime::start_multithreaded(source.clone(), source_listener).await;
-    let mut reference_host =
-        IndependentPeerRuntime::start_multithreaded(reference.clone(), reference_listener).await;
+    // Only the deliberately held cold read isolates bootstrap Wake traffic.
+    // Keep the real host, including history and inbound workers, running.
+    let (mut reference_host, wake_start) = if held_cold_control {
+        let (start, gate) = tokio::sync::oneshot::channel();
+        let host = IndependentPeerRuntime::start_multithreaded_with(
+            reference.clone(),
+            reference_listener,
+            move |node, listener| node.run_accept_loop_with_wake_gate(listener, gate),
+        )
+        .await;
+        (host, Some(start))
+    } else {
+        (
+            IndependentPeerRuntime::start_multithreaded(reference.clone(), reference_listener)
+                .await,
+            None,
+        )
+    };
     let mut external_host =
         IndependentPeerRuntime::start_multithreaded(external.clone(), external_listener).await;
     let cold_release = Arc::new(tokio::sync::Semaphore::new(0));
@@ -552,6 +568,11 @@ async fn reference_member_send_fixture(fail_receive: bool, held_cold_control: bo
             "the actual cold response must remain held beyond the role-page budget before message admission"
         );
         *source.account_session_test_hook.lock().unwrap() = None;
+    }
+    if let Some(start) = wake_start {
+        start
+            .send(())
+            .expect("reference host must survive cold Control");
     }
     if fail_receive {
         reference

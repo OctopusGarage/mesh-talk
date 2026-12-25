@@ -4336,9 +4336,16 @@ retires. Only its actual scope completion can certify the new tail.
 For [incoming request preemption](../crates/mesh-talk-core/src/node/account_group/tests/selected_source_request_latency.rs),
 start the reverse Wake publisher after the executor imports the exact request
 inside the held window. Retain Control failures independently of aggregate peer
-status. Require an
-interrupted profile exchange to recover on the matching peer within the
-existing observation window.
+status. A pre-header transport close with a pending GroupControl retry
+requires a later validated Control completion on the same peer. Keep other
+failures sticky. Require interrupted profile exchanges to recover independently
+within the existing observation window.
+For the paid pair, arm the requester observer before sending Wake and require
+both the authenticated acknowledgement and scheduler readiness while the
+resume is held. Acknowledgement alone can coexist with a retry deadline.
+In the [held cold message test](../crates/mesh-talk-core/src/node/account_group/tests/messages.rs),
+start the requester Wake worker after cold Control setup. Keep the ordinary
+and private-copy retry variants on the full simultaneous host startup path.
 When a protected continuation takes the initial demand for a natural read, renew
 that demand at most once after the observed unpaired child retires. An older
 page, missing lifetime, or outstanding pair cannot establish this condition.

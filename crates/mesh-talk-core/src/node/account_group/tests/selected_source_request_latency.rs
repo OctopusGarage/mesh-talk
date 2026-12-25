@@ -21,6 +21,7 @@ struct ProfileRecovery {
     interrupted: bool,
     recovered: bool,
     control_failed: bool,
+    control_retry_pending: bool,
     control_completed: bool,
 }
 
@@ -32,7 +33,9 @@ struct RequestProfiles {
 
 impl RequestProfiles {
     fn settled(&self, other_clean: bool, reference_clean: bool) -> bool {
-        (!self.other.interrupted || self.other.recovered && other_clean)
+        !self.other.control_retry_pending
+            && !self.reference.control_retry_pending
+            && (!self.other.interrupted || self.other.recovered && other_clean)
             && (!self.reference.interrupted || self.reference.recovered && reference_clean)
     }
 }
@@ -49,9 +52,22 @@ impl ProfileRecovery {
         let has = |field| event.split_ascii_whitespace().any(|part| part == field);
         if has("scope=Control") && has("outcome=ok") && has("completed=true") {
             self.control_completed = true;
+            self.control_retry_pending = false;
         }
         if has("scope=Control") && !has("outcome=ok") && !has("deferred=true") {
-            self.control_failed = true;
+            // A pre-header interruption leaves the Control cursor pending.
+            // Only a validated Control completion on this peer can repay it.
+            if has("domain=GroupControl")
+                && has("outcome=transport")
+                && has("pending=true")
+                && has("group_retry=true")
+                && has("completed=false")
+            {
+                self.control_retry_pending = true;
+                self.control_completed = false;
+            } else {
+                self.control_failed = true;
+            }
         }
         if !has("scope=Optional") || task.is_none() || self.attempt != task {
             return;
@@ -95,6 +111,16 @@ async fn profile_recovery_requires_the_matching_retry_and_preserves_control_fail
     assert!(state.recovered && state.control_failed);
     assert!(!profiles.settled(true, false));
     assert!(profiles.settled(true, true));
+    let retryable = "page_end scope=Control domain=GroupControl outcome=transport pending=true group_retry=true completed=false";
+    let complete = "page_end scope=Control outcome=ok completed=true";
+    profiles.other.observe(retryable, Some(first.id()));
+    profiles.reference.observe(complete, Some(retry.id()));
+    profiles.other.observe(success, Some(retry.id()));
+    assert!(!profiles.settled(true, true));
+    assert!(profiles.reference.control_failed);
+    profiles.other.observe(complete, Some(retry.id()));
+    assert!(profiles.settled(true, true));
+    assert!(!profiles.other.control_failed);
     first.await.unwrap();
     retry.await.unwrap();
 }

@@ -739,8 +739,19 @@ impl Node {
             listener,
             #[cfg(test)]
             true,
+            #[cfg(test)]
+            None,
         ))
         .await;
+    }
+
+    #[cfg(test)]
+    pub(in crate::node) async fn run_accept_loop_with_wake_gate(
+        self: Arc<Self>,
+        listener: TcpListener,
+        start: tokio::sync::oneshot::Receiver<()>,
+    ) {
+        Box::pin(self.run_accept_loop_inner(listener, true, Some(start))).await;
     }
 
     #[cfg(test)]
@@ -748,7 +759,7 @@ impl Node {
         self: Arc<Self>,
         listener: TcpListener,
     ) {
-        Box::pin(self.run_accept_loop_inner(listener, false)).await;
+        Box::pin(self.run_accept_loop_inner(listener, false, None)).await;
     }
 
     /// Direct protocol fixtures retain the bounded production connection owner
@@ -766,6 +777,7 @@ impl Node {
         self: Arc<Self>,
         listener: TcpListener,
         #[cfg(test)] account_periodic_repair: bool,
+        #[cfg(test)] wake_gate: Option<tokio::sync::oneshot::Receiver<()>>,
     ) {
         #[cfg(test)]
         let account_history = {
@@ -780,6 +792,16 @@ impl Node {
         };
         #[cfg(not(test))]
         let account_history = Arc::clone(&self).run_account_history_loop();
+        let account_wake = Arc::clone(&self).run_account_wake_loop();
+        #[cfg(test)]
+        let account_wake = async move {
+            if let Some(start) = wake_gate
+                && start.await.is_err()
+            {
+                return;
+            }
+            account_wake.await;
+        };
         let changes = self
             .roster
             .lock()
@@ -805,7 +827,7 @@ impl Node {
             _ = DbOwner::Account.scope(account_history) => {}
             _ = self.run_forum_saved_sync() => {}
             _ = self.run_forum_catalog_notifications() => {}
-            _ = DbOwner::Account.scope(Arc::clone(&self).run_account_wake_loop()) => {}
+            _ = DbOwner::Account.scope(account_wake) => {}
             _ = DbOwner::Expiry.scope(Arc::clone(&self).run_expiry_loop()) => {}
             result = inbound.join_next() => {
                 if let Some(Err(error)) = result {
