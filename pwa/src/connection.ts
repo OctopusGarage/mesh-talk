@@ -60,8 +60,18 @@ export function connectionGuide(
     );
     return;
   }
-  const link = element("a", problem.origin);
-  link.href = problem.origin + "/";
+  // Only expose a canonical HTTPS origin, never an arbitrary error string.
+  let gateway: URL;
+  try {
+    gateway = new URL(problem.origin);
+    if (gateway.protocol !== "https:" || gateway.origin !== problem.origin)
+      throw new Error("Invalid gateway origin");
+  } catch {
+    container.append(element("strong", t("Check the connection", "检查连接")));
+    return;
+  }
+  const link = element("a", gateway.origin);
+  link.href = "https://" + gateway.host + "/";
   link.target = "_blank";
   link.rel = "noopener noreferrer";
   container.append(

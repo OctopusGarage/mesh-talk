@@ -555,7 +555,9 @@ try {
           res.writeHead(503, { "Access-Control-Allow-Origin": origin }).end();
           return;
         }
-        const alter = alteredReplies.get(req.url);
+        // Only the test fixture registers transforms. Match the request
+        // against those routes without using its URL as a callable key.
+        const alter = [...alteredReplies].find(([route]) => route === req.url)?.[1];
         if (alter && req.method !== "OPTIONS" && reply.statusCode === 200) {
           const chunks = [];
           for await (const chunk of reply) chunks.push(chunk);

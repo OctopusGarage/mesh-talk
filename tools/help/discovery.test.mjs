@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import test from "node:test";
+import { parse } from "parse5";
 import assert from "node:assert/strict";
 import {
   mkdir,
@@ -120,27 +121,28 @@ async function checkPublishedLinks(out, url) {
     links = [];
   for (const file of files) {
     if (!file.endsWith(".html")) continue;
-    const html = (await readFile(join(out, file), "utf8")).replace(
-      /<script\b[^>]*>[\s\S]*?<\/script>/gi,
-      "",
-    );
-    ids.set(
-      file,
-      new Set([...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1])),
-    );
-    for (const [, raw] of html.matchAll(/\b(?:href|src)="([^"]*)"/g)) {
-      const target = new URL(raw.replaceAll("&amp;", "&"), new URL(file, url));
-      assert.doesNotMatch(
-        target.href,
-        /^https?:\/\/(?:raw\.githubusercontent\.com\/|github\.com\/[^/]+\/[^/]+\/(?:blob|tree|raw)\/)/i,
-        file,
-      );
-      if (target.origin !== base.origin) continue;
-      assert.ok(
-        target.href.startsWith(url),
-        file + " escapes project path: " + target,
-      );
-      links.push([file, target]);
+    const pageIds = new Set();
+    ids.set(file, pageIds);
+    const nodes = [parse(await readFile(join(out, file), "utf8"))];
+    while (nodes.length) {
+      const node = nodes.pop();
+      nodes.push(...(node.childNodes ?? []));
+      for (const { name, value } of node.attrs ?? []) {
+        if (name === "id") pageIds.add(value);
+        if (name !== "href" && name !== "src") continue;
+        const target = new URL(value, new URL(file, url));
+        assert.doesNotMatch(
+          target.href,
+          /^https?:\/\/(?:raw\.githubusercontent\.com\/|github\.com\/[^/]+\/[^/]+\/(?:blob|tree|raw)\/)/i,
+          file,
+        );
+        if (target.origin !== base.origin) continue;
+        assert.ok(
+          target.href.startsWith(url),
+          file + " escapes project path: " + target,
+        );
+        links.push([file, target]);
+      }
     }
   }
   for (const [file, target] of links) {
@@ -157,6 +159,16 @@ async function checkPublishedLinks(out, url) {
     }
   }
 }
+
+test("link checks ignore script text but validate real script sources", async (t) => {
+  const out = await mkdtemp(join(tmpdir(), "mesh-link-check-"));
+  t.after(() => rm(out, { recursive: true, force: true }));
+  const file = join(out, "index.html");
+  await writeFile(file, `<script>const example = 'href="absent"';</script >`);
+  await checkPublishedLinks(out, base);
+  await writeFile(file, "<script src='missing.js'></script>");
+  await assert.rejects(checkPublishedLinks(out, base), /links to missing missing.js/);
+});
 
 test("public site builds share the manual and honor a custom project subpath", async (t) => {
   const { buildPublicSite } = await import("./build-site.mjs");

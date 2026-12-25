@@ -65,6 +65,7 @@ export function requiredBrowserPaths(tier) {
         ["media-scroll.spec.ts", `${shape} ${metadata} images fit their original proportions without padding in a short window`]),
     ]),
     ["media-scroll.spec.ts", "legacy decode preserves the first visible message while reading history"],
+    ["media-scroll.spec.ts", "panoramic image failure keeps recovery controls inside the card"],
     ["media-scroll.spec.ts", "unsupported image retains its loading geometry"],
     ["media-scroll.spec.ts", "unsupported video retains its loading geometry"],
     ["screenshot-portable.spec.ts", "Enter sends a staged screenshot after capture loses input focus"],
