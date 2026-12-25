@@ -747,6 +747,11 @@ installation and report upload. Measure those costs against the slowest shard.
 The Linux Firefox job opts into two workers sharing one Vite server. Keep every
 isolated browser context, per-test trace and the complete core or extended
 inventory. Other portable invocations default to one worker.
+With both Firefox workers fetching lazy Vite modules, allow 30 seconds for
+post-login chat-shell visibility on Linux. Keep the 90-second journey limit,
+zero retries and the original unread badge assertions. For a focused check,
+hold the ChatApp module request for 16 seconds during the foreground delivery
+scenario and verify both workers complete the real badge transitions.
 Before Firefox screenshot cases, prepare the Vite encoder transform with an
 isolated API request. The browser still requests and executes the real worker.
 Keep the five-second staging assertion and clipboard checks intact.

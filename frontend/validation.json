@@ -4444,6 +4444,7 @@
     {
       "id": "frontend-dm-unread-acceptance",
       "paths": [
+        "frontend/e2e/helpers/session.ts",
         "frontend/src/store/chat.ts",
         "frontend/src/lib/types.ts",
         "frontend/e2e/unread-badge.spec.ts",
