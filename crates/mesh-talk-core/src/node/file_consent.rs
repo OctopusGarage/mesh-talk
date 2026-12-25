@@ -341,8 +341,9 @@ impl Node {
                 .attachment_consent
                 .lock()
                 .expect("consent lock not poisoned");
-            let generation = policy.generation()?;
-            let explicit = policy.file_decision_snapshot(file)?;
+            let snapshot = policy.publication_policy(file)?;
+            let generation = snapshot.generation;
+            let explicit = snapshot.explicit;
             let action_sequence = explicit.map_or(0, |(_, sequence)| sequence);
             let decision =
                 policy.resolve(class, explicit.map(|(accepted, _)| accepted), &account)?;

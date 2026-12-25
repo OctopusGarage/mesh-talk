@@ -1244,6 +1244,10 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    Never retain it across decisions or skip the exact signed event check.
    During outgoing consent control preparation, spend one publication lookup per
    eligible offer (at most eight per batch), including missing and unchanged rows.
+   In `consent_publication_reads_current_policy_once_per_offer`, eight offers
+   use eight policy read guards versus sixteen separate admissions. Reuse
+   compiled statements only. Read the current generation and explicit decision
+   on every offer, with no startup scan, timer or retained authorization.
    Read the signed body and action provenance together. Preserve fresh checks
    on selection and the policy fence on replacement. Exercise
    `consent_publication_reads_each_offer_once_and_rejects_missing_action` and

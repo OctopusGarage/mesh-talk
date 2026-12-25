@@ -18,6 +18,11 @@ use crate::{
 use rusqlite::{Connection, OptionalExtension, params};
 use std::{path::Path, sync::Arc};
 
+pub(in crate::node) struct PublicationPolicy {
+    pub(in crate::node) generation: u64,
+    pub(in crate::node) explicit: Option<(bool, u64)>,
+}
+
 const VIDEO_SCHEMA: &str = "CREATE TABLE attachment_video_policy(account TEXT PRIMARY KEY REFERENCES attachment_policy_state(account),auto INTEGER NOT NULL CHECK(auto IN(0,1))) WITHOUT ROWID;";
 const SCHEMA: &str = "
 CREATE TABLE attachment_policy_state(account TEXT PRIMARY KEY REFERENCES participant_account_namespaces(account_id),global_auto INTEGER NOT NULL CHECK(global_auto IN(0,1)),generation INTEGER NOT NULL CHECK(typeof(generation)='integer' AND generation>=0),next_sequence INTEGER NOT NULL CHECK(typeof(next_sequence)='integer' AND next_sequence>=0)) WITHOUT ROWID;
@@ -198,16 +203,18 @@ impl IndexedAttachmentConsent {
             put_on(c, &owner.namespace(), record)
         })
     }
+    fn generation_on(c: &Connection, owner: &ParticipantEventOwner) -> Result<u64, LogError> {
+        let value: i64 = c
+            .prepare_cached("SELECT generation FROM attachment_policy_state WHERE account=?1")?
+            .query_row([owner.namespace()], |r| r.get(0))?;
+        u64::try_from(value).map_err(|_| invalid("invalid attachment policy generation"))
+    }
+
     pub(crate) fn generation(&self) -> Result<u64, LogError> {
-        self.source.profile().database().read(|c| {
-            let owner = self.check_on(c)?;
-            let value: i64 = c.query_row(
-                "SELECT generation FROM attachment_policy_state WHERE account=?1",
-                [owner.namespace()],
-                |r| r.get(0),
-            )?;
-            u64::try_from(value).map_err(|_| invalid("invalid attachment policy generation"))
-        })
+        self.source
+            .profile()
+            .database()
+            .read(|c| Self::generation_on(c, self.check_on(c)?))
     }
     pub(super) fn video_auto(&self) -> Result<bool, LogError> {
         self.source.profile().database().read(|c| {
@@ -270,24 +277,55 @@ impl IndexedAttachmentConsent {
     }
     /// MAX is a scalar aggregate over exact indexed joins; it never constructs
     /// an alias list or a sort proportional to retained file history.
-    pub(crate) fn file_decision(&self, file: ConversationId) -> Result<Option<bool>, LogError> {
-        Ok(self
-            .file_decision_snapshot(file)?
-            .map(|(accepted, _)| accepted))
-    }
-    /// The exact durable explicit action selected across equivalent offers.
-    pub(crate) fn file_decision_snapshot(
-        &self,
+    fn file_decision_on(
+        c: &Connection,
+        owner: &ParticipantEventOwner,
         file: ConversationId,
     ) -> Result<Option<(bool, u64)>, LogError> {
-        self.source.profile().database().read(|c|{
-            let owner=self.check_on(c)?;
-            let decision: Option<(bool, i64)> = c.query_row("SELECT accepted,sequence FROM attachment_offer_decisions WHERE account=?1 AND sequence=(SELECT MAX(d.sequence) FROM file_book_offers o JOIN attachment_offer_decisions d ON d.account=?1 AND d.event=o.event WHERE o.account=?2 AND o.file=?3)",params![owner.namespace(),owner.account().as_slice(),file.as_bytes().as_slice()],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
-            decision.map(|(accepted, sequence)| {
+        let decision: Option<(bool, i64)> = c
+            .prepare_cached(
+                "SELECT accepted,sequence FROM attachment_offer_decisions
+             WHERE account=?1 AND sequence=(
+                 SELECT MAX(d.sequence) FROM file_book_offers o
+                 JOIN attachment_offer_decisions d ON d.account=?1 AND d.event=o.event
+                 WHERE o.account=?2 AND o.file=?3
+             )",
+            )?
+            .query_row(
+                params![
+                    owner.namespace(),
+                    owner.account().as_slice(),
+                    file.as_bytes().as_slice()
+                ],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        decision
+            .map(|(accepted, sequence)| {
                 u64::try_from(sequence)
                     .map(|sequence| (accepted, sequence))
                     .map_err(|_| invalid("invalid attachment decision sequence"))
-            }).transpose()
+            })
+            .transpose()
+    }
+
+    pub(crate) fn file_decision(&self, file: ConversationId) -> Result<Option<bool>, LogError> {
+        self.source.profile().database().read(|c| {
+            Ok(Self::file_decision_on(c, self.check_on(c)?, file)?.map(|(accepted, _)| accepted))
+        })
+    }
+
+    /// One owner check per offer. Publication still fences the generation at commit.
+    pub(in crate::node) fn publication_policy(
+        &self,
+        file: ConversationId,
+    ) -> Result<PublicationPolicy, LogError> {
+        self.source.profile().database().read(|c| {
+            let owner = self.check_on(c)?;
+            Ok(PublicationPolicy {
+                generation: Self::generation_on(c, owner)?,
+                explicit: Self::file_decision_on(c, owner, file)?,
+            })
         })
     }
 
@@ -379,6 +417,10 @@ pub(super) mod tests {
             ReceiveDecision::Pending
         );
         other.decide(event, true).unwrap();
+        assert!(matches!(
+            old.publication_policy(ConversationId::new([1; 32])),
+            Err(LogError::StaleCursor)
+        ));
         assert!(matches!(
             old.decide(event, true),
             Err(LogError::StaleCursor)

@@ -68,7 +68,10 @@ or matching the final digest. See [resumable repair](features/mesh-drive.md#resu
 
 Qualify the last manifest decision under the current participant owner and
 the same committed database source. Never retain a combined authorization
-result across network operations. Keep each database admission observable.
+result across network operations. Read the policy generation and latest
+explicit action under one current owner guard per offer.
+Revalidate the generation when replacing a publication.
+Keep each database admission observable.
 See [performance requirements](performance-requirements.md).
 
 ## Separate legacy custody migration from live holder checks

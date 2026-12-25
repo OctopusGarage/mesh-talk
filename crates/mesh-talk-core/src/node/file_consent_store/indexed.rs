@@ -1194,6 +1194,36 @@ mod tests {
     }
 
     #[test]
+    fn consent_publication_reads_current_policy_once_per_offer() {
+        use crate::storage::database::observations::READ_GUARDS;
+        let (_directory, node, sender) = consent_offer_fixture(8);
+        let offers = node.file_consent_offers(&sender.public()).unwrap();
+        assert_eq!(offers.len(), 8);
+        let mut policy = node.attachment_consent.lock().unwrap();
+        let before = READ_GUARDS.get();
+        for &(file, _) in &offers {
+            policy.generation().unwrap();
+            assert_eq!(policy.file_decision(file).unwrap(), None);
+        }
+        assert_eq!(READ_GUARDS.get() - before, 2 * offers.len());
+        let before = READ_GUARDS.get();
+        for &(file, _) in &offers {
+            assert_eq!(policy.publication_policy(file).unwrap().explicit, None);
+        }
+        assert_eq!(READ_GUARDS.get() - before, offers.len());
+        let (file, event) = offers[0];
+        for accept in [true, false] {
+            policy.decide(event, accept).unwrap();
+            let expected = policy.generation().unwrap();
+            let before = READ_GUARDS.get();
+            let snapshot = policy.publication_policy(file).unwrap();
+            assert_eq!(READ_GUARDS.get() - before, 1);
+            assert_eq!(snapshot.generation, expected);
+            assert_eq!(snapshot.explicit.unwrap().0, accept);
+        }
+    }
+
+    #[test]
     fn consent_action_publication_rejects_stale_policy_atomically() {
         let (_directory, node, sender) = consent_offer_fixture(1);
         let offers = node.file_consent_offers(&sender.public()).unwrap();
