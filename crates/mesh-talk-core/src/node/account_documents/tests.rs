@@ -732,6 +732,10 @@ async fn failed_initial_sibling_custody_recovery(with_offline_route: bool) {
         )
         .await
         .unwrap();
+    // Establish only signed channel metadata before the message exists.
+    // Cold control negotiation must not compete with the two measured
+    // recovery paths. Preparation retires its listeners before the failed send.
+    prepare_custody_channel(&source, &sibling, group, None).await;
     let source_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let sibling_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let source_addr = source_listener.local_addr().unwrap();
@@ -760,6 +764,12 @@ async fn failed_initial_sibling_custody_recovery(with_offline_route: bool) {
     let event = source.channel_history(group, 10).unwrap()[0].id;
     assert!(source.channel_custody_observations(group, event).is_empty());
     assert_eq!(source.channel_custody_count(group, event).unwrap(), Some(0));
+    assert!(
+        sibling
+            .channel_custody_observations(group, event)
+            .is_empty()
+    );
+    assert!(sibling.log.lock().unwrap().get(&event).unwrap().is_none());
     let mut offline = if with_offline_route {
         Some(OfflineCustodyRoute::start(&source, false).await)
     } else {
@@ -821,9 +831,9 @@ async fn failed_initial_sibling_custody_recovery(with_offline_route: bool) {
         let phases = phases.clone();
         *node.account_client_test_hook.lock().unwrap() =
             Some(std::sync::Arc::new(move |peer, phase| {
-                if phase.starts_with("channel_recovery_")
-                    || phase.starts_with("dial_")
-                    || phase.starts_with("session_checkout_")
+                if phase.starts_with("custody_")
+                    || phase.starts_with("channel_recovery_custody_input_done")
+                    || phase.starts_with("page_end") && phase.contains("ChannelCustody")
                 {
                     let mut phases = phases.lock().unwrap();
                     let row = (started.elapsed().as_millis(), peer.user_id(), phase.clone());

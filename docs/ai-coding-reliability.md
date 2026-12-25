@@ -385,7 +385,12 @@ is exercised by the real maintenance-hold Noise regression in
 alongside stalled-handshake retirement and the single-worker negative control.
 Custom protocol and failed-initial-custody recovery fixtures must retain that
 same independent host and retirement owner, including separate reactors for both
-full-host participants and the synchronous history observer. Desktop diagnostics likewise
+full-host participants and the synchronous history observer. For both
+[failed initial custody cases](../crates/mesh-talk-core/src/node/account_documents/tests.rs),
+finish authenticated channel metadata preparation before creating the message.
+Retire the preparation listeners and verify a real failed send, an absent
+sibling event and empty observations on both devices before automatic recovery.
+Keep History and custody deadlines separate. Desktop diagnostics likewise
 keep caller-thread inventory observations on the observer while each actual
 participant and its network commands retain their own two-worker reactor.
 For normal desktop quit, keep the event loop responsive while the installed
