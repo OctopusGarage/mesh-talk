@@ -3624,6 +3624,11 @@ recipient's durable result is observable. Also cut the first connection and
 check the other recipient's exact payload. An aggregate success or an empty
 queue cannot establish either property. See the small-group relay tests
 under `node::serving::custody_notification_tests::live_channel_relay_`.
+For overlapping sends, stop after a burst and require the last payload
+without another write to wake recovery. Sample each send's custody result
+when its publication ends, even if arrival came first. Exercise cancellation,
+overflow and unrelated recipients in
+`node::channels::fanout_tests::live_channel_relay_`.
 
 When a fixture retires an authenticated probe, distinguish cancellation before
 the first frame byte from a truncated header or payload. Only accept a platform

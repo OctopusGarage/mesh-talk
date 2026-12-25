@@ -53,6 +53,16 @@ idle poll, retry queue or persistent state. The `live_channel_relay_`
 tests cover the concurrency limit, presence expiry and independent encrypted
 delivery when another recipient's request stalls or fails.
 
+For overlapping small-group sends, give the previous publication for the
+same group and full device identity up to two seconds to finish before
+dialing. Keep at most 32 weak turn references per node and four waiters per
+turn. Overflow or timeout uses ordinary admission. A waiter holds no TCP
+permit, upload view or store guard. Cancellation releases its place and the
+last participant drops the turn. Reclaim dead references on registration.
+Keep the four history views and their unfinished-work protection unchanged.
+Test a five-message burst and check the final message after sending stops.
+Measure exact arrival separately from the eventual number of office holders.
+
 For phone directory identity checks, run at most two challenges concurrently
 with a three-second network timeout per host. Share the batch guard with
 certificate groups. Stop taking hosts on dialog close, directory replacement,

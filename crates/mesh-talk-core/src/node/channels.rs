@@ -848,6 +848,62 @@ fn prioritize_present_members(
     });
 }
 
+#[derive(Default)]
+pub(super) struct LiveMailboxTurns(std::sync::Mutex<Vec<LiveMailboxTurn>>);
+
+struct LiveMailboxTurn {
+    channel: ConversationId,
+    recipient: PublicIdentity,
+    owner: std::sync::Weak<tokio::sync::Mutex<()>>,
+}
+
+impl LiveMailboxTurns {
+    // A scheduling hint, never a prerequisite for sending. Contenders wait
+    // before dialing so they cannot consume a socket or an upload lease.
+    fn register(
+        &self,
+        channel: ConversationId,
+        recipient: &PublicIdentity,
+    ) -> Option<Arc<tokio::sync::Mutex<()>>> {
+        const MAX_KEYS: usize = 32;
+        const MAX_WAITERS: usize = 4;
+        let mut turns = self.0.lock().expect("live mailbox turns");
+        turns.retain(|turn| turn.owner.strong_count() != 0);
+        if let Some(turn) = turns
+            .iter_mut()
+            .find(|turn| turn.channel == channel && turn.recipient == *recipient)
+        {
+            if let Some(owner) = turn.owner.upgrade() {
+                return (Arc::strong_count(&owner) <= 1 + MAX_WAITERS).then_some(owner);
+            }
+            let owner = Arc::new(tokio::sync::Mutex::new(()));
+            turn.owner = Arc::downgrade(&owner);
+            return Some(owner);
+        }
+        if turns.len() >= MAX_KEYS {
+            return None;
+        }
+        let owner = Arc::new(tokio::sync::Mutex::new(()));
+        turns.push(LiveMailboxTurn {
+            channel,
+            recipient: recipient.clone(),
+            owner: Arc::downgrade(&owner),
+        });
+        Some(owner)
+    }
+
+    async fn enter(
+        &self,
+        channel: ConversationId,
+        recipient: &PublicIdentity,
+    ) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+        let owner = self.register(channel, recipient)?;
+        tokio::time::timeout(SMALL_CHANNEL_RELAY_GRACE, owner.lock_owned())
+            .await
+            .ok()
+    }
+}
+
 async fn publish_small_group<F: std::future::Future<Output = ()>>(
     publications: impl Iterator<Item = F>,
 ) {
@@ -4214,6 +4270,7 @@ impl Node {
             // recipient. Keep live-chat admission and cancellation on this task.
             if small_group {
                 publish_small_group(recipients.into_iter().map(|recipient| async move {
+                    let _turn = self.live_mailbox_turns.enter(channel, &recipient).await;
                     let _ = self
                         .replicate_to_post_office_targets_confirming(
                             channel,
@@ -6039,6 +6096,52 @@ impl Node {
 #[cfg(test)]
 mod fanout_tests {
     use super::*;
+    #[tokio::test(start_paused = true)]
+    async fn live_channel_relay_serializes_only_matching_mailboxes_before_dial() {
+        use futures_util::FutureExt;
+        let turns = LiveMailboxTurns::default();
+        let group = ConversationId::new([4; 32]);
+        let peer = crate::identity::device::DeviceIdentity::generate().public();
+        let mut other = peer.clone();
+        other.x25519_pub[0] ^= 1;
+        let first = turns.enter(group, &peer).await.unwrap();
+        let mut waiters: Vec<_> = (0..4)
+            .map(|_| Box::pin(turns.enter(group, &peer)))
+            .collect();
+        for waiter in &mut waiters {
+            assert!(waiter.as_mut().now_or_never().is_none());
+        }
+        assert!(turns.enter(group, &peer).now_or_never().unwrap().is_none());
+        assert!(turns.enter(group, &other).now_or_never().unwrap().is_some());
+        assert!(
+            turns
+                .enter(ConversationId::new([5; 32]), &peer)
+                .now_or_never()
+                .unwrap()
+                .is_some()
+        );
+        drop(waiters.remove(0));
+        drop(first);
+        let second = waiters.remove(0).now_or_never().unwrap().unwrap();
+        tokio::time::advance(SMALL_CHANNEL_RELAY_GRACE).await;
+        assert!(waiters.remove(0).now_or_never().unwrap().is_none());
+        drop(waiters);
+        drop(second);
+        let mut held = Vec::new();
+        for id in 0..32 {
+            held.push(
+                turns
+                    .enter(ConversationId::new([id; 32]), &peer)
+                    .await
+                    .unwrap(),
+            );
+        }
+        let next = ConversationId::new([32; 32]);
+        assert!(turns.enter(next, &peer).await.is_none());
+        held.pop();
+        assert!(turns.enter(next, &peer).await.is_some());
+    }
+
     #[test]
     fn live_channel_relay_priority_expires_without_losing_a_recipient() {
         use crate::{

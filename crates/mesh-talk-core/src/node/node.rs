@@ -477,6 +477,7 @@ pub struct Node {
     /// Last confirmed durable holders of our own channel events.
     pub(in crate::node) public_profile_document_revision: std::sync::atomic::AtomicU64,
     pub(in crate::node) channel_custody_document_revision: std::sync::atomic::AtomicU64,
+    pub(super) live_mailbox_turns: super::channels::LiveMailboxTurns,
     pub(in crate::node) channel_custody: Mutex<ChannelCustodyStore>,
     #[cfg(test)]
     pub(in crate::node) channel_last_send: Mutex<Option<(usize, u64)>>,
@@ -1546,6 +1547,7 @@ impl Node {
             channel_checkpoints,
             public_profile_document_revision: Default::default(),
             channel_custody_document_revision: Default::default(),
+            live_mailbox_turns: Default::default(),
             channel_custody: Mutex::new(channel_custody),
             prepared_sync_views: Mutex::new(Default::default()),
             channel_projection_cache: Mutex::new(Default::default()),

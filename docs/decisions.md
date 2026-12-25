@@ -447,7 +447,10 @@ For a small group, use [staggered publication](performance-requirements.md#prese
 so one stalled or disconnected mailbox cannot suppress all later recipients.
 Prefer members with fresh presence while preserving offline custody attempts.
 Retain the existing large-group, file and control paths. Each successful
-office confirmation still applies only to its own wrapper.
+office confirmation still applies only to its own wrapper. Give overlapping
+sends for one member a bounded turn before dialing. Simultaneous publications
+can exhaust both office choices while the previous upload lease is active.
+Keep the wait on the original send so cancellation cannot start a later dial.
 
 ## Federation retries separate route and local pressure
 
