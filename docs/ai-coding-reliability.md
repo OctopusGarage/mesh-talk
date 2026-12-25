@@ -3921,6 +3921,12 @@ Check that its controls and the dialog close button are simultaneously reachable
 The [marketplace regression](../frontend/e2e/packs-empty.spec.ts) exercises both
 appearance shortcuts and closes the dialog at narrow width.
 
+When testing visibility-gated playback after navigation, verify the observed
+element reaches its intersection threshold before asserting playback or pause.
+A visible tab can control a diagram outside the viewport. Keep separate checks
+for stopping on exit and resuming on reentry, as in the
+[network flow regression](../frontend/e2e/site-network-flow.spec.ts).
+
 Visibility during an exit animation does not certify an open popup. Check the
 semantic open state and complete the new action; observing the transient shell
 alone can accept an already dismissed interaction. Retire live call controls and players

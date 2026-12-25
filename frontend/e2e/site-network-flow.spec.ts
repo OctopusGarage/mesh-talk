@@ -111,12 +111,19 @@ test("changing routes replaces both the visible topology and the packet paths", 
 }) => {
   await page.goto(hosted.url + "#recovery");
   const figure = page.locator(".network-proof");
+  // Route changes can scroll the tabs into view without showing the diagram.
+  // Playback and pause state only apply above the observer's visibility threshold.
+  const showTopology = async () => {
+    await figure.scrollIntoViewIfNeeded();
+    await expect(figure).toBeInViewport({ ratio: 0.25 });
+  };
   const guides = new Set<string>();
   for (const route of ["recovery", "devices", "how", "networks", "recovery"]) {
     await page.locator("#path-" + route).click();
     await expect(
       figure.locator('[data-scene][display="inline"]'),
     ).toHaveAttribute("data-scene", route);
+    await showTopology();
     guides.add(
       await figure
         .locator(".flow-guide")
@@ -129,6 +136,7 @@ test("changing routes replaces both the visible topology and the packet paths", 
   expect(guides.size).toBe(4);
   await figure.locator("[data-flow-toggle]").click();
   await page.locator("#path-devices").click();
+  await showTopology();
   await expect(figure).toHaveAttribute("data-flow-state", "paused");
   expect(
     await figure.evaluate((el) => el.getAnimations({ subtree: true }).length),
