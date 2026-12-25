@@ -4572,6 +4572,9 @@ guard. The [account self-control fixture](../crates/mesh-talk-core/src/node/chan
 checks chat list visibility on both devices within the same public convergence
 deadline as role and history. A ready list result must immediately match the
 expected visibility, including after an ordinary departure.
+The [channel sticker fixture](../crates/mesh-talk-core/src/node/sticker_media_tests.rs)
+requires both members in the receiver's signed channel state before the send.
+Observe this setup independently of offer arrival and verified byte recovery.
 The [native contact-policy fixture](../src-tauri/src/contact_policy/native_mesh_tests.rs)
 observes the member and departed roles before issuing each deletion command
 once. A stale read can defer observation, but an IPC failure remains fatal.

@@ -71,6 +71,19 @@ async fn channel_sticker_recovery_keeps_local_bytes_and_verified_recipient_compl
         .create_channel("sticker recovery", vec![b.identity.public()])
         .await
         .unwrap();
+    // Creation returns on the sender before the receiver necessarily has
+    // the signed membership needed to accept a channel media offer.
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let members = b.channel_members(channel);
+            if members.contains(&a.identity.public()) && members.contains(&b.identity.public()) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("Bob must observe both channel members before the sticker send");
     let (path, bytes) = sticker(ad.path(), 0);
     let file = a
         .send_file_channel(channel, &path, FileKind::Media)
