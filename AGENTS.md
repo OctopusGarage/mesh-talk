@@ -198,8 +198,9 @@ When a user asks for the same macOS version as production, install the published
 Stable artifact for their architecture. A locally rebuilt app with the same
 bundle identifier can have a different executable signature and entitlements.
 Identify local development builds explicitly before replacing an installed release.
-Follow [macOS rollback handling](docs/development/build-retention.md#macos-rollback-copies)
-for local installs and experiments. Keep rollback copies as verified archives.
+For development installs, follow [Development cleanup](#development-cleanup).
+Verify the candidate before replacing the installed app. If the user explicitly
+requests a backup, follow [macOS rollback handling](docs/development/build-retention.md#macos-rollback-copies).
 After a swap or rollback, verify that macOS resolves the bundle identifier to
 the installed app. Hidden directories can still expose old apps to Launch Services.
 
@@ -268,6 +269,16 @@ the installed app. Hidden directories can still expose old apps to Launch Servic
 
 ## Repository Hygiene
 
+### Development cleanup
+
+- Do not create backups during development unless the user explicitly requests
+  one. This includes file copies, rollback archives, backup branches and archive
+  tags. Use existing Git history for tracked files.
+- Keep staging files only as long as the operation needs them. On success,
+  failure or cancellation, remove temporary files and build directories created
+  for the task. Leave user data, unrelated files and shared caches untouched.
+  If cleanup would lose work, keep the original and report what remains and why.
+
 ### Worktree lifecycle
 
 - Create a worktree only when isolation is needed. Before creating one, inspect
@@ -278,25 +289,17 @@ the installed app. Hidden directories can still expose old apps to Launch Servic
   including `.worktrees/` and `.claude/worktrees/agent-*`. Delegate completion does
   not transfer that responsibility. Before ending the task, stop task-owned
   processes and remove its worktrees, disposable branches and dedicated Cargo
-  target directories, subject to the preservation rules below. Never delete a
+  target directories, subject to the checks below. Never delete a
   shared target directory or a directory whose ownership is uncertain.
-- Before removal, preserve the work through either a verified merge into the
-  intended integration branch under the existing PR/merge gates, or a local
-  archive. For an archive, commit only task-owned outstanding changes (including
-  intended untracked files), run the required commit checks, and create a unique
-  `archive/<worktree-name>-<timestamp>` tag at the final branch tip. Verify the tag
-  resolves to that tip and the worktree is clean before deleting anything. Never
-  overwrite an existing archive tag, include secrets/ignored build output, or
-  discard unrelated edits to make cleanup succeed. Cleanup does not authorize
+- Before removing a worktree, verify it is clean and its final commit remains
+  reachable from a surviving branch. Keep the original branch for unmerged
+  work. Retain a detached worktree if removal would lose its commits.
+- From a surviving checkout, run `git worktree remove <path>` and use
+  `git branch -d <branch>` only for merged task branches. Never force removal,
+  reset or discard changes to complete cleanup. Cleanup does not authorize
   merging, pushing, bypassing review or running `entire clean`.
-- Run removal from a surviving checkout with `git worktree remove <path>`, then
-  `git branch -d <branch>` for a merged branch. Use `git branch -D <branch>` only
-  for a task-owned archived branch after verifying its archive tag. Never use
-  forced worktree removal, hard reset or bulk directory deletion to bypass a
-  dirty worktree. Detached worktrees require the same preservation of their final
-  commit before removal; there is no branch to delete.
 - A pending PR, unresolved conflict, user decision, active concurrent session or
-  failed preservation/cleanup step is an explicit retention exception. Preserve
+  failed cleanup step is an explicit retention exception. Preserve
   the required branch for an open PR; remove its clean worktree if no active work
   needs it. Recheck `git worktree list --porcelain` and task-owned branches/build
   paths before the final reply. Report cleanup performed and name every retained
