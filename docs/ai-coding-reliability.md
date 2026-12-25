@@ -4150,7 +4150,10 @@ Capture the historical reading anchor only after the viewport leaves the live ed
 For cold variable-height
 rows, track a shared visible message across consecutive frames in the direction
 of the wheel gesture. Before replacing a reading anchor on a wheel scroll,
-check that the retained row moved in the requested direction. Exercise both
+check that the retained row moved in the requested direction. Also exercise
+a virtual predecessor mounting between scroll events with unchanged list height.
+A resize notification need not arrive before the shifted row is painted.
+Exercise both
 continuous input and resumption after the gesture deadline in the media-scroll
 browser suite. A constant image height alone misses reversals caused by
 the list correcting its estimate for a newly mounted offscreen row. Image layout

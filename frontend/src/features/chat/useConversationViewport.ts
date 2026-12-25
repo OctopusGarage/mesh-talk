@@ -338,7 +338,19 @@ export function useConversationViewport(
             check();
           });
     resize?.observe(scroller);
-    const observer = new MutationObserver(check);
+    const observer = new MutationObserver((records) => {
+      check();
+      // Mounting virtual rows can shift the first visible row before the
+      // next scroll event, even when padding keeps the list height constant.
+      // Correct only a reversal, once per list mutation batch before paint.
+      if (
+        wheelDirection.current &&
+        !pendingScrollIntent.current &&
+        performance.now() < userInteractionUntil.current &&
+        records.some((record) => record.target === observedList)
+      )
+        restoreVisibleAnchor(wheelDirection.current);
+    });
     observer.observe(scroller, { childList: true, subtree: true });
     window.addEventListener("focus", check);
     document.addEventListener("visibilitychange", check);

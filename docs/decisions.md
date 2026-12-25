@@ -1202,7 +1202,9 @@ forwarding. See [network preferences](features/settings.md#network-preferences-a
 Apply `overscroll-behavior: none` to each independent scroll pane, including
 the virtualized message log and dialog surfaces. The document rule only
 protects the window. Keep native momentum and nested scrolling by leaving
-wheel and touch events to the WebView.
+wheel and touch events to the WebView. The conversation viewport guards
+against reverse movement when the virtualizer changes mounted rows between
+wheel steps. See [inline media](architecture/module-boundaries.md#inline-media-presentation).
 
 ## Recover isolated hosted runner loss on PRs
 

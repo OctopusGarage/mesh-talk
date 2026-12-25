@@ -296,7 +296,10 @@ The conversation viewport owns reader
 anchor and live-edge correction when a previously unknown image changes height.
 Its existing observer tracks both the scroller and current item list; image load
 capture preserves the stationary reader anchor before geometry publication. Active
-wheel/touch gestures retain virtualizer compensation authority. The virtualizer
+wheel/touch gestures retain virtualizer compensation authority. When virtual rows
+mount or unmount between scroll events, the viewport corrects only a reversal
+of the retained row during an active wheel gesture. A new input awaiting its
+scroll event takes priority. The virtualizer
 scrolling context defers corrections to provisional legacy frames until the
 gesture ends, when the viewport restores the retained reader anchor before publication.
 A delayed stop notification must not adopt an already shifted layout. Restore

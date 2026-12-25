@@ -905,7 +905,10 @@ it("keeps the reading position when a wheel step and a row correction move in op
       top: rowDocumentTop - scroller.scrollTop,
       bottom: rowDocumentTop + 300 - scroller.scrollTop,
     }) as DOMRect;
-  scroller.append(row);
+  const list = document.createElement("div");
+  list.dataset.testid = "virtuoso-item-list";
+  list.append(row);
+  scroller.append(list);
   const wheel = async (deltaY: number) =>
     act(async () => {
       scroller.dispatchEvent(
@@ -925,8 +928,20 @@ it("keeps the reading position when a wheel step and a row correction move in op
   expect(row.getBoundingClientRect().top).toBe(0);
   await wheel(-60);
   expect(row.getBoundingClientRect().top).toBe(60);
+  // WebKit can paint a newly mounted predecessor before another scroll
+  // event. Preserve the reader even if total list height stays unchanged.
+  await act(async () => {
+    rowDocumentTop -= 19;
+    list.prepend(document.createElement("div"));
+  });
+  expect(row.getBoundingClientRect().top).toBe(60);
   await wheel(40);
   expect(row.getBoundingClientRect().top).toBe(20);
+  await act(async () => {
+    rowDocumentTop -= 5;
+    list.firstElementChild!.remove();
+  });
+  expect(row.getBoundingClientRect().top).toBe(15);
 });
 
 it("does not reverse the latest wheel movement when scrolling stops after row correction", async () => {
