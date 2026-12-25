@@ -699,7 +699,15 @@ publication, then qualify actual required names and skipped work in a real docs 
 A same-repository main-target PR that only modifies the existing regular
 `.gitleaks.toml` selects scanner acceptance. The pinned full-history scanner
 scans every ancestor of the checked-out candidate. Other fetched branch tips are
-independent candidates. The scanner must still detect a generated credential in the historical STUN fixture path.
+independent candidates. Keep each exception tied to one rule, explicit anchored paths and exact values
+with `AND`. The [policy tests](../scripts/diagnostics/ci-gitleaks.test.mjs) reject
+path-wide exclusions. The pinned scanner checks generated credentials separately
+in production, test, documentation, specification and Cargo lockfile paths.
+Since the default scanner excludes npm lockfile paths, the same job also scans
+Cargo and npm lockfile patches through stdin, including deleted files.
+Use `bash scripts/ci-gitleaks.sh --local` with the installed scanner to run both
+history checks. Revoke confirmed credentials before coordinating any history
+cleanup. Keep raw credentials and unredacted reports out of logs and commits.
 The scoped candidate retains source ownership, hygiene, CodeQL and real scan
 checks. Product coverage uses the provider's empty-upload path. A mixed delta,
 fork, deletion, addition or mode change selects full verification.
