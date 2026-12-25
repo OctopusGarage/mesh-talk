@@ -173,12 +173,19 @@ test("downloaded collectors preserve attempt, OS partitions and diagnostic produ
 });
 
 test("balanced partitions preserve exact complete CLI identities and reject malformed discovery", async () => {
-  const { balancedCasePartition, fullCaseInventory } = await import("../evals/chromium-evidence.mjs");
+  const { balancedCasePartition, chromiumShardCount, fullCaseInventory } = await import("../evals/chromium-evidence.mjs");
   const fixture = { suites: [{ specs: Array.from({ length: 24 }, (_, i) => ({ id: `case-${i}`, file: "sample.spec.ts", title: `journey ${i}`, tests: [{ projectName: "chromium" }] })) }] };
   const complete = fullCaseInventory(fixture);
-  const union = Array.from({ length: 8 }, (_, i) => balancedCasePartition(fixture, `${i + 1}/8`)).flat();
-  assert.deepEqual(union.map(value => value.id).sort(), complete.map(value => value.id).sort());
-  assert.equal(new Set(union.map(value => value.line)).size, 24);
+  for (const platform of ["linux", "darwin"]) {
+    const total = chromiumShardCount(platform);
+    const partitions = Array.from({ length: total }, (_, i) => balancedCasePartition(fixture, `${i + 1}/${total}`));
+    for (const [i, partition] of partitions.entries()) {
+      assert.deepEqual(partition, complete.filter((_, index) => index % total === i));
+    }
+    const union = partitions.flat();
+    assert.deepEqual(union.map(value => value.id).sort(), complete.map(value => value.id).sort());
+    assert.equal(new Set(union.map(value => value.line)).size, 24);
+  }
   for (const report of [{ errors: [{}] }, { suites: [] }, { suites: [{ specs: [fixture.suites[0].specs[0], fixture.suites[0].specs[0]] }] }, { suites: [{ specs: [{ id: "a", file: "sample", title: "ambiguous › title", tests: [{ projectName: "chromium" }] }] }] }]) assert.throws(() => fullCaseInventory(report));
   for (const shard of ["0/8", "9/8", "1/0", "1/25"]) assert.throws(() => balancedCasePartition(fixture, shard));
 });

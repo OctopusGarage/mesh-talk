@@ -13,6 +13,13 @@ have an ADR in `docs/adr/`.
 See the [ADR index](adr/README.md) for the small set of decisions promoted to
 long-term records.
 
+## Distribute Linux Chromium journeys across the existing runners
+
+Contiguous partitions concentrated expensive browser journeys on individual
+Linux runners. Use the [shared CLI inventory](ci-maintenance.md) to spread
+them across all four partitions. Keep one worker per runner, zero retries,
+the original job deadline and complete coverage and report collection.
+
 ## Bound local admission retries for mandatory group inventory
 
 Two consecutive authentication reservations could push the first inventory
