@@ -782,6 +782,7 @@ for (const [pkg, name] of [
   ["mesh-talk-core", "node::account_group::tests::selected_same_source_control_latency::same_source_cold_preparation_replaces_a_retired_partial_candidate"],
   ["mesh-talk", "contact_policy::native_mesh_tests::registered_hide_keeps_real_multi_device_delivery_and_restart_history"],
   ["mesh-talk-core", "node::account_group::tests::files::retired_file_copy_cannot_publish_a_prepared_managed_cache"],
+  ["mesh-talk-core", "node::account_group::tests::files::concurrent_signed_public_chunk_cannot_corrupt_a_same_account_file_result"],
   ["mesh-talk-core", "node::account_group::tests::simple_controls::legacy_reference_owner_policy_and_dissolve_commit_real_source_effects_over_noise"],
   ["mesh-talk-core", "node::account_sync::selection_tests::account_wake_requires_fresh_inventory_despite_received_owner_access"],
 ]) {

@@ -54,6 +54,12 @@ threads-required = 4
 
 [[profile.default.overrides]]
 platform = 'cfg(target_os = "linux")'
+filter = 'package(=mesh-talk-core) & test(=node::account_group::tests::files::concurrent_signed_public_chunk_cannot_corrupt_a_same_account_file_result)'
+priority = 100
+threads-required = 4
+
+[[profile.default.overrides]]
+platform = 'cfg(target_os = "linux")'
 filter = 'package(=mesh-talk-core) & test(=node::account_group::tests::simple_controls::legacy_reference_owner_policy_and_dissolve_commit_real_source_effects_over_noise)'
 priority = 100
 threads-required = 4

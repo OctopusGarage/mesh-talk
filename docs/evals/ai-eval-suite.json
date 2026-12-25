@@ -196,8 +196,6 @@
         "docs/network/post-office-federation.md",
         "scripts/e2e-four-machine-tailnet.py",
         "scripts/e2e-federation-recovery.py",
-        "scripts/e2e-routed-sibling.py",
-        "scripts/e2e-tailnet-macos.py",
         "crates/mesh-talk-core/src/postoffice/federation.rs",
         "crates/mesh-talk-core/src/postoffice/opaque.rs",
         "crates/mesh-talk-protocol/src/mailbox/mod.rs",

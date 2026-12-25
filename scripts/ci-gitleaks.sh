@@ -68,13 +68,14 @@ fi
 # Probe each formerly excluded category separately. One detected file
 # must not hide a missed detection in another.
 config_path="$PWD/.gitleaks.toml"
+# A public, reproducible sample keeps entropy-based detection stable across paths.
+value="$(printf '%s' 'mesh-talk scanner positive control' | sha256sum | cut -c1-48)"
 for path in \
     crates/mesh-talk-core/src/node/call/member_media.rs \
     src-tauri/src/commands.rs src-tauri/src/google_drive/oauth_tests.rs \
     docs/network-design-reference.md specifications/testing_guidelines.md Cargo.lock; do
     probe="$stage/control/$path"
     mkdir -p "$(dirname "$probe")"
-    value="$(openssl rand -hex 24)"
     printf 'password = "%s"\n' "$value" > "$probe"
     control_status=0
     (cd "$stage/control" && "$scanner" dir . --config "$config_path" --redact --exit-code 42) || control_status=$?

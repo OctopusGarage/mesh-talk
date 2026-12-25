@@ -3759,7 +3759,8 @@ and [cheap CI policy regressions](../scripts/diagnostics/ci-latency.test.mjs)
 protect this boundary; actual compiler fixtures still exercise native behavior.
 For scanner false positives, validate the exact path/value combination with the
 real pinned scanner and retain detecting controls for another path, expression
-and credential-shaped value. Keep exceptions in the [scanner owner](../.gitleaks.toml).
+and credential-shaped value. Derive positive controls from fixed public input
+so random entropy variation cannot change the expected result. Keep exceptions in the [scanner owner](../.gitleaks.toml).
 
 When a CLI wrapper exposes an existing policy selector, forward its literal
 arguments to the authoritative checker and keep unrelated consumer arguments

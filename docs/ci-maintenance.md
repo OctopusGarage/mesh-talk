@@ -706,7 +706,7 @@ A same-repository main-target PR that only modifies the existing regular
 scans every ancestor of the checked-out candidate. Other fetched branch tips are
 independent candidates. Keep each exception tied to one rule, explicit anchored paths and exact values
 with `AND`. The [policy tests](../scripts/diagnostics/ci-gitleaks.test.mjs) reject
-path-wide exclusions. The pinned scanner checks generated credentials separately
+path-wide exclusions. The pinned scanner checks the same synthetic credential separately
 in production, test, documentation, specification and Cargo lockfile paths.
 Since the default scanner excludes npm lockfile paths, the same job also scans
 Cargo and npm lockfile patches through stdin, including deleted files.
@@ -1136,7 +1136,7 @@ Concurrency groups do not supply merge-candidate validation. Follow GitHub's
 and the project's [merge-check rules](testing-feedback-loop.md#merge-queues-and-required-merge-checks).
 
 On Linux the held sibling receipt, cold reference member send, interrupted
-same-source preparation, hidden-contact delivery, retired file copy, legacy
+same-source preparation, hidden-contact delivery, retired file copy, concurrent public chunk, legacy
 owner policy and held inventory wake fixtures each start at high priority and reserve all
 four default Nextest slots during their Noise exchanges. The held inventory
 wake fixture also reserves all four slots on macOS, where it can otherwise

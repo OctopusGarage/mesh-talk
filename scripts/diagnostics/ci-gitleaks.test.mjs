@@ -26,11 +26,16 @@ import fs from 'node:fs';
 const args=process.argv.slice(2);
 fs.appendFileSync(process.env.FIXTURE_EVENTS,JSON.stringify({kind:args[0]==='version'?'version':args[0]==='dir'?'control':args[0]==='stdin'?'locks':'scan',args,cwd:process.cwd()})+'\\n');
 if(args[0]==='version'){console.log(process.env.FIXTURE_VERSION);}
+else if(args[0]==='dir'){
+  const files=fs.readdirSync('.',{recursive:true}).filter(file=>fs.statSync(file).isFile());
+  const expected='${createHash("sha256").update("mesh-talk scanner positive control").digest("hex").slice(0,48)}';
+  process.exitCode=files.length===1 && fs.readFileSync(files[0],'utf8').trim()==='password = "'+expected+'"' ? Number(process.env.FIXTURE_CONTROL_STATUS) : 92;
+}
 else if(args[0]==='stdin'){
   const input=fs.readFileSync(0,'utf8');
   process.exitCode=input.includes('root-marker') && input.includes('nested-marker') && !input.includes('unrelated-marker') ? Number(process.env.FIXTURE_LOCK_STATUS) : 91;
 }
-else process.exitCode=Number(args[0]==='dir'?process.env.FIXTURE_CONTROL_STATUS:process.env.FIXTURE_SCAN_STATUS);
+else process.exitCode=Number(process.env.FIXTURE_SCAN_STATUS);
 `;
   if (linked) {
     await executable(path.join(payload, "other"), scannerBody);
