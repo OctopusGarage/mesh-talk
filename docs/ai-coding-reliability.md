@@ -4455,6 +4455,9 @@ A periodic probe can miss readiness between its last check and the deadline.
 Use [R05](#r05-bounded-work-must-also-make-progress)'s waiter protocol to recheck
 the actual condition on a transition, retaining the original deadline and bounded
 fallback. A snapshot taken after timeout is diagnostic evidence, not success.
+Separate dev-server transforms from interaction deadlines. For screenshot
+staging, prepare only the encoder module on the test server. Keep the real
+browser worker, clipboard gesture, image preview and original deadline.
 Screenshot dismissal acceptance uses a browser-local MutationObserver under its
 original five-second monotonic deadline, instead of driver-side count polling.
 The [screenshot confirmation observer](../frontend/e2e/helpers/screenshot-confirmation.ts)

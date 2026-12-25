@@ -143,10 +143,11 @@ jobs:
         run: >-
           node --input-type=module -e
           'import { writeFileSync } from "node:fs";
-          writeFileSync("coverage/shard.json", JSON.stringify({ sourceSha: process.env.SOURCE_SHA, shard: Number(process.env.SHARD), total: 4 }));'
+          writeFileSync("coverage/shard.json", JSON.stringify({ sourceSha: process.env.SOURCE_SHA, shard: Number(process.env.SHARD), total: Number(process.env.SHARD_TOTAL) }));'
         env:
           SOURCE_SHA: ${{ github.sha }}
           SHARD: ${{ matrix.shard }}
+          SHARD_TOTAL: ${{ inputs.shard_total }}
       - name: Upload Linux coverage parts
         if: runner.os == 'Linux'
         uses: actions/upload-artifact@v7

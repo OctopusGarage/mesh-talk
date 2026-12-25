@@ -28,7 +28,21 @@ async function fixture(t) {
 
 test("all shard coverage survives collection and the real LCOV merge", async t => {
   const f = await fixture(t);
+  // Exercise the actual producer, not just metadata synthesized by fixture().
+  const workflow = await readFile(new URL("../../.github/workflows/ui-shards.yml", import.meta.url), "utf8");
+  const step = workflow.split("      - name: Record Linux coverage identity")[1].split("\n      - name:")[0];
+  const script = step.match(/node --input-type=module -e\s+'([^']+)'/u)?.[1];
+  assert.ok(script);
   await mkdir(f.output, { recursive: true });
+  for (let shard = 1; shard <= 5; shard++) {
+    const producer = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
+      cwd: f.root, encoding: "utf8",
+      env: { ...process.env, SOURCE_SHA: sha, SHARD: String(shard), SHARD_TOTAL: "5" },
+    });
+    assert.equal(producer.status, 0, producer.stderr);
+    await writeFile(path.join(f.input, `ui-coverage-${shard}-2/shard.json`), await readFile(path.join(f.root, "coverage/shard.json")));
+  }
+  assert.ok(step.includes("SHARD_TOTAL: ${{ inputs.shard_total }}"));
   await writeFile(path.join(f.output, "stale.json"), "{}");
   const result = f.run();
   assert.equal(result.status, 0, result.stderr);

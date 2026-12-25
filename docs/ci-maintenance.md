@@ -747,6 +747,12 @@ installation and report upload. Measure those costs against the slowest shard.
 The Linux Firefox job opts into two workers sharing one Vite server. Keep every
 isolated browser context, per-test trace and the complete core or extended
 inventory. Other portable invocations default to one worker.
+Before Firefox screenshot cases, prepare the Vite encoder transform with an
+isolated API request. The browser still requests and executes the real worker.
+Keep the five-second staging assertion and clipboard checks intact.
+Linux coverage producers record the same shard total passed to the runner.
+Execute the workflow writer through collection and LCOV merge when changing
+the matrix. Synthetic manifests alone cannot detect a stale producer total.
 Desktop browsers inherit the reusable workflow's four-slot per-OS limit; preserve
 Health and both WebKit execution partitions before the macOS burst. The Ubuntu
 WebKit evidence collector runs alongside Chromium and remains a final acceptance

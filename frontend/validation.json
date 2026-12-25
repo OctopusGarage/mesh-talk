@@ -1103,7 +1103,7 @@
         ]
       },
       "escalation": [
-        "Run screenshot browser scenarios in Chromium and WebKit; mocked focus loss does not establish native fullscreen restoration behavior. Verify pasting a confirmed cropped/annotated PNG into another native app on supported desktop platforms."
+        "Run screenshot browser scenarios in Chromium, WebKit and Firefox. Firefox prepares only the Vite worker transform before the real clipboard gesture and timed staging. Verify the pending image and explicit send in both capture modes; mocked focus loss does not establish native fullscreen restoration behavior. Verify pasting a confirmed cropped/annotated PNG into another native app on supported desktop platforms."
       ]
     },
     {
