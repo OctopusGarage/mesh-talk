@@ -938,6 +938,14 @@ exchanges and recipient confirmation under comparable load before expanding
 another office. A larger budget cannot guarantee convergence across offices
 with different retained sets.
 
+For an active [conditional inventory](network/post-office-federation.md#unchanged-federation-refreshes)
+with a changed stamp, recheck at most 16 additional commit ordinals once
+before staging the selected page. Keep the existing session, deadline and
+mailbox limits. No extra frames, persistent state, startup scan or idle
+work are needed. Exercise the same-mailbox race over TCP, a different
+mailbox and a 17-commit gap. Measure consecutive sends in each direction
+separately from single messages and offline recovery.
+
 For active indexed federation, bound the requester to four Followup frames
 per Have exchange. Each frame retains the existing 512-event, wire-size and
 4 MiB allocation accounting limits. This allows up to 16 MiB of selected

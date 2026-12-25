@@ -498,7 +498,7 @@ impl IndexedRelayEndpoint {
         if let Some(proof) = proof
             && let Some(ids) = &proof.subset
         {
-            if !self.stamp_matches(proof.local)? {
+            if !self.can_stage_subset(proof, ids)? {
                 return Err(LogError::StaleCursor.into());
             }
             let entries =

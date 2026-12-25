@@ -199,6 +199,33 @@ impl IndexedRelayEndpoint {
     pub(super) fn stamp_matches(&self, stamp: Option<Stamp>) -> Result<bool, IndexedRelayError> {
         Ok(stamp.is_some() && self.conditional_stamp()? == stamp)
     }
+    /// A later append to an agreed mailbox changes its digest but not the
+    /// selection. Stage the current view only. Completion must still validate
+    /// the original stamps, so this cannot publish a new equality proof.
+    pub(super) fn can_stage_subset(
+        &self,
+        proof: &ProofContext,
+        ids: &[ConversationId],
+    ) -> Result<bool, IndexedRelayError> {
+        let (Some(offered), Some((current, checkpoint))) =
+            (proof.local, self.conditional_snapshot()?)
+        else {
+            return Ok(false);
+        };
+        if current == offered {
+            return Ok(true);
+        }
+        let Some(base) = proof.checkpoint else {
+            return Ok(false);
+        };
+        Ok(self
+            .office
+            .state
+            .inventory_append_tail(base, checkpoint, MAX_MAILBOXES_PER_EXCHANGE)?
+            .is_some_and(|changed| {
+                !changed.is_empty() && changed.iter().all(|id| ids.contains(id))
+            }))
+    }
     pub(super) async fn sync_conditional(
         &self,
         addr: SocketAddr,

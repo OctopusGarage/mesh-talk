@@ -829,6 +829,12 @@ a network wait or substitute it for logical alias resolution. Test each
 marker independently on a warm attempt and reject cross-host matches in
 `group_file_warm_offer_rechecks_both_local_marks_in_one_read`.
 For a batched transfer, count inventory exchanges and payload frames separately.
+When a selection crosses a network wait, distinguish the evidence required
+to transfer selected data from the evidence required to certify convergence.
+Inject an append between selection and staging. Verify the exact durable IDs,
+reject an expanded selection, and require fresh confirmation before skipping
+the next comparison. The [federation regressions](../crates/mesh-talk-core/src/postoffice/federation/indexed/conditional/tail.rs)
+exercise both boundaries.
 Disconnect the receiver after a committed prefix, then check exact missing IDs,
 order and reservation release on reconnect in
 `budgeted_federation_reconciles_chunk_frames_in_bounded_bursts_after_disconnect`.

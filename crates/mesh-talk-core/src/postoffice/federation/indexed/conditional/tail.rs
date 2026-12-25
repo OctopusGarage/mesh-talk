@@ -132,6 +132,130 @@ mod fallback_tests {
     use super::super::super::conditional_tests::{pair_fixture, pair_round};
     use super::super::super::tests::{opaque_event, prepare};
     use super::*;
+    use crate::eventlog::sync::network::NetworkSyncStore;
+
+    #[tokio::test]
+    async fn selected_tail_keeps_a_second_append_in_the_same_mailbox_without_certifying_it() {
+        let pair = pair_fixture();
+        assert_eq!(pair_round(&pair).await.unwrap(), 0);
+        let sender = DeviceIdentity::generate();
+        let recipient = DeviceIdentity::generate();
+        let first = opaque_event(1, &sender, &recipient);
+        let second = opaque_event(2, &sender, &recipient);
+        let mailbox = first.conversation_id;
+        let ids = [first.id, second.id];
+        assert_eq!(mailbox, second.conversation_id);
+        let local = pair.local.clone();
+        local.office.state.record(&first, unix_now(), None).unwrap();
+        prepare(&local.office);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let expected = pair.server.public();
+        let remote = pair.remote.clone();
+        let server = async {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut channel = SecureChannel::accept(stream, &pair.server).await.unwrap();
+            assert_eq!(channel.recv().await.unwrap(), REQUEST_V5);
+            send_frame(&mut channel, SUPPORTED).await.unwrap();
+            let requester = receive_offer(&mut channel).await.unwrap();
+            let (stamp, checkpoint) = remote.conditional_snapshot().unwrap().unwrap();
+            send_frame(&mut channel, &encode_offer(Some(stamp)))
+                .await
+                .unwrap();
+            let offered = decode(&channel.recv().await.unwrap()).unwrap().unwrap();
+            let peer = channel.peer_identity().clone();
+            let answer = remote
+                .append_offer(&peer, Some(checkpoint))
+                .unwrap()
+                .unwrap();
+            let subset = agreed(&offered, &answer).unwrap();
+            assert_eq!(subset, vec![mailbox]);
+            // The requester has sent its proposal but cannot stage the page yet.
+            local
+                .office
+                .state
+                .record(&second, unix_now(), None)
+                .unwrap();
+            prepare(&local.office);
+            assert!(!local.stamp_matches(requester).unwrap());
+            send_frame(&mut channel, &encode(&answer)).await.unwrap();
+            let proof = ProofContext {
+                peer,
+                local: Some(stamp),
+                remote: requester,
+                checkpoint: Some(checkpoint),
+                subset: Some(subset),
+            };
+            remote
+                .serve_inventory_on(&mut channel, REQUEST_V4, Instant::now(), Some(&proof))
+                .await
+        };
+        let client = local.sync_with_relay_checked(addr, &pair.client, &expected);
+        let (moved, served) = tokio::join!(client, server);
+        assert_eq!(moved.unwrap(), 1);
+        served.unwrap();
+        for id in ids {
+            assert!(remote.office.durable_have(&mailbox, &id).unwrap());
+        }
+        prepare(&remote.office);
+        assert!(
+            !local
+                .conditional
+                .may_skip(&expected, local.conditional_stamp().unwrap())
+        );
+        assert_eq!(pair_round(&pair).await.unwrap(), 0);
+        assert!(
+            local
+                .conditional
+                .may_skip(&expected, local.conditional_stamp().unwrap())
+        );
+    }
+
+    #[test]
+    fn a_selected_tail_cannot_expand_to_another_mailbox_or_skip_an_unbounded_gap() {
+        let pair = pair_fixture();
+        let sender = DeviceIdentity::generate();
+        let recipient = DeviceIdentity::generate();
+        let first = opaque_event(1, &sender, &recipient);
+        let office = &pair.local.office;
+        let record = |event: &crate::eventlog::Event| {
+            office.state.record(event, unix_now(), None).unwrap();
+        };
+        record(&first);
+        prepare(office);
+        let (stamp, checkpoint) = pair.local.conditional_snapshot().unwrap().unwrap();
+        let proof = ProofContext {
+            peer: pair.server.public(),
+            local: Some(stamp),
+            remote: pair.remote.conditional_stamp().unwrap(),
+            checkpoint: Some(checkpoint),
+            subset: Some(vec![first.conversation_id]),
+        };
+        let selected = |p: &ProofContext| {
+            pair.local
+                .can_stage_subset(p, &[first.conversation_id])
+                .unwrap()
+        };
+        assert!(selected(&proof));
+        for n in 2..=LIMIT + 1 {
+            record(&opaque_event(n as u64, &sender, &recipient));
+        }
+        prepare(office);
+        assert!(selected(&proof));
+        let (stamp, checkpoint) = pair.local.conditional_snapshot().unwrap().unwrap();
+        record(&opaque_event((LIMIT + 2) as u64, &sender, &recipient));
+        prepare(office);
+        assert!(!selected(&proof));
+        let next = ProofContext {
+            local: Some(stamp),
+            checkpoint: Some(checkpoint),
+            ..proof
+        };
+        assert!(selected(&next));
+        record(&opaque_event(1, &sender, &DeviceIdentity::generate()));
+        prepare(office);
+        assert!(!selected(&next));
+    }
 
     #[tokio::test]
     async fn delayed_proof_publication_and_diverging_base_require_current_comparison() {

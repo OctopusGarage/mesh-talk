@@ -2317,6 +2317,11 @@ one round trip in an empty loopback exchange but did not establish a
 delivery improvement across sites. Compare recipient and receipt timings
 separately before changing the ordering again.
 
+Keep a negotiated mailbox selection usable across a bounded append to its
+existing members. A delivery can progress even when the original comparison
+can no longer certify equality. The [conditional inventory rules](network/post-office-federation.md#unchanged-federation-refreshes)
+keep both completion stamps fixed and reject any expansion of the selection.
+
 Measure [relay activity](network/post-office-federation.md#opt-in-ingestion-observation)
 at completed rounds and committed maintenance steps. A managed observation
 uses two snapshots in the existing loop so operators can separate warmup

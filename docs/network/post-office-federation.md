@@ -393,6 +393,15 @@ noncontiguous tail, retirement, changed origin, larger backlog or unsupported
 peer uses the full comparison. Restart and cancellation retain the normal
 recovery and custody checks.
 
+An append can race the selection while a peer waits for the reply. Before
+staging a nonempty agreed subset, a changed stamp permits one bounded
+recheck from the offered checkpoint. The same contiguous append, visibility
+and expiry conditions apply. There must be at least one changed federated
+mailbox and every such mailbox must already be in the agreed set. The current
+view still checks the commit and cached digests transactionally. Neither side
+may replace the offered stamps for the final equality check. A later round
+must confirm convergence.
+
 Negotiated V6 federation permits sequential inventory rounds on a bounded set
 of authenticated connections. Active and retained outbound federation work share
 eight slots. A socket expires after 60 idle seconds, five minutes of total life,
