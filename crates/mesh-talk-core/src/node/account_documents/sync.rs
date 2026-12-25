@@ -170,7 +170,7 @@ pub(in crate::node) struct DocumentSyncCursor {
     personal_required: bool,
     pub(in crate::node) retry_at: Option<Instant>,
     admission_deferrals: u8,
-    optional_close_retried: bool,
+    page_close_retried: bool,
     page_completed: bool,
     last_failure_at: Option<Instant>,
     // A failed initial Control negotiation owns no continuation or page bytes.
@@ -212,7 +212,7 @@ impl Default for DocumentSyncCursor {
             personal_required: false,
             retry_at: None,
             admission_deferrals: 0,
-            optional_close_retried: false,
+            page_close_retried: false,
             page_completed: false,
             last_failure_at: None,
             failed_control_negotiation_started_at: None,
@@ -482,16 +482,18 @@ impl DocumentSyncCursor {
         self.pending = true;
         self.up_to_date = false;
     }
-    // One lost session during the optional sweep does not establish that
-    // reactions, recalls or custody are unsupported. Keep the exact page.
-    fn retry_optional_close(&mut self, version: u8) -> bool {
-        if self.scope != DocumentSyncScope::Optional
-            || !matches!(version, 2 | 3)
-            || self.optional_close_retried
+    // One lost session before the first header is weak evidence of a legacy
+    // peer. Preserve the exact page on isolated lanes, not mixed-version probes.
+    fn retry_page_close(&mut self, version: u8) -> bool {
+        if self.page_close_retried
+            || !matches!(
+                (self.scope, version),
+                (DocumentSyncScope::Optional, 2 | 3) | (DocumentSyncScope::Directory, 4)
+            )
         {
             return false;
         }
-        self.optional_close_retried = true;
+        self.page_close_retried = true;
         self.pending = true;
         self.up_to_date = false;
         self.retry_at = Some(Instant::now() + Duration::from_millis(250));
@@ -1049,11 +1051,11 @@ impl Node {
         let operation_digest = cursor.operation_digest;
         let had_continuation = cursor.after.is_some();
         let attempted_at = Instant::now();
-        let retried_close = cursor.optional_close_retried;
+        let retried_close = cursor.page_close_retried;
         let result = self.pull_document_exchange(peer, cursor).await;
         if result.is_ok() {
-            cursor.optional_close_retried = false;
-        } else if !retried_close && cursor.optional_close_retried {
+            cursor.page_close_retried = false;
+        } else if !retried_close && cursor.page_close_retried {
             return result;
         }
         if result
@@ -1293,7 +1295,7 @@ impl Node {
                     && request.version >= 2
                     && exchange_closed(domain, &error)
                 {
-                    if cursor.retry_optional_close(request.version) {
+                    if cursor.retry_page_close(request.version) {
                         return Err(error);
                     }
                     if request.version == 6 {
@@ -1353,7 +1355,7 @@ impl Node {
                         && request.version >= 2
                         && pre_reply_close
                     {
-                        if records == 0 && cursor.retry_optional_close(request.version) {
+                        if records == 0 && cursor.retry_page_close(request.version) {
                             return Err(failure());
                         }
                         if request.version == 6 {
@@ -2118,6 +2120,62 @@ mod group_control_tests {
                 protected, before,
                 "partial/upgrade/admission/authentication failures retain their exact checkpoint"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn directory_retries_one_headerless_close_before_inventory_cooldown() {
+        for recover in [false, true] {
+            let mut fixture = UpgradeFixture::inbound_only().await;
+            let mut cursor = DocumentSyncCursor::directory();
+            let domain = cursor.domain;
+            cursor.digests[domain] = [7; 32];
+            for turn in 0..2 {
+                if turn == 1 && recover {
+                    fixture
+                        .target
+                        .pull_account_documents_page(&fixture.peer, &mut cursor)
+                        .await
+                        .unwrap();
+                    assert!(cursor.page_completed && !cursor.inventory_upgrade);
+                    break;
+                }
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let mut peer = fixture.peer.clone();
+                peer.addr = listener.local_addr().unwrap();
+                let before = Instant::now();
+                let (result, body) = tokio::join!(
+                    fixture
+                        .target
+                        .pull_account_documents_page(&peer, &mut cursor),
+                    async {
+                        let (_, body) = receive_document_request(&fixture.source, listener).await;
+                        body
+                    }
+                );
+                assert!(result.is_err());
+                let request: DocumentRequest = serde_json::from_slice(&body).unwrap();
+                assert_eq!(request.domain, AccountDocumentDomain::GroupInventory);
+                assert_eq!(request.version, 4);
+                if turn == 0 {
+                    assert!(cursor.pending && !cursor.inventory_upgrade);
+                    assert_eq!(cursor.domain, domain);
+                    assert_eq!(cursor.digests[domain], [7; 32]);
+                    let delay = Duration::from_millis(250);
+                    assert!(
+                        (before + delay..=Instant::now() + delay)
+                            .contains(&cursor.retry_at.unwrap())
+                    );
+                    assert!(!cursor.begin_refresh());
+                    cursor.retry_at = Some(Instant::now());
+                } else {
+                    assert!(cursor.inventory_upgrade);
+                    assert!(
+                        cursor.inventory_retry_at.unwrap() >= before + Duration::from_secs(300)
+                    );
+                }
+            }
+            fixture.stop_provider().await;
         }
     }
 

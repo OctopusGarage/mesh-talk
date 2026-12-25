@@ -29,6 +29,11 @@ after local pressure. A second denial waits five seconds. A successful page,
 route replacement or policy change restores the allowance. No new task,
 startup read or idle timer is needed.
 
+For the dedicated Directory cursor, a v4 transport close before the first
+header permits one more page turn after 250 ms on the existing worker deadline.
+A second close retains the five-minute compatibility cooldown. A successful
+page restores the allowance. No extra idle work, worker or timer is needed.
+
 ## Preserve interactive send and receive capacity
 
 Keep the [TCP reservations](network-design-reference.md#8-resource-budgets-compatibility-and-performance)

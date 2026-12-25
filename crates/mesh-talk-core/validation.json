@@ -2276,6 +2276,10 @@
             "join_history_round_trip_over_noise_loopback_preserves_silent_provenance",
             "failed_group_repair_does_not_revisit_a_quiet_group_before_its_deadline",
             "local_channel_owner_notify_advances_local_work_without_restarting_held_remote",
+            "directory_retries_one_headerless_close_before_inventory_cooldown",
+            "directory_admission_bounds_inventory_retries_then_preserves_backoff",
+            "group_inventory_worker_shares_two_legacy_groups_without_owner_and_survives_restart",
+            "group_inventory_worker_keeps_directory_when_all_optional_categories_are_off",
             "group_inventory_publication_progresses_while_unrelated_peer_sync_is_held"
           ]
         }

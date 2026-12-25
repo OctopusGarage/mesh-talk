@@ -1823,6 +1823,13 @@ inventory gets a second short local admission retry (500 ms after the first
 250 ms delay). Sustained pressure returns to five seconds on the same cursor.
 A wake cannot reset the counter or add a worker.
 
+Distinguish a closed transport before the first inventory header from
+local admission pressure. Exercise a real authenticated Directory request,
+close it before the header and require the same page and digest to survive.
+Verify both recovery and repeated closure with
+`directory_retries_one_headerless_close_before_inventory_cooldown`. Keep the
+mixed-version fallback test and the eight-second sibling delivery bounds.
+
 Keep count, byte, task and concurrency budgets intact. Fair scheduling does not
 guarantee a successful write into a full store, justify eviction of durable intent
 or permit increasing capacity without reviewing consumers.

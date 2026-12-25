@@ -13,6 +13,13 @@ have an ADR in `docs/adr/`.
 See the [ADR index](adr/README.md) for the small set of decisions promoted to
 long-term records.
 
+## Retry an interrupted Directory page once
+
+A lost v4 session can hide a newly published inventory from a current sibling
+for the entire legacy cooldown. Keep one bounded retry on the dedicated
+[Directory cursor](performance-requirements.md#bound-recovery-after-scoped-changes).
+Mixed-version probes retain their existing fallback order.
+
 ## Distinguish Wake acknowledgement from Control eligibility
 
 An authenticated Wake can arrive while the requester is still cooling down.
