@@ -881,6 +881,13 @@ scenario checks that two listeners bind to the resulting downstream grant.
 
 ## R05: Bounded work must also make progress
 
+When racing transfers, identify what each success proves before cancelling
+the other work. A storage acknowledgement can arrive before the transfer
+most likely to reach the recipient. In the delivery worker,
+`relay_custody_preserves_only_an_inflight_origin_for_a_bounded_turn`
+checks both early cancellation and the upper limit on retaining a stalled
+transfer. Preserve the outer deadline and prohibit new work after success.
+
 Normalize storage markers before using counters for scheduling. A pending
 test notification uses a negative marker until the first send. The
 [office alert test](../services/public-post-office/custody.test.mjs) checks

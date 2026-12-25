@@ -17,7 +17,9 @@ long-term records.
 
 For a targeted send, publishing office-local history first delayed the only
 copy that can reach another office. Use [route-aware mailbox ordering](network-design-reference.md#incremental-opaque-mailbox-synchronization)
-within the existing worker. In [federation](network/post-office-federation.md),
+within the existing worker. When the recipient registers directly at a
+different office, [give its upload a bounded chance to finish](network-design-reference.md#c-relay-preference-failover-and-partitions)
+even if a closer office confirms custody first. In [federation](network/post-office-federation.md),
 give one recent local mismatch an early turn without advancing the fair cursor.
 Keep [scoped send status](features/bot-integrations.md#send-retry-and-inspect-acceptance)
 separate from both local acceptance and post-office custody.

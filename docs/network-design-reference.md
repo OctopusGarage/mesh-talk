@@ -1056,6 +1056,15 @@ alternatives; existing upload concurrency races two attempts so a silent relay
 cannot monopolize progress. Source presentation and communication selection
 remain independent; no per-message path UI is added.
 
+For a relay-only device with bridge discovery enabled, an unexpired zero-hop
+introduction can move its reporting office into the second upload slot within
+the chosen batch. Keep the ranked leader and all permission and cooldown
+checks. After the first positive custody result, only an outstanding attempt
+to this origin may continue for up to 750 ms under the original deadline.
+Start no further attempts after custody. A confirmed recipient receipt can
+still cancel the operation. This rule covers both messages and the signed
+receipts traveling back to their senders.
+
 A failed operation can try R. If R has a surviving trusted path to Q, recipient delivery can progress; otherwise local/relay custody waits. A recipient may need to drain alternative known relays after the preference returns because copies can remain on a fallback. Subsequent operations can favor P again; this is per-operation recovery, not a centralized primary-election protocol or guaranteed instantaneous health convergence.
 
 An alternate relay that accepts ciphertext has demonstrated custody only. It has not demonstrated an onward route, recipient admission or confirmation. Retrying P/R must not create duplicate user-visible events.

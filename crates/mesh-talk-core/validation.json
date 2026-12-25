@@ -1479,6 +1479,7 @@
             "private_control_receipt_obeys_current_permission_and_queued_account_binding",
             "receiver_write_failure_keeps_plaintext_intent_until_restart_and_no_early_receipt",
             "node::route_timing::tests::",
+            "relay_custody_preserves_only_an_inflight_origin_for_a_bounded_turn",
             "targeted_relay_rank_balances_origin_distance_and_responsiveness",
             "recipient_introduction_respects_preference_and_prioritizes_shared_fallback",
             "responsive_relay_order_preserves_preference_and_avoids_failed_paths",

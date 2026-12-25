@@ -694,6 +694,60 @@ impl Drop for ObservationAttempt {
 #[path = "delivery_file.rs"]
 mod delivery_file;
 
+/// Keep the ranked leader. A fresh zero-hop introduction can move only
+/// within this turn's already selected alternatives, never across batches.
+fn upload_origin(
+    recipient: &crate::discovery::roster::PeerRecord,
+    candidates: &mut [crate::discovery::roster::PeerRecord],
+    now: std::time::Instant,
+) -> Option<usize> {
+    use crate::discovery::roster::RouteSource;
+    if recipient.has_direct_route() || candidates.len() < 2 {
+        return None;
+    }
+    let index = candidates.iter().position(|relay| {
+        recipient.presence_routes(now).any(|(route, _, _)| {
+            route.source == RouteSource::PostOffice
+                && route.addr == relay.addr
+                && route.origin_hops == Some(0)
+        })
+    })?;
+    if index > 1 {
+        candidates[1..=index].rotate_right(1);
+    }
+    Some(index.min(1))
+}
+
+/// A nearby office may finish before the recipient's own office receives
+/// the first frame. Give only that already admitted transfer a short grace
+/// period. The parent still owns cancellation and its original deadline.
+async fn race_custody(
+    attempts: impl Iterator<Item = impl Future<Output = bool>>,
+    mut origin: Option<usize>,
+) -> bool {
+    use futures_util::{StreamExt, stream::FuturesUnordered};
+    let mut attempts = attempts
+        .enumerate()
+        .map(|(index, attempt)| async move { (index, attempt.await) });
+    let mut running: FuturesUnordered<_> = attempts.by_ref().take(2).collect();
+    while let Some((index, held)) = running.next().await {
+        if origin == Some(index) {
+            origin = None;
+        }
+        if held {
+            if origin.is_some() && !running.is_empty() {
+                let _ = tokio::time::timeout(std::time::Duration::from_millis(750), running.next())
+                    .await;
+            }
+            return true;
+        }
+        if let Some(next) = attempts.next() {
+            running.push(next);
+        }
+    }
+    false
+}
+
 impl Node {
     /// Best-effort foreground demand. The worker owns authorization and IO.
     pub fn request_dm_repair(&self, account: &str, device: &str) {
@@ -2395,100 +2449,104 @@ impl Node {
         {
             return false;
         }
-        let candidates = {
+        let (candidates, recipient) = {
             let roster = self.roster.lock().expect("roster lock not poisoned");
-            self.post_office_candidates_for(&roster, &destination.device)
+            let recipient = roster
+                .get(&destination.device.user_id())
+                .filter(|peer| peer.public == destination.device)
+                .cloned();
+            (
+                self.post_office_candidates_for(&roster, &destination.device),
+                recipient,
+            )
         };
-        use futures_util::StreamExt;
         let scope = format!("upload:{}", destination.device.user_id());
-        let candidates = self.relay_candidate_batch(&scope, candidates);
+        let mut candidates = self.relay_candidate_batch(&scope, candidates);
+        let origin = recipient
+            .as_ref()
+            .filter(|_| self.bridge_directory_allowed())
+            .and_then(|peer| upload_origin(peer, &mut candidates, std::time::Instant::now()));
         let generation = self
             .privacy
             .generation
             .load(std::sync::atomic::Ordering::SeqCst);
-        let attempts = futures_util::stream::iter(candidates)
-            .map(|po| async move {
-                if po.public == self.identity.public()
-                    || !self.relay_send_allowed(&po.public)
-                    || !self.relay_retry_due(&po.public)
-                {
-                    return false;
-                }
-                let result = self
-                    .adaptive_control_timeout(&po.public, async {
-                        for fresh in [false, true] {
-                            let started = std::time::Instant::now();
-                            let dial = if fresh {
-                                self.privacy_dial_with_admission(
-                                    po.addr,
-                                    &po.public,
-                                    super::session_pool::AuthenticationAdmission::RouteProgress,
-                                )
-                                .await
-                                .map(|channel| (channel, false))
-                            } else {
-                                self.privacy_delivery_sync_dial_with_reuse(po.addr, &po.public)
-                                    .await
-                            };
-                            let (mut channel, reused) = dial.map_err(SessionError::Transport)?;
-                            if !self.delivery_destination_allowed(destination)
-                                || !self.relay_send_allowed(&po.public)
-                                || !self
-                                    .delivery
-                                    .lock()
-                                    .expect("delivery lock not poisoned")
-                                    .contains_work_event(destination.event.id)
-                            {
-                                return Err(SessionError::ResourceUnavailable);
-                            }
-                            if channel.peer_announcement().is_some_and(|p| {
-                                po.account_id.is_some() && p.account_id() != po.account_id
-                            }) {
-                                return Err(SessionError::UnexpectedMessage);
-                            }
-                            let exchange = self
-                                .confirm_history_relay_custody(
-                                    &mut channel,
-                                    &destination.device,
-                                    destination.event.conversation_id,
-                                    destination.event.id,
-                                )
-                                .await;
-                            match exchange {
-                                Ok(held) => {
-                                    self.observe_control_exchange(&channel, started);
-                                    if held {
-                                        self.recycle_sync_channel(channel);
-                                    }
-                                    if held
-                                        && (!self.delivery_destination_allowed(destination)
-                                            || !self.relay_send_allowed(&po.public))
-                                    {
-                                        return Err(SessionError::ResourceUnavailable);
-                                    }
-                                    return Ok(held);
-                                }
-                                Err(error)
-                                    if reused
-                                        && super::session_pool::retryable_sync_error(&error) => {}
-                                Err(error) => return Err(error),
-                            }
-                        }
-                        Ok(false)
-                    })
-                    .await
-                    .unwrap_or(Ok(false));
-                if matches!(result, Ok(true)) {
-                    self.observe_exact_relay_custody(destination, &po.public, generation);
-                }
-                self.record_relay_attempt_result(&po.public, result.as_ref().copied())
-            })
-            .buffer_unordered(2);
-        tokio::pin!(attempts);
-        while let Some(held) = attempts.next().await {
-            if held {
-                return true;
+        let attempts = candidates.into_iter().map(|po| async move {
+            if po.public == self.identity.public()
+                || !self.relay_send_allowed(&po.public)
+                || !self.relay_retry_due(&po.public)
+            {
+                return false;
             }
+            let result = self
+                .adaptive_control_timeout(&po.public, async {
+                    for fresh in [false, true] {
+                        let started = std::time::Instant::now();
+                        let dial = if fresh {
+                            self.privacy_dial_with_admission(
+                                po.addr,
+                                &po.public,
+                                super::session_pool::AuthenticationAdmission::RouteProgress,
+                            )
+                            .await
+                            .map(|channel| (channel, false))
+                        } else {
+                            self.privacy_delivery_sync_dial_with_reuse(po.addr, &po.public)
+                                .await
+                        };
+                        let (mut channel, reused) = dial.map_err(SessionError::Transport)?;
+                        if !self.delivery_destination_allowed(destination)
+                            || !self.relay_send_allowed(&po.public)
+                            || !self
+                                .delivery
+                                .lock()
+                                .expect("delivery lock not poisoned")
+                                .contains_work_event(destination.event.id)
+                        {
+                            return Err(SessionError::ResourceUnavailable);
+                        }
+                        if channel.peer_announcement().is_some_and(|p| {
+                            po.account_id.is_some() && p.account_id() != po.account_id
+                        }) {
+                            return Err(SessionError::UnexpectedMessage);
+                        }
+                        let exchange = self
+                            .confirm_history_relay_custody(
+                                &mut channel,
+                                &destination.device,
+                                destination.event.conversation_id,
+                                destination.event.id,
+                            )
+                            .await;
+                        match exchange {
+                            Ok(held) => {
+                                self.observe_control_exchange(&channel, started);
+                                if held {
+                                    self.recycle_sync_channel(channel);
+                                }
+                                if held
+                                    && (!self.delivery_destination_allowed(destination)
+                                        || !self.relay_send_allowed(&po.public))
+                                {
+                                    return Err(SessionError::ResourceUnavailable);
+                                }
+                                return Ok(held);
+                            }
+                            Err(error)
+                                if reused && super::session_pool::retryable_sync_error(&error) => {}
+                            Err(error) => return Err(error),
+                        }
+                    }
+                    Ok(false)
+                })
+                .await
+                .unwrap_or(Ok(false));
+            if matches!(result, Ok(true)) {
+                self.observe_exact_relay_custody(destination, &po.public, generation);
+            }
+            self.record_relay_attempt_result(&po.public, result.as_ref().copied())
+        });
+        if race_custody(attempts, origin).await {
+            return true;
         }
         if self.public_mailbox.get().is_some()
             && let Ok(Some(_expiry)) = tokio::time::timeout(
@@ -5227,6 +5285,38 @@ mod diagnostic_tests {
         );
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn relay_custody_preserves_only_an_inflight_origin_for_a_bounded_turn() {
+        use std::time::Duration;
+        use tokio::time::{Instant, sleep};
+        let ms = Duration::from_millis;
+        for (origin, delay, expected) in [
+            (Some(1), 200, 200),
+            (Some(1), 10_000, 760),
+            (Some(0), 10_000, 10),
+            (None, 10_000, 10),
+        ] {
+            let start = Instant::now();
+            let calls = std::sync::atomic::AtomicUsize::new(0);
+            let counter = &calls;
+            let attempts = [10, delay, 1].into_iter().map(|n| async move {
+                counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                sleep(ms(n)).await;
+                true
+            });
+            assert!(super::race_custody(attempts, origin).await);
+            assert_eq!(start.elapsed(), ms(expected));
+            assert_eq!(
+                calls.into_inner(),
+                2,
+                "never start a third relay after custody"
+            );
+        }
+        let attempts = [false, false, true].into_iter().map(std::future::ready);
+        assert!(super::race_custody(attempts, Some(1)).await);
+        assert!(!super::race_custody([std::future::ready(false)].into_iter(), None).await);
+    }
+
     #[tokio::test]
     async fn targeted_relay_rank_balances_origin_distance_and_responsiveness() {
         use crate::discovery::Announce;
@@ -5268,6 +5358,22 @@ mod diagnostic_tests {
             roster.set_directory_origin_hops(&peer.user_id, addr, 1, Some(hops));
         }
 
+        let recipient = roster.get(&peer.user_id).unwrap();
+        let mut batch = node.post_office_candidates_for(&roster, &peer.public());
+        batch.reverse();
+        let mut other = batch[0].clone();
+        other.addr = "127.0.0.1:5003".parse().unwrap();
+        other.public = DeviceIdentity::generate().public();
+        batch.insert(1, other);
+        let now = std::time::Instant::now();
+        assert_eq!(
+            super::upload_origin(recipient, &mut batch, now + Duration::from_secs(20)),
+            None
+        );
+        assert_eq!(batch[2].public, near.public());
+        assert_eq!(super::upload_origin(recipient, &mut batch, now), Some(1));
+        assert_eq!(batch[0].public, far.public());
+        assert_eq!(batch[1].public, near.public());
         let first = || {
             node.post_office_candidates_for(&roster, &peer.public())[0]
                 .public
