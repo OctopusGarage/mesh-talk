@@ -39,6 +39,31 @@ filter = 'package(=mesh-talk-core) & test(=node::account_group::tests::selected_
 priority = 100
 threads-required = 4
 
+# Keep multi-device setup, file retirement and control exchanges clear of competing peer rigs.
+[[profile.default.overrides]]
+platform = 'cfg(target_os = "linux")'
+filter = 'package(=mesh-talk) & test(=contact_policy::native_mesh_tests::registered_hide_keeps_real_multi_device_delivery_and_restart_history)'
+priority = 100
+threads-required = 4
+
+[[profile.default.overrides]]
+platform = 'cfg(target_os = "linux")'
+filter = 'package(=mesh-talk-core) & test(=node::account_group::tests::files::retired_file_copy_cannot_publish_a_prepared_managed_cache)'
+priority = 100
+threads-required = 4
+
+[[profile.default.overrides]]
+platform = 'cfg(target_os = "linux")'
+filter = 'package(=mesh-talk-core) & test(=node::account_group::tests::simple_controls::legacy_reference_owner_policy_and_dissolve_commit_real_source_effects_over_noise)'
+priority = 100
+threads-required = 4
+
+[[profile.default.overrides]]
+platform = 'cfg(target_os = "linux")'
+filter = 'package(=mesh-talk-core) & test(=node::account_sync::selection_tests::account_wake_requires_fresh_inventory_despite_received_owner_access)'
+priority = 100
+threads-required = 4
+
 # Complete mutation consumers retain the ordinary finite-case backstop.
 # Individual inner assertions stay unchanged; native Nextest owns suite cleanup.
 [profile.mutants]

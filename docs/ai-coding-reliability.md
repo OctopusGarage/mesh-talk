@@ -549,7 +549,11 @@ A capturing window blur listener also sees descendant focus changes and can
 cancel its own operation. Exercise the focus transfer, continued work and
 release in a real browser. Retire the gesture when capture ends, including at
 a deadline. A delayed key release must never stop review, retries or a later
-take. See [voice input](../frontend/e2e/voice-message.spec.ts).
+take. When checking recording restoration, capture the first preview duration
+and record a distinguishably longer replacement. The live timer shows whole
+seconds while file metadata rounds elapsed time, so a timer observation cannot
+predict the saved duration. Verify restoration after a failed send too.
+See [voice input](../frontend/e2e/voice-message.spec.ts).
 
 For bridge cursor handoff, stop the subscription, local polls and retry
 chains together. Wait for the admitted storage and network work to retire

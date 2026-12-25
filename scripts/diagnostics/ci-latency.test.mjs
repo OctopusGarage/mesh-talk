@@ -534,7 +534,7 @@ test("the stable UI gate requires coverage merged from all Linux shards", () => 
   assert.match(coverage, /needs: \[linux, unit-coverage, scope\]/);
   assert.match(coverage, /actions\/download-artifact@/);
   assert.match(coverage, /collect-ui-coverage.mjs/);
-  assert.match(coverage, /SOURCE_SHARDS: \$\{\{ vars\.UI_LINUX_SHARD_TOTAL != '' && vars\.UI_LINUX_SHARD_TOTAL \|\| '4' \}\}/);
+  assert.match(coverage, /SOURCE_SHARDS: \$\{\{ vars\.UI_LINUX_SHARD_TOTAL != '' && vars\.UI_LINUX_SHARD_TOTAL \|\| '5' \}\}/);
   assert.match(coverage, /merge-e2e-coverage.mjs/);
   assert.match(ui, /needs: \[linux, coverage, packs, portable-evidence, portable, chromium-extended, firefox-extended, health, scope\]/);
   assert.match(ui, /COVERAGE: \$\{\{ needs.coverage.result \}\}/);
@@ -776,10 +776,14 @@ test("ordinary process hang policy preserves heavy-case margin and dedicated exc
   assert.doesNotMatch(config, /on-timeout\s*=\s*"pass"/u);
 });
 
-for (const name of [
-  "node::account_group::tests::selected_source_control_latency::selected_source_receipt_overtakes_another_siblings_held_control_over_noise",
-  "node::account_group::tests::messages::reference_member_sends_over_noise_without_public_membership_or_optional_history",
-  "node::account_group::tests::selected_same_source_control_latency::same_source_cold_preparation_replaces_a_retired_partial_candidate",
+for (const [pkg, name] of [
+  ["mesh-talk-core", "node::account_group::tests::selected_source_control_latency::selected_source_receipt_overtakes_another_siblings_held_control_over_noise"],
+  ["mesh-talk-core", "node::account_group::tests::messages::reference_member_sends_over_noise_without_public_membership_or_optional_history"],
+  ["mesh-talk-core", "node::account_group::tests::selected_same_source_control_latency::same_source_cold_preparation_replaces_a_retired_partial_candidate"],
+  ["mesh-talk", "contact_policy::native_mesh_tests::registered_hide_keeps_real_multi_device_delivery_and_restart_history"],
+  ["mesh-talk-core", "node::account_group::tests::files::retired_file_copy_cannot_publish_a_prepared_managed_cache"],
+  ["mesh-talk-core", "node::account_group::tests::simple_controls::legacy_reference_owner_policy_and_dissolve_commit_real_source_effects_over_noise"],
+  ["mesh-talk-core", "node::account_sync::selection_tests::account_wake_requires_fresh_inventory_despite_received_owner_access"],
 ]) {
   test(`Linux reserves four slots without changing deadlines for ${name}`, () => {
     const config = readFileSync(new URL("../../.config/nextest.toml", import.meta.url), "utf8");
@@ -789,7 +793,7 @@ for (const name of [
     assert.equal(overrides.length, 1);
     const [entry] = overrides;
     assert.ok(entry.includes(`platform = 'cfg(target_os = "linux")'`));
-    assert.ok(entry.includes(`filter = 'package(=mesh-talk-core) & test(=${name})'`));
+    assert.ok(entry.includes(`filter = 'package(=${pkg}) & test(=${name})'`));
     assert.match(entry, /^priority = 100$/mu);
     assert.match(entry, /^threads-required = 4$/mu);
     assert.doesNotMatch(entry, /retries|slow-timeout|skip/u);

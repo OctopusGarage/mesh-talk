@@ -235,8 +235,8 @@ missing spec-level declaration.
 Windows uses the same `windows-latest` runner as the full suite; Chromium context
 settings match the standalone portable configuration. The collector reopens evidence on Linux with
 an explicit expected source platform, rather than trusting a producer verdict.
-Linux and desktop shards call one reusable `ui-shards.yml` implementation: four
-Linux, sixteen macOS and four Windows runners. Linux coverage depends on its own shards
+Linux and desktop shards call one reusable `ui-shards.yml` implementation: five
+Linux, eight macOS and four Windows runners. Linux coverage depends on its own shards
 and Health, so late desktop scheduling cannot delay that merge. Portable collection
 and final UI acceptance still require both complete groups. One optional job
 renders all three HTML reports outside acceptance.

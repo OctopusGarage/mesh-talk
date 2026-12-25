@@ -617,7 +617,7 @@ of the optional extended-browser jobs. Each OS uses its own producer conclusion:
 skipped producers omit only their own reports; missing or unknown conclusions
 fail. Failed or cancelled admitted producers still render available diagnostics
 before incomplete evidence fails. The collector checks all platform-specific
-current-attempt shards (sixteen macOS, four Linux/Windows); fixing the upstream
+current-attempt shards (eight macOS, five Linux, four Windows); fixing the upstream
 failure and rerunning the selected producers supplies that evidence, rather than
 omitting those OSes.
 
@@ -741,7 +741,12 @@ owner's explicit placement. Record old and selected paths; a different machine's
 faster result does not prove that disk placement caused a prior failure. Preserve
 durability, ordering and deadlines while qualifying the new hosted environment.
 
-Full Chromium uses sixteen macOS partitions and four each on Linux and Windows.
+Full Chromium uses five Linux partitions, eight macOS and four Windows.
+Linux admits five concurrent single-worker jobs. The additional runner repeats
+installation and report upload. Measure those costs against the slowest shard.
+The Linux Firefox job opts into two workers sharing one Vite server. Keep every
+isolated browser context, per-test trace and the complete core or extended
+inventory. Other portable invocations default to one worker.
 Desktop browsers inherit the reusable workflow's four-slot per-OS limit; preserve
 Health and both WebKit execution partitions before the macOS burst. The Ubuntu
 WebKit evidence collector runs alongside Chromium and remains a final acceptance
@@ -1121,8 +1126,9 @@ Concurrency groups do not supply merge-candidate validation. Follow GitHub's
 [concurrency semantics](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
 and the project's [merge-check rules](testing-feedback-loop.md#merge-queues-and-required-merge-checks).
 
-On Linux the held sibling receipt, cold reference member send and interrupted
-same-source preparation fixtures each start at high priority and reserve all
+On Linux the held sibling receipt, cold reference member send, interrupted
+same-source preparation, hidden-contact delivery, retired file copy, legacy
+owner policy and held inventory wake fixtures each start at high priority and reserve all
 four default Nextest slots during their Noise exchanges. Keep operation,
 checkpoint recovery and Inventory recovery deadlines intact. Verify each
 exact case in its Linux default shard and check

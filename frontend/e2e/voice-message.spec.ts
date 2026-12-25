@@ -139,8 +139,18 @@ test("voice recording supports cancel, failed replacement, review and explicit s
   ).toBeDisabled();
   await voice.getByRole("button", { name: "Stop recording" }).press("Enter");
   await expect(voice.getByTestId("voice-message")).toBeFocused();
+  // The recorder rounds elapsed time, while the live timer shows whole seconds.
+  const originalTake = await voice.getByTestId("voice-message").innerText();
+  expect(originalTake).toMatch(/^[1-9]\d*″$/u);
+  const originalSeconds = Number.parseInt(originalTake, 10);
   await voice.getByRole("button", { name: "Record again" }).click();
-  await expect(voice.getByRole("timer")).toHaveText("0:02");
+  await expect
+    .poll(async () => {
+      const timer = await voice.getByRole("timer").innerText();
+      const [minutes, seconds] = timer.split(":").map(Number);
+      return minutes * 60 + seconds;
+    })
+    .toBeGreaterThan(originalSeconds);
   await page.evaluate(
     () => (document.documentElement.dataset.holdStop = "yes"),
   );
@@ -162,6 +172,8 @@ test("voice recording supports cancel, failed replacement, review and explicit s
   await expect(takes).toHaveCount(2);
   await expect(takes.first()).toHaveAccessibleName(/Previous recording.*Play/);
   await expect(takes.last()).toHaveAccessibleName(/New recording.*Play/);
+  await expect(takes.first()).toHaveText(originalTake);
+  await expect(takes.last()).not.toHaveText(originalTake);
   await takes.first().press("Enter");
   await expect(takes.first()).toHaveAccessibleName(/Previous recording.*Pause/);
   await takes.last().press("Enter");
@@ -172,7 +184,7 @@ test("voice recording supports cancel, failed replacement, review and explicit s
   await expect(voice.locator("audio")).toHaveCount(0);
   await voice.getByRole("button", { name: "Restore previous" }).click();
   await expect(voice.getByTestId("voice-message")).toBeFocused();
-  await expect(voice.getByTestId("voice-message")).toContainText("1″");
+  await expect(voice.getByTestId("voice-message")).toHaveText(originalTake);
   await page.evaluate(() => {
     const original = File.prototype.arrayBuffer;
     File.prototype.arrayBuffer = function () {
@@ -191,7 +203,7 @@ test("voice recording supports cancel, failed replacement, review and explicit s
   await page.getByTestId("conversation-row-acc_self_aaaa1111").click();
   await openBobDm(page);
   await page.evaluate(() => window.dispatchEvent(new Event("reject-voice")));
-  await expect(voice.getByTestId("voice-message")).toContainText("1″");
+  await expect(voice.getByTestId("voice-message")).toHaveText(originalTake);
   await expect(page.locator("html")).toHaveAttribute(
     "data-mic-requests",
     micCount!,

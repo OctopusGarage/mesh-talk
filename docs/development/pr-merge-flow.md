@@ -10,7 +10,7 @@
 
 On main pushes UI E2E only publishes frontend coverage. The verifier checks
 the latest same-repository PR run, exact candidate tree and parents, first-pass
-unit job, four Linux Chromium shards, collectors and retained reports.
+unit job, five Linux Chromium shards, collectors and retained reports.
 Evidence expires after 24 hours. The candidate collector seals the unit LCOV
 and browser LCOV together after validating the unit provenance. Verify the
 artifact ID and digest against that job and check both file and line maps.

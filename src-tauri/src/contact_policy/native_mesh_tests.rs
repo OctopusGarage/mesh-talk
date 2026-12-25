@@ -40,7 +40,10 @@ fn stop_and_close(runtime: NodeRuntime) {
 }
 
 fn until(description: &str, check: impl Fn() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(15);
+    until_deadline(description, Instant::now() + Duration::from_secs(15), check);
+}
+
+fn until_deadline(description: &str, deadline: Instant, check: impl Fn() -> bool) {
     while !check() {
         assert!(Instant::now() < deadline, "Timed out: {description}");
         std::thread::sleep(Duration::from_millis(25));
@@ -103,8 +106,21 @@ fn registered_hide_keeps_real_multi_device_delivery_and_restart_history() {
     let bob_handle = bob.handle();
     announce(&alice, b_port);
     announce(&bob, a_port);
-    until("mutual signed discovery", || {
+    let ready_by = Instant::now() + Duration::from_secs(15);
+    until_deadline("mutual signed discovery", ready_by, || {
         alice.peer_public(bob.user_id()).is_some() && bob.peer_public(alice.user_id()).is_some()
+    });
+    // A signed route can be visible before the first authenticated exchange.
+    // Reconcile the empty conversation within the discovery budget so only
+    // the real account send below can deliver the message under test.
+    tauri::async_runtime::block_on(async {
+        tokio::time::timeout_at(
+            ready_by.into(),
+            bob_handle.test_sync_dm_manifest_by_user_id(alice.user_id()),
+        )
+        .await
+        .expect("Timed out establishing the initial DM session")
+        .expect("Initial DM reconciliation failed");
     });
     send(
         &bob_handle,

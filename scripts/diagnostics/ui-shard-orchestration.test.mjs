@@ -86,7 +86,9 @@ test("linux browser burst keeps bounded admission", () => {
   const reusable = readFileSync(new URL("../../.github/workflows/ui-shards.yml", import.meta.url), "utf8");
   assert.match(reusable, /max_parallel:\n        type: number\n        default: 4/);
   assert.match(reusable, /max-parallel: \$\{\{ inputs.max_parallel \}\}/);
-  assert.match(job("linux"), /max_parallel: \$\{\{ vars.UI_LINUX_MAX_PARALLEL != '' && fromJSON\(vars.UI_LINUX_MAX_PARALLEL\) \|\| 4 \}\}/, "linux shard admission is tunable via variable");
+  assert.ok(job("linux").includes("vars.UI_LINUX_SHARDS || '[1,2,3,4,5]'"));
+  assert.ok(job("linux").includes("fromJSON(vars.UI_LINUX_SHARD_TOTAL) || 5"));
+  assert.match(job("linux"), /max_parallel: \$\{\{ vars.UI_LINUX_MAX_PARALLEL != '' && fromJSON\(vars.UI_LINUX_MAX_PARALLEL\) \|\| 5 \}\}/, "linux shard admission is tunable via variable");
   assert.match(job("linux"), /needs: \[scope\]/);
 });
 
@@ -95,7 +97,7 @@ test("HTML reports require all platform-specific same-run shards", () => {
   const complete = { desktop: "skipped", platforms };
   assert.equal(renderReports(complete).status, 0);
   for (const os of platforms) {
-    const partial = renderReports({ ...complete, missing: [`${os}-2`, `${os}-3`, `${os}-4`] });
+    const partial = renderReports({ ...complete, missing: [`${os}-2`, `${os}-3`, `${os}-4`, `${os}-5`] });
     assert.notEqual(partial.status, 0, `${os} accepted only one shard`);
   }
   const discovery = renderReports({ ...complete, discoveryFailure: true });
@@ -172,6 +174,7 @@ test("Firefox core runs on ordinary candidates and the final gate requires its r
   const firefox = job("firefox-extended");
   assert.ok(firefox.includes("needs.scope.outputs.full == 'true' && needs.scope.outputs.firefox_source == '' && (github.event_name != 'push' || github.ref != 'refs/heads/main')"), "core Firefox runs without verified evidence");
   assert.match(firefox, /timeout-minutes: 25/);
+  assert.match(firefox, /EVAL_FIREFOX_PARALLEL: "1"/);
   assert.match(firefox, /EVAL_TIER:.*'extended' \|\| 'core'/);
   assert.match(firefox, /browser-report\.mjs.*'extended' \|\| 'core'/);
   const env = { LINUX: "success", COVERAGE: "success", PACKS: "success", CHROMIUM: "success", PORTABLE: "success", EXTENDED_CHROMIUM: "skipped", FIREFOX: "success", EXTENDED: "false" };
@@ -189,7 +192,7 @@ function renderReports({ linux = "success", desktop = "skipped", platforms = ["u
     mkdirSync(path.join(directory, "scripts/evals"), { recursive: true });
     for (const file of ["chromium-evidence.mjs", "browser-report.mjs", "png-evidence.mjs", "trace-evidence.mjs"]) copyFileSync(new URL(`../evals/${file}`, import.meta.url), path.join(directory, "scripts/evals", file));
     if (discoveryFailure) writeFileSync(path.join(directory, "scripts/evals/chromium-evidence.mjs"), "process.exit(37);\n");
-    for (const os of platforms) for (const shard of os === "macos-26-intel" ? Array.from({ length: 8 }, (_, index) => index + 1) : [1, 2, 3, 4]) {
+    for (const os of platforms) for (const shard of os === "macos-26-intel" ? Array.from({ length: 8 }, (_, index) => index + 1) : os === "ubuntu-24.04" ? [1, 2, 3, 4, 5] : [1, 2, 3, 4]) {
       if (`${os}-${shard}` === omit || missing.includes(`${os}-${shard}`)) continue;
       const blob = path.join(directory, "target", "ui-reports", `playwright-ui-${os}-${shard}-${attempt}`, "blob-report");
       mkdirSync(blob, { recursive: true });
@@ -232,7 +235,7 @@ test("HTML reports render admitted producers and distinguish skipped desktop fro
   assert.deepEqual(complete.rendered, platforms.map(os => `playwright-report/${os}`));
   for (const linux of ["success", "failure", "cancelled"]) {
     assert.equal(renderReports({ linux }).status, 0, `admitted ${linux} producer retains its report`);
-    assert.notEqual(renderReports({ linux, omit: "ubuntu-24.04-2" }).status, 0, `${linux} must retain all four raw blobs`);
+    assert.notEqual(renderReports({ linux, omit: "ubuntu-24.04-5" }).status, 0, `${linux} must retain all five raw blobs`);
   }
   assert.equal(renderReports({ desktop: "skipped", platforms }).status, 0, "skipped desktop retains every admitted platform report");
   for (const os of platforms) assert.notEqual(renderReports({ desktop: "skipped", platforms, omit: `${os}-3` }).status, 0, `${os} missing shard`);
