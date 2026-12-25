@@ -53,6 +53,15 @@ the input. This adds no startup scan or idle schedule. Exercise
 four committed files and independent suppression changes. The guard
 budget drops from 14 to four while each file still gets three point checks.
 
+For an exact file offer, check device-local suppression and recall together
+in one read of the current profile. Keep both indexed point predicates live
+during custody retries and original chunk export. Retain no result across
+checks and schedule no idle or startup work. Exercise both marks and a
+different host in `group_file_warm_offer_rechecks_both_local_marks_in_one_read`.
+Eight warm custody checks must use at most 120 database read guards and
+still read all eight manifest bodies in
+`group_file_attempt_rechecks_bytes_without_redecoding_unchanged_chunk_manifests`.
+
 Automatic reaction summaries pace pending preparation across all batches
 of one demand. Start at 8 ms and double to 160 ms, leave native admission
 free between pages and recheck ownership before continuing. Under immediate

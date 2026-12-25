@@ -604,6 +604,26 @@ impl Node {
         Ok(false)
     }
 
+    /// Both device-local marks are committed in this profile. Read them in
+    /// one snapshot on every grant and chunk check, including warm attempts.
+    /// This exact event check does not resolve logical message aliases.
+    #[track_caller]
+    pub(in crate::node) fn file_offer_withdrawn(
+        &self,
+        host: ConversationId,
+        manifest: EventId,
+    ) -> Result<bool, LogError> {
+        self.storage.database().read(|c| {
+            Ok(c.prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM transcript_suppression WHERE conversation=?1 AND id=?2)
+                     OR EXISTS(SELECT 1 FROM recall_marks WHERE conversation=?1 AND target=?2)",
+            )?.query_row(
+                rusqlite::params![host.as_bytes().as_slice(), manifest.as_bytes().as_slice()],
+                |row| row.get(0),
+            )?)
+        })
+    }
+
     /// Authority is bound to this exact retained offer, never merely a shared group.
     pub(super) fn group_file_offer(
         &self,
@@ -750,17 +770,7 @@ impl Node {
                 return Ok(None);
             }
         }
-        if self
-            .account_suppression
-            .lock()
-            .expect("suppression lock")
-            .contains(row.conversation, manifest)?
-            || self
-                .recalls
-                .lock()
-                .expect("recalls lock")
-                .contains(row.conversation, manifest)?
-        {
+        if self.file_offer_withdrawn(row.conversation, manifest)? {
             return Ok(None);
         }
         let proof = self.historical_author(&peer.ed25519_pub);

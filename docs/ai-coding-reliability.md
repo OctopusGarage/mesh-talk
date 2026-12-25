@@ -819,6 +819,11 @@ When live source checks straddle network waits, separate immutable decoding
 from current availability. Exercise same-length body corruption, binding
 replacement, recovery and a new attempt in
 `group_file_attempt_rechecks_bytes_without_redecoding_unchanged_chunk_manifests`.
+When two committed withdrawal markers share a profile, read both against
+the same host and event in a single snapshot. Never reuse the result across
+a network wait or substitute it for logical alias resolution. Test each
+marker independently on a warm attempt and reject cross-host matches in
+`group_file_warm_offer_rechecks_both_local_marks_in_one_read`.
 For a batched transfer, count inventory exchanges and payload frames separately.
 Disconnect the receiver after a committed prefix, then check exact missing IDs,
 order and reservation release on reconnect in

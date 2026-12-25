@@ -3311,6 +3311,10 @@ async fn group_file_attempt_rechecks_bytes_without_redecoding_unchanged_chunk_ma
         MANIFEST_BODY_READS.get() - reads,
         MANIFEST_DECODES.get() - decodes
     );
+    assert!(
+        READ_GUARDS.get() - guards <= 120,
+        "eight warm grants must share the two local mark checks"
+    );
     assert_eq!(MANIFEST_BODY_READS.get() - reads, 8);
     assert_eq!(MANIFEST_DECODES.get() - decodes, 0);
     assert!(node.group_file_custody_current(&job, &AttemptOffer::default()));
@@ -3367,4 +3371,56 @@ async fn group_file_attempt_rechecks_bytes_without_redecoding_unchanged_chunk_ma
         node.group_file_custody_with_attempt(&job, Some(&attempt))
             .is_err()
     );
+}
+
+#[tokio::test]
+async fn group_file_warm_offer_rechecks_both_local_marks_in_one_read() {
+    use crate::storage::database::observations::READ_GUARDS;
+    for recall in [false, true] {
+        let fixture = queued_fixture().await;
+        let node = &fixture.node;
+        let job = node
+            .group_file_delivery
+            .jobs
+            .lock()
+            .unwrap()
+            .values()
+            .next()
+            .unwrap()
+            .clone();
+        assert!(settle_job(node, &job));
+        let attempt = AttemptOffer::default();
+        assert!(node.group_file_custody_current(&job, &attempt));
+        let other = ConversationId::new([0x91; 32]);
+        let mark = |host| {
+            if recall {
+                node.recalls
+                    .lock()
+                    .unwrap()
+                    .record(host, job.manifest, 42)
+                    .unwrap();
+            } else {
+                node.account_suppression
+                    .lock()
+                    .unwrap()
+                    .suppress(host, job.manifest)
+                    .unwrap();
+            }
+        };
+        mark(other);
+        let guards = READ_GUARDS.get();
+        assert!(
+            !node
+                .file_offer_withdrawn(job.channel, job.manifest)
+                .unwrap()
+        );
+        assert_eq!(READ_GUARDS.get() - guards, 1);
+        assert!(node.group_file_custody_current(&job, &attempt));
+        mark(job.channel);
+        assert!(
+            node.file_offer_withdrawn(job.channel, job.manifest)
+                .unwrap()
+        );
+        assert!(!node.group_file_custody_current(&job, &attempt));
+    }
 }
