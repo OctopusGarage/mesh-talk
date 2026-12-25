@@ -189,14 +189,14 @@ fn clean_legacy_probe_retirement(error: &crate::transport::TransportError) -> bo
 }
 
 // The SDK maps an abort after any header or payload byte to InvalidData.
-// Windows can report WSAECONNABORTED instead of EOF on the initial read of
-// an authenticated probe retired by a policy change. Keep this exception
-// confined to the policy fixture before it receives the first frame.
+// Windows can report WSAECONNABORTED and macOS can report ECONNRESET
+// instead of EOF on the initial read of a retired authenticated policy probe.
+// Only the policy fixture allows these raw errors before the first frame.
 fn retired_policy_probe(error: &crate::transport::TransportError) -> bool {
     clean_legacy_probe_retirement(error)
-        || (cfg!(windows)
-            && matches!(error, crate::transport::TransportError::Io(error)
-                if error.raw_os_error() == Some(10053)))
+        || matches!(error, crate::transport::TransportError::Io(error)
+            if (cfg!(windows) && error.raw_os_error() == Some(10053))
+                || (cfg!(target_os = "macos") && error.raw_os_error() == Some(54)))
 }
 
 fn retired_legacy_handshake(error: &crate::transport::TransportError) -> bool {
@@ -290,6 +290,7 @@ async fn policy_fixture_retirement_rejects_truncated_frame_headers_and_payloads(
             .await
             .unwrap_err();
         assert!(!clean_legacy_probe_retirement(&error));
+        assert!(!retired_policy_probe(&error));
         assert!(!retired_legacy_handshake(&error));
     }
     let error = crate::transport::TransportError::Io(std::io::Error::new(
@@ -315,6 +316,24 @@ fn policy_fixture_preserves_partial_frame_errors_on_windows_abort() {
     ))));
     assert!(!retired_policy_probe(&TransportError::Io(Error::from(
         ErrorKind::ConnectionAborted,
+    ))));
+}
+
+#[test]
+fn policy_fixture_accepts_macos_reset_only_at_the_first_frame_boundary() {
+    use crate::transport::TransportError;
+    use std::io::{Error, ErrorKind};
+    let reset = || Error::from_raw_os_error(54);
+    assert_eq!(
+        retired_policy_probe(&TransportError::Io(reset())),
+        cfg!(target_os = "macos")
+    );
+    assert!(!retired_policy_probe(&TransportError::Io(Error::new(
+        ErrorKind::InvalidData,
+        reset(),
+    ))));
+    assert!(!retired_policy_probe(&TransportError::Io(Error::from(
+        ErrorKind::ConnectionReset,
     ))));
 }
 

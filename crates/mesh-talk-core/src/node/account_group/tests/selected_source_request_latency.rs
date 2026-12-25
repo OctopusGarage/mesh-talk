@@ -24,6 +24,19 @@ struct ProfileRecovery {
     control_completed: bool,
 }
 
+#[derive(Default)]
+struct RequestProfiles {
+    other: ProfileRecovery,
+    reference: ProfileRecovery,
+}
+
+impl RequestProfiles {
+    fn settled(&self, other_clean: bool, reference_clean: bool) -> bool {
+        (!self.other.interrupted || self.other.recovered && other_clean)
+            && (!self.reference.interrupted || self.reference.recovered && reference_clean)
+    }
+}
+
 impl ProfileRecovery {
     fn observe(&mut self, event: &str, task: Option<tokio::task::Id>) {
         if event == "negotiation_begin domain=Some(PublicProfile)" {
@@ -57,7 +70,8 @@ impl ProfileRecovery {
 async fn profile_recovery_requires_the_matching_retry_and_preserves_control_failure() {
     let first = tokio::spawn(async {});
     let retry = tokio::spawn(async {});
-    let mut state = ProfileRecovery::default();
+    let mut profiles = RequestProfiles::default();
+    let state = &mut profiles.reference;
     let start = "negotiation_begin domain=Some(PublicProfile)";
     let success = "page_end scope=Optional outcome=ok completed=true domain=GroupActivity";
     state.observe(start, Some(first.id()));
@@ -70,11 +84,17 @@ async fn profile_recovery_requires_the_matching_retry_and_preserves_control_fail
         "page_end scope=Control outcome=transport completed=false",
         Some(first.id()),
     );
+    profiles.other.observe(start, Some(retry.id()));
+    profiles.other.observe(success, Some(retry.id()));
+    assert!(!profiles.settled(true, true));
+    let state = &mut profiles.reference;
     state.observe(start, Some(retry.id()));
     state.observe(success, Some(first.id()));
     assert!(!state.recovered);
     state.observe(success, Some(retry.id()));
     assert!(state.recovered && state.control_failed);
+    assert!(!profiles.settled(true, false));
+    assert!(profiles.settled(true, true));
     first.await.unwrap();
     retry.await.unwrap();
 }
@@ -183,7 +203,7 @@ async fn incoming_request_over_held_control(naturally_hinted: bool) {
     // Observe producer admission before startup. The later hold hook still
     // arms only after bootstrap; this bounded weak ledger never blocks setup.
     let pages = Arc::new(Mutex::new(ControlTestPages::default()));
-    let profile = Arc::new(Mutex::new(ProfileRecovery::default()));
+    let profile = Arc::new(Mutex::new(RequestProfiles::default()));
     let diagnostic_started = std::time::Instant::now();
     let diagnostic_tail = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
     *owner.account_client_test_hook.lock().unwrap() = Some(Arc::new({
@@ -228,14 +248,22 @@ async fn incoming_request_over_held_control(naturally_hinted: bool) {
                     },
                 ));
             }
-            if peer != other_public {
-                return;
+            // Both authenticated peers can independently interrupt a profile
+            // read. Only the held sibling owns the Control checkpoints.
+            if peer == other_public {
+                profile
+                    .lock()
+                    .unwrap()
+                    .other
+                    .observe(&event, tokio::task::try_id());
+                pages.lock().unwrap().observe(&event);
+            } else if peer == reference_public {
+                profile
+                    .lock()
+                    .unwrap()
+                    .reference
+                    .observe(&event, tokio::task::try_id());
             }
-            profile
-                .lock()
-                .unwrap()
-                .observe(&event, tokio::task::try_id());
-            pages.lock().unwrap().observe(&event);
         }
     }));
     let mut servers = tokio::task::JoinSet::new();
@@ -371,7 +399,7 @@ async fn incoming_request_over_held_control(naturally_hinted: bool) {
                     ));
                     let signal = arrived.lock().unwrap().take();
                     if let Some(signal) = signal {
-                        profile.lock().unwrap().control_completed = false;
+                        profile.lock().unwrap().other.control_completed = false;
                         *held_task.lock().unwrap() = Some(page.task);
                         held_passive.store(true, std::sync::atomic::Ordering::SeqCst);
                         let _ = signal.send(());
@@ -513,7 +541,9 @@ async fn incoming_request_over_held_control(naturally_hinted: bool) {
     // held-period assertion can fail. No direct pull or result adoption is used.
     release.close();
     let control_resumed = tokio::time::timeout(Duration::from_secs(8), async {
-        while checkpoints.lock().unwrap().len() < 2 || !profile.lock().unwrap().control_completed {
+        while checkpoints.lock().unwrap().len() < 2
+            || !profile.lock().unwrap().other.control_completed
+        {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })
@@ -540,26 +570,31 @@ async fn incoming_request_over_held_control(naturally_hinted: bool) {
                     serde_json::from_slice::<serde_json::Value>(document.payload()).unwrap()["name"]
                         == "After directory hold"
                 });
-            let (interrupted, recovered) = {
-                let state = profile.lock().unwrap();
-                (state.interrupted, state.recovered)
-            };
             // The worker publishes its status after page_end. Keep both the
-            // real retry and the status update inside the Inventory deadline.
-            if inventory_ready
-                && (!interrupted
-                    || recovered
-                        && owner.device_sync_status().iter().any(|status| {
-                            status.device_id == other.user_id() && status.document_error.is_none()
-                        }))
-            {
-                break;
+            // matching retry and the status update inside the Inventory deadline.
+            if inventory_ready {
+                let statuses = owner.device_sync_status();
+                let clean = |peer: &Node| {
+                    statuses.iter().any(|status| {
+                        status.device_id == peer.user_id() && status.document_error.is_none()
+                    })
+                };
+                if profile
+                    .lock()
+                    .unwrap()
+                    .settled(clean(&other), clean(&reference))
+                {
+                    break;
+                }
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })
     .await;
-    let control_failed = profile.lock().unwrap().control_failed;
+    let control_failed = {
+        let profiles = profile.lock().unwrap();
+        profiles.other.control_failed || profiles.reference.control_failed
+    };
     let error_snapshot = || {
         owner
             .device_sync_status()

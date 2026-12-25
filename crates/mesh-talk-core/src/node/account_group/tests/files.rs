@@ -787,11 +787,28 @@ fn file_fixture_capabilities(source: &Node, origin: &Node) -> [bool; 2] {
     })
 }
 
-async fn wait_file_fixture_capabilities(source: &Node, origin: &Node) {
-    super::observe_account_fixture_condition(|| {
-        file_fixture_capabilities(source, origin) == [true, true]
-    })
-    .await;
+async fn wait_file_fixture_capabilities(
+    source: &Node,
+    origin: &Node,
+    reverse_page: &Mutex<ReverseFilePage>,
+) {
+    loop {
+        let [forward, reverse] = file_fixture_capabilities(source, origin);
+        let request = {
+            let mut page = reverse_page.lock().unwrap();
+            if forward && reverse && page.retired() {
+                return;
+            }
+            page.take_reverse_demand(reverse)
+        };
+        // A failed probe can retire the File bit after all role rows arrived.
+        // Ask the executor's own worker once instead of waiting for periodic
+        // reconciliation. Only a real authenticated receipt can finish setup.
+        if request {
+            source.request_sibling_pull_for_test(&origin.identity.public());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -1148,6 +1165,17 @@ impl ReverseFilePage {
         }
     }
 
+    fn take_reverse_demand(&mut self, capable: bool) -> bool {
+        if self
+            .lifetime
+            .as_ref()
+            .is_some_and(|child| child.strong_count() > 0)
+        {
+            return false;
+        }
+        self.scope.take_capability_request(capable)
+    }
+
     fn retired(&self) -> bool {
         self.terminal
             && self.scope.pair_retired()
@@ -1156,6 +1184,25 @@ impl ReverseFilePage {
                 .as_ref()
                 .is_some_and(|child| child.strong_count() == 0)
     }
+}
+
+#[test]
+fn reverse_file_demand_waits_for_the_live_page_and_never_proves_readiness() {
+    let child = Arc::new(());
+    let mut page = ReverseFilePage {
+        lifetime: Some(Arc::downgrade(&child)),
+        ..Default::default()
+    };
+    assert!(!page.take_reverse_demand(false));
+    drop(child);
+    assert!(!page.take_reverse_demand(true));
+    page.scope
+        .observe("control_task paired=true protected=true", true);
+    assert!(!page.take_reverse_demand(false));
+    page.scope.observe("control_pair_retired", true);
+    assert!(page.take_reverse_demand(false));
+    assert!(!page.take_reverse_demand(false));
+    assert!(!page.retired());
 }
 
 async fn file_result_roundtrip(mode: u8) {
@@ -1307,7 +1354,7 @@ async fn file_result_roundtrip(mode: u8) {
                 ),
                 "the held reverse response must still lack its File capability receipt"
             );
-            let setup = wait_file_fixture_capabilities(&source, &origin);
+            let setup = wait_file_fixture_capabilities(&source, &origin, &reverse_page);
             tokio::pin!(setup);
             assert!(
                 futures_util::poll!(setup.as_mut()).is_pending(),
@@ -1321,9 +1368,8 @@ async fn file_result_roundtrip(mode: u8) {
             hold.release.close();
             setup.await;
         } else {
-            wait_file_fixture_capabilities(&source, &origin).await;
+            wait_file_fixture_capabilities(&source, &origin, &reverse_page).await;
         }
-        super::observe_account_fixture_condition(|| reverse_page.lock().unwrap().retired()).await;
     })
     .await
     .unwrap_or_else(|_| {

@@ -59,7 +59,7 @@ priority = 100
 threads-required = 4
 
 [[profile.default.overrides]]
-platform = 'cfg(target_os = "linux")'
+platform = 'cfg(any(target_os = "linux", target_os = "macos"))'
 filter = 'package(=mesh-talk-core) & test(=node::account_sync::selection_tests::account_wake_requires_fresh_inventory_despite_received_owner_access)'
 priority = 100
 threads-required = 4

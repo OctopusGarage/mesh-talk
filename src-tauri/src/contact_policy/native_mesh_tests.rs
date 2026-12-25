@@ -114,13 +114,29 @@ fn registered_hide_keeps_real_multi_device_delivery_and_restart_history() {
     // Reconcile the empty conversation within the discovery budget so only
     // the real account send below can deliver the message under test.
     tauri::async_runtime::block_on(async {
-        tokio::time::timeout_at(
-            ready_by.into(),
-            bob_handle.test_sync_dm_manifest_by_user_id(alice.user_id()),
-        )
+        tokio::time::timeout_at(ready_by.into(), async {
+            loop {
+                match bob_handle
+                    .test_sync_dm_manifest_by_user_id(alice.user_id())
+                    .await
+                {
+                    Ok(()) => break,
+                    // Discovery can invalidate the first snapshot during startup.
+                    Err(error)
+                        if matches!(
+                            std::error::Error::source(&error)
+                                .and_then(|cause| cause.downcast_ref::<LogError>()),
+                            Some(LogError::StaleCursor)
+                        ) =>
+                    {
+                        tokio::time::sleep(Duration::from_millis(25)).await
+                    }
+                    Err(error) => panic!("Initial DM reconciliation failed: {error}"),
+                }
+            }
+        })
         .await
-        .expect("Timed out establishing the initial DM session")
-        .expect("Initial DM reconciliation failed");
+        .expect("Timed out establishing the initial DM session");
     });
     send(
         &bob_handle,

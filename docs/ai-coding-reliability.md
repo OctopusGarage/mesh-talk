@@ -3532,7 +3532,8 @@ retain the exact setup task and wake tokens for assertions, outside panic output
 
 When a fixture retires an authenticated probe, distinguish cancellation before
 the first frame byte from a truncated header or payload. Only accept a platform
-abort when the frame reader preserves that distinction. Keep normal request
+abort or reset when the frame reader preserves that distinction. Reject
+wrapped partial-frame errors even when their cause is a permitted raw OS error. Keep normal request
 errors fatal and require a subsequent valid request. The [policy fixture](../crates/mesh-talk-core/src/node/account_sync/selection_tests.rs)
 covers both boundaries in `policy_fixture_` tests.
 

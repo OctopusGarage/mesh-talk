@@ -249,7 +249,7 @@ impl ColdControlScope {
     }
     // The prefix may arrive through a third sibling. Never use it as
     // evidence for this direction's authenticated operation probe.
-    fn take_capability_request(&mut self, capable: bool) -> bool {
+    pub(super) fn take_capability_request(&mut self, capable: bool) -> bool {
         if capable
             || self.capability_requested
             || self.paired

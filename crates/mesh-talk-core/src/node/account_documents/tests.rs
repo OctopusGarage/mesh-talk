@@ -1120,6 +1120,11 @@ async fn nonphysical_history_sibling_can_supply_a_read_only_zero_custody_report(
         .await;
         *source.account_client_test_hook.lock().unwrap() = previous;
         let shared = tokio::time::timeout(Duration::from_secs(8), async {
+            if matches!(query, Ok(true)) {
+                // The receiver runs only the history loop. Request the new signed
+                // observation after the source has replaced its tombstone.
+                sibling.request_sibling_pull_for_test(&source.identity.public());
+            }
             loop {
                 let reports = source.channel_custody_observations(group, event);
                 if reports.len() == 1

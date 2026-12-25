@@ -792,7 +792,10 @@ for (const [pkg, name] of [
       .filter(section => section.includes(name));
     assert.equal(overrides.length, 1);
     const [entry] = overrides;
-    assert.ok(entry.includes(`platform = 'cfg(target_os = "linux")'`));
+    const platform = name.includes("account_wake_requires_fresh_inventory")
+      ? 'cfg(any(target_os = "linux", target_os = "macos"))'
+      : 'cfg(target_os = "linux")';
+    assert.ok(entry.includes(`platform = '${platform}'`));
     assert.ok(entry.includes(`filter = 'package(=${pkg}) & test(=${name})'`));
     assert.match(entry, /^priority = 100$/mu);
     assert.match(entry, /^threads-required = 4$/mu);
