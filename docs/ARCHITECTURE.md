@@ -3398,7 +3398,11 @@ route aliases. A completed exchange with that peer establishes recovery;
 expected preparation waits leave the episode unchanged. Eviction discards an
 edge's in-memory episode. Federation distinguishes stale cursors, retiring
 conversations and unavailable mailboxes (previously grouped as `state_changed`).
-Session storage and transport errors retain their underlying class. Local resource
+Federation store failures distinguish admission, missing parents, author
+equivocation, invalid events, oversized events, page budgets, exhausted counters,
+schema, serialization and store integrity by fixed labels. Never include the
+underlying text, event data or identifiers. Session storage and transport errors
+retain their underlying class. Local resource
 pressure and lack of progress have distinct labels. Known reuse closures,
 conditional negotiation closures and exchange deadlines use fixed categories.
 Other legacy protocol strings remain `protocol` and their text is never exported.

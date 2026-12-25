@@ -177,6 +177,20 @@ fn federation_store_class(error: &LogError) -> &'static str {
         LogError::StaleCursor => "stale_cursor",
         LogError::ConversationRetiring => "conversation_retiring",
         LogError::RelayMailboxUnavailable => "mailbox_unavailable",
+        // Distinguish failures that require different recovery actions. Never
+        // format payloads, identifiers, sequence numbers or dependency text.
+        LogError::AdmissionRejected(_) => "admission_rejected",
+        LogError::MissingParents(_) => "missing_parents",
+        LogError::AuthorEquivocation { .. } => "author_equivocation",
+        LogError::CorruptId | LogError::BadSignature | LogError::NonCanonical => "invalid_event",
+        LogError::RelayEventTooLarge => "event_too_large",
+        LogError::InvalidPageBudget | LogError::PageBudgetTooSmall { .. } => "page_budget",
+        LogError::ClockExhausted
+        | LogError::SequenceExhausted
+        | LogError::RepositoryCounterExhausted => "counter_exhausted",
+        LogError::IncompatibleEventSchema => "incompatible_schema",
+        LogError::Serialization(_) => "serialization",
+        LogError::CorruptFile(_) => "invalid_store",
         other => failure_class(other),
     }
 }
@@ -220,6 +234,27 @@ mod tests {
         use crate::node::session::SessionError;
         for (error, expected) in [
             (Store(LogError::StaleCursor), "stale_cursor"),
+            (
+                Store(LogError::CorruptFile("private path".into())),
+                "invalid_store",
+            ),
+            (
+                Store(LogError::Serialization("private payload".into())),
+                "serialization",
+            ),
+            (
+                Session(SessionError::Store(LogError::AdmissionRejected(
+                    "private reason".into(),
+                ))),
+                "admission_rejected",
+            ),
+            (Store(LogError::MissingParents(vec![])), "missing_parents"),
+            (
+                Store(LogError::PageBudgetTooSmall { required: 123 }),
+                "page_budget",
+            ),
+            (Store(LogError::RelayEventTooLarge), "event_too_large"),
+            (Store(LogError::RelayCapacityUnavailable), "capacity"),
             (
                 Session(SessionError::Store(LogError::ConversationRetiring)),
                 "conversation_retiring",
