@@ -1775,7 +1775,10 @@ at the earliest retained deadline when a worker is available, without relying on
 periodic repair. A queued deadline must not spin while its worker is occupied.
 The `account_history_capacity_backoff_retains_demand_without_periodic_repair`
 regression in [account sync tests](../crates/mesh-talk-core/src/node/account_sync/selection_tests.rs)
-checks real admission contention, retained work and the unchanged backoff.
+checks real admission contention, retained work and the unchanged history backoff.
+When only preferences can transfer on that lane, cover one short local retry,
+sustained pressure and reset on progress with
+`preference_only_admission_has_one_short_retry_until_progress`.
 When a local reservation can consume an entire delivery window, test transient
 and sustained pressure separately. The
 `directory_admission_bounds_inventory_retries_then_preserves_backoff` regression in
@@ -4297,7 +4300,9 @@ If B holds newer rows, first let A import them. Matching stores after that
 import can authorize the one forward comparison after the previous child
 retires. Only its actual scope completion can certify the new tail.
 For [incoming request preemption](../crates/mesh-talk-core/src/node/account_group/tests/selected_source_request_latency.rs),
-retain Control failures independently of aggregate peer status. Require an
+start the reverse Wake publisher after the executor imports the exact request
+inside the held window. Retain Control failures independently of aggregate peer
+status. Require an
 interrupted profile exchange to recover on the matching peer within the
 existing observation window.
 When a protected continuation takes the initial demand for a natural read, renew

@@ -1,3 +1,4 @@
+import { scheduleRefreshDeadline } from "@/lib/recoveryRefresh";
 import { readWithDeadline } from "@/lib/readDeadline";
 import type {
   ChannelInfo,
@@ -69,6 +70,7 @@ export function createChannelRefresh(context: Context) {
   }
 
   async function drain(work: Run) {
+    let retriedMissing = false;
     while (work.current() && (work.all || work.dirty.size)) {
       const publication = work.publication;
       const all = work.all;
@@ -76,7 +78,12 @@ export function createChannelRefresh(context: Context) {
       const dirty = work.dirty;
       work.all = false;
       work.dirty = new Set();
-      const activeRequest = context.read().activeRequest;
+      const { activeRequest, channels: known } = context.read();
+      // A scoped event can precede the first readable group projection.
+      // Never treat removal of an existing row as a missing new channel.
+      const missing = new Set(retriedMissing ? [] : dirty);
+      if (missing.size)
+        for (const channel of known) missing.delete(channel.channel_id);
       let publicationTimer: ReturnType<typeof setTimeout> | undefined;
       try {
         const channels = await readWithDeadline(() =>
@@ -84,6 +91,8 @@ export function createChannelRefresh(context: Context) {
         );
         if (!work.current()) return;
         if (publication !== work.publication) continue;
+        if (missing.size)
+          for (const channel of channels) missing.delete(channel.channel_id);
         const previous = context.read();
         const wanted = channels.filter(
           (channel) =>
@@ -208,16 +217,36 @@ export function createChannelRefresh(context: Context) {
         if (publicationTimer !== undefined) clearTimeout(publicationTimer);
         work.fullInFlight = false;
       }
+      if (
+        missing.size &&
+        work.current() &&
+        publication === work.publication &&
+        !work.all
+      ) {
+        retriedMissing = true;
+        if (!work.dirty.size) {
+          await new Promise<void>((resolve) => {
+            scheduleRefreshDeadline(250, resolve);
+          });
+        }
+        if (!work.current() || publication !== work.publication || work.all)
+          continue;
+        for (const id of missing) enqueue(work, id);
+      }
     }
+  }
+
+  function enqueue(work: Run, channelId: string | null) {
+    if (channelId === null || work.dirty.size >= MAX_DIRTY_CHANNELS) {
+      work.all = true;
+      work.dirty.clear();
+    } else if (!work.all) work.dirty.add(channelId);
   }
 
   function request(channelId: string | null = null): Promise<void> {
     const work = currentRun();
     if (!work.current()) return Promise.resolve();
-    if (channelId === null || work.dirty.size >= MAX_DIRTY_CHANNELS) {
-      work.all = true;
-      work.dirty.clear();
-    } else if (!work.all) work.dirty.add(channelId);
+    enqueue(work, channelId);
     if (!work.promise) start(work);
     return work.promise!;
   }

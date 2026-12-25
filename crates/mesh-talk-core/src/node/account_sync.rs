@@ -177,6 +177,7 @@ pub struct DeviceSyncStatus {
 struct PeerCursor {
     history_retry_at: Option<std::time::Instant>,
     history_failures: u8,
+    preference_retry_spent: bool,
     forum_pending: bool,
     favorite_next: Option<String>,
     favorite_digest: [u8; 32],
@@ -440,9 +441,20 @@ pub(in crate::node) fn local_sync_capacity_busy(error: &NodeError) -> bool {
 }
 
 impl PeerCursor {
+    fn history_admission_delay(&mut self, policy: DeviceSyncPolicy) -> Duration {
+        // A preference-only sweep has no message pages. Give transient local
+        // admission pressure one short turn without accelerating bulk history.
+        if !policy.history && policy.appearance && !self.preference_retry_spent {
+            self.preference_retry_spent = true;
+            return Duration::from_millis(500);
+        }
+        Duration::from_secs(5)
+    }
+
     /// Continue forward through a changing archive. A changed sweep gets one
     /// fresh sweep afterward to collect new IDs behind the exclusive cursor.
     fn complete_page(&mut self, next: Option<HistoryCursor>, digest: [u8; 32]) -> bool {
+        self.preference_retry_spent = false;
         match next {
             Some(next) => {
                 if self.next.is_none() {
@@ -4118,10 +4130,11 @@ impl Node {
                                     // Admission never began an exchange. Retain history and
                                     // favorite cursors and queued demand until its retry deadline.
                                     status.phase = SyncPhase::CatchingUp;
-                                    state.history_retry_at = Some(std::time::Instant::now() + Duration::from_secs(5));
+                                    let delay = state.history_admission_delay(policy);
+                                    state.history_retry_at = Some(std::time::Instant::now() + delay);
                                     #[cfg(test)]
                                     self.trace_account_client(&peer.public, || format!(
-                                        "history_retry_scheduled retry_ms=5000 failures={} outcome={}", state.history_failures,
+                                        "history_retry_scheduled retry_ms={} failures={} outcome={}", delay.as_millis(), state.history_failures,
                                         super::account_session::client_trace_outcome(&Err::<(), _>(error))
                                     ));
                                     continuation = false;
@@ -4465,6 +4478,7 @@ impl Node {
                     );
                     if changed && let Some(cursor) = cursors.get_mut(&id) {
                         cursor.history_failures = 0;
+                        cursor.preference_retry_spent = false;
                         cursor.history_retry_at = None;
                     }
                     if changed {

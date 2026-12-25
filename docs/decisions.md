@@ -50,6 +50,13 @@ one additional early attempt on the existing directory cursor. Keep optional
 pages, remote errors and sustained contention on their existing schedules.
 See the [admission regression](ai-coding-reliability.md).
 
+## Keep preference admission within the policy change window
+
+When Appearance is enabled with History off, one local capacity rejection
+could consume the entire five-second observation window. Give that peer one
+500 ms retry on the existing history scheduler. Repeated pressure retains
+the five-second delay. Ordinary history and remote failures keep their budgets.
+
 ## Isolate delivery control scheduling state
 
 Keep control-work keys, route snapshots, task ownership and retry completion

@@ -1915,7 +1915,7 @@
         "guide": "docs/network-design-reference.md#d-group-creation-distribution-and-member-recovery",
         "invariants": [
           {
-            "name": "Group metadata refresh preserves session ownership and the last successful members on transient failure. Hidden roster repair defers optional group fan-out until presentation resumes; explicit changes still refresh.",
+            "name": "Scoped first-row invalidation permits one coalesced recheck per drain when the row is still absent. Personal deletion and session retirement supersede it. Group metadata refresh preserves session ownership and the last successful members on transient failure. Hidden roster repair defers optional group fan-out until presentation resumes; explicit changes still refresh.",
             "reference": "docs/network-design-reference.md#d-group-creation-distribution-and-member-recovery"
           }
         ]

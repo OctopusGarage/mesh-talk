@@ -6,6 +6,20 @@ bounded as history grows. This guide owns cross-cutting performance requirements
 [module ownership](architecture/module-boundaries.md), [network budgets](network-design-reference.md#8-resource-budgets-compatibility-and-performance)
 and [reliability rules](ai-coding-reliability.md) own their implementation contracts.
 
+## Bound recovery after scoped changes
+
+When an invalidated group is absent from both the prior list and the first
+readable result, or that read fails, coalesce one recheck per drain. Join
+queued work or wait 250 ms on the shared deadline owner. Keep the 256-key
+limit and four member readers. Session retirement and personal invalidation
+supersede the recheck. Never schedule it for deletion of a known row or idle
+full refresh. See `channelRefresh.test.ts`.
+
+For preference-only history admission, keep one short retry per peer cursor
+after local pressure. A second denial waits five seconds. A successful page,
+route replacement or policy change restores the allowance. No new task,
+startup read or idle timer is needed.
+
 ## Preserve interactive send and receive capacity
 
 Keep the [TCP reservations](network-design-reference.md#8-resource-budgets-compatibility-and-performance)

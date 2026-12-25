@@ -1530,6 +1530,7 @@
             "remember_peer_rechecks_stricter_policy_and_fresh_group_fallback",
             "only_remote_dial_timeout_allows_wake_recovery",
             "account_history_capacity_backoff_retains_demand_without_periodic_repair",
+            "preference_only_admission_has_one_short_retry_until_progress",
             "clean_delivery_reconciliation_is_quiet_and_later_remote_data_advances",
             "quiet_pull_deadline_and_changed_admission_do_not_requeue_as_progress",
             "refreshing_same_verified_pull_set_does_not_invalidate_quiet_deadline",

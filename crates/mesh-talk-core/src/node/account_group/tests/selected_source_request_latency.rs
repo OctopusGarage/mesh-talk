@@ -498,9 +498,13 @@ async fn incoming_request_over_held_control(naturally_hinted: bool) {
     for node in [&reference, &external] {
         servers.spawn(node.clone().run_account_history_loop());
     }
-    for node in [&owner, &reference, &external] {
+    for node in [&reference, &external] {
         servers.spawn(node.clone().run_account_wake_loop());
     }
+    // The executor's bootstrap Wake must not compete for the request socket
+    // with its paired replacement. Start the real reverse publisher as soon
+    // as this exact request is imported, inside the same held interval.
+    let mut reverse_publisher = Some(owner.clone());
     let converged = tokio::time::timeout(Duration::from_secs(8), async {
         loop {
             let requester = reference
@@ -509,6 +513,11 @@ async fn incoming_request_over_held_control(naturally_hinted: bool) {
             let source = owner
                 .account_group_operation_status(&account.account_id(), id)
                 .unwrap();
+            if source.is_some()
+                && let Some(node) = reverse_publisher.take()
+            {
+                servers.spawn(node.run_account_wake_loop());
+            }
             if let (Some(requester), Some(source)) = (requester, source)
                 && requester.phase == AccountGroupOperationPhase::Committed
                 && source.phase == AccountGroupOperationPhase::Committed

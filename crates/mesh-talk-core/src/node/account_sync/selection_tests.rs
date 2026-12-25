@@ -2173,6 +2173,31 @@ async fn account_history_capacity_backoff_retains_demand_without_periodic_repair
 }
 
 #[test]
+fn preference_only_admission_has_one_short_retry_until_progress() {
+    let mut cursor = PeerCursor::default();
+    let mut policy = DeviceSyncPolicy {
+        history: false,
+        appearance: true,
+        ..DeviceSyncPolicy::default()
+    };
+    let short = Duration::from_millis(500);
+    let normal = Duration::from_secs(5);
+    assert_eq!(cursor.history_admission_delay(policy), short);
+    for _ in 0..3 {
+        assert_eq!(cursor.history_admission_delay(policy), normal);
+    }
+    assert_eq!(cursor.history_failures, 0);
+    assert!(cursor.complete_page(None, [1; 32]));
+    policy.history = true;
+    assert_eq!(cursor.history_admission_delay(policy), normal);
+    policy.history = false;
+    policy.appearance = false;
+    assert_eq!(cursor.history_admission_delay(policy), normal);
+    policy.appearance = true;
+    assert_eq!(cursor.history_admission_delay(policy), short);
+}
+
+#[test]
 fn growing_archive_continuation_keeps_progress_without_claiming_up_to_date() {
     let mut state = PeerCursor::default();
     assert!(!state.complete_page(
