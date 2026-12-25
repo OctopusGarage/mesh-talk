@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// @vitest-environment-options {"userAgent":"Macintosh"}
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";

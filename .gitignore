@@ -118,6 +118,7 @@ docs/superpowers/
 !/docs/evals/README.md
 !/docs/evals/*-suite.json
 !/docs/evals/module-coverage.json
+!/docs/evals/mobile-pwa-evidence-coverage.json
 !/docs/evals/prompts/
 /docs/evals/prompts/*
 !/docs/evals/prompts/*.md

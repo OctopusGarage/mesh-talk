@@ -8,6 +8,14 @@ import test from "node:test";
 
 const ROOT = new URL("..", import.meta.url);
 
+test("mobile PWA coverage registry matches the maintained suite", () => {
+  const result = spawnSync(process.execPath, ["scripts/evals/validate-pwa-coverage.mjs"], {
+    cwd: ROOT,
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 0, result.stderr);
+});
+
 function runEval(args = [], env = {}) {
   return spawnSync(process.execPath, ["scripts/ai-eval.mjs", ...args], {
     cwd: ROOT,

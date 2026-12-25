@@ -50,6 +50,7 @@ test("allows maintained scripts, guides and executable evaluation fixtures", (t)
     "scripts/release/verify.mjs",
     "docs/architecture/module-boundaries.md",
     "docs/evals/ai-eval-suite.json",
+    "docs/evals/mobile-pwa-evidence-coverage.json",
     "docs/architecture/multi-device-sync-design.md",
   ])
     f.add(path);
