@@ -393,6 +393,16 @@ noncontiguous tail, retirement, changed origin, larger backlog or unsupported
 peer uses the full comparison. Restart and cancellation retain the normal
 recovery and custody checks.
 
+A responder may finish sending an equality acknowledgement that the requester
+never observes. For each authenticated peer, retain the preceding distinct
+completed comparison and its own checkpoint alongside the latest one. Only a
+tail proposal naming both exact older stamps in the peer's order can select
+it. The requester and the unchanged fast path still use the latest comparison.
+Read just one bounded tail from the selected checkpoint. Repeated publication
+of the same pair keeps the preceding comparison. Unsupported-version handling,
+eviction and restart discard both. A different pair or an invalid tail still
+requires full comparison.
+
 An append can race the selection while a peer waits for the reply. Before
 staging a nonempty agreed subset, a changed stamp permits one bounded
 recheck from the offered checkpoint. The same contiguous append, visibility

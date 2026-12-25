@@ -946,6 +946,15 @@ work are needed. Exercise the same-mailbox race over TCP, a different
 mailbox and a 17-commit gap. Measure consecutive sends in each direction
 separately from single messages and offline recovery.
 
+On a missed final equality acknowledgement, retain at most one additional
+stamp pair and checkpoint per existing peer slot (256 slots). The responder
+selects one exact base before reading any tail. No additional scan, worker,
+frame or persistent write runs at startup or while idle. Check a single
+subsequent mailbox transfer against 512 populated mailboxes. Require fewer
+than 256 cumulative SQLite row changes across both endpoints, durable receipt
+of the new event and zero changed rows on the next unchanged refresh after
+convergence.
+
 For active indexed federation, bound the requester to four Followup frames
 per Have exchange. Each frame retains the existing 512-event, wire-size and
 4 MiB allocation accounting limits. This allows up to 16 MiB of selected

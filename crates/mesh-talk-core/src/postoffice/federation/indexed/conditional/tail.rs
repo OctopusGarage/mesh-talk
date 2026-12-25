@@ -65,6 +65,14 @@ impl IndexedRelayEndpoint {
         peer: &PublicIdentity,
         current: Option<InventoryCheckpoint>,
     ) -> Result<Option<Offer>, IndexedRelayError> {
+        self.append_offer_from(peer, current, None)
+    }
+    pub(super) fn append_offer_from(
+        &self,
+        peer: &PublicIdentity,
+        current: Option<InventoryCheckpoint>,
+        requested: Option<Pair>,
+    ) -> Result<Option<Offer>, IndexedRelayError> {
         let Some(current) = current else {
             return Ok(None);
         };
@@ -74,7 +82,14 @@ impl IndexedRelayEndpoint {
             .lock()
             .expect("conditional peer cache")
             .get(&key(peer))
-            .and_then(|entry| Some((entry.proof?, entry.checkpoint?)));
+            .and_then(|entry| {
+                if let Some(base) = requested
+                    && entry.proof != Some(base)
+                {
+                    return entry.previous_base.filter(|(pair, _)| *pair == base);
+                }
+                entry.proof.zip(entry.checkpoint)
+            });
         let Some((base, checkpoint)) = previous else {
             return Ok(None);
         };
@@ -133,6 +148,102 @@ mod fallback_tests {
     use super::super::super::tests::{opaque_event, prepare};
     use super::*;
     use crate::eventlog::sync::network::NetworkSyncStore;
+
+    #[tokio::test]
+    async fn missed_equality_ack_keeps_the_last_shared_append_base() {
+        use super::super::super::conditional_tests::{changes, pair_fixture_with_mailboxes};
+        let pair = pair_fixture_with_mailboxes(512);
+        assert_eq!(pair_round(&pair).await.unwrap(), 0);
+        let peer = pair.server.public();
+        let (stamp, checkpoint) = pair.local.conditional_snapshot().unwrap().unwrap();
+        let old = (stamp, pair.remote.conditional_stamp().unwrap().unwrap());
+        let author = DeviceIdentity::generate();
+        let recipient = DeviceIdentity::generate();
+        let first = opaque_event(1, &author, &recipient);
+        pair.local
+            .office
+            .state
+            .record(&first, unix_now(), None)
+            .unwrap();
+        prepare(&pair.local.office);
+        assert_eq!(pair_round(&pair).await.unwrap(), 1);
+        prepare(&pair.remote.office);
+        assert_eq!(pair_round(&pair).await.unwrap(), 0);
+        // Equivalent to missing the final ACK. The server completed its
+        // comparison, but the requester retained only the older checkpoint.
+        pair.local
+            .conditional
+            .put(&peer, Some(old), Some(checkpoint), None);
+        let second = opaque_event(2, &author, &recipient);
+        pair.local
+            .office
+            .state
+            .record(&second, unix_now(), None)
+            .unwrap();
+        prepare(&pair.local.office);
+        let rows = || changes(&pair.local) + changes(&pair.remote);
+        let before = rows();
+        assert_eq!(pair_round(&pair).await.unwrap(), 1);
+        let writes = rows() - before;
+        assert!(
+            pair.remote
+                .office
+                .durable_have(&second.conversation_id, &second.id)
+                .unwrap()
+        );
+        eprintln!("missed ACK, 512 mailboxes, changed rows={writes}");
+        assert!(writes < 256, "changed {writes} rows for one mailbox");
+        prepare(&pair.remote.office);
+        assert_eq!(pair_round(&pair).await.unwrap(), 0);
+        let idle = rows();
+        assert_eq!(pair_round(&pair).await.unwrap(), 0);
+        assert_eq!(rows(), idle);
+    }
+
+    #[tokio::test]
+    async fn previous_base_requires_both_exact_stamps_and_is_bounded() {
+        let pair = pair_fixture();
+        pair_round(&pair).await.unwrap();
+        let peer = pair.client.public();
+        let (local, checkpoint) = pair.remote.conditional_snapshot().unwrap().unwrap();
+        let original = (local, pair.local.conditional_stamp().unwrap().unwrap());
+        let publish = |base| {
+            pair.remote
+                .conditional
+                .put(&peer, Some(base), Some(checkpoint), None)
+        };
+        let accepts = |base| {
+            pair.remote
+                .append_offer_from(&peer, Some(checkpoint), Some(base))
+                .unwrap()
+                .is_some()
+        };
+        let mut next = original;
+        next.1[31] ^= 1;
+        publish(next);
+        publish(next);
+        assert!(accepts(original));
+        assert!(accepts(next));
+        let mut third = original;
+        third.0[31] ^= 1;
+        assert!(!accepts(third));
+        let mixed = (third.0, next.1);
+        assert!(!accepts(mixed));
+        assert_eq!(
+            pair.remote
+                .append_offer(&peer, Some(checkpoint))
+                .unwrap()
+                .unwrap()
+                .base,
+            next
+        );
+        publish(third);
+        assert!(!accepts(original));
+        assert!(accepts(next));
+        pair.remote.conditional.unsupported(&peer);
+        assert!(!accepts(next));
+        assert!(!accepts(third));
+    }
 
     #[tokio::test]
     async fn selected_tail_keeps_a_second_append_in_the_same_mailbox_without_certifying_it() {
@@ -293,6 +404,7 @@ mod fallback_tests {
             .proof
             .unwrap();
         diverging.1[31] ^= 1;
+        pair.remote.conditional.peers.lock().unwrap().clear();
         pair.remote.conditional.put(
             &peer,
             Some(diverging),

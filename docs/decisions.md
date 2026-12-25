@@ -3136,6 +3136,13 @@ semantics and measure slow completed exchanges separately in the existing
 scheduler, with a shared reporting limit and no identifiers. See the
 [logging contract](ARCHITECTURE.md#operational-logging-and-diagnostic-exports).
 
+## Recover a missed federation acknowledgement
+
+Keep the preceding completed comparison for an exact append proposal from
+the same peer. This bounds recovery work when the requester missed an
+acknowledgement. Only the latest comparison can skip inventory directly.
+See [conditional inventory](network/post-office-federation.md#unchanged-federation-refreshes).
+
 ## Keep manual-lock desktop sessions visible on focus
 
 Continue checking native lock status on foreground return. Manual locking

@@ -17,6 +17,9 @@ const MAX_PEERS: usize = 256;
 type Stamp = [u8; 32];
 type Pair = (Stamp, Stamp);
 struct Entry {
+    // A responder can finish writing an ACK the requester never observes.
+    // Only an exact tail request can select the preceding completed comparison.
+    previous_base: Option<(Pair, InventoryCheckpoint)>,
     proof: Option<Pair>,
     checkpoint: Option<InventoryCheckpoint>,
     unsupported_until: Option<Instant>,
@@ -64,9 +67,18 @@ impl ConditionalState {
         {
             peers.remove(&oldest);
         }
+        let previous_base = proof.and_then(|next| {
+            let old = peers.get(&key(peer))?;
+            if old.proof == Some(next) {
+                old.previous_base
+            } else {
+                old.proof.zip(old.checkpoint)
+            }
+        });
         peers.insert(
             key(peer),
             Entry {
+                previous_base,
                 proof,
                 checkpoint,
                 unsupported_until,
@@ -358,9 +370,12 @@ impl IndexedRelayEndpoint {
             return Err(error);
         }
         let answer = if let Some(offered) = offered {
-            self.append_offer(&proof.peer, proof.checkpoint)?
-                .filter(|answer| offered.base == (answer.base.1, answer.base.0))
-                .map(|answer| (offered, answer))
+            self.append_offer_from(
+                &proof.peer,
+                proof.checkpoint,
+                Some((offered.base.1, offered.base.0)),
+            )?
+            .map(|answer| (offered, answer))
         } else {
             None
         };

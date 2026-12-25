@@ -835,6 +835,12 @@ Inject an append between selection and staging. Verify the exact durable IDs,
 reject an expanded selection, and require fresh confirmation before skipping
 the next comparison. The [federation regressions](../crates/mesh-talk-core/src/postoffice/federation/indexed/conditional/tail.rs)
 exercise both boundaries.
+Losing a final acknowledgement can leave two valid local checkpoints at
+different revisions. Exercise that asymmetric state on a populated store.
+When the responder retains a prior comparison, bind its exact stamp pair to
+its own checkpoint, validate the entire intervening range and bound eviction.
+Measure write amplification as well as eventual delivery with
+`missed_equality_ack_keeps_the_last_shared_append_base`.
 Disconnect the receiver after a committed prefix, then check exact missing IDs,
 order and reservation release on reconnect in
 `budgeted_federation_reconciles_chunk_frames_in_bounded_bursts_after_disconnect`.

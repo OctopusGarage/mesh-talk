@@ -123,7 +123,7 @@ pub(super) struct PairFixture {
 pub(super) fn pair_fixture() -> PairFixture {
     pair_fixture_with_mailboxes(1)
 }
-fn pair_fixture_with_mailboxes(count: usize) -> PairFixture {
+pub(super) fn pair_fixture_with_mailboxes(count: usize) -> PairFixture {
     let (ar, a) = office(DeviceIdentity::generate());
     let (br, b) = office(DeviceIdentity::generate());
     let now = unix_now();
@@ -175,7 +175,7 @@ pub(super) async fn pair_round(pair: &PairFixture) -> Result<usize, IndexedRelay
     remote_result.unwrap()?;
     Ok(count)
 }
-fn changes(endpoint: &IndexedRelayEndpoint) -> u64 {
+pub(super) fn changes(endpoint: &IndexedRelayEndpoint) -> u64 {
     endpoint
         .office
         .state

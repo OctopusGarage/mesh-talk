@@ -2566,6 +2566,7 @@
         "Relay capacity changes must exercise indexed_capacity_preserves_count_and_byte_slack, full_attachment_budget_recovers_before_another_append, plain_reservations_reduce_space_without_creating_futile_retirements and postoffice::plain_custody::tests:: with MESH_TALK_INDEXED_RELAY_MIB set to 512 and 1024. Verify read-only capacity queries, bounded retirement across restart, and successful recipient export on a previously full relay.",
         "Run cargo test -p mesh-talk-core --bin mesh-talk-node cli_browser_gateway_requires_an_interactive_node when changing CLI service roles or gateway options.",
         "Run the ignored large_encrypted_group_file_recovers_from_short_custody_after_sender_stops loopback test when changing short attachment custody or its federation horizon. The fixture uses a production-sized body and two indexed relays.",
+        "For missed acknowledgements run missed_equality_ack_keeps_the_last_shared_append_base and previous_base_requires_both_exact_stamps_and_is_bounded. Check the 512-mailbox write budget, matched checkpoint, eviction, and return to zero idle writes.",
         "Validate the append-tail comparison against full fallback, same-key legacy peers, divergent or retired proofs, paged transfer and a populated 512-mailbox single arrival. Measure SQLite row changes and write commits for both federated and local-only arrivals.",
         "Run postoffice::federation::indexed::reusable::tests:: and node::bridge_client::tests:: for negotiated relay transport. Connection reuse must demonstrate multiple completed rounds on one authenticated TCP connection, bounded idle retention, retirement after failures, and interoperability with one-shot peers. Federation continuation cadence changes require cargo test -p mesh-talk-core --bin mesh-talk-node federation_runtime:: in addition to library metadata, paging and admission regressions. CLI scheduling and test-observer seam changes also require the Unix indexed_relay_cli integration target, including its architecture assertion. That assertion must isolate the explicit test module rather than truncate at an inline cfg(test) attribute. The notification fixture must observe initial empty-round quiescence, disable fallback only for its invocation and require a new dirty turn, full batch, drained continuation and all twenty exact IDs; removing mail-change scheduling must fail. Mixed indexed/legacy TCP fixtures preserve both complete 1501-event inventories and both directions under one shared sixty-second exchange watchdog after durable preparation; retain phase timing, durable Have assertions and joined server cleanup before profile release.",
         "Public core API, crypto, wire or persisted storage changes require affected consumer review and focused loopback/restart or compatibility evidence; development library selectors do not certify integration or native acceptance. Network trust changes also require cargo test -p mesh-talk-core --test relay_network --test relay_network_cli --test federation_config_cli and the mesh-talk-node federation_runtime:: binary tests. Membership exchanges must reject forged, copied, expired, revoked and foreign-network credentials before bulk metadata disclosure.",
@@ -4472,6 +4473,8 @@
         "crates/mesh-talk-core/src/node/session.rs",
         "crates/mesh-talk-core/src/node/session/paged_tests.rs",
         "crates/mesh-talk-core/src/postoffice/federation/indexed.rs",
+        "crates/mesh-talk-core/src/postoffice/federation/indexed/conditional.rs",
+        "crates/mesh-talk-core/src/postoffice/federation/indexed/conditional/tail.rs",
         "crates/mesh-talk-core/src/postoffice/federation/indexed/conditional_tests.rs",
         "crates/mesh-talk-core/src/postoffice/storage/role.rs",
         "crates/mesh-talk-protocol/src/legacy_round.rs"
@@ -4480,6 +4483,8 @@
         {
           "package": "mesh-talk-core",
           "filters": [
+            "missed_equality_ack_keeps_the_last_shared_append_base",
+            "previous_base_requires_both_exact_stamps_and_is_bounded",
             "fresh_local_mail_gets_one_turn_without_skipping_a_blocked_fair_cursor",
             "budgeted_federation_reconciles_chunk_frames_in_bounded_bursts_after_disconnect",
             "budgeted_round_saturation_cancellation_and_healthy_retry_release_reservations",
@@ -4494,6 +4499,10 @@
         "summary": "Reconcile indexed relay mailboxes with bounded inventory and ordered frame bursts.",
         "guide": "docs/network/post-office-federation.md",
         "invariants": [
+          {
+            "name": "A preceding comparison can answer only an exact bounded append proposal after a missed acknowledgement. It cannot skip inventory directly.",
+            "reference": "docs/network/post-office-federation.md#unchanged-federation-refreshes"
+          },
           {
             "name": "Only an already selected mismatch may move ahead of the fair cursor. A failed expedited exchange leaves the next ordinary attempt eligible.",
             "reference": "docs/network/post-office-federation.md"
