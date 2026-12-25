@@ -1151,6 +1151,12 @@ retains that demand and publishes completion to the existing timer owner. Its
 exercise terminal quietness, activation, pagination, capacity release and lost-wake
 recovery without dropping receipts or bypassing session authority.
 
+For a queue of boxed receive attempts, move the peer record into the drain
+and attach its completion key with a future combinator. Awaiting a large
+abortable drain inside another async block can exceed the Clippy frame limit
+even when the queue boxes that block. Run workspace Clippy with warnings
+denied and keep cancellation and connection replacement in the watch tests.
+
 For change-driven receive, subscribe before observing the predicate and retain
 that observation until all captured work is handled. A notification invalidates
 quietness; it must not cancel valid unrelated work or acknowledge delivery. Keep

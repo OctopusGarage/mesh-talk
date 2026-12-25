@@ -139,7 +139,7 @@ impl Node {
 
     async fn drain_with_watch(
         &self,
-        po: &PeerRecord,
+        po: PeerRecord,
         try_watch: bool,
         mut watch: Option<Watch>,
     ) -> Completion {
@@ -170,8 +170,8 @@ impl Node {
         let mut retry_watch = None;
         let mut legacy_channel = None;
         if !pending && watch.is_none() && try_watch {
-            if let Some((scopes, owners)) = self.receive_watch_scopes(po, &peers, federated) {
-                let observed = tokio::time::timeout(self.mailbox_exchange_budget(po), async {
+            if let Some((scopes, owners)) = self.receive_watch_scopes(&po, &peers, federated) {
+                let observed = tokio::time::timeout(self.mailbox_exchange_budget(&po), async {
                     let mut channel = self.privacy_watch_dial(po.addr, &po.public).await?;
                     if !super::super::session::mailbox_watch::negotiate(&mut channel).await? {
                         // Explicit legacy support stays on this authenticated
@@ -251,7 +251,7 @@ impl Node {
                 continue;
             }
             if let Some(reason) = self
-                .drain_one_post_office_with_channel(po, &peers, batch, legacy_channel.take(), true)
+                .drain_one_post_office_with_channel(&po, &peers, batch, legacy_channel.take(), true)
                 .await
                 .watch_interruption()
             {
@@ -271,7 +271,7 @@ impl Node {
             }
             #[cfg(test)]
             self.trace_account_client(&po.public, || "mailbox_watch_rearming".into());
-            let rearmed = tokio::time::timeout(self.mailbox_exchange_budget(po), async {
+            let rearmed = tokio::time::timeout(self.mailbox_exchange_budget(&po), async {
                 let mut channel = self.privacy_watch_dial(po.addr, &po.public).await?;
                 if !super::super::session::mailbox_watch::negotiate(&mut channel).await? {
                     return Err(SessionError::ResourceUnavailable);
@@ -354,16 +354,14 @@ impl Node {
                     active.push(key.clone());
                     let (abort, registration) = futures_util::future::AbortHandle::new_pair();
                     cancellations.push((key.clone(), abort));
-                    let node = &self;
+                    // Own the peer in the drain so the queue can box the abortable
+                    // attempt directly, without another large async frame.
                     attempts.push(
-                        async move {
-                            let result = futures_util::future::Abortable::new(
-                                node.drain_with_watch(&po, try_watch, watch),
-                                registration,
-                            )
-                            .await;
-                            (key, result)
-                        }
+                        futures_util::future::Abortable::new(
+                            self.drain_with_watch(po, try_watch, watch),
+                            registration,
+                        )
+                        .map(move |result| (key, result))
                         .boxed(),
                     );
                 }

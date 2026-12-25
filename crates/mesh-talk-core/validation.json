@@ -4681,7 +4681,7 @@
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },
           {
-            "name": "A completed mailbox watch narrows changed tokens to their original peer positions only under matching scope and source evidence. Deltas preserve the absolute full repair deadline and interrupted passes cannot establish coverage.",
+            "name": "The receive queue owns one boxed abortable attempt per admitted drain and preserves its key on cancellation. A completed mailbox watch narrows changed tokens to their original peer positions only under matching scope and source evidence. Deltas preserve the absolute full repair deadline and interrupted passes cannot establish coverage.",
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },
           {
