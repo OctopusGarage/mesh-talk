@@ -216,7 +216,9 @@ impl PlainCustody {
                 |row| Ok((row.get::<_, i64>(0)?, row.get::<_, bool>(1)?)),
             ).optional()?;
             let ciphertext = repository.domain_charge_on(connection)?.estimated_bytes;
-            let budget = MAX_BYTES.saturating_sub(i64::try_from(ciphertext).unwrap_or(i64::MAX));
+            let budget = (super::INDEXED_RELAY_BYTES as u64)
+                .saturating_sub(ciphertext)
+                .min(MAX_BYTES as u64) as i64;
             let cost = match (existing,partial) {
                 (Some((stored,_)),limit) if stored == cost || limit.is_some() && stored < cost => stored,
                 (Some(_),_) => return Err(LogError::RelayMailboxUnavailable),
@@ -756,7 +758,9 @@ mod tests {
         let other = issue(second.clone(), day + 200);
         let cost = MAX_BYTES as u64;
         assert_eq!(
-            relay_state.file_capacity(cost + 1).unwrap(),
+            relay_state
+                .file_capacity(crate::postoffice::INDEXED_RELAY_BYTES as u64 + 1)
+                .unwrap(),
             FileCapacity::Partial
         );
         assert!(matches!(
@@ -767,7 +771,11 @@ mod tests {
         assert!(!custody.reserve(&grant, cost, 90, false).unwrap());
         assert_eq!(
             relay_state.file_capacity(1).unwrap(),
-            FileCapacity::Unavailable
+            if crate::postoffice::INDEXED_RELAY_BYTES as u64 > cost {
+                FileCapacity::Entire
+            } else {
+                FileCapacity::Unavailable
+            }
         );
         assert!(
             custody

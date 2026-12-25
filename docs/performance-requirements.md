@@ -890,6 +890,18 @@ office fixture. Measure physical phone battery and directory load separately.
 
 ## Headless post-office nodes
 
+Build indexed offices with the default 512 MiB or explicitly select
+`MESH_TALK_INDEXED_RELAY_MIB=1024` at compile time. Use the same admission
+and maintenance owners on startup, append, expiry and return to idle. No
+new scans or timers are required. Allow for SQLite indexes, free pages and
+WAL in addition to the estimated charge. Run
+`indexed_capacity_preserves_count_and_byte_slack`,
+`full_attachment_budget_recovers_before_another_append` and the plaintext
+reservation tests with both settings. Check pressure retirements, failed
+exchanges and recipient confirmation under comparable load before expanding
+another office. A larger budget cannot guarantee convergence across offices
+with different retained sets.
+
 For active indexed federation, bound the requester to four Followup frames
 per Have exchange. Each frame retains the existing 512-event, wire-size and
 4 MiB allocation accounting limits. This allows up to 16 MiB of selected

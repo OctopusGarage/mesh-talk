@@ -13,6 +13,13 @@ have an ADR in `docs/adr/`.
 See the [ADR index](adr/README.md) for the small set of decisions promoted to
 long-term records.
 
+## Bound additional indexed relay capacity to ciphertext
+
+Permit a dedicated office build to reserve more headroom for encrypted
+mail without increasing event count, expiry, slack or the plaintext lease
+limit. Keep the default unchanged. See the
+[headless resource checks](performance-requirements.md#headless-post-office-nodes).
+
 ## Let relay-only delivery start crossing offices during publication
 
 For a targeted send, publishing office-local history first delayed the only

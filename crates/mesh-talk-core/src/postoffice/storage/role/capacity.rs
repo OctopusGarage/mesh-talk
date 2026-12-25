@@ -54,7 +54,7 @@ impl Default for RelayLimits {
         Self::new(
             super::super::super::MAX_RELAY_EVENTS as u64,
             super::super::super::RETENTION_SLACK as u64,
-            super::super::super::MAX_RELAY_BYTES as u64,
+            super::super::super::INDEXED_RELAY_BYTES as u64,
             super::super::super::RETENTION_BYTE_SLACK as u64,
         )
         .expect("fixed post-office limits fit u64")
@@ -190,6 +190,28 @@ impl IndexedRelayState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn indexed_capacity_preserves_count_and_byte_slack() {
+        use crate::postoffice::*;
+        let limits = RelayLimits::default();
+        let expected = if option_env!("MESH_TALK_INDEXED_RELAY_MIB") == Some("1024") {
+            1024
+        } else {
+            512
+        } * 1024
+            * 1024;
+        assert_eq!(limits.file_budget, expected);
+        assert_eq!(limits.headroom, 16 * 1024 * 1024);
+        assert!(!limits.admission.above_envelope(105_000, expected));
+        assert!(limits.admission.above_envelope(105_001, 0));
+        assert!(
+            limits
+                .admission
+                .above_envelope(1, expected + RETENTION_BYTE_SLACK as u64 + 1)
+        );
+        assert_eq!(MAX_RELAY_AGE.as_secs(), 30 * 24 * 60 * 60);
+    }
 
     #[test]
     fn plain_reservations_reduce_space_without_creating_futile_retirements() {

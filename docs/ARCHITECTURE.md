@@ -2567,7 +2567,13 @@ materializing mailbox history or opening another database connection.
 
 Capacity reuses the event domain's physical count and estimated cost, including
 hidden rows awaiting reclamation. Defaults remain 100,000 events plus 5,000 slack
-and 512 MiB plus 16 MiB slack. An authenticated new event exceeding either
+and 512 MiB plus 16 MiB slack. An indexed office built with
+`MESH_TALK_INDEXED_RELAY_MIB=1024` uses a 1 GiB shared envelope before
+slack. Only ciphertext can consume the extra space. Plaintext leases still
+share a 512 MiB sublimit and retain the same partial transfer cap. The
+compatibility store stays at 512 MiB. Rebuilding without the setting or
+with `512` restores the default and can trigger normal pressure retirement.
+An authenticated new event exceeding either
 envelope requests persistent draining and returns local retryable backpressure
 without inserting its body or arrival. An event unable to fit even an empty
 envelope has a distinct local failure and cannot trigger futile eviction.
