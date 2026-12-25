@@ -2131,10 +2131,21 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
     };
     refresh_presence();
     let mut servers = tokio::task::JoinSet::new();
+    let mut requester_start = None;
     for (target, listener) in listeners {
-        servers.spawn(async move {
-            Box::pin(target.run_accept_loop(listener)).await;
-        });
+        if preparation_wake && Arc::ptr_eq(&target, &reference) {
+            // This case injects an owner-to-requester Wake during setup.
+            // Isolate the reverse publisher from that cold socket contention.
+            let (start, gate) = oneshot::channel();
+            requester_start = Some(start);
+            servers.spawn(async move {
+                Box::pin(target.run_accept_loop_with_wake_gate(listener, gate)).await;
+            });
+        } else {
+            servers.spawn(async move {
+                Box::pin(target.run_accept_loop(listener)).await;
+            });
+        }
     }
     owner.publish_account_group_access(&mut None);
     if let Some(other) = &other {
@@ -3055,6 +3066,11 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
     }
     record_b_trace(&abort_trace, b_clock, "fixture", "A_admitted".into());
     let receipt = tokio::time::timeout(Duration::from_secs(8), async {
+        if let Some(start) = requester_start {
+            start
+                .send(())
+                .expect("requester must survive the interrupted preparation");
+        }
         let mut observed_committed = false;
         loop {
             let requester = reference

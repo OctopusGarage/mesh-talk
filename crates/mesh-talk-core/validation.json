@@ -897,6 +897,7 @@
             "local_capacity_retry_requires_a_new_publication_but_remote_failure_keeps_its_cooldown",
             "selected_source_lower_key_receipt_preserves_both_partial_control_comparisons",
             "another_selected_executor_overtakes_a_completed_operations_paired_background_page",
+            "same_source_cold_preparation_replaces_a_retired_partial_candidate",
             "selected_executor_preparation_waits_for_real_a_inputs_and_pair_retirement",
             "incoming_operation_wake_runs_after_paid_pair_pages_before_unrelated_continuation",
             "paid_pair_credit_is_spent_after_prefix_and_original_resume_without_followup_renewal",

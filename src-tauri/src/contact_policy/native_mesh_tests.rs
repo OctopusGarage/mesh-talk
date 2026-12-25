@@ -70,11 +70,11 @@ fn stop_and_close(runtime: NodeRuntime) {
     });
 }
 
-fn until(description: &str, check: impl Fn() -> bool) {
+fn until(description: &str, check: impl FnMut() -> bool) {
     until_deadline(description, Instant::now() + Duration::from_secs(15), check);
 }
 
-fn until_deadline(description: &str, deadline: Instant, check: impl Fn() -> bool) {
+fn until_deadline(description: &str, deadline: Instant, mut check: impl FnMut() -> bool) {
     while !check() {
         assert!(Instant::now() < deadline, "Timed out: {description}");
         std::thread::sleep(Duration::from_millis(25));
@@ -87,6 +87,50 @@ fn ready_group_snapshot<T>(snapshot: Result<T, NodeError>) -> Option<T> {
         Err(NodeError::Log(LogError::StaleCursor)) => None,
         Err(error) => panic!("group snapshot failed: {error}"),
     }
+}
+
+// A projection can go stale on either side of the signed leave commit.
+// A fresh departed role after an attempt prevents replay of the departure.
+fn leave_current_membership(
+    attempted: &mut bool,
+    role: Result<AccountGroupRole, NodeError>,
+    leave: impl FnOnce() -> Result<(), NodeError>,
+) -> bool {
+    let Some(role) = ready_group_snapshot(role) else {
+        return false;
+    };
+    if *attempted && role == AccountGroupRole::Left {
+        return true;
+    }
+    assert_eq!(role, AccountGroupRole::Member);
+    *attempted = true;
+    ready_group_snapshot(leave()).is_some()
+}
+
+#[test]
+fn stale_departure_rechecks_membership_before_replay() {
+    let mut attempted = false;
+    let stale = || NodeError::Log(LogError::StaleCursor);
+    assert!(!leave_current_membership(
+        &mut attempted,
+        Ok(AccountGroupRole::Member),
+        || Err(stale())
+    ));
+    assert!(!leave_current_membership(
+        &mut attempted,
+        Err(stale()),
+        || panic!("stale role")
+    ));
+    assert!(leave_current_membership(
+        &mut attempted,
+        Ok(AccountGroupRole::Left),
+        || panic!("duplicate departure")
+    ));
+    assert!(leave_current_membership(
+        &mut attempted,
+        Ok(AccountGroupRole::Member),
+        || Ok(())
+    ));
 }
 
 fn announce(sender: &NodeRuntime, receiver_port: u16) {
@@ -493,7 +537,16 @@ fn registered_hide_keeps_real_multi_device_delivery_and_restart_history() {
                 .any(|entry| entry.text == b"synthetic group history before personal deletion")
         })
     });
-    tauri::async_runtime::block_on(alice_handle.leave_channel(group)).unwrap();
+    let mut attempted = false;
+    until("Alice leaves the current membership", || {
+        leave_current_membership(
+            &mut attempted,
+            alice_handle
+                .account_group_access(group)
+                .map(|access| access.role),
+            || tauri::async_runtime::block_on(alice_handle.leave_channel(group)),
+        )
+    });
     // Keep the owner online through leave distribution, then join the last
     // remote producer before testing local deletion and the two list views.
     drop(bob_handle);

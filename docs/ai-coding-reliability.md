@@ -4346,6 +4346,8 @@ resume is held. Acknowledgement alone can coexist with a retry deadline.
 In the [held cold message test](../crates/mesh-talk-core/src/node/account_group/tests/messages.rs),
 start the requester Wake worker after cold Control setup. Keep the ordinary
 and private-copy retry variants on the full simultaneous host startup path.
+The interrupted-preparation variant keeps the real owner Wake and starts the
+reverse Wake worker at admission within the original receipt budget.
 When a protected continuation takes the initial demand for a natural read, renew
 that demand at most once after the observed unpaired child retires. An older
 page, missing lifetime, or outstanding pair cannot establish this condition.
@@ -4573,6 +4575,8 @@ expected visibility, including after an ordinary departure.
 The [native contact-policy fixture](../src-tauri/src/contact_policy/native_mesh_tests.rs)
 observes the member and departed roles before issuing each deletion command
 once. A stale read can defer observation, but an IPC failure remains fatal.
+If departure reports a stale projection, require current membership before
+retrying within the same deadline. A current departed role prevents replay.
 Keep real checkpoint invalidation/reacquisition and automatic/manual
 departure recovery controls alongside the linked-device reconnect and
 classification tests.
