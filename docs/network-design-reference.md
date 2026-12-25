@@ -1060,7 +1060,10 @@ For a relay-only device with bridge discovery enabled, an unexpired zero-hop
 introduction can move its reporting office into the second upload slot within
 the chosen batch. Keep the ranked leader and all permission and cooldown
 checks. After the first positive custody result, only an outstanding attempt
-to this origin may continue for up to 750 ms under the original deadline.
+to this origin may continue under the original deadline. Use 750 ms for
+cold routes and routes with outstanding timeout penalties. A successful
+route estimate less than 120 seconds old can extend that window to at
+most three seconds. A timeout penalty alone can never extend it.
 Start no further attempts after custody. A confirmed recipient receipt can
 still cancel the operation. This rule covers both messages and the signed
 receipts traveling back to their senders.

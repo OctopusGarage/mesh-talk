@@ -106,6 +106,20 @@ impl RouteTimings {
         (!cost.is_zero()).then_some(cost)
     }
 
+    /// A failure penalty can demote a route, but cannot buy it extra time.
+    pub(super) fn successful_cost(
+        &self,
+        device: &str,
+        address: SocketAddr,
+        now: Instant,
+    ) -> Option<Duration> {
+        let e = self.entries.get(&(device.to_owned(), address))?;
+        if !e.backoff.is_zero() || !e.control_backoff.is_zero() {
+            return None;
+        }
+        self.routing_cost(device, address, now)
+    }
+
     pub(super) fn control_timed_out(&mut self, device: &str, address: SocketAddr) {
         let next = (self.control_deadline(device, address) * 2).min(MAX_CONTROL_DEADLINE);
         self.entry(device, address).control_backoff = next;
@@ -205,6 +219,25 @@ mod tests {
     fn route() -> std::net::SocketAddr {
         "127.0.0.1:47479".parse().unwrap()
     }
+    #[test]
+    fn origin_grace_ignores_failures_and_stale_observations() {
+        let mut t = RouteTimings::default();
+        let cost = |t: &RouteTimings| t.successful_cost("office", route(), Instant::now());
+        assert_eq!(cost(&t), None);
+        t.timed_out("office", route());
+        assert_eq!(cost(&t), None);
+        t.succeeded("office", route(), Duration::from_millis(300));
+        assert!(cost(&t).is_some());
+        t.control_timed_out("office", route());
+        assert_eq!(cost(&t), None);
+        t.control_succeeded("office", route(), Duration::from_secs(2));
+        assert!(cost(&t).unwrap() >= Duration::from_secs(2));
+        assert_eq!(
+            t.successful_cost("office", route(), Instant::now() + Duration::from_secs(121)),
+            None
+        );
+    }
+
     #[test]
     fn routing_cost_uses_unclamped_recent_samples_and_failure_penalties() {
         let mut timings = RouteTimings::default();

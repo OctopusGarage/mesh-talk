@@ -887,6 +887,17 @@ impl SessionPool {
             .routing_cost(&peer.user_id(), address, Instant::now())
     }
 
+    pub(in crate::node) fn successful_route_cost(
+        &self,
+        peer: &PublicIdentity,
+        address: SocketAddr,
+    ) -> Option<Duration> {
+        self.timings
+            .lock()
+            .unwrap()
+            .successful_cost(&peer.user_id(), address, Instant::now())
+    }
+
     pub(in crate::node) fn control_timeout(
         &self,
         peer: &PublicIdentity,

@@ -718,12 +718,19 @@ fn upload_origin(
     Some(index.min(1))
 }
 
+fn origin_grace(cost: Option<std::time::Duration>) -> std::time::Duration {
+    use std::time::Duration;
+    cost.unwrap_or_default()
+        .clamp(Duration::from_millis(750), Duration::from_secs(3))
+}
+
 /// A nearby office may finish before the recipient's own office receives
 /// the first frame. Give only that already admitted transfer a short grace
 /// period. The parent still owns cancellation and its original deadline.
 async fn race_custody(
     attempts: impl Iterator<Item = impl Future<Output = bool>>,
     mut origin: Option<usize>,
+    origin_cost: Option<std::time::Duration>,
 ) -> bool {
     use futures_util::{StreamExt, stream::FuturesUnordered};
     let mut attempts = attempts
@@ -736,8 +743,7 @@ async fn race_custody(
         }
         if held {
             if origin.is_some() && !running.is_empty() {
-                let _ = tokio::time::timeout(std::time::Duration::from_millis(750), running.next())
-                    .await;
+                let _ = tokio::time::timeout(origin_grace(origin_cost), running.next()).await;
             }
             return true;
         }
@@ -2466,6 +2472,11 @@ impl Node {
             .as_ref()
             .filter(|_| self.bridge_directory_allowed())
             .and_then(|peer| upload_origin(peer, &mut candidates, std::time::Instant::now()));
+        let origin_cost = origin.and_then(|index| {
+            let office = &candidates[index];
+            self.sessions
+                .successful_route_cost(&office.public, self.relay_cost_endpoint(office))
+        });
         let generation = self
             .privacy
             .generation
@@ -2545,7 +2556,7 @@ impl Node {
             }
             self.record_relay_attempt_result(&po.public, result.as_ref().copied())
         });
-        if race_custody(attempts, origin).await {
+        if race_custody(attempts, origin, origin_cost).await {
             return true;
         }
         if self.public_mailbox.get().is_some()
@@ -5290,11 +5301,14 @@ mod diagnostic_tests {
         use std::time::Duration;
         use tokio::time::{Instant, sleep};
         let ms = Duration::from_millis;
-        for (origin, delay, expected) in [
-            (Some(1), 200, 200),
-            (Some(1), 10_000, 760),
-            (Some(0), 10_000, 10),
-            (None, 10_000, 10),
+        for (origin, cost, delay, expected) in [
+            (Some(1), None, 200, 200),
+            (Some(1), Some(ms(1800)), 1_500, 1_500),
+            (Some(1), None, 10_000, 760),
+            (Some(1), Some(ms(40)), 10_000, 760),
+            (Some(1), Some(ms(10_000)), 10_000, 3010),
+            (Some(0), Some(ms(1800)), 10_000, 10),
+            (None, None, 10_000, 10),
         ] {
             let start = Instant::now();
             let calls = std::sync::atomic::AtomicUsize::new(0);
@@ -5304,7 +5318,7 @@ mod diagnostic_tests {
                 sleep(ms(n)).await;
                 true
             });
-            assert!(super::race_custody(attempts, origin).await);
+            assert!(super::race_custody(attempts, origin, cost).await);
             assert_eq!(start.elapsed(), ms(expected));
             assert_eq!(
                 calls.into_inner(),
@@ -5313,8 +5327,8 @@ mod diagnostic_tests {
             );
         }
         let attempts = [false, false, true].into_iter().map(std::future::ready);
-        assert!(super::race_custody(attempts, Some(1)).await);
-        assert!(!super::race_custody([std::future::ready(false)].into_iter(), None).await);
+        assert!(super::race_custody(attempts, Some(1), None).await);
+        assert!(!super::race_custody([std::future::ready(false)].into_iter(), None, None).await);
     }
 
     #[tokio::test]

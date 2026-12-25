@@ -281,12 +281,15 @@ Count guard entries, SQL row changes and physical writes separately. A guard
 can execute several statements and a row change does not predict disk bytes.
 
 Targeted delivery races at most two uploads. A fast custody result allows
-only the recipient's already scheduled origin upload to finish within 750 ms.
+only the recipient's already scheduled origin upload to finish. Allow 750 ms
+unless a recent successful route measurement warrants up to three seconds.
 The delivery task owns that timeout and drops it on cancellation. Startup and
 idle require no new work. With paused time,
 `relay_custody_preserves_only_an_inflight_origin_for_a_bounded_turn`
-checks 10 ms custody, 200 ms origin completion, a stalled origin ending at
-760 ms and zero new uploads after success. This bounds scheduling overhead
+checks 10 ms custody, 200 ms and 1,500 ms origin completion, stalled
+origins ending at 760 ms and 3,010 ms, and zero new uploads after success.
+`origin_grace_ignores_failures_and_stale_observations` excludes penalties
+and expired samples. This bounds scheduling overhead
 under the test clock and gives no physical-network latency guarantee.
 
 For a cold federated publication, check at most one explicit target against

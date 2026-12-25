@@ -27,7 +27,8 @@ copy that can reach another office. Use [route-aware mailbox ordering](network-d
 within the existing worker. Dispatch a selected federated target ahead of
 cold history without moving the canonical resume position. When the recipient registers directly at a
 different office, [give its upload a bounded chance to finish](network-design-reference.md#c-relay-preference-failover-and-partitions)
-even if a closer office confirms custody first. In [federation](network/post-office-federation.md),
+even if a closer office confirms custody first. Extend this window only
+from recent successful route evidence, never from a timeout penalty. In [federation](network/post-office-federation.md),
 give one recent local mismatch an early turn without advancing the fair cursor.
 Keep [scoped send status](features/bot-integrations.md#send-retry-and-inspect-acceptance)
 separate from both local acceptance and post-office custody.
