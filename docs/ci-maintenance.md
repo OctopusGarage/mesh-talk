@@ -846,6 +846,14 @@ unbounded producer; consumer execution remains serial and every instrumentation
 control and inventory requirement stays intact. Compare actual peak available
 memory, swap and compilation time before revisiting this bound. Memory pressure
 is an observed resource risk, not proof of an earlier runner-disconnection cause.
+On the disposable hosted Ubuntu producer, reserve an additional 8 GiB swap file
+only when free swap is below 8 GiB and at least 40 GiB of root storage remains
+after cache restoration. This leaves 32 GiB for build and archive staging.
+The runner retires the root-only file with the VM. Keep existing swap intact.
+A shutdown during compilation followed samples with less than 400 MiB available
+RAM and 7 MiB free swap. Compare hosted memory pressure, swap use and build
+duration before changing the reserve. No consumer allocates swap.
+
 ASan compiles its core library once into an official Nextest archive, then runs
 eight serial partitions. Runners 1–6 use Nextest `hash:ID/6`, excluding the
 twelve exact reserved test names owned by `scripts/ci/asan.mjs`. Runners 7 and 8

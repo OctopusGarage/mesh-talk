@@ -126,6 +126,20 @@ jobs:
           fallback: none
       - name: Verify pinned ASan archive protocol
         run: node --test scripts/ci/asan-cli.test.mjs
+      - name: Reserve swap for ASan compilation
+        shell: bash
+        run: |
+          node scripts/ci/runner-storage.mjs --measure
+          free_swap_kib=$(awk '$1 == "SwapFree:" {print $2}' /proc/meminfo)
+          free_disk_kib=$(df -Pk / | awk 'NR == 2 {print $4}')
+          # Leave at least 32 GiB for compilation and archive staging.
+          if (( free_swap_kib < 8 * 1024 * 1024 && free_disk_kib >= 40 * 1024 * 1024 )); then
+            swap_file=$(sudo mktemp /asan-swap.XXXXXXXX)
+            sudo dd if=/dev/zero of="$swap_file" bs=1M count=8192 status=none
+            sudo mkswap "$swap_file"
+            sudo swapon "$swap_file"
+          fi
+          free -h
       - name: Compile and seal the ASan core archive once
         id: build
         env:
