@@ -428,6 +428,12 @@ The [fresh-handshake and own-copy controls](../crates/mesh-talk-core/src/node/de
 exercise recovery of the same accepted message without resending; the latter
 holds both sibling workers after its durable copy completes and requires target
 confirmation while they remain held; unrelated devices cannot share that stall.
+In `two_nodes_exchange_a_channel_message_over_loopback_tcp`, keep the receiver
+on its own peer runtime while the observer drives the sender. Verify the
+receiver retained the exact signed membership and key events and projected
+the owner before clearing the sender's pool. Hold shared TCP
+permits on both sides through the first content notification so that the
+five-second check still exercises reserved send and inbound capacity.
 The sender-restart control closes work admission, joins producers, clears pooled
 sessions and drains admitted reception work before reopening the profile. A
 recipient receipt certifies delivery while that cleanup may still own its lease.

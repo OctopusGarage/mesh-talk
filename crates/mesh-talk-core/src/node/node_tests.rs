@@ -4992,7 +4992,15 @@ async fn two_nodes_exchange_a_channel_message_over_loopback_tcp() {
     .unwrap();
 
     let receiver_busy = occupy_shared_tcp(&bob_node).await;
-    tokio::spawn(Arc::clone(&bob_node).run_accept_loop(listener));
+    // Bob must keep accepting and processing traffic while the observer runs
+    // Alice's synchronous storage work. Keep the shared permits held on both hosts.
+    let mut receiver_runtime =
+        crate::node::test_support::IndependentPeerRuntime::start_multithreaded(
+            bob_node.clone(),
+            listener,
+        )
+        .await;
+    receiver_runtime.launch();
     // Ordinary wire acceptance requires the same retained outgoing owner as
     // the app. This fixture does not assert delivery from one bounded turn.
     let source_runtime = start_outgoing_wire_fixture(alice_node.clone()).await;
@@ -5001,6 +5009,37 @@ async fn two_nodes_exchange_a_channel_message_over_loopback_tcp() {
         .create_channel("general", vec![bob_pub])
         .await
         .unwrap();
+    // Creation returns after a bounded fanout. Wait for Bob's actual setup
+    // events and projection before clearing Alice's pool and saturating it.
+    let setup = alice_node.log.lock().unwrap().events(&channel).unwrap();
+    assert!(
+        setup
+            .iter()
+            .any(|event| event.kind == EventKind::MembershipChange)
+    );
+    assert!(
+        setup
+            .iter()
+            .any(|event| event.kind == EventKind::KeyRotation)
+    );
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let ready = {
+                let log = bob_node.log.lock().unwrap();
+                setup
+                    .iter()
+                    .all(|event| log.get(&event.id).unwrap().is_some())
+            };
+            if ready {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        bob_node.await_channel_metadata(channel).await.unwrap();
+    })
+    .await
+    .expect("Bob must retain and project the channel controls before live-send pressure");
+    assert_eq!(bob_node.channel_owner(channel), alice_node.user_id());
     let sender_busy = occupy_shared_tcp(&alice_node).await;
     alice_node
         .send_channel_message(channel, b"hello channel")
@@ -5012,7 +5051,12 @@ async fn two_nodes_exchange_a_channel_message_over_loopback_tcp() {
         next_channel_content(&mut bob_ch_rx, channel),
     )
     .await
-    .expect("bob received a channel message within 5s")
+    .unwrap_or_else(|error| {
+        let sender_events = alice_node.log.lock().unwrap().conversation_len(&channel);
+        let receiver_events = bob_node.log.lock().unwrap().conversation_len(&channel);
+        let fanout = *alice_node.channel_last_send.lock().unwrap();
+        panic!("bob received a channel message within 5s: {error}; sender_events={sender_events:?}; receiver_events={receiver_events:?}; fanout={fanout:?}");
+    })
     .expect("channel stream open");
     drop((sender_busy, receiver_busy));
     assert_eq!(got.text, b"hello channel");
@@ -5092,7 +5136,7 @@ async fn two_nodes_exchange_a_channel_message_over_loopback_tcp() {
         "a rejected transfer must not report success"
     );
     assert_eq!(alice_node.channel_owner(channel), owner);
-    source_runtime.stop().await;
+    tokio::join!(source_runtime.stop(), receiver_runtime.stop());
 }
 
 // Every spawned fixture task is cancelled on assertion failure as well as normal cleanup.
