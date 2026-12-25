@@ -17,6 +17,7 @@ import glacier from "@/assets/default-icons/glacier.png";
 import aurora from "@/assets/default-icons/aurora.png";
 import graphite from "@/assets/default-icons/graphite.png";
 import sorbet from "@/assets/default-icons/sorbet.png";
+import pine from "@/assets/default-icons/pine.png";
 import pearl from "@/assets/default-icons/pearl.png";
 
 const presets = [
@@ -26,6 +27,7 @@ const presets = [
   { preset: "graphite", icon: graphite, label: "settings.defaultIconGraphite" },
   { preset: "sorbet", icon: sorbet, label: "settings.defaultIconSorbet" },
   { preset: "pearl", icon: pearl, label: "settings.defaultIconPearl" },
+  { preset: "pine", icon: pine, label: "settings.defaultIconPine" },
 ] as const;
 
 const buttonClass =
@@ -152,10 +154,7 @@ export function AppIconSettings({
             )}
           </p>
           {surface === "dock" && presentation?.defaultPreset && (
-            <fieldset
-              className="mx-4 mb-4 flex flex-wrap gap-2.5"
-              disabled={busy}
-            >
+            <fieldset className="@container mx-4 mb-4 min-w-0" disabled={busy}>
               <legend className="mb-2 text-xs font-medium">
                 {t(
                   presentation.customized
@@ -163,37 +162,39 @@ export function AppIconSettings({
                     : "settings.defaultAppIcon",
                 )}
               </legend>
-              {presets.map(({ preset, icon, label }) => (
-                <button
-                  key={preset}
-                  type="button"
-                  aria-pressed={presentation.defaultPreset === preset}
-                  aria-busy={pendingPreset === preset}
-                  className="group relative flex min-w-24 flex-col items-center gap-1.5 rounded-xl border bg-muted/30 px-4 pb-2 pt-3 text-xs font-medium transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary aria-pressed:border-primary aria-pressed:bg-accent motion-reduce:transition-none"
-                  onClick={() => void chooseDefault(preset)}
-                >
-                  <img
-                    className="drop-shadow-sm motion-safe:transition-transform motion-safe:duration-200 motion-safe:group-hover:-translate-y-0.5"
-                    src={icon}
-                    alt=""
-                    width={48}
-                    height={48}
-                  />
-                  {pendingPreset === preset && (
-                    <LoaderCircle
-                      aria-hidden="true"
-                      className="absolute right-1.5 top-1.5 size-3 text-primary motion-safe:animate-spin"
+              <div className="grid grid-cols-2 gap-1.5 @min-[19rem]:grid-cols-4 @min-[34rem]:grid-cols-7">
+                {presets.map(({ preset, icon, label }) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    aria-pressed={presentation.defaultPreset === preset}
+                    aria-busy={pendingPreset === preset}
+                    className="group relative flex min-w-0 flex-col items-center gap-1.5 rounded-xl border bg-muted/30 px-1 pb-2 pt-3 [overflow-wrap:anywhere] text-xs font-medium transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary aria-pressed:border-primary aria-pressed:bg-accent motion-reduce:transition-none"
+                    onClick={() => void chooseDefault(preset)}
+                  >
+                    <img
+                      className="drop-shadow-sm motion-safe:transition-transform motion-safe:duration-200 motion-safe:group-hover:-translate-y-0.5"
+                      src={icon}
+                      alt=""
+                      width={48}
+                      height={48}
                     />
-                  )}
-                  {presentation.defaultPreset === preset && (
-                    <Check
-                      aria-hidden="true"
-                      className="absolute right-1.5 top-1.5 size-3 text-primary"
-                    />
-                  )}
-                  {t(label)}
-                </button>
-              ))}
+                    {pendingPreset === preset && (
+                      <LoaderCircle
+                        aria-hidden="true"
+                        className="absolute right-1 top-1 size-3 text-primary motion-safe:animate-spin"
+                      />
+                    )}
+                    {presentation.defaultPreset === preset && (
+                      <Check
+                        aria-hidden="true"
+                        className="absolute right-1 top-1 size-3 text-primary"
+                      />
+                    )}
+                    {t(label)}
+                  </button>
+                ))}
+              </div>
             </fieldset>
           )}
           <div className="flex flex-wrap items-center gap-1 px-4 pb-4">

@@ -234,7 +234,16 @@ target and tag in its own `release/` directory before checksumming and signing.
 
 Only macOS restricts Tauri to the app bundle. Windows and Linux retain the
 configured installer targets. Stage the verified app alongside an Applications
-link at the root of a read-only image. The macOS collector verifies and
+link at the root of a read-only image. The macOS packaging step renders
+[dmg-background.svg](../scripts/release/dmg-background.svg) at 1× and 2× with
+librsvg, combines both into one TIFF and writes Finder metadata on the mounted
+HFS+ volume. Keep both icon centers aligned with the arrow at y=210 in the
+660 × 400 window. The layout helper uses Python 3.11+ and hash-pinned wheels
+installed in temporary staging only. Offline builds can supply those wheels
+with `PIP_NO_INDEX=1` and `PIP_FIND_LINKS`. The background and Finder metadata
+stay outside the signed application and updater.
+
+The macOS collector verifies and
 compresses it to ULFO (LZFSE) before checksumming and signing the ZIP. ULFO is
 supported on current macOS versions and avoids legacy ULMO/UDBZ compression
 paths that can fail with `hdiutil` temporary-volume errors. It verifies the

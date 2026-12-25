@@ -361,6 +361,7 @@ mod desktop {
                 Preset::Pearl => {
                     include_bytes!("../../frontend/src/assets/default-icons/pearl.png")
                 }
+                Preset::Pine => include_bytes!("../../frontend/src/assets/default-icons/pine.png"),
                 Preset::Graphite => {
                     include_bytes!("../../frontend/src/assets/default-icons/graphite.png")
                 }
@@ -659,6 +660,14 @@ mod desktop {
                     ),
                 ),
                 (
+                    Preset::Pine,
+                    "pine",
+                    Some(
+                        include_bytes!("../../frontend/src/assets/default-icons/pine.png")
+                            .as_slice(),
+                    ),
+                ),
+                (
                     Preset::Graphite,
                     "graphite",
                     Some(
@@ -672,6 +681,7 @@ mod desktop {
                 ));
                 fs::write(resources.join(format!("{name}.png")), artwork).unwrap();
                 let (value, dock) = select_preset(&path, &kit, preset).unwrap();
+                assert_eq!(selected(&path).unwrap(), preset);
                 assert_eq!(value.default_preset, Some(preset));
                 assert_eq!(dock.as_deref(), Some(artwork));
                 assert_eq!(value.brand, preview.map(|bytes| STANDARD.encode(bytes)));

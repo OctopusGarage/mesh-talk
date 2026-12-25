@@ -16,7 +16,7 @@ from signing import signer
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "scripts/release"))
-from macos_icons import PLUGIN, icon_metadata
+from macos_icons import PLUGIN, PRESETS, icon_metadata
 
 
 def run(*args):
@@ -58,14 +58,14 @@ def generate(contents, work, archs, identifier, version, minimum="10.13", *, tes
         flags.append("-DMESH_TILE_TEST")
     run("clang", *flags, "-mmacosx-version-min=" + minimum,
         "-fobjc-arc", "-framework", "AppKit", "-bundle", art.with_name("MeshTalkTile.m"), "-o", binary)
-    for preset in ("classic", "glacier", "aurora", "graphite", "sorbet", "pearl"):
+    for preset in PRESETS:
         if preset == "classic":
             artwork = raster_source(art.parents[2] / "icons/icon.png")
-        elif preset in ("glacier", "aurora"):
+        elif preset in ("glacier", "aurora", "pine"):
             artwork = art.with_name(f"{preset}.svg")
         else:
             artwork = raster_source(art.with_name(f"{preset}.png"))
-        visible_units = 512 if preset == "classic" else 496
+        visible_units = 512 if preset in ("classic", "pine") else 496
         def render(pixels, output):
             extent = pixels * 416 / visible_units
             inset = str((pixels - extent) / 2)

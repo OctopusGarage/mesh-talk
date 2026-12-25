@@ -264,7 +264,7 @@ class ReleaseAssetsTests(unittest.TestCase):
                     (plugin + "MacOS/MeshTalkTile", b"\xcf\xfa\xed\xfe" + cpu.to_bytes(4, "little"), 0o755),
                     (plugin + "_CodeSignature/CodeResources", b"signature fixture", 0o644),
                 ]
-                for preset in ("classic", "glacier", "aurora", "graphite", "sorbet", "pearl"):
+                for preset in ("classic", "glacier", "aurora", "graphite", "sorbet", "pearl", "pine"):
                     records.append((plugin + f"Resources/{preset}.png", png(512), 0o644))
                 for name, data, permissions in records:
                     if name == missing:
@@ -280,7 +280,7 @@ class ReleaseAssetsTests(unittest.TestCase):
         for alias in (True, "dot", "double"):
             with self.subTest(linked_parent=alias), self.assertRaises(ValueError):
                 mac_updater_metadata(bundle(linked_parent=alias), "0.1.5", "macos_arm64")
-        for missing in (plugin + "MacOS/MeshTalkTile", plugin + "Resources/glacier.png", plugin + "_CodeSignature/CodeResources"):
+        for missing in (plugin + "MacOS/MeshTalkTile", plugin + "Resources/glacier.png", plugin + "Resources/pine.png", plugin + "_CodeSignature/CodeResources"):
             with self.subTest(missing=missing), self.assertRaises(ValueError):
                 mac_updater_metadata(bundle(missing=missing), "0.1.5", "macos_arm64")
         for source in (bundle(version="0.1.4"), bundle(cpu=0x01000007), bundle(mode=0o644)):

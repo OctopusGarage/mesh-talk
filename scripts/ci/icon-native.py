@@ -19,14 +19,14 @@ def assemble_bundle(work, host, executable):
     (contents / "Info.plist").write_bytes(plistlib.dumps(dict(
         CFBundleExecutable=binary.name, CFBundleIdentifier=identifier,
         CFBundlePackageType="APPL", CFBundleVersion="1", LSUIElement=True)))
-    # The application reads the four resources via NSBundle. The separate
+    # The application reads the preset resources via NSBundle. The separate
     # Dock plug-in host fixture owns plug-in loading and redraw verification.
     tile = contents / "PlugIns/MeshTalkTile.docktileplugin/Contents"
     images = tile / "Resources"
     images.mkdir(parents=True)
     (tile / "Info.plist").write_bytes(plistlib.dumps(dict(
         CFBundleIdentifier=identifier + ".tile", CFBundleVersion="1", CFBundlePackageType="BNDL")))
-    for preset in ("classic", "aurora", "glacier", "graphite", "sorbet", "pearl"):
+    for preset in ("classic", "aurora", "glacier", "graphite", "sorbet", "pearl", "pine"):
         shutil.copyfile(host.parent / f"frontend/src/assets/default-icons/{preset}.png", images / f"{preset}.png")
     subprocess.run(["codesign", "--force", "--deep", "--sign", "-", app], check=True)
     subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)

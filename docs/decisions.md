@@ -1570,6 +1570,15 @@ headless ZIP consumers. Prefer the signed standalone Windows installer when
 the website knows the architecture. The [package size budgets](updates.md#manual-package-size-budgets)
 own format selection and verification.
 
+## Use native Finder drag and drop for the macOS installer
+
+Keep the application and Applications link as native Finder items. Use a static
+directional cue and one short English installation instruction in the
+[DMG background](updates.md#manual-package-size-budgets).
+Finder displays the same image in every language and owns the drag feedback.
+Generate the view on the mounted volume without automating Finder or modifying
+the signed application.
+
 ## Find or record a decision
 
 - Before reopening a question, scan the topic headings or search this file for
@@ -2228,6 +2237,12 @@ Advertise extended archives through `appIconThemePacks` because older icon-pack
 readers reject images they cannot find in the legacy manifest. Keep signed
 bundle resources and OS-managed app identity outside the runtime selection.
 Appearance settings put installed choices first. Opening the marketplace loads the selected category on demand. Theme, avatar, sticker and desktop icon browsers share the local user’s source subscriptions. Contextual avatar and sticker browsers return to their picker; desktop icon designs apply directly.
+
+The default circuit M uses an open blue ribbon, a suspended mint point and
+two hollow terminals. Generate the Classic launcher, transparent in-app mark
+and maskable PWA artwork from [one vector source](../src-tauri/icons/README.md).
+The six other built-in presets retain that geometry with their own palettes
+and backgrounds. The menu bar uses a separate monochrome template.
 
 The macOS default-icon selection keeps its preset separate from imported themes.
 The macOS plug-in owns its system-hosted tile. It reads the saved preset and
