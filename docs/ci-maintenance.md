@@ -1119,10 +1119,11 @@ Concurrency groups do not supply merge-candidate validation. Follow GitHub's
 [concurrency semantics](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
 and the project's [merge-check rules](testing-feedback-loop.md#merge-queues-and-required-merge-checks).
 
-On Linux the four-host selected-source receipt fixture starts at high priority
-and reserves all four default Nextest slots during its Noise exchange. Keep
-its eight-second held-operation, checkpoint recovery and Inventory recovery
-deadlines intact. Verify the exact case in the Linux default shard and check
+On Linux the held sibling receipt, cold reference member send and interrupted
+same-source preparation fixtures each start at high priority and reserve all
+four default Nextest slots during their Noise exchanges. Keep operation,
+checkpoint recovery and Inventory recovery deadlines intact. Verify each
+exact case in its Linux default shard and check
 the complete union. Isolation limits contention without establishing the cause
 of an individual recovery timeout.
 

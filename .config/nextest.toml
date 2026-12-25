@@ -26,6 +26,19 @@ filter = 'package(=mesh-talk-core) & test(=node::account_group::tests::selected_
 priority = 100
 threads-required = 4
 
+# Isolate the cold reference send and interrupted preparation exchanges too.
+[[profile.default.overrides]]
+platform = 'cfg(target_os = "linux")'
+filter = 'package(=mesh-talk-core) & test(=node::account_group::tests::messages::reference_member_sends_over_noise_without_public_membership_or_optional_history)'
+priority = 100
+threads-required = 4
+
+[[profile.default.overrides]]
+platform = 'cfg(target_os = "linux")'
+filter = 'package(=mesh-talk-core) & test(=node::account_group::tests::selected_same_source_control_latency::same_source_cold_preparation_replaces_a_retired_partial_candidate)'
+priority = 100
+threads-required = 4
+
 # Complete mutation consumers retain the ordinary finite-case backstop.
 # Individual inner assertions stay unchanged; native Nextest owns suite cleanup.
 [profile.mutants]
