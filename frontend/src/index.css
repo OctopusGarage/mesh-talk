@@ -1558,6 +1558,22 @@ body[data-checking-lock] {
   opacity: 0;
 }
 
+/* Paint outside the transparent body so even body-level portals stay private.
+   Use only local theme colors and text, available on the first covered frame. */
+html:has(> body[data-checking-lock])::after {
+  content: "Mesh Talk";
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: hsl(var(--accent));
+  color: hsl(var(--accent-foreground));
+  font:
+    600 1.25rem system-ui,
+    sans-serif;
+  user-select: none;
+}
+
 /* A menu can focus its first control on open. Show the active row with
    its surface colors, including after the nested picker restores focus. */
 @media (forced-colors: none) {

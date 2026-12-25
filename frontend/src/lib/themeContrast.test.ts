@@ -117,3 +117,17 @@ describe("chat link theme contrast", () => {
     }
   });
 });
+
+it("keeps the foreground privacy cover readable outside the hidden body", () => {
+  expect(block("body[data-checking-lock]")).toContain("opacity: 0");
+  const cover = block("html:has(> body[data-checking-lock])::after");
+  expect(cover).toContain('content: "Mesh Talk"');
+  expect(cover).toContain("background: hsl(var(--accent))");
+  expect(cover).toContain("color: hsl(var(--accent-foreground))");
+  for (const [theme, vars] of Object.entries(themes)) {
+    expect(
+      contrast(vars["accent-foreground"], vars.accent),
+      theme,
+    ).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
+  }
+});
