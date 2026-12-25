@@ -1228,7 +1228,7 @@ round robin on Linux and keep the shorter measured Windows tail with hashing.
 Offer longer Windows shards first without a new dependency. Keep ASan outliers
 in two exact cohorts and include the receiving hash shards in the comparison.
 Serialize Cargo work on the ASan producer and split the core test binary
-into 64 codegen units to limit LLVM memory pressure during instrumentation.
+into 256 codegen units to limit LLVM memory pressure during instrumentation.
 Size temporary swap on the disposable hosted archive producer by available
 disk after cache restoration, leaving 32 GiB for staging. Keep all eight test partitions independent.
 See [CI maintenance](ci-maintenance.md).

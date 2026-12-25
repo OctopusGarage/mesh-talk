@@ -830,7 +830,7 @@ Linux union and real clean/use-after-free controls on all eight runners; a local
 stable archive-protocol fixture does not qualify instrumentation or a cache hit.
 
 The ASan archive identity includes the exact Cargo build arguments. Override
-only the core test package to opt-level 0 and 64 codegen units during archive
+only the core test package to opt-level 0 and 256 codegen units during archive
 creation. Smaller LLVM modules target peak memory during instrumentation.
 Measure peak memory and swap on the hosted producer, since local platform
 measurements alone cannot establish the cause of runner loss. Keep the
@@ -852,10 +852,10 @@ With 40 to under 56 GiB free, use 8 GiB. Otherwise skip allocation. Skip it
 also when free swap already meets the selected size. This preserves at least
 32 GiB for staging whenever a file is added. Keep existing swap intact and
 retire the root-only file with the VM. No consumer allocates swap.
-With 11 GiB total swap, free swap fell by about 5 GiB in 30 seconds to
-2.8 GiB and full memory pressure averaged 27.5% over ten seconds before
-shutdown. No OOM kill was observed in the samples. Compare hosted memory
-pressure, swap use and compile duration before revisiting these bounds.
+At 64 codegen units, even 27 GiB of total swap left only 688 KiB free
+with 52 MiB of available RAM at 630 seconds before runner shutdown. The
+sample recorded no OOM kill. Compare memory pressure, swap use and compile
+duration at 256 units on the hosted producer before revisiting these bounds.
 
 ASan compiles its core library once into an official Nextest archive, then runs
 eight serial partitions. Runners 1–6 use Nextest `hash:ID/6`, excluding the

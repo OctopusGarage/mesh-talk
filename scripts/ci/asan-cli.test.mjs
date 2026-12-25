@@ -53,7 +53,7 @@ if (mode === "run") {
 } else if (mode === "wrong-profile") {
  await reuseArchive(archiveDirectory, path.join(root, mode), { ...archiveIdentity(), archiveBuildArgs: identity.archiveBuildArgs.map(arg => arg.replace("opt-level=0", "opt-level=1")) });
 } else if (mode === "wrong-codegen") {
- await reuseArchive(archiveDirectory, path.join(root, mode), { ...archiveIdentity(), archiveBuildArgs: identity.archiveBuildArgs.map(arg => arg.replace("codegen-units=64", "codegen-units=16")) });
+ await reuseArchive(archiveDirectory, path.join(root, mode), { ...archiveIdentity(), archiveBuildArgs: identity.archiveBuildArgs.map(arg => arg.replace("codegen-units=256", "codegen-units=64")) });
 } else if (mode === "wrong-source") {
  await reuseArchive(archiveDirectory, path.join(root, "wrong-source"), { ...archiveIdentity(), source: "wrong-source" });
 } else if (mode === "verify-archive") {

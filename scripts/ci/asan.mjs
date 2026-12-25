@@ -105,7 +105,7 @@ const config = ".config/nextest-asan.toml";
 export const asanArchiveArgs = Object.freeze([
   "--locked", "-p", "mesh-talk-core", "--lib",
   "--config", "profile.test.package.mesh-talk-core.opt-level=0",
-  "--config", "profile.test.package.mesh-talk-core.codegen-units=64",
+  "--config", "profile.test.package.mesh-talk-core.codegen-units=256",
   "-Z", "build-std", "--target", target,
 ]);
 const hash = value => createHash("sha256").update(value).digest("hex");
