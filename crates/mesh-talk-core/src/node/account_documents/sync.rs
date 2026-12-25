@@ -622,11 +622,21 @@ fn document_enabled(domain: AccountDocumentDomain, policy: super::super::DeviceS
 fn failure() -> NodeError {
     NodeError::Channel("invalid account document exchange".into())
 }
-fn transport_closed(error: &NodeError) -> bool {
-    matches!(error,
-        NodeError::Session(super::super::session::SessionError::Transport(TransportError::Io(error)))
-        if matches!(error.kind(),std::io::ErrorKind::UnexpectedEof
-            |std::io::ErrorKind::ConnectionReset|std::io::ErrorKind::BrokenPipe))
+fn page_closed(domain: AccountDocumentDomain, error: &TransportError) -> bool {
+    use std::io::ErrorKind;
+    matches!(error, TransportError::Io(io) if
+        matches!(io.kind(), ErrorKind::UnexpectedEof | ErrorKind::ConnectionReset | ErrorKind::BrokenPipe)
+        // A Windows abort interrupts Control, but must not downgrade optional domains.
+        || (domain == AccountDocumentDomain::GroupControl && io.kind() == ErrorKind::ConnectionAborted))
+}
+
+fn exchange_closed(domain: AccountDocumentDomain, error: &NodeError) -> bool {
+    matches!(error, NodeError::Session(super::super::session::SessionError::Transport(io))
+        if page_closed(domain, io))
+}
+
+pub(in crate::node) fn group_transport_closed(error: &NodeError) -> bool {
+    exchange_closed(AccountDocumentDomain::GroupControl, error)
 }
 impl Node {
     pub(in crate::node) async fn serve_account_documents(
@@ -1089,7 +1099,7 @@ impl Node {
             }
         }
         if attempted_domain == AccountDocumentDomain::GroupControl
-            && result.as_ref().is_err_and(transport_closed)
+            && result.as_ref().is_err_and(group_transport_closed)
         {
             cursor.pending = true;
             cursor.up_to_date = false;
@@ -1281,7 +1291,7 @@ impl Node {
                 // transfer failure and says nothing about DM control support.
                 if domain != AccountDocumentDomain::PrivateNote
                     && request.version >= 2
-                    && matches!(&error,NodeError::Session(super::super::session::SessionError::Transport(TransportError::Io(e))) if matches!(e.kind(),std::io::ErrorKind::UnexpectedEof|std::io::ErrorKind::ConnectionReset|std::io::ErrorKind::BrokenPipe))
+                    && exchange_closed(domain, &error)
                 {
                     if cursor.retry_optional_close(request.version) {
                         return Err(error);
@@ -1338,7 +1348,7 @@ impl Node {
                     if request.version == 7 {
                         cursor.personal_supported = false;
                     }
-                    let pre_reply_close = matches!(&error,TransportError::Io(e) if matches!(e.kind(),std::io::ErrorKind::UnexpectedEof|std::io::ErrorKind::ConnectionReset|std::io::ErrorKind::BrokenPipe));
+                    let pre_reply_close = page_closed(domain, &error);
                     if domain != AccountDocumentDomain::PrivateNote
                         && request.version >= 2
                         && pre_reply_close
@@ -4555,6 +4565,21 @@ mod group_control_tests {
                 },
             );
     }
+    #[test]
+    fn group_control_abort_is_an_interruption_without_optional_downgrade() {
+        use std::io::ErrorKind;
+        let abort = TransportError::Io(ErrorKind::ConnectionAborted.into());
+        assert!(page_closed(AccountDocumentDomain::GroupControl, &abort));
+        assert!(!page_closed(AccountDocumentDomain::PublicProfile, &abort));
+        for error in [
+            TransportError::AdmissionDenied,
+            TransportError::Io(ErrorKind::InvalidData.into()),
+            TransportError::Io(ErrorKind::TimedOut.into()),
+        ] {
+            assert!(!page_closed(AccountDocumentDomain::GroupControl, &error));
+        }
+    }
+
     #[tokio::test]
     async fn control_only_headerless_close_keeps_the_worker_deadline() {
         let mut fixture = UpgradeFixture::new().await;
@@ -4572,7 +4597,7 @@ mod group_control_tests {
             .await
             .unwrap_err();
         server.await.unwrap();
-        assert!(transport_closed(&error));
+        assert!(group_transport_closed(&error));
         assert!(cursor.pending && !cursor.up_to_date);
         let due = cursor.group_retry_at.expect("interrupted before a header");
         assert_eq!(cursor.retry_at, Some(due));
@@ -4617,7 +4642,7 @@ mod group_control_tests {
             .pull_account_documents_page(&peer, &mut cursor)
             .await
             .unwrap_err();
-        assert!(transport_closed(&error));
+        assert!(group_transport_closed(&error));
         server.await.unwrap();
         let deadline = cursor
             .retry_at

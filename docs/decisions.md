@@ -13,6 +13,13 @@ have an ADR in `docs/adr/`.
 See the [ADR index](adr/README.md) for the small set of decisions promoted to
 long-term records.
 
+## Keep first recovery within the active operation
+
+A shared admission turn can briefly hide available session capacity. Let
+group repair queue behind that turn within its peer deadline. For attachment
+downloads, only new demand advances the first repair. Keep both bounds with
+the [recovery budgets](performance-requirements.md#bound-recovery-after-scoped-changes).
+
 ## Bound additional indexed relay capacity to ciphertext
 
 Permit a dedicated office build to reserve more headroom for encrypted

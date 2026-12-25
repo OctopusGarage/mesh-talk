@@ -8,6 +8,37 @@ use std::path::Path;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
+fn retry_bootstrap_close(cause: &(dyn std::error::Error + 'static), available: &mut bool) -> bool {
+    matches!(cause.downcast_ref::<mesh_talk_core::transport::TransportError>(),
+        Some(mesh_talk_core::transport::TransportError::Io(io))
+        if io.kind() == std::io::ErrorKind::UnexpectedEof
+            && io.to_string() == "transport closed at frame boundary")
+        && std::mem::take(available)
+}
+
+#[test]
+fn empty_manifest_retries_only_one_clean_frame_boundary() {
+    use mesh_talk_core::transport::TransportError;
+    use std::io::{Error, ErrorKind};
+    let mut available = true;
+    for kind in [ErrorKind::InvalidData, ErrorKind::UnexpectedEof] {
+        assert!(!retry_bootstrap_close(
+            &TransportError::Io(Error::new(kind, "partial frame")),
+            &mut available
+        ));
+    }
+    assert!(!retry_bootstrap_close(
+        &TransportError::AdmissionDenied,
+        &mut available
+    ));
+    let closed = TransportError::Io(Error::new(
+        ErrorKind::UnexpectedEof,
+        "transport closed at frame boundary",
+    ));
+    assert!(retry_bootstrap_close(&closed, &mut available));
+    assert!(!retry_bootstrap_close(&closed, &mut available));
+}
+
 fn start(root: &Path, owner: &str, name: &str, port: u16) -> (NodeRuntime, Receiver<ReceivedDm>) {
     let (tx, rx) = channel();
     let runtime = tauri::async_runtime::block_on(NodeRuntime::start(
@@ -115,6 +146,7 @@ fn registered_hide_keeps_real_multi_device_delivery_and_restart_history() {
     // the real account send below can deliver the message under test.
     tauri::async_runtime::block_on(async {
         tokio::time::timeout_at(ready_by.into(), async {
+            let mut close_available = true;
             loop {
                 match bob_handle
                     .test_sync_dm_manifest_by_user_id(alice.user_id())
@@ -127,7 +159,9 @@ fn registered_hide_keeps_real_multi_device_delivery_and_restart_history() {
                             std::error::Error::source(&error)
                                 .and_then(|cause| cause.downcast_ref::<LogError>()),
                             Some(LogError::StaleCursor)
-                        ) =>
+                        ) || std::error::Error::source(&error).is_some_and(|cause| {
+                            retry_bootstrap_close(cause, &mut close_available)
+                        }) =>
                     {
                         tokio::time::sleep(Duration::from_millis(25)).await
                     }

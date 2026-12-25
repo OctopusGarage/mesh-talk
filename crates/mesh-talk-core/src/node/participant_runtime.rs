@@ -140,6 +140,7 @@ impl Node {
         let mut channels = node.subscribe_channel_changes();
         let mut peers = node.file_pull_peers();
         let mut delay = Duration::from_secs(FILE_PULL_INTERVAL_SECS);
+        let mut demand = *node.file_download_demand.borrow();
         let mut repairs = node
             .roster
             .lock()
@@ -152,6 +153,11 @@ impl Node {
             // This pass sees prior routes. Retain any recovery that races the
             // pull, even if presence and the endpoint set stay unchanged.
             repairs.mark_unchanged();
+            // A demand arriving during this pass belongs to the next one.
+            // Progress, roster and timer wakes cannot renew this credit.
+            let generation = *node.file_download_demand.borrow();
+            let fresh = generation != demand;
+            demand = generation;
             let receiving = Arc::clone(&node);
             // The blocking owner destroys captured Node references
             // before releasing retirement admission, including when
@@ -171,7 +177,7 @@ impl Node {
                 _ = node.pull_pending_files_in_runtime() => {},
                 _ = network.changed() => { delay = Duration::from_secs(FILE_PULL_INTERVAL_SECS); continue; },
             }
-            let (wait, pending) = node.file_pull_schedule(delay);
+            let (wait, pending) = node.file_pull_schedule(delay, fresh);
             let changed = tokio::select! {
                 _ = repairs.changed(), if pending => true,
                 changed = node.wait_for_file_pull(
@@ -183,7 +189,7 @@ impl Node {
                     wait,
                 ) => changed,
             };
-            delay = if changed {
+            delay = if changed || fresh {
                 Duration::from_secs(FILE_PULL_INTERVAL_SECS)
             } else {
                 (delay * 2).min(Duration::from_secs(FILE_REPAIR_INTERVAL_SECS))
@@ -206,7 +212,7 @@ impl Node {
     }
 
     /// Observe retained work after a pull before scheduling this producer's wait.
-    pub(super) fn file_pull_schedule(&self, delay: Duration) -> (Duration, bool) {
+    pub(super) fn file_pull_schedule(&self, delay: Duration, fresh: bool) -> (Duration, bool) {
         let (downloading, preparing) = {
             let files = self.files.lock().expect("files lock");
             let downloading = files.download_work_pending().unwrap_or_else(|error| {
@@ -228,7 +234,11 @@ impl Node {
                 false
             });
         let pending = downloading || local;
-        let wait = if local {
+        let wait = if fresh && downloading {
+            // Offer acceptance can race the sender publishing its signed chunks.
+            // Move only the first repair forward, using the existing worker.
+            delay.min(Duration::from_millis(500))
+        } else if local {
             delay.min(Duration::from_secs(FILE_PULL_INTERVAL_SECS))
         } else if pending {
             delay.clamp(

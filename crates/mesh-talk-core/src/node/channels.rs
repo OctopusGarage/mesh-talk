@@ -5497,7 +5497,7 @@ impl Node {
         channel: ConversationId,
         peer: &PeerRecord,
     ) -> Result<RecoveryProgress, RecoveryFailure> {
-        if self.sessions.group_repair_busy() {
+        if !self.sessions.group_repair_ready().await {
             return Err(RecoveryFailure::LocalPressure);
         }
         let mut exchange = super::session_pool::SyncExchange::default();

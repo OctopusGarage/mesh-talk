@@ -252,7 +252,11 @@ fn quiet_file_producer_uses_sparse_repair_deadline() {
         }
         node.maintain_media().unwrap();
     }
-    let (wait, pending) = node.file_pull_schedule(Duration::from_secs(3));
+    let (wait, pending) = node.file_pull_schedule(Duration::from_secs(3), false);
+    assert_eq!(
+        node.file_pull_schedule(Duration::from_secs(3), true),
+        (wait, pending)
+    );
     assert!(
         !pending,
         "empty profile has no transfer or maintenance work"
@@ -330,7 +334,7 @@ async fn file_producer_ignores_presence_renewal_but_wakes_for_new_route() {
 fn cold_file_work_retains_its_prompt_continuation() {
     let dir = tempfile::tempdir().unwrap();
     let node = open(dir.path());
-    let (wait, pending) = node.file_pull_schedule(Duration::from_secs(300));
+    let (wait, pending) = node.file_pull_schedule(Duration::from_secs(300), false);
     assert!(pending, "startup metadata and media work has not completed");
     assert!(wait <= Duration::from_secs(3));
 }
@@ -412,7 +416,15 @@ fn blocked_file_receive_keeps_sparse_repair_instead_of_three_second_polling() {
         c.execute("INSERT INTO file_receive_pending SELECT account,?1,?2,64,next_ticket FROM file_receive_scan", rusqlite::params![[51u8;32].as_slice(),[52u8;32].as_slice()])?;
         Ok(())
     }).unwrap();
-    let (wait, pending) = node.file_pull_schedule(Duration::from_secs(300));
+    let (wait, pending) = node.file_pull_schedule(Duration::from_secs(300), false);
+    assert_eq!(
+        node.file_pull_schedule(Duration::from_secs(300), true),
+        (Duration::from_millis(500), true)
+    );
+    assert_eq!(
+        node.file_pull_schedule(Duration::from_secs(300), false),
+        (wait, pending)
+    );
     assert!(pending, "blocked work must retain its recovery obligation");
     assert!(
         wait >= Duration::from_secs(300),

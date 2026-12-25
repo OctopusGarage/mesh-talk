@@ -1009,6 +1009,12 @@ account document/history controls require retained digests, pending demand and
 recovery without a false sync error. The same module retains bounded saturation,
 cancellation and priority-fairness controls.
 
+Classify a disconnect consistently at request, receive and cursor recovery.
+The [GroupControl tests](../crates/mesh-talk-core/src/node/account_documents/sync.rs)
+cover host-aborted sockets, retained page deadlines and rejection of malformed
+input. A local abort says nothing about optional protocol support. Keep
+authorization and terminal page validation in force across interruptions.
+
 When an owner streams retained history through a smaller transport envelope,
 handle permanently unrepresentable records separately from retryable storage
 errors. The mailbox-only DM recovery test starts with an oversized parent held only by its sender. It requires

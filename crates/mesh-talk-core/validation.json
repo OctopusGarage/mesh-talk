@@ -806,6 +806,7 @@
           "package": "mesh-talk-core",
           "filters": [
             "restored_comparison_repays_the_exact_interrupted_page_through_dispatch",
+            "node::account_documents::sync::group_control_tests::",
             "node::account_group::",
             "node::serving::channel_metadata_wait_tests::",
             "node::account_documents::group_operations::",
@@ -3854,6 +3855,7 @@
             "retained_relay_file_exchange_rechecks_signed_consent_and_relay_role",
             "relay_file_worker_preserves_progress_across_slow_mailbox_exchanges",
             "relay_custody_releases_slots_for_more_than_eight_pending_files",
+            "blocked_file_receive_keeps_sparse_repair_instead_of_three_second_polling",
             "stalled_relay_cannot_delay_inline_channel_photo_bytes_to_an_online_member",
             "channel_media_source_keeps_signed_chunks_when_local_preview_completes",
             "node::delivery_store::tests::",

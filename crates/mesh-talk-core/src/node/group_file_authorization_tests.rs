@@ -2911,7 +2911,7 @@ async fn isolated_file_lane_group_pending_preserves_receive_backoff() {
         node.group_file_work_pending(),
         "fixture retains outgoing work"
     );
-    let (wait, _) = node.file_pull_schedule(std::time::Duration::from_secs(300));
+    let (wait, _) = node.file_pull_schedule(std::time::Duration::from_secs(300), false);
     assert!(
         wait >= std::time::Duration::from_secs(300),
         "outgoing group preparation must not force receive/download retries: {wait:?}"

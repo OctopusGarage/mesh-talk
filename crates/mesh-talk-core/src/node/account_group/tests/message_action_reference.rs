@@ -185,21 +185,17 @@ pub(super) async fn accept_reference_control_page(
         }
         Err(error) => {
             let capacity_busy = crate::node::account_sync::local_sync_capacity_busy(&error);
-            let page_interrupted = matches!(&error,
-                crate::node::NodeError::Session(
-                    crate::node::session::SessionError::Transport(
-                        crate::transport::TransportError::Io(io)
-                    )
-                ) if io.kind() == std::io::ErrorKind::UnexpectedEof
-            ) && cursor.pending
-                && !cursor.up_to_date
-                && cursor.error.is_none()
-                && !cursor.requires_upgrade
-                && target.certified_sibling(&peer.public)
-                && peer.public == source.identity.public();
+            let page_interrupted =
+                crate::node::account_documents::sync::group_transport_closed(&error)
+                    && cursor.pending
+                    && !cursor.up_to_date
+                    && cursor.error.is_none()
+                    && !cursor.requires_upgrade
+                    && target.certified_sibling(&peer.public)
+                    && peer.public == source.identity.public();
             assert!(
                 capacity_busy || page_interrupted,
-                "only local admission backpressure or authenticated pending GroupControl EOF is retryable: {error}"
+                "only local admission backpressure or authenticated pending GroupControl disconnect is retryable: {error}"
             );
             if page_interrupted {
                 *interruptions += 1;

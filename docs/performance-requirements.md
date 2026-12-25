@@ -8,6 +8,15 @@ and [reliability rules](ai-coding-reliability.md) own their implementation contr
 
 ## Bound recovery after scoped changes
 
+Group repair may wait up to 25 ms behind an ordinary caller when shared
+capacity remains. Keep the peer deadline, release the turn before dialing
+and defer immediately on saturation. Exercise both paths with the paused
+clock in `session_pool::tests`. A new download demand generation with work
+still pending may advance one receive pass to 500 ms. Resume normal backoff
+after that pass. Empty queues retain the five-minute repair interval.
+Check `participant_runtime_tests` and the three-second stalled-relay photo
+test. Neither path starts another worker or adds an idle timer.
+
 When an invalidated group is absent from both the prior list and the first
 readable result, or that read fails, coalesce one recheck per drain. Join
 queued work or wait 250 ms on the shared deadline owner. Keep the 256-key

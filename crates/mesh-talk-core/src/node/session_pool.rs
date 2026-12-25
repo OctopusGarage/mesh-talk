@@ -1164,6 +1164,23 @@ impl SessionPool {
         inbound.entries.is_empty() && inbound.retiring.is_none()
     }
 
+    // Sibling repairs can reach the turnstile together on one wake. Queue
+    // behind existing callers only while shared capacity remains available.
+    pub(in crate::node) async fn group_repair_ready(&self) -> bool {
+        if !self.group_repair_busy() {
+            return true;
+        }
+        if self.common.available_permits() == 0 {
+            return false;
+        }
+        let Ok(_turn) =
+            tokio::time::timeout(Duration::from_millis(25), self.ordinary_turn.lock()).await
+        else {
+            return false;
+        };
+        self.common.available_permits() > 0
+    }
+
     pub(in crate::node) async fn outbound(
         &self,
     ) -> Result<Vec<OwnedSemaphorePermit>, TransportError> {
@@ -1964,6 +1981,22 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn group_repair_waits_only_for_a_brief_ordinary_turn_with_capacity() {
+        let pool = SessionPool::default();
+        let guard = pool.ordinary_turn.lock().await;
+        let mut ready = Box::pin(pool.group_repair_ready());
+        assert!(futures_util::poll!(&mut ready).is_pending());
+        drop(guard);
+        assert!(ready.await);
+        let guard = pool.ordinary_turn.lock().await;
+        let start = tokio::time::Instant::now();
+        assert!(!pool.group_repair_ready().await);
+        assert_eq!(start.elapsed(), Duration::from_millis(25));
+        drop(guard);
+        assert!(pool.group_repair_ready().await);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn group_repair_yields_to_ordinary_waiters_and_live_priority_expires() {
         let pool = SessionPool::default();
         let mut held = Vec::new();
@@ -1971,6 +2004,10 @@ mod tests {
             held.push(pool.outbound().await.unwrap());
         }
         assert!(pool.group_repair_busy());
+        assert!(matches!(
+            futures_util::poll!(Box::pin(pool.group_repair_ready())),
+            std::task::Poll::Ready(false)
+        ));
         let mut pending = Box::pin(pool.outbound());
         assert!(futures_util::poll!(&mut pending).is_pending());
         held.pop();
