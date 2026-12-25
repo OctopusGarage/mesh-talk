@@ -1136,8 +1136,9 @@ Concurrency groups do not supply merge-candidate validation. Follow GitHub's
 and the project's [merge-check rules](testing-feedback-loop.md#merge-queues-and-required-merge-checks).
 
 On Linux the held sibling receipt, cold reference member send, interrupted
-same-source preparation, hidden-contact delivery, retired file copy, concurrent public chunk, legacy
-owner policy and held inventory wake fixtures each start at high priority and reserve all
+same-source preparation, hidden-contact delivery, retired file copy, concurrent public
+chunk, reference invitation decline, legacy owner policy and held inventory
+wake fixtures each start at high priority and reserve all
 four default Nextest slots during their Noise exchanges. The held inventory
 wake fixture also reserves all four slots on macOS, where it can otherwise
 overlap the positive wake fixture and a large inventory test. Keep operation,

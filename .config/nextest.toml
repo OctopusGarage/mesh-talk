@@ -60,6 +60,12 @@ threads-required = 4
 
 [[profile.default.overrides]]
 platform = 'cfg(target_os = "linux")'
+filter = 'package(=mesh-talk-core) & test(=node::channels::account_self_control::tests::reference_modern_decline_uses_noise_and_keeps_left_without_acceptance_or_archive)'
+priority = 100
+threads-required = 4
+
+[[profile.default.overrides]]
+platform = 'cfg(target_os = "linux")'
 filter = 'package(=mesh-talk-core) & test(=node::account_group::tests::simple_controls::legacy_reference_owner_policy_and_dissolve_commit_real_source_effects_over_noise)'
 priority = 100
 threads-required = 4
