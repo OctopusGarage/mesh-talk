@@ -140,6 +140,14 @@ impl IndexedPostOffice {
             .record_upstream(upstream, event, previous, cursor)
     }
 
+    /// Process-local hint for outbound preparation waiters. Every exchange
+    /// still checks current durable readiness before opening a connection.
+    pub fn preparation_epoch(&self) -> u64 {
+        self.state
+            .preparation_epoch
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
     pub fn subscribe_changes(&self) -> tokio::sync::watch::Receiver<u64> {
         self.state.subscribe_changes()
     }

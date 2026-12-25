@@ -1094,6 +1094,13 @@ before marking the scan complete. Account maintenance covers this with
 
 ### Missed wakes and incomplete observations
 
+When readiness shares a wake with ordinary changes, retain the dependency's
+publication epoch across the attempt. Recheck it on failure and on the wake.
+Release only a matching wait, including after a wake raced completion. Exercise
+the original deadline and unrelated changes with
+`committed_preparation_releases_only_its_own_wait` and
+`local_preparation_wait_is_cleared_before_transport`.
+
 Separate participant continuity from current route evidence. Exercise short
 lease gaps with and without an intervening observation, a fresh directory
 masking direct loss, and a first lease that expires before work is consumed.

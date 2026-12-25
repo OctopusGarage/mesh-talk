@@ -762,7 +762,14 @@ fn digest_publications_coalesce_one_preparation_ready_wake() {
     );
     assert!(!worker.step_at(&state, 100).unwrap().ready);
     assert_eq!(*changed.borrow(), before);
+    let epoch = || {
+        state
+            .preparation_epoch
+            .load(std::sync::atomic::Ordering::Acquire)
+    };
+    assert_eq!(epoch(), 0);
     assert!(worker.step_at(&state, 100).unwrap().ready);
+    assert_eq!(epoch(), 1);
     assert_eq!(*changed.borrow(), before + 1);
 }
 #[test]

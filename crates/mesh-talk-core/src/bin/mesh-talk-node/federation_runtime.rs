@@ -30,7 +30,51 @@ struct EdgeRoute {
     observed: Instant,
 }
 
+// One sample per peer from first dispatch through the next completed exchange.
+// Preparation misses consume local backoff even though they are not health failures.
+#[derive(Default)]
+struct ExchangeTiming {
+    first: Option<Instant>,
+    rounds: Duration,
+    preparation: u64,
+    failures: u64,
+}
+
+impl ExchangeTiming {
+    fn observe(
+        &mut self,
+        started: Instant,
+        finished: Instant,
+        result: &Result<usize, IndexedRelayError>,
+        last_report: &mut Option<Instant>,
+    ) -> Option<(Duration, Duration, u64, u64)> {
+        let first = *self.first.get_or_insert(started);
+        self.rounds = self.rounds.saturating_add(finished.duration_since(started));
+        match result {
+            Err(IndexedRelayError::PreparationPending) => {
+                self.preparation = self.preparation.saturating_add(1);
+                return None;
+            }
+            Err(_) => {
+                self.failures = self.failures.saturating_add(1);
+                return None;
+            }
+            Ok(_) => {}
+        }
+        let total = finished.duration_since(first);
+        let sample = std::mem::take(self);
+        if total < Duration::from_secs(2)
+            || last_report.is_some_and(|at| finished.duration_since(at) < Duration::from_secs(60))
+        {
+            return None;
+        }
+        *last_report = Some(finished);
+        Some((total, sample.rounds, sample.preparation, sample.failures))
+    }
+}
+
 struct Edge {
+    timing: ExchangeTiming,
     health: mesh_talk_core::postoffice::diagnostics::FederationSyncHealth,
     peer: PublicIdentity,
     pending: bool,
@@ -38,6 +82,7 @@ struct Edge {
     active_addr: Option<SocketAddr>,
     preferred_addr: SocketAddr,
     routes: HashMap<SocketAddr, EdgeRoute>,
+    waiting_preparation: Option<u64>,
     local_failures: u32,
     continuation_batches: u32,
     last_success: Option<Instant>,
@@ -137,7 +182,16 @@ impl Edge {
         }
     }
 
+    fn preparation_published(&mut self, epoch: u64, now: Instant) {
+        if self.waiting_preparation.is_some_and(|seen| seen != epoch) {
+            self.waiting_preparation = None;
+            self.retry_at = self.retry_at.min(now);
+            self.local_failures = 0;
+        }
+    }
+
     fn failed(&mut self, addr: SocketAddr, error: &IndexedRelayError, now: Instant) {
+        self.waiting_preparation = None;
         self.continuation_batches = 0;
         self.pending = true;
         if error.is_local_retry() {
@@ -152,6 +206,7 @@ impl Edge {
     }
 
     fn succeeded(&mut self, count: usize, now: Instant) {
+        self.waiting_preparation = None;
         self.last_success = Some(now);
         self.local_failures = 0;
         if count == MAX_MAILBOXES_PER_EXCHANGE {
@@ -212,6 +267,7 @@ fn observe_edge(edges: &mut HashMap<EdgeKey, Edge>, addr: SocketAddr, peer: Publ
     edges.insert(
         key,
         Edge {
+            timing: Default::default(),
             health: Default::default(),
             peer,
             pending: true,
@@ -226,6 +282,7 @@ fn observe_edge(edges: &mut HashMap<EdgeKey, Edge>, addr: SocketAddr, peer: Publ
                     observed: Instant::now(),
                 },
             )]),
+            waiting_preparation: None,
             local_failures: 0,
             continuation_batches: 0,
             last_success: None,
@@ -334,6 +391,7 @@ async fn run_federation_loop_inner(
         })
         .collect::<HashMap<_, _>>();
     let mut edges = HashMap::new();
+    let mut last_slow_report = None;
     observe_roster(&roster, &trusted, &mut edges, network.is_some());
     let mut idle_connections: HashMap<EdgeKey, (Instant, FederationConnection)> = HashMap::new();
     let mut exchanges = FuturesUnordered::new();
@@ -389,11 +447,13 @@ async fn run_federation_loop_inner(
                     .0;
                 idle_connections.remove(&oldest);
             }
+            edge.waiting_preparation = None;
+            let started = Instant::now();
             exchanges.push(async move {
                 let result = endpoint
                     .sync_with_relay_reusing(addr, &identity, &peer, &mut connection)
                     .await;
-                (key, addr, result, connection)
+                (key, addr, result, connection, started)
             });
         }
         let mut due = probes
@@ -467,10 +527,17 @@ async fn run_federation_loop_inner(
         });
         tokio::select! {
             result = exchanges.next(), if !exchanges.is_empty() => {
-                let Some((key, addr, result, connection)) = result else { return Ok(()); };
+                let Some((key, addr, result, connection, started)) = result else { return Ok(()); };
                 let edge = edges.get_mut(&key).expect("active edge remains installed");
                 edge.active = false;
                 edge.active_addr = None;
+                if let Some((total, rounds, preparation, failures)) =
+                    edge.timing.observe(started, Instant::now(), &result, &mut last_slow_report)
+                {
+                    log::info!(target: mesh_talk_core::postoffice::diagnostics::HEALTH_TARGET,
+                        "operation=federation_latency state=completed total_ms={} rounds_ms={} between_ms={} preparation_pending={preparation} failures={failures}",
+                        total.as_millis(), rounds.as_millis(), total.saturating_sub(rounds).as_millis());
+                }
                 edge.health.observe(&result);
                 match result {
                     Ok(count) => {
@@ -490,7 +557,14 @@ async fn run_federation_loop_inner(
                     Err(error) => {
                         if store.requires_reopen() { return Err(error); }
                         log::debug!("federation sync at {addr}: {error}");
-                        edge.failed(addr, &error, Instant::now());
+                        let now = Instant::now();
+                        edge.failed(addr, &error, now);
+                        if let Some(epoch) = connection.local_preparation_wait() {
+                            // Publication may have raced the in-flight attempt and
+                            // its wake may already have been consumed.
+                            edge.waiting_preparation = Some(epoch);
+                            edge.preparation_published(store.preparation_epoch(), now);
+                        }
                     }
                 }
             }
@@ -531,7 +605,10 @@ async fn run_federation_loop_inner(
                 fallback_at = fallback_at.min(tokio::time::Instant::now() + jittered_delay(5));
                 let generation = *presence.borrow_and_update();
                 let source = directory.sole_import_source(presence_baseline, generation);
+                let epoch = store.preparation_epoch();
+                let now = Instant::now();
                 for edge in edges.values_mut() {
+                    edge.preparation_published(epoch, now);
                     edge.request_change(mail_dirty, source.as_ref());
                 }
                 presence_baseline = generation;
@@ -607,6 +684,35 @@ mod tests {
     }
 
     #[test]
+    fn slow_exchange_separates_preparation_and_retry_gaps_and_resets_even_when_suppressed() {
+        let mut timing = ExchangeTiming::default();
+        let mut other = ExchangeTiming::default();
+        let mut last = None;
+        let at = Instant::now();
+        let ms = Duration::from_millis;
+        let pending = Err(IndexedRelayError::PreparationPending);
+        let failed = Err(IndexedRelayError::UnsupportedVersion);
+        assert_eq!(timing.observe(at, at + ms(10), &pending, &mut last), None);
+        assert_eq!(
+            timing.observe(at + ms(110), at + ms(200), &failed, &mut last),
+            None
+        );
+        assert_eq!(
+            timing.observe(at + ms(1900), at + ms(2000), &Ok(0), &mut last),
+            Some((ms(2000), ms(200), 1, 1))
+        );
+        assert_eq!(other.observe(at, at + ms(3000), &Ok(1), &mut last), None);
+        assert_eq!(
+            other.observe(at + ms(61000), at + ms(61999), &Ok(1), &mut last),
+            None
+        );
+        assert_eq!(
+            timing.observe(at + ms(62000), at + ms(65000), &Ok(1), &mut last),
+            Some((ms(3000), ms(3000), 0, 0))
+        );
+    }
+
+    #[test]
     fn relay_route_aliases_share_one_exact_identity_schedule() {
         let peer = DeviceIdentity::generate().public();
         let mut edges = HashMap::new();
@@ -622,6 +728,37 @@ mod tests {
         changed_key.x25519_pub = DeviceIdentity::generate().public().x25519_pub;
         observe_edge(&mut edges, "127.0.0.1:47479".parse().unwrap(), changed_key);
         assert_eq!(edges.len(), 2, "coalescing must bind both full public keys");
+    }
+
+    #[test]
+    fn committed_preparation_releases_only_its_own_wait() {
+        let addr = "127.0.0.1:47479".parse().unwrap();
+        let mut edges = HashMap::new();
+        observe_edge(&mut edges, addr, DeviceIdentity::generate().public());
+        let edge = edges.values_mut().next().unwrap();
+        let mut now = Instant::now();
+        for _ in 0..7 {
+            now = edge.ready_at().max(now);
+            edge.failed(addr, &IndexedRelayError::PreparationPending, now);
+            edge.waiting_preparation = Some(7);
+        }
+        let held = now + Duration::from_secs(5);
+        edge.request_change(true, None);
+        edge.preparation_published(7, now);
+        assert_eq!(edge.ready_at(), held);
+        edge.preparation_published(8, now);
+        assert_eq!(edge.ready_at(), now);
+        assert!(edge.pending);
+        edge.failed(
+            addr,
+            &IndexedRelayError::Store(mesh_talk_core::eventlog::LogError::RelayCapacityUnavailable),
+            now,
+        );
+        edge.preparation_published(9, now);
+        assert_eq!(edge.ready_at(), now + Duration::from_millis(100));
+        edge.succeeded(MAX_MAILBOXES_PER_EXCHANGE, now);
+        edge.preparation_published(10, now);
+        assert_eq!(edge.ready_at(), now + Duration::from_millis(100));
     }
 
     #[test]

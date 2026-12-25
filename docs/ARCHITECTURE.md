@@ -3402,6 +3402,17 @@ Session storage and transport errors retain their underlying class. Local resour
 pressure and lack of progress have distinct labels. Known reuse closures,
 conditional negotiation closures and exchange deadlines use fixed categories.
 Other legacy protocol strings remain `protocol` and their text is never exported.
+Managed federation also samples a completed exchange taking at least two seconds
+from first dispatch through success, at most once per minute across the loop.
+For `operation=federation_latency`, `total_ms` includes all attempts since the
+previous completion, starting at the next dispatch. `rounds_ms` sums dispatch
+through result observation, including executor delays. `between_ms` covers gaps
+such as retry backoff and admission. `preparation_pending` counts preparation
+misses separately from `failures`. Every success resets the peer sample even
+when reporting is suppressed. Eviction discards it. No timer or history is added.
+This sample excludes time before first dispatch and cannot identify a message,
+peer, mailbox or route. The two-second threshold only controls diagnostics.
+
 A recovery reports the last failure class. Use the first retained transition
 for the initial class and count the cumulative failures once per episode.
 Episode numbers correlate records without a peer

@@ -62,17 +62,26 @@ struct Established {
 }
 /// Exclusively owned by one outbound scheduler job or its bounded idle cache.
 #[derive(Default)]
-pub struct FederationConnection(Option<Established>);
+pub struct FederationConnection {
+    socket: Option<Established>,
+    local_wait: Option<u64>,
+}
 impl FederationConnection {
+    /// Only a local preparation miss can be released by this office's publication.
+    /// A peer may return the same error class over the wire.
+    pub fn local_preparation_wait(&self) -> Option<u64> {
+        self.local_wait
+    }
+
     pub fn is_connected(&self) -> bool {
-        self.0.is_some()
+        self.socket.is_some()
     }
     pub fn idle_deadline(&self) -> Option<Instant> {
-        self.0.as_ref().map(|s| s.idle_deadline)
+        self.socket.as_ref().map(|s| s.idle_deadline)
     }
     pub fn expire(&mut self, now: Instant) {
         if self.idle_deadline().is_some_and(|due| now >= due) {
-            self.0 = None;
+            self.socket = None;
         }
     }
 }
@@ -88,13 +97,20 @@ impl IndexedRelayEndpoint {
     ) -> Result<usize, IndexedRelayError> {
         let started = Instant::now();
         connection.expire(started);
-        let existing = connection.0.take().filter(|s| {
+        let existing = connection.socket.take().filter(|s| {
             s.addr == addr
                 && s.local == identity.public()
                 && s.channel.peer_identity() == expected
                 && Arc::ptr_eq(&s.endpoint, &self.reuse)
         });
-        self.prepared()?;
+        connection.local_wait = None;
+        let epoch = self.office.preparation_epoch();
+        if let Err(error) = self.prepared() {
+            if matches!(error, IndexedRelayError::PreparationPending) {
+                connection.local_wait = Some(epoch);
+            }
+            return Err(error);
+        }
         let network = self.network();
         let deadline = existing.as_ref().map_or(started + ROUND_TIMEOUT, |s| {
             (started + ROUND_TIMEOUT).min(s.created + MAX_AGE)
@@ -147,7 +163,7 @@ impl IndexedRelayEndpoint {
             socket.rounds += 1;
             socket.idle_deadline = reuse_until(socket.created, Instant::now());
             if keep && socket.rounds < MAX_ROUNDS && Instant::now() < socket.idle_deadline {
-                connection.0 = Some(socket);
+                connection.socket = Some(socket);
             }
             Ok(result)
         })
@@ -252,6 +268,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn local_preparation_wait_is_cleared_before_transport() {
+        let pair = pair_fixture();
+        let event = opaque_event(1, &DeviceIdentity::generate(), &DeviceIdentity::generate());
+        pair.local
+            .office
+            .state
+            .record(&event, unix_now(), None)
+            .unwrap();
+        let epoch = pair.local.office.preparation_epoch();
+        let mut connection = FederationConnection::default();
+        let addr = "127.0.0.1:0".parse().unwrap();
+        let result = pair
+            .local
+            .sync_with_relay_reusing(addr, &pair.client, &pair.server.public(), &mut connection)
+            .await;
+        assert!(matches!(result, Err(IndexedRelayError::PreparationPending)));
+        assert_eq!(connection.local_preparation_wait(), Some(epoch));
+        prepare(&pair.local.office);
+        assert_ne!(pair.local.office.preparation_epoch(), epoch);
+        assert!(
+            pair.local
+                .sync_with_relay_reusing(addr, &pair.client, &pair.server.public(), &mut connection)
+                .await
+                .is_err()
+        );
+        assert_eq!(connection.local_preparation_wait(), None);
+    }
+
+    #[tokio::test]
     async fn repeated_rounds_share_one_handshake_and_deliver_new_mail() {
         let mut pair = pair_fixture();
         assert!(pair.local.office.enable_activity_observation());
@@ -306,7 +351,7 @@ mod tests {
             (1, 2, 0)
         );
         // Model a later completed round without sleeping or backdating the clock.
-        let socket = connection.0.as_mut().unwrap();
+        let socket = connection.socket.as_mut().unwrap();
         let cutoff = socket.created + MAX_AGE - ROUND_TIMEOUT;
         socket.idle_deadline = reuse_until(socket.created, cutoff - Duration::from_secs(1));
         connection.expire(cutoff - Duration::from_millis(1));
@@ -359,7 +404,7 @@ mod tests {
             );
         }
         // Try to start a third round without presenting the approval again.
-        let mut channel = connection.0.take().unwrap().channel;
+        let mut channel = connection.socket.take().unwrap().channel;
         channel.send(REQUEST_V6).await.unwrap();
         assert!(
             task.await

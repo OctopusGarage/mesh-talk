@@ -4799,6 +4799,14 @@ own five-second retry deadline; a settled pass keeps a five-minute integrity
 repair deadline. Those timers wake local work without manufacturing peer refresh
 traffic. Direct document reads and authorization retain their integrity checks.
 
+The indexed digest worker advances a process-local preparation epoch after
+committing global readiness and before the existing mailbox wake. The outbound
+scheduler samples it before checking readiness and compares it on a local miss
+and on coalesced changes. A newer epoch releases that preparation wait and
+resets its local retry count. Each retry revalidates durable readiness. Remote
+preparation, route failure, capacity and full-batch deadlines remain in force.
+The epoch and one optional value per known edge require no polling or storage.
+
 Federation wakes on durable mailbox, directory and effective route changes,
 coalesces bursts and caches unchanged inventories. Consecutive full mailbox
 batches continue with a per-edge delay growing from 100 milliseconds to at most

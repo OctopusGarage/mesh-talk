@@ -3043,3 +3043,16 @@ Use the existing encrypted chunked archive for selections containing files.
 The [forwarding owner](features/message-forwarding.md#merged-record-format)
 defines media admission and size limits. A message frame cannot reliably carry
 even several thumbnails. Zoom must use the original retained image bytes.
+
+## Resume federation when local inventory becomes ready
+
+Use the [committed readiness epoch](network-design-reference.md#push-driven-reconciliation-and-recovery)
+to release a local preparation retry. Ordinary mail changes and a remote peer's
+preparation result cannot establish local readiness.
+
+## Measure federation retries from first dispatch
+
+Health episodes begin after a failure and omit preparation waits. Keep those
+semantics and measure slow completed exchanges separately in the existing
+scheduler, with a shared reporting limit and no identifiers. See the
+[logging contract](ARCHITECTURE.md#operational-logging-and-diagnostic-exports).
