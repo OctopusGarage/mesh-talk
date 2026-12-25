@@ -938,6 +938,13 @@ exchanges and recipient confirmation under comparable load before expanding
 another office. A larger budget cannot guarantee convergence across offices
 with different retained sets.
 
+For an authenticated resumed V6 round, overlap the existing version request
+and one conditional offer. This removes one serialized reply wait without
+adding bytes, jobs, idle traffic or sockets. Exercise
+`resumed_v6_offers_before_acceptance_but_rejection_retires_the_socket`
+with the real TCP reuse, new mail and membership tests. A loopback ordering
+assertion does not establish a field latency percentile.
+
 For active indexed federation, bound the requester to four Followup frames
 per Have exchange. Each frame retains the existing 512-event, wire-size and
 4 MiB allocation accounting limits. This allows up to 16 MiB of selected

@@ -86,7 +86,7 @@ impl FederationConnection {
     }
 }
 impl IndexedRelayEndpoint {
-    /// Negotiate retention before exchanging metadata. Any cancellation or
+    /// Negotiate retention on every round. Any cancellation or
     /// partial round drops the checked-out socket before another job can use it.
     pub async fn sync_with_relay_reusing(
         &self,
@@ -144,6 +144,14 @@ impl IndexedRelayEndpoint {
                 },
             };
             socket.channel.send(REQUEST_V6).await?;
+            // A retained TCP stream has already negotiated V6. After the
+            // current membership check, overlap just the independent offer
+            // (at most 39 bytes) with KEEP/ONCE. A fresh peer may be legacy.
+            let sent = if resumed {
+                Some(self.send_conditional_offer(&mut socket.channel).await?)
+            } else {
+                None
+            };
             let keep = match conditional::receive_acceptance(&mut socket.channel).await {
                 Ok(bytes) if bytes == KEEP => true,
                 Ok(bytes) if bytes == ONCE => false,
@@ -161,7 +169,7 @@ impl IndexedRelayEndpoint {
                 Err(error) => return Err(error),
             };
             let result = self
-                .sync_conditional_on(&mut socket.channel, expected, started, owner)
+                .sync_conditional_on(&mut socket.channel, expected, started, owner, sent)
                 .await?;
             socket.rounds += 1;
             socket.idle_deadline = reuse_until(socket.created, Instant::now());
@@ -372,6 +380,57 @@ mod tests {
         connection.expire(cutoff);
         assert!(!connection.is_connected());
         task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn resumed_v6_offers_before_acceptance_but_rejection_retires_the_socket() {
+        let mut pair = pair_fixture();
+        assert!(pair.local.office.enable_activity_observation());
+        let expected = pair.server.public();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move {
+            let mut channel =
+                SecureChannel::accept(listener.accept().await.unwrap().0, &pair.server)
+                    .await
+                    .unwrap();
+            assert_eq!(channel.recv().await.unwrap(), REQUEST_V6);
+            channel.send(KEEP).await.unwrap();
+            pair.remote
+                .serve_conditional(&mut channel, Instant::now())
+                .await
+                .unwrap();
+            assert_eq!(channel.recv().await.unwrap(), REQUEST_V6);
+            // Withhold the decision: the one bounded offer must already be
+            // available without a third write from the responder.
+            let offer = tokio::time::timeout(Duration::from_secs(3), channel.recv())
+                .await
+                .expect("resumed offer waited for another round trip")
+                .unwrap();
+            assert!(offer.starts_with(b"MTFI5S\x01"));
+            assert_eq!(offer.len(), 39);
+            channel.send(conditional::DENIED).await.unwrap();
+            assert!(channel.recv().await.is_err());
+        });
+        let mut connection = FederationConnection::default();
+        assert_eq!(
+            pair.local
+                .sync_with_relay_reusing(addr, &pair.client, &expected, &mut connection)
+                .await
+                .unwrap(),
+            0
+        );
+        assert!(connection.is_connected());
+        let result = pair
+            .local
+            .sync_with_relay_reusing(addr, &pair.client, &expected, &mut connection)
+            .await;
+        task.await.unwrap();
+        assert!(result.is_err());
+        assert!(!connection.is_connected());
+        assert!(pair.local.reuse.probe(&expected, Instant::now()));
+        let counts = pair.local.office.activity_observation().unwrap();
+        assert_eq!((counts.fresh, counts.reused, counts.legacy), (1, 0, 0));
     }
 
     #[tokio::test]

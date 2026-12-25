@@ -2311,6 +2311,11 @@ The `idle_checkout_preserves_the_whole_next_round` regression and the
 [loopback reuse tests](../crates/mesh-talk-core/src/postoffice/federation/indexed/reusable.rs)
 cover the last eligible checkout and retirement.
 
+On a retained V6 connection the version is already known. After fresh
+authorization, allow the fixed-size offer to follow the request without an
+intervening read. The [federation exchange](network/post-office-federation.md#unchanged-federation-refreshes)
+still requires the current round's acceptance and proof.
+
 Measure [relay activity](network/post-office-federation.md#opt-in-ingestion-observation)
 at completed rounds and committed maintenance steps. A managed observation
 uses two snapshots in the existing loop so operators can separate warmup
