@@ -793,6 +793,34 @@ it("initializes the virtual list at the selected canonical search identity", asy
   expect(viewport.initialIndex).toBe(0);
 });
 
+it.each([false, true])(
+  "recovers a measured search row once unless the reader intervenes (input=%s)",
+  async (input) => {
+    await render("account:alice", {
+      key: "account:alice",
+      request: 1,
+      reference: { kind: "account", target: "alice", message_id: "target" },
+      context: messages,
+    });
+    const scrollToIndex = vi.fn();
+    viewport.virtuosoRef.current = {
+      scrollToIndex,
+    } as unknown as VirtuosoHandle;
+    await nextAnimationFrame();
+    expect(scrollToIndex).toHaveBeenCalledTimes(1);
+    viewport.rangeChanged(0, 1);
+    if (input) await act(async () => viewport.stopRestoring());
+    viewport.rangeChanged(0, 0);
+    viewport.rangeChanged(0, 0);
+    expect(scrollToIndex).toHaveBeenCalledTimes(input ? 1 : 2);
+    expect(scrollToIndex).toHaveBeenLastCalledWith({
+      index: 1,
+      align: "center",
+      behavior: "auto",
+    });
+  },
+);
+
 it("does not follow the live edge while exact search context is being measured", async () => {
   await render("account:alice", {
     key: "account:alice",

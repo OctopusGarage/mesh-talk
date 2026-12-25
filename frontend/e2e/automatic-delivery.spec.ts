@@ -149,26 +149,37 @@ for (const viewport of [
       ),
     ).toBe(true);
     expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(viewport.width);
-    const layout = await details.evaluate((element) => ({
-      scrollWidth: element.scrollWidth,
-      clientWidth: element.clientWidth,
-      width: element.getBoundingClientRect().width,
-      overflowingChildren: Array.from(element.querySelectorAll("*"))
-        .filter((child) => child.scrollWidth > child.clientWidth)
+    const layout = await details.evaluate((element) => {
+      const bounds = element.getBoundingClientRect();
+      const overflowingChildren = Array.from(element.querySelectorAll("*"))
+        .filter((child) => {
+          // Inline boxes have no clientWidth. Firefox still reports their
+          // scrollWidth, so check each line fragment against the disclosure.
+          if (getComputedStyle(child).display === "inline") {
+            return Array.from(child.getClientRects()).some(
+              (rect) =>
+                rect.left < bounds.left - 0.01 ||
+                rect.right > bounds.right + 0.01,
+            );
+          }
+          return child.scrollWidth > child.clientWidth;
+        })
         .map((child) => ({
           tag: child.tagName,
-          left:
-            child.getBoundingClientRect().left -
-            element.getBoundingClientRect().left,
-          right:
-            child.getBoundingClientRect().right -
-            element.getBoundingClientRect().left,
+          left: child.getBoundingClientRect().left - bounds.left,
+          right: child.getBoundingClientRect().right - bounds.left,
           classes: child.getAttribute("class"),
           scrollWidth: child.scrollWidth,
           clientWidth: child.clientWidth,
           width: child.getBoundingClientRect().width,
-        })),
-    }));
+        }));
+      return {
+        scrollWidth: element.scrollWidth,
+        clientWidth: element.clientWidth,
+        width: bounds.width,
+        overflowingChildren,
+      };
+    });
     expect(layout.scrollWidth, JSON.stringify(layout)).toBeLessThanOrEqual(
       layout.clientWidth,
     );

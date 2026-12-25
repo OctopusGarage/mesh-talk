@@ -1139,8 +1139,8 @@ export function ConversationView() {
               // Start pinned to the newest message (chat opens at the bottom).
               initialTopMostItemIndex={viewport.initialIndex}
               atBottomStateChange={viewport.atBottomStateChange}
-              rangeChanged={({ startIndex }) =>
-                viewport.rangeChanged(startIndex)
+              rangeChanged={({ startIndex, endIndex }) =>
+                viewport.rangeChanged(startIndex, endIndex)
               }
               onScroll={viewport.onScroll}
               onWheel={viewport.stopRestoring}

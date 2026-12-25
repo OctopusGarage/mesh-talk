@@ -262,7 +262,9 @@ it("discards a marketplace download from the previous session before hashing or 
     await act(async () => button.click());
     await finishDownload();
     expect(state.install).toHaveBeenCalledOnce();
-    expect(host.textContent).toContain("packs.checksumFailed");
+    const alerts = host.querySelectorAll('[role="alert"]');
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0].textContent).toBe("packs.checksumFailed");
   } finally {
     await act(async () => root.unmount());
   }
