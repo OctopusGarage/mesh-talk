@@ -15,10 +15,14 @@ async function login(page: Page) {
   await page.getByTestId("login-submit").click();
   await waitForChatShell(page);
 }
-async function confirmCarol(page: Page) {
-  await page
-    .getByTestId(`conversation-row-${carol}`)
-    .click({ button: "right" });
+async function confirmCarol(page: Page, trigger: "row" | "actions" = "row") {
+  if (trigger === "actions") {
+    await page.getByTestId(`conversation-actions-${carol}`).click();
+  } else {
+    await page
+      .getByTestId(`conversation-row-${carol}`)
+      .click({ button: "right" });
+  }
   await page.getByTestId(`delete-contact-menu-${carol}`).click();
   await expect(page.getByTestId("delete-contact-cancel")).toBeFocused();
 }
@@ -72,7 +76,7 @@ test("offline deletion requires confirmation and erases history across restart a
     page.getByRole("log").getByText("private history to erase"),
   ).toBeVisible();
   await showConversationList(page);
-  await confirmCarol(page);
+  await confirmCarol(page, "actions");
   await page.getByTestId("delete-contact-history").check();
   await page.getByTestId("delete-contact-confirm").click();
   await expect(page.getByTestId(`conversation-row-${carol}`)).toHaveCount(0);

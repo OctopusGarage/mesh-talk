@@ -395,10 +395,15 @@ test("removing a sticker ZIP preserves sent image bytes and label", async ({
   await page.getByTestId("composer-stickers").click();
   await page.getByTestId("sticker-pack-switcher").click();
   await page.getByTestId("sticker-pack-manage").click();
-  await page
-    .getByTestId("pack-manager-sticker")
-    .getByRole("button", { name: "Remove Imported Noto" })
+  await remove.click();
+  await manager
+    .getByRole("button", {
+      name: "Confirm removal · Imported Noto",
+      exact: true,
+    })
     .click();
+  await expect(remove).toHaveCount(0);
+  await expect(manager).toBeVisible();
   await expect(
     page.getByTestId("sticker-option-pack:imported-noto:1f602"),
   ).toHaveCount(0);

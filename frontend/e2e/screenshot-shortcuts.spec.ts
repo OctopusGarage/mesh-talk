@@ -24,7 +24,7 @@ for (const viewport of [
     const binding = page.locator("#setting-screenshot-capture");
     await binding.click();
     await expect(binding).toHaveAttribute("aria-busy", "false");
-    await page.keyboard.press("Shift+B");
+    await page.keyboard.press("Shift+J");
     await expect(dialog.getByRole("alert")).toContainText(
       "Shift alone is not enough",
     );
@@ -36,10 +36,13 @@ for (const viewport of [
       /Macintosh|Mac OS X/i.test(navigator.userAgent) ? "Meta" : "Control",
     );
     await page.keyboard.press(`${primary}+Shift+B`);
-    await expect(binding).toContainText("B");
+    await expect(dialog.getByRole("alert")).toContainText("reserved");
+    await expect(binding).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press(`${primary}+Shift+J`);
+    await expect(binding).toContainText("J");
     await expect(page.getByTestId("screenshot-editor")).toHaveCount(0);
     await page.locator("#setting-screenshot-hidden").click();
-    await page.keyboard.press(`${primary}+Shift+B`);
+    await page.keyboard.press(`${primary}+Shift+J`);
     await expect(dialog.getByRole("alert")).toContainText("different shortcut");
     await page.keyboard.press("Escape");
     await expect(dialog).toBeVisible();
@@ -52,10 +55,10 @@ for (const viewport of [
     await revealComposerTools(page);
     await expect(page.getByTestId("composer-screenshot")).toHaveAttribute(
       "title",
-      /B · App only/,
+      /J · App only/,
     );
     await page.getByTestId("composer-input").focus();
-    await page.keyboard.press(`${primary}+Shift+B`);
+    await page.keyboard.press(`${primary}+Shift+J`);
     await expect(page.getByTestId("screenshot-editor")).toBeVisible();
     const canvas = page.getByTestId("screenshot-canvas");
     await canvas.dragTo(canvas, {

@@ -12,9 +12,8 @@ export async function servePublicSite() {
   try {
     execFileSync(process.execPath, [
       fileURLToPath(
-        new URL("../../../tools/help/build-site.mjs", import.meta.url),
+        new URL("../../../tools/help/site-fixture.mjs", import.meta.url),
       ),
-      "--out",
       root,
     ]);
   } catch (error) {

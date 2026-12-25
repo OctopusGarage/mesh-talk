@@ -7,20 +7,15 @@ test("an invitation requires acceptance before composing", async ({ page }) => {
     page.getByTestId(`conversation-row-${CHANNEL.id}`),
   ).toContainText("Invitation pending");
   await page.getByTestId(`conversation-row-${CHANNEL.id}`).click();
-  await expect(
-    page.getByText(
+  const invitation = page.getByRole("status").filter({
+    hasText:
       "Accept this invitation to join the channel and read new messages.",
-    ),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Accept invitation" }),
-  ).toBeVisible();
-  await page.getByRole("button", { name: "Accept invitation" }).click();
-  await expect(
-    page.getByText(
-      "Accept this invitation to join the channel and read new messages.",
-    ),
-  ).not.toBeVisible();
+  });
+  await expect(invitation).toBeVisible();
+  await expect(page.getByTestId("composer-input")).toHaveCount(0);
+  await invitation.getByRole("button", { name: "Accept invitation" }).click();
+  await expect(invitation).toHaveCount(0);
+  await expect(page.getByTestId("composer-input")).toBeVisible();
   await expect(page.getByTestId("conversation-header")).toContainText(
     "3 members",
   );

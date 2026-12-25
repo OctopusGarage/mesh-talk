@@ -20,13 +20,12 @@ import { publishBlog } from "./blog.mjs";
 import { reviewCase } from "./blog-eval.mjs";
 import { buildHelp } from "./build.mjs";
 
-// Packaging tests run in the docs job without a Rust toolchain. Only the
-// generated inputs are fixtures. Browser conformance uses the real binding.
+import { writeProtocolFixture } from "./site-fixture.mjs";
+
 async function protocolFixture(t) {
   const dir = await mkdtemp(join(tmpdir(), "mesh-site-binding-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  await writeFile(join(dir, "mesh_talk_protocol.js"), "export default async function init() {}");
-  await writeFile(join(dir, "mesh_talk_protocol_bg.wasm"), Uint8Array.of(0,97,115,109,1,0,0,0));
+  await writeProtocolFixture(dir);
   return dir;
 }
 
