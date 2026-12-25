@@ -1326,6 +1326,7 @@ test("Linux native sessions share one verified build while Windows builds indepe
   assert.match(linux, /native-build.mjs --restore/u);
   const driver = step(linux, "Build source-pinned frontend, production app, CLI and native driver");
   assert.match(driver, /runner.os == 'Windows'/u);
+  assert.match(driver, /CARGO_BUILD_JOBS: '3'/u);
   assert.match(driver, /run: node scripts\/validation\/native-build\.mjs --ci-driver$/mu);
   assert.doesNotMatch(workflowJob(workflow, "linux-build"), /--ci-driver/u);
   assert.doesNotMatch(windows, /needs:/u);

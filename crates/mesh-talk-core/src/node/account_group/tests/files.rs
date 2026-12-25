@@ -1123,6 +1123,41 @@ fn trace_initial_file_result(
     );
 }
 
+// A terminal page is observed inside its child, before the account owner
+// can retire a same-source comparison. A later task supersedes that receipt.
+#[derive(Default)]
+struct ReverseFilePage {
+    scope: super::selected_same_source_control_latency::ColdControlScope,
+    task: Option<tokio::task::Id>,
+    lifetime: Option<std::sync::Weak<()>>,
+    terminal: bool,
+}
+
+impl ReverseFilePage {
+    fn observe(&mut self, phase: &str, released: bool) {
+        self.scope.observe(phase, true);
+        if phase.starts_with("control_task ") {
+            self.task = tokio::task::try_id();
+            self.lifetime = crate::node::account_session::observed_control_task_lifetime();
+            self.terminal = false;
+        } else if released
+            && self.task == tokio::task::try_id()
+            && super::terminal_control_page(phase)
+        {
+            self.terminal = true;
+        }
+    }
+
+    fn retired(&self) -> bool {
+        self.terminal
+            && self.scope.pair_retired()
+            && self
+                .lifetime
+                .as_ref()
+                .is_some_and(|child| child.strong_count() == 0)
+    }
+}
+
 async fn file_result_roundtrip(mode: u8) {
     use crate::node::test_support::IndependentPeerRuntime;
     use futures_util::FutureExt;
@@ -1136,23 +1171,18 @@ async fn file_result_roundtrip(mode: u8) {
     let external = node(&dir.path().join("external"), &Account::generate());
     // Arm before either background owner can learn the reverse capability.
     let mut reverse_bootstrap = (mode == 6).then(|| hold_file_bootstrap(&origin, &source));
-    let (finished, mut completion) = tokio::sync::oneshot::channel();
+    let reverse_page = Arc::new(Mutex::new(ReverseFilePage::default()));
     {
-        // The authenticated File bit is learned mid-page. Observe the client
-        // before launch in every mode. Admission must not race the still-open
-        // reverse bootstrap page, even when no hold was installed.
-        let finished = Mutex::new(Some(finished));
+        let page = reverse_page.clone();
         let release = reverse_bootstrap.as_ref().map(|hold| hold.release.clone());
         let expected = origin.identity.public();
         let mut client = source.account_client_test_hook.lock().unwrap();
         assert!(client.is_none());
         *client = Some(Arc::new(move |peer, phase| {
-            if peer == expected
-                && release.as_ref().is_none_or(|gate| gate.is_closed())
-                && super::terminal_control_page(&phase)
-                && let Some(signal) = finished.lock().unwrap().take()
-            {
-                let _ = signal.send(());
+            if peer == expected {
+                page.lock()
+                    .unwrap()
+                    .observe(&phase, release.as_ref().is_none_or(|gate| gate.is_closed()));
             }
         }));
     }
@@ -1293,7 +1323,7 @@ async fn file_result_roundtrip(mode: u8) {
         } else {
             wait_file_fixture_capabilities(&source, &origin).await;
         }
-        (&mut completion).await.expect("the reverse Control page must finish before admission");
+        super::observe_account_fixture_condition(|| reverse_page.lock().unwrap().retired()).await;
     })
     .await
     .unwrap_or_else(|_| {

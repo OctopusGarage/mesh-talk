@@ -986,6 +986,10 @@ async fn nonphysical_history_sibling_can_supply_a_read_only_zero_custody_report(
             })
             .unwrap();
     }
+    // Establish signed account access before timing the plaintext-only
+    // History import. No genesis, original event or physical grant is copied.
+    prepare_custody_channel(&source, &sibling, group, None).await;
+    assert!(sibling.log.lock().unwrap().get(&event).unwrap().is_none());
     let source_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let sibling_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     for (owner, peer, address) in [
@@ -1887,29 +1891,19 @@ async fn channel_custody_converges_while_directory_is_held() {
         }
     }));
     let mut hosts = Vec::new();
+    let mut announcements = Vec::new();
     for (current, owner) in [
         (&source, &account),
         (&sibling, &account),
         (&external, &other),
     ] {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        for observer in [&source, &sibling, &external] {
-            if observer.user_id() != current.user_id()
-                && !(current.user_id() == external.user_id()
-                    && observer.user_id() == sibling.user_id())
-            {
-                observer.roster.lock().unwrap().update(
-                    &Announce::new_with_account(
-                        &current.identity,
-                        owner,
-                        "custody setup",
-                        listener.local_addr().unwrap().port(),
-                    ),
-                    IpAddr::from([127, 0, 0, 1]),
-                    &observer.user_id(),
-                );
-            }
-        }
+        announcements.push(Announce::new_with_account(
+            &current.identity,
+            owner,
+            "custody setup",
+            listener.local_addr().unwrap().port(),
+        ));
         hosts.push(Some(
             crate::node::test_support::IndependentPeerRuntime::start_multithreaded(
                 current.clone(),
@@ -1944,11 +1938,27 @@ async fn channel_custody_converges_while_directory_is_held() {
         host.launch();
     }
     let result = std::panic::AssertUnwindSafe(async {
-        // Creation had no routes yet; deliver its real original genesis/key
-        // frames to the external member through the normal public owner now.
+        // Admit the sibling's pull before competing cold dials. A close
+        // before the authenticated hook can arm the hostname cooldown.
+        let [source_route, sibling_route, external_route] = announcements.as_slice() else {
+            unreachable!("one route for each participant")
+        };
+        let announce = |observer: &Node, route: &Announce| {
+            observer.roster.lock().unwrap().update(
+                route,
+                IpAddr::from([127, 0, 0, 1]),
+                &observer.user_id(),
+            );
+        };
+        announce(&sibling, source_route);
+        tokio::time::timeout(Duration::from_secs(30), held).await.expect("the initial authenticated hostname request must enter the directory hold before publication").unwrap();
+        // Restore the full test topology except the sibling-to-holder edge.
+        announce(&source, sibling_route);
+        announce(&source, external_route);
+        announce(&external, source_route);
+        announce(&external, sibling_route);
         source.distribute_channel(channel, &[external.identity.public()]).await;
         let keys = custody_channel_keys(&source, channel);
-        tokio::time::timeout(Duration::from_secs(30), held).await.expect("the initial authenticated hostname request must enter the directory hold before publication").unwrap();
         source.set_device_hostname(Some("held-directory-update")).unwrap();
         assert!(active.load(std::sync::atomic::Ordering::SeqCst) > 0, "the actual authenticated directory handler must still be held");
         assert!(!custody_linked_routes_ready(&source, &sibling), "the old aggregate predicate still includes the held unrelated directory lane");

@@ -1745,10 +1745,13 @@ regression in [account sync tests](../crates/mesh-talk-core/src/node/account_syn
 checks real admission contention, retained work and the unchanged backoff.
 When a local reservation can consume an entire delivery window, test transient
 and sustained pressure separately. The
-`directory_admission_retries_once_early_then_preserves_backoff` regression in
+`directory_admission_bounds_inventory_retries_then_preserves_backoff` regression in
 [document sync](../crates/mesh-talk-core/src/node/account_documents/sync.rs)
 holds real authentication capacity, checks the first and repeated deadlines,
-and verifies that the saved page completes after release.
+and verifies that the saved page completes after release. Only mandatory group
+inventory gets a second short local admission retry (500 ms after the first
+250 ms delay). Sustained pressure returns to five seconds on the same cursor.
+A wake cannot reset the counter or add a worker.
 
 Keep count, byte, task and concurrency budgets intact. Fair scheduling does not
 guarantee a successful write into a full store, justify eviction of durable intent

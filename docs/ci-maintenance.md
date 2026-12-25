@@ -262,6 +262,9 @@ Each checks the producer artifact ID, manifest digest, clean source, platform,
 paths and bytes before running its own multicast and desktop checks. Windows
 builds independently. Never reuse a Linux session as macOS evidence.
 
+Windows CI allows three Cargo jobs in the native build step only. The cold
+production build reached the 30-minute command limit with two jobs. Keep the
+command and job deadlines unchanged when comparing runner evidence.
 Windows CI passes `--ci-driver` only for the native evaluation build. Keep the
 production app and CLI on the original locked release command. The separate
 example build uses optimization level 1 for `mesh-talk` and `mesh-talk-core`,

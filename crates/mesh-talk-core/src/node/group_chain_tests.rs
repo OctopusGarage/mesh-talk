@@ -871,6 +871,11 @@ async fn group_chain_waits_for_sharing_and_recovers_after_bridge_partition() {
         }
     }
     let listener = TcpListener::bind(chain.addresses[3]).await.unwrap();
+    // Retire pre-cut idle transports on both ends of the restored edge.
+    // The channel retry owner retains its same-route failure and deadline.
+    chain.nodes[3].sessions.clear();
+    chain.nodes[4].sessions.clear();
+    chain.enable_recovery_trace();
     chain.servers[3] = Some(Chain::serve(Arc::clone(&chain.nodes[3]), listener));
     chain.refresh_adjacent_presence(3);
     chain.recover_until(4, group, Some(messages)).await;
