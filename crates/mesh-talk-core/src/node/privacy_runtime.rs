@@ -1447,6 +1447,7 @@ impl Node {
     ) {
         let control = self.privacy.clone();
         channel.set_host_generation(generation);
+        channel.enable_small_request_window();
         channel.set_io_admission(
             control.gate.clone(),
             Arc::new(move || control.generation.load(Ordering::SeqCst) == generation),

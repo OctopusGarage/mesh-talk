@@ -3283,28 +3283,18 @@ impl Node {
                     return Ok(());
                 }
             }
-            let outer =
-                if let Some((_, outer)) = state(p).early_upload.filter(|(id, _)| *id == inner) {
+            if !self.probe_history_prefix(channel, p, current).await? {
+                let outer = if let Some((_, outer)) =
+                    state(p).early_upload.filter(|(id, _)| *id == inner)
+                {
                     self.validate_mailbox_history(p)?;
                     Some(outer)
                 } else {
                     self.dispatch_history_row(channel, p, inner, known, current)
                         .await?
                 };
-            let rank = state_mut(p).pending_ranks.pop_front();
-            if let Some(outer) = outer {
-                if let Some(rank) = rank
-                    && let Some(sparse) = state_mut(p).sparse.as_mut()
-                {
-                    sparse.acknowledge(rank);
-                }
-                self.record_mailbox_result(p, inner, outer);
-            } else {
-                // This rank cannot fit the deployed envelope. Continue with later
-                // records without claiming custody or a contiguous dispatch prefix.
-                state_mut(p).dense_page = None;
+                self.finish_history_row(p, inner, outer);
             }
-            state_mut(p).history_ids.pop_front();
         }
         if state(p).history_ids.is_empty() {
             self.remember_history_page(p);
@@ -3325,6 +3315,118 @@ impl Node {
         }
         Ok(())
     }
+    fn finish_history_row(
+        &self,
+        p: &mut OpaqueMailboxProgress,
+        inner: EventId,
+        outer: Option<EventId>,
+    ) {
+        let rank = state_mut(p).pending_ranks.pop_front();
+        if let Some(outer) = outer {
+            if let Some(rank) = rank
+                && let Some(sparse) = state_mut(p).sparse.as_mut()
+            {
+                sparse.acknowledge(rank);
+            }
+            self.record_mailbox_result(p, inner, outer);
+        } else {
+            // A non-exportable row breaks the contiguous dispatch prefix.
+            state_mut(p).dense_page = None;
+        }
+        state_mut(p).history_ids.pop_front();
+    }
+
+    // Limit the outstanding requests to less than 1 KiB of ordinary HAVE
+    // frames on a buffered TCP connection. Never pipeline bodies or a fresh
+    // exact confirmation. No reply survives this call or crosses a session.
+    async fn probe_history_prefix<IO: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool + Sync>(
+        &self,
+        channel: &mut crate::transport::SecureChannel<IO>,
+        p: &mut OpaqueMailboxProgress,
+        current: &F,
+    ) -> Result<bool, session::SessionError> {
+        const WINDOW: usize = 8;
+        if p.intent != MailboxIntent::HistoryPublication
+            || !channel.supports_small_request_window()
+            || state(p).history_ids.len() < 2
+        {
+            return Ok(false);
+        }
+        let mailbox = p.mailbox.id();
+        let mut probes = Vec::with_capacity(WINDOW);
+        {
+            let cache = self.opaque_upload_cache.lock().expect("upload cache");
+            for &(inner, known) in state(p).history_ids.iter().take(WINDOW) {
+                let Some(outer) = known else { break };
+                if state(p).early_upload.is_some_and(|(id, _)| id == inner)
+                    || !matches!(cache.history_wrappers.pairs.get(&(mailbox, inner)),
+                        Some(&(id, WrapperShape::Single)) if id == outer)
+                {
+                    break;
+                }
+                probes.push((inner, outer));
+            }
+        }
+        if probes.len() < 2 {
+            return Ok(false);
+        }
+        for &(_, outer) in &probes {
+            self.admit_history_probe(p, outer, current)?;
+            session::send_durable_have(channel, mailbox, outer).await?;
+        }
+        // Drain *all* answers before dispatching any repair. A gap stops
+        // contiguous progress and later positive answers are rechecked when
+        // reached. Drop negative hints so an empty office is probed only once.
+        let mut prefix = probes.len();
+        for (index, &(_, outer)) in probes.iter().enumerate() {
+            let held = session::receive_durable_have(channel, mailbox, outer).await?;
+            self.validate_history_probe(p, current)?;
+            if !held {
+                self.observe_mailbox_work(reason::HISTORY_CUSTODY_MISS, None);
+                state_mut(p).history_ids[index].1 = None;
+                prefix = prefix.min(index);
+            }
+        }
+        for &(inner, outer) in &probes[..prefix] {
+            self.finish_history_row(p, inner, Some(outer));
+        }
+        Ok(true)
+    }
+
+    fn validate_history_probe<F: Fn() -> bool + Sync>(
+        &self,
+        p: &OpaqueMailboxProgress,
+        current: &F,
+    ) -> Result<(), session::SessionError> {
+        self.validate_mailbox_history(p)?;
+        if !self.upload_permitted(p, current) {
+            return Err(session::SessionError::UnexpectedMessage);
+        }
+        Ok(())
+    }
+
+    fn admit_history_probe<F: Fn() -> bool + Sync>(
+        &self,
+        p: &OpaqueMailboxProgress,
+        part: EventId,
+        current: &F,
+    ) -> Result<(), session::SessionError> {
+        self.validate_history_probe(p, current)?;
+        use crate::storage::work_summary::{Activity, activity};
+        activity(match p.intent {
+            MailboxIntent::Duplex => Activity::DuplexProbe,
+            MailboxIntent::HistoryPublication => Activity::PublicationProbe,
+            MailboxIntent::FileDispatch => Activity::FileProbe,
+        });
+        self.observe_history_custody_probe(
+            p.relay.ed25519_pub,
+            p.mailbox.id(),
+            part,
+            p.intent == MailboxIntent::FileDispatch,
+        );
+        Ok(())
+    }
+
     async fn dispatch_history_row<IO: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool + Sync>(
         &self,
         channel: &mut crate::transport::SecureChannel<IO>,
@@ -3378,27 +3480,9 @@ impl Node {
             WrapperShape::Segmented { tail } => Some(tail),
         };
         for part in tail.into_iter().chain(std::iter::once(outer)) {
-            self.validate_mailbox_history(p)?;
-            if !self.upload_permitted(p, current) {
-                return Err(session::SessionError::UnexpectedMessage);
-            }
-            use crate::storage::work_summary::{Activity, activity};
-            activity(match p.intent {
-                MailboxIntent::Duplex => Activity::DuplexProbe,
-                MailboxIntent::HistoryPublication => Activity::PublicationProbe,
-                MailboxIntent::FileDispatch => Activity::FileProbe,
-            });
-            self.observe_history_custody_probe(
-                p.relay.ed25519_pub,
-                mailbox,
-                part,
-                p.intent == MailboxIntent::FileDispatch,
-            );
+            self.admit_history_probe(p, part, current)?;
             let held = session::request_durable_have(channel, mailbox, part).await?;
-            self.validate_mailbox_history(p)?;
-            if !self.upload_permitted(p, current) {
-                return Err(session::SessionError::UnexpectedMessage);
-            }
+            self.validate_history_probe(p, current)?;
             if !held {
                 self.observe_mailbox_work(reason::HISTORY_CUSTODY_MISS, None);
                 return Ok(false);

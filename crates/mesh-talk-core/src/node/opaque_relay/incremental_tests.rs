@@ -3265,6 +3265,188 @@ fn cold_history(
 }
 
 #[tokio::test]
+async fn cold_publication_bounds_tcp_probe_windows_and_repairs_missing_rows() {
+    use crate::node::session::{durable_have_query_for_test, durable_have_response_for_test};
+    use crate::transport::SecureChannel;
+    use tokio::net::{TcpListener, TcpStream};
+
+    let (_directory, node, remote, conversation, _) = cold_history(32);
+    let root = tempfile::tempdir().unwrap();
+    let office = IndexedPostOffice::open_with_lease(
+        ProfileStorageLease::acquire(root.path()).unwrap(),
+        &root.path().join("relay.log"),
+        "pw",
+        DeviceIdentity::generate(),
+    )
+    .unwrap();
+    // A second relay has no local dispatch prefix. The wrapper cache is
+    // shared across federated offices, but custody is independent.
+    let (_, _, expected) = recorded_scope_exchange(
+        &node,
+        office.clone(),
+        &DeviceIdentity::generate(),
+        &remote.public(),
+        conversation,
+        true,
+        None,
+        MailboxIntent::HistoryPublication,
+    )
+    .await;
+    assert_eq!(expected.len(), 32);
+    let empty_root = tempfile::tempdir().unwrap();
+    let empty = IndexedPostOffice::open_with_lease(
+        ProfileStorageLease::acquire(empty_root.path()).unwrap(),
+        &empty_root.path().join("relay.log"),
+        "pw",
+        DeviceIdentity::generate(),
+    )
+    .unwrap();
+    for (store, present) in [(office, true), (empty, false)] {
+        let relay = DeviceIdentity::generate();
+        let public = relay.public();
+        if present {
+            // Replay the first reply in place of the second. Even the first
+            // rank must be retried on a new connection after this failure.
+            let bad_store = Mutex::new(store.clone());
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let keys = relay.secret_bytes();
+            let task = tokio::spawn(async move {
+                let relay = DeviceIdentity::from_secret_bytes(keys.0, keys.1);
+                let (socket, _) = listener.accept().await.unwrap();
+                let mut channel = SecureChannel::accept(socket, &relay).await.unwrap();
+                let budget = crate::node::session::RemoteHaveBudget::default();
+                let mut authorized = None;
+                loop {
+                    let bytes = channel.recv().await.unwrap();
+                    let first = durable_have_query_for_test(&bytes).is_some();
+                    crate::postoffice::mailbox_service::serve(
+                        &mut channel,
+                        &bad_store,
+                        &bytes,
+                        &budget,
+                        &mut authorized,
+                    )
+                    .await
+                    .unwrap();
+                    if first {
+                        // Receive the rest of this bounded window before closing
+                        // so an unread request cannot cause a TCP reset.
+                        for _ in 1..8 {
+                            let next = channel.recv().await.unwrap();
+                            assert!(durable_have_query_for_test(&next).is_some());
+                        }
+                        crate::postoffice::mailbox_service::serve(
+                            &mut channel,
+                            &bad_store,
+                            &bytes,
+                            &budget,
+                            &mut authorized,
+                        )
+                        .await
+                        .unwrap();
+                        break;
+                    }
+                }
+            });
+            let mut channel = SecureChannel::connect(
+                TcpStream::connect(addr).await.unwrap(),
+                &node.identity,
+                Some(&public),
+            )
+            .await
+            .unwrap();
+            node.guard_channel(&mut channel, node.privacy.generation.load(Ordering::SeqCst));
+            let mailbox = RelayMailbox::federated(&node.identity, &remote.public()).unwrap();
+            let result = tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                node.opaque_mailbox_round_confirmed(
+                    &mut channel,
+                    &remote.public(),
+                    Some(conversation),
+                    mailbox,
+                    None,
+                    MailboxIntent::HistoryPublication,
+                ),
+            )
+            .await;
+            drop(channel);
+            task.await.unwrap();
+            assert!(matches!(
+                result,
+                Ok(Err(crate::node::session::SessionError::UnexpectedMessage))
+            ));
+        }
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let endpoint = IndexedRelayEndpoint::new(store.clone(), None, None);
+        let task = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            socket.set_nodelay(true).unwrap();
+            let channel = SecureChannel::accept(socket, &relay).await.unwrap();
+            endpoint
+                .serve_connection_checked(channel, None)
+                .await
+                .unwrap();
+        });
+        let socket = TcpStream::connect(addr).await.unwrap();
+        socket.set_nodelay(true).unwrap();
+        let mut channel = SecureChannel::connect(socket, &node.identity, Some(&public))
+            .await
+            .unwrap();
+        node.guard_channel(&mut channel, node.privacy.generation.load(Ordering::SeqCst));
+        let trace = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let observed = trace.clone();
+        channel.set_test_frame_observer(std::sync::Arc::new(move |sent, bytes| {
+            if (sent && durable_have_query_for_test(bytes).is_some())
+                || (!sent && durable_have_response_for_test(bytes).is_some())
+            {
+                observed.lock().unwrap().push(sent);
+            }
+        }));
+        let mailbox = RelayMailbox::federated(&node.identity, &remote.public()).unwrap();
+        let scope = mailbox.id();
+        let selected = node
+            .opaque_mailbox_round_confirmed(
+                &mut channel,
+                &remote.public(),
+                Some(conversation),
+                mailbox,
+                None,
+                MailboxIntent::HistoryPublication,
+            )
+            .await
+            .unwrap();
+        drop(channel);
+        task.await.unwrap();
+        assert_eq!(selected, expected);
+        assert_eq!(
+            store
+                .mailbox_delta_page(&scope, None, 64)
+                .unwrap()
+                .ids
+                .len(),
+            32
+        );
+        let trace = trace.lock().unwrap();
+        let windows = trace
+            .split(|sent| !sent)
+            .map(|run| run.len())
+            .filter(|n| *n > 0)
+            .collect::<Vec<_>>();
+        eprintln!("present={present} probe windows={windows:?}");
+        assert!(windows.iter().all(|&n| n <= 8));
+        if present {
+            assert_eq!(windows.iter().sum::<usize>(), 32);
+            assert!(
+                windows.len() <= 5,
+                "old rows must not each wait a round trip"
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn federated_target_precedes_cold_history_without_advancing_the_prefix() {
     let count = 33;
     let (_directory, node, remote, conversation, previous) = cold_history(count);

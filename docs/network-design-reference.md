@@ -1671,6 +1671,12 @@ clients need the updated behavior; existing opaque post offices are reused.
 
 Each accepted member controls **Share a copy**. A receiver can obtain its own authorized events while declining to serve retained history. Recovery automatically selects accepted sharing members from signed group state; users need not inspect individual members or grant separate DM permissions. Lower-frequency reconciliation still checks known non-sharing members so a later sharing change can be learned. The serving peer always enforces current authority and sharing preference.
 
+A local capacity deferral may advance an already scheduled failed-group
+sweep to the earliest affected member deadline. Keep the existing per-route
+pause, remote failure history and independent full-repair deadline. The
+hint expires after one scheduling decision. A timeout or remote failure
+alone cannot request this earlier turn.
+
 Newly validated messages and projected group-info changes coalesce targeted recovery work. Duplicate processing and empty rounds remain quiet. Recovery bounds concurrent groups and peer exchanges, so a stalled peer does not delay a healthy source in the same batch. Identity/channel-specific rotation distributes peer selection. Failed group pulls use capped exponential backoff with jitter. Early retries visit the failed groups and keep a separate peer rotation. Healthy groups retain their five-minute repair deadline and discovery changes wake the full sweep immediately. Custody and failed plaintext retain their own retry schedules. Source-revision preparation resumes through the existing bounded work and coalesced wake; it does not count as a persistence failure. Actual I/O, database and encrypted-storage failures retain their catch-up provenance and capped exponential plaintext retry schedule.
 
 Channel plaintext recovery requires retained signed membership controls or a prior
@@ -3500,6 +3506,16 @@ ordinary page, sparse acknowledgements, resume row or dispatch prefix until
 the canonical scan reaches its rank. Keep the final fresh custody check and
 both mailbox scopes. The receiver still enforces dependencies, so a missing
 parent may delay admission even when the wrapper arrives first.
+
+Modern history publication on a host TCP connection may send up to eight
+existing durable HAVE requests for consecutive selected single-part wrappers
+before reading their replies. Match each answer to its ordered mailbox and
+outer ID, with live source and permission checks. Discard the stream and any
+uncommitted window on failure. Only a fully checked window may advance the
+consecutive positive prefix. Repair misses through the normal upload path and
+recheck positives beyond a gap. Stop before an early target or an uncertain
+wrapper shape. Keep controls, files, segmented bodies, legacy exchanges,
+unbuffered streams and final exact custody checks sequential.
 
 Modern participant-to-post-office exchanges negotiate the optional `MTOM1`
 mailbox capability on the authenticated Noise connection before requesting

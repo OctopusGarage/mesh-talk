@@ -34,6 +34,7 @@ pub struct SecureChannel<S> {
     sent_frame_bytes: u64,
     connection_permits: Vec<std::sync::Arc<tokio::sync::OwnedSemaphorePermit>>,
     host_generation: Option<u64>,
+    small_request_window: bool,
     pairing_only: bool,
     #[cfg(test)]
     test_frame_observer: Option<std::sync::Arc<TestFrameObserver>>,
@@ -168,6 +169,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SecureChannel<S> {
             sent_frame_bytes: 0,
             connection_permits: Vec::new(),
             host_generation: None,
+            small_request_window: false,
             pairing_only: false,
             #[cfg(test)]
             test_frame_observer: None,
@@ -280,6 +282,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SecureChannel<S> {
             sent_frame_bytes: 0,
             connection_permits: Vec::new(),
             host_generation: None,
+            small_request_window: false,
             pairing_only: false,
             #[cfg(test)]
             test_frame_observer: None,
@@ -297,6 +300,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SecureChannel<S> {
         &self,
     ) -> Vec<std::sync::Arc<tokio::sync::OwnedSemaphorePermit>> {
         self.connection_permits.clone()
+    }
+
+    pub(crate) fn supports_small_request_window(&self) -> bool {
+        self.small_request_window
     }
 
     pub(crate) fn set_host_generation(&mut self, generation: u64) {
@@ -434,6 +441,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin> SecureChannel<S> {
 }
 
 impl SecureChannel<tokio::net::TcpStream> {
+    /// A narrow generic duplex stream can block both peers when they write
+    /// before reading. Opt in only on host TCP sockets with bounded frames.
+    pub(crate) fn enable_small_request_window(&mut self) {
+        self.small_request_window = true;
+    }
+
     /// One bounded body block on a dedicated live transfer. After a partial
     /// operation the caller must retire the connection, never resume framing.
     pub(crate) async fn direct_file_block(

@@ -104,13 +104,32 @@ pub(in crate::node) async fn request_durable_have_observed<IO>(
 where
     IO: AsyncRead + AsyncWrite + Unpin,
 {
+    send_durable_have(channel, conversation, event_id).await?;
+    sent();
+    receive_durable_have(channel, conversation, event_id).await
+}
+
+/// Each outstanding request must consume the corresponding reply in
+/// order. Retire the connection on any partial exchange or mismatch.
+pub(in crate::node) async fn send_durable_have<IO: AsyncRead + AsyncWrite + Unpin>(
+    channel: &mut SecureChannel<IO>,
+    conversation: ConversationId,
+    event_id: EventId,
+) -> Result<(), SessionError> {
     channel
         .send(&encode(&SyncWire::DurableHaveRequest {
             conversation,
             event_id,
         })?)
         .await?;
-    sent();
+    Ok(())
+}
+
+pub(in crate::node) async fn receive_durable_have<IO: AsyncRead + AsyncWrite + Unpin>(
+    channel: &mut SecureChannel<IO>,
+    conversation: ConversationId,
+    event_id: EventId,
+) -> Result<bool, SessionError> {
     match decode(&channel.recv().await?)? {
         SyncWire::DurableHaveResponse {
             conversation: c,

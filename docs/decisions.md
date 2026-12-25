@@ -20,6 +20,20 @@ group repair queue behind that turn within its peer deadline. For attachment
 downloads, only new demand advances the first repair. Keep both bounds with
 the [recovery budgets](performance-requirements.md#bound-recovery-after-scoped-changes).
 
+## Preserve local admission deadlines during group recovery
+
+A peer deferred for local capacity can become eligible before an unrelated
+failed-group sweep. Keep the earlier deadline on the existing recovery
+worker and retain the member's own backoff. See the
+[recovery budgets](performance-requirements.md#bound-recovery-after-scoped-changes).
+
+## Bound the round trips for existing mailbox copies
+
+On an active publication, a client can check several previously selected
+single-part wrappers on the same TCP connection before reading replies.
+Keep exact custody and canonical progress separate. See the
+[mailbox exchange contract](network-design-reference.md#incremental-opaque-mailbox-synchronization).
+
 ## Bound additional indexed relay capacity to ciphertext
 
 Permit a dedicated office build to reserve more headroom for encrypted

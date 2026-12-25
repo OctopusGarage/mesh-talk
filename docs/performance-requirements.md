@@ -324,6 +324,16 @@ the requested tail of 33 records arrives first and the next settled pass
 uses fewer than ten frames. The cancellation fixture retains all 19 records
 after resuming. These are order and completeness checks, not WAN timings.
 
+Only an active history publication can have a window of up to eight
+outstanding exact checks on a host TCP stream. Keep the current page
+and connection budgets. Do not enqueue payloads in the window or retain
+answers between turns. In
+`cold_publication_bounds_tcp_probe_windows_and_repairs_missing_rows`,
+32 already stored single-part wrappers require four windows instead of 32
+serial waits. An empty office still receives every body. These counts
+measure wire ordering on loopback. Actual peer latency depends on the
+route, remote work and contention. No startup or idle task is added.
+
 A completed mailbox receipt that still covers the captured source and remote
 floor needs no second history stamp just to keep that receipt. Check current
 authority before publishing any replacement. Prepare consent scope evidence
@@ -2019,6 +2029,14 @@ at most 200 Message records with explicit continuation for older pages; it does
 not age-filter authorization, key or control history. No seven-day cutoff is
 implemented. Cold authorized preparation and index construction remain O(N) overall,
 spread across bounded turns; subsequent qualified ordinary appends reuse prefixes.
+
+When group repair cannot acquire local capacity, retain the earliest
+member pause through the current sweep in one volatile deadline. Apply
+it only to an already required retry. Repeated local pressure on the
+same route backs off from three to sixty seconds. A clean sweep discards
+the hint without adding an idle wake. Exercise
+`group_recovery_pressure_deadline_survives_unrelated_failure_backoff`
+and the loopback local pressure and whole-attempt timeout checks.
 
 When a member exhausts four turns with More and no application, rejection
 or reception, continue only that member through the existing recovery queue.

@@ -47,6 +47,8 @@ type MemberRetries = super::delivery_retry::RetrySchedule<
 
 pub(super) struct RecoveryRetries {
     members: MemberRetries,
+    // Only a scheduling hint. The member table still owns route eligibility.
+    capacity_retry_at: Option<Instant>,
     finish: FinishDiagnostics,
 }
 
@@ -56,7 +58,33 @@ pub(super) fn recovery_retries() -> RecoveryRetries {
             CHANNEL_RECOVERY_INTERVAL,
             CHANNEL_RECOVERY_MAX_INTERVAL,
         ),
+        capacity_retry_at: None,
         finish: FinishDiagnostics::default(),
+    }
+}
+
+impl RecoveryRetries {
+    fn pause_for_capacity(
+        &mut self,
+        key: (ConversationId, [u8; 32], [u8; 32]),
+        route: (crate::discovery::roster::SchedulingEndpoints, u64, u64),
+        now: Instant,
+    ) {
+        self.members
+            .pause_ready(key, route.clone(), CHANNEL_RECOVERY_INTERVAL, now);
+        if let Some(delay) = self.members.remaining(&key, &route, now) {
+            let due = now + delay;
+            self.capacity_retry_at = Some(self.capacity_retry_at.map_or(due, |old| old.min(due)));
+        }
+    }
+
+    // Consume once after all bounded batches and peer children retire. A
+    // clean pass discards stale hints, and no hint can create a new sweep.
+    fn bound_failure_delay(&mut self, delay: Option<Duration>, now: Instant) -> Option<Duration> {
+        let Some(due) = self.capacity_retry_at.take() else {
+            return delay;
+        };
+        delay.map(|d| d.min(due.saturating_duration_since(now)))
     }
 }
 
@@ -2532,6 +2560,13 @@ impl Node {
                 if failure_delay.is_none() && fallback_remaining == 0 {
                     failure_delay =
                         targeted.map(|turn| turn.delay(&mut backoff, 0, Instant::now()));
+                }
+                if fallback_remaining == 0 {
+                    failure_delay = self
+                        .channel_recovery_retries
+                        .lock()
+                        .unwrap()
+                        .bound_failure_delay(failure_delay, Instant::now());
                 }
                 if let Some(delay) = failure_delay {
                     // Preserve the existing deadline when all remaining routes are cooling.
@@ -5841,7 +5876,10 @@ impl Node {
                         }
                         // The outer deadline includes local work. Pace duplicate
                         // wakes without assigning a new failure to the peer.
-                        Err(_) | Ok(Err(RecoveryFailure::LocalPressure | RecoveryFailure::Deferred)) => {
+                        Ok(Err(RecoveryFailure::LocalPressure)) => {
+                            node.channel_recovery_retries.lock().unwrap().pause_for_capacity(key, route, now);
+                        }
+                        Err(_) | Ok(Err(RecoveryFailure::Deferred)) => {
                             node.channel_recovery_retries.lock().unwrap().members.pause_ready(
                                 key, route, CHANNEL_RECOVERY_INTERVAL, now,
                             );
@@ -10631,6 +10669,33 @@ mod fanout_tests {
         }
     }
 
+    #[test]
+    fn group_recovery_pressure_deadline_survives_unrelated_failure_backoff() {
+        let mut retries = recovery_retries();
+        let now = Instant::now();
+        let key = (ConversationId::new([1; 32]), [2; 32], [3; 32]);
+        let route = ((vec![], None), 1, 2);
+        let slow = Some(CHANNEL_RECOVERY_MAX_INTERVAL);
+        retries.pause_for_capacity(key, route.clone(), now);
+        let later = now + Duration::from_secs(1);
+        retries.pause_for_capacity(key, route.clone(), later);
+        assert_eq!(
+            retries.bound_failure_delay(slow, later),
+            Some(Duration::from_secs(2))
+        );
+        assert_eq!(retries.bound_failure_delay(slow, later), slow);
+        let next = now + CHANNEL_RECOVERY_INTERVAL;
+        retries.pause_for_capacity(key, route.clone(), next);
+        assert_eq!(
+            retries.bound_failure_delay(slow, next),
+            Some(CHANNEL_RECOVERY_INTERVAL * 2)
+        );
+        assert!(!retries.members.previously_failed(&key, &route));
+        retries.pause_for_capacity(key, ((vec![], None), 2, 2), next);
+        assert_eq!(retries.bound_failure_delay(None, next), None);
+        assert_eq!(retries.bound_failure_delay(slow, next), slow);
+    }
+
     #[tokio::test]
     async fn group_recovery_local_pressure_defers_repeat_wakes_without_losing_route_change() {
         group_recovery_deferral(false).await;
@@ -10737,6 +10802,17 @@ mod fanout_tests {
                 Some(ChannelRetry::Members(..))
             ));
             drop(held);
+        }
+        let delay = node
+            .channel_recovery_retries
+            .lock()
+            .unwrap()
+            .bound_failure_delay(Some(CHANNEL_RECOVERY_MAX_INTERVAL), Instant::now())
+            .unwrap();
+        if stall_probe {
+            assert_eq!(delay, CHANNEL_RECOVERY_MAX_INTERVAL);
+        } else {
+            assert!(delay <= CHANNEL_RECOVERY_INTERVAL);
         }
         tokio::select! {
             biased;

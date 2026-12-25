@@ -894,6 +894,16 @@ through the contiguous prefix. The mailbox regression
 interrupts the transfer immediately after the early upload and verifies
 that the entire original selection remains recoverable.
 
+Check both the member eligibility time and the parent worker wake time.
+A short local deferral can inherit another group's long failure backoff.
+`group_recovery_pressure_deadline_survives_unrelated_failure_backoff`
+checks the earlier wake, repeat pressure and retirement on a clean pass.
+
+For pipelined requests, bind each reply to its position and exact scope.
+Retire the stream after a partial or mismatched response. The mailbox test
+`cold_publication_bounds_tcp_probe_windows_and_repairs_missing_rows`
+replays a reply and checks recovery on a fresh connection.
+
 Normalize storage markers before using counters for scheduling. A pending
 test notification uses a negative marker until the first send. The
 [office alert test](../services/public-post-office/custody.test.mjs) checks
