@@ -62,7 +62,7 @@ impl MessagingServer {
 
     #[tool(
         name = "mesh_talk_get_send_result",
-        description = "Look up durable local acceptance for a logical send request by its idempotency key. This is not proof of recipient delivery.",
+        description = "Look up local acceptance by idempotency key. Only delivered confirms a recipient device for a direct message. It does not indicate reading.",
         annotations(read_only_hint = true, open_world_hint = false)
     )]
     async fn get_send_result(

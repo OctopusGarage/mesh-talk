@@ -13,6 +13,15 @@ have an ADR in `docs/adr/`.
 See the [ADR index](adr/README.md) for the small set of decisions promoted to
 long-term records.
 
+## Let relay-only delivery start crossing offices during publication
+
+For a targeted send, publishing office-local history first delayed the only
+copy that can reach another office. Use [route-aware mailbox ordering](network-design-reference.md#incremental-opaque-mailbox-synchronization)
+within the existing worker. In [federation](network/post-office-federation.md),
+give one recent local mismatch an early turn without advancing the fair cursor.
+Keep [scoped send status](features/bot-integrations.md#send-retry-and-inspect-acceptance)
+separate from both local acceptance and post-office custody.
+
 ## Bound Linux browser partitions without extending deadlines
 
 Four round-robin Chromium partitions left only 46 seconds for a group voice

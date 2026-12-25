@@ -3473,6 +3473,14 @@ explicit unsupported responses receive the longer compatibility retry delay.
 
 ### Incremental opaque mailbox synchronization
 
+When bridge discovery is enabled and the exact recipient has only relay routes,
+publish the federated mailbox first for a targeted history confirmation. This
+lets cross-site replication begin while the office-local copy is still being
+processed. Keep both scope checks, the existing generation fences and the same
+two sequential exchanges. Direct routes, unrelated history and ordinary drains
+retain their existing order. A route hint can select order only. It cannot
+authorize a transfer or prove custody or recipient delivery.
+
 Modern participant-to-post-office exchanges negotiate the optional `MTOM1`
 mailbox capability on the authenticated Noise connection before requesting
 indexed deltas. The probe uses the existing fingerprint request envelope;

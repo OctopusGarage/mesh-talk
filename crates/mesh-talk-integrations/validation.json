@@ -93,7 +93,7 @@
         "guide": "docs/features/bot-integrations.md#api-discovery-and-authentication",
         "invariants": [
           {
-            "name": "Status authorization and the returned message ID must refer to the same retained acceptance record.",
+            "name": "Status authorization and the returned message ID must refer to the same retained acceptance record. Delivered requires confirmed delivery in that account conversation.",
             "reference": "docs/features/bot-integrations.md#send-retry-and-inspect-acceptance"
           },
           {

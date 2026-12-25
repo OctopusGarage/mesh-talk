@@ -4466,12 +4466,15 @@
         "crates/mesh-talk-core/src/node/session.rs",
         "crates/mesh-talk-core/src/node/session/paged_tests.rs",
         "crates/mesh-talk-core/src/postoffice/federation/indexed.rs",
+        "crates/mesh-talk-core/src/postoffice/federation/indexed/conditional_tests.rs",
+        "crates/mesh-talk-core/src/postoffice/storage/role.rs",
         "crates/mesh-talk-protocol/src/legacy_round.rs"
       ],
       "rust": [
         {
           "package": "mesh-talk-core",
           "filters": [
+            "fresh_local_mail_gets_one_turn_without_skipping_a_blocked_fair_cursor",
             "budgeted_federation_reconciles_chunk_frames_in_bounded_bursts_after_disconnect",
             "budgeted_round_saturation_cancellation_and_healthy_retry_release_reservations",
             "paged_file_burst_fills_four_bounded_frames_across_tiny_scan_pages",
@@ -4485,6 +4488,10 @@
         "summary": "Reconcile indexed relay mailboxes with bounded inventory and ordered frame bursts.",
         "guide": "docs/network/post-office-federation.md",
         "invariants": [
+          {
+            "name": "Only an already selected mismatch may move ahead of the fair cursor. A failed expedited exchange leaves the next ordinary attempt eligible.",
+            "reference": "docs/network/post-office-federation.md"
+          },
           {
             "name": "After an interrupted burst, fresh inventory selects only missing events and the shared Have reservations are released.",
             "reference": "docs/network/post-office-federation.md#indexed-relay-runtime-and-resource-bounds"
@@ -4669,6 +4676,10 @@
         "summary": "Reconcile opaque mailboxes through finite indexed deltas and bounded on-demand participant exports, preserving current authority and durable retry evidence.",
         "guide": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization",
         "invariants": [
+          {
+            "name": "A targeted confirmation for a relay-only peer publishes the federated scope before the office-local copy without skipping either custody check.",
+            "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
+          },
           {
             "name": "A completed mailbox watch narrows changed tokens to their original peer positions only under matching scope and source evidence. Deltas preserve the absolute full repair deadline and interrupted passes cannot establish coverage.",
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"

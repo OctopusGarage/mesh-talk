@@ -3175,7 +3175,7 @@ async fn confirmed_target_asks_each_unchanged_mailbox_once() {
         };
         scopes.push((mailbox.id(), outer, true));
     }
-    let (mut channel, task) = connect_recording_relay(&node, office, &relay).await;
+    let (mut channel, task) = connect_recording_relay(&node, office.clone(), &relay).await;
     assert!(
         node.confirm_history_relay_custody(&mut channel, &remote.public(), conversation, target)
             .await
@@ -3186,6 +3186,27 @@ async fn confirmed_target_asks_each_unchanged_mailbox_once() {
     assert_eq!(
         probes, scopes,
         "one fresh positive answer per mailbox must suffice for the exact caller"
+    );
+
+    // A relayed-only recipient can see the federated copy from another office.
+    {
+        let mut roster = node.roster.lock().unwrap();
+        *roster = Default::default();
+        roster.update_relayed(&proof, "127.0.0.1:47479".parse().unwrap(), &node.user_id());
+        assert!(!roster.get(&proof.user_id).unwrap().has_direct_route());
+    }
+    let (mut channel, task) = connect_recording_relay(&node, office, &relay).await;
+    assert!(
+        node.confirm_history_relay_custody(&mut channel, &remote.public(), conversation, target)
+            .await
+            .unwrap()
+    );
+    drop(channel);
+    let (_, probes) = task.await.unwrap();
+    scopes.reverse();
+    assert_eq!(
+        probes, scopes,
+        "cross-site copy must precede office-local compatibility work"
     );
 }
 

@@ -281,7 +281,17 @@ impl IntegrationService {
                     registry.lock().map_err(|_| IntegrationError::new("STORAGE_FAILURE", "Grant store unavailable"))?
                         .authenticate(&token, destination.as_ref(), false)?;
                     Ok(match receipt {
-                        Some((_, acceptance)) => json!({"operation_id":hex::encode(id),"message_id":acceptance.message_id.to_hex(),"acceptance":"accepted","delivery":"pending_or_unknown"}),
+                        Some((target, acceptance)) => {
+                            let delivered = match target {
+                                mesh_talk_core::node::MessageDestination::Account(peer) => matches!(
+                                    node.account_delivery_statuses(&peer, &[acceptance.message_id]).as_slice(),
+                                    [(_, mesh_talk_core::node::DeliveryStatus::Delivered)]
+                                ),
+                                mesh_talk_core::node::MessageDestination::Channel(_) => false,
+                            };
+                            let delivery = if delivered { "delivered" } else { "pending_or_unknown" };
+                            json!({"operation_id":hex::encode(id),"message_id":acceptance.message_id.to_hex(),"acceptance":"accepted","delivery":delivery})
+                        },
                         None => json!({"operation_id":hex::encode(id),"acceptance":"not_accepted_or_outside_retry_window"}),
                     })
                 })).await
@@ -517,6 +527,63 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn status_reports_only_receipted_account_delivery_on_loopback() {
+        use mesh_talk_core::node::NodeRuntime;
+        use tokio::time::{Duration, sleep, timeout};
+        async fn start(dir: &std::path::Path) -> NodeRuntime {
+            NodeRuntime::start(
+                dir,
+                "owner",
+                "Owner",
+                "pw",
+                0,
+                |_| {},
+                |_| {},
+                |_| {},
+                |_| {},
+                |_| {},
+            )
+            .await
+            .unwrap()
+        }
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        let sender = start(a.path()).await;
+        let recipient = start(b.path()).await;
+        let admin = new_token();
+        let service = fixture(a.path(), sender.handle(), &admin);
+        let destination = Destination::Account {
+            id: recipient.account_id().to_owned(),
+        };
+        let issued = issue(&service, &admin, "receipt-test", &destination, false).await;
+        let token = issued["token"].as_str().unwrap();
+        timeout(Duration::from_secs(15), async {
+            for (local, peer) in [(&sender, &recipient), (&recipient, &sender)] {
+                let addr = ([127, 0, 0, 1], peer.discovery_port()).into();
+                while !local.peers().iter().any(|p| p.public.user_id() == peer.user_id()) {
+                    local.probe_endpoint(addr).await.unwrap();
+                    sleep(Duration::from_millis(50)).await;
+                }
+                local.handle().replace_verified_dm_pull_peers(vec![peer.user_id().to_owned()]);
+            }
+            let accepted = service.handle(token, "send_message",
+                json!({"destination":destination,"text":"receipt test","idempotency_key":"receipt-one"})).await.unwrap();
+            assert_eq!(accepted["delivery"], "pending_or_unknown");
+            loop {
+                let status = service.handle(token, "get_send_result", json!({"idempotency_key":"receipt-one"})).await.unwrap();
+                assert_eq!(status["message_id"], accepted["message"]["id"]);
+                if status["delivery"] == "delivered" {
+                    assert_eq!(recipient.account_history(sender.account_id(), 10).unwrap().len(), 1);
+                    break;
+                }
+                sleep(Duration::from_millis(50)).await;
+            }
+        }).await.expect("authenticated delivery must reach the scoped status query");
+        drop(service);
+        sender.stop().await;
+        recipient.stop().await;
+    }
+    #[tokio::test]
     async fn scoped_group_send_retries_and_narrowed_status_are_enforced() {
         let dir = tempfile::tempdir().unwrap();
         let node = test_node(dir.path());
@@ -599,6 +666,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(status["message_id"], first["message"]["id"]);
+        assert_eq!(status["delivery"], "pending_or_unknown");
         let audit = service
             .handle(&admin, "audit_list", json!({}))
             .await

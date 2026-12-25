@@ -836,39 +836,62 @@ impl Node {
         }
         let legacy = RelayMailbox::new(&self.identity, recipient, channel.peer_identity())
             .map_err(|e| super::session::SessionError::Serialization(e.to_string()))?;
+        // Start the copy that can cross offices before compatibility work.
+        // Route hints only change order. Each scope keeps its own admission,
+        // exact custody check and publication generation.
+        let cross_site = confirm.is_some()
+            && intent == MailboxIntent::HistoryPublication
+            && self.bridge_directory_allowed()
+            && self
+                .roster
+                .lock()
+                .expect("roster lock")
+                .get(&recipient.user_id())
+                .is_some_and(|peer| peer.public == *recipient && !peer.has_direct_route());
+        let (first, remaining) = if cross_site {
+            let federated = RelayMailbox::federated(&self.identity, recipient)
+                .map_err(|e| super::session::SessionError::Serialization(e.to_string()))?;
+            (federated, Some(legacy))
+        } else {
+            (legacy, None)
+        };
         let mut uploaded = self
             .opaque_mailbox_round_confirmed_observing(
                 channel,
                 recipient,
                 conversation,
-                legacy,
+                first,
                 confirm,
                 intent,
                 observe,
             )
             .await?;
-        if self.bridge_directory_allowed() {
-            let federated = RelayMailbox::federated(&self.identity, recipient)
-                .map_err(|e| super::session::SessionError::Serialization(e.to_string()))?;
-            let next = self
-                .opaque_mailbox_round_confirmed_observing(
-                    channel,
-                    recipient,
-                    conversation,
-                    federated,
-                    confirm,
-                    intent,
-                    observe,
-                )
-                .await?;
-            uploaded.quiet &= next.quiet;
-            uploaded.selected.extend(next.selected);
-            uploaded.confirmed |= next.confirmed;
-            uploaded
-                .legacy_confirmation_targets
-                .extend(next.legacy_confirmation_targets);
-            uploaded.proofs.extend(next.proofs);
-        }
+        let second = match remaining {
+            Some(legacy) => legacy,
+            None if self.bridge_directory_allowed() => {
+                RelayMailbox::federated(&self.identity, recipient)
+                    .map_err(|e| super::session::SessionError::Serialization(e.to_string()))?
+            }
+            None => return Ok(uploaded),
+        };
+        let next = self
+            .opaque_mailbox_round_confirmed_observing(
+                channel,
+                recipient,
+                conversation,
+                second,
+                confirm,
+                intent,
+                observe,
+            )
+            .await?;
+        uploaded.quiet &= next.quiet;
+        uploaded.selected.extend(next.selected);
+        uploaded.confirmed |= next.confirmed;
+        uploaded
+            .legacy_confirmation_targets
+            .extend(next.legacy_confirmation_targets);
+        uploaded.proofs.extend(next.proofs);
         Ok(uploaded)
     }
 

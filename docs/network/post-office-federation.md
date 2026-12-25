@@ -256,6 +256,16 @@ remain charged until bounded cleanup. Each federation exchange retains its
 absolute 30-second deadline across pages and version attempts. Existing frame,
 Have aggregate, round and file-burst limits remain unchanged.
 
+An indexed office remembers the last committed local federated mailbox append
+outside short attachment scopes. A duplicate, failed write or federation import
+cannot replace this volatile hint. Only an already selected mismatch can move
+to the front of the existing 16-mailbox batch. Each peer can advance that
+generation once. If the expedited transfer fails, the ordinary cursor stays
+put and must get a turn before another promotion. The existing 1,024-peer
+cursor cache owns this state. Restart or eviction drops the hints. Ordering
+adds no queries, timers, transfers or authority and cannot expedite work
+outside the selected batch or interrupt a transfer already in progress.
+
 For a mismatched mailbox, the indexed requester can send up to four existing
 Followup frames after one Have exchange. This shares inventory work for large
 outbound events. The response direction still uses one frame. The responder

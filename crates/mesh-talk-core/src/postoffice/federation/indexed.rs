@@ -451,8 +451,14 @@ impl IndexedRelayEndpoint {
             tokio::task::yield_now().await;
         }
         let store = Mutex::new(IndexedFederationStore::new(&self.office, lease));
-        for id in &ids {
-            self.office.state.advance_federation_cursor(expected, *id);
+        let expedited = self
+            .office
+            .state
+            .prioritize_local_arrival(expected, &mut ids);
+        for (index, id) in ids.iter().enumerate() {
+            if index != 0 || !expedited {
+                self.office.state.advance_federation_cursor(expected, *id);
+            }
             request_round_budgeted(channel, &store, *id, &self.budget)
                 .await
                 .map_err(IndexedRelayError::from)?;

@@ -153,8 +153,12 @@ recreating the same client ID preserves its retry-key namespace.
 A successful send returns `operation_id`, the stable message reference, local
 `acceptance: accepted`, and `delivery: pending_or_unknown`. It returns before
 network distribution completes. Acceptance is not recipient confirmation,
-relay custody or proof everyone in a group received the message. The first
-service release conservatively reports delivery as pending/unknown.
+relay custody or proof everyone in a group received the message. For an account message, a later
+`get_send_result` query returns `delivery: delivered` only when the original
+authorized account and logical message have a confirmed recipient device.
+Channel messages, missing evidence and pending messages keep
+`pending_or_unknown`. The response exposes no read state, device identifier,
+timing or history. An unknown result does not authorize another send.
 
 After a timeout, lost response or ambiguous storage failure, query the original key first.
 Status authorization uses the destination from the same retained record as the returned message ID.

@@ -47,6 +47,26 @@ struct ArrivalState {
 }
 
 type FederationPeerKey = ([u8; 32], [u8; 32]);
+#[derive(Default)]
+struct FederationOrder {
+    recent: Option<(u64, ConversationId)>,
+    peers: std::collections::HashMap<FederationPeerKey, FederationCursor>,
+}
+#[derive(Default)]
+struct FederationCursor {
+    after: Option<ConversationId>,
+    consumed: Option<u64>,
+    fair_turn_due: bool,
+}
+impl FederationOrder {
+    fn cursor(&mut self, peer: &crate::identity::device::PublicIdentity) -> &mut FederationCursor {
+        let key = (peer.ed25519_pub, peer.x25519_pub);
+        if self.peers.len() >= 1024 && !self.peers.contains_key(&key) {
+            self.peers.clear();
+        }
+        self.peers.entry(key).or_default()
+    }
+}
 pub(crate) struct IndexedRelayState {
     pub(in crate::postoffice) plain: super::super::plain_custody::PlainCustody,
     profile: Arc<ProfileStorage>,
@@ -56,8 +76,7 @@ pub(crate) struct IndexedRelayState {
     changes: tokio::sync::watch::Sender<u64>,
     limits: capacity::RelayLimits,
     work_changes: tokio::sync::watch::Sender<u64>,
-    federation_cursors:
-        std::sync::Mutex<std::collections::HashMap<FederationPeerKey, ConversationId>>,
+    federation_order: std::sync::Mutex<FederationOrder>,
     ingest_health: std::sync::Mutex<super::super::diagnostics::FailureSeries>,
     pub(in crate::postoffice) counters: Option<Box<RelayCounters>>,
 }
@@ -83,7 +102,7 @@ impl IndexedRelayState {
             changes: tokio::sync::watch::channel(0).0,
             limits: capacity::RelayLimits::default(),
             work_changes: tokio::sync::watch::channel(0).0,
-            federation_cursors: std::sync::Mutex::new(std::collections::HashMap::new()),
+            federation_order: Default::default(),
             ingest_health: Default::default(),
             counters: (std::env::var_os("MESH_TALK_TRACE_WORK").as_deref()
                 == Some(std::ffi::OsStr::new("1")))
@@ -182,26 +201,57 @@ impl IndexedRelayState {
         &self,
         peer: &crate::identity::device::PublicIdentity,
     ) -> Option<ConversationId> {
-        self.federation_cursors
+        self.federation_order
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+            .peers
             .get(&(peer.ed25519_pub, peer.x25519_pub))
-            .copied()
+            .and_then(|cursor| cursor.after)
+    }
+    /// Reorder only proven mismatches. A failed expedited transfer cannot
+    /// advance the regular pivot or win the next turn, even under new arrivals.
+    pub(crate) fn prioritize_local_arrival(
+        &self,
+        peer: &crate::identity::device::PublicIdentity,
+        ids: &mut [ConversationId],
+    ) -> bool {
+        if ids.len() < 2 {
+            return false;
+        }
+        let mut order = self
+            .federation_order
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let Some((generation, recent)) = order.recent else {
+            return false;
+        };
+        let Some(index) = ids.iter().position(|id| *id == recent) else {
+            return false;
+        };
+        let cursor = order.cursor(peer);
+        if cursor.fair_turn_due || cursor.consumed == Some(generation) {
+            return false;
+        }
+        cursor.consumed = Some(generation);
+        if index == 0 {
+            return false;
+        }
+        ids[..=index].rotate_right(1);
+        cursor.fair_turn_due = true;
+        true
     }
     pub(crate) fn advance_federation_cursor(
         &self,
         peer: &crate::identity::device::PublicIdentity,
         id: ConversationId,
     ) {
-        let mut cursors = self
-            .federation_cursors
+        let mut order = self
+            .federation_order
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        let key = (peer.ed25519_pub, peer.x25519_pub);
-        if cursors.len() >= 1024 && !cursors.contains_key(&key) {
-            cursors.clear();
-        }
-        cursors.insert(key, id);
+        let cursor = order.cursor(peer);
+        cursor.after = Some(id);
+        cursor.fair_turn_due = false;
     }
     #[cfg(test)]
     pub(crate) fn body_read_counts(&self) -> (usize, usize) {
@@ -308,6 +358,19 @@ impl IndexedRelayState {
             self.record_on(c, cutoff, event, now, origin)
         });
         self.observe_ingest(&result);
+        let id = event.conversation_id;
+        if matches!(result, Ok(AppendOutcome::Appended))
+            && origin.is_none()
+            && super::super::opaque::RelayMailbox::is_federated_id(&id)
+            && super::super::opaque::RelayMailbox::short_expiry(&id).is_none()
+        {
+            let mut order = self
+                .federation_order
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let generation = order.recent.map_or(1, |(last, _)| last.wrapping_add(1));
+            order.recent = Some((generation, id));
+        }
         result
     }
     pub(crate) fn record_upstream(
