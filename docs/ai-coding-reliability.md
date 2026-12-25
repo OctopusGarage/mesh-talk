@@ -4503,6 +4503,14 @@ hold; observe transport retirement and join it on cancellation. The owner is
 `group_inventory_publication_progresses_while_unrelated_peer_sync_is_held` in
 `account_documents/tests.rs`, selected by core-account-group validation.
 
+A clean recovery round covers the peers it selected. Another live neighbor
+can still be cooling down. Before measuring notification-only group gossip,
+require a completed authenticated exchange with each adjacent peer and let
+route-specific backoff expire inside setup. Keep the roster fixed and periodic
+repair disabled after sending. See `gossip_setup_requires_both_directions_at_each_bridge`
+and `background_group_gossip_reaches_end_of_chain_without_sender_or_roster_changes`
+in [group chain tests](../crates/mesh-talk-core/src/node/group_chain_tests.rs).
+
 Give connection setup and capability negotiation their own bounded watchdog.
 Start a progress deadline only after the required stalled operation is admitted,
 and prove the competing work is still incomplete at that point. Release only

@@ -1842,6 +1842,29 @@ async fn exercise_bounded_peer_round_owner(cancel_parent: bool, borrowed_parent:
     assert!(owner_failure.is_none(), "{owner_failure:?}");
 }
 
+// A clean group round can cover only a subset while another route is cooling.
+fn gossip_neighbors_ready(index: usize, completed: &[bool; 6]) -> bool {
+    completed
+        .iter()
+        .enumerate()
+        .all(|(peer, ready)| index.abs_diff(peer) != 1 || *ready)
+}
+
+#[test]
+fn gossip_setup_requires_both_directions_at_each_bridge() {
+    let mut completed = [false; 6];
+    completed[2] = true;
+    assert!(!gossip_neighbors_ready(3, &completed));
+    completed[4] = true;
+    assert!(gossip_neighbors_ready(3, &completed));
+    completed[2] = false;
+    assert!(!gossip_neighbors_ready(3, &completed));
+    assert!(gossip_neighbors_ready(5, &completed));
+    assert!(!gossip_neighbors_ready(0, &completed));
+    completed[1] = true;
+    assert!(gossip_neighbors_ready(0, &completed));
+}
+
 // These independent hosts use synchronous durable storage on separate reactors.
 // Match the production host boundary. Excluding periodic repair proves
 // notification causality directly; elapsed propagation remains observable under a functional watchdog.
@@ -1893,6 +1916,9 @@ async fn background_group_gossip_reaches_end_of_chain_without_sender_or_roster_c
             let node = Arc::downgrade(node);
             let trace = initial_trace.clone();
             let fixture_peers = fixture_peers.clone();
+            let neighbors = Mutex::new([false; 6]);
+            let begin = format!("channel_recovery_peer_begin channel={group:?}");
+            let success = format!("channel_recovery_peer_end channel={group:?} outcome=complete");
             let completed =
                 format!("channel_recovery_group_done channel={group:?} checked=true clean=true");
             move |peer, phase| {
@@ -1900,7 +1926,12 @@ async fn background_group_gossip_reaches_end_of_chain_without_sender_or_roster_c
                 if let Some(previous) = &previous {
                     previous(peer, phase.clone());
                 }
-                if phase == completed {
+                if let Some(adjacent) = peer_index
+                    && (phase == begin || phase == success)
+                {
+                    neighbors.lock().unwrap()[adjacent] = phase == success;
+                }
+                if phase == completed && gossip_neighbors_ready(index, &neighbors.lock().unwrap()) {
                     let mut initialized = initialized.lock().unwrap();
                     if !initialized[index] {
                         node.upgrade()
@@ -1946,7 +1977,7 @@ async fn background_group_gossip_reaches_end_of_chain_without_sender_or_roster_c
             }
         }));
         // Cold setup retains ordinary bounded retry after a failed first exchange.
-        // The exact first clean completion disables this node's periodic work.
+        // Disable periodic work only after both live edges have completed.
         node.schedule_channel_recovery(group);
         listeners.push(TcpListener::bind(chain.addresses[index]).await.unwrap());
     }
@@ -1972,6 +2003,14 @@ async fn background_group_gossip_reaches_end_of_chain_without_sender_or_roster_c
     // The unchanged post-send window starts with periodic work disabled on all nodes.
     let prepared = tokio::time::timeout(Duration::from_secs(30), async {
         while !initialized.lock().unwrap().iter().all(|ready| *ready)
+            || chain.nodes[..6].iter().enumerate().any(|(index, node)| {
+                chain.nodes[..6].iter().enumerate().any(|(peer, neighbor)| {
+                    index.abs_diff(peer) == 1
+                        && node
+                            .member_retry_remaining(group, &neighbor.user_id())
+                            .is_some()
+                })
+            })
             || maintenance_active
                 .lock()
                 .unwrap()
