@@ -3408,7 +3408,9 @@ For `operation=federation_latency`, `total_ms` includes all attempts since the
 previous completion, starting at the next dispatch. `rounds_ms` sums dispatch
 through result observation, including executor delays. `between_ms` covers gaps
 such as retry backoff and admission. `preparation_pending` counts preparation
-misses separately from `failures`. Every success resets the peer sample even
+misses separately from `failures`. Its `local_pending` subset counts preflight
+misses before any wire work. `expedited` is one when a committed local readiness
+change shortened a retry deadline, otherwise zero. Every success resets the peer sample even
 when reporting is suppressed. Eviction discards it. No timer or history is added.
 This sample excludes time before first dispatch and cannot identify a message,
 peer, mailbox or route. The two-second threshold only controls diagnostics.

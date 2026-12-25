@@ -4802,10 +4802,12 @@ traffic. Direct document reads and authorization retain their integrity checks.
 The indexed digest worker advances a process-local preparation epoch after
 committing global readiness and before the existing mailbox wake. The outbound
 scheduler samples it before checking readiness and compares it on a local miss
-and on coalesced changes. A newer epoch releases that preparation wait and
-resets its local retry count. Each retry revalidates durable readiness. Remote
-preparation, route failure, capacity and full-batch deadlines remain in force.
-The epoch and one optional value per known edge require no polling or storage.
+and on coalesced changes. Before a complete round, a newer epoch can shorten
+one local preparation wait, preserving at least 100 ms from that miss. Subsequent
+misses keep exponential pacing up to five seconds. Preparation misses have a
+separate counter and cannot erase stale, capacity or remote retry history.
+Each retry revalidates durable readiness. Route and full-batch deadlines remain
+in force. Fixed per-edge fields require no new polling or persistent storage.
 
 Federation wakes on durable mailbox, directory and effective route changes,
 coalesces bursts and caches unchanged inventories. Consecutive full mailbox

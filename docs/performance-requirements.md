@@ -1377,6 +1377,8 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    A stale dependency is not preparation progress: retain its backoff instead
    of repeatedly making the item immediately runnable. Wake only matching
    waiters when the owning dependency publishes readiness; hints grant no access.
+   Bound early retries across repeated readiness changes until business progress.
+   Exercise mixed failures and unchanged idle socket expiry before relaxing a hold.
    Apply an existing retry hold before resolving routes or reading consent for
    work which cannot be admitted yet. Keep expiry and meaningful release at the
    scheduling owner; due admission and sends still require fresh authority.

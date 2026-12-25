@@ -107,6 +107,9 @@ impl IndexedRelayEndpoint {
         let epoch = self.office.preparation_epoch();
         if let Err(error) = self.prepared() {
             if matches!(error, IndexedRelayError::PreparationPending) {
+                // No request or membership frame was sent. Keep only the
+                // already matched idle socket, with its original expiry.
+                connection.socket = existing;
                 connection.local_wait = Some(epoch);
             }
             return Err(error);
@@ -331,6 +334,16 @@ mod tests {
             .state
             .record(&event, unix_now(), None)
             .unwrap();
+        let expiry = connection.idle_deadline().unwrap();
+        for _ in 0..3 {
+            let result = pair
+                .local
+                .sync_with_relay_reusing(addr, &pair.client, &expected, &mut connection)
+                .await;
+            assert!(matches!(result, Err(IndexedRelayError::PreparationPending)));
+            assert!(connection.local_preparation_wait().is_some());
+            assert_eq!(connection.idle_deadline(), Some(expiry));
+        }
         prepare(&pair.local.office);
         assert_eq!(
             pair.local

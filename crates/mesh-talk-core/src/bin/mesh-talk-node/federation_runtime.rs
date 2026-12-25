@@ -82,7 +82,11 @@ struct Edge {
     active_addr: Option<SocketAddr>,
     preferred_addr: SocketAddr,
     routes: HashMap<SocketAddr, EdgeRoute>,
-    waiting_preparation: Option<u64>,
+    // Only a completed round restores the one expedited retry. The local
+    // inventory producer cannot clear failures from other work on this edge.
+    waiting_preparation: Option<(u64, Instant)>,
+    preparation_misses: u32,
+    expedited: bool,
     local_failures: u32,
     continuation_batches: u32,
     last_success: Option<Instant>,
@@ -182,11 +186,26 @@ impl Edge {
         }
     }
 
+    fn wait_for_preparation(&mut self, epoch: u64, current: u64, now: Instant) {
+        self.pending = true;
+        let delay = local_retry_delay(self.preparation_misses);
+        self.preparation_misses = self.preparation_misses.saturating_add(1);
+        self.retry_at = now + delay;
+        self.waiting_preparation = Some((epoch, now + local_retry_delay(0)));
+        // The publication may have raced the attempt and its coalesced wake.
+        self.preparation_published(current, now);
+    }
+
     fn preparation_published(&mut self, epoch: u64, now: Instant) {
-        if self.waiting_preparation.is_some_and(|seen| seen != epoch) {
+        if let Some((seen, earliest)) = self.waiting_preparation
+            && seen != epoch
+        {
             self.waiting_preparation = None;
-            self.retry_at = self.retry_at.min(now);
-            self.local_failures = 0;
+            let due = earliest.max(now);
+            if !self.expedited && due < self.retry_at {
+                self.expedited = true;
+                self.retry_at = due;
+            }
         }
     }
 
@@ -197,9 +216,9 @@ impl Edge {
         if error.is_local_retry() {
             // Transport failures already back off per route. Only local deferrals
             // consume the identity-wide budget, retained until a complete round.
-            let delay = Duration::from_millis(100u64 << self.local_failures.min(6));
+            let delay = local_retry_delay(self.local_failures);
             self.local_failures = self.local_failures.saturating_add(1);
-            self.retry_at = now + delay.min(Duration::from_secs(5));
+            self.retry_at = now + delay;
         } else {
             self.route_failed(addr, now);
         }
@@ -207,6 +226,8 @@ impl Edge {
 
     fn succeeded(&mut self, count: usize, now: Instant) {
         self.waiting_preparation = None;
+        self.preparation_misses = 0;
+        self.expedited = false;
         self.last_success = Some(now);
         self.local_failures = 0;
         if count == MAX_MAILBOXES_PER_EXCHANGE {
@@ -232,6 +253,10 @@ struct Probe {
     active: bool,
     failures: u32,
     retry_at: Instant,
+}
+
+fn local_retry_delay(failures: u32) -> Duration {
+    Duration::from_millis(100u64 << failures.min(6)).min(Duration::from_secs(5))
 }
 
 fn jittered_delay(ceiling_secs: u64) -> Duration {
@@ -283,6 +308,8 @@ fn observe_edge(edges: &mut HashMap<EdgeKey, Edge>, addr: SocketAddr, peer: Publ
                 },
             )]),
             waiting_preparation: None,
+            preparation_misses: 0,
+            expedited: false,
             local_failures: 0,
             continuation_batches: 0,
             last_success: None,
@@ -535,8 +562,8 @@ async fn run_federation_loop_inner(
                     edge.timing.observe(started, Instant::now(), &result, &mut last_slow_report)
                 {
                     log::info!(target: mesh_talk_core::postoffice::diagnostics::HEALTH_TARGET,
-                        "operation=federation_latency state=completed total_ms={} rounds_ms={} between_ms={} preparation_pending={preparation} failures={failures}",
-                        total.as_millis(), rounds.as_millis(), total.saturating_sub(rounds).as_millis());
+                        "operation=federation_latency state=completed total_ms={} rounds_ms={} between_ms={} preparation_pending={preparation} failures={failures} local_pending={} expedited={}",
+                        total.as_millis(), rounds.as_millis(), total.saturating_sub(rounds).as_millis(), edge.preparation_misses, u8::from(edge.expedited));
                 }
                 edge.health.observe(&result);
                 match result {
@@ -558,12 +585,13 @@ async fn run_federation_loop_inner(
                         if store.requires_reopen() { return Err(error); }
                         log::debug!("federation sync at {addr}: {error}");
                         let now = Instant::now();
-                        edge.failed(addr, &error, now);
                         if let Some(epoch) = connection.local_preparation_wait() {
-                            // Publication may have raced the in-flight attempt and
-                            // its wake may already have been consumed.
-                            edge.waiting_preparation = Some(epoch);
-                            edge.preparation_published(store.preparation_epoch(), now);
+                            edge.wait_for_preparation(epoch, store.preparation_epoch(), now);
+                            if let Some(deadline) = connection.idle_deadline().filter(|d| *d > now) {
+                                idle_connections.insert(key, (deadline, connection));
+                            }
+                        } else {
+                            edge.failed(addr, &error, now);
                         }
                     }
                 }
@@ -731,6 +759,41 @@ mod tests {
     }
 
     #[test]
+    fn preparation_churn_does_not_erase_pressure_or_spin() {
+        use mesh_talk_core::eventlog::LogError;
+        let addr = "127.0.0.1:47479".parse().unwrap();
+        let mut edges = HashMap::new();
+        observe_edge(&mut edges, addr, DeviceIdentity::generate().public());
+        let edge = edges.values_mut().next().unwrap();
+        let mut now = Instant::now();
+        for (i, delay) in [100, 200, 400, 800, 1600, 3200, 5000, 5000]
+            .into_iter()
+            .enumerate()
+        {
+            edge.failed(addr, &IndexedRelayError::Store(LogError::StaleCursor), now);
+            assert_eq!(
+                edge.ready_at(),
+                now + Duration::from_millis(delay),
+                "round {i}"
+            );
+            now = edge.ready_at();
+            edge.wait_for_preparation(i as u64, i as u64 + 1, now);
+            now = edge.ready_at();
+        }
+        edge.succeeded(0, now);
+        for i in 0..131 {
+            edge.wait_for_preparation(i, i, now);
+            edge.preparation_published(i + 1, now);
+            let delay = [100, 100, 400, 800, 1600, 3200]
+                .get(i as usize)
+                .copied()
+                .unwrap_or(5000);
+            assert_eq!(edge.ready_at(), now + Duration::from_millis(delay));
+            now = edge.ready_at();
+        }
+    }
+
+    #[test]
     fn committed_preparation_releases_only_its_own_wait() {
         let addr = "127.0.0.1:47479".parse().unwrap();
         let mut edges = HashMap::new();
@@ -739,13 +802,13 @@ mod tests {
         let mut now = Instant::now();
         for _ in 0..7 {
             now = edge.ready_at().max(now);
-            edge.failed(addr, &IndexedRelayError::PreparationPending, now);
-            edge.waiting_preparation = Some(7);
+            edge.wait_for_preparation(7, 7, now);
         }
         let held = now + Duration::from_secs(5);
         edge.request_change(true, None);
         edge.preparation_published(7, now);
         assert_eq!(edge.ready_at(), held);
+        now += Duration::from_millis(150);
         edge.preparation_published(8, now);
         assert_eq!(edge.ready_at(), now);
         assert!(edge.pending);

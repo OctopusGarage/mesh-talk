@@ -3064,7 +3064,8 @@ even several thumbnails. Zoom must use the original retained image bytes.
 ## Resume federation when local inventory becomes ready
 
 Use the [committed readiness epoch](network-design-reference.md#push-driven-reconciliation-and-recovery)
-to release a local preparation retry. Ordinary mail changes and a remote peer's
+to shorten at most one local preparation retry per completed exchange. Preserve
+independent pressure history and the expiry of unused authenticated sockets. Ordinary mail changes and a remote peer's
 preparation result cannot establish local readiness.
 
 ## Measure federation retries from first dispatch

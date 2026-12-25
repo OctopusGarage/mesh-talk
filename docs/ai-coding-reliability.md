@@ -1100,7 +1100,10 @@ before marking the scan complete. Account maintenance covers this with
 
 When readiness shares a wake with ordinary changes, retain the dependency's
 publication epoch across the attempt. Recheck it on failure and on the wake.
-Release only a matching wait, including after a wake raced completion. Exercise
+Release only a matching wait, including after a wake raced completion.
+Keep unrelated retry counters intact. Alternate real failures and readiness
+changes through saturation and check the cumulative pacing with
+`preparation_churn_does_not_erase_pressure_or_spin`. Exercise
 the original deadline and unrelated changes with
 `committed_preparation_releases_only_its_own_wait` and
 `local_preparation_wait_is_cleared_before_transport`.

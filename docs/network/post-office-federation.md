@@ -390,7 +390,9 @@ or 64 rounds. The outbound scheduler retires idle sockets when 30 seconds
 of total lifetime remain, so a new round can use its full 30-second budget.
 A round already running keeps its original deadline. Each round still checks
 trust and establishes its
-own inventory outcome. Cancelling a partial round discards its socket. A route
+own inventory outcome. A local inventory preparation miss before any wire
+work may return a matching unused socket to the same bounded idle cache without
+extending its expiry or counting a reuse. Cancelling a partial round discards its socket. A route
 change, idle expiry or retirement forces a new handshake.
 
 The runtime schedules one exchange per exact relay identity, retaining at most
