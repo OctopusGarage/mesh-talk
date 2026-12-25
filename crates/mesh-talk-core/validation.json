@@ -1237,6 +1237,7 @@
             "failed_initial_sibling_custody_is_repaired_after_history_recovers",
             "routed_offline_member_does_not_starve_sibling_custody_report_after_history_recovers",
             "custody_report_progresses_while_unrelated_channel_recovery_is_held",
+            "channel_custody_converges_while_directory_is_held",
             "account_wake_requires_exact_linked_noise_identity_and_deduplicates_revisions",
             "account_preference_local_edit_wakes_sibling_before_periodic_retry",
             "legacy_sibling_rejects_optional_wake_once_and_periodic_history_still_repairs",

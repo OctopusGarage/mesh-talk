@@ -750,12 +750,24 @@ async fn failed_initial_sibling_custody_recovery(with_offline_route: bool) {
             &owner.user_id(),
         );
     }
-    // A real TCP endpoint with no accepting responder makes the first bounded
-    // Noise exchange fail. No permit, capability or custody state is fabricated.
-    source
-        .send_channel_message(group, b"synthetic failed initial custody")
-        .await
-        .unwrap();
+    // Consume the first dial on this listener without answering Noise. Keep
+    // the stream until the real send fails, then retire it before launching
+    // recovery so the host never admits an abandoned startup handshake.
+    {
+        use tokio::io::AsyncReadExt;
+        let send = source.send_channel_message(group, b"synthetic failed initial custody");
+        tokio::pin!(send);
+        let held = tokio::select! {
+            result = &mut send => panic!("initial send finished before the Noise attempt: {}", result.is_ok()),
+            stream = async {
+                let (mut stream, _) = sibling_listener.accept().await.unwrap();
+                stream.read_u8().await.unwrap();
+                stream
+            } => stream,
+        };
+        send.await.unwrap();
+        drop(held);
+    }
     assert_eq!(
         *source.channel_last_send.lock().unwrap(),
         Some((1, 0)),
@@ -832,8 +844,8 @@ async fn failed_initial_sibling_custody_recovery(with_offline_route: bool) {
         *node.account_client_test_hook.lock().unwrap() =
             Some(std::sync::Arc::new(move |peer, phase| {
                 if phase.starts_with("custody_")
-                    || phase.starts_with("channel_recovery_custody_input_done")
-                    || phase.starts_with("page_end") && phase.contains("ChannelCustody")
+                    || phase == "channel_recovery_custody_input_done unchanged=false"
+                    || phase.starts_with("page_end") && phase.contains("scope=Optional")
                 {
                     let mut phases = phases.lock().unwrap();
                     let row = (started.elapsed().as_millis(), peer.user_id(), phase.clone());
@@ -1975,6 +1987,10 @@ async fn channel_custody_converges_while_directory_is_held() {
             }
         }
     }));
+    // Install both holds before the first route is visible. Optional can
+    // finish its startup comparison while Directory is parked and before
+    // publication. The first real custody request must wait for the cut.
+    let mut custody_hold = CustodyTransferHold::new(&source, &sibling);
     // Hold every hostname request before protocol admission. Arming after
     // launch lets an earlier request pass the hook, then read the new hostname
     // while a later request is held. Channel preparation above pulls only the
@@ -2039,7 +2055,6 @@ async fn channel_custody_converges_while_directory_is_held() {
         assert!(custody_linked_capabilities_ready(&source, &sibling));
         assert!(active.load(std::sync::atomic::Ordering::SeqCst) > 0);
         assert!(sibling.routing_peer(&external.user_id()).is_none(), "the sibling must have no route for an independent external-holder query");
-        let mut custody_hold = CustodyTransferHold::new(&source, &sibling);
         let text = b"independent custody progress";
         source.send_channel_message(channel, text).await.unwrap();
         assert!(sibling.routing_peer(&external.user_id()).is_none(), "public send must not teach the sibling an external-holder route");

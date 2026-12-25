@@ -388,7 +388,9 @@ same independent host and retirement owner, including separate reactors for both
 full-host participants and the synchronous history observer. For both
 [failed initial custody cases](../crates/mesh-talk-core/src/node/account_documents/tests.rs),
 finish authenticated channel metadata preparation before creating the message.
-Retire the preparation listeners and verify a real failed send, an absent
+Retire the preparation listeners. Accept and observe the first dial without
+answering Noise, then close that stream after the failed send and before
+handing the same listener to recovery. Verify the real failed send, an absent
 sibling event and empty observations on both devices before automatic recovery.
 Keep History and custody deadlines separate. Desktop diagnostics likewise
 keep caller-thread inventory observations on the observer while each actual
@@ -3637,6 +3639,10 @@ The [reference-only legacy leave](../crates/mesh-talk-core/src/node/account_grou
 requires current support on both devices before admission. A signed role
 on the requester alone cannot prove the executor has negotiated the reverse
 operation. Keep the original commit deadline and verify the signed leave.
+For [ordered reference forwarding](../crates/mesh-talk-core/src/node/forwarding/tests.rs),
+verify Text and File support in both directions before blocking document
+reads on both peers. Preserve the first-leg-only publication check and
+require committed receipts for every leg after releasing the gate.
 Attach all participating listeners to their runtimes before starting outbound
 work. Observe both directions separately, including the cold state.
 
@@ -4730,8 +4736,11 @@ that the independent plaintext projection is visible. Observe that projection
 within the same existing functional deadline and retain unrelated protocol holds
 through its business assertions. Preserve completed setup evidence for unchanged
 peers and corpus; invalidate it before an actual topology withdrawal, rather than
-discarding a completed comparison after reannouncing the same routes. The
-held-directory custody and reference self-control fixtures own these boundaries.
+discarding a completed comparison after reannouncing the same routes.
+Arm both Directory and custody holds before the first route is visible.
+A startup comparison can finish before publication, so installing the custody
+hold at send time can miss the only request. The held-directory custody and
+reference self-control fixtures own these boundaries.
 A best-effort retry turn can return `None` after deferral or an exchange error;
 keep the existing recovery owner and functional convergence budget while
 preserving shared-negative, journal-migration and distinct-member count oracles.

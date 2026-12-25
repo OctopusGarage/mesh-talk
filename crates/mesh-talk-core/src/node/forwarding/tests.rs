@@ -1042,14 +1042,15 @@ async fn reference_forwarding(role: crate::node::AccountGroupRole) {
         while !reference
             .account_group_access(group)
             .is_ok_and(|access| access.role == role)
-            || !reference.account_group_operation_ready_for(
-                &source.identity.public(),
-                AccountGroupOperationKind::Text,
-            )
-            || !reference.account_group_operation_ready_for(
-                &source.identity.public(),
-                AccountGroupOperationKind::File,
-            )
+            // The gate below blocks document reads on both devices. Wait for
+            // reverse negotiation too, so it cannot strand the first receipt.
+            || ![(&reference, &source), (&source, &reference)]
+                .into_iter()
+                .all(|(node, peer)| {
+                    [AccountGroupOperationKind::Text, AccountGroupOperationKind::File]
+                        .into_iter()
+                        .all(|kind| node.account_group_operation_ready_for(&peer.identity.public(), kind))
+                })
         {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
