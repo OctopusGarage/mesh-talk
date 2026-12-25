@@ -3628,8 +3628,10 @@ For a cold handshake expected to carry a signed row, establish the source
 row before launching background exchanges and verify its absence at the
 requester. The [file fixture](../crates/mesh-talk-core/src/node/account_group/tests/files.rs)
 checks the imported role independently of reverse File capability negotiation.
-For the deliberately held reverse File response, start requester Wake after
-the reverse Control page retires and before submitting the file. Keep both
+A failed comparison can retire forward support after role import. Recheck it
+under the reverse hold and request one real pull if missing, within the same
+cold budget. Start requester Wake after the reverse Control page retires
+and before submitting the file. Keep both
 history workers live and retain simultaneous startup in ordinary roundtrips.
 The [reference-only legacy leave](../crates/mesh-talk-core/src/node/account_group/tests/legacy_leave_reference.rs)
 requires current support on both devices before admission. A signed role
@@ -4246,7 +4248,11 @@ Wake. The queued-source fixture joins its exact setup sender, observes the
 receiver's committed revision, and retires the resulting post-Wake child and pair
 before arming the natural hold. A SessionReady or an earlier comparison cannot
 prove that producer-to-consumer boundary; preserve the later publication's own
-exact partial-page evidence.
+exact partial-page evidence. Join the later publication’s authenticated Wake
+under the existing setup deadline in both queued-source variants. Its WakeAck
+cannot substitute for the protected partial page or the exact A resume.
+When A's terminal page leaves the digest unsettled, request one comparison
+after child and pair retirement. Require actual settlement before opening A.
 When the fixture's Wake competes with autonomous sync for the last peer socket,
 only a local peer-slot rejection before transmission can wait once on the pool's
 bounded device-specific signal. Re-enter authenticated admission with the same

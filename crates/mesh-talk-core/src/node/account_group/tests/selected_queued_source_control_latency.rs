@@ -17,6 +17,7 @@ struct QueuedSetupComparison {
     task: Option<tokio::task::Id>,
     page_finished: bool,
     terminal_control_page: bool,
+    requested_settlement: bool,
 }
 
 impl QueuedSetupComparison {
@@ -55,6 +56,15 @@ impl QueuedSetupComparison {
 
     fn ready(&self, lifetime: Option<&std::sync::Weak<()>>) -> bool {
         self.scope.ready() && self.ready_for_inputs(true, lifetime)
+    }
+
+    fn take_unsettled_pull(&mut self, lifetime: Option<&std::sync::Weak<()>>) -> bool {
+        if !self.ready_for_inputs(true, lifetime) || self.scope.ready() || self.requested_settlement
+        {
+            return false;
+        }
+        self.requested_settlement = true;
+        true
     }
 
     fn ready_for_inputs(
@@ -206,6 +216,16 @@ async fn queued_setup_retires_wake_replacement_before_arming_the_natural_hold() 
         );
         comparison.observe("control_pair_retired", None);
         assert!(comparison.ready(Some(&lifetime)));
+        assert!(!comparison.take_unsettled_pull(Some(&lifetime)));
+        comparison.observe("control_task paired=true protected=true ", task);
+        comparison.observe("page_end outcome=ok scope=Control completed=true pending=false after=false deferred=false up_to_date=false", task);
+        assert!(!comparison.take_unsettled_pull(Some(&lifetime)));
+        comparison.observe("control_pair_retired", None);
+        let live = Arc::new(());
+        assert!(!comparison.take_unsettled_pull(Some(&Arc::downgrade(&live))));
+        assert!(comparison.take_unsettled_pull(Some(&lifetime)));
+        assert!(!comparison.take_unsettled_pull(Some(&lifetime)));
+        assert!(!comparison.ready(Some(&lifetime)), "requesting another comparison cannot prove settlement");
         comparison.observe("control_task paired=false protected=false ", task);
         assert!(!comparison.ready(Some(&lifetime)), "a new read invalidates old settlement");
     })
@@ -2141,8 +2161,22 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
         send_boundary_wake(&a, &reference).await;
         reference.request_sibling_pull_for_test(&b.identity.public());
         reference.request_sibling_pull_for_test(&a.identity.public());
+        // A terminal page may import the row without settling the digest.
+        // After the real child and pair retire, drive one fresh comparison
+        // without waiting for periodic work or accepting stale settlement.
+        let a_settled = || {
+            let mut comparison = a_setup_comparison.lock().unwrap();
+            let lifetime = comparison.task.and_then(|task| pages.lock().unwrap().lifetime(task));
+            let ready = comparison.ready(lifetime.as_ref());
+            let request = comparison.take_unsettled_pull(lifetime.as_ref());
+            drop(comparison);
+            if request {
+                reference.request_sibling_pull_for_test(&a.identity.public());
+            }
+            ready
+        };
         loop {
-            let a_ready = queued_setup_ready(&a_setup_comparison, &pages);
+            let a_ready = a_settled();
             let b_ready = queued_input_ready(&b, &reference, &padding_key, &b_readiness, &pages);
             if a_ready && b_ready && reference.account_document_meta(&key) == a.account_document_meta(&key) {
                 break;
@@ -2171,7 +2205,7 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
             });
             after_wake
                 && queued_input_ready(&b, &reference, &padding_key, &b_readiness, &pages)
-                && queued_setup_ready(&a_setup_comparison, &pages)
+                && a_settled()
                 && reference.account_document_meta(&key) == a.account_document_meta(&key)
         }).await;
         record_b_trace(&causal_trace, clock, "B_setup_receiver_retired", format!("epoch={} requested_revision={b_setup_revision} accepted={:?} task={:?}", hex::encode(b_setup_epoch), b_setup_wake_observed.lock().unwrap().receipt(b_setup_epoch, b_setup_revision), b_readiness.lock().unwrap().task));
@@ -2271,12 +2305,14 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
                 *b2_publication.lock().unwrap() = Some(publication);
             }
         });
+        // Join B's exact authenticated Wake in both variants. The previous
+        // setup revision can still occupy the autonomous sender when A is held.
+        send_boundary_wake(&b, &reference).await;
         if let Some(mut publication) = prepared_publication {
             let entered = early_entered.unwrap();
             // The real publication already notified readers. Join its signed
             // Wake sender and hold this exact protected request before the
             // server snapshots the corpus, while bookkeeping is still absent.
-            send_boundary_wake(&b, &reference).await;
             held_b_request = Some(entered.await.unwrap());
             publication.observed_at = std::time::Instant::now();
             *b2_publication.lock().unwrap() = Some(publication);

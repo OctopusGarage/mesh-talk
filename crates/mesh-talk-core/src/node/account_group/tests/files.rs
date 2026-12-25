@@ -1352,14 +1352,16 @@ async fn file_result_roundtrip(mode: u8) {
             (&mut hold.arrived)
                 .await
                 .expect("the real reverse authenticated Control exchange must reach the hold");
-            assert!(
-                super::has_account_group_operation_support(
-                    &origin,
-                    &source,
-                    Some(AccountGroupOperationKind::File)
-                ),
-                "the original forward role bootstrap is already ready"
-            );
+            // A failed comparison can retire the forward receipt after the
+            // signed role arrived. Reacquire it while every reverse response
+            // is still held, within the same cold setup deadline.
+            if !file_fixture_capabilities(&source, &origin)[0] {
+                origin.request_sibling_pull_for_test(&source.identity.public());
+            }
+            super::observe_account_fixture_condition(|| {
+                file_fixture_capabilities(&source, &origin)[0]
+            })
+            .await;
             assert!(
                 !super::has_account_group_operation_support(
                     &source,
