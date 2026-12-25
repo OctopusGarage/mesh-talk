@@ -4000,16 +4000,24 @@ async fn mandatory_account_wake_case(hold_inventory: bool) {
             }
         }));
     }
-    let source_server = tokio::spawn(
-        source
-            .clone()
-            .run_accept_loop_without_account_repair(source_listener),
-    );
-    let receiver_server = tokio::spawn(
-        receiver
-            .clone()
-            .run_accept_loop_without_account_repair(receiver_listener),
-    );
+    // Independent devices must not share a pair of workers: a blocking
+    // publication on one can otherwise delay the other's socket retirement
+    // and push Directory admission into a full five-second retry.
+    use crate::node::test_support::IndependentPeerRuntime;
+    let mut source_server = IndependentPeerRuntime::start_multithreaded_with(
+        source.clone(),
+        source_listener,
+        Node::run_accept_loop_without_account_repair,
+    )
+    .await;
+    let mut receiver_server = IndependentPeerRuntime::start_multithreaded_with(
+        receiver.clone(),
+        receiver_listener,
+        Node::run_accept_loop_without_account_repair,
+    )
+    .await;
+    source_server.launch();
+    receiver_server.launch();
     let mut phase = "initial_reciprocal_documents";
     let mut mandatory = (false, false);
     let mut observed_channel = None;
@@ -4401,12 +4409,8 @@ async fn mandatory_account_wake_case(hold_inventory: bool) {
     inventory_release.close();
     source.runtime_work.close();
     receiver.runtime_work.close();
-    source_server.abort();
-    receiver_server.abort();
-    let _ = source_server.await;
-    let _ = receiver_server.await;
     let drained = tokio::time::timeout(Duration::from_secs(5), async {
-        tokio::join!(source.runtime_work.drain(), receiver.runtime_work.drain());
+        tokio::join!(source_server.stop(), receiver_server.stop());
     })
     .await;
     *source.account_session_test_hook.lock().unwrap() = previous_session;

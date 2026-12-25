@@ -21,6 +21,7 @@ struct ProfileRecovery {
     interrupted: bool,
     recovered: bool,
     control_failed: bool,
+    control_completed: bool,
 }
 
 impl ProfileRecovery {
@@ -33,6 +34,9 @@ impl ProfileRecovery {
             return;
         }
         let has = |field| event.split_ascii_whitespace().any(|part| part == field);
+        if has("scope=Control") && has("outcome=ok") && has("completed=true") {
+            self.control_completed = true;
+        }
         if has("scope=Control") && !has("outcome=ok") && !has("deferred=true") {
             self.control_failed = true;
         }
@@ -315,6 +319,7 @@ async fn incoming_request_over_held_control(naturally_hinted: bool) {
         let release = release.clone();
         let checkpoints = checkpoints.clone();
         let pages = pages.clone();
+        let profile = profile.clone();
         let held_task = held_task.clone();
         let held_passive = held_passive.clone();
         let rejected_control_requests = rejected_control_requests.clone();
@@ -323,6 +328,7 @@ async fn incoming_request_over_held_control(naturally_hinted: bool) {
             let arrived = arrived.clone();
             let checkpoints = checkpoints.clone();
             let pages = pages.clone();
+            let profile = profile.clone();
             let held_task = held_task.clone();
             let held_passive = held_passive.clone();
             let rejected_control_requests = rejected_control_requests.clone();
@@ -365,6 +371,7 @@ async fn incoming_request_over_held_control(naturally_hinted: bool) {
                     ));
                     let signal = arrived.lock().unwrap().take();
                     if let Some(signal) = signal {
+                        profile.lock().unwrap().control_completed = false;
                         *held_task.lock().unwrap() = Some(page.task);
                         held_passive.store(true, std::sync::atomic::Ordering::SeqCst);
                         let _ = signal.send(());
@@ -432,24 +439,6 @@ async fn incoming_request_over_held_control(naturally_hinted: bool) {
         held_passive.load(std::sync::atomic::Ordering::SeqCst),
         "the held Control must have the exact requested passive or natural-hint origin"
     );
-    if naturally_hinted {
-        for node in [&reference, &other, &external] {
-            servers.spawn(node.clone().run_account_history_loop());
-        }
-        for node in [&owner, &reference, &other, &external] {
-            servers.spawn(node.clone().run_account_wake_loop());
-        }
-    } else {
-        // The requester still publishes and recovers automatically throughout
-        // the measured operation. Only the unrelated sibling's producer stays
-        // cold: its bootstrap Wake would relabel or preempt the passive read.
-        for node in [&reference, &external] {
-            servers.spawn(node.clone().run_account_history_loop());
-        }
-        for node in [&owner, &reference, &external] {
-            servers.spawn(node.clone().run_account_wake_loop());
-        }
-    }
     let wakes_before = received_wakes.load(std::sync::atomic::Ordering::SeqCst);
     let id = reference
         .new_account_group_operation_id(&account.account_id())
@@ -475,6 +464,15 @@ async fn incoming_request_over_held_control(naturally_hinted: bool) {
             },
         )
         .unwrap();
+    // Bootstrap wakes can cancel the held read before admission. Start the
+    // requester only after the commit has witnessed that exact live child.
+    // The hinted case already received its real authenticated Wake above.
+    for node in [&reference, &external] {
+        servers.spawn(node.clone().run_account_history_loop());
+    }
+    for node in [&owner, &reference, &external] {
+        servers.spawn(node.clone().run_account_wake_loop());
+    }
     let converged = tokio::time::timeout(Duration::from_secs(8), async {
         loop {
             let requester = reference
@@ -514,14 +512,8 @@ async fn incoming_request_over_held_control(naturally_hinted: bool) {
     // Always release, verify directory recovery and drain owned work before the
     // held-period assertion can fail. No direct pull or result adoption is used.
     release.close();
-    if !naturally_hinted {
-        // Recovery admits the unrelated publisher only after the original
-        // response's entire measured interval has ended.
-        servers.spawn(other.clone().run_account_history_loop());
-        servers.spawn(other.clone().run_account_wake_loop());
-    }
     let control_resumed = tokio::time::timeout(Duration::from_secs(8), async {
-        while checkpoints.lock().unwrap().len() < 2 {
+        while checkpoints.lock().unwrap().len() < 2 || !profile.lock().unwrap().control_completed {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })
@@ -531,6 +523,10 @@ async fn incoming_request_over_held_control(naturally_hinted: bool) {
         let checkpoints = checkpoints.lock().unwrap();
         checkpoints.len() >= 2 && checkpoints[0] == checkpoints[1]
     };
+    // Keep unrelated startup traffic off the authenticated resume socket.
+    // The sibling's inbound server has served both reads throughout.
+    servers.spawn(other.clone().run_account_history_loop());
+    servers.spawn(other.clone().run_account_wake_loop());
     let inventory_key = crate::node::AccountDocumentKey::GroupInventory {
         channel: hex::encode(group.as_bytes()),
         source_device: owner.user_id(),
