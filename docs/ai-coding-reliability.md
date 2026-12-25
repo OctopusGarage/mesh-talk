@@ -2252,6 +2252,10 @@ languages at minimum width in the [shell audit](../frontend/e2e/ui-audit-shell.s
 collections and give the same frame to `deferredView` for lazy loading. A maximum
 height alone still lets short content move a centered dialog. Reserve space
 before the first read and keep long results scrollable at minimum window size.
+When the opener disappears, give the loading dialog the same scoped focus
+destination as the loaded view. Distinguish explicit cancellation from handing
+off to the loaded view. Hold the import and test Escape before and after loading
+as in [delivery recovery](../frontend/e2e/automatic-delivery.spec.ts).
 Debounce typing independently of opening. Preserve only owner- and query-matched
 rows while refreshing. The [Favorites scenario](../frontend/e2e/message-favorites.spec.ts)
 holds a list invocation at the mock boundary and compares bounds across

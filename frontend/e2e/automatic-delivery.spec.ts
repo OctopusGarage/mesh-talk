@@ -95,6 +95,20 @@ for (const viewport of [
   test(`delivery details preserve keyboard focus and fit ${viewport.width}x${viewport.height}`, async ({
     page,
   }, testInfo) => {
+    const holdDiagnostics = viewport.width === 1280;
+    let release!: () => void;
+    if (holdDiagnostics) {
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await page.route(
+        "**/src/features/chat/DiagnosticsDialog.tsx*",
+        async (route) => {
+          await held;
+          await route.continue();
+        },
+      );
+    }
     await page.setViewportSize(viewport);
     await seedThemeBeforeLoad(page, viewport.theme);
     await enterChat(page);
@@ -223,7 +237,24 @@ for (const viewport of [
     await details
       .getByRole("button", { name: "Open connection diagnostics" })
       .click();
-    const diagnostics = page.getByRole("dialog");
+    if (holdDiagnostics) {
+      try {
+        const loading = page.getByRole("dialog");
+        await expect(
+          loading.getByRole("button", { name: "Cancel" }),
+        ).toBeVisible();
+        await loading.press("Escape");
+        await expect(loading).toBeHidden();
+        await expect(trigger).toBeFocused();
+      } finally {
+        release();
+      }
+      await trigger.press("Enter");
+      await details
+        .getByRole("button", { name: "Open connection diagnostics" })
+        .click();
+    }
+    const diagnostics = page.getByTestId("diagnostics-dialog");
     await expect(diagnostics).toBeVisible();
     await diagnostics.press("Escape");
     await expect(diagnostics).toBeHidden();

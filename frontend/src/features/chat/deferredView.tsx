@@ -1,4 +1,4 @@
-import { useEffect, useState, type ComponentType } from "react";
+import { useEffect, useRef, useState, type ComponentType } from "react";
 import { useTranslation } from "react-i18next";
 import { scheduleRefreshDeadline } from "@/lib/recoveryRefresh";
 import { Button } from "@/components/ui/button";
@@ -37,7 +37,9 @@ export function deferredView<P extends object>(
       () => {},
       () => {},
     );
-  function Deferred(props: P & { cancelLoad?: () => void }) {
+  function Deferred(
+    props: P & { cancelLoad?: () => void; onLoadCancelFocus?: () => void },
+  ) {
     const { t } = useTranslation();
     const [View, setView] = useState<View | undefined>(() => ready);
     const [failed, setFailed] = useState(false);
@@ -59,7 +61,8 @@ export function deferredView<P extends object>(
         cancel();
       };
     }, [View, failed]);
-    const { cancelLoad, ...rest } = props;
+    const { cancelLoad, onLoadCancelFocus, ...rest } = props;
+    const cancelled = useRef(false);
     const [returnTarget] = useState(() => document.activeElement);
     useEffect(() => {
       if (!cancelLoad || View || failed || slow || dialogOwner === "page")
@@ -83,10 +86,12 @@ export function deferredView<P extends object>(
         event.preventDefault();
         event.stopPropagation();
         cancelLoad();
+        if (active === document.body || active === returnTarget)
+          onLoadCancelFocus?.();
       };
       window.addEventListener("keydown", escape, true);
       return () => window.removeEventListener("keydown", escape, true);
-    }, [View, cancelLoad, failed, slow, returnTarget]);
+    }, [View, cancelLoad, failed, slow, returnTarget, onLoadCancelFocus]);
     if (View) return <View {...(rest as P)} />;
     if (!failed && !slow) return null;
     const label = t(failed ? "common.loadFailed" : "common.loading");
@@ -131,6 +136,10 @@ export function deferredView<P extends object>(
       );
     // Shortcut dialogs already own a trigger. Reuse that root so cancelling
     // loading restores focus, while the shared guard protects a newer view.
+    const cancelDialog = () => {
+      cancelled.current = true;
+      cancelLoad();
+    };
     const fallback = (
       <DialogContent
         frame={frame}
@@ -140,8 +149,14 @@ export function deferredView<P extends object>(
             ? undefined
             : (event) => {
                 event.preventDefault();
+                // A successful import also unmounts this surface. Never take
+                // focus from the loaded dialog or a newer interaction.
+                if (document.activeElement !== document.body) return;
+                if (onLoadCancelFocus) {
+                  if (cancelled.current) onLoadCancelFocus();
+                  return;
+                }
                 if (
-                  document.activeElement === document.body &&
                   returnTarget instanceof HTMLElement &&
                   returnTarget.isConnected
                 )
@@ -153,7 +168,7 @@ export function deferredView<P extends object>(
           <DialogTitle>{label}</DialogTitle>
         </DialogHeader>
         {retry}
-        <Button variant="ghost" onClick={cancelLoad}>
+        <Button variant="ghost" onClick={cancelDialog}>
           {t("common.cancel")}
         </Button>
       </DialogContent>
@@ -163,7 +178,7 @@ export function deferredView<P extends object>(
       <Dialog
         open
         onOpenChange={(open) => {
-          if (!open) cancelLoad();
+          if (!open) cancelDialog();
         }}
       >
         {fallback}

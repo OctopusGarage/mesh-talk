@@ -1231,7 +1231,7 @@
             "reference": "docs/help/topics/delivery.md#inspect-delivery-details"
           },
           {
-            "name": "Recovery dialogs outlive row virtualization and receipt confirmation, close on owner/runtime/conversation retirement and restore focus only within their original active scope",
+            "name": "Recovery dialogs outlive row virtualization and receipt confirmation, close on owner/runtime/conversation retirement and restore focus only within their original active scope. Canceling a pending diagnostics import and closing the loaded panel both return to the eligible delivery trigger or its conversation fallback.",
             "reference": "docs/help/topics/delivery.md#inspect-delivery-details"
           }
         ]

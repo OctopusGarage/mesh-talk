@@ -186,6 +186,7 @@ it("cancels pending browser idle work and drains a completed warmup", async () =
 
 it("allows Escape before displaying the loading dialog and releases the listener on retirement", async () => {
   const cancelLoad = vi.fn();
+  const onLoadCancelFocus = vi.fn();
   const View = deferredView(async () => new Promise<() => null>(() => {}));
   const root = createRoot(document.createElement("div"));
   const escape = () =>
@@ -196,21 +197,27 @@ it("allows Escape before displaying the loading dialog and releases the listener
         cancelable: true,
       }),
     );
-  await act(async () => root.render(createElement(View, { cancelLoad })));
+  await act(async () =>
+    root.render(createElement(View, { cancelLoad, onLoadCancelFocus })),
+  );
   expect(escape()).toBe(false);
   act(() => root.unmount());
   expect(escape()).toBe(true);
   expect(cancelLoad).toHaveBeenCalledOnce();
+  expect(onLoadCancelFocus).toHaveBeenCalledOnce();
 });
 
 it("lets Escape cancel a failed dialog import", async () => {
   const cancelLoad = vi.fn();
+  const onLoadCancelFocus = vi.fn();
   const View = deferredView(async () => {
     throw new Error("offline");
   });
   const root = createRoot(document.createElement("div"));
   try {
-    await act(async () => root.render(createElement(View, { cancelLoad })));
+    await act(async () =>
+      root.render(createElement(View, { cancelLoad, onLoadCancelFocus })),
+    );
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
       "common.loadFailed",
     );
@@ -228,6 +235,7 @@ it("lets Escape cancel a failed dialog import", async () => {
     await act(async () => root.unmount());
     await act(async () => vi.runOnlyPendingTimers());
   }
+  expect(onLoadCancelFocus).toHaveBeenCalledOnce();
 });
 
 it("does not start pending warmup after the window becomes hidden", async () => {

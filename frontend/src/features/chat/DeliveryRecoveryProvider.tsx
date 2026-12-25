@@ -36,9 +36,9 @@ export function DeliveryRecoveryProvider({
   const close = (open: boolean) => {
     if (!open) setState({ scope, request: null });
   };
-  const restoreFocus = (event: Event) => {
+  const restoreFocus = (event?: Event) => {
     if (scope !== currentScope()) {
-      event.preventDefault();
+      event?.preventDefault();
       return;
     }
     // A live receipt can reuse the DOM node after the recovery action disappears.
@@ -50,7 +50,7 @@ export function DeliveryRecoveryProvider({
       if (!target?.isConnected) continue;
       target.focus({ preventScroll: true });
       if (document.activeElement === target) {
-        event.preventDefault();
+        event?.preventDefault();
         return;
       }
     }
@@ -76,6 +76,7 @@ export function DeliveryRecoveryProvider({
       {request?.target === "diagnostics" && (
         <DiagnosticsDialog
           cancelLoad={() => close(false)}
+          onLoadCancelFocus={restoreFocus}
           open
           onOpenChange={close}
           onCloseAutoFocus={restoreFocus}
