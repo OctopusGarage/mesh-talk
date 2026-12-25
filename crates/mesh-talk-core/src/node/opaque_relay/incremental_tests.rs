@@ -3210,9 +3210,15 @@ async fn confirmed_target_asks_each_unchanged_mailbox_once() {
     );
 }
 
-#[tokio::test]
-async fn append_after_confirmed_history_counts_exact_old_mailbox_probes() {
-    let count = 72;
+fn cold_history(
+    count: u64,
+) -> (
+    tempfile::TempDir,
+    std::sync::Arc<Node>,
+    DeviceIdentity,
+    ConversationId,
+    Option<EventId>,
+) {
     let directory = tempfile::tempdir().unwrap();
     let remote = DeviceIdentity::generate();
     let proof = crate::discovery::Announce::new_with_account(
@@ -3255,6 +3261,148 @@ async fn append_after_confirmed_history_counts_exact_old_mailbox_probes() {
         .unwrap()
         .ready
     {}
+    (directory, node, remote, conversation, previous)
+}
+
+#[tokio::test]
+async fn federated_target_precedes_cold_history_without_advancing_the_prefix() {
+    let count = 33;
+    let (_directory, node, remote, conversation, previous) = cold_history(count);
+    let target = previous.unwrap();
+    let relay = DeviceIdentity::generate();
+    let root = tempfile::tempdir().unwrap();
+    let office = IndexedPostOffice::open_with_lease(
+        ProfileStorageLease::acquire(root.path()).unwrap(),
+        &root.path().join("relay.log"),
+        "pw",
+        DeviceIdentity::generate(),
+    )
+    .unwrap();
+    let mailbox = RelayMailbox::federated(&node.identity, &remote.public()).unwrap();
+    let (_, probes, selected) = recorded_scope_exchange(
+        &node,
+        office.clone(),
+        &relay,
+        &remote.public(),
+        conversation,
+        true,
+        Some(target),
+        MailboxIntent::HistoryPublication,
+    )
+    .await;
+    let page = office.mailbox_delta_page(&mailbox.id(), None, 64).unwrap();
+    assert!(page.complete);
+    assert_eq!(page.ids.len(), count as usize);
+    assert_eq!(selected.len(), count as usize);
+    let outer = selected
+        .iter()
+        .find(|(inner, _)| *inner == target)
+        .unwrap()
+        .1;
+    assert_eq!(
+        page.ids.iter().position(|id| *id == outer),
+        Some(0),
+        "the fresh notification must not wait for two old pages"
+    );
+    assert_eq!(
+        selected.last(),
+        Some(&(target, outer)),
+        "canonical publication still ends at the actual tail"
+    );
+    assert!(
+        probes
+            .iter()
+            .any(|&(scope, id, held)| scope == mailbox.id() && id == outer && held)
+    );
+    let (frames, _, _) = recorded_scope_exchange(
+        &node,
+        office,
+        &relay,
+        &remote.public(),
+        conversation,
+        true,
+        None,
+        MailboxIntent::HistoryPublication,
+    )
+    .await;
+    assert!(frames < 10, "a settled publication replayed old history");
+}
+
+#[tokio::test]
+async fn cancelled_early_target_keeps_the_first_ordinary_history_row_pending() {
+    let (_directory, node, remote, conversation, target) = cold_history(19);
+    let relay = DeviceIdentity::generate();
+    let root = tempfile::tempdir().unwrap();
+    let office = IndexedPostOffice::open_with_lease(
+        ProfileStorageLease::acquire(root.path()).unwrap(),
+        &root.path().join("relay.log"),
+        "pw",
+        DeviceIdentity::generate(),
+    )
+    .unwrap();
+    let mailbox = RelayMailbox::federated(&node.identity, &remote.public()).unwrap();
+    let mailbox_id = mailbox.id();
+    let mut progress = OpaqueMailboxProgress::new_history_publication(
+        &relay.public(),
+        &remote.public(),
+        conversation,
+        mailbox,
+    );
+    let (mut channel, task) = connect_recording_relay(&node, office.clone(), &relay).await;
+    assert!(
+        !node
+            .advance_opaque_mailbox(&mut channel, &mut progress)
+            .await
+            .unwrap()
+    );
+    let incremental::Mode::Active(state) = &mut progress.incremental else {
+        panic!("expected modern exchange");
+    };
+    state.priority_target = target;
+    for _ in 0..128 {
+        assert!(
+            !node
+                .advance_opaque_mailbox(&mut channel, &mut progress)
+                .await
+                .unwrap()
+        );
+        if progress.acknowledged_new_upload() {
+            break;
+        }
+    }
+    assert!(progress.acknowledged_new_upload());
+    assert!(progress.uploaded.is_empty());
+    drop(progress);
+    drop(channel);
+    task.await.unwrap();
+    let first = office.mailbox_delta_page(&mailbox_id, None, 64).unwrap();
+    assert_eq!(first.ids.len(), 1);
+    let (_, _, selected) = recorded_scope_exchange(
+        &node,
+        office.clone(),
+        &relay,
+        &remote.public(),
+        conversation,
+        true,
+        None,
+        MailboxIntent::HistoryPublication,
+    )
+    .await;
+    assert!(selected.contains(&(target.unwrap(), first.ids[0])));
+    assert_eq!(
+        office
+            .mailbox_delta_page(&mailbox_id, None, 64)
+            .unwrap()
+            .ids
+            .len(),
+        19
+    );
+}
+
+#[tokio::test]
+async fn append_after_confirmed_history_counts_exact_old_mailbox_probes() {
+    let count = 72;
+    let (_directory, node, remote, conversation, previous) = cold_history(count);
     let relay_directories: Vec<_> = (0..3).map(|_| tempfile::tempdir().unwrap()).collect();
     let relays: Vec<_> = relay_directories
         .iter()

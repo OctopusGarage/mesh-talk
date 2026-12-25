@@ -888,6 +888,12 @@ most likely to reach the recipient. In the delivery worker,
 checks both early cancellation and the upper limit on retaining a stalled
 transfer. Preserve the outer deadline and prohibit new work after success.
 
+When prioritizing an item outside a page, advance the resume cursor only
+through the contiguous prefix. The mailbox regression
+`cancelled_early_target_keeps_the_first_ordinary_history_row_pending`
+interrupts the transfer immediately after the early upload and verifies
+that the entire original selection remains recoverable.
+
 Normalize storage markers before using counters for scheduling. A pending
 test notification uses a negative marker until the first send. The
 [office alert test](../services/public-post-office/custody.test.mjs) checks

@@ -4643,6 +4643,8 @@
             "outbound_wrapper_lookup_batches_only_known_single_shapes",
             "completed_publication_survives_view_and_checkpoint_eviction",
             "interrupted_publication_keeps_contiguous_dispatch_across_append",
+            "federated_target_precedes_cold_history_without_advancing_the_prefix",
+            "cancelled_early_target_keeps_the_first_ordinary_history_row_pending",
             "sparse_history_publication_reuses_only_acknowledged_selections",
             "sparse_dispatch_preserves_gaps_and_rejects_invalid_signed_shapes",
             "pending_dispatch_requires_same_relay_floors_and_order",

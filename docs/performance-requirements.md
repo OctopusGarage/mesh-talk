@@ -289,6 +289,15 @@ checks 10 ms custody, 200 ms origin completion, a stalled origin ending at
 760 ms and zero new uploads after success. This bounds scheduling overhead
 under the test clock and gives no physical-network latency guarantee.
 
+For a cold federated publication, check at most one explicit target against
+the ready selection before dispatching older rows. Reuse the same connection
+and keep at most one additional inner/outer pair for this exchange. No timer,
+idle work or persisted cursor is added. In
+`federated_target_precedes_cold_history_without_advancing_the_prefix`,
+the requested tail of 33 records arrives first and the next settled pass
+uses fewer than ten frames. The cancellation fixture retains all 19 records
+after resuming. These are order and completeness checks, not WAN timings.
+
 A completed mailbox receipt that still covers the captured source and remote
 floor needs no second history stamp just to keep that receipt. Check current
 authority before publishing any replacement. Prepare consent scope evidence

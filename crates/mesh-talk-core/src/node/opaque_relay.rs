@@ -980,10 +980,21 @@ impl Node {
                 None,
             ),
         };
+        // Modern negotiation yields before any history rows. Arm the target
+        // once for this exchange only. Legacy duplex keeps its original order.
+        let mut priority = confirm.filter(|_| {
+            intent == MailboxIntent::HistoryPublication
+                && RelayMailbox::is_federated_id(&progress.mailbox.id())
+        });
         loop {
             let done = self
                 .advance_opaque_mailbox_observing(channel, &mut progress, &|| true, observe)
                 .await?;
+            if let Some(target) = priority.take()
+                && let incremental::Mode::Active(active) = &mut progress.incremental
+            {
+                active.priority_target = Some(target);
+            }
             if done {
                 break;
             }

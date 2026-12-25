@@ -917,6 +917,10 @@ pub(super) struct State {
     retained_scope_hint: Option<ConversationId>,
     remote_done: bool,
     retry: Option<VecDeque<EventId>>,
+    // This stream alone can reuse an early upload. Neither value is a
+    // checkpoint, a contiguous dispatch prefix or a durable custody proof.
+    pub(super) priority_target: Option<EventId>,
+    early_upload: Option<(EventId, EventId)>,
     history_checked: bool,
     history_done: bool,
     history_skipped: bool,
@@ -2686,6 +2690,8 @@ impl Node {
                 retained_scope_hint: None,
                 remote_done: false,
                 retry: None,
+                priority_target: None,
+                early_upload: None,
                 history_checked: false,
                 history_done: false,
                 history_skipped: false,
@@ -3254,16 +3260,37 @@ impl Node {
             }
         }
         if let Some((inner, known)) = state(p).history_ids.front().copied() {
-            let outer = if let Some(outer) = known
-                && self
-                    .probe_history_wrapper(channel, p, inner, outer, current)
-                    .await?
+            if let Some(target) = state_mut(p).priority_target.take()
+                && target != inner
             {
-                Some(outer)
-            } else {
-                self.upload_history_event(channel, p, inner, current)
-                    .await?
-            };
+                // Validate against the ready, recipient-specific selection,
+                // including when the target lies outside this bounded page.
+                let selected = {
+                    let owner = self.sync_store(&p.recipient);
+                    let store = owner.lock().expect("projection");
+                    let entry = state(p).lease.0.lock().expect("upload entry");
+                    let view = entry.view.as_ref().ok_or(LogError::StaleCursor)?;
+                    store.history_upload_contains(view, target)?
+                };
+                if selected {
+                    let cached = self.cached_wrapper_id(p.mailbox.id(), target);
+                    let result = self
+                        .dispatch_history_row(channel, p, target, cached, current)
+                        .await?;
+                    state_mut(p).early_upload = result.map(|outer| (target, outer));
+                    // Keep the page and all its ranks intact. Cancellation must
+                    // resume at the first ordinary row, even after success.
+                    return Ok(());
+                }
+            }
+            let outer =
+                if let Some((_, outer)) = state(p).early_upload.filter(|(id, _)| *id == inner) {
+                    self.validate_mailbox_history(p)?;
+                    Some(outer)
+                } else {
+                    self.dispatch_history_row(channel, p, inner, known, current)
+                        .await?
+                };
             let rank = state_mut(p).pending_ranks.pop_front();
             if let Some(outer) = outer {
                 if let Some(rank) = rank
@@ -3298,6 +3325,27 @@ impl Node {
         }
         Ok(())
     }
+    async fn dispatch_history_row<IO: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool + Sync>(
+        &self,
+        channel: &mut crate::transport::SecureChannel<IO>,
+        p: &mut OpaqueMailboxProgress,
+        inner: EventId,
+        known: Option<EventId>,
+        current: &F,
+    ) -> Result<Option<EventId>, session::SessionError> {
+        let outer = if let Some(outer) = known
+            && self
+                .probe_history_wrapper(channel, p, inner, outer, current)
+                .await?
+        {
+            Some(outer)
+        } else {
+            self.upload_history_event(channel, p, inner, current)
+                .await?
+        };
+        Ok(outer)
+    }
+
     // Only immutable envelope shape is reusable. A segmented head alone
     // proves nothing about its tail. Probe both on the current relay.
     async fn probe_history_wrapper<IO: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool + Sync>(

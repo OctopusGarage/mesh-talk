@@ -3490,6 +3490,14 @@ two sequential exchanges. Direct routes, unrelated history and ordinary drains
 retain their existing order. A route hint can select order only. It cannot
 authorize a transfer or prove custody or recipient delivery.
 
+Within a modern federated history publication, an explicit target may be
+sent ahead of older rows once the current recipient's prepared selection
+authorizes it. Retain the result only on that stream. It cannot move the
+ordinary page, sparse acknowledgements, resume row or dispatch prefix until
+the canonical scan reaches its rank. Keep the final fresh custody check and
+both mailbox scopes. The receiver still enforces dependencies, so a missing
+parent may delay admission even when the wrapper arrives first.
+
 Modern participant-to-post-office exchanges negotiate the optional `MTOM1`
 mailbox capability on the authenticated Noise connection before requesting
 indexed deltas. The probe uses the existing fingerprint request envelope;
