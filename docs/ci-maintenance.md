@@ -834,6 +834,13 @@ Upgrade this CI toolchain dependency through a reviewed PR with the full native
 Linux union and real clean/use-after-free controls on all eight runners; a local
 stable archive-protocol fixture does not qualify instrumentation or a cache hit.
 
+When the compiler reports a recursion overflow proving `Send` for the tracked
+delivery future, measure type checking separately from LLVM code generation.
+The core crate uses a recursion limit of 256 so the proof can finish without
+repeated overflow. Compare the same pinned nightly, target, instrumentation
+and Cargo profile. Check both the library and test harness for overflow
+warnings and measure the compiler footprint including compressed memory.
+
 The ASan archive identity includes the exact Cargo build arguments. Override
 only the core test package to opt-level 0 and 256 codegen units during archive
 creation. Smaller LLVM modules target peak memory during instrumentation.

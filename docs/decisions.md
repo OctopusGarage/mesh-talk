@@ -1234,6 +1234,8 @@ Replay full per-case timings before changing the partitioner. Use per-binary
 round robin on Linux and keep the shorter measured Windows tail with hashing.
 Offer longer Windows shards first without a new dependency. Keep ASan outliers
 in two exact cohorts and include the receiving hash shards in the comparison.
+Keep the core crate recursion limit at 256 for the nested delivery future’s
+`Send` proof. Verify both normal and instrumented test compilation when changing it.
 Serialize Cargo work on the ASan producer and split the core test binary
 into 256 codegen units to limit LLVM memory pressure during instrumentation.
 Size temporary swap on the disposable hosted archive producer by available
