@@ -63,3 +63,27 @@ commits = ["15519fc7adff31e24f07081f946b88eeb2ea9762"]
 paths = ['''^frontend/src/store/groupVoice\.lifecycle\.test\.ts$''']
 regexTarget = "secret"
 regexes = ['''^0123456789abcdefghijkl$''']
+
+[[allowlists]]
+description = "Vitest spy on the linked input controller verification method"
+targetRules = ["linkedin-client-secret"]
+condition = "AND"
+paths = ['''^frontend/src/(store/linkedView|features/chat/PersonalDevices)\.test\.ts$''']
+regexTarget = "secret"
+regexes = ['''^verifyController$''']
+
+[[allowlists]]
+description = "Hosted post office public verification key distributed with the PWA"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^pwa/src/install\.ts$''']
+regexTarget = "secret"
+regexes = ['''^0293d9ff1c4e136a03663ca823e69f4537eca368763bf1629a38c60368de29ae$''']
+
+[[allowlists]]
+description = "RFC 6455 sample WebSocket handshake nonce in the LAN HTTPS test"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^crates/mesh-talk-core/src/lan_https\.rs$''']
+regexTarget = "secret"
+regexes = ['''^dGhlIHNhbXBsZSBub25jZQ==$''']
