@@ -425,22 +425,27 @@ test("ASan reserves swap only on a validated producer with disk headroom", () =>
     free() { :; }
     ${script}
   `], { encoding: "utf8", env: { PATH: process.env.PATH, SWAP: String(swap * 1024 ** 2), DISK: String(disk * 1024 ** 2), FAIL: fail } });
-  for (const result of [simulate(8, 50), simulate(3, 39)]) {
+  for (const result of [simulate(24, 80), simulate(3, 39), simulate(8, 55)]) {
     assert.equal(result.status, 0);
     assert.equal(result.stderr, "");
   }
-  const reserved = simulate(3, 40);
-  assert.equal(reserved.status, 0);
-  assert.deepEqual(reserved.stderr.trim().split("\n"), [
-    "mktemp /asan-swap.XXXXXXXX",
-    "dd if=/dev/zero of=/asan-swap.mock bs=1M count=8192 status=none",
-    "mkswap /asan-swap.mock",
-    "swapon /asan-swap.mock",
-  ]);
+  for (const [swap, disk, count] of [[3, 40, 8192], [3, 55, 8192], [3, 56, 24576], [8, 80, 24576]]) {
+    const reserved = simulate(swap, disk);
+    assert.equal(reserved.status, 0);
+    assert.deepEqual(reserved.stderr.trim().split("\n"), [
+      "mktemp /asan-swap.XXXXXXXX",
+      `dd if=/dev/zero of=/asan-swap.mock bs=1M count=${count} status=none`,
+      "mkswap /asan-swap.mock",
+      "swapon /asan-swap.mock",
+    ]);
+  }
   const rejected = simulate(3, 40, "guard");
   assert.equal(rejected.status, 1);
   assert.equal(rejected.stderr, "");
   assert.equal(simulate(3, 40, "swapon").status, 1);
+  const full = simulate(3, 56, "dd");
+  assert.equal(full.status, 1);
+  assert.doesNotMatch(full.stderr, /mkswap|swapon/u);
 });
 
 test("ASan bounds compiler concurrency after cache restoration while preserving eight serial consumers", () => {

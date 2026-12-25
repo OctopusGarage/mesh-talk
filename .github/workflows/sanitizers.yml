@@ -133,9 +133,15 @@ jobs:
           free_swap_kib=$(awk '$1 == "SwapFree:" {print $2}' /proc/meminfo)
           free_disk_kib=$(df -Pk / | awk 'NR == 2 {print $4}')
           # Leave at least 32 GiB for compilation and archive staging.
-          if (( free_swap_kib < 8 * 1024 * 1024 && free_disk_kib >= 40 * 1024 * 1024 )); then
+          reserve_gib=0
+          if (( free_disk_kib >= 56 * 1024 * 1024 )); then
+            reserve_gib=24
+          elif (( free_disk_kib >= 40 * 1024 * 1024 )); then
+            reserve_gib=8
+          fi
+          if (( free_swap_kib < reserve_gib * 1024 * 1024 )); then
             swap_file=$(sudo mktemp /asan-swap.XXXXXXXX)
-            sudo dd if=/dev/zero of="$swap_file" bs=1M count=8192 status=none
+            sudo dd if=/dev/zero of="$swap_file" bs=1M count=$((reserve_gib * 1024)) status=none
             sudo mkswap "$swap_file"
             sudo swapon "$swap_file"
           fi
