@@ -15,9 +15,6 @@ const ACK: &[u8] = b"MTFI5A";
 const FINISH: &[u8] = b"MTFI5F";
 const MAX_PEERS: usize = 256;
 type Stamp = [u8; 32];
-// A missing stamp is a real offer on the wire. Keep that distinct from
-// not having sent anything, and carry the matching checkpoint through the wait.
-pub(super) struct SentOffer(Option<(Stamp, InventoryCheckpoint)>);
 type Pair = (Stamp, Stamp);
 struct Entry {
     proof: Option<Pair>,
@@ -216,7 +213,7 @@ impl IndexedRelayEndpoint {
         if receive_acceptance(&mut channel).await? != SUPPORTED {
             return Err("invalid conditional version acceptance".into());
         }
-        self.sync_conditional_on(&mut channel, expected, started, owner, None)
+        self.sync_conditional_on(&mut channel, expected, started, owner)
             .await
     }
     pub(super) fn conditional_owner(
@@ -237,27 +234,16 @@ impl IndexedRelayEndpoint {
             self.begin_outbound(started).map(Some)
         }
     }
-    pub(super) async fn send_conditional_offer<IO: AsyncRead + AsyncWrite + Unpin + Send>(
-        &self,
-        channel: &mut SecureChannel<IO>,
-    ) -> Result<SentOffer, IndexedRelayError> {
-        let snapshot = self.conditional_snapshot()?;
-        send_frame(channel, &encode_offer(snapshot.map(|s| s.0))).await?;
-        Ok(SentOffer(snapshot))
-    }
     pub(super) async fn sync_conditional_on<IO: AsyncRead + AsyncWrite + Unpin + Send>(
         &self,
         channel: &mut SecureChannel<IO>,
         expected: &PublicIdentity,
         started: Instant,
         owner: Option<SessionOwner>,
-        sent: Option<SentOffer>,
     ) -> Result<usize, IndexedRelayError> {
-        let SentOffer(snapshot) = match sent {
-            Some(offer) => offer,
-            None => self.send_conditional_offer(channel).await?,
-        };
+        let snapshot = self.conditional_snapshot()?;
         let local = snapshot.map(|s| s.0);
+        send_frame(channel, &encode_offer(local)).await?;
         let remote = receive_offer(channel).await?;
         let mut proof = ProofContext {
             peer: expected.clone(),

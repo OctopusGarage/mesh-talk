@@ -400,14 +400,7 @@ or 64 rounds. The outbound scheduler retires idle sockets when 30 seconds
 of total lifetime remain, so a new round can use its full 30-second budget.
 A round already running keeps its original deadline. Each round still checks
 trust and establishes its
-own inventory outcome. On an exact retained V6 connection, after the current
-round's trust checks, the requester can send its single 7- or 39-byte
-conditional offer immediately after the version request. The previous KEEP
-establishes framing support only. Read the new KEEP or ONCE before processing
-the peer's offer or sending a decision. Fresh connections still wait for
-version acceptance before sending their offer. Rejected or interrupted rounds
-retire the connection without recording a successful reuse or downgrading.
-A local inventory preparation miss before any wire
+own inventory outcome. A local inventory preparation miss before any wire
 work may return a matching unused socket to the same bounded idle cache without
 extending its expiry or counting a reuse. Cancelling a partial round discards its socket. A route
 change, idle expiry or retirement forces a new handshake.
