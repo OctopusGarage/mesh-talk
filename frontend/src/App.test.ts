@@ -213,7 +213,13 @@ beforeEach(async () => {
   useAvatars.setState({ setOwner: () => {}, load: async () => true });
   useSettings.setState({
     setOwner: () => {},
-    privacy: { ...useSettings.getState().privacy, auto_lock_seconds: 0 },
+    owner: "alice",
+    preferenceState: "loaded",
+    privacy: {
+      ...useSettings.getState().privacy,
+      auto_lock_seconds: 0,
+      lock_when_hidden: false,
+    },
   });
   useAppLock.setState({
     locked: false,
@@ -401,7 +407,80 @@ it("account metadata refresh cannot postpone the actual inactivity deadline", as
   expect(useAppLock.getState().lock).toHaveBeenCalledOnce();
 });
 
+it("rechecks on visibility return without covering a manual-lock session", async () => {
+  const hidden = vi.spyOn(document, "hidden", "get");
+  const refresh = vi.fn().mockResolvedValue(undefined);
+  try {
+    await act(async () => useAppLock.setState({ refresh }));
+    hidden.mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(refresh).not.toHaveBeenCalled();
+    expect(document.body.hasAttribute("data-checking-lock")).toBe(false);
+    hidden.mockReturnValue(false);
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(document.body.hasAttribute("data-checking-lock")).toBe(false);
+    });
+    expect(refresh).toHaveBeenCalledOnce();
+  } finally {
+    hidden.mockRestore();
+  }
+});
+
+it("keeps focus and selection through ordinary foreground checks", async () => {
+  const pending = deferred();
+  const refresh = vi.fn().mockReturnValueOnce(pending.promise);
+  const input = document.body.appendChild(document.createElement("textarea"));
+  try {
+    await act(async () => useAppLock.setState({ refresh }));
+    input.value = "draft";
+    input.focus();
+    input.setSelectionRange(1, 4);
+    const mutations = new MutationObserver(() => {});
+    mutations.observe(document.body, {
+      attributes: true,
+      attributeFilter: ["data-checking-lock", "inert"],
+    });
+    for (let i = 0; i < 50; i++) {
+      window.dispatchEvent(new Event("focus"));
+      expect(document.body.inert).toBeFalsy();
+      expect(document.body.hasAttribute("data-checking-lock")).toBe(false);
+    }
+    expect(mutations.takeRecords()).toHaveLength(0);
+    mutations.disconnect();
+    expect(refresh).toHaveBeenCalledOnce();
+    await act(async () => pending.resolve());
+    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(document.activeElement).toBe(input);
+    expect(input.value).toBe("draft");
+    expect([input.selectionStart, input.selectionEnd]).toEqual([1, 4]);
+  } finally {
+    input.remove();
+  }
+});
+
+it.each([
+  { preferenceState: "loading" as const },
+  { preferenceState: "failed" as const },
+  { owner: "another-user" },
+])("shields foreground checks without current settings %o", async (state) => {
+  const pending = deferred();
+  await act(async () => {
+    useSettings.setState(state);
+    useAppLock.setState({ refresh: () => pending.promise });
+  });
+  window.dispatchEvent(new Event("focus"));
+  expect(document.body.inert).toBe(true);
+  await act(async () => pending.resolve());
+  expect(document.body.inert).toBe(false);
+});
+
 it("covers the shell through overlapping focus checks without remounting chat", async () => {
+  await act(async () =>
+    useSettings.setState((s) => ({
+      privacy: { ...s.privacy, auto_lock_seconds: 60 },
+    })),
+  );
   let release!: () => void;
   const refresh = vi.fn(
     () =>
@@ -691,6 +770,11 @@ it("keeps hidden content covered until a visible refresh can safely restore focu
   const button = document.body.appendChild(document.createElement("button"));
   try {
     await act(async () => useAppLock.setState({ refresh }));
+    await act(async () =>
+      useSettings.setState((s) => ({
+        privacy: { ...s.privacy, lock_when_hidden: true },
+      })),
+    );
     button.focus();
     await act(async () => {
       document.dispatchEvent(new Event("visibilitychange"));

@@ -2079,6 +2079,12 @@ on each demand and retain the normal committed-source discovery recovery.
 
 ## R06: Exact authority and stale completions
 
+Separate foreground reconciliation from blocking the visible UI. For desktop
+app lock, only use the unobscured path with loaded, matching settings that
+exclude independent background locking. Hold the native read open in the
+[App tests](../frontend/src/App.test.ts) and [portal scenario](../frontend/e2e/privacy.spec.ts)
+to check focus preservation, protective coverage and failure handling.
+
 When a visible status has a freshness limit, schedule its retirement through
 the owning store even if no new events arrive. Recheck the latest observation
 at expiry and clear the previous identity's state on replacement. The

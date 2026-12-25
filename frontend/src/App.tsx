@@ -535,7 +535,20 @@ export default function App() {
     };
     // Include portalled surfaces without tearing down ongoing calls or drafts.
     const check = async () => {
-      cover();
+      // Manual lock hides chat before IPC. Only an automatic policy can
+      // lock independently in the background. Never trust unloaded defaults.
+      const {
+        owner: settingsOwner,
+        preferenceState,
+        privacy,
+      } = useSettings.getState();
+      if (
+        settingsOwner !== owner ||
+        preferenceState !== "loaded" ||
+        privacy.auto_lock_seconds !== 0 ||
+        privacy.lock_when_hidden !== false
+      )
+        cover();
       if (document.hidden) return;
       dirty = true;
       if (reading) return;

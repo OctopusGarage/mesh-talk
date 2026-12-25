@@ -68,45 +68,71 @@ async function settings(page: import("@playwright/test").Page) {
   await openSidebarMenuAction(page, "sidebar-nav-settings");
   await selectSettingsCategory(page, "connection");
 }
-test("foreground lock observation shields an open settings portal and fails closed", async ({
-  page,
-}) => {
-  await settings(page);
-  const body = page.locator("body");
-  await page.evaluate(() => {
-    const host = window as unknown as {
-      __TAURI_INTERNALS__: {
-        invoke: (c: string, a: unknown) => Promise<unknown>;
-      };
-      releaseLockRead?: () => void;
-    };
-    const ipc = host.__TAURI_INTERNALS__;
-    const original = ipc.invoke;
-    let first = true;
-    ipc.invoke = async (command, args) => {
-      if (command !== "lock_status") return original(command, args);
-      if (!first) throw new Error("unavailable");
-      first = false;
-      await new Promise<void>((resolve) => {
-        host.releaseLockRead = resolve;
+for (const autoLock of [false, true]) {
+  test(`foreground lock observation ${autoLock ? "shields" : "preserves"} an open settings portal and fails closed`, async ({
+    page,
+  }) => {
+    if (autoLock) {
+      await page.addInitScript(() => {
+        const ipc = (
+          window as unknown as {
+            __TAURI_INTERNALS__: {
+              invoke: (command: string, args: unknown) => Promise<unknown>;
+            };
+          }
+        ).__TAURI_INTERNALS__;
+        const original = ipc.invoke;
+        ipc.invoke = async (command, args) => {
+          const result = await original(command, args);
+          if (
+            command === "get_app_settings" ||
+            command === "reconcile_account_settings"
+          )
+            return { ...(result as object), auto_lock_seconds: 60 };
+          return result;
+        };
       });
-      return null;
-    };
-    window.dispatchEvent(new Event("focus"));
+    }
+    await settings(page);
+    const body = page.locator("body");
+    await page.evaluate(() => {
+      const host = window as unknown as {
+        __TAURI_INTERNALS__: {
+          invoke: (c: string, a: unknown) => Promise<unknown>;
+        };
+        releaseLockRead?: () => void;
+      };
+      const ipc = host.__TAURI_INTERNALS__;
+      const original = ipc.invoke;
+      let first = true;
+      ipc.invoke = async (command, args) => {
+        if (command !== "lock_status") return original(command, args);
+        if (!first) throw new Error("unavailable");
+        first = false;
+        await new Promise<void>((resolve) => {
+          host.releaseLockRead = resolve;
+        });
+        return null;
+      };
+      window.dispatchEvent(new Event("focus"));
+    });
+    await expect
+      .poll(() => page.evaluate(() => "releaseLockRead" in window))
+      .toBe(true);
+    await expect(body).toHaveCSS("opacity", autoLock ? "0" : "1");
+    await expect(body).toHaveJSProperty("inert", autoLock);
+    await page.evaluate(() =>
+      (window as unknown as { releaseLockRead: () => void }).releaseLockRead(),
+    );
+    await expect(body).toHaveCSS("opacity", "1");
+    await expect(body).toHaveJSProperty("inert", false);
+    await expect(page.getByRole("dialog").first()).toBeVisible();
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(page.getByTestId("lock-screen")).toBeVisible();
+    await expect(page.getByTestId("chat-shell")).toHaveCount(0);
+    await expect(body).toHaveJSProperty("inert", false);
   });
-  await expect(body).toHaveCSS("opacity", "0");
-  await expect(body).toHaveJSProperty("inert", true);
-  await page.evaluate(() =>
-    (window as unknown as { releaseLockRead: () => void }).releaseLockRead(),
-  );
-  await expect(body).toHaveCSS("opacity", "1");
-  await expect(body).toHaveJSProperty("inert", false);
-  await expect(page.getByRole("dialog").first()).toBeVisible();
-  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  await expect(page.getByTestId("lock-screen")).toBeVisible();
-  await expect(page.getByTestId("chat-shell")).toHaveCount(0);
-  await expect(body).toHaveJSProperty("inert", false);
-});
+}
 
 test("profile presence waits for the node before loading visibility", async ({
   page,

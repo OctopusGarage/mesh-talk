@@ -3101,3 +3101,12 @@ Health episodes begin after a failure and omit preparation waits. Keep those
 semantics and measure slow completed exchanges separately in the existing
 scheduler, with a shared reporting limit and no identifiers. See the
 [logging contract](ARCHITECTURE.md#operational-logging-and-diagnostic-exports).
+
+## Keep manual-lock desktop sessions visible on focus
+
+Continue checking native lock status on foreground return. Manual locking
+hides the chat before invoking the host, so keep the existing view and input
+focus while checking when the current user's loaded settings disable both
+automatic triggers. Cover the shell and portals while checking any automatic
+or unknown policy, since native locking can precede notification. A failed
+status read still locks the session.

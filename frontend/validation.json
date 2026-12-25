@@ -4112,6 +4112,7 @@
     {
       "id": "frontend-personal-privacy-acceptance",
       "paths": [
+        "frontend/src/App.tsx",
         "frontend/src/features/chat/ChatApp.tsx",
         "frontend/src/features/chat/Sidebar.tsx",
         "frontend/src/features/chat/PrivacySettings.tsx",
