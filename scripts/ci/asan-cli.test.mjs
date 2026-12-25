@@ -52,6 +52,8 @@ if (mode === "run") {
  await produceArchive(path.join(root, process.env.MESH_ASAN_INVALID_OUTPUT), { identity });
 } else if (mode === "wrong-profile") {
  await reuseArchive(archiveDirectory, path.join(root, mode), { ...archiveIdentity(), archiveBuildArgs: identity.archiveBuildArgs.map(arg => arg.replace("opt-level=0", "opt-level=1")) });
+} else if (mode === "wrong-codegen") {
+ await reuseArchive(archiveDirectory, path.join(root, mode), { ...archiveIdentity(), archiveBuildArgs: identity.archiveBuildArgs.map(arg => arg.replace("codegen-units=64", "codegen-units=16")) });
 } else if (mode === "wrong-source") {
  await reuseArchive(archiveDirectory, path.join(root, "wrong-source"), { ...archiveIdentity(), source: "wrong-source" });
 } else if (mode === "verify-archive") {
@@ -158,7 +160,7 @@ test("real pinned Nextest preserves the full default-lib union and rejects faile
     for (const name of ["receipt.json", "full.json", "selected.json", "execution.jsonl"]) assert.ok(files.some(entry => entry.name === name), `missing required evidence: ${name}`);
     assert.ok(!files.some(entry => entry.name === "binaries.json"), "binary metadata belongs outside execution evidence");
   }
-  for (const [mode, message] of [["wrong-source", /identity mismatch/u], ["wrong-profile", /identity mismatch/u], ["missing-digests", /Missing trusted/u], ["wrong-inventory", /inventory differs/u]]) {
+  for (const [mode, message] of [["wrong-source", /identity mismatch/u], ["wrong-profile", /identity mismatch/u], ["wrong-codegen", /identity mismatch/u], ["missing-digests", /Missing trusted/u], ["wrong-inventory", /inventory differs/u]]) {
     const rejected = run(mode);
     assert.equal(rejected.status, 1, rejected.stderr);
     assert.match(rejected.stderr, message);

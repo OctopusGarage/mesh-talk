@@ -101,10 +101,11 @@ export function verifyReservedInventory(full) {
 const target = "x86_64-unknown-linux-gnu";
 const config = ".config/nextest-asan.toml";
 // Seal the exact Cargo arguments alongside the sanitizer and compiler identity.
-// Only the core test package changes optimization. Keep instrumented std and dependencies.
+// Split the core test binary into smaller LLVM units under the single-job budget. Keep instrumented std and dependencies.
 export const asanArchiveArgs = Object.freeze([
   "--locked", "-p", "mesh-talk-core", "--lib",
   "--config", "profile.test.package.mesh-talk-core.opt-level=0",
+  "--config", "profile.test.package.mesh-talk-core.codegen-units=64",
   "-Z", "build-std", "--target", target,
 ]);
 const hash = value => createHash("sha256").update(value).digest("hex");

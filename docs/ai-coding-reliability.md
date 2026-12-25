@@ -4335,8 +4335,9 @@ cannot qualify. Account for additional archive/setup cost and hosted variation.
 The shared union verifier takes the caller-owned partition count; Windows capacity
 changes must not alter the independent eight-part ASan contract. Run both real-tool
 protocol fixtures and their missing/duplicate/failed-receipt controls. ASan
-compilation reuse must bind the source, platform, compiler and archive/manifest
-digests through trusted producer outputs. Reject changed bytes and inventories
+compilation reuse must bind the source, platform, compiler, exact test profile
+and archive/manifest digests through trusted producer outputs. Exercise both
+optimization and codegen-unit drift in the [archive protocol test](../scripts/ci/asan-cli.test.mjs). Reject changed bytes and inventories
 before running archived tests; fresh-consumer controls must prove execution
 without producer build outputs. Successful executable exit does not prove that
 failure diagnostics survived relocation. Preserve the selected runtime and debug

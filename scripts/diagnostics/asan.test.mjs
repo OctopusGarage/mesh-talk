@@ -241,6 +241,7 @@ test("ASan compiles once and binds every consumer to the current producer archiv
   assert.deepEqual(asanArchiveArgs, [
     "--locked", "-p", "mesh-talk-core", "--lib",
     "--config", "profile.test.package.mesh-talk-core.opt-level=0",
+    "--config", "profile.test.package.mesh-talk-core.codegen-units=64",
     "-Z", "build-std", "--target", "x86_64-unknown-linux-gnu",
   ]);
   const producer = workflow.split("  cohort:\n")[1].split("  shards:\n")[0];

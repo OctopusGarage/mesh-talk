@@ -830,7 +830,10 @@ Linux union and real clean/use-after-free controls on all eight runners; a local
 stable archive-protocol fixture does not qualify instrumentation or a cache hit.
 
 The ASan archive identity includes the exact Cargo build arguments. Override
-only the core test package to opt-level 0 during archive creation. Keep the
+only the core test package to opt-level 0 and 64 codegen units during archive
+creation. Smaller LLVM modules target peak memory during instrumentation.
+Measure peak memory and swap on the hosted producer, since local platform
+measurements alone cannot establish the cause of runner loss. Keep the
 instrumented standard library, original dependency profiles, ASan and leak
 detection flags, all eight smoke controls and the complete runnable union.
 Check compilation plus the longest serial partition before accepting a speedup.
