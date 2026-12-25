@@ -755,8 +755,8 @@ async fn failed_initial_sibling_custody_recovery(with_offline_route: bool) {
     // recovery so the host never admits an abandoned startup handshake.
     {
         use tokio::io::AsyncReadExt;
-        let send = source.send_channel_message(group, b"synthetic failed initial custody");
-        tokio::pin!(send);
+        let mut send =
+            Box::pin(source.send_channel_message(group, b"synthetic failed initial custody"));
         let held = tokio::select! {
             result = &mut send => panic!("initial send finished before the Noise attempt: {}", result.is_ok()),
             stream = async {
