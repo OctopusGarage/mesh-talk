@@ -304,6 +304,14 @@ on the owner's saved policy. Only personal controls can override a local row.
 The roster still enumerates durable routes for offline contacts and checks
 history for expiry. Neither read belongs in the visibility overlay.
 
+## Share the consent publication check during group file discovery
+
+Group file discovery checks the durable consent source once per bounded
+recipient page of one manifest. Keep signed decisions and errors specific to
+each device. A discovery result may enqueue work but cannot authorize a
+network transfer. The transfer owner checks the latest consent, membership
+and source again. Preserve the periodic repair for missed wakes.
+
 ## Bind published membership rows to the publication revision
 
 The checkpoint owner captures both bounded reducer rows under the same

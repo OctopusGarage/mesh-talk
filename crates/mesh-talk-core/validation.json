@@ -3900,6 +3900,10 @@
         "guide": "docs/network-design-reference.md#ordinary-file-custody",
         "invariants": [
           {
+            "name": "Group file discovery checks publication and ownership once per page of up to 16 recipients of one manifest. Admission preserves exact device bindings and ordered errors. Each upload rechecks live consent.",
+            "reference": "docs/network-design-reference.md#ordinary-file-custody"
+          },
+          {
             "name": "A full author offer page covers only the initial cursor. Scalar manifest validation uses one bounded snapshot after connection release. Direct file offer classification checks membership events and local channel evidence on the same profile connection and preserves live authorization checks.",
             "reference": "docs/performance-requirements.md#group-evidence-and-direct-offer-reads"
           },

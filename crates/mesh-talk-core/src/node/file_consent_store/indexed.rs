@@ -240,12 +240,16 @@ pub(crate) struct IndexedFileConsentStore {
     #[cfg(test)]
     pub(in crate::node) remote_decision_reads: std::cell::Cell<usize>,
     #[cfg(test)]
+    pub(in crate::node) admission_batches: std::cell::Cell<usize>,
+    #[cfg(test)]
     pub(in crate::node) decision_snapshot_reads: std::cell::Cell<usize>,
 }
 pub(in crate::node) struct ReceivedDecision {
     pub event: EventId,
     pub decision: Decision,
 }
+
+type DecisionSnapshot = Result<Option<(EventId, Decision)>, LogError>;
 
 impl IndexedFileConsentStore {
     fn decode_control(
@@ -470,6 +474,8 @@ impl IndexedFileConsentStore {
             #[cfg(test)]
             remote_decision_reads: Default::default(),
             #[cfg(test)]
+            admission_batches: Default::default(),
+            #[cfg(test)]
             decision_snapshot_reads: Default::default(),
         };
         store.capture(true)?;
@@ -691,13 +697,13 @@ impl IndexedFileConsentStore {
             Ok(decision)
         })
     }
-    fn received_decoded_on(
+    fn received_body_on(
         &self,
         c: &Connection,
         account: &str,
         id: EventId,
         recipient: &[u8; 32],
-    ) -> Result<Option<(Event, Decision)>, LogError> {
+    ) -> Result<Option<Vec<u8>>, LogError> {
         let bytes: Option<Vec<u8>> = c
             .prepare_cached(
                 "SELECT CASE WHEN length(body)<=2048 THEN body ELSE NULL END
@@ -708,6 +714,16 @@ impl IndexedFileConsentStore {
                 |r| r.get(0),
             )
             .optional()?;
+        Ok(bytes)
+    }
+    fn received_decoded_on(
+        &self,
+        c: &Connection,
+        account: &str,
+        id: EventId,
+        recipient: &[u8; 32],
+    ) -> Result<Option<(Event, Decision)>, LogError> {
+        let bytes = self.received_body_on(c, account, id, recipient)?;
         bytes
             .map(|bytes| self.decode_control(&bytes, id, Some(recipient)))
             .transpose()
@@ -746,22 +762,68 @@ impl IndexedFileConsentStore {
         self.decision_snapshot_reads
             .set(self.decision_snapshot_reads.get() + 1);
         self.source.check_barrier()?;
-        self.source.profile().database().read(|c| {
-            let decoded = self.received_decoded_on(
+        let body = self.source.profile().database().read(|c| {
+            self.received_body_on(
                 c,
                 &self.check_on(c)?.namespace(),
                 id,
                 &recipient.ed25519_pub,
-            )?;
-            if decoded
-                .as_ref()
-                .is_some_and(|(_, decision)| decision.recipient != *recipient)
-            {
-                return Err(invalid("indexed file consent recipient binding changed"));
-            }
-            Ok(decoded.map(|(event, decision)| (event.id, decision)))
-        })
+            )
+        })?;
+        self.decode_snapshot(body, id, recipient)
     }
+
+    fn decode_snapshot(
+        &self,
+        body: Option<Vec<u8>>,
+        id: EventId,
+        recipient: &PublicIdentity,
+    ) -> DecisionSnapshot {
+        let Some(body) = body else { return Ok(None) };
+        let (event, decision) = self.decode_control(&body, id, Some(&recipient.ed25519_pub))?;
+        if decision.recipient != *recipient {
+            return Err(invalid("indexed file consent recipient binding changed"));
+        }
+        Ok(Some((event.id, decision)))
+    }
+
+    pub(in crate::node) const ADMISSION_BATCH: usize = 16;
+
+    /// One manifest, at most 32 KiB of signed bodies. Preserve input order and
+    /// per-recipient errors so a bad later row cannot starve an earlier job.
+    #[track_caller]
+    pub(in crate::node) fn admission_snapshots(
+        &self,
+        id: EventId,
+        recipients: &[PublicIdentity],
+    ) -> Result<Vec<DecisionSnapshot>, LogError> {
+        if recipients.len() > Self::ADMISSION_BATCH {
+            return Err(invalid("oversized file consent admission batch"));
+        }
+        if recipients.is_empty() {
+            return Ok(Vec::new());
+        }
+        #[cfg(test)]
+        {
+            self.admission_batches.set(self.admission_batches.get() + 1);
+            self.decision_snapshot_reads
+                .set(self.decision_snapshot_reads.get() + recipients.len());
+        }
+        self.source.check_barrier()?;
+        let bodies = self.source.profile().database().read(|c| {
+            let account = self.check_on(c)?.namespace();
+            Ok(recipients
+                .iter()
+                .map(|peer| self.received_body_on(c, &account, id, &peer.ed25519_pub))
+                .collect::<Vec<_>>())
+        })?;
+        Ok(bodies
+            .into_iter()
+            .zip(recipients)
+            .map(|(body, peer)| self.decode_snapshot(body?, id, peer))
+            .collect())
+    }
+
     pub(in crate::node) fn received_decisions_page(
         &self,
         manifest: EventId,
@@ -2083,6 +2145,26 @@ mod tests {
         }
         expected.sort_by_key(|receipt| receipt.recipient.ed25519_pub);
         let manifest = EventId::new([1; 32]);
+        use crate::storage::database::observations::READ_GUARDS;
+        let mut peers: Vec<_> = expected.iter().map(|d| d.recipient.clone()).collect();
+        assert!(store.admission_snapshots(manifest, &peers).is_err());
+        peers.truncate(16);
+        peers.reverse();
+        let before = READ_GUARDS.get();
+        let snapshots = store.admission_snapshots(manifest, &peers).unwrap();
+        assert_eq!(READ_GUARDS.get() - before, 1);
+        assert!(
+            snapshots
+                .into_iter()
+                .map(|s| s.unwrap().unwrap().1)
+                .eq(expected[..16].iter().rev().cloned())
+        );
+        peers[1].x25519_pub[0] ^= 1;
+        peers[2] = DeviceIdentity::generate().public();
+        let snapshots = store.admission_snapshots(manifest, &peers).unwrap();
+        assert!(matches!(snapshots[0], Ok(Some(_))));
+        assert!(snapshots[1].is_err());
+        assert!(matches!(snapshots[2], Ok(None)));
         let (first, next) = store.received_decisions_page(manifest, None).unwrap();
         assert!(
             first

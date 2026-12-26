@@ -1515,11 +1515,18 @@ async fn group_file_refused_and_completed_cold_recipients_skip_outgoing_preparat
             .read(|c| Ok(c.total_changes()))
             .unwrap();
         crate::node::file_consent::signature_observations::reset();
-        for _ in 0..2 {
+        let batches = || node.file_consent.lock().unwrap().admission_batches.get();
+        let initial = batches();
+        for pass in 1..=2 {
             node.queue_group_file_delivery(fixture.file, fixture.manifest)
                 .expect(
                     "definitive signed terminal decisions must bypass cold entitlement preparation",
                 );
+            assert_eq!(
+                batches() - initial,
+                pass,
+                "five terminal recipients share one fresh publication check per pass"
+            );
             assert!(node.group_file_delivery.jobs.lock().unwrap().is_empty());
             assert!(
                 node.group_file_delivery

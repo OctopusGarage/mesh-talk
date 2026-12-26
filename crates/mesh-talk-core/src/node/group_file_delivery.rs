@@ -1,6 +1,6 @@
 //! Consent-gated group attachments over the existing recipient-encrypted mailboxes.
-#[cfg(test)]
 use super::file_consent::Decision;
+use super::file_consent_store::FileConsentStore;
 use super::{FileProgress, Node, ReceiveDecision, delivery_store::FileCard};
 use crate::{
     discovery::Announce,
@@ -1116,83 +1116,109 @@ impl Node {
         // Share one authenticated manifest read across this admission pass.
         // Each recipient still checks live source, membership, consent and custody.
         let offer = AttemptOffer::default();
-        for recipient in members
-            .into_iter()
-            .filter(|peer| *peer != self.identity.public())
-        {
-            let key = (manifest, recipient.ed25519_pub);
-            {
+        let own = self.identity.public();
+        for page in members.chunks(FileConsentStore::ADMISSION_BATCH) {
+            // Never hold the job lock across storage or authorization. A queued
+            // recipient has its own live retry checks and needs no scan read.
+            let pending = {
                 let jobs = self
                     .group_file_delivery
                     .jobs
                     .lock()
                     .expect("group file jobs lock");
-                // Existing work revalidates current entitlement in the rotating
-                // retry owner. Refill must not restart its prepared prefix.
-                if jobs.contains_key(&key) {
-                    continue;
-                }
                 if jobs.len() >= MAX_GROUP_FILE_JOBS {
                     break;
                 }
-            }
-            let consent = self.group_file_custody_consent(file, manifest, &recipient)?;
-            if consent == CustodyConsent::Closed {
-                continue;
-            }
-            let demand = consent.demand();
-            if self
-                .files
-                .lock()
-                .expect("files lock")
-                .attachment_custody_settled(file, manifest, &recipient, demand)?
-            {
-                continue;
-            }
-            // Settled and already queued recipients need no new admission.
-            // Hydrate the signed group only if this scan can actually enqueue.
-            if !authority_checked {
-                if !self.has_group_file_custody_source(file, Some(&offer))? {
-                    return Ok(GroupFileQueueProgress::Complete);
-                }
-                let book = self.channels.lock().expect("channels lock");
-                let Some(state) = book.state(&channel) else {
-                    return Ok(GroupFileQueueProgress::Complete);
-                };
-                if !self.channel_identity_is_current(state)? {
-                    return Ok(GroupFileQueueProgress::Complete);
-                }
-                authority_checked = true;
-            }
-            let job = GroupFileUpload {
-                channel,
-                waiting_dependency: false,
-                file,
-                manifest,
-                recipient,
-                retry_after: None,
-                retry_delay: GROUP_FILE_RETRY_MIN,
-                demand,
-                authorization_stamp: Arc::new(Mutex::new(None)),
+                page.iter()
+                    .filter(|peer| {
+                        **peer != own && !jobs.contains_key(&(manifest, peer.ed25519_pub))
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>()
             };
-            // Source and recipient consent were checked for this admission pass.
-            // Queued work rechecks both before it can open a network exchange.
-            match self.group_file_manifest_authorization(&job, Some(&offer), false)? {
-                AuthorizationProbe::Allowed => {}
-                AuthorizationProbe::Denied => continue,
-                AuthorizationProbe::Preparing => return Ok(GroupFileQueueProgress::Preparing),
-                AuthorizationProbe::Cooling(at) => return Ok(GroupFileQueueProgress::Cooling(at)),
+            if pending.is_empty() {
+                continue;
             }
-            let mut jobs = self
-                .group_file_delivery
-                .jobs
+            let snapshots = self
+                .file_consent
                 .lock()
-                .expect("group file jobs lock");
-            if jobs.len() < MAX_GROUP_FILE_JOBS && !jobs.contains_key(&key) {
-                jobs.insert(key, job);
-                // A later recipient may still be pending. Publish this wake
-                // at insertion instead of losing it on that early return.
-                self.group_file_notify.notify_one();
+                .expect("file consent lock")
+                .admission_snapshots(manifest, &pending)?;
+            for (recipient, snapshot) in pending.into_iter().zip(snapshots) {
+                let key = (manifest, recipient.ed25519_pub);
+                {
+                    let jobs = self
+                        .group_file_delivery
+                        .jobs
+                        .lock()
+                        .expect("group file jobs lock");
+                    if jobs.len() >= MAX_GROUP_FILE_JOBS {
+                        return Ok(GroupFileQueueProgress::Complete);
+                    }
+                    if jobs.contains_key(&key) {
+                        continue;
+                    }
+                }
+                let consent = self.classify_custody_consent(file, &recipient, snapshot?);
+                if consent == CustodyConsent::Closed {
+                    continue;
+                }
+                let demand = consent.demand();
+                if self
+                    .files
+                    .lock()
+                    .expect("files lock")
+                    .attachment_custody_settled(file, manifest, &recipient, demand)?
+                {
+                    continue;
+                }
+                // Settled and already queued recipients need no new admission.
+                // Hydrate the signed group only if this scan can actually enqueue.
+                if !authority_checked {
+                    if !self.has_group_file_custody_source(file, Some(&offer))? {
+                        return Ok(GroupFileQueueProgress::Complete);
+                    }
+                    let book = self.channels.lock().expect("channels lock");
+                    let Some(state) = book.state(&channel) else {
+                        return Ok(GroupFileQueueProgress::Complete);
+                    };
+                    if !self.channel_identity_is_current(state)? {
+                        return Ok(GroupFileQueueProgress::Complete);
+                    }
+                    authority_checked = true;
+                }
+                let job = GroupFileUpload {
+                    channel,
+                    waiting_dependency: false,
+                    file,
+                    manifest,
+                    recipient,
+                    retry_after: None,
+                    retry_delay: GROUP_FILE_RETRY_MIN,
+                    demand,
+                    authorization_stamp: Arc::new(Mutex::new(None)),
+                };
+                // Source and recipient consent were checked for this admission pass.
+                // Queued work rechecks both before it can open a network exchange.
+                match self.group_file_manifest_authorization(&job, Some(&offer), false)? {
+                    AuthorizationProbe::Allowed => {}
+                    AuthorizationProbe::Denied => continue,
+                    AuthorizationProbe::Preparing => return Ok(GroupFileQueueProgress::Preparing),
+                    AuthorizationProbe::Cooling(at) => {
+                        return Ok(GroupFileQueueProgress::Cooling(at));
+                    }
+                }
+                let mut jobs = self
+                    .group_file_delivery
+                    .jobs
+                    .lock()
+                    .expect("group file jobs lock");
+                if jobs.len() < MAX_GROUP_FILE_JOBS && !jobs.contains_key(&key) {
+                    jobs.insert(key, job);
+                    // A later recipient may still be pending. Publish this wake
+                    // at insertion instead of losing it on that early return.
+                    self.group_file_notify.notify_one();
+                }
             }
         }
         Ok(GroupFileQueueProgress::Complete)
@@ -1210,7 +1236,16 @@ impl Node {
             .lock()
             .expect("file consent lock")
             .received_decision_snapshot_for(manifest, recipient)?;
-        Ok(match decision {
+        Ok(self.classify_custody_consent(file, recipient, decision))
+    }
+
+    fn classify_custody_consent(
+        &self,
+        file: ConversationId,
+        recipient: &PublicIdentity,
+        decision: Option<(EventId, Decision)>,
+    ) -> CustodyConsent {
+        match decision {
             None => CustodyConsent::Offered,
             Some((_, decision))
                 if decision.file != file
@@ -1225,7 +1260,7 @@ impl Node {
                 ReceiveDecision::Accepted => CustodyConsent::Requested(id),
                 ReceiveDecision::Declined => CustodyConsent::Closed,
             },
-        })
+        }
     }
 
     /// A committed, authenticated receiver request is retained without entering

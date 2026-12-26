@@ -1567,8 +1567,13 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    and repairs a missing or unreadable payload. For sticker proofs,
    compare the indexed chunk count with the manifest before opening chunk bodies.
    During one group attachment admission pass, read the signed decision once per
-   recipient and verify the retained file source once per manifest. A decline or
-   completion ends admission before custody lookup. Each network attempt checks
+   candidate and verify the retained file source once per manifest. Skip queued
+   recipients. For up to 16 recipients of one manifest, check the publication
+   file and participant owner once, then copy at most 32 KiB of signed bodies
+   with indexed lookups. Release the database guard before verification.
+   Discard unused rows on suspension. Preserve per-recipient errors in scan
+   order and reload on the next pass. A decline or completion ends admission
+   before custody lookup. Each network attempt checks
    current consent, retained bytes and group membership again.
    Within one group upload attempt, repeat checks of an unchanged encrypted
    chunk source rehash the live manifest and read current retention in the same
