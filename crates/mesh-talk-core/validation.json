@@ -1937,7 +1937,7 @@
         "guide": "docs/network-design-reference.md#d-group-creation-distribution-and-member-recovery",
         "invariants": [
           {
-            "name": "Scalar authority reads reuse the statement and recheck the source on every lookup. Group evidence checks share a read guard for at most 32 IDs and propagate retirement and read failures in order without retaining authority across pages.",
+            "name": "Scalar authority reads reuse the statement and recheck the source on every lookup. A binding transition page qualifies the requester and filters recipients with one fresh membership projection. Group evidence checks share a read guard for at most 32 IDs and propagate retirement and read failures in order without retaining authority across pages.",
             "reference": "docs/performance-requirements.md#group-evidence-and-direct-offer-reads"
           },
           {
@@ -2022,7 +2022,7 @@
             "reference": "docs/features/privacy-controls.md#protected-messages"
           },
           {
-            "name": "Indexed offer/release selectors retain canonical and causal invitation authority and exact received identities; unchanged source retry turns decode no historical controls.",
+            "name": "Indexed offer/release selectors retain canonical and causal invitation authority and exact received identities; unchanged source retry turns decode no historical controls. A settled retry validates local membership against the projection loaded for this turn.",
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"
           },
           {
@@ -3836,6 +3836,7 @@
           "package": "mesh-talk-core",
           "filters": [
             "node::group_file_delivery_tests::",
+            "node::privacy_runtime::group_membership_query_tests::",
             "signed_attachment_frames_preserve_the_app_wire_tags",
             "count_and_last_id_matches_clock_order_without_body_reads",
             "node::serving::file_recovery_tests::",
@@ -3917,7 +3918,7 @@
         "guide": "docs/network-design-reference.md#ordinary-file-custody",
         "invariants": [
           {
-            "name": "Group file discovery checks publication and ownership once per page of up to 16 recipients of one manifest. Admission preserves exact device bindings and ordered errors. Each upload rechecks live consent.",
+            "name": "Group file discovery checks publication and ownership once per page of up to 16 recipients of one manifest. Mailbox discovery checks distinct candidate devices in a shared membership pass and leaves unresolved authority pending. Admission preserves exact device bindings and ordered errors. Each upload rechecks live consent.",
             "reference": "docs/network-design-reference.md#ordinary-file-custody"
           },
           {

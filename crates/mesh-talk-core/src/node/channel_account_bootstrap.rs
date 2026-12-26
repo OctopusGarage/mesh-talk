@@ -425,25 +425,39 @@ impl super::Node {
         peer: &PublicIdentity,
         proof: &Announce,
     ) -> Result<bool, LogError> {
+        Ok(self
+            .binding_transition_state(channel, peer, proof)?
+            .is_some())
+    }
+
+    // Qualify the requesting device and select patch recipients from the same
+    // current membership. A later page always acquires a fresh projection.
+    fn binding_transition_state(
+        &self,
+        channel: ConversationId,
+        peer: &PublicIdentity,
+        proof: &Announce,
+    ) -> Result<Option<crate::channel::ChannelState>, LogError> {
         if proof.public() != *peer || !proof.valid_presence() || proof.post_office {
-            return Ok(false);
+            return Ok(None);
         }
         let projection = self.account_group_projection(channel)?;
         let Some(state) = projection.state else {
-            return Ok(false);
+            return Ok(None);
         };
         let own = self.identity.public();
         let accepted = |public: &PublicIdentity| {
             state.is_accepted_member(&public.user_id()) && state.members().contains(public)
         };
-        Ok(!state.is_dissolved()
+        let authorized = !state.is_dissolved()
             && accepted(peer)
             && accepted(&own)
             && (projection.authority.current_event().is_none()
                 || (projection.authority.is_member(peer, proof)
                     && projection
                         .authority
-                        .is_member(&own, &self.own_group_proof()))))
+                        .is_member(&own, &self.own_group_proof())));
+        Ok(authorized.then_some(state))
     }
 
     fn binding_transition_page(
@@ -453,11 +467,7 @@ impl super::Node {
         proof: &Announce,
         after: Option<&str>,
     ) -> Result<Option<AccountGroupResponse>, LogError> {
-        if !self.binding_transition_group_member(channel, peer, proof)? {
-            return Ok(None);
-        }
-        let projection = self.account_group_projection(channel)?;
-        let Some(state) = projection.state else {
+        let Some(state) = self.binding_transition_state(channel, peer, proof)? else {
             return Ok(None);
         };
         let mut candidates = self.account_binding_patches();
@@ -664,6 +674,41 @@ mod tests {
         eventlog::EventKind,
         identity::{account::Account, device::DeviceIdentity},
     };
+
+    #[tokio::test]
+    async fn binding_transition_page_restores_one_current_projection_per_request() {
+        let directory = tempfile::tempdir().unwrap();
+        let node =
+            crate::node::account_documents::tests::node(directory.path(), &Account::generate());
+        let channel = node.create_channel("bindings", vec![]).await.unwrap();
+        let owner = node.identity.public();
+        let proof = node.own_group_proof();
+        let count = || node.channel_checkpoints.projection_hydrations();
+        for after in [None, Some("00000000000000000000000000000000")] {
+            let before = count();
+            assert!(
+                node.binding_transition_page(channel, &owner, &proof, after)
+                    .unwrap()
+                    .is_some()
+            );
+            assert_eq!(count() - before, 1);
+        }
+        let other = DeviceIdentity::generate();
+        let before = count();
+        assert!(
+            node.binding_transition_page(channel, &other.public(), &proof, None)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(count(), before, "mismatched proof must fail before storage");
+        let outsider = Announce::new_with_account(&other, &Account::generate(), "other", 1234);
+        assert!(
+            node.binding_transition_page(channel, &other.public(), &outsider, None)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(count() - before, 1);
+    }
 
     #[test]
     fn binding_transition_pages_reject_duplicate_unsorted_oversized_or_invalid_proofs() {

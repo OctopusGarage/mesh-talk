@@ -266,6 +266,21 @@ Seventeen grants with seventeen lifetimes or with no lifetimes require three
 guards. Reject malformed revocation facts and stale sources without trusting
 partial results.
 
+Use one fresh group membership projection to authorize the requesting device
+and filter a binding transition page. A settled join history retry checks
+local membership against its own projection. Keep source checks before
+publication and restore fresh authority on the next page or retry. Count
+restores with `binding_transition_page_restores_one_current_projection_per_request`
+and `join_history_retry_without_live_offers_reads_no_historical_bodies`.
+
+Group mailbox discovery resolves exact device key pairs in one shared
+membership pass. With no eligible peers, read no current group states.
+With one distinct candidate in each of two current groups, restore two
+states even with duplicate announcements. A stale group must not suppress
+proven peers or establish watch coverage. Exercise
+`mailbox_discovery_keeps_current_groups_when_another_projection_is_stale`
+and `batch_membership_checks_distinct_device_keys_with_one_checkpoint_read`.
+
 After complete watched mailbox coverage, a change for one of 64 otherwise
 stable peers should schedule one peer exchange. Keep at most one bounded
 mapping per watch, drop it with the watch, and retain the five-minute full

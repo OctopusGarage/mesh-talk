@@ -806,7 +806,7 @@ impl Node {
             let me = self.identity.public();
             // Capture cheap candidate evidence before inspecting any group.
             // The later exact proof lookup and canonical checks retain authority.
-            let known_devices: BTreeSet<_> = proofs
+            let mut known_devices: BTreeSet<_> = proofs
                 .iter()
                 .map(Announce::public)
                 .filter(|peer| *peer != me)
@@ -838,22 +838,37 @@ impl Node {
                 }
                 members
             };
-            let mut checked = BTreeSet::new();
+            let mut unresolved = BTreeSet::new();
             let mut peers = Vec::new();
             for peer in members {
-                if peer != me
-                    && checked.insert((peer.ed25519_pub, peer.x25519_pub))
+                let key = (peer.ed25519_pub, peer.x25519_pub);
+                if known_devices.remove(&key)
                     && let Some(proof) = self
                         .historical_author(&peer.ed25519_pub)
                         .filter(|proof| proof.public() == peer)
                 {
-                    match self.group_member(&peer) {
-                        Ok(true) => peers.push(proof),
-                        Ok(false) => {}
-                        Err(LogError::StaleCursor) => pending = true,
-                        Err(error) => return Err(error),
-                    }
+                    unresolved.insert(key);
+                    peers.push(proof);
                 }
+            }
+            if !unresolved.is_empty() {
+                // Resolve all exact device pairs in one bounded checkpoint pass.
+                // A stale scope keeps the watch pending without discarding
+                // devices already proven by another current group.
+                match self.visit_shared_group_members(|members| {
+                    for member in members {
+                        unresolved.remove(&(member.ed25519_pub, member.x25519_pub));
+                    }
+                    unresolved.is_empty()
+                }) {
+                    Ok(_) => {}
+                    Err(LogError::StaleCursor) => pending = true,
+                    Err(error) => return Err(error),
+                }
+                peers.retain(|proof| {
+                    let peer = proof.public();
+                    !unresolved.contains(&(peer.ed25519_pub, peer.x25519_pub))
+                });
             }
             Ok(peers)
         })();

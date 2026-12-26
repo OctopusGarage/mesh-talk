@@ -898,8 +898,21 @@ async fn mailbox_discovery_keeps_current_groups_when_another_projection_is_stale
         f.a.create_channel("Changing", vec![proof.public()])
             .await
             .unwrap();
-    let proofs = [f.bp.clone(), proof];
-    assert_eq!(f.a.group_mailbox_peers(&proofs).0.len(), 2);
+    let proofs = [f.bp.clone(), proof, f.bp.clone()];
+    let reads = || f.a.channel_checkpoints.state_hydrations();
+    let before = reads();
+    assert!(f.a.group_mailbox_peers(&[]).0.is_empty());
+    assert_eq!(reads(), before);
+    let (peers, pending) = f.a.group_mailbox_peers(&proofs);
+    assert!(!pending);
+    assert_eq!(peers.len(), 2);
+    assert!(peers.iter().any(|p| p.public() == f.bp.public()));
+    assert!(peers.iter().any(|p| p.public() == other.public()));
+    assert_eq!(
+        reads() - before,
+        2,
+        "visit each current group once across all candidate devices"
+    );
     {
         let mut log = f.a.log.lock().unwrap();
         let (parents, lamport) = log.prepare(&group).unwrap();
