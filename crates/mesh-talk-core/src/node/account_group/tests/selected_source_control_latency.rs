@@ -166,6 +166,11 @@ async fn selected_source_receipt_overtakes_another_siblings_held_control_over_no
     // A Control role page alone says nothing about the owner's Inventory.
     // Finish the initial signed publication before holding an unrelated peer.
     owner.publish_group_inventory_for(group);
+    // Bootstrap can publish the same head before the receiver is ready.
+    // An unchanged publication need not schedule another Directory read.
+    if !inventory_matches("Before directory hold") {
+        reference.request_sibling_pull_for_test(&owner.identity.public());
+    }
     super::cold_account_setup(super::observe_account_fixture_condition(|| {
         inventory_matches("Before directory hold")
     }))

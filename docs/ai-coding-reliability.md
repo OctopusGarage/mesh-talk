@@ -4598,6 +4598,8 @@ For a held Control page followed by Inventory recovery, establish the initial
 owner-signed Inventory on the receiver before the hold. The selected-source
 Control fixture compares the exact owner and receiver metadata and name both
 before and after the operation. A role page alone does not prove this baseline.
+If the baseline is missing after publication, request one receiver pull before
+the hold. Republishing an unchanged head need not schedule another read.
 An inbound-only source cannot converge a bidirectional union digest through
 one-way reads. Keep the required receiver owners live during preparation, or
 finish symmetric repair after all initial publications before measuring. Bind
