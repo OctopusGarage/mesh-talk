@@ -953,6 +953,10 @@
             "reference": "docs/performance-requirements.md"
           },
           {
+            "name": "Selected-source receipts must commit while unrelated Control is held. The resumed request preserves its checkpoint and needs validated completion on that sibling. Within the original Inventory window both peers must be healthy and interrupted profiles must recover on the matching peer. A hard Control failure remains fatal.",
+            "reference": "docs/testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress"
+          },
+          {
             "name": "Explicit group data retries retain one earliest wake without optional attachment history and share the existing worker limit.",
             "reference": "docs/architecture/scheduled-work.md#choose-an-existing-owner"
           },

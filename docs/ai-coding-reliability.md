@@ -4402,6 +4402,12 @@ setup deadline and require current settlement before releasing the paid read.
 If B holds newer rows, first let A import them. Matching stores after that
 import can authorize the one forward comparison after the previous child
 retires. Only its actual scope completion can certify the new tail.
+For [selected-source receipts](../crates/mesh-talk-core/src/node/account_group/tests/selected_source_control_latency.rs),
+the second server request proves arrival only. Invalidate startup completion
+at the hold and require a validated Control completion from that sibling.
+Observe both peers before startup. Require their clean status and any matching
+profile recovery within the existing Inventory window, then snapshot before
+teardown. The request and receipt fixtures share the peer recovery observer.
 For [incoming request preemption](../crates/mesh-talk-core/src/node/account_group/tests/selected_source_request_latency.rs),
 start the reverse Wake publisher after the executor imports the exact request
 inside the held window. Retain Control failures independently of aggregate peer

@@ -97,6 +97,87 @@ fn cold_account_control_setup(
     }
 }
 
+// The peer status combines all three lanes. An independent profile exchange
+// can still be in its transport cooldown when Control and Inventory finish.
+// Only the same peer's real profile retry can discharge that recovery debt.
+#[derive(Clone, Debug, Default)]
+struct ProfileRecovery {
+    attempt: Option<tokio::task::Id>,
+    interrupted: bool,
+    recovered: bool,
+    control_failed: bool,
+    control_retry_pending: bool,
+    control_completed: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+struct SelectedPeerRecovery {
+    other: ProfileRecovery,
+    selected: ProfileRecovery,
+}
+
+impl SelectedPeerRecovery {
+    fn receipt_settled(&self, other_clean: bool, selected_clean: bool) -> bool {
+        self.other.control_completed
+            && other_clean
+            && selected_clean
+            && self.settled(other_clean, selected_clean)
+    }
+
+    fn control_failed(&self) -> bool {
+        self.other.control_failed || self.selected.control_failed
+    }
+
+    fn settled(&self, other_clean: bool, selected_clean: bool) -> bool {
+        !self.other.control_retry_pending
+            && !self.selected.control_retry_pending
+            && (!self.other.interrupted || self.other.recovered && other_clean)
+            && (!self.selected.interrupted || self.selected.recovered && selected_clean)
+    }
+}
+
+impl ProfileRecovery {
+    fn observe(&mut self, event: &str, task: Option<tokio::task::Id>) {
+        if event == "negotiation_begin domain=Some(PublicProfile)" {
+            self.attempt = task;
+            return;
+        }
+        if !event.starts_with("page_end ") {
+            return;
+        }
+        let has = |field| event.split_ascii_whitespace().any(|part| part == field);
+        if has("scope=Control") && has("outcome=ok") && has("completed=true") {
+            self.control_completed = true;
+            self.control_retry_pending = false;
+        }
+        if has("scope=Control") && !has("outcome=ok") && !has("deferred=true") {
+            // A pre-header interruption leaves the Control cursor pending.
+            // Only a validated Control completion on this peer can repay it.
+            if has("domain=GroupControl")
+                && has("outcome=transport")
+                && has("pending=true")
+                && has("group_retry=true")
+                && has("completed=false")
+            {
+                self.control_retry_pending = true;
+                self.control_completed = false;
+            } else {
+                self.control_failed = true;
+            }
+        }
+        if !has("scope=Optional") || task.is_none() || self.attempt != task {
+            return;
+        }
+        self.attempt = None;
+        if has("outcome=transport") && has("completed=false") && has("domain=PublicProfile") {
+            self.interrupted = true;
+            self.recovered = false;
+        } else if self.interrupted && has("outcome=ok") && has("completed=true") {
+            self.recovered = true;
+        }
+    }
+}
+
 // Keep cleanup completion separate from the health evidence it can invalidate.
 async fn capture_account_sync_before_cleanup(
     node: &Node,
