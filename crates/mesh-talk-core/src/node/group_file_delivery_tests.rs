@@ -468,7 +468,9 @@ async fn group_attachments_in_both_modes_complete_without_a_post_office() {
             // inherit the other's roster, pooled sessions or retained controls.
             let mut f = GroupRelayFixture::new().await;
             // Remove the optional service and every published route to it before
-            // the cards or file bytes exist. Only the participant TCP servers run.
+            // the cards or file bytes exist. Serve real inbound sessions only. The full accept
+            // loop would start delivery and channel recovery alongside our
+            // explicit file turns, once more for each replacement endpoint.
             for task in f.tasks.iter().skip(1) {
                 task.abort();
             }
@@ -484,13 +486,16 @@ async fn group_attachments_in_both_modes_complete_without_a_post_office() {
                 let mut roster = node.roster.lock().unwrap();
                 roster.forget(&f.p.public());
                 roster.forget(&f.q.public());
+                roster.forget(&peer.public());
                 roster.update(peer, address.ip(), &node.user_id());
                 assert!(node.post_office_candidates(&roster).is_empty());
             }
-            f.tasks
-                .push(tokio::spawn(f.a.clone().run_accept_loop(a_listener)));
-            f.tasks
-                .push(tokio::spawn(f.b.clone().run_accept_loop(b_listener)));
+            f.tasks.push(tokio::spawn(
+                f.a.clone().run_inbound_connections_for_test(a_listener),
+            ));
+            f.tasks.push(tokio::spawn(
+                f.b.clone().run_inbound_connections_for_test(b_listener),
+            ));
             let payload = vec![if plain { 0xae } else { 0x37 }; 70 * crate::file::CHUNK_SIZE];
             let input = f.directory.path().join(if plain {
                 "lan-plain.bin"
@@ -537,6 +542,7 @@ async fn group_attachments_in_both_modes_complete_without_a_post_office() {
                         .await
                         .unwrap();
                 assert_eq!(declined.entries.len(), 1);
+                assert_eq!(declined.entries[0].device_id, f.b.user_id());
                 assert_eq!(
                     declined.entries[0].decision,
                     super::ReceiveDecision::Declined
@@ -649,8 +655,9 @@ async fn group_attachments_in_both_modes_complete_without_a_post_office() {
                 let addr = listener.local_addr().unwrap();
                 let returning =
                     Announce::new_with_account(&f.b.identity, &f.b.account, "Bob", addr.port());
-                f.tasks
-                    .push(tokio::spawn(f.b.clone().run_accept_loop(listener)));
+                f.tasks.push(tokio::spawn(
+                    f.b.clone().run_inbound_connections_for_test(listener),
+                ));
                 f.a.roster
                     .lock()
                     .unwrap()

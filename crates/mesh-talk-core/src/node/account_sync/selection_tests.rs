@@ -3404,15 +3404,20 @@ async fn account_network_children_retain_retirement_admission_until_cancelled() 
             started.send(()).unwrap();
             std::future::pending::<()>().await;
         });
-        let worker = if wake {
-            tokio::spawn(local.clone().run_account_wake_loop())
-        } else {
-            tokio::spawn(local.clone().run_account_history_loop())
-        };
-        tokio::time::timeout(Duration::from_secs(2), ready)
-            .await
-            .unwrap()
-            .unwrap();
+        // Drive the parent only until the peer has a request. If it keeps
+        // dispatching after close, a refused admission can end the loop and
+        // drop its JoinSet before we observe the still-blocked child.
+        let mut worker = Box::pin(async {
+            if wake {
+                local.clone().run_account_wake_loop().await;
+            } else {
+                local.clone().run_account_history_loop().await;
+            }
+        });
+        tokio::select! {
+            () = &mut worker => panic!("account worker stopped before request (wake={wake})"),
+            result = tokio::time::timeout(Duration::from_secs(2), ready) => result.unwrap().unwrap(),
+        }
         local.runtime_work.close();
         assert!(
             tokio::time::timeout(Duration::from_millis(30), local.runtime_work.drain())
@@ -3420,8 +3425,7 @@ async fn account_network_children_retain_retirement_admission_until_cancelled() 
                 .is_err(),
             "an admitted account network child must remain visible to retirement (wake={wake})"
         );
-        worker.abort();
-        let _ = worker.await;
+        drop(worker);
         tokio::time::timeout(Duration::from_secs(2), local.runtime_work.drain())
             .await
             .unwrap();

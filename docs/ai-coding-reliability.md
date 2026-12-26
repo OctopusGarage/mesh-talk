@@ -714,6 +714,12 @@ out a future is not evidence that external side effects stopped. Retain mutation
 serialization and cleanup responsibility until real completion; bound admission
 so repeated user retries cannot accumulate detached work.
 
+In a retirement test, keep the parent alive while checking admission for a
+blocked child. Closing admission can end a dispatch loop on its next spawn
+and cancel its children. The [account network regression](../crates/mesh-talk-core/src/node/account_sync/selection_tests.rs)
+drives the parent until the peer receives a request, holds the parent while
+drain must wait, then drops it and requires drain to finish.
+
 A permit declared inside a blocking closure drops before the closure's remaining
 captures. When those captures retain Node or storage handles, waking retirement
 at that point can make close-before-reopen fail. Use the existing blocking work
@@ -4491,9 +4497,10 @@ exercise split decisions and an early card acknowledgment.
 For group attachments, distinguish verified local export from the sender's
 last signed observation. A refresh without a route can retain acceptance
 without live progress. The [LAN attachment regression](../crates/mesh-talk-core/src/node/group_file_delivery_tests.rs)
-checks the encrypted offer's local completion, withdraws its recipient route,
-then requires signed completion from the same device on a fresh endpoint
-without another download.
+uses inbound-only servers when driving file turns explicitly. Starting a full
+participant loop per listener also starts delivery and recovery workers, even
+on a replacement port. Check cached decline or acceptance while unreachable
+and require signed completion in both modes without another download.
 
 Attachment save status follows the last successful local outcome. A receipt never proves current filesystem availability. The [shared reveal action](../frontend/src/lib/attachmentSave.ts) checks the exact destination at activation, distinguishes missing paths from access failures and rechecks ownership after confirmation. Cover deletion, remount, cancellation and a racing replacement in [save tests](../frontend/src/lib/attachmentSave.test.ts) and the registered download command. A verified saved path takes precedence over an earlier automatic-write error, including recovery through Save as. Both the conversation card and received-files view use that precedence. The [download recovery browser fixture](../frontend/e2e/download-remembered.spec.ts) covers explicit retry and saving to a different destination.
 
