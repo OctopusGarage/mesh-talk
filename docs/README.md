@@ -52,7 +52,8 @@ architecture, network, performance, feature, and module guides listed below.
 - **Runtime** — [Events](architecture/event-driven-design.md),
   [scheduled work](architecture/scheduled-work.md), [performance budgets](performance-requirements.md),
   [shared runtime design](architecture/shared-runtime-design.md),
-  [client and post-office architecture](architecture/shared-client-office-architecture.md).
+  [client and post-office architecture](architecture/shared-client-office-architecture.md),
+  [proposed native Android client](architecture/android-client-design.md).
 
 ## Requirements and readiness
 

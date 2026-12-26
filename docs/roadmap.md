@@ -171,6 +171,13 @@ and Worker deployments. Add duplex WSS, outbound bridging, live signaling,
 push and cross-device credential recovery in stages. Use fresh installations
 and the current protocol across all release targets.
 
+## Native Android client
+
+**Proposed.** Evaluate an [embedded Rust participant with a native Android UI](architecture/android-client-design.md).
+Start with independent LAN chat between two phones and interoperability with
+an existing desktop. Track mobile recovery, optional services and distribution
+through the [Android readiness checks](requirements/android-client-readiness.md).
+
 ## Mobile PWA and paired communication nodes
 
 **Status:** Development preview on Cloudflare. The paired desktop sends

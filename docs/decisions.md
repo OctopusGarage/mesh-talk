@@ -13,6 +13,15 @@ have an ADR in `docs/adr/`.
 See the [ADR index](adr/README.md) for the small set of decisions promoted to
 long-term records.
 
+## Evaluate Android as an independent LAN participant
+
+The first [native Android experiment](architecture/android-client-design.md)
+should prove two-way chat between two phones without a desktop, gateway or
+internet connection. Evaluate Compose over the shared embedded Rust application.
+Keep the paired PWA available and qualify linked-device authority separately
+because native desktop linking transfers the account secret. The
+[readiness checks](requirements/android-client-readiness.md) remain open.
+
 ## Retry an interrupted Directory page once
 
 A lost v4 session can hide a newly published inventory from a current sibling

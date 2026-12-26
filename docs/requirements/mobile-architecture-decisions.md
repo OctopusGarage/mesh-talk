@@ -3,8 +3,9 @@
 Use this record when evaluating a new mobile transport, client or deployment.
 [Shared clients and post offices](../architecture/shared-client-office-architecture.md) owns
 the current component boundaries. [Link devices](../help/topics/link-devices.md)
-owns setup. [Android client readiness](android-client-readiness.md) covers a
-possible native client.
+owns setup. For an independent LAN participant, see the
+[native Android design](../architecture/android-client-design.md) and
+[Android readiness checks](android-client-readiness.md).
 
 ## Which experiment did we evaluate?
 
