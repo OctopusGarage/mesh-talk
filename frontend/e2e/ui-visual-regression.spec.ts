@@ -46,6 +46,11 @@ for (const theme of ["light", "dark"] as const) {
     await expect(page.getByTestId("login-stay-signed-in")).toBeEnabled();
     await expect(page.getByTestId("login-submit")).toBeInViewport();
     await prepareForScreenshot(page);
+    const mark = page
+      .locator(".login-panel")
+      .getByRole("img", { name: "Mesh-Talk" });
+    await expect(mark).toHaveCSS("width", "40px");
+    await expect(mark).toHaveCSS("height", "40px");
     const name = snapshotName("register", theme, 760, 520);
     // Native system font metrics change wrapping and form height in this short
     // viewport. Reuse reviewed platform/font references without relaxing the diff.
