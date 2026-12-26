@@ -4482,6 +4482,13 @@ acknowledgment or a complete progress counter cannot settle the payload.
 The [direct delivery regressions](../crates/mesh-talk-core/src/node/delivery_runtime_tests.rs)
 exercise split decisions and an early card acknowledgment.
 
+For group attachments, distinguish verified local export from the sender's
+last signed observation. A refresh without a route can retain acceptance
+without live progress. The [LAN attachment regression](../crates/mesh-talk-core/src/node/group_file_delivery_tests.rs)
+checks the encrypted offer's local completion, withdraws its recipient route,
+then requires signed completion from the same device on a fresh endpoint
+without another download.
+
 Attachment save status follows the last successful local outcome. A receipt never proves current filesystem availability. The [shared reveal action](../frontend/src/lib/attachmentSave.ts) checks the exact destination at activation, distinguishes missing paths from access failures and rechecks ownership after confirmation. Cover deletion, remount, cancellation and a racing replacement in [save tests](../frontend/src/lib/attachmentSave.test.ts) and the registered download command. A verified saved path takes precedence over an earlier automatic-write error, including recovery through Save as. Both the conversation card and received-files view use that precedence. The [download recovery browser fixture](../frontend/e2e/download-remembered.spec.ts) covers explicit retry and saving to a different destination.
 
 Browser diagnostics fixtures must check the native command arguments. For manual discovery, the React adapter separates a user-entered endpoint into the host and optional discovery port expected by IPC. A bare IPv6 address stays intact. The [connection recovery browser scenario](../frontend/e2e/connection-recovery.spec.ts) checks the IPC payload and the query-sent state. The native diagnostics test observes the UDP query at a bound endpoint. Both boundaries are needed to validate manual discovery.
