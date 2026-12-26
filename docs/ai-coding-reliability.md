@@ -4645,6 +4645,10 @@ observes the member and departed roles before issuing each deletion command
 once. A stale read can defer observation, but an IPC failure remains fatal.
 If departure reports a stale projection, require current membership before
 retrying within the same deadline. A current departed role prevents replay.
+For contact hiding and [empty-contact expiry](../src-tauri/src/contact_policy/expiry.rs),
+a signed route alone cannot prove a working DM session. Reconcile an empty
+manifest within the discovery deadline, verify expiry setup still has no
+history, then send once and observe incoming history without a repair pull.
 Keep real checkpoint invalidation/reacquisition and automatic/manual
 departure recovery controls alongside the linked-device reconnect and
 classification tests.

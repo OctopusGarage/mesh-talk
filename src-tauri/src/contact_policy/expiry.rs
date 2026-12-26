@@ -500,6 +500,7 @@ mod tests {
         };
         let alice = start("alice");
         let bob = start("bob");
+        let alice_device = alice.user_id().to_owned();
         let alice_account = alice.account_id().to_owned();
         let bob_account = bob.account_id().to_owned();
         let alice_handle = alice.handle();
@@ -560,7 +561,8 @@ mod tests {
                 }
                 let query =
                     || crate::chat_commands::list_accounts(app.state(), app.state(), app.state());
-                let rows = tokio::time::timeout(std::time::Duration::from_secs(15), async {
+                let ready_by = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
+                let rows = tokio::time::timeout_at(ready_by, async {
                     loop {
                         let rows = query().await.unwrap();
                         if rows.iter().any(|row| row.account_id == bob_account)
@@ -578,7 +580,13 @@ mod tests {
                     }
                 })
                 .await
-                .unwrap();
+                .expect("mutual signed discovery before contact expiry");
+                crate::contact_policy::native_mesh_tests::establish_empty_dm(
+                    &bob_handle,
+                    &alice_device,
+                    ready_by,
+                )
+                .await;
                 assert!(
                     rows.iter()
                         .find(|row| row.account_id == bob_account)
@@ -667,7 +675,7 @@ mod tests {
                     }
                 })
                 .await
-                .unwrap();
+                .expect("incoming DM must establish history after contact expiry");
                 let rows = query().await.unwrap();
                 assert_eq!(
                     rows.iter()

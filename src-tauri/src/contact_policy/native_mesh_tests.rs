@@ -148,6 +148,38 @@ fn announce(sender: &NodeRuntime, receiver_port: u16) {
         .unwrap();
 }
 
+// A signed route can precede the first authenticated exchange. Reconcile
+// only the empty conversation, within the original discovery budget.
+pub(super) async fn establish_empty_dm(
+    sender: &std::sync::Arc<mesh_talk_core::node::Node>,
+    recipient: &str,
+    ready_by: tokio::time::Instant,
+) {
+    tokio::time::timeout_at(ready_by, async {
+        let mut close_available = true;
+        loop {
+            match sender.test_sync_dm_manifest_by_user_id(recipient).await {
+                Ok(()) => break,
+                // Discovery can invalidate the first snapshot during startup.
+                Err(error)
+                    if matches!(
+                        std::error::Error::source(&error)
+                            .and_then(|cause| cause.downcast_ref::<LogError>()),
+                        Some(LogError::StaleCursor)
+                    ) || std::error::Error::source(&error).is_some_and(|cause| {
+                        retry_bootstrap_close(cause, &mut close_available)
+                    }) =>
+                {
+                    tokio::time::sleep(Duration::from_millis(25)).await
+                }
+                Err(error) => panic!("Initial DM reconciliation failed: {error}"),
+            }
+        }
+    })
+    .await
+    .expect("Timed out establishing the initial DM session");
+}
+
 fn send(sender: &std::sync::Arc<mesh_talk_core::node::Node>, account: &str, text: &[u8]) {
     tauri::async_runtime::block_on(async {
         tokio::time::timeout(
@@ -185,37 +217,11 @@ fn registered_hide_keeps_real_multi_device_delivery_and_restart_history() {
     until_deadline("mutual signed discovery", ready_by, || {
         alice.peer_public(bob.user_id()).is_some() && bob.peer_public(alice.user_id()).is_some()
     });
-    // A signed route can be visible before the first authenticated exchange.
-    // Reconcile the empty conversation within the discovery budget so only
-    // the real account send below can deliver the message under test.
-    tauri::async_runtime::block_on(async {
-        tokio::time::timeout_at(ready_by.into(), async {
-            let mut close_available = true;
-            loop {
-                match bob_handle
-                    .test_sync_dm_manifest_by_user_id(alice.user_id())
-                    .await
-                {
-                    Ok(()) => break,
-                    // Discovery can invalidate the first snapshot during startup.
-                    Err(error)
-                        if matches!(
-                            std::error::Error::source(&error)
-                                .and_then(|cause| cause.downcast_ref::<LogError>()),
-                            Some(LogError::StaleCursor)
-                        ) || std::error::Error::source(&error).is_some_and(|cause| {
-                            retry_bootstrap_close(cause, &mut close_available)
-                        }) =>
-                    {
-                        tokio::time::sleep(Duration::from_millis(25)).await
-                    }
-                    Err(error) => panic!("Initial DM reconciliation failed: {error}"),
-                }
-            }
-        })
-        .await
-        .expect("Timed out establishing the initial DM session");
-    });
+    tauri::async_runtime::block_on(establish_empty_dm(
+        &bob_handle,
+        alice.user_id(),
+        ready_by.into(),
+    ));
     send(
         &bob_handle,
         &alice_account,
