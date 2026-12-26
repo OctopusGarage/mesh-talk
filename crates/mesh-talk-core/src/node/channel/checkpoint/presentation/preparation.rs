@@ -99,11 +99,30 @@ impl ChannelCheckpointStore {
             .presentation_query
             .lock()
             .expect("channel presentation work lock");
-        let source = self.source_binding(channel)?.ok_or(LogError::StaleCursor)?;
-        let stamps = self.presentation_stamps(&source)?;
-        let cached:bool=self.profile.database().read(|c| {
-            self.check_source_on(c,&source)?;
-            c.query_row("SELECT EXISTS(SELECT 1 FROM channel_book_metadata WHERE channel=?1 AND owner_account=?2 AND generation=?3 AND job=?4 AND stamp=?5 AND replica_stamp=?6)",params![channel.as_bytes().as_slice(),self.account.as_slice(),self.generation,source.job.as_slice(),stamps.0,stamps.1],|r|r.get(0)).map_err(Into::into)
+        let (source, stamps, cached) = self.profile.database().read(|c| {
+            self.check_account_on(c)?;
+            let source = self
+                .current_source_on(c, channel)?
+                .ok_or(LogError::StaleCursor)?;
+            let stamps = Self::presentation_stamps_on(c, &source)?;
+            let cached = c
+                .prepare_cached(
+                    "SELECT EXISTS(SELECT 1 FROM channel_book_metadata
+                 WHERE channel=?1 AND owner_account=?2 AND generation=?3
+                   AND job=?4 AND stamp=?5 AND replica_stamp=?6)",
+                )?
+                .query_row(
+                    params![
+                        channel.as_bytes().as_slice(),
+                        self.account.as_slice(),
+                        self.generation,
+                        source.job.as_slice(),
+                        stamps.0,
+                        stamps.1,
+                    ],
+                    |r| r.get::<_, bool>(0),
+                )?;
+            Ok((source, stamps, cached))
         })?;
         if cached {
             candidate.remove(&channel);

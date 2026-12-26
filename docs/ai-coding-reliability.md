@@ -2139,6 +2139,12 @@ on each demand and retain the normal committed-source discovery recovery.
 
 ## R06: Exact authority and stale completions
 
+A cheap revision check may rule out a redundant update. Never use its
+positive result to authorize a write or advance a receipt. Release the guard
+before eligibility work and check the revision again at commit. Exercise a
+newer decision arriving between checks, as in
+`relay_consent_rechecks_sequence_after_offer_lookup`.
+
 When a publication names its source revision, validate that exact revision
 while copying bounded dependent rows. Release the guard before reentrant work
 and recheck authority afterward. Test independent loads separately from

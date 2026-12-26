@@ -2829,11 +2829,12 @@ async fn assert_expired_get(
 
 #[tokio::test]
 async fn incremental_receive_batches_retained_prefix_and_fetches_new_tail() {
-    retained_prefix_exchange(true).await;
-    retained_prefix_exchange(false).await;
+    retained_prefix_exchange(32, true).await;
+    retained_prefix_exchange(2, false).await;
+    retained_prefix_exchange(32, false).await;
 }
 
-async fn retained_prefix_exchange(new_tail: bool) {
+async fn retained_prefix_exchange(retained: u64, new_tail: bool) {
     use crate::eventlog::sync::network::NetworkSyncStore;
     let directory = tempfile::tempdir().unwrap();
     let relay_directory = tempfile::tempdir().unwrap();
@@ -2865,7 +2866,7 @@ async fn retained_prefix_exchange(new_tail: bool) {
     let mailbox = RelayMailbox::federated(&node.identity, &remote.public()).unwrap();
     let mut previous = None;
     let mut hints = Vec::new();
-    for sequence in 1..=if new_tail { 33 } else { 2 } {
+    for sequence in 1..=retained + u64::from(new_tail) {
         let event = Event::new(
             &remote,
             conversation,
@@ -2881,7 +2882,7 @@ async fn retained_prefix_exchange(new_tail: bool) {
         // The tail even has a stale hint, but its inner event is absent.
         hints.push((wrapper.id, event.id));
         office.ingest(wrapper).unwrap();
-        if sequence <= 32 {
+        if sequence <= retained {
             node.log.lock().unwrap().append_durable(event).unwrap();
         }
     }
@@ -2927,6 +2928,11 @@ async fn retained_prefix_exchange(new_tail: bool) {
             );
         }
         assert_eq!(office.state.body_read_counts(), before);
+        assert_eq!(
+            incremental::RECEIVE_ENTRY_CALLS.with(std::cell::Cell::get),
+            0,
+            "retained batches must not fall through to individual receipt processing"
+        );
         return;
     }
     assert_expired_get(&node, &relay, &office, &remote.public(), DrainPhase::Entry).await;
@@ -2940,9 +2946,10 @@ async fn retained_prefix_exchange(new_tail: bool) {
         1,
         "only the new tail needs a relay body"
     );
-    assert!(
-        incremental::RECEIVE_ENTRY_CALLS.with(std::cell::Cell::get) <= 3,
-        "a retained page prefix must not enter the per-event receive path"
+    assert_eq!(
+        incremental::RECEIVE_ENTRY_CALLS.with(std::cell::Cell::get),
+        1,
+        "only the missing tail needs individual receipt processing"
     );
     exchange_receive_only(&node, office.clone(), &relay, &remote.public()).await;
     assert_eq!(office.state.body_read_counts(), after);

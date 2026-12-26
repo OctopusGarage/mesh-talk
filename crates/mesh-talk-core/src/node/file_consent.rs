@@ -1,7 +1,7 @@
 //! Exact file-offer decisions transported inside encrypted peer sessions and pairwise mailboxes.
 //! These signed controls never enter the public event projection or chat history.
 
-use super::{Node, ReceiveDecision};
+use super::{Node, ReceiveDecision, file_consent_store::SignedControl};
 use crate::eventlog::{ConversationId, Event, EventId, EventKind, LogError};
 use crate::identity::device::{DeviceIdentity, PublicIdentity};
 use bincode::Options;
@@ -437,9 +437,10 @@ impl Node {
         if !event.ciphertext.starts_with(FRAME) {
             return Ok(false);
         }
-        let Some(payload) = Decision::open(event) else {
+        let Some(control) = SignedControl::open(event) else {
             return Ok(true);
         };
+        let payload = control.decision();
         if expected_offer.is_some_and(|offer| offer != (payload.file, payload.manifest))
             || payload.sender != self.identity.public()
             || payload.recipient != *peer
@@ -452,6 +453,17 @@ impl Node {
                     || p.account_id()
                         .is_some_and(|id| id != payload.recipient_account)
             })
+        {
+            return Ok(true);
+        }
+        // Replayed relay decisions cannot supersede the same or a later
+        // recipient sequence. This does not acknowledge a mailbox cursor.
+        if !direct
+            && !self
+                .file_consent
+                .lock()
+                .expect("file consent lock")
+                .relay_control_needed(&control)?
         {
             return Ok(true);
         }
@@ -481,7 +493,7 @@ impl Node {
             {
                 return Ok(true);
             }
-            let accepted = self.record_file_consent_control(event, direct)?;
+            let accepted = self.record_file_consent_control(&control, direct)?;
             if accepted {
                 self.file_pull_notify.notify_one();
                 self.note_file_change();
@@ -524,7 +536,7 @@ impl Node {
             })
             .map(|card| card.id);
         let Some(card) = card else { return Ok(true) };
-        let accepted = self.record_file_consent_control(event, direct)?;
+        let accepted = self.record_file_consent_control(&control, direct)?;
         drop(delivery);
         if accepted {
             self.outgoing_file_consents
@@ -537,13 +549,15 @@ impl Node {
         Ok(true)
     }
 
-    fn record_file_consent_control(&self, event: &Event, direct: bool) -> Result<bool, LogError> {
-        let mut store = self.file_consent.lock().expect("file consent lock");
-        if direct {
-            store.receive_direct_control(event.clone())
-        } else {
-            store.receive_control(event.clone())
-        }
+    fn record_file_consent_control(
+        &self,
+        control: &SignedControl<'_>,
+        direct: bool,
+    ) -> Result<bool, LogError> {
+        self.file_consent
+            .lock()
+            .expect("file consent lock")
+            .commit_received_control(control, direct)
     }
 
     /// Prefer an ordered signed answer. Legacy endpoints reconnect before their

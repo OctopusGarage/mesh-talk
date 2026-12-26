@@ -304,6 +304,15 @@ on the owner's saved policy. Only personal controls can override a local row.
 The roster still enumerates durable routes for offline contacts and checks
 history for expiry. Neither read belongs in the visibility overlay.
 
+## Reject redundant relay decisions before loading a group offer
+
+After checking the signed file decision and peer binding, compare the
+recipient sequence in the existing consent store. An equal or older relay
+decision cannot change the selection. A newer candidate still needs current
+offer eligibility and a transactional sequence check. A direct reply can
+supersede an observation at the same sequence. Keep mailbox acknowledgement
+independent of this filter. See [ordinary file custody](network-design-reference.md#ordinary-file-custody).
+
 ## Share the consent publication check during group file discovery
 
 Group file discovery checks the durable consent source once per bounded

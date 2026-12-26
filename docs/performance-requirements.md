@@ -392,7 +392,10 @@ only the idle deadline. Each drain turn ends within three allowances or
 60 seconds, whichever comes first. Keep existing socket admission and
 rotation. A verified nonempty retained prefix counts immediately, as does
 an individual non-deferred entry. Empty deltas and pending retries never count.
-Across 16-ID retained prefix batches, the live mailbox operation may keep
+After a full 16-ID retained prefix, leave two or more remaining IDs for
+the next bounded step. A 32-ID retained page needs no individual receives.
+Adding one missing tail needs one individual receive and one body GET.
+Across batches, the live mailbox operation may keep
 one conversation ID to probe the covering index for the next first ID.
 Never persist the hint or reuse retirement authority. Check the exact
 domain, conversation and event on every hit, recheck retirement under each
@@ -1575,6 +1578,11 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    order and reload on the next pass. A decline or completion ends admission
    before custody lookup. Each network attempt checks
    current consent, retained bytes and group membership again.
+   A signed relay replay at or below the stored recipient sequence must
+   hydrate zero group projections and write zero rows. Check the current
+   account, manifest and device first. Direct answers keep their separate
+   ordering rule. See
+   `group_file_refused_and_completed_cold_recipients_skip_outgoing_preparation`.
    Within one group upload attempt, repeat checks of an unchanged encrypted
    chunk source rehash the live manifest and read current retention in the same
    database callback. Decode and compute its transfer binding once per attempt.
@@ -2529,8 +2537,12 @@ for the ten control kind probes and one replica probe. Reuse the indexed
 rank statement. Missing ranks remain -1. Startup, background refresh and
 active changes share this bound and schedule no additional work. Check
 `presentation_stamps_share_one_checked_read_and_reject_stale_sources`.
-This is a connection budget. It leaves the indexed probes and separate
-publication check in place.
+On a prepared channel, each readiness check, history policy lookup or
+presentation install uses one read guard including account, published
+source, log revision and the required ranks. Decode outside the guard.
+Recheck independently supplied sources and all writes. Check
+`prepared_channel_reads_each_use_one_fresh_source` and the VM counts in
+`channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state`.
 
 ### Channel decision replacement
 

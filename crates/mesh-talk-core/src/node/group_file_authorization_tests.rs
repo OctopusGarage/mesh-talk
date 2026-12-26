@@ -1462,6 +1462,28 @@ async fn group_file_refused_and_completed_cold_recipients_skip_outgoing_preparat
                 .expect("the authenticated exact control must be durably retained");
             assert_eq!(retained.id, event.id);
             assert!(Decision::open(&retained).is_some_and(|opened| opened == decision));
+            let projections = node.channel_checkpoints.projection_hydrations();
+            let states = node.channel_checkpoints.state_hydrations();
+            let changes = || {
+                node.storage
+                    .database()
+                    .read(|c| Ok(c.total_changes()))
+                    .unwrap()
+            };
+            let before = changes();
+            assert!(
+                node.accept_file_consent_event(&event, &peer.public())
+                    .unwrap()
+            );
+            assert_eq!(changes(), before, "a duplicate must not publish any rows");
+            assert_eq!(
+                (
+                    node.channel_checkpoints.projection_hydrations() - projections,
+                    node.channel_checkpoints.state_hydrations() - states
+                ),
+                (0, 0),
+                "a signed relay replay cannot change this recipient's durable choice"
+            );
         }
         // Simulate reconstruction after process-local jobs and selections were
         // discarded. Signed terminal controls remain in their durable owner.

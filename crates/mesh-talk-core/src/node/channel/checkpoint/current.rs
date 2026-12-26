@@ -416,32 +416,40 @@ impl ChannelCheckpointStore {
     ) -> Result<Option<ChannelSource>, LogError> {
         self.profile.database().read(|c| {
             self.check_account_on(c)?;
-            let row: Option<(Vec<u8>, i64)> = c
-                .prepare_cached(PUBLISHED_PROJECTION_SQL)?
-                .query_row(
-                    params![channel.as_bytes().as_slice(), self.account.as_slice()],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .optional()?;
-            let source = row
-                .map(|(job, revision)| {
-                    Ok::<_, LogError>(ChannelSource {
-                        channel,
-                        job: job
-                            .try_into()
-                            .map_err(|_| invalid("invalid channel source generation"))?,
-                        revision,
-                        account: self.account,
-                        generation: self.generation,
-                    })
-                })
-                .transpose()?;
-            if let Some(source) = &source {
-                self.check_source_on(c, source)?;
-            }
-            Ok(source)
+            self.current_source_on(c, channel)
         })
     }
+
+    /// The caller checked this account under the same guard. The selected row
+    /// already proves the current binding. Independently check its log revision.
+    pub(super) fn current_source_on(
+        &self,
+        c: &Connection,
+        channel: ConversationId,
+    ) -> Result<Option<ChannelSource>, LogError> {
+        let Some((job, revision)) = c
+            .prepare_cached(PUBLISHED_PROJECTION_SQL)?
+            .query_row(
+                params![channel.as_bytes().as_slice(), self.account.as_slice()],
+                |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get(1)?)),
+            )
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        let job = job
+            .try_into()
+            .map_err(|_| invalid("invalid channel source generation"))?;
+        replay::require_source_on(c, channel, job, revision)?;
+        Ok(Some(ChannelSource {
+            channel,
+            job,
+            revision,
+            account: self.account,
+            generation: self.generation,
+        }))
+    }
+
     pub(in crate::node) fn check_source_on(
         &self,
         c: &Connection,
@@ -473,18 +481,15 @@ impl ChannelCheckpointStore {
     /// Ordinary messages do not invalidate current policy/permission summaries.
     /// Every control that can change membership or history does invalidate them.
     pub(in crate::node) fn control_stamp(&self, source: &ChannelSource) -> Result<i64, LogError> {
-        self.profile
-            .database()
-            .read(|c| self.control_stamp_on(c, source))
+        self.profile.database().read(|c| {
+            self.check_source_on(c, source)?;
+            Self::control_rank_on(c, source)
+        })
     }
 
-    pub(super) fn control_stamp_on(
-        &self,
-        c: &Connection,
-        source: &ChannelSource,
-    ) -> Result<i64, LogError> {
+    /// Use only for a source established or revalidated under this guard.
+    pub(super) fn control_rank_on(c: &Connection, source: &ChannelSource) -> Result<i64, LogError> {
         use crate::eventlog::event::EventKind::*;
-        self.check_source_on(c, source)?;
         let mut rank_for_kind = c.prepare_cached(CONTROL_RANK_SQL)?;
         let mut stamp = -1;
         for kind in [

@@ -3586,6 +3586,11 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
         (4, 0),
         "one source query per independently loaded reducer"
     );
+    assert_eq!(
+        runs[6],
+        (4, 0),
+        "only independently supplied sources need a second binding lookup"
+    );
     // Ten indexed lookups per stamp, reusing the same VM across all four calls.
     assert_eq!(runs.last(), Some(&(40, 0)));
     // Report all owners together: uncached Connection::query_row leaves each

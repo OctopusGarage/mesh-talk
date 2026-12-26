@@ -146,6 +146,26 @@ fn body(event: &Event) -> Result<Vec<u8>, LogError> {
     }
     bincode::serialize(event).map_err(|e| LogError::Serialization(e.to_string()))
 }
+/// Signature evidence for one immutable event. This grants no permission to
+/// write or acknowledge the control, and never survives the synchronous call.
+pub(in crate::node) struct SignedControl<'a> {
+    event: &'a Event,
+    decision: Decision,
+}
+
+impl<'a> SignedControl<'a> {
+    pub(in crate::node) fn open(event: &'a Event) -> Option<Self> {
+        Some(Self {
+            event,
+            decision: Decision::open(event)?,
+        })
+    }
+
+    pub(in crate::node) fn decision(&self) -> &Decision {
+        &self.decision
+    }
+}
+
 fn apply_on(c: &Connection, account: &str, record: Record, limit: usize) -> Result<(), LogError> {
     initialize_on(c, account)?;
     let (event, published, direct) = match record {
@@ -156,7 +176,21 @@ fn apply_on(c: &Connection, account: &str, record: Record, limit: usize) -> Resu
         Record::Received(event) => (event, false, false),
         Record::ReceivedDirect(event) => (event, false, true),
     };
-    let payload = Decision::open(&event).ok_or_else(|| invalid("invalid file consent control"))?;
+    let control =
+        SignedControl::open(&event).ok_or_else(|| invalid("invalid file consent control"))?;
+    apply_signed_on(c, account, &control, published, direct, limit)
+}
+
+fn apply_signed_on(
+    c: &Connection,
+    account: &str,
+    control: &SignedControl<'_>,
+    published: bool,
+    direct: bool,
+    limit: usize,
+) -> Result<(), LogError> {
+    let event = control.event;
+    let payload = control.decision();
     let sequence = event.seq.to_be_bytes();
     let old: Option<Vec<u8>> = if published {
         c.query_row(
@@ -178,7 +212,7 @@ fn apply_on(c: &Connection, account: &str, record: Record, limit: usize) -> Resu
                 limit,
             )?;
         }
-        let bytes = body(&event)?;
+        let bytes = body(event)?;
         if published {
             c.execute("INSERT INTO file_consent_published VALUES(?1,?2,?3,?4,?5,NULL,NULL) ON CONFLICT(account,manifest) DO UPDATE SET sequence=excluded.sequence,event=excluded.event,body=excluded.body",params![account,payload.manifest.as_bytes().as_slice(),sequence.as_slice(),event.id.as_bytes().as_slice(),bytes])?;
         } else {
@@ -899,21 +933,58 @@ impl IndexedFileConsentStore {
             )
         })
     }
+    #[cfg(test)]
     pub(crate) fn receive_control(&mut self, event: Event) -> Result<bool, LogError> {
-        self.receive(event, false)
+        self.receive(&event, false)
     }
+    #[cfg(test)]
     pub(crate) fn receive_direct_control(&mut self, event: Event) -> Result<bool, LogError> {
-        self.receive(event, true)
+        self.receive(&event, true)
+    }
+    #[cfg(test)]
+    fn receive(&mut self, event: &Event, direct: bool) -> Result<bool, LogError> {
+        let control =
+            SignedControl::open(event).ok_or_else(|| invalid("invalid file consent control"))?;
+        if !direct && !self.relay_control_needed(&control)? {
+            return Ok(false);
+        }
+        self.commit_received_control(&control, direct)
+    }
+
+    /// Only a negative result is conclusive. Release both the database and
+    /// consent guards before checking the group offer or a delivery card.
+    pub(in crate::node) fn relay_control_needed(
+        &self,
+        control: &SignedControl<'_>,
+    ) -> Result<bool, LogError> {
+        self.source
+            .profile()
+            .database()
+            .read(|c| self.receive_changes_on(c, control, false))
     }
     fn receive_changes_on(
         &self,
         c: &Connection,
-        event: &Event,
-        payload: &Decision,
+        control: &SignedControl<'_>,
         direct: bool,
     ) -> Result<bool, LogError> {
+        let event = control.event;
+        let payload = control.decision();
         let account = self.check_on(c)?.namespace();
-        let old:Option<(Vec<u8>,Vec<u8>)>=c.query_row("SELECT sequence,event FROM file_consent_received WHERE account=?1 AND manifest=?2 AND recipient=?3",params![account,payload.manifest.as_bytes().as_slice(),payload.recipient.ed25519_pub.as_slice()],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+        let old: Option<(Vec<u8>, Vec<u8>)> = c
+            .prepare_cached(
+                "SELECT sequence,event FROM file_consent_received
+                 WHERE account=?1 AND manifest=?2 AND recipient=?3",
+            )?
+            .query_row(
+                params![
+                    account,
+                    payload.manifest.as_bytes().as_slice(),
+                    payload.recipient.ed25519_pub.as_slice(),
+                ],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
         if let Some((sequence, id)) = old {
             if sequence.as_slice() > event.seq.to_be_bytes().as_slice()
                 || (!direct && sequence.as_slice() == event.seq.to_be_bytes().as_slice())
@@ -930,33 +1001,30 @@ impl IndexedFileConsentStore {
         }
         Ok(true)
     }
-    fn receive(&mut self, event: Event, direct: bool) -> Result<bool, LogError> {
-        let payload =
-            Decision::open(&event).ok_or_else(|| invalid("invalid file consent control"))?;
-        if !self
-            .source
-            .profile()
-            .database()
-            .read(|c| self.receive_changes_on(c, &event, &payload, direct))?
+    pub(in crate::node) fn commit_received_control(
+        &mut self,
+        control: &SignedControl<'_>,
+        direct: bool,
+    ) -> Result<bool, LogError> {
+        // A direct answer can supersede an observation at the same sequence.
+        // Keep its original check after eligibility, under the consent lock.
+        if direct
+            && !self
+                .source
+                .profile()
+                .database()
+                .read(|c| self.receive_changes_on(c, control, true))?
         {
             return Ok(false);
         }
         self.check_write()?;
         self.source.profile().database().transaction(|c| {
-            if !self.receive_changes_on(c, &event, &payload, direct)? {
+            if !self.receive_changes_on(c, control, direct)? {
                 return Ok(false);
             }
             let account = self.check_on(c)?.namespace();
-            apply_on(
-                c,
-                &account,
-                if direct {
-                    Record::ReceivedDirect(event)
-                } else {
-                    Record::Received(event)
-                },
-                self.limit,
-            )?;
+            initialize_on(c, &account)?;
+            apply_signed_on(c, &account, control, false, direct, self.limit)?;
             Ok(true)
         })
     }
@@ -2078,6 +2146,32 @@ mod tests {
             "A→B→A does not revive the first A writer"
         );
     }
+    #[test]
+    fn relay_consent_rechecks_sequence_after_offer_lookup() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = IndexedFileConsentStore::open(&root.path().join("controls"), "pw").unwrap();
+        let recipient = DeviceIdentity::generate();
+        let mut decision = payload(&recipient, 1);
+        let event = decision.event(&recipient, 1).unwrap();
+        let candidate = SignedControl::open(&event).unwrap();
+        assert!(store.relay_control_needed(&candidate).unwrap());
+
+        // Another reader received a newer answer during unlocked eligibility work.
+        decision.decision = ReceiveDecision::Declined;
+        let newer = decision.event(&recipient, 2).unwrap();
+        assert!(store.receive_control(newer.clone()).unwrap());
+        assert!(!store.commit_received_control(&candidate, false).unwrap());
+        assert!(!store.relay_control_needed(&candidate).unwrap());
+        assert_eq!(
+            store.received_control(decision.manifest).unwrap(),
+            Some(newer)
+        );
+        assert_eq!(
+            store.remote_decision(decision.manifest).unwrap(),
+            Some(ReceiveDecision::Declined)
+        );
+    }
+
     #[test]
     fn indexed_file_consent_rolls_back_control_and_quota_on_decision_failure() {
         let root = tempfile::tempdir().unwrap();

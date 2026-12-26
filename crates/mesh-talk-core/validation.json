@@ -2172,6 +2172,7 @@
             "channel_projection_control_does_not_drain_historical_ancestry_in_one_turn",
             "channel_receiver_and_source_handles_stay_stale_after_account_returns",
             "channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state",
+            "prepared_channel_reads_each_use_one_fresh_source",
             "channel_completed_causal_cut_",
             "channel_decision_",
             "participant_network_canonical_authority_respects_each_preparation_budget",
@@ -2196,6 +2197,10 @@
         "summary": "Keep current channel metadata and exact receiver progress on encrypted disk, with bounded pending work and atomic transcript/reception installation.",
         "guide": "docs/ARCHITECTURE.md",
         "invariants": [
+          {
+            "name": "Prepared channel metadata demand, history policy and presentation each use one fresh read guard. Account changes and retired sources invalidate the result. Writes and independently supplied sources require their own validation.",
+            "reference": "docs/performance-requirements.md#channel-presentation-ranks"
+          },
           {
             "name": "A same-job decision replacement resets the existing row once and rolls back answer cleanup if the update is lost.",
             "reference": "docs/performance-requirements.md#channel-decision-replacement"
@@ -3932,7 +3937,7 @@
             "reference": "docs/network-design-reference.md#ordinary-file-custody"
           },
           {
-            "name": "Group controls remain bound to the exact retained offer, current signed membership and recipient device; group permission never grants private-DM access. A synchronous consent decision reads and authenticates its retained manifest once, preserving legacy verification, fresh retained visibility and read failures. Identical validated durable file-card reservations avoid repeated certificate verification while retaining erasure/conflict checks and pending durability retry.",
+            "name": "Group controls remain bound to the exact retained offer, current signed membership and recipient device; group permission never grants private-DM access. Equal or older signed relay decisions skip group hydration without granting custody. Accepted changes recheck the exact recipient sequence at commit. A synchronous consent decision reads and authenticates its retained manifest once, preserving legacy verification, fresh retained visibility and read failures. Identical validated durable file-card reservations avoid repeated certificate verification while retaining erasure/conflict checks and pending durability retry.",
             "reference": "docs/network-design-reference.md#ordinary-file-custody"
           },
           {
@@ -4748,6 +4753,10 @@
           {
             "name": "Unchanged scoped versions precede historical body access; finite cursor windows bind store, mailbox, arrival incarnation and destructive epoch. A requester can reuse its ready Have selection after response admission only under fresh complete source/authority stamp equality; changed or unknown stamps and unsupported backends prepare afresh, retaining peer-Have closure and per-page/final-send validation.",
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
+          },
+          {
+            "name": "Consecutive full 16-ID retained prefixes avoid individual receives, preserve fresh authority and admit only verified progress. A missing tail still needs its own receive and body GET.",
+            "reference": "docs/performance-requirements.md#participant-mailbox-and-dm-recovery"
           },
           {
             "name": "A bounded FIFO of 2,048 exact mailbox and event mappings survives view eviction. History and selected controls reuse authenticated wrapper mappings while checking current selection, permissions and relay custody. Rotating beyond four heavyweight views preserves bounded completed-upload qualifications; exact current authority and remote destructive identity qualify duplex custody skips. Send-only publication preserves past source dispatch across remote buffer retirement without claiming present custody; an explicit selected target requires fresh HAVE and selectively repairs only that missing event, while failures propagate and changed local source input remains eligible. A selection reconstructed solely for a finished exact confirmation retires after the validated lookup instead of occupying protected unfinished capacity; genuine partial preparation and preexisting incomplete uploads retain their progress protection without fabricated bulk completion. Repeated absent-target confirmations reuse at most 64 runtime-only facts under exact full scope and current completed local history/authority stamps, without warm SQL changes or commits. Each retained scope is at most 256 bytes; unknown versions, incomplete views, missing payloads and errors never establish absence, source changes retry normally, and no absence becomes custody, permission or a durable deletion marker. Genuine retained file requests use a distinct send-only publication-priority namespace and redispatch all signed chunks; receive traversal remains Duplex-only. Cancellation-safe cleanup retains exact admission until a newly ready temporary view retires, while genuine partial and preexisting preparation retain protection; four cancelled ready repairs cannot exhaust unrelated admission.",

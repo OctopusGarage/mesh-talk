@@ -56,29 +56,45 @@ impl ChannelCheckpointStore {
         &self,
         channel: ConversationId,
     ) -> Result<(), LogError> {
-        let queued = self.profile.database().read(|c| {
+        use crate::storage::database::ReadinessReason as Reason;
+        let reason = self.profile.database().read(|c| {
             self.check_account_on(c)?;
-            c.query_row(
-                "SELECT EXISTS(SELECT 1 FROM channel_runtime_work WHERE channel=?1)",
-                [channel.as_bytes().as_slice()],
-                |r| r.get::<_, bool>(0),
-            )
-            .map_err(Into::into)
+            let queued = c
+                .prepare_cached(
+                    "SELECT EXISTS(SELECT 1 FROM channel_runtime_work WHERE channel=?1)",
+                )?
+                .query_row([channel.as_bytes().as_slice()], |r| r.get::<_, bool>(0))?;
+            if queued {
+                return Ok(None);
+            }
+            match self.metadata_prepared_on(c, channel) {
+                Ok(true) => Ok(None),
+                Ok(false) => Ok(Some(0)),
+                Err(LogError::StaleCursor) => Ok(Some(Reason::Stale.mask())),
+                Err(error) => Err(error),
+            }
         })?;
-        if queued {
+        let Some(mut mask) = reason else {
             return Ok(());
+        };
+        if self.profile.database().work_observation_enabled() {
+            // Best-effort explanation only. Never reuse this observation for admission.
+            mask |= self
+                .metadata_readiness_mask(channel)
+                .unwrap_or_else(|_| Reason::Unavailable.mask());
+            self.profile.database().observe_readiness(mask);
         }
-        // A complete current projection can prove the local device never joined.
-        // That path intentionally has no presentation. Reuse only its exact
-        // account/source/count qualification; this conveys no channel admission.
-        let prepared = (|| -> Result<bool, LogError> {
-            let Some(source) = self.source_binding(channel)? else {
-                // An absent source has no demand only when no checkpoint or
-                // cleanup owner exists. Recheck it; never cache the absence.
-                // Keep this query off the ordinary prepared-channel path.
-                return self.profile.database().read(|c| {
-            self.check_account_on(c)?;
-            c.query_row(
+        self.queue_runtime(channel)
+    }
+
+    fn metadata_prepared_on(
+        &self,
+        c: &Connection,
+        channel: ConversationId,
+    ) -> Result<bool, LogError> {
+        let Some(source) = self.current_source_on(c, channel)? else {
+            // No demand only when neither a checkpoint nor cleanup work exists.
+            return c.query_row(
                 "SELECT NOT EXISTS(SELECT 1 FROM event_conversations WHERE domain=?1 AND conversation=?2)
                  AND NOT EXISTS(SELECT 1 FROM channel_runtime_work WHERE channel=?2)
                  AND NOT EXISTS(SELECT 1 FROM channel_current WHERE channel=?2)
@@ -89,41 +105,37 @@ impl ChannelCheckpointStore {
                  AND NOT EXISTS(SELECT 1 FROM channel_dirty WHERE channel=?2)",
                 params![b"MeshPartEventsV1".as_slice(), channel.as_bytes().as_slice()],
                 |row| row.get::<_, bool>(0),
-            ).map_err(Into::into)
-        });
-            };
-            let (stamp, replica) = self.presentation_stamps(&source)?;
-            self.profile.database().read(|c| {
-                self.check_source_on(c, &source)?;
-                c.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM channel_current p JOIN event_conversations e ON e.domain=?1 AND e.conversation=p.channel LEFT JOIN channel_book_metadata m ON m.channel=p.channel WHERE p.channel=?2 AND p.owner_account=?3 AND p.source_job=?4 AND p.source_revision=?5 AND p.next_rank=e.event_count AND (p.known_local=0 OR (m.owner_account=?3 AND m.generation=?6 AND m.job=?4 AND m.stamp=?7 AND m.replica_stamp=?8)))",
-                    params![b"MeshPartEventsV1".as_slice(),channel.as_bytes().as_slice(),self.account.as_slice(),source.job.as_slice(),source.revision,self.generation,stamp,replica],
-                    |r| r.get(0),
-                ).map_err(Into::into)
-            })
-        })();
-        if self.profile.database().work_observation_enabled()
-            && matches!(&prepared, Ok(false) | Err(LogError::StaleCursor))
-        {
-            use crate::storage::database::ReadinessReason as Reason;
-            let mut mask = if matches!(&prepared, Err(LogError::StaleCursor)) {
-                Reason::Stale.mask()
-            } else {
-                0
-            };
-            // Best-effort explanation only; failure cannot affect the original
-            // scheduling decision or turn this observation into admission.
-            mask |= self
-                .metadata_readiness_mask(channel)
-                .unwrap_or_else(|_| Reason::Unavailable.mask());
-            self.profile.database().observe_readiness(mask);
-        }
-        match prepared {
-            Ok(true) => Ok(()),
-            Ok(false) | Err(LogError::StaleCursor) => self.queue_runtime(channel),
-            Err(error) => Err(error),
-        }
+            ).map_err(Into::into);
+        };
+        // A complete projection can establish that this device never joined.
+        // Such a channel intentionally has no presentation.
+        let (stamp, replica) = Self::presentation_stamps_on(c, &source)?;
+        c.prepare_cached(
+            "SELECT EXISTS(
+                SELECT 1 FROM channel_current p
+                JOIN event_conversations e ON e.domain=?1 AND e.conversation=p.channel
+                LEFT JOIN channel_book_metadata m ON m.channel=p.channel
+                WHERE p.channel=?2 AND p.owner_account=?3 AND p.source_job=?4
+                  AND p.source_revision=?5 AND p.next_rank=e.event_count
+                  AND (p.known_local=0 OR (m.owner_account=?3 AND m.generation=?6
+                       AND m.job=?4 AND m.stamp=?7 AND m.replica_stamp=?8)))",
+        )?
+        .query_row(
+            params![
+                b"MeshPartEventsV1".as_slice(),
+                channel.as_bytes().as_slice(),
+                self.account.as_slice(),
+                source.job.as_slice(),
+                source.revision,
+                self.generation,
+                stamp,
+                replica,
+            ],
+            |r| r.get(0),
+        )
+        .map_err(Into::into)
     }
+
     fn metadata_readiness_mask(&self, channel: ConversationId) -> Result<u16, LogError> {
         use crate::storage::database::ReadinessReason as Reason;
         let base = self.profile.database().read(|c| {
@@ -204,32 +216,56 @@ impl ChannelCheckpointStore {
         &self,
         channel: ConversationId,
     ) -> Result<crate::channel::HistoryPolicy, LogError> {
-        let source = self.source_binding(channel)?.ok_or(LogError::StaleCursor)?;
-        let stamp = self.control_stamp(&source)?;
-        self.profile.database().read(|c| {
-            self.check_source_on(c, &source)?;
-            let bytes: Option<Vec<u8>> = c.query_row("SELECT policy FROM channel_history_policy_cache WHERE job=?1 AND channel=?2 AND control_stamp=?3", params![source.job.as_slice(),channel.as_bytes().as_slice(),stamp], |r| r.get(0)).optional()?;
-            bytes.as_deref().and_then(crate::node::join_history::decode_policy).ok_or(LogError::StaleCursor)
-        })
+        let bytes = self.profile.database().read(|c| {
+            self.check_account_on(c)?;
+            let source = self
+                .current_source_on(c, channel)?
+                .ok_or(LogError::StaleCursor)?;
+            let stamp = Self::control_rank_on(c, &source)?;
+            c.prepare_cached(
+                "SELECT policy FROM channel_history_policy_cache
+                 WHERE job=?1 AND channel=?2 AND control_stamp=?3",
+            )?
+            .query_row(
+                params![source.job.as_slice(), channel.as_bytes().as_slice(), stamp],
+                |r| r.get::<_, Vec<u8>>(0),
+            )
+            .optional()
+            .map_err(Into::into)
+        })?;
+        bytes
+            .as_deref()
+            .and_then(crate::node::join_history::decode_policy)
+            .ok_or(LogError::StaleCursor)
     }
+
     fn presentation_stamps(&self, source: &ChannelSource) -> Result<(i64, i64), LogError> {
         self.profile.database().read(|c| {
-            let control = self.control_stamp_on(c, source)?;
-            let replica = c
-                .prepare_cached(super::current::CONTROL_RANK_SQL)?
-                .query_row(
-                    params![
-                        source.job.as_slice(),
-                        source.channel.as_bytes().as_slice(),
-                        crate::eventlog::EventKind::ChannelReplica as i64,
-                    ],
-                    |r| r.get::<_, i64>(0),
-                )
-                .optional()?
-                .unwrap_or(-1);
-            Ok((control, replica))
+            self.check_source_on(c, source)?;
+            Self::presentation_stamps_on(c, source)
         })
     }
+
+    fn presentation_stamps_on(
+        c: &Connection,
+        source: &ChannelSource,
+    ) -> Result<(i64, i64), LogError> {
+        let control = Self::control_rank_on(c, source)?;
+        let replica = c
+            .prepare_cached(super::current::CONTROL_RANK_SQL)?
+            .query_row(
+                params![
+                    source.job.as_slice(),
+                    source.channel.as_bytes().as_slice(),
+                    crate::eventlog::EventKind::ChannelReplica as i64,
+                ],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()?
+            .unwrap_or(-1);
+        Ok((control, replica))
+    }
+
     pub(super) fn save_presentation(
         &self,
         source: &ChannelSource,
@@ -283,13 +319,30 @@ impl ChannelCheckpointStore {
         own: &str,
         channel: ConversationId,
     ) -> Result<bool, LogError> {
-        let Some(source) = self.source_binding(channel)? else {
-            return Ok(false);
-        };
-        let (stamp, replica) = self.presentation_stamps(&source)?;
-        let row=self.profile.database().read(|c| {
-            self.check_source_on(c,&source)?;
-            c.query_row("SELECT state,presentation FROM channel_book_metadata WHERE channel=?1 AND owner_account=?2 AND generation=?3 AND job=?4 AND stamp=?5 AND replica_stamp=?6",params![channel.as_bytes().as_slice(),self.account.as_slice(),self.generation,source.job.as_slice(),stamp,replica],|r|Ok((r.get::<_,Vec<u8>>(0)?,r.get::<_,Vec<u8>>(1)?))).optional().map_err(Into::into)
+        let row = self.profile.database().read(|c| {
+            self.check_account_on(c)?;
+            let Some(source) = self.current_source_on(c, channel)? else {
+                return Ok(None);
+            };
+            let (stamp, replica) = Self::presentation_stamps_on(c, &source)?;
+            c.prepare_cached(
+                "SELECT state,presentation FROM channel_book_metadata
+                 WHERE channel=?1 AND owner_account=?2 AND generation=?3
+                   AND job=?4 AND stamp=?5 AND replica_stamp=?6",
+            )?
+            .query_row(
+                params![
+                    channel.as_bytes().as_slice(),
+                    self.account.as_slice(),
+                    self.generation,
+                    source.job.as_slice(),
+                    stamp,
+                    replica,
+                ],
+                |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?)),
+            )
+            .optional()
+            .map_err(Into::into)
         })?;
         let Some((state, presentation)) = row else {
             return Ok(false);
@@ -349,6 +402,58 @@ mod readiness_tests {
             }
         }
         panic!("presentation fixture did not complete");
+    }
+
+    #[test]
+    fn prepared_channel_reads_each_use_one_fresh_source() {
+        use crate::node::channel::ChannelBook;
+        use crate::storage::database::observations::READ_GUARDS;
+        let fixture = super::super::tests::Fixture::new(0);
+        prepare(&fixture);
+        let store = &fixture.store;
+        let channel = fixture.channel;
+        store.finish_runtime(channel, None).unwrap();
+        let changes = || {
+            store
+                .profile
+                .database()
+                .read(|c| Ok(c.total_changes()))
+                .unwrap()
+        };
+        let before = changes();
+        let mut book = ChannelBook::new();
+        let own = fixture.me.public().user_id();
+        let first = READ_GUARDS.get();
+        store.queue_metadata_runtime(channel).unwrap();
+        let second = READ_GUARDS.get();
+        store.prepared_history_policy(channel).unwrap();
+        let third = READ_GUARDS.get();
+        assert!(
+            store
+                .install_prepared_presentation(&mut book, &own, channel)
+                .unwrap()
+        );
+        let last = READ_GUARDS.get();
+        assert!(book.state(&channel).is_some());
+        assert_eq!(changes(), before);
+        assert_eq!([second - first, third - second, last - third], [1, 1, 1]);
+
+        fixture
+            .log
+            .repository()
+            .unwrap()
+            .drop_conversation(&channel)
+            .unwrap();
+        assert!(matches!(
+            store.prepared_history_policy(channel),
+            Err(LogError::StaleCursor)
+        ));
+        let mut fresh = ChannelBook::new();
+        assert!(matches!(
+            store.install_prepared_presentation(&mut fresh, &own, channel),
+            Err(LogError::StaleCursor)
+        ));
+        assert!(fresh.state(&channel).is_none());
     }
 
     #[test]

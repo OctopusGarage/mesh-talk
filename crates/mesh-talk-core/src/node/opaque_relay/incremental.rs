@@ -282,6 +282,7 @@ const MAX_VIEWS: usize = 4;
 const MAX_RECEIVE_OWNERS: usize = 2;
 const UNFINISHED_IDLE: std::time::Duration = std::time::Duration::from_secs(30);
 const MAX_PENDING: usize = 256;
+const RETAINED_PREFIX_LIMIT: usize = 16;
 const MAX_RESULTS: usize = 64;
 const MAX_UNSELECTED_TARGETS: usize = 64;
 const MAX_UNSELECTED_SCOPE_BYTES: usize = 256;
@@ -1638,7 +1639,6 @@ impl Node {
         &self,
         p: &mut OpaqueMailboxProgress,
     ) -> Result<(), session::SessionError> {
-        const MAX_PREFIX: usize = 16;
         if state(p).incoming.len() < 2 || !self.incremental_receive_allowed(p) {
             return Ok(());
         }
@@ -1651,7 +1651,7 @@ impl Node {
         let ids: Vec<_> = state(p)
             .incoming
             .iter()
-            .take(MAX_PREFIX)
+            .take(RETAINED_PREFIX_LIMIT)
             .take_while(|id| {
                 !receipt.pending.contains(id)
                     && repair_owner.as_ref() != Some(id)
@@ -2852,12 +2852,18 @@ impl Node {
             let before = state(p).incoming.len();
             self.advance_retained_mailbox_prefix(p)?;
             observe.check_preparation(prefix_deadline)?;
+            let advanced = before - state(p).incoming.len();
             if let RoundObservation::Drain(budget) = observe
-                && state(p).incoming.len() < before
+                && advanced != 0
             {
                 budget.admitted();
             }
-            if let Some(id) = state(p).incoming.front().copied() {
+            // A full batch says nothing about the next ID. Give another
+            // possible prefix its own bounded step, interleaved with uploads.
+            // A short prefix or a single tail still needs the scalar path.
+            if (advanced < RETAINED_PREFIX_LIMIT || state(p).incoming.len() == 1)
+                && let Some(id) = state(p).incoming.front().copied()
+            {
                 self.incremental_receive_one(channel, p, id, false, observe)
                     .await?;
                 if let RoundObservation::Drain(budget) = observe
