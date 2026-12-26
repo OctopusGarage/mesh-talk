@@ -30,6 +30,11 @@ impl QueuedSetupComparison {
             return;
         }
         if phase.starts_with("control_task ") {
+            // Each new comparison can import a row without settling its digest.
+            // Issue at most one follow-up per retired child under the setup deadline.
+            if self.task != task {
+                self.requested_settlement = false;
+            }
             self.task = task;
             self.page_finished = false;
             self.terminal_control_page = false;
@@ -228,6 +233,13 @@ async fn queued_setup_retires_wake_replacement_before_arming_the_natural_hold() 
         assert!(!comparison.ready(Some(&lifetime)), "requesting another comparison cannot prove settlement");
         comparison.observe("control_task paired=false protected=false ", task);
         assert!(!comparison.ready(Some(&lifetime)), "a new read invalidates old settlement");
+        let next = Some(tokio::spawn(async { tokio::task::id() }).await.unwrap());
+        comparison.observe("control_task paired=false protected=false ", next);
+        assert!(!comparison.take_unsettled_pull(Some(&lifetime)));
+        comparison.observe("page_end outcome=ok scope=Control completed=true pending=false after=false deferred=false up_to_date=false", next);
+        assert!(comparison.take_unsettled_pull(Some(&lifetime)));
+        assert!(!comparison.take_unsettled_pull(Some(&lifetime)));
+        assert!(!comparison.ready(Some(&lifetime)));
     })
     .await
     .unwrap();
@@ -2209,6 +2221,9 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
                 && reference.account_document_meta(&key) == a.account_document_meta(&key)
         }).await;
         record_b_trace(&causal_trace, clock, "B_setup_receiver_retired", format!("epoch={} requested_revision={b_setup_revision} accepted={:?} task={:?}", hex::encode(b_setup_epoch), b_setup_wake_observed.lock().unwrap().receipt(b_setup_epoch, b_setup_revision), b_readiness.lock().unwrap().task));
+        // Do not start the protected B turn while cold setup still occupies
+        // every socket to B. Admission itself remains with the real scheduler.
+        assert!(reference.sessions.wait_for_peer_socket(&b.identity.public()).await);
         queued_a_wakes_armed.store(true, std::sync::atomic::Ordering::Release);
         // Force the intermittent interference through its real sender. Observe the
         // authenticated receiver and retain the sender until its actual WakeAck.
