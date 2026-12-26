@@ -808,6 +808,7 @@
           "filters": [
             "restored_comparison_repays_the_exact_interrupted_page_through_dispatch",
             "interrupted_control_keeps_resume_priority_only_through_local_deferral",
+            "removing_one_control_peer_clears_only_its_deferred_resume",
             "node::account_documents::sync::group_control_tests::",
             "node::account_group::",
             "node::serving::channel_metadata_wait_tests::",

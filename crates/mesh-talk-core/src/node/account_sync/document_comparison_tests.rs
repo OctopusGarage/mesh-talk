@@ -426,3 +426,36 @@ fn interrupted_control_keeps_resume_priority_only_through_local_deferral() {
     comparisons.retain(&HashSet::new());
     assert!(!comparisons.resume_pending(&key));
 }
+
+#[test]
+fn removing_one_control_peer_clears_only_its_deferred_resume() {
+    use crate::node::account_documents::sync::DocumentSyncCursor as Cursor;
+    let [removed, retained] = [1, 2].map(|id| {
+        DocumentPeer::new(
+            &PublicIdentity {
+                ed25519_pub: [id; 32],
+                x25519_pub: [id + 2; 32],
+            },
+            DocumentLane::Control,
+        )
+    });
+    let requests = HashMap::new();
+    let inputs = ControlInputs::new(&requests, &[]);
+    let mut comparisons = DocumentComparisons::default();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    for key in [&removed, &retained] {
+        let state = comparisons.dispatch(key, &inputs);
+        comparisons.restore(key, state, None, DeviceSyncPolicy::default);
+        let mut resume = comparisons.dispatch(key, &inputs);
+        resume.cursor = Cursor::control_test_deferral(deadline);
+        comparisons.finish(key, resume, None, DeviceSyncPolicy::default());
+        assert!(comparisons.resume_pending(key));
+        assert_eq!(comparisons.deadline(key), Some(deadline));
+    }
+
+    comparisons.remove(&removed);
+    assert!(!comparisons.resume_pending(&removed));
+    assert_eq!(comparisons.deadline(&removed), None);
+    assert!(comparisons.resume_pending(&retained));
+    assert_eq!(comparisons.deadline(&retained), Some(deadline));
+}
