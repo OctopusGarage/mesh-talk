@@ -18,6 +18,9 @@ long-term records.
 The first [native Android experiment](architecture/android-client-design.md)
 should prove two-way chat between two phones without a desktop, gateway or
 internet connection. Evaluate Compose over the shared embedded Rust application.
+Preserve the [desktop visual language](architecture/android-client-design.md#desktop-and-mobile-experience)
+with native touch navigation and measure responsiveness during catch-up.
+Qualify routed chat and post-office delivery independently of the LAN test.
 Keep the paired PWA available and qualify linked-device authority separately
 because native desktop linking transfers the account secret. The
 [readiness checks](requirements/android-client-readiness.md) remain open.

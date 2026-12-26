@@ -36,7 +36,33 @@ for the radio, power and process-lifetime results.
 | Deny local network access, grant it, then revoke it during chat. | History and drafts remain available after unlock. LAN traffic stops on revocation. A later grant resumes discovery once with the same profile. |
 | Lock the phone, rotate repeatedly, force process death and return offline. | No stale screen or alert consumes another user's work. Release multicast locks and callbacks. Restore committed drafts and catch up once after unlock and reconnect. |
 | Invalidate the unlock key, interrupt a write or exhaust storage. | Preserve recoverable files. Report an actionable failure without claiming acceptance, recreating identities or silently resetting the session. |
-| Open two conversations with identical display names. Change font scale, show the keyboard, rotate and press Back. | At 320–400 dp use one pane, accessible touch targets, safe areas and alternatives to hover. Keep the correct draft, scroll anchor and unread state. Return to the conversation list. |
+
+### Phone experience
+
+Run these checks during P1 and P2 against the
+[desktop and mobile design](../architecture/android-client-design.md#desktop-and-mobile-experience).
+
+- **First use.** Give a new tester a fresh install on the test LAN. Observe
+  whether they can find a peer, send a message, explain its status and reply
+  without coaching, network configuration or a desktop pairing step. Record
+  where they hesitate or need help.
+- **Visual consistency.** Capture the same sample list, conversation, reply
+  and pending, confirmed and failed sends on desktop and Android in light,
+  dark and OLED themes. Compare hierarchy, surfaces, bubble direction and
+  status meanings across hosts. Use a separate screenshot baseline per host
+  to catch regressions in layout and clipping.
+- **Touch and accessibility.** At widths of 320–400 dp, open two conversations
+  with identical display names. Increase font size, open the keyboard,
+  rotate and press Back. Verify one pane, touch targets within safe areas,
+  screen reader labels and alternatives to hover. Check the draft, scroll
+  anchor and unread state in each chat.
+- **Responsiveness.** On the same physical phone and populated profile,
+  repeat cold launch, warm resume, opening a chat, typing, scrolling and
+  sending. Repeat while loading history and with an unreachable peer. Record
+  sample count, display refresh rate, missed frames and p95 input-to-display
+  latency for typing and the pending bubble. Check for lost input, jumps
+  and duplicate bubbles. Establish a [baseline](../performance-requirements.md#qualifying-a-measurement)
+  with the first optimized build before setting numerical limits.
 
 Measure time to a usable list, peak memory and bytes read at cold start.
 Compare idle CPU, wakeups, network traffic and battery on the same device
@@ -48,9 +74,17 @@ after work drains. Record remaining gaps alongside the measurements.
 
 ### Qualify extensions independently
 
-- **Office client.** Stop the recipient, confirm encrypted custody, restart
-  the office, then reconnect the recipient. Verify one copy and a separate
-  recipient confirmation. Never start office hosting on the phone.
+- **Routed chat.** Put peers on separate subnets with an allowed route or
+  VPN, no shared multicast and all offices off. Supply a reachable address,
+  verify the peer and exchange replies directly. Remove the route, send to
+  the known peer and confirm the message stays pending. Restore the route
+  and verify one delivery. Repeat with an identity mismatch and require rejection.
+- **Office client.** Block direct peer traffic. Allow both peers to reach
+  one authorized office with directory introductions disabled. Stop the
+  known recipient, confirm encrypted custody, restart the office, then
+  reconnect the recipient. Verify one copy and a separate recipient
+  confirmation. Disable office use and verify that a new send stays
+  pending while the direct path is blocked. Never host an office on the phone.
 - **Linked phone.** Use the [mobile acceptance matrix](mobile-architecture-decisions.md#acceptance-matrix)
   with the enrolling desktop, another account and an independent office.
   Verify the [authority model](../architecture/android-client-design.md#identity-storage-and-device-loss)

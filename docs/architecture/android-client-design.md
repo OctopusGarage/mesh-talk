@@ -6,7 +6,11 @@ internet connection unplugged and every computer and post office off, they can
 find each other, exchange encrypted text and reopen the conversation after a
 restart. The same phone can chat with an existing desktop over the LAN.
 
-This is the first experiment for [the Android request](https://github.com/OctopusGarage/mesh-talk/issues/481).
+The [Android request](https://github.com/OctopusGarage/mesh-talk/issues/481)
+asks for an easy way to install the app. The [follow-up](https://github.com/OctopusGarage/mesh-talk/issues/481#issuecomment-8096991639)
+highlights the desktop look, responsiveness and short learning curve. Use
+those qualities to evaluate the first conversation on a phone.
+
 The existing mobile path is the [paired browser preview](../help/topics/link-devices.md#pair-a-phone-with-the-browser-gateway-preview).
 The proposed Android modules, build and permission flows below still need
 implementation. The [readiness checks](../requirements/android-client-readiness.md)
@@ -34,6 +38,11 @@ eligible office when its paired desktop is offline. Android adds native socket
 access and independent enrollment. Keep the PWA installable and test existing
 browser interoperability when a shared rule changes.
 
+The requester mentioned Android development and testing. Clarify whether
+they chat with teammates, move builds or logs between their own devices,
+or need the same account on both. Ask whether the devices share a LAN.
+Use those answers to prioritize extensions after the first LAN chat.
+
 ### First conversation on a phone
 
 Open the conversation list after unlock. Keep saved conversations usable while
@@ -47,6 +56,39 @@ detail for equal names. Open one conversation at a time and keep its draft
 when Back returns to the list. If a peer disappears while the user types,
 preserve the draft and show the actual send state. A notification may open
 a chat only after unlock and validation of its original account and target.
+
+## Desktop and mobile experience
+
+### Shared design system
+
+Use the [desktop visual system](../../frontend/DESIGN.md) as the reference.
+Keep the warm light and charcoal-green dark surfaces, true-black OLED canvas,
+verdigris accent and distinct incoming and outgoing bubbles. Preserve the
+type hierarchy with scalable system text and monospace identifiers.
+
+Start with the [existing CSS tokens](../../frontend/src/index.css). When
+Compose needs the same values, move only the shared roles into one
+platform-neutral token file and generate CSS variables and Kotlin theme
+values at build time. Preserve existing CSS names. Check role coverage and
+resolved colors in both outputs for each base theme. Keep platform layout,
+touch targets and font scaling in the host. Custom theme packs and syncing
+preferences are separate choices.
+
+| Desktop cue to keep | Phone interaction |
+| --- | --- |
+| Avatar, name, unread emphasis and draft preview | Open the profile from the avatar and the chat from the row. On a narrow screen, Back restores the list position. |
+| Conversation header, reply context and bottom composer | Keep the composer above the keyboard and system insets. Offer reply and message actions through a touch menu and accessible actions. |
+| Presence by the avatar and receipt icons beside the timestamp | Let a tap reveal what each signal means. Pair icons with accessible labels. Only recipient confirmation earns the delivery check. |
+
+### Responsiveness
+
+Show saved conversations as soon as the unlocked profile is ready. Keep
+discovery, history reads and catch-up off the input path. While older pages
+load or a peer disconnects, keep typing, scrolling and Back responsive.
+Show a pending bubble on submission and update it in place as the
+[send progresses](#send-a-message-and-recover-a-lost-result).
+Measure [interaction and delivery separately](../requirements/android-client-readiness.md#phone-experience)
+to distinguish input lag from a slow connection.
 
 ## Why this combination
 
@@ -234,10 +276,26 @@ using a different discovery port needs a matching configuration.
    enters a discovery datagram.
 4. If multicast is filtered, try authorized known endpoints and the existing
    bounded LAN unicast fallback. Respect hidden mode and physical LAN scope.
-   If the access point isolates clients, show that the peer is unreachable.
-   Keep accepted work pending. An explicitly enabled office may take custody
-   under the [office policy](shared-client-office-architecture.md).
+   If the access point isolates clients, show that the direct path is unavailable.
+   Keep accepted work pending until an eligible path becomes available.
    A denial or identity failure must never trigger a route around that decision.
+
+### Beyond one LAN
+
+The first Android test needs only a working LAN. Mesh-Talk supplies no
+default internet relay. Keep route setup out of first use and qualify the
+following [desktop paths](../help/topics/routed-networks.md) independently
+before offering them on Android.
+
+| Situation | Message path |
+| --- | --- |
+| Peers can reach each other over an existing route or VPN | Local multicast may stop at the subnet boundary. Try an authorized remote address with [routed discovery](../network/routed-network-discovery.md), verify the peer and chat directly over encrypted TCP. No post office is required. |
+| Peers cannot connect directly or are online at different times | Both sides can opt into a reachable [post office](../help/topics/post-offices.md) run by a user or their team. It can hold encrypted messages for later pickup. Trusted, connected offices can also bridge sites. Custody and recipient confirmation remain separate. |
+| Neither path is available | Keep accepted messages pending. Explain how to reconnect. Mesh-Talk cannot connect isolated networks on its own. |
+
+Use an explicit endpoint for the first routed test. Desktop VPN inventory
+commands are outside the APK. Keep discovery through an office independent
+of permission to send or receive through it.
 
 ### Android network adapter
 
