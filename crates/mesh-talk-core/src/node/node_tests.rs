@@ -9529,7 +9529,7 @@ async fn two_nodes_transfer_a_file_in_a_channel() {
         .find(|p| p.public == bob_node.identity.public())
         .unwrap();
     let mut channel_connection = alice_node
-        .privacy_sync_dial(sender.addr, &sender.public)
+        .fixture_sync_dial(sender.addr, &sender.public)
         .await
         .unwrap();
     let receive_store = alice_node.pull_sync_store(&sender.public);

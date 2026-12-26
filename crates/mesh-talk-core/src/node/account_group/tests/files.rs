@@ -1886,6 +1886,7 @@ async fn file_result_roundtrip(mode: u8) {
     );
     let prepare_observed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let mut preparation_progress = None;
+    let mut retirement = None;
     if mode == 1 || mode == 2 {
         let original = source.log.lock().unwrap().events(&file).unwrap()[0].clone();
         assert!(original.verify_integrity() && original.verify_signature());
@@ -1897,20 +1898,12 @@ async fn file_result_roundtrip(mode: u8) {
             ));
         } else {
             let weak = Arc::downgrade(&fresh);
-            let observed = prepare_observed.clone();
+            let (closed, receipt) = tokio::sync::oneshot::channel();
+            retirement = Some(receipt);
             fresh.media.before_prepare_for_test(Box::new(move || {
                 let node = weak.upgrade().unwrap();
-                observed.store(
-                    if node.delivery.try_lock().is_ok() {
-                        1
-                    } else {
-                        2
-                    },
-                    std::sync::atomic::Ordering::SeqCst,
-                );
-                if mode == 2 {
-                    node.runtime_work.close();
-                }
+                node.runtime_work.close();
+                let _ = closed.send(tokio::time::Instant::now());
             }));
         }
     }
@@ -2076,23 +2069,23 @@ async fn file_result_roundtrip(mode: u8) {
         peer_runtimes.push(runtime);
     }
     assert!(retry.primary_event.is_none() || retry.primary_event == Some(event_id));
-    if mode == 2 {
-        tokio::time::timeout(Duration::from_secs(8), async {
-            while prepare_observed.load(std::sync::atomic::Ordering::SeqCst) == 0 {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .unwrap_or_else(|_| {
-            panic!(
-                "{} workers={:?}",
-                file_result_timeout_stage(&fresh, &source, &account, id, file),
-                retry_trace.lock().unwrap().workers
-            )
-        });
-        tokio::time::timeout(Duration::from_secs(2), fresh.runtime_work.drain())
+    if let Some(receipt) = retirement {
+        // The real transfer can need the worker's 10s backoff before preparation.
+        // Charge only admitted work after close to the retirement deadline.
+        let closed_at = super::functional_account_convergence(receipt)
             .await
-            .unwrap();
+            .unwrap_or_else(|_| {
+                panic!(
+                    "{} workers={:?}",
+                    file_result_timeout_stage(&fresh, &source, &account, id, file),
+                    retry_trace.lock().unwrap().workers
+                )
+            })
+            .expect("cache preparation must close the runtime before retirement");
+        assert!(fresh.runtime_work.is_closed());
+        tokio::time::timeout_at(closed_at + Duration::from_secs(2), fresh.runtime_work.drain())
+            .await
+            .expect("retired file work must drain within two seconds of close");
         assert!(
             !fresh.media.contains(file),
             "retired preparation cannot publish managed bytes"

@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -131,6 +131,27 @@ test("the macOS collector compresses and verifies real DMGs before checksumming"
     run("collect");
     assert.ok(statSync(output).size < statSync(source).size);
     assert.match(execFileSync("hdiutil", ["imageinfo", output], { encoding: "utf8" }), /Format:\s+ULFO/);
+    const mount = join(root, "mounted");
+    mkdirSync(mount);
+    execFileSync("hdiutil", ["attach", output, "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", mount]);
+    try {
+      assert.equal(readlinkSync(join(mount, "Applications")), "/Applications");
+      const store = readFileSync(join(mount, ".DS_Store"));
+      assert.ok(store.includes("{{180, 150}, {660, 400}}"));
+      assert.ok(store.includes("/.background.tiff"));
+      for (const x of [166, 494]) {
+        const point = Buffer.alloc(8);
+        point.writeUInt32BE(x);
+        point.writeUInt32BE(210, 4);
+        assert.ok(store.includes(point), `missing icon at ${x},210`);
+      }
+      const info = spawnSync("tiffutil", ["-info", join(mount, ".background.tiff")], { encoding: "utf8" });
+      assert.equal(info.status, 0);
+      assert.match(info.stdout + info.stderr, /Image Width: 660 Image Length: 400/);
+      assert.match(info.stdout + info.stderr, /Image Width: 1320 Image Length: 800/);
+    } finally {
+      execFileSync("hdiutil", ["detach", mount]);
+    }
     run("checksums");
     execFileSync("shasum", ["-a", "256", "-c", "SHA256SUMS"], { cwd: join(root, "release"), stdio: "pipe" });
     const original = readFileSync(source);

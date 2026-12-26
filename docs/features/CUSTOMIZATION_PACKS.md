@@ -499,7 +499,10 @@ Mesh Talk. Application bundles and the system tray keep their bundled icons.
 
 ### Built-in defaults on macOS
 
-Every macOS source, Stable and Nightly app bundle includes **Classic**, **Glacier**, **Aurora**, **Obsidian**, **Sorbet** and **Pearl** under **Default app icon**.
+Every macOS source, Stable and Nightly app bundle includes **Classic**, **Glacier**, **Aurora**, **Obsidian**, **Sorbet**, **Pearl** and **Pine** under **Default app icon**.
+
+<img src="../../frontend/src/assets/default-icons/classic.png" width="56" height="56" alt="Classic"> <img src="../../frontend/src/assets/default-icons/glacier.png" width="56" height="56" alt="Glacier"> <img src="../../frontend/src/assets/default-icons/aurora.png" width="56" height="56" alt="Aurora"> <img src="../../frontend/src/assets/default-icons/graphite.png" width="56" height="56" alt="Obsidian"> <img src="../../frontend/src/assets/default-icons/sorbet.png" width="56" height="56" alt="Sorbet"> <img src="../../frontend/src/assets/default-icons/pearl.png" width="56" height="56" alt="Pearl"> <img src="../../frontend/src/assets/default-icons/pine.png" width="56" height="56" alt="Pine">
+
 Each Launchpad tile centers its artwork within 81.25% of the icon canvas.
 The desktop app atomically saves the preset in its existing
 `default-app-icon.json` and posts a distributed notification. The signed
@@ -514,7 +517,7 @@ artwork continue to use their existing theme owner. The plug-in performs no
 work on an idle timer. Earlier preview selections use the same preference.
 
 Obsidian retains the stored Graphite identifier so existing selections carry forward.
-The standard Tauri `beforeBundleCommand` prepares the six images, launcher icon
+The standard Tauri `beforeBundleCommand` prepares the seven images, launcher icon
 and architecture-matched Dock plug-in through the existing icon packager. Tauri
 copies the prepared files into `Contents` before sealing the app or creating its
 DMG and updater payload. Local source builds need Python 3.9 or newer, Xcode

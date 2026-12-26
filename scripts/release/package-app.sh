@@ -31,10 +31,25 @@ create_dmg() (
   mkdir -p "$bundle/dmg"
   staging=$(mktemp -d)
   trap 'rm -rf -- "$staging"' EXIT
-  ditto "$bundle/macos/mesh-talk.app" "$staging/mesh-talk.app"
-  ln -s /Applications "$staging/Applications"
-  hdiutil create -format UDRO -fs HFS+ -volname "Mesh Talk" -srcfolder "$staging" \
-    -ov "$bundle/dmg/mesh-talk_${VERSION:?missing version}_$arch.dmg"
+  local assets
+  assets=$(dirname "${BASH_SOURCE[0]}")
+  python3 -m pip install --disable-pip-version-check --no-deps --only-binary=:all: \
+    --require-hashes --target "$staging/tools" -r "$assets/dmg-requirements.txt"
+  mkdir "$staging/root" "$staging/mount"
+  ditto "$bundle/macos/mesh-talk.app" "$staging/root/mesh-talk.app"
+  ln -s /Applications "$staging/root/Applications"
+  rsvg-convert -o "$staging/bg.png" "$assets/dmg-background.svg"
+  rsvg-convert -z 2 -o "$staging/bg@2x.png" "$assets/dmg-background.svg"
+  tiffutil -cathidpicheck "$staging/bg.png" "$staging/bg@2x.png" -out "$staging/root/.background.tiff"
+
+  # Finder aliases need the final volume and file IDs, not those of the staging directory.
+  hdiutil create -format UDRW -fs HFS+ -volname "Mesh Talk" -srcfolder "$staging/root" "$staging/layout.dmg"
+  hdiutil attach "$staging/layout.dmg" -nobrowse -noautoopen -mountpoint "$staging/mount"
+  trap 'hdiutil detach "$staging/mount" && rm -rf -- "$staging"' EXIT
+  PYTHONPATH="$staging/tools" python3 -B "$assets/dmg-layout.py" "$staging/mount"
+  hdiutil detach "$staging/mount"
+  trap 'rm -rf -- "$staging"' EXIT
+  hdiutil convert "$staging/layout.dmg" -format UDRO -o "$bundle/dmg/mesh-talk_${VERSION:?missing version}_$arch.dmg" -ov
 )
 
 collect_dmg() (
@@ -50,6 +65,11 @@ collect_dmg() (
   mkdir "$staging/mount"
   hdiutil attach "$selected" -readonly -nobrowse -mountpoint "$staging/mount"
   trap 'hdiutil detach "$staging/mount" && rm -rf -- "$staging"' EXIT
+  if [[ ! -s "$staging/mount/.DS_Store" || ! -s "$staging/mount/.background.tiff" ||
+        "$(readlink "$staging/mount/Applications")" != /Applications ]]; then
+    echo "Incomplete Finder installer layout" >&2
+    return 1
+  fi
   verify_macos_app "$staging/mount/mesh-talk.app"
   hdiutil detach "$staging/mount"
   trap 'rm -rf -- "$staging"' EXIT

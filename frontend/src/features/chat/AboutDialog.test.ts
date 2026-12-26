@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import "@/lib/i18n";
+import mark from "@/assets/default-icons/mark.svg";
 
 const { openUrl } = vi.hoisted(() => ({ openUrl: vi.fn(async () => {}) }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl }));
@@ -63,7 +64,9 @@ it("loads local notices on request, retries failures, and returns focus to About
       dialog().querySelector('img[alt="Ball Talk"]')?.getAttribute("src"),
     ).toBe("data:image/png;base64,YQ==");
     await act(async () => useAppBrand.setState({ text: null, png: null }));
-    expect(dialog().querySelector('svg[aria-label="Mesh-Talk"]')).toBeTruthy();
+    expect(
+      dialog().querySelector('img[alt="Mesh-Talk"]')?.getAttribute("src"),
+    ).toBe(mark);
     expect(fetchLocal).not.toHaveBeenCalled();
     await click(button("Licenses and notices"));
     expect(dialog().querySelector('[role="alert"]')).toBeTruthy();
