@@ -1444,6 +1444,9 @@
             "unchanged_unreachable_destination_paces_repair_but_new_demand_is_immediate",
             "historical_route_probes_leave_capacity_for_healthy_foreground_sync",
             "private_probe_connect_stall_finishes_before_round_cancellation",
+            "node::privacy_runtime::tests::dial_deadline_",
+            "adaptive_exchange_",
+            "node::opaque_relay::drain_budget_tests::",
             "dm_flush_skips_cached_recipient_after_relay_only_discovery",
             "mailbox_admission_diagnostics_classify_without_retaining_payloads",
             "historical_authentication_failures_are_paced_across_callers_and_fresh_discovery_recovers",
@@ -1603,7 +1606,7 @@
             "reference": "docs/network-design-reference.md#session-reuse-contract"
           },
           {
-            "name": "Ordinary and Control dials share one twenty-second deadline across privacy/authentication admission, TCP capacity and all candidate routes; cancellation releases the disclosure gate, authentication lease and sockets. Aggregate admission/dial expiry stays distinct from a remote Noise timeout and cannot authorize Wake recovery.",
+            "name": "Ordinary and Control dials share one twenty-second deadline across privacy/authentication admission, TCP capacity and all candidate routes. Check deadlines before resuming ready work. Control extensions keep the original start. Cancellation releases the disclosure gate, authentication lease and sockets. Aggregate expiry cannot authorize Wake recovery or teach the route a remote timeout.",
             "reference": "docs/network-design-reference.md#session-reuse-contract"
           },
           {
@@ -4824,7 +4827,7 @@
             "reference": "docs/ARCHITECTURE.md#operational-logging-and-diagnostic-exports"
           },
           {
-            "name": "Local desktop work summaries bound site cardinality and report independent write and latency rankings without paths, payloads or SQL text.",
+            "name": "Local desktop work summaries bound site cardinality and report independent write and latency rankings without paths, payloads or SQL text. Keep optional thread CPU time with the same longest slow hold and count final local dial cancellations separately from remote failures.",
             "reference": "docs/ARCHITECTURE.md#operational-logging-and-diagnostic-exports"
           },
           {

@@ -2048,6 +2048,15 @@ when that subset covers all selected IDs and there are no staged invitations.
 Keep the receiver checkpoint token independent. Never infer export permission
 from a receiver index or matching counts across different selections.
 
+## Check network deadlines before resuming a suspended turn
+
+The route timing owner checks the clock before each poll. A timer and a
+socket can become ready together after a scheduling delay. Recheck any
+earned extension before resuming a control exchange or mailbox drain.
+Keep whole-dial cancellation distinct from endpoint failure, and preserve
+already completed business commits. See the
+[session reuse contract](network-design-reference.md#session-reuse-contract).
+
 ## Use introduction distance as a relay ranking hint
 
 A targeted exchange uses the known correspondent's fresh directory distance

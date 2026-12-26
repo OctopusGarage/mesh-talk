@@ -516,6 +516,10 @@ both local expiry and a slow remote response with `drain_budget_tests`.
 When a suspended future and its timer are both ready, check the deadline
 before polling work that can dispatch another request. Exercise the late
 poll explicitly with a paused clock and preserve any earlier renewal.
+Use the route timing owner's `poll_before` for deadline-bound network turns.
+Keep the original start when a control budget grows. Whole-dial expiry must
+drop queued routes without attributing a remote timeout or initiating a new
+connection. Exercise both outcomes with the `dial_deadline_` regressions.
 Include first and retry GETs after local binding checks. Verify zero remote
 body reads on expiry and one on recovery in
 `incremental_receive_batches_retained_prefix_and_fetches_new_tail`.

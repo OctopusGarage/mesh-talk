@@ -10,6 +10,143 @@ use tokio::{net::TcpListener, sync::mpsc};
 const DEADLINE: Duration = Duration::from_secs(3);
 
 #[tokio::test(start_paused = true)]
+async fn dial_deadline_does_not_resume_a_ready_connect_after_its_limit() {
+    for (budget, seconds) in [
+        (ConnectBudget::HistoricalProbe, 8),
+        (ConnectBudget::SlowRetry, 4),
+    ] {
+        let polls = std::cell::Cell::new(0);
+        let connect = budget.connect(std::future::poll_fn(|_| {
+            polls.set(polls.get() + 1);
+            if polls.get() == 1 {
+                std::task::Poll::Pending
+            } else {
+                std::task::Poll::Ready(Ok(()))
+            }
+        }));
+        tokio::pin!(connect);
+        assert!(futures_util::poll!(&mut connect).is_pending());
+        tokio::time::advance(Duration::from_secs(seconds)).await;
+        assert_eq!(connect.await.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert_eq!(polls.get(), 1);
+        budget.connect(async { Ok(()) }).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn dial_deadline_skips_late_admission_and_allows_a_fresh_handshake() {
+    let dir = tempfile::tempdir().unwrap();
+    let (alice, _) = node(&dir.path().join("alice"));
+    let (bob, _) = node(&dir.path().join("bob"));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let expected = bob.identity.public();
+    let connects = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    *alice.account_client_test_hook.lock().unwrap() = Some(Arc::new({
+        let connects = connects.clone();
+        move |_, phase| {
+            if phase == "dial_tcp_connect_begin" {
+                connects.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }));
+    let writer = alice.privacy.gate.write().await;
+    tokio::time::pause();
+    let dial = alice.privacy_dial(address, &expected);
+    tokio::pin!(dial);
+    assert!(futures_util::poll!(&mut dial).is_pending());
+    tokio::time::advance(super::route_timing::MAX_AUTHENTICATION_DEADLINE).await;
+    drop(writer);
+    assert!(matches!(
+        dial.await,
+        Err(TransportError::Noise(message)) if message == "dial deadline exceeded"
+    ));
+    assert_eq!(connects.load(Ordering::Relaxed), 0);
+    assert!(alice.privacy.gate.try_write().is_ok());
+    tokio::time::resume();
+    let (client, server) = tokio::time::timeout(DEADLINE, async {
+        tokio::join!(alice.privacy_dial(address, &expected), async {
+            let (stream, _) = listener.accept().await.unwrap();
+            bob.privacy_accept(stream).await
+        })
+    })
+    .await
+    .unwrap();
+    assert_eq!(client.unwrap().peer_identity(), &expected);
+    assert_eq!(server.unwrap().peer_identity(), &alice.identity.public());
+    assert_eq!(connects.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn dial_deadline_rechecks_control_budget_before_late_dispatch() {
+    let dir = tempfile::tempdir().unwrap();
+    let (alice, _) = node(dir.path());
+    let remote = DeviceIdentity::generate().public();
+    let address = "127.0.0.1:47479".parse().unwrap();
+    alice
+        .preferred_routes
+        .lock()
+        .unwrap()
+        .insert(remote.user_id(), address);
+    for elapsed in [16, 60] {
+        let (send, ready) = tokio::sync::oneshot::channel();
+        let dispatched = std::cell::Cell::new(false);
+        let op = alice.adaptive_control_timeout(&remote, async {
+            ready.await.unwrap();
+            dispatched.set(true);
+        });
+        tokio::pin!(op);
+        assert!(futures_util::poll!(&mut op).is_pending());
+        if elapsed == 16 {
+            // The new measurement arrived while this control operation slept.
+            alice
+                .sessions
+                .authentication_succeeded(&remote, address, Duration::from_secs(8));
+        }
+        send.send(()).unwrap();
+        tokio::time::advance(Duration::from_secs(elapsed)).await;
+        assert_eq!(op.await.is_some(), elapsed == 16);
+        assert_eq!(dispatched.get(), elapsed == 16);
+    }
+}
+
+#[tokio::test]
+async fn dial_deadline_distinguishes_route_expiry_from_whole_dial_cancellation() {
+    let dir = tempfile::tempdir().unwrap();
+    let (alice, _) = node(dir.path());
+    for (seconds, reason) in [
+        (11, DialFailure::RemoteTimeout),
+        (54, DialFailure::DialDeadline),
+    ] {
+        let remote = DeviceIdentity::generate().public();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let original = alice.sessions.authentication_timeout(&remote, address);
+        let dial = alice.privacy_dial(address, &remote);
+        tokio::pin!(dial);
+        // Establish real TCP but never reply to the client's handshake.
+        let (_stalled, _) = tokio::select! {
+            result = &mut dial => panic!("dial ended before accept, ok={}", result.is_ok()),
+            accepted = tokio::time::timeout(DEADLINE, listener.accept()) => accepted.unwrap().unwrap(),
+        };
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(seconds)).await;
+        let Err(error) = dial.await else {
+            panic!("expired dial admitted");
+        };
+        tokio::time::resume();
+        assert_eq!(DialFailure::classify(&error), Some(reason));
+        let learned = alice.sessions.authentication_timeout(&remote, address);
+        if reason == DialFailure::RemoteTimeout {
+            assert!(learned > original);
+        } else {
+            assert_eq!(learned, original);
+        }
+        assert!(alice.privacy.gate.try_write().is_ok());
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn private_probe_connect_stall_finishes_before_round_cancellation() {
     use super::session_pool::HistoricalPacing::{Speculative, Standard};
     let round = crate::node::transport::HANDSHAKE_TIMEOUT;

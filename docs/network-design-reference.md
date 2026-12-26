@@ -4175,6 +4175,14 @@ commit, so a completed privacy change cannot be followed by an old attempt's
 identity disclosure. Cancellation drops all racing sockets, their permits and
 the authentication lease before releasing the gate.
 
+On a delayed wake, check the deadline before resuming a dial, a shorter
+TCP probe or a handshake. A ready socket cannot grant another turn after
+expiry. Check again after synchronous route preparation before starting
+TCP or Noise. The original whole-dial deadline takes precedence when it
+coincides with a route deadline. An active poll can still block past its
+deadline. A control exchange can use an increased allowance only from its
+original start, including when work and the previous timer wake together.
+
 Discovery owns each visibility guard together with its UDP operation. One second
 bounds the complete announcement or routed probe, including guard acquisition;
 socket backpressure cannot retain the guard indefinitely. A timeout cancels the

@@ -313,16 +313,8 @@ impl DrainBudget {
             if self.hard <= tokio::time::Instant::now() {
                 return Err(DrainExpiry::Yield);
             }
-            // timeout_at polls its inner future first. If both are ready after
-            // scheduler delay, recheck progress before resuming any network IO.
             let until = deadline.min(self.hard);
-            let guarded = std::future::poll_fn(|cx| {
-                if tokio::time::Instant::now() >= until {
-                    return std::task::Poll::Ready(None);
-                }
-                attempt.as_mut().poll(cx).map(Some)
-            });
-            if let Ok(Some(result)) = tokio::time::timeout_at(until, guarded).await {
+            if let Some(result) = super::route_timing::poll_before(until, attempt.as_mut()).await {
                 return Ok(result);
             }
         }

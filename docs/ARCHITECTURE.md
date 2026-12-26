@@ -3133,6 +3133,10 @@ includes it. A late return can reflect a delayed poll or synchronous work.
 These fields contain no endpoint or account identifiers. The background
 summary retains one sample and counters for five minutes between reports.
 Interactive attempts report separately.
+The sparse `dial_deadline` host counter records final outgoing dial
+cancellations at the shared deadline or after local work overran an
+admitted poll. These do not establish remote failure. They can interrupt
+an attempt before it contributes a slow-authentication summary.
 
 At startup the logger attempts to remove its own volumes older than seven days.
 Failed file logger initialization emits a fixed stderr diagnostic. A renderer
@@ -3285,6 +3289,11 @@ release. Its sanitized site, owner, wait, hold, optional commit and release
 times belong to that same operation. Commit is included in hold. An absent
 commit means there was no separately timed commit. Wall time includes
 scheduling delays and does not by itself identify disk latency.
+On macOS and Linux, optional `thread_cpu_us` counts CPU time on the
+connection holder during the same synchronous callback, excluding the
+initial lock wait and release. Omit it when either clock sample is
+unavailable. A large gap between hold and CPU time can reflect blocking
+or descheduling. It does not identify the resource that caused a wait.
 `profile_reused` and `profile_appended` count successful local publication
 lookups and new appends per device and payload. Each successful new
 append also records one cause. `profile_no_hint` means no matching sender

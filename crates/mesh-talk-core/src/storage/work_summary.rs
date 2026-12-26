@@ -12,6 +12,7 @@ use std::{
 
 const INTERVAL: Duration = Duration::from_secs(30);
 const LIMIT: usize = 1024;
+const SLOW_HOLD: Duration = Duration::from_millis(100);
 static COLLECTOR: OnceLock<Collector> = OnceLock::new();
 
 struct Collector {
@@ -164,6 +165,7 @@ struct SlowHold {
     owner: DbOwner,
     wait_us: u64,
     held_us: u64,
+    thread_cpu_us: Option<u64>,
     commit_us: Option<u64>,
     release_us: u64,
 }
@@ -223,7 +225,7 @@ impl Window {
             .longest_commit_us
             .max(sample.commit_us.unwrap_or_default());
         self.longest_release_us = self.longest_release_us.max(sample.release_us);
-        if sample.held_us >= 100_000
+        if u128::from(sample.held_us) >= SLOW_HOLD.as_micros()
             && self
                 .slow_hold
                 .as_ref()
@@ -492,6 +494,7 @@ impl fmt::Display for Summary {
             ),
             ("slow_handshake", w.work[Activity::SlowHandshake as usize]),
             ("slow_connect", w.work[Activity::SlowConnect as usize]),
+            ("dial_deadline", w.work[Activity::DialDeadline as usize]),
             (
                 "slow_retry_expired",
                 w.work[Activity::SlowRetryExpired as usize],
@@ -578,6 +581,9 @@ impl fmt::Display for Summary {
                 " slow_hold=[{} owner={} wait_us={} held_us={}",
                 h.site, OWNER_NAMES[h.owner as usize], h.wait_us, h.held_us
             )?;
+            if let Some(cpu) = h.thread_cpu_us {
+                write!(f, " thread_cpu_us={cpu}")?;
+            }
             if let Some(commit) = h.commit_us {
                 write!(f, " commit_us={commit}")?;
             }
@@ -794,6 +800,7 @@ pub(crate) enum Activity {
     SlowCachedConnect,
     SlowHandshake,
     SlowConnect,
+    DialDeadline,
     SlowRetryExpired,
     GroupProbeRetry,
     GroupDialTimeout,
@@ -896,10 +903,35 @@ thread_local! {
     pub(crate) static LAST_SITE: std::cell::Cell<Option<&'static Location<'static>>> = const { std::cell::Cell::new(None) };
 }
 
+// The database callback is synchronous. Both samples run on the thread
+// holding the connection, without identifying the thread or the account.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn thread_cpu() -> Option<Duration> {
+    let mut time = std::mem::MaybeUninit::<libc::timespec>::uninit();
+    // SAFETY: clock_gettime writes one timespec to this aligned local on
+    // success. The pointer never escapes and a failed call is not read.
+    let value = unsafe {
+        if libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, time.as_mut_ptr()) != 0 {
+            return None;
+        }
+        time.assume_init()
+    };
+    Some(Duration::new(
+        value.tv_sec.try_into().ok()?,
+        value.tv_nsec.try_into().ok()?,
+    ))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+fn thread_cpu() -> Option<Duration> {
+    None
+}
+
 pub(super) struct Measurement {
     site: Site,
     start: Instant,
     wait_us: u64,
+    cpu_start: Option<Duration>,
 }
 impl Measurement {
     #[track_caller]
@@ -915,6 +947,7 @@ impl Measurement {
             },
             start: Instant::now(),
             wait_us: 0,
+            cpu_start: None,
         })
     }
     pub(super) fn acquired(mut self) -> Self {
@@ -924,14 +957,24 @@ impl Measurement {
             .as_micros()
             .min(u64::MAX as u128) as u64;
         self.start = acquired;
+        self.cpu_start = thread_cpu();
         self
+    }
+    pub(super) fn releasing(&self) -> (Instant, Option<u64>) {
+        let release = Instant::now();
+        let cpu = self
+            .cpu_start
+            .filter(|_| release.duration_since(self.start) >= SLOW_HOLD)
+            .and_then(|start| thread_cpu()?.checked_sub(start))
+            .and_then(|elapsed| elapsed.as_micros().try_into().ok());
+        (release, cpu)
     }
     pub(super) fn finish(
         self,
         rows: u64,
         pages: Option<u64>,
         commit: Option<Duration>,
-        release: Instant,
+        (release, thread_cpu_us): (Instant, Option<u64>),
     ) {
         let end = Instant::now();
         let us = end
@@ -954,6 +997,7 @@ impl Measurement {
                     owner: DbOwner::current(),
                     wait_us: self.wait_us,
                     held_us,
+                    thread_cpu_us,
                     commit_us,
                     release_us,
                 });
@@ -985,6 +1029,29 @@ mod tests {
     }
 
     #[test]
+    fn slow_hold_cpu_clock_excludes_queue_time_and_omits_unavailable_samples() {
+        let mut m = Measurement {
+            site: Site {
+                file: "test.rs",
+                line: 1,
+            },
+            start: Instant::now() - Duration::from_secs(1),
+            wait_us: 0,
+            cpu_start: None,
+        }
+        .acquired();
+        assert!(m.wait_us >= 1_000_000);
+        // Move the hold boundary without sleeping or relying on scheduler speed.
+        m.start -= SLOW_HOLD;
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        assert!(m.releasing().1.is_some());
+        m.cpu_start = Some(Duration::MAX);
+        assert!(m.releasing().1.is_none());
+        m.cpu_start = None;
+        assert!(m.releasing().1.is_none());
+    }
+
+    #[test]
     fn slow_hold_keeps_one_operation_together_and_resets() {
         let now = Instant::now();
         let mut w = Window::new(now);
@@ -996,6 +1063,7 @@ mod tests {
             owner: DbOwner::Mailbox,
             wait_us: line.into(),
             held_us,
+            thread_cpu_us: (line != 5).then_some(u64::from(line) * 100),
             commit_us,
             release_us,
         };
@@ -1007,7 +1075,7 @@ mod tests {
         w.observe_hold(sample(4, 150_000, Some(120_000), 800_000));
         let text = w.take_due(now + INTERVAL).unwrap().to_string();
         assert!(text.contains(
-            "slow_hold=[sync.rs:3 owner=mailbox wait_us=3 held_us=200000 commit_us=10 release_us=3]"
+            "slow_hold=[sync.rs:3 owner=mailbox wait_us=3 held_us=200000 thread_cpu_us=300 commit_us=10 release_us=3]"
         ));
         assert!(text.contains("commit_max_us=120000 release_max_us=800000"));
         assert!(!text.contains("private"));
@@ -1302,6 +1370,7 @@ mod tests {
         w.work[Activity::GroupCompleteZero as usize] = 7;
         w.work[Activity::HistoryMissing as usize] = 2;
         w.work[Activity::SlowHandshake as usize] = 1;
+        w.work[Activity::DialDeadline as usize] = 2;
         w.work[Activity::PublicationMissing as usize] = 1;
         w.publication_rejections[PublicationRejection::Envelope as usize] = 1;
         w.publication_rejections[PublicationRejection::Epoch as usize] = 1;
@@ -1317,6 +1386,7 @@ mod tests {
         assert!(text.contains("publication_reject_envelope=1 publication_reject_epoch=1"));
         assert!(!text.contains("publication_reject_body="));
         assert!(text.contains("history_missing=2 slow_handshake=1"));
+        assert!(text.contains("dial_deadline=2"));
         assert!(text.contains("drain_yielded=2 drain_success=1 drain_timeout=0"));
         assert!(text.contains("drain_failed=0"));
         assert!(text.contains("drain_capacity=3 drain_stale=4 drain_watch_error=5"));

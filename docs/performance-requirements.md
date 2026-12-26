@@ -769,6 +769,13 @@ owns the process-exit, recovery-order and capacity regressions.
 
 ### Local storage under mixed load
 
+Only the installed desktop work collector samples the current thread's CPU
+clock on supported hosts. Read it once on acquisition and again only for
+holds of at least 100 ms. Retain one correlated slow sample in the existing
+window. Add no task, timer, SQL statement or thread identifier. Exercise
+`slow_hold_keeps_one_operation_together_and_resets` and compare collection
+cost separately from wall time on a loaded host.
+
 Group display and account maintenance read the source and raw destructive
 revisions in one snapshot. Each repository can retain one pair under the
 existing committed MAIN version and source epoch. Unknown evidence or a busy

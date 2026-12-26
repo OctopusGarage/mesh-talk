@@ -600,7 +600,9 @@ impl EncryptedDatabase {
         if changed {
             self.source_epoch.fetch_add(1, Ordering::Release);
         }
-        let release = measurement.as_ref().map(|_| std::time::Instant::now());
+        let release = measurement
+            .as_ref()
+            .map(super::work_summary::Measurement::releasing);
         drop(connection);
         // Legacy read closures can perform auto-committed writes, even before
         // returning an error. Conservatively invalidate rather than lose them.
@@ -813,7 +815,9 @@ impl EncryptedDatabase {
                         self.source_epoch.fetch_add(1, Ordering::Release);
                     }
                     // Observation/logging never retain the durable connection owner.
-                    let release = measurement.as_ref().map(|_| std::time::Instant::now());
+                    let release = measurement
+                        .as_ref()
+                        .map(super::work_summary::Measurement::releasing);
                     drop(connection);
                     if source_changed {
                         self.source_changes
