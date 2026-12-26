@@ -65,10 +65,9 @@ a {
   letter-spacing: -0.025em;
   white-space: nowrap;
 }
-.brand svg {
+.brand img {
   width: 27px;
   height: 27px;
-  color: var(--signal);
 }
 .nav__links {
   display: flex;
@@ -1525,7 +1524,7 @@ button:disabled {
     font-size: 0.95rem;
     gap: 8px;
   }
-  .nav .brand svg {
+  .nav .brand img {
     width: 23px;
     height: 23px;
   }
@@ -1586,15 +1585,6 @@ button:disabled {
     width: 7.5em;
   }
 }
-@media (max-width: 360px) {
-  .nav .brand svg {
-    display: none;
-  }
-  .nav .brand {
-    font-size: 0.9rem;
-  }
-}
-
 .landing-languages {
   display: flex;
   flex-wrap: wrap;
@@ -2468,7 +2458,7 @@ button:disabled {
 }
 @media(max-width:379px){
   .nav .brand { font-size:0; gap:0; }
-  .nav .brand svg { width:29px; height:29px; }
+  .nav .brand img { width:29px; height:29px; }
 }
 .nav .language-control[data-short] { position:relative; }
 .nav .language-control[data-short]::after {

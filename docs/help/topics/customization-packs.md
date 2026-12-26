@@ -42,6 +42,11 @@ Open **Manage marketplaces** in the marketplace or a contextual pack browser. Pr
 
 ## Change the desktop app icon
 
+On macOS, open **Settings → Appearance & language → App icon** and choose a
+built-in design under **Default app icon**. Classic uses the circuit-shaped M.
+The other choices are Glacier, Aurora, Obsidian, Sorbet, Pearl and Pine.
+If you use a custom Dock icon, clear it to see your selected preset.
+
 On macOS, Windows or Linux, open **Appearance & language → Browse marketplace → App icon**. Open a library and choose a design to apply it wherever the app
 and your desktop support its artwork. A design may include a Dock or shortcut
 icon, a menu bar or tray icon, a window icon, and the app's logo. Missing artwork

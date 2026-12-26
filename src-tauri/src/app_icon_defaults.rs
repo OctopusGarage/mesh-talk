@@ -15,6 +15,7 @@ pub(crate) enum Preset {
     Graphite,
     Sorbet,
     Pearl,
+    Pine,
 }
 
 impl Preset {
@@ -26,6 +27,7 @@ impl Preset {
             Self::Graphite => "graphite",
             Self::Sorbet => "sorbet",
             Self::Pearl => "pearl",
+            Self::Pine => "pine",
         }
     }
 }

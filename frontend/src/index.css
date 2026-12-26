@@ -1323,7 +1323,7 @@ html[data-os="macos"] {
   .login-panel > div:first-child .relative.mb-4 {
     margin-bottom: 0.25rem;
   }
-  .login-panel > div:first-child .relative.mb-4 svg {
+  .login-panel > div:first-child .relative.mb-4 :is(img, svg) {
     width: 2.5rem;
     height: 2.5rem;
   }

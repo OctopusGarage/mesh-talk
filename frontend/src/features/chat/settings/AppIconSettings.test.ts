@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { URL as FileURL } from "node:url";
 import { ImageWaitSurface } from "../ReceiveProgress";
 import { Logo } from "@/components/Logo";
+import classic from "@/assets/default-icons/classic.png";
 import {
   loadAppIconTheme,
   selectDefaultAppIcon,
@@ -151,7 +152,8 @@ it("restores the preview from disk and sends an explicit reset followed by short
       theme: {},
       shortcut: true,
     });
-    expect(host.querySelector("img")).toBeNull();
+    expect(useAppBrand.getState().png).toBeNull();
+    expect(host.querySelector("img")?.getAttribute("src")).toBe(classic);
     await click("settings.appIconShortcut");
     expect(native.invoke).toHaveBeenNthCalledWith(
       3,
@@ -346,7 +348,7 @@ it("restores focus to the listing on Back and cancels the download without refet
   }
 });
 
-it.each(["Glacier", "Aurora", "Graphite", "Sorbet", "Pearl"])(
+it.each(["Glacier", "Aurora", "Graphite", "Sorbet", "Pearl", "Pine"])(
   "selects %s without overwriting an active custom theme",
   async (label) => {
     const preset = label.toLowerCase();

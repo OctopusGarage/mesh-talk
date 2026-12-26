@@ -50,7 +50,7 @@
     NSData *data = [NSData dataWithContentsOfURL:self.preferenceURL];
     id value = data ? [NSJSONSerialization JSONObjectWithData:data
                            options:NSJSONReadingFragmentsAllowed error:NULL] : nil;
-    NSString *preset = [@[@"classic", @"glacier", @"aurora", @"graphite", @"sorbet", @"pearl"] containsObject:value ?: @""]
+    NSString *preset = [@[@"classic", @"glacier", @"aurora", @"graphite", @"sorbet", @"pearl", @"pine"] containsObject:value ?: @""]
         ? value : @"classic";
     NSImage *custom = [self customImage];
 

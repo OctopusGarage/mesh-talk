@@ -12,7 +12,7 @@ export interface IconTheme {
 }
 
 export type DefaultPreset =
-  "classic" | "glacier" | "aurora" | "graphite" | "sorbet" | "pearl";
+  "classic" | "glacier" | "aurora" | "graphite" | "sorbet" | "pearl" | "pine";
 
 export interface IconPresentation {
   defaultPreset?: DefaultPreset;

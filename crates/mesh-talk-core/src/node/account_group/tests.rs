@@ -1913,7 +1913,7 @@ async fn reference_owner_rename_commits_one_original_owner_effect_over_noise() {
             let peer = observing.routing_peer(&owner_public.user_id()).unwrap();
             assert_eq!(peer.public, owner_public);
             let mut connection = observing
-                .privacy_sync_dial(peer.addr, &peer.public)
+                .fixture_sync_dial(peer.addr, &peer.public)
                 .await
                 .expect("the real external member must authenticate the original owner");
             let store = observing.pull_sync_store(connection.peer_identity());

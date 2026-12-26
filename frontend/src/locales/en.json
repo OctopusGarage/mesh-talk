@@ -1525,6 +1525,7 @@
     "defaultIconAurora": "Aurora",
     "defaultIconGraphite": "Obsidian",
     "defaultIconSorbet": "Sorbet",
+    "defaultIconPine": "Pine",
     "defaultIconPearl": "Pearl",
     "appIconDockDesc": "Apply an icon theme to the Dock, menu bar and in-app branding.",
     "appIconShortcutDesc": "Apply an icon theme to the desktop shortcut, tray, window and in-app branding.",

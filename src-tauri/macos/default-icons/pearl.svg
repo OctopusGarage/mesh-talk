@@ -1,0 +1,68 @@
+<?xml version="1.0"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x2=".76" y2="1">
+      <stop offset="0" stop-color="#f7faff"/>
+      <stop offset="0.5" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#ffefff"/>
+    </linearGradient>
+    <radialGradient id="g61">
+      <stop stop-color="#5cd7fc" stop-opacity="0.77"/>
+      <stop offset="1" stop-color="#5cd7fc" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="g490">
+      <stop stop-color="#ff94ef" stop-opacity="0.72"/>
+      <stop offset="1" stop-color="#ff94ef" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="g62">
+      <stop stop-color="#cbd6ff" stop-opacity="0.38"/>
+      <stop offset="1" stop-color="#cbd6ff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="188" y2="576" id="dl">
+      <stop offset="0" stop-color="#6721c9"/>
+      <stop offset="0.34" stop-color="#8a36ff"/>
+      <stop offset="0.8" stop-color="#236aff"/>
+      <stop offset="1" stop-color="#00bedc"/>
+    </linearGradient>
+    <linearGradient gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="193" y2="576" id="dr">
+      <stop offset="0" stop-color="#cb165b"/>
+      <stop offset="0.42" stop-color="#ff2384"/>
+      <stop offset="1" stop-color="#dc15be"/>
+    </linearGradient>
+    <linearGradient gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="140" y2="285" id="da">
+      <stop offset="0" stop-color="#ff8f22"/>
+      <stop offset="0.54" stop-color="#ff455b"/>
+      <stop offset="1" stop-color="#ec1375"/>
+    </linearGradient>
+    <linearGradient gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="140" y2="520" id="db">
+      <stop offset="0" stop-color="#ffb200"/>
+      <stop offset="0.4" stop-color="#ff721b"/>
+      <stop offset="0.6" stop-color="#ff386f"/>
+      <stop offset="0.67" stop-color="#f8168a"/>
+      <stop offset="0.77" stop-color="#ed00bc" stop-opacity="0.6"/>
+      <stop offset="0.9" stop-color="#aa37ed" stop-opacity="0.14"/>
+      <stop offset="1" stop-color="#aa37ed" stop-opacity="0"/>
+    </linearGradient>
+    <clipPath id="tile">
+      <rect x="8" y="8" width="496" height="496" rx="107"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect width="512" height="512" fill="url(#bg)"/>
+    <circle cx="61" cy="502" r="314" fill="url(#g61)"/>
+    <circle cx="490" cy="456" r="244" fill="url(#g490)"/>
+    <circle cx="62" cy="47" r="210" fill="url(#g62)"/>
+  </g>
+  <rect x="9" y="9" width="494" height="494" rx="106" fill="none" stroke="#b1b7dd" stroke-opacity=".24" stroke-width="2"/>
+  <svg x="8" y="8" width="496" height="496" viewBox="714 51 613 613">
+    <g transform="translate(1020 357) scale(0.91) translate(-1020 -357)">
+      <path d="M802 493V245Q802 188 858 185L890 197Q872 208 872 245V493Z" fill="url(#dl)"/>
+      <path d="M1169 493V245Q1169 208 1151 197L1183 185Q1238 188 1238 245V493Z" fill="url(#dr)"/>
+      <path d="M802 245Q802 211 827 184L851 158Q885 121 925 156L1035 249 991 286 887 214C851 191 805 204 802 245Z" fill="url(#da)"/>
+      <path d="M1238 245Q1238 211 1213 184L1189 158Q1155 121 1115 156L1021 237 C959 290 935 343 997 383C1052 418 1092 452 1110 523L1171 484C1107 395 1075 388 1006 359C961 340 966 309 1013 285L1153 214C1198 190 1235 209 1238 245Z" fill="url(#db)"/>
+      <circle cx="837" cy="524" r="40" fill="none" stroke="url(#dl)" stroke-width="24"/>
+      <circle cx="1203.5" cy="524" r="40" fill="none" stroke="url(#dr)" stroke-width="24"/>
+      <circle cx="1021" cy="324" r="22" fill="#f51c90"/>
+    </g>
+  </svg>
+</svg>

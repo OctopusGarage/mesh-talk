@@ -4781,6 +4781,12 @@ reference self-control fixtures own these boundaries.
 A best-effort retry turn can return `None` after deferral or an exchange error;
 keep the existing recovery owner and functional convergence budget while
 preserving shared-negative, journal-migration and distinct-member count oracles.
+For retirement during file preparation, let the account worker reach the
+preparation hook under its functional convergence budget, including normal
+transfer backoff. Have the hook signal after closing admission and measure
+drain from that close. The regression
+`retired_file_copy_cannot_publish_a_prepared_managed_cache` must still reject
+both published bytes and durable copy completion.
 Do not add a clock switch solely to rescue a helper's self-test. Keep a loopback
 business scenario focused on its named behavior. The member-invitation proof
 ends after epoch delivery, pre-join isolation and role rejection. Existing
