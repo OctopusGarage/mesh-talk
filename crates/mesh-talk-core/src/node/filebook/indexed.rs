@@ -2615,6 +2615,8 @@ mod tests {
         let before_changes = database.read(|c| Ok(c.total_changes())).unwrap();
         let before_commits = database.successful_write_commits();
         for _ in 0..8 {
+            assert!(f.book.receive_conversations().unwrap().is_empty());
+            assert_eq!(f.book.receive_order.lock().unwrap().capacity(), 0);
             assert!(
                 f.book
                     .receive_candidates(conversation, 8, 8 * 1024 * 1024)
@@ -2681,6 +2683,10 @@ mod tests {
             assert_eq!(
                 f.book.receive_candidates(conversation, 8, 4096).unwrap(),
                 expected
+            );
+            assert_eq!(
+                f.book.receive_order.lock().unwrap().capacity(),
+                expected.len()
             );
         }
         assert_eq!(
@@ -2769,6 +2775,52 @@ mod tests {
             Some(&other),
             "matching the last ticket cannot hide an interleaved conversation"
         );
+
+        // Inject a read error for the other conversation's legacy completion.
+        // SQLite rejects abs(i64::MIN) when the view actually visits that row.
+        let db = f.book.profile.database();
+        db.transaction(|c| {
+            c.execute(
+                "INSERT INTO file_book_processed VALUES(?1,?2)",
+                params![
+                    f.book.account.as_slice(),
+                    rows[1].header.id.as_bytes().as_slice()
+                ],
+            )?;
+            c.execute_batch(
+                "CREATE TEMP VIEW file_book_processed AS
+                 SELECT account,event FROM main.file_book_processed
+                 WHERE abs(CASE WHEN length(event)=32 THEN -9223372036854775808 ELSE 0 END)",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            f.book.receive_conversations().unwrap().first(),
+            Some(&other)
+        );
+        assert_eq!(
+            f.book
+                .receive_candidates(conversation, 8, 4096)
+                .unwrap()
+                .len(),
+            2
+        );
+        let before = f.book.receive_order.lock().unwrap().clone();
+        assert!(f.book.receive_candidates(other, 8, 4096).is_err());
+        assert_eq!(*f.book.receive_order.lock().unwrap(), before);
+        db.transaction(|c| {
+            c.execute_batch("DROP VIEW temp.file_book_processed")?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(
+            f.book
+                .receive_candidates(other, 8, 4096)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(f.book.receive_conversations().unwrap(), vec![conversation]);
     }
 
     #[test]

@@ -2488,6 +2488,14 @@ account, deletion, aliases and binding corruption with
 `display_aliases_keep_the_established_file_transfer_binding` and
 `account_adoption_fences_old_book_without_importing_former_account_offers`.
 
+For up to 128 pending file receives, size the runtime order to the pending
+IDs. An empty queue allocates no ID slots. Listing conversations must skip
+completion probes. Only the selected conversation checks its completions.
+Keep fair rotation, cleanup rollback and the larger queue's indexed fallback.
+Exercise `file_receive_empty_candidate_turns_do_not_commit_or_rewrite_scan`,
+`file_receive_idle_tail_preserves_order_without_durable_rewrites` and
+`file_receive_interleaved_tail_retains_cross_conversation_fairness`.
+
 When comparing a group frontier, receipt or source proof, collect up to 32
 IDs outside the connection lock. Check them in order under one read guard
 per page. A missing ID stops the check. A foreign ID still requires its own
