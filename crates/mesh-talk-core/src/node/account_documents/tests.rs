@@ -1054,6 +1054,7 @@ async fn nonphysical_history_sibling_can_supply_a_read_only_zero_custody_report(
     sibling_server.launch();
     let mut history = false;
     let mut shared_count = None;
+    let mut requested_absence = false;
     let recovered = tokio::time::timeout(Duration::from_secs(8), async {
         loop {
             history = ready_history(sibling.channel_history(group, 10))
@@ -1062,7 +1063,15 @@ async fn nonphysical_history_sibling_can_supply_a_read_only_zero_custody_report(
             let shared = sibling.channel_custody_observations(group, event);
             // History, signed observations and the verified role are separate
             // arrivals. An unresolved role must not be interpreted as zero.
-            if history && reports.len() == 1 && reports[0].tombstone && reports == shared {
+            let signed_absence = history && reports.len() == 1 && reports[0].tombstone;
+            if signed_absence && !requested_absence && reports != shared {
+                // The history-only receiver can finish its startup pull before
+                // the source signs the absence. As for the positive below,
+                // request that document once, without relying on a repair tick.
+                sibling.request_sibling_pull_for_test(&source.identity.public());
+                requested_absence = true;
+            }
+            if signed_absence && reports == shared {
                 // The count checks the current role inside its own read. A
                 // separate access check can race the next document projection.
                 shared_count = sibling.channel_custody_count(group, event).unwrap();
@@ -1187,7 +1196,9 @@ async fn nonphysical_history_sibling_can_supply_a_read_only_zero_custody_report(
     );
     assert!(
         recovered.is_ok(),
-        "a certified nonphysical sibling can report an honest absence: reports={reports:?} shared_count={shared_count:?}"
+        "a certified nonphysical sibling can report an honest absence: source_reports={} shared={} requested_absence={requested_absence} shared_count={shared_count:?}",
+        reports.len(),
+        reports == shared_reports,
     );
     assert_eq!(reports.len(), 1);
     assert_eq!(

@@ -4736,6 +4736,11 @@ witnesses its real explicit negotiation and durable projection. It commits its
 baseline without fanout and explicitly drives each real sync/Have exchange before
 observing custody. A passive observer cannot advance pending work when the
 fixture deliberately has no autonomous recovery owner.
+In `nonphysical_history_sibling_can_supply_a_read_only_zero_custody_report`,
+the History receiver's startup pull can predate a signed absence. Once the
+source has signed it and History is visible, request one receiver pull if the
+views still differ. Require the exact shared report and verified count within
+the original deadline. Keep automatic propagation scenarios free of such pulls.
 Manual requesters must also retain the normal reception scope and drain every
 accepted conversation before pooled reuse; a DM-only callback cannot project
 channel controls. The [reference message-action fixture](../crates/mesh-talk-core/src/node/account_group/tests/message_action_reference.rs)
