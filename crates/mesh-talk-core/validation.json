@@ -4007,7 +4007,7 @@
         "guide": "docs/features/message-forwarding.md",
         "invariants": [
           {
-            "name": "Typed records admit 1 to 100 messages and cannot become blank Favorites or nested forwards. Merged images preserve every original byte across encrypted loopback without manual approval. Generic attachments retain their consent policy.",
+            "name": "Typed records admit 1 to 100 messages and cannot become blank Favorites or nested forwards. Merged images preserve every original byte across multiple staging batches on encrypted loopback without manual approval. Native extraction preserves multi-megabyte attachments and rejects size mismatches. Generic attachments retain their consent policy.",
             "reference": "docs/features/message-forwarding.md#merged-record-format"
           },
           {

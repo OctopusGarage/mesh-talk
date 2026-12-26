@@ -756,6 +756,12 @@ consent and verified independent bytes form the second. The earlier compound
 content watchdog mixed two user operations and could truncate the existing
 per-request receipt owner. It is not a forwarding latency SLA. Preserve operation
 identities, original-source isolation and normal TCP/flush/pull behavior.
+Use a 1280 × 720 PNG with a seeded noise band. Its encoded source must exceed
+one transport frame and its received archive must span two staging batches,
+exercising the large-download path. Compare both received originals byte for
+byte. The [native parser](../crates/mesh-talk-core/src/node/forwarding/record.rs)
+checks multi-megabyte extraction and size mismatch independently of the
+network watchdog.
 The existing multithread executor and fifteen-second owned-retirement watchdog
 remain unchanged. Bounded phase and cached file-state observations explain
 failures; every exit joins admitted producers before propagating the primary.

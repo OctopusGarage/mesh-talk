@@ -2441,8 +2441,10 @@ rendered geometry separately. Use a source larger than one frame, compare
 recipient bytes to the original and measure the decoded image and its bounds
 before and after zoom. The [forwarding owner](features/message-forwarding.md#merged-record-format)
 pairs `forwarding_to_group_delivers_ordered_text_and_independent_merged_file`
-with `frontend/e2e/forwarding.spec.ts`. Include multi-megabyte input in parser
-tests so validation itself cannot exhaust the call stack.
+with `frontend/e2e/forwarding.spec.ts`. Check the encoded archive size against
+the actual download batch boundary. Image dimensions alone cannot prove which
+path a compressed fixture takes. Include multi-megabyte input in parser tests
+so validation itself cannot exhaust the call stack.
 
 A routing or capability preview must not become a second admission owner. When
 the canonical reader reports a typed stale projection, preserve its existing
