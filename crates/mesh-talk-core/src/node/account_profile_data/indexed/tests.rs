@@ -201,3 +201,44 @@ fn indexed_profile_projection_ack_is_exact_and_names_need_no_payload() {
     store.acknowledge_projection(&id, current).unwrap();
     assert!(store.pending_projection().unwrap().is_empty());
 }
+
+#[test]
+fn publication_revisions_seek_a_single_page_and_one_lookahead() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = profile(
+        dir.path(),
+        &DeviceIdentity::generate(),
+        &Account::generate(),
+    );
+    let mut store =
+        IndexedAccountProfileStore::from_profile(owner.clone(), &dir.path().join("profiles"), "pw")
+            .unwrap();
+    for _ in 0..PROFILE_REPAIR_PAGE + 3 {
+        assert!(store.record(value(&Account::generate(), 1, None)).unwrap());
+    }
+    let page = store.publication_revisions_page(None).unwrap();
+    assert_eq!(page.len(), PROFILE_REPAIR_PAGE + 1);
+    let tail = store
+        .publication_revisions_page(Some(&page[PROFILE_REPAIR_PAGE - 1].0))
+        .unwrap();
+    assert_eq!(tail.len(), 3);
+    assert_eq!(tail[0], page[PROFILE_REPAIR_PAGE]);
+    assert_eq!(store.change_revision(&tail[0].0).unwrap(), Some(tail[0].1));
+    owner
+        .database()
+        .read(|c| {
+            let detail: String = c.query_row(
+                &format!("EXPLAIN QUERY PLAN {PUBLICATION_REVISIONS}"),
+                params![&page[0].0, PROFILE_REPAIR_PAGE as i64 + 1],
+                |r| r.get(3),
+            )?;
+            assert!(
+                detail.contains(
+                    "SEARCH current_account_profile_headers USING PRIMARY KEY (account>?)"
+                ),
+                "{detail}"
+            );
+            Ok(())
+        })
+        .unwrap();
+}

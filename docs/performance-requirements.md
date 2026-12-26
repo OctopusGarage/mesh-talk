@@ -2606,6 +2606,18 @@ Exercise 32 custody changes in
 `inventory_turns_skip_settled_profile_pages_and_reopen_on_changes` and partial
 failure in `failed_profile_page_cannot_acknowledge_a_partial_pass`.
 
+During repair, seek the next 16 accepted revisions plus one lookahead and
+match only the selected account and source pairs against scoped receipts.
+An unchanged full page requires two database read guards for publication
+and one for projection, with zero profile bodies. Within each direction,
+reuse one prepared statement for at most 16 exact receipt probes. Count
+these probes separately from database guards and physical reads. Keep the locked
+per-head checks on a miss or a failed batch. Exercise exact completion and
+a missing middle receipt in
+`periodic_publication_finishes_an_exact_sixteen_profile_page`. Check the
+primary-key seeks in `publication_revisions_seek_a_single_page_and_one_lookahead`
+and `receipt_page_seeks_exact_scoped_keys_and_preserves_sparse_slots`.
+
 ### Current channel membership reads
 
 Read the published job, projection and authority rows under one guard with

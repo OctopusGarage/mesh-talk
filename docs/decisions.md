@@ -281,6 +281,10 @@ Only changed inputs, outstanding pages, retries and periodic repair require
 contact work. Keep these observations in the worker and retain durable receipts
 for recovery across restarts.
 
+Within each repair page, compare accepted revisions and signed heads with
+the exact scoped receipts in batches. Recheck pending heads under their
+existing commit locks. Discard page observations after the turn.
+
 ## Reuse complete linked receipt scans
 
 Broad recovery wakes can repeat a full read of unchanged receipts. The

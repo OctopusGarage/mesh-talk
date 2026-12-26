@@ -732,15 +732,32 @@ impl AccountDocumentStore {
         include_legacy: bool,
         include_personal: bool,
     ) -> impl Iterator<Item = &'a AccountDocumentMeta> {
-        self.current.values().filter(move |meta| {
-            scope_contains(
-                &meta.key,
-                domain,
-                include_operations,
-                include_legacy,
-                include_personal,
-            ) && after.is_none_or(|after| &meta.key > after)
-        })
+        use std::ops::Bound::{Excluded, Included, Unbounded};
+        // Public profiles occupy one contiguous key variant. Other domains
+        // can span several variants and must keep filtering across gaps.
+        let profiles = domain == AccountDocumentDomain::PublicProfile
+            && after.is_none_or(|key| key.domain() == domain);
+        let start = match after {
+            Some(key) => Excluded(key.clone()),
+            None if profiles => Included(AccountDocumentKey::PublicProfile {
+                account: String::new(),
+                source_device: String::new(),
+            }),
+            None => Unbounded,
+        };
+        self.current
+            .range((start, Unbounded))
+            .map(|(_, meta)| meta)
+            .take_while(move |meta| !profiles || meta.key.domain() == domain)
+            .filter(move |meta| {
+                scope_contains(
+                    &meta.key,
+                    domain,
+                    include_operations,
+                    include_legacy,
+                    include_personal,
+                )
+            })
     }
 
     /// A matching access-only digest makes these role rows redundant, not

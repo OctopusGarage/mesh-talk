@@ -7,6 +7,7 @@
 use super::*;
 use crate::eventlog::LogError;
 use crate::node::AccountProfile;
+use crate::node::account_profile_data::indexed::PROFILE_REPAIR_PAGE;
 use rusqlite::{OptionalExtension, params};
 
 pub(super) fn valid_payload(meta: &AccountDocumentMeta, payload: &[u8]) -> bool {
@@ -24,9 +25,27 @@ const RECONCILIATION_SCHEMA: &str = "
 CREATE TABLE public_profile_reconciliation(owner BLOB NOT NULL CHECK(length(owner)=32),device BLOB NOT NULL CHECK(length(device)=32),direction INTEGER NOT NULL CHECK(direction IN(0,1)),account TEXT NOT NULL CHECK(length(account)=32),source_device TEXT NOT NULL CHECK(length(source_device)=32),version BLOB NOT NULL CHECK(length(version)=8),content_hash BLOB NOT NULL CHECK(length(content_hash)=32),PRIMARY KEY(owner,device,direction,account,source_device)) WITHOUT ROWID;
 ";
 
+const RECEIPT_SQL: &str = "SELECT version,content_hash FROM public_profile_reconciliation
+    WHERE owner=?1 AND device=?2 AND direction=?3 AND account=?4 AND source_device=?5";
+
 struct PublicProfileReceipt {
-    version: Vec<u8>,
-    content_hash: Vec<u8>,
+    version: [u8; 8],
+    content_hash: [u8; 32],
+}
+
+impl PublicProfileReceipt {
+    fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            version: row.get(0)?,
+            content_hash: row.get(1)?,
+        })
+    }
+
+    fn matches(&self, version: u64, meta: &AccountDocumentMeta) -> bool {
+        !meta.tombstone
+            && self.version == version.to_be_bytes()
+            && self.content_hash == meta.content_hash
+    }
 }
 
 impl Node {
@@ -50,12 +69,51 @@ impl Node {
         source: &str,
     ) -> Result<Option<PublicProfileReceipt>, LogError> {
         self.storage.database().read(|c| {
-            c.prepare_cached(
-                "SELECT version,content_hash FROM public_profile_reconciliation WHERE owner=?1 AND device=?2 AND direction=?3 AND account=?4 AND source_device=?5",
-            )?.query_row(
-                params![self.account.public().ed25519_pub.as_slice(), self.identity.public().ed25519_pub.as_slice(), direction, account, source],
-                |row| Ok(PublicProfileReceipt { version: row.get(0)?, content_hash: row.get(1)? }),
-            ).optional().map_err(Into::into)
+            c.prepare_cached(RECEIPT_SQL)?
+                .query_row(
+                    params![
+                        self.account.public().ed25519_pub.as_slice(),
+                        self.identity.public().ed25519_pub.as_slice(),
+                        direction,
+                        account,
+                        source
+                    ],
+                    PublicProfileReceipt::from_row,
+                )
+                .optional()
+                .map_err(Into::into)
+        })
+    }
+
+    fn public_profile_receipts(
+        &self,
+        direction: i64,
+        keys: &[(&str, &str)],
+    ) -> Result<[Option<PublicProfileReceipt>; PROFILE_REPAIR_PAGE], LogError> {
+        if keys.len() > PROFILE_REPAIR_PAGE {
+            return Err(LogError::InvalidPageBudget);
+        }
+        let mut receipts = std::array::from_fn(|_| None);
+        if keys.is_empty() {
+            return Ok(receipts);
+        }
+        // Reuse one exact primary-key statement per page. Resetting its rows
+        // preserves the scope bindings. Always replace both key parts together.
+        self.storage.database().read(|c| {
+            let mut statement = c.prepare_cached(RECEIPT_SQL)?;
+            statement.raw_bind_parameter(1, self.account.public().ed25519_pub)?;
+            statement.raw_bind_parameter(2, self.identity.public().ed25519_pub)?;
+            statement.raw_bind_parameter(3, direction)?;
+            for (slot, (account, source)) in receipts.iter_mut().zip(keys) {
+                statement.raw_bind_parameter(4, account)?;
+                statement.raw_bind_parameter(5, source)?;
+                *slot = statement
+                    .raw_query()
+                    .next()?
+                    .map(PublicProfileReceipt::from_row)
+                    .transpose()?;
+            }
+            Ok(receipts)
         })
     }
 
@@ -93,19 +151,40 @@ impl Node {
         &self,
         after: &mut Option<String>,
     ) -> Result<(), NodeError> {
-        let accounts = self
-            .profiles
-            .lock()
-            .expect("profiles mutex")
-            .names_page(after.as_deref())?;
-        if accounts.is_empty() {
-            *after = None;
-            return Ok(());
-        }
-        let exhausted = accounts.len() <= 16;
-        for (account, _) in accounts.into_iter().take(16) {
+        let mut settled = [false; PROFILE_REPAIR_PAGE];
+        let (accounts, exhausted) = {
+            let profiles = self.profiles.lock().expect("profiles mutex");
+            let mut accounts = profiles.publication_revisions_page(after.as_deref())?;
+            let exhausted = accounts.len() <= PROFILE_REPAIR_PAGE;
+            accounts.truncate(PROFILE_REPAIR_PAGE);
+            let source = self.user_id();
+            let keys: Vec<_> = accounts
+                .iter()
+                .map(|(account, _)| (account.as_str(), source.as_str()))
+                .collect();
+            // Keep the profile revision stable through the head comparison.
+            // A failed batch falls back to the original per-head retry path.
+            if let Ok(receipts) = self.public_profile_receipts(0, &keys) {
+                let documents = self.account_documents.lock().expect("documents mutex");
+                for (index, (account, revision)) in accounts.iter().enumerate() {
+                    if let Some(receipt) = &receipts[index] {
+                        let key = AccountDocumentKey::PublicProfile {
+                            account: account.clone(),
+                            source_device: source.clone(),
+                        };
+                        settled[index] = documents
+                            .meta(&key)
+                            .is_some_and(|meta| receipt.matches(*revision, &meta));
+                    }
+                }
+            }
+            (accounts, exhausted)
+        };
+        for ((account, _), done) in accounts.into_iter().zip(settled) {
             *after = Some(account.clone());
-            self.publish_public_profile_document(&account)?;
+            if !done {
+                self.publish_public_profile_document(&account)?;
+            }
         }
         if exhausted {
             *after = None;
@@ -135,10 +214,9 @@ impl Node {
             let mut documents = self.account_documents.lock().expect("documents mutex");
             let previous = documents.meta(&key);
             if let Some(receipt) = self.public_profile_receipt(0, account, &source)?
-                && receipt.version == change.to_be_bytes()
-                && previous.as_ref().is_some_and(|meta| {
-                    !meta.tombstone && receipt.content_hash == meta.content_hash
-                })
+                && previous
+                    .as_ref()
+                    .is_some_and(|meta| receipt.matches(change, meta))
             {
                 return Ok(());
             }
@@ -211,21 +289,36 @@ impl Node {
             *after = None;
             return Ok(());
         }
-        let page =
-            self.account_documents(AccountDocumentDomain::PublicProfile, after.as_ref(), 16)?;
-        for meta in &page.items {
+        let page = self.account_documents(
+            AccountDocumentDomain::PublicProfile,
+            after.as_ref(),
+            PROFILE_REPAIR_PAGE,
+        )?;
+        let keys = page
+            .items
+            .iter()
+            .map(|meta| match &meta.key {
+                AccountDocumentKey::PublicProfile {
+                    account,
+                    source_device,
+                } => Ok((account.as_str(), source_device.as_str())),
+                _ => Err(invalid()),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let receipts = self.public_profile_receipts(1, &keys);
+        for (index, meta) in page.items.iter().enumerate() {
             *after = Some(meta.key.clone());
-            let AccountDocumentKey::PublicProfile {
-                account,
-                source_device,
-            } = &meta.key
-            else {
-                return Err(invalid());
+            let single;
+            let receipt = match &receipts {
+                Ok(batch) => batch[index].as_ref(),
+                Err(_) => {
+                    // Preserve per-head failure progress even if a batch read fails.
+                    let (account, source) = keys[index];
+                    single = self.public_profile_receipt(1, account, source)?;
+                    single.as_ref()
+                }
             };
-            if let Some(receipt) = self.public_profile_receipt(1, account, source_device)?
-                && receipt.version == meta.revision.to_be_bytes()
-                && receipt.content_hash == meta.content_hash
-            {
+            if receipt.is_some_and(|receipt| receipt.matches(meta.revision, meta)) {
                 continue;
             }
             let document = match self.account_document(&meta.key) {
@@ -512,6 +605,44 @@ mod tests {
     }
 
     #[test]
+    fn receipt_page_seeks_exact_scoped_keys_and_preserves_sparse_slots() {
+        let dir = tempfile::tempdir().unwrap();
+        let owner = Account::generate();
+        let node = super::super::tests::node(dir.path(), &owner);
+        let account = Account::generate().public().account_id();
+        let first = DeviceIdentity::generate().public().user_id();
+        let second = DeviceIdentity::generate().public().user_id();
+        node.acknowledge_public_profile(0, &account, &first, 1, &[1; 32])
+            .unwrap();
+        node.acknowledge_public_profile(1, &account, &second, 2, &[2; 32])
+            .unwrap();
+        let page = node
+            .public_profile_receipts(1, &[(&account, &first), (&account, &second)])
+            .unwrap();
+        assert!(page[0].is_none());
+        assert_eq!(page[1].as_ref().unwrap().content_hash, [2; 32]);
+        assert!(page[2..].iter().all(Option::is_none));
+        node.storage
+            .database()
+            .read(|c| {
+                let mut statement = c.prepare(&format!("EXPLAIN QUERY PLAN {RECEIPT_SQL}"))?;
+                let mut rows = statement.raw_query();
+                let mut plan = Vec::new();
+                while let Some(row) = rows.next()? {
+                    plan.push(row.get::<_, String>(3)?);
+                }
+                assert!(
+                    plan.iter().any(|line| line
+                        .contains("SEARCH public_profile_reconciliation USING PRIMARY KEY")
+                        && line.contains("account=? AND source_device=?")),
+                    "{plan:?}"
+                );
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
     fn periodic_publication_finishes_an_exact_sixteen_profile_page() {
         let dir = tempfile::tempdir().unwrap();
         let owner = Account::generate();
@@ -532,8 +663,69 @@ mod tests {
             .account_documents(AccountDocumentDomain::PublicProfile, None, 64)
             .unwrap();
         assert_eq!(complete.items.len(), 16);
+        node.project_public_profile_documents().unwrap();
+        crate::node::account_profile_data::reset_indexed_body_reads();
+        let reads = || crate::storage::database::observations::READ_GUARDS.get();
+        let before = reads();
         node.publish_public_profile_documents_page(&mut after)
             .unwrap();
+        let publish = reads() - before;
+        let before = reads();
+        node.project_public_profile_documents_page(&mut None)
+            .unwrap();
+        assert_eq!(
+            (
+                publish,
+                reads() - before,
+                crate::node::account_profile_data::indexed_body_reads()
+            ),
+            (2, 1, 0),
+            "one revision page, one receipt read per direction, no profile bodies"
+        );
+        let AccountDocumentKey::PublicProfile {
+            account,
+            source_device,
+        } = &complete.items[7].key
+        else {
+            panic!()
+        };
+        // A malformed row must fail at its own cursor even when read with
+        // its neighbors. A later pass after repair can then wrap and finish.
+        node.storage.database().transaction(|c| {
+            c.execute("UPDATE public_profile_reconciliation SET version='not-blob' WHERE direction=0 AND account=?1", [account])?;
+            Ok(())
+        }).unwrap();
+        assert!(
+            node.publish_public_profile_documents_page(&mut after)
+                .is_err()
+        );
+        assert_eq!(after.as_deref(), Some(account.as_str()));
+        after = None;
+        // An interrupted publication can leave a hole anywhere in the page.
+        // Other receipts must still match their original slots and direction.
+        node.storage
+            .database()
+            .transaction(|c| {
+                c.execute(
+                    "DELETE FROM public_profile_reconciliation WHERE direction=0 AND account=?1",
+                    [account],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(
+            node.public_profile_receipt(0, account, source_device)
+                .unwrap()
+                .is_none()
+        );
+        node.publish_public_profile_documents_page(&mut after)
+            .unwrap();
+        assert!(
+            node.public_profile_receipt(0, account, source_device)
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(crate::node::account_profile_data::indexed_body_reads(), 1);
         assert!(after.is_none());
         assert_eq!(
             node.account_documents(AccountDocumentDomain::PublicProfile, None, 64)

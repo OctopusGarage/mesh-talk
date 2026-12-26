@@ -3587,6 +3587,12 @@ Keep per-file eligibility, row/author and recall reads fresh and propagate their
 failures. Do not reuse that scheduling context for final publication: the
 attachment commit owner must build fresh context under its existing fences.
 
+For recurring reconciliation, count database entries for a full unchanged
+page as well as hydrated bodies. Bound the lookup by the selected keys, keep
+missing slots distinct and verify that repairing one missing receipt leaves
+the other heads untouched. See the
+[contact repair regression](performance-requirements.md#account-contact-reconciliation).
+
 Within one connection transaction, reuse a fresh observation through its owning
 role helpers instead of querying the same row again. Retain validation order,
 owner/lifecycle/cutoff checks and storage failures; do not extend the observation
