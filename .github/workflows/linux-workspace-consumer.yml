@@ -176,9 +176,20 @@ jobs:
         run: |
           case "$KIND" in
             default) bash scripts/ci/linux-workspace.sh default "$SHARD" "$RUNNER_TEMP/linux-workspace-archive" "$RUNNER_TEMP/linux-workspace-results" "$MANIFEST_SHA" "$ARCHIVE_SHA" ;;
-            ignored) test "$SHARD" = 0; PWA_TEST_OFFICE_BUNDLE=1 bash scripts/ci/linux-workspace.sh ignored "$RUNNER_TEMP/linux-workspace-archive" "$RUNNER_TEMP/linux-workspace-results" "$MANIFEST_SHA" "$ARCHIVE_SHA" ;;
+            ignored) test "$SHARD" = 0; PWA_RUNTIME_REPORT="$RUNNER_TEMP/pwa-chromium.json" PWA_TEST_OFFICE_BUNDLE=1 bash scripts/ci/linux-workspace.sh ignored "$RUNNER_TEMP/linux-workspace-archive" "$RUNNER_TEMP/linux-workspace-results" "$MANIFEST_SHA" "$ARCHIVE_SHA" ;;
             *) echo 'Invalid Linux cohort' >&2; exit 2 ;;
           esac
+      - name: Verify the existing enrollment run covered every enabled check
+        if: ${{ steps.scope.outputs.full == 'true' && inputs.kind == 'ignored' }}
+        run: node scripts/evals/product.mjs review "$RUNNER_TEMP/pwa-chromium.json"
+      - name: Preserve enrollment evidence separately from the sealed archive
+        if: ${{ always() && steps.scope.outputs.full == 'true' && inputs.kind == 'ignored' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: pwa-chromium-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pwa-chromium.json
+          retention-days: 14
+          if-no-files-found: ${{ job.status == 'success' && 'error' || 'ignore' }}
       - name: Preserve default execution evidence
         id: default_results
         if: ${{ steps.scope.outputs.full == 'true' && always() && inputs.kind == 'default' }}

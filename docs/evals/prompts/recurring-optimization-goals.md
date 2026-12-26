@@ -14,12 +14,29 @@ Choose the outcome you want to review and paste its goal into a new session. Spe
 | [SDK and application boundaries](#mesh-foundation-sdk-and-application-boundaries) | SDK upgrades or changes to communication paths |
 | [Codebase architecture and module depth](#codebase-architecture-and-module-depth) | Architecture reviews and changes that span multiple modules |
 | [Test strategy and coverage](#test-strategy-and-coverage) | Monthly, after an escaped regression, or when a capability or validation gate changes |
+| [Product evaluation and regressions](#product-evaluation-and-regressions) | Weekly, before release review, or after a failed nightly evaluation |
 | [Documentation accuracy](#documentation-accuracy-and-usability) | Changes to product behavior, commands or contributor workflows |
 | [Architecture diagram maintenance](#architecture-diagram-maintenance) | Periodically, or after a material capability, behavior or source-reference change |
 | [Discovery in AI assistants](#improve-discovery-in-ai-assistants-geo) | Monthly or after changes to the public site or product positioning |
 | [CI feedback time and reliability](#ci-feedback-time-and-reliability) | Every one or two weeks, after runner or matrix changes, or when PR checks repeatedly stall or need reruns |
 
 The performance goals share the [performance investigation workflow](#performance-investigation-workflow) and its [six profiling tools](#run-the-six-profiling-tools). Paste one goal block directly into a session with repository access.
+
+## Product evaluation and regressions
+
+Use the [evaluation workflow](../README.md#automated-product-evaluation) and the
+[project skill](../../../.agents/skills/mesh-talk-evals/SKILL.md). The daily job
+collects evidence. Paste this goal to investigate changes since the last review.
+
+```text
+Use $mesh-talk-evals to check Mesh Talk for regressions since the last reviewed run. State the candidate revision and baseline. Inspect the last seven days of available runs, including failed attempts. If there are no previous reports, establish a first baseline and mark the comparison unavailable. Use the current checkout for a fresh product run if matching evidence is missing. Use synthetic accounts only.
+
+Compare like-for-like runs separately for Chromium and WebKit. Check the native linked-device, history and file results. Trace any new failure or loss of evidence to its assertion, fixture or missing prerequisite. Prioritize lost or duplicate messages, revoked-device access, restored deleted history and byte mismatches. Check performance outliers and accessibility findings even when a retry passed.
+
+Reproduce the highest-impact new failure. If it is confirmed, add a minimal regression to the owning fixture and failure library, verify the failing behavior and rerun the affected check after any scoped fix. Keep human labels independent from synthetic controls. Do not lower thresholds, replace a failed baseline silently or claim device acceptance from a browser.
+
+Return a short decision on readiness, the evidence paths, unresolved risks and the next check for each gap. Stop when there are no new regressions to reproduce or the agreed time budget expires. Do not publish or deploy.
+```
 
 ## Post-office log review
 

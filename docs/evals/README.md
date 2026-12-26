@@ -4,7 +4,8 @@ This directory contains maintained evaluation inputs, not generated reports or
 historical implementation reviews. Keep output under ignored `target/ai-eval/`
 or `tmp/`; put current guidance in its owning document.
 
-Use [product regressions](#product-regressions) for executable checks,
+Use [automated product evaluation](#automated-product-evaluation) for a full
+local run or a recurring review. Use [product regressions](#product-regressions) for executable checks,
 failure triage, judge controls and release comparisons.
 Run `node scripts/ai-eval.mjs --list-suites` offline to list source suite paths,
 the default selection and case IDs. Choose a specialist suite explicitly with
@@ -189,6 +190,80 @@ and source judgments do not prove native OS menu interaction or focus behavior.
 ```bash
 node scripts/ai-eval.mjs --suite docs/evals/tray-menu-ai-eval-suite.json --report target/ai-eval/tray-menu-report.json
 ```
+
+## Automated product evaluation
+
+Use the [Mesh Talk skill](../../.agents/skills/mesh-talk-evals/SKILL.md) with
+`$mesh-talk-evals` in a checkout containing the skill. For a weekly review or
+pre-release triage, paste the [recurring product evaluation goal](prompts/recurring-optimization-goals.md#product-evaluation-and-regressions).
+The agent can read a previous report without starting another run.
+
+### Local product run
+
+Use the repository root and a fresh output directory. Install the prerequisites
+once and refresh them when dependencies change. The setup command installs the
+Wasm target and matching binding generator. Keep test-only nodes away from
+real profiles.
+
+```bash
+npm ci --prefix frontend
+npm ci --prefix tools/help
+npm ci --prefix services/public-post-office
+npm run setup:wasm --prefix packages/web-protocol
+frontend/node_modules/.bin/playwright install chromium webkit
+```
+
+Build the current checkout before each comparison. The office build includes
+the protocol bindings. The separate Rust build keeps cold compilation outside
+the probe deadline.
+
+```bash
+npm run build --prefix services/public-post-office
+cargo build --locked -p mesh-talk-core --bin mesh-talk-node --features fast-test-kdf
+cargo test --locked -p mesh-talk-core --lib --no-run
+PWA_TEST_OFFICE_BUNDLE=1 node scripts/evals/run.mjs --out tmp/evals/base --capture
+```
+
+After rebuilding on the candidate, point the following command at the previous
+directory. Use an absolute baseline path across worktrees.
+
+```bash
+PWA_TEST_OFFICE_BUNDLE=1 node scripts/evals/run.mjs --out tmp/evals/candidate --capture --baseline tmp/evals/base
+```
+
+Read `summary.md` first. `summary.json` contains each engine's review and
+comparison, plus the native result. The raw `chromium.json` and `webkit.json`
+files feed the next comparison. Only `--capture` requests screenshots and
+accessibility audits. Incomplete accessibility rules still need human review.
+The runner uses both offices and runs each engine and the native probes once,
+sequentially. Each has a 20-minute deadline. A failed browser check preserves
+independent results. Cancellation or uncertain cleanup stops later probes.
+
+The process exits nonzero for failed or missing product evidence, source drift
+or an invalid supplied baseline. `missing` means no baseline was requested.
+`incompatible` identifies a changed registry or run profile. Both allow a new
+baseline but provide no comparison. `diagnostic` marks a repeat or dirty run.
+Only `compared` identifies distinct clean revisions. Differences cover PWA
+checks. Inspect the native and model results separately. Keep local results
+under ignored `tmp/` and remove them after review.
+
+### Automated runs
+
+- Full PR validation runs the deterministic contracts in Health. The Linux
+  ignored-test job reuses its Chromium enrollment and publishes a separate
+  `pwa-chromium-*` report. It does not need model credentials.
+- [AI Eval](../../.github/workflows/ai-eval.yml) schedules the product run at
+  18:17 UTC daily. Manual dispatch can omit the product matrix. The job uses
+  the newest successful scheduled main run from this repository in the last
+  12 days, checks the baseline revision, and keeps the `product-eval` artifact
+  for 14 days. The upload excludes screenshots and raw fixture logs.
+- On scheduled and manual main runs, an available `AI_EVAL_COMMAND` enables
+  the default source suite and separate blind controls. A missing provider
+  skips the model job. The product run remains independent. See
+  [judge calibration](#check-the-judge) for independent review.
+- Before release, verify matching source and build provenance, unresolved
+  failures, manual accessibility findings and physical-device evidence.
+  The evaluation does not publish, approve or change required checks.
 
 ## Product regressions
 
@@ -497,9 +572,8 @@ node scripts/ai-eval.mjs --suite docs/evals/desktop-ux-ai-eval-suite.json --repo
   invoke it explicitly; a chat instruction alone is not execution evidence.
   Claude Code's configured change hook invokes `scripts/ai-eval-smoke.sh --changed`
   for relevant paths; use `make eval-smoke` to check the complete contract.
-- CI and PR: the AI workflow runs deterministic contracts and harness tests;
-  real-model evaluation depends on an available configured provider. Inspect the
-  job report instead of treating a skipped provider as success.
+- [Automated runs](#automated-runs) separate PR checks, scheduled product
+  evidence and trusted model evaluation. Inspect the actual job results.
 - Full backend smoke: `make test && make e2e`. Full frontend smoke:
   `cd frontend && npm test && npm run e2e`. Use these only at the required gate
   or on explicit request; ordinary development uses affected selections.

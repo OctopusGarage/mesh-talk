@@ -163,7 +163,7 @@ function judge(labels) {
   }
 }
 
-async function runNative() {
+export async function runNative() {
   const { runCargo, evaluateBackendSuites } =
     await import("./backend-runner.mjs");
   const tests = [...native.keys()];
