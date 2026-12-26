@@ -9,6 +9,7 @@ let root: Root;
 let host: HTMLDivElement;
 const stop = vi.fn();
 const confirm = vi.fn();
+const cancel = vi.fn();
 const getUserMedia = vi.fn();
 const enumerateDevices = vi.fn();
 const endedListeners: Array<() => void> = [];
@@ -40,7 +41,7 @@ const cameraDevice = (
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("URL", {
-    createObjectURL: () => "blob:photo",
+    createObjectURL: vi.fn(() => "blob:photo"),
     revokeObjectURL: vi.fn(),
   });
   Object.defineProperty(navigator, "mediaDevices", {
@@ -56,6 +57,7 @@ beforeEach(() => {
   );
   stop.mockClear();
   confirm.mockClear();
+  cancel.mockClear();
   endedListeners.length = 0;
   enumerateDevices.mockReset().mockResolvedValue([]);
   getUserMedia.mockReset().mockResolvedValue(stream());
@@ -73,7 +75,7 @@ async function render() {
   await act(async () =>
     root.render(
       createElement(CameraCaptureDialog, {
-        onCancel: vi.fn(),
+        onCancel: cancel,
         onConfirm: confirm,
         onPickImage: vi.fn(),
       }),
@@ -111,7 +113,47 @@ it("captures locally, releases the camera and waits for explicit confirmation", 
   expect(stop).toHaveBeenCalledOnce();
   expect(document.querySelector('[data-testid="camera-photo"]')).not.toBeNull();
   await click("camera-use-photo");
+  expect(confirm).not.toHaveBeenCalled();
+  await act(async () =>
+    document
+      .querySelector('[data-testid="camera-photo"]')!
+      .dispatchEvent(new Event("load")),
+  );
+  await click("camera-use-photo");
   expect(confirm.mock.calls[0][0]).toBeInstanceOf(File);
+});
+it("cancels review without confirming or reopening the camera", async () => {
+  await render();
+  const video = document.querySelector("video")!;
+  Object.defineProperties(video, {
+    videoWidth: { value: 640 },
+    videoHeight: { value: 480 },
+  });
+  await act(async () => video.dispatchEvent(new Event("loadeddata")));
+  await click("camera-shutter");
+  await click("camera-cancel-review");
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(confirm).not.toHaveBeenCalled();
+  expect(getUserMedia).toHaveBeenCalledOnce();
+});
+it("discards an encoded photo when the camera disconnects during capture", async () => {
+  await render();
+  const video = document.querySelector("video")!;
+  Object.defineProperties(video, {
+    videoWidth: { value: 640 },
+    videoHeight: { value: 480 },
+  });
+  await act(async () => video.dispatchEvent(new Event("loadeddata")));
+  let finish!: BlobCallback;
+  vi.mocked(HTMLCanvasElement.prototype.toBlob).mockImplementationOnce((cb) => {
+    finish = cb;
+  });
+  await click("camera-shutter");
+  await act(async () => endedListeners[0]());
+  await act(async () => finish(new Blob(["late"])));
+  expect(document.querySelector('[data-testid="camera-photo"]')).toBeNull();
+  expect(document.querySelector('[role="alert"]')).not.toBeNull();
+  expect(URL.createObjectURL).not.toHaveBeenCalled();
 });
 it("allows retaking without submitting the previous photo", async () => {
   await render();
@@ -122,6 +164,14 @@ it("allows retaking without submitting the previous photo", async () => {
   });
   await act(async () => video.dispatchEvent(new Event("loadeddata")));
   await click("camera-shutter");
+  await act(async () =>
+    document
+      .querySelector('[data-testid="camera-photo"]')!
+      .dispatchEvent(new Event("error")),
+  );
+  expect(document.querySelector('[role="alert"]')).not.toBeNull();
+  await click("camera-use-photo");
+  expect(confirm).not.toHaveBeenCalled();
   await click("camera-retake");
   expect(getUserMedia).toHaveBeenCalledTimes(2);
   expect(document.querySelector("video")?.srcObject).not.toBeNull();
@@ -535,6 +585,14 @@ it("counts recording time and waits for confirmation after stopping a clip", asy
       document.querySelector('[data-testid="camera-playback"]'),
     ).not.toBeNull();
     expect(confirm).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("Review your video");
+    await click("camera-use-video");
+    expect(confirm).not.toHaveBeenCalled();
+    await act(async () =>
+      document
+        .querySelector('[data-testid="camera-playback"]')!
+        .dispatchEvent(new Event("loadeddata")),
+    );
     await click("camera-use-video");
     expect(confirm.mock.calls[0][0]).toBe(file);
   } finally {
@@ -605,6 +663,9 @@ it("cancels the three second shutter and waits the full ten seconds on retry", a
     await click("camera-shutter");
     await act(async () => vi.advanceTimersByTime(2000));
     await click("camera-countdown");
+    expect(document.activeElement?.getAttribute("data-testid")).toBe(
+      "camera-shutter",
+    );
     await click("camera-delay");
     await click("camera-shutter");
     await act(async () => vi.advanceTimersByTime(9800));

@@ -133,12 +133,23 @@ struct Capability {
     binding_cursor: usize,
     binding_turn: bool,
 }
+// A scheduling hint for one rotation. No document bodies, authority or
+// completion evidence survive here. An interrupted turn drops the hint.
+struct LocalRotation {
+    input: [u8; 32],
+    expires: Instant,
+    remaining: usize,
+    ids: Vec<ConversationId>,
+}
+
 #[derive(Default)]
 pub(super) struct ChannelAccountMaintenance {
     #[cfg(test)]
     projection_reads: usize,
     #[cfg(test)]
     eligibility_reads: usize,
+    #[cfg(test)]
+    local_list_reads: usize,
     #[cfg(test)]
     distribution_reads: usize,
     input: Option<[u8; 32]>,
@@ -148,6 +159,7 @@ pub(super) struct ChannelAccountMaintenance {
     peers: BTreeMap<String, Capability>,
     peer_cursor: usize,
     channel_cursor: usize,
+    local_rotation: Option<LocalRotation>,
     refresh_after: BTreeMap<([u8; 32], [u8; 32]), Instant>,
 }
 #[derive(Default)]
@@ -409,7 +421,14 @@ impl Node {
         // retained work, so their existing progress contract stays independent.
         if timed_recovery && Instant::now() < work.deadline() {
             let input = work.input(self).await.ok();
-            if input.is_some() && input == work.observed_input {
+            if let Some(selected) = input {
+                if Some(selected) == work.observed_input {
+                    return;
+                }
+                // No work or wait separates the early check from admission.
+                // The completion check below still takes a fresh observation.
+                self.maintain_selected_account_channels(work, Some(selected))
+                    .await;
                 return;
             }
         }
@@ -421,6 +440,15 @@ impl Node {
         work: &mut ChannelAccountMaintenance,
     ) {
         let selected_input = work.input(self).await.ok();
+        self.maintain_selected_account_channels(work, selected_input)
+            .await;
+    }
+
+    async fn maintain_selected_account_channels(
+        self: &Arc<Self>,
+        work: &mut ChannelAccountMaintenance,
+        selected_input: Option<[u8; 32]>,
+    ) {
         if selected_input.is_some()
             && work.input == selected_input
             && Instant::now() < work.deadline()
@@ -498,9 +526,7 @@ impl Node {
                             (matches!(
                                 response,
                                 AccountGroupResponse::Capability { version: 1, .. }
-                            ) && proof.public() == peer.public
-                                && proof.valid_presence()
-                                && proof.account_id().is_some()
+                            ) && peer.account_id.is_some()
                                 && proof.account_id() == peer.account_id
                                 && !proof.post_office)
                                 .then_some(proof)
@@ -589,26 +615,63 @@ impl Node {
                     }
                 }
             }
-            let channels = self.list_channels()?;
-            work.settled
-                .retain(|id, _| channels.iter().any(|channel| channel.id.as_bytes() == id));
-            cycle_complete = channels.is_empty();
-            if !channels.is_empty() {
-                let channel = channels[work.channel_cursor % channels.len()].id;
+            let rotation = work.local_rotation.take().filter(|hint| {
+                if Some(hint.input) != selected_input || Instant::now() >= hint.expires {
+                    return false;
+                }
+                // Imported and temporary groups need their live visibility check.
+                let id = hint.ids[work.channel_cursor % hint.ids.len()];
+                !super::temporary::marked(id)
+                    && self
+                        .channels
+                        .lock()
+                        .expect("channels mutex")
+                        .state(&id)
+                        .is_some()
+            });
+            let reused = rotation.is_some();
+            let (ids, remaining, expires) = match rotation {
+                Some(hint) => (hint.ids, hint.remaining - 1, hint.expires),
+                None => {
+                    let ids = self.maintenance_channel_ids(work)?;
+                    let remaining = ids.len().saturating_sub(1);
+                    (ids, remaining, Instant::now() + Duration::from_secs(30))
+                }
+            };
+            cycle_complete = ids.is_empty();
+            if !ids.is_empty() {
+                let channel = ids[work.channel_cursor % ids.len()];
                 work.channel_cursor = work.channel_cursor.wrapping_add(1);
                 let ready = self.maintain_one_account_channel(channel, work).await;
                 let completed_input = work.input(self).await.ok();
                 let now = Instant::now();
                 cycle_complete = ready
                     && completed_input.is_some()
-                    && channels.iter().all(|row| {
+                    && ids.iter().all(|id| {
                         work.settled
-                            .get(row.id.as_bytes())
+                            .get(id.as_bytes())
                             .is_some_and(|(input, until)| {
                                 Some(*input) == completed_input
                                     && until.is_none_or(|until| until > now)
                             })
                     });
+                if cycle_complete && reused {
+                    // The digest alone does not prove durable inventory readability.
+                    cycle_complete = self.maintenance_channel_ids(work)? == ids;
+                } else if !cycle_complete
+                    && remaining > 0
+                    && ids.len() <= MAX_MIGRATIONS
+                    && let Some(input) = selected_input
+                    && completed_input == Some(input)
+                    && now < expires
+                {
+                    work.local_rotation = Some(LocalRotation {
+                        input,
+                        expires,
+                        remaining,
+                        ids,
+                    });
+                }
             }
 
             Ok(())
@@ -637,6 +700,25 @@ impl Node {
             log::warn!("maintain_account_channels deferred after storage failure: {error}");
         }
     }
+    fn maintenance_channel_ids(
+        &self,
+        work: &mut ChannelAccountMaintenance,
+    ) -> Result<Vec<ConversationId>, NodeError> {
+        #[cfg(test)]
+        {
+            work.local_list_reads += 1;
+        }
+        // list_channels returns byte-ordered IDs, including archived groups.
+        let ids: Vec<_> = self
+            .list_channels()?
+            .into_iter()
+            .map(|row| row.id)
+            .collect();
+        work.settled
+            .retain(|id, _| ids.binary_search_by(|item| item.as_bytes().cmp(id)).is_ok());
+        Ok(ids)
+    }
+
     async fn pull_group_binding_page(
         &self,
         peer: &PeerRecord,
@@ -2818,7 +2900,9 @@ mod tests {
         let node = &group.nodes[1];
         let source = &group.nodes[2];
         let address = node.routing_peer(&source.user_id()).unwrap().addr;
-        for (index, owner, port) in [(1, node, 1), (2, source, address.port())] {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let endpoint = listener.local_addr().unwrap();
+        for (index, owner, port) in [(1, node, endpoint.port()), (2, source, address.port())] {
             owner
                 .configure_privacy(
                     &group._dir.path().join(index.to_string()),
@@ -2840,14 +2924,27 @@ mod tests {
                 .unwrap();
         }
         *node.roster.lock().unwrap() = Roster::default();
+        // The hidden sibling initiates both handshakes. Its cached address
+        // cannot authorize an outbound connection from the visible device.
+        source.roster.lock().unwrap().update(
+            &node.signed_announce("private sibling", endpoint.port()),
+            endpoint.ip(),
+            &source.user_id(),
+        );
+        let authenticate = || async {
+            let public = node.identity.public();
+            let (dialed, accepted) = tokio::join!(source.privacy_dial(endpoint, &public), async {
+                let (stream, _) = listener.accept().await.unwrap();
+                node.privacy_accept(stream).await
+            });
+            drop((dialed.unwrap(), accepted.unwrap()));
+        };
         let work = ChannelAccountMaintenance::default();
         let before = work.input(node).await.unwrap();
         let mut changes = node.subscribe_sibling_availability();
-        drop(
-            node.privacy_dial(address, &source.identity.public())
-                .await
-                .unwrap(),
-        );
+        tokio::time::timeout(Duration::from_secs(5), authenticate())
+            .await
+            .unwrap();
         assert!(
             changes.has_changed().unwrap(),
             "real private authentication must wake the owner"
@@ -2859,11 +2956,9 @@ mod tests {
             "the new watch must invalidate the producer gate"
         );
         assert!(node.roster.lock().unwrap().peers().is_empty());
-        drop(
-            node.privacy_dial(address, &source.identity.public())
-                .await
-                .unwrap(),
-        );
+        tokio::time::timeout(Duration::from_secs(5), authenticate())
+            .await
+            .unwrap();
         assert!(
             !changes.has_changed().unwrap(),
             "unchanged authentication renewal must coalesce"
@@ -2897,6 +2992,16 @@ mod tests {
         assert!(
             work.deadline().saturating_duration_since(Instant::now()) <= Duration::from_secs(3)
         );
+        let reads = work.local_list_reads;
+        for _ in 0..8 {
+            node.maintain_account_channels(&mut work).await;
+        }
+        assert!(
+            work.local_list_reads - reads <= 4,
+            "a stable two-channel rotation rebuilt the full list {} times",
+            work.local_list_reads - reads
+        );
+        assert!(work.input.is_none());
         let observed = work.input(node).await.unwrap();
         assert_eq!(work.observed_input, Some(observed));
         assert!(work.deadline() > Instant::now());
@@ -2922,6 +3027,7 @@ mod tests {
         );
         let eligibility = work.eligibility_reads;
         assert!(work.deadline() > Instant::now());
+        let reads = work.local_list_reads;
         node.privacy
             .projection_revision
             .fetch_add(1, Ordering::SeqCst);
@@ -2931,6 +3037,10 @@ mod tests {
         assert!(
             work.eligibility_reads > eligibility,
             "fresh semantics bypass the retry wait"
+        );
+        assert!(
+            work.local_list_reads > reads,
+            "fresh input must rediscover the current list"
         );
         let eligibility = work.eligibility_reads;
         node.maintain_account_channels_after_wake(&mut work, false)

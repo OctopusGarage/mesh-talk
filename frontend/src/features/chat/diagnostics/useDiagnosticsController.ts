@@ -49,6 +49,10 @@ function diffPeers(
 export function useDiagnosticsController(open: boolean, t: TFunction) {
   const view = useRef({ active: false, generation: 0 });
   const feedbackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const exportRequest = useRef<symbol | null>(null);
+  const [logAction, setLogAction] = useState<
+    "copy" | "save" | "copied" | "saved" | null
+  >(null);
   const actionRequests = useRef(new Map<string, number>());
   const capture = useCallback(() => {
     const generation = view.current.generation;
@@ -145,23 +149,44 @@ export function useDiagnosticsController(open: boolean, t: TFunction) {
       const path = await readWithDeadline(() => obs.logFile());
       if (current()) await revealItemInDir(path);
     });
-  const copyLogTail = () =>
-    action("copy", async (current) => {
-      const tail = await readWithDeadline(() => obs.logTail());
-      if (current()) await navigator.clipboard.writeText(tail);
+  const exportLogs = (kind: "copy" | "save") => {
+    if (exportRequest.current) return Promise.resolve();
+    return action(kind, async (current) => {
+      const ticket = Symbol();
+      exportRequest.current = ticket;
+      setLogAction(kind);
+      let completed = false;
+      try {
+        if (kind === "copy") {
+          const tail = await readWithDeadline(() => obs.logTail());
+          if (!current()) return;
+          await navigator.clipboard.writeText(tail);
+        } else {
+          const path = await saveDialog({
+            defaultPath: "mesh-talk-diagnostics.txt",
+          });
+          if (!current() || typeof path !== "string" || !path) return;
+          await obs.saveLogTail(path);
+        }
+        completed = true;
+      } finally {
+        if (exportRequest.current === ticket) {
+          exportRequest.current = null;
+          if (current())
+            setLogAction(
+              completed ? (kind === "copy" ? "copied" : "saved") : null,
+            );
+        }
+      }
     });
+  };
+  const copyLogTail = () => exportLogs("copy");
   const showLogTail = () =>
     action("show", async (current) => {
       const tail = await readWithDeadline(() => obs.logTail());
       if (current()) setLogTail(tail);
     });
-  const saveLogTail = () =>
-    action("save", async (current) => {
-      const path = await saveDialog({
-        defaultPath: "mesh-talk-diagnostics.txt",
-      });
-      if (current() && typeof path === "string") await obs.saveLogTail(path);
-    });
+  const saveLogTail = () => exportLogs("save");
   useEffect(() => {
     if (!open) return;
     const scope = view.current;
@@ -174,6 +199,8 @@ export function useDiagnosticsController(open: boolean, t: TFunction) {
     setPeersLoading(true);
     setPeersError(null);
     setLogTail(null);
+    setLogAction(null);
+    exportRequest.current = null;
     setLocalError(null);
     setRescanned(false);
     void loadNetwork();
@@ -223,6 +250,7 @@ export function useDiagnosticsController(open: boolean, t: TFunction) {
     loadEnvironment,
     rescan,
     revealLogs,
+    logAction,
     copyLogTail,
     showLogTail,
     saveLogTail,

@@ -191,6 +191,27 @@ export function groupContacts(
   return { visible, folded };
 }
 
+/** One result per mounted list. Ageing can reorder or fold rows, but a
+ * renewed device deadline alone must not invalidate the entire sidebar. */
+export function selectContactGroups(rows: readonly ConversationListRow[]) {
+  let previous: ReturnType<typeof groupContacts> | undefined;
+  let observed: PresenceMap | undefined;
+  const unchanged = (a: ConversationListRow[], b: ConversationListRow[]) =>
+    a.length === b.length && a.every((row, i) => row === b[i]);
+  return ({ map }: { map: PresenceMap }) => {
+    if (previous && observed === map) return previous;
+    const next = groupContacts(rows, map);
+    observed = map;
+    if (
+      previous &&
+      unchanged(previous.visible, next.visible) &&
+      unchanged(previous.folded, next.folded)
+    )
+      return previous;
+    return (previous = next);
+  };
+}
+
 /** Hidden people still prevent a misleading "stranded" prompt; relays never count. */
 export function sidebarPeopleCounts(
   peers: readonly PeerInfo[],

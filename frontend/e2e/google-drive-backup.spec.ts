@@ -99,8 +99,11 @@ test.beforeEach(async ({ page }) => {
         if (command === "backup_status") return null;
         if (command === "google_drive_create_backup") {
           if ((window as unknown as Record<string, unknown>).__driveHoldUpload)
-            return new Promise<void>((_resolve, reject) => {
-              cancelUpload = () => reject(new Error("Transfer cancelled"));
+            return new Promise((resolve, reject) => {
+              cancelUpload = () =>
+                (window as unknown as Record<string, unknown>).__lateUpload
+                  ? resolve({ recovery_key: key, preview, archive_bytes: 2048 })
+                  : reject(new Error("Transfer cancelled"));
             });
           if ((window as unknown as Record<string, unknown>).__driveFailUpload)
             throw new Error("Reconnect Google Drive and retry");
@@ -282,43 +285,62 @@ test("cancelled download cannot publish a preview and can reconnect", async ({
   );
 });
 
-test("cancelling an upload preserves setup and reconnects silently for a manual retry", async ({
-  page,
-}) => {
-  await page.goto("/");
-  await page.getByTestId("login-username").fill("tester");
-  await page.getByTestId("login-password").fill("password123");
-  await page.getByTestId("login-submit").click();
-  await openSidebarMenuAction(page, "sidebar-nav-settings");
-  await selectSettingsCategory(page, "history");
-  await page
-    .getByRole("button", { name: "Create encrypted backup" })
-    .last()
-    .click();
-  await page.getByLabel("Backup destination").selectOption("drive");
-  await page.getByRole("button", { name: "Connect Google Drive" }).click();
-  await page.getByTestId("recovery-key-saved").check();
-  await page.evaluate(() => {
-    (window as unknown as Record<string, unknown>).__driveHoldUpload = true;
+for (const late of [false, true])
+  test(`upload cancellation respects the confirmed result (late success: ${late})`, async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await page.getByTestId("login-username").fill("tester");
+    await page.getByTestId("login-password").fill("password123");
+    await page.getByTestId("login-submit").click();
+    await openSidebarMenuAction(page, "sidebar-nav-settings");
+    await selectSettingsCategory(page, "history");
+    await page
+      .getByRole("button", { name: "Create encrypted backup" })
+      .last()
+      .click();
+    await page.getByLabel("Backup destination").selectOption("drive");
+    await page.getByRole("button", { name: "Connect Google Drive" }).click();
+    await page.getByTestId("recovery-key-saved").check();
+    await page.evaluate((late) => {
+      (window as unknown as Record<string, unknown>).__driveHoldUpload = true;
+      (window as unknown as Record<string, unknown>).__lateUpload = late;
+    }, late);
+    await page.getByTestId("recovery-export").click();
+    await expect(
+      page
+        .getByRole("dialog")
+        .last()
+        .getByRole("button", { name: "Close", exact: true }),
+    ).toBeDisabled();
+    await page.getByRole("button", { name: "Cancel transfer" }).click();
+    if (late) {
+      await expect(
+        page.getByText(/Upload completed before cancellation/),
+      ).toBeVisible();
+      await expect(page.getByTestId("recovery-export")).toHaveCount(0);
+      return;
+    }
+    await expect(page.getByText(/Cancellation requested/)).toBeVisible();
+    await expect(page.getByTestId("recovery-export")).toBeEnabled();
+    await expect(
+      page.getByText("Encrypted backup saved to Google Drive"),
+    ).toHaveCount(0);
+    await expect(page.getByTestId("recovery-key-saved")).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Connect Google Drive" }),
+    ).toHaveCount(0);
+    await page.evaluate(() => {
+      (window as unknown as Record<string, unknown>).__driveHoldUpload = false;
+    });
+    await page.getByTestId("recovery-export").click();
+    await expect(
+      page.getByText("Encrypted backup saved to Google Drive"),
+    ).toBeVisible();
+    const calls = await page.evaluate(
+      () => (window as unknown as { __driveCalls: string[] }).__driveCalls,
+    );
+    expect(
+      calls.filter((command) => command === "google_drive_connect"),
+    ).toHaveLength(1);
   });
-  await page.getByTestId("recovery-export").click();
-  await page.getByRole("button", { name: "Cancel transfer" }).click();
-  await expect(page.getByTestId("recovery-export")).toBeEnabled();
-  await expect(page.getByTestId("recovery-key-saved")).toHaveCount(0);
-  await expect(
-    page.getByRole("button", { name: "Connect Google Drive" }),
-  ).toHaveCount(0);
-  await page.evaluate(() => {
-    (window as unknown as Record<string, unknown>).__driveHoldUpload = false;
-  });
-  await page.getByTestId("recovery-export").click();
-  await expect(
-    page.getByText("Encrypted backup saved to Google Drive"),
-  ).toBeVisible();
-  const calls = await page.evaluate(
-    () => (window as unknown as { __driveCalls: string[] }).__driveCalls,
-  );
-  expect(
-    calls.filter((command) => command === "google_drive_connect"),
-  ).toHaveLength(1);
-});

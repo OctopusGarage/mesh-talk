@@ -15,6 +15,17 @@ use crate::{commands::CommandError, runtime_admission::RuntimeAdmission};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex};
 
+/// Existing documents retain their original alert behavior. Only a new
+/// account document starts with the Mesh sound profile.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SoundProfile {
+    #[default]
+    Classic,
+    Original,
+    Quiet,
+}
+
 /// Account-local permission on this installation. Excluded from portable preferences.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -58,6 +69,116 @@ pub enum ChatTextSize {
     Standard,
     Large,
     Larger,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkspaceTool {
+    Forum,
+    Moments,
+    Drive,
+    Favorites,
+}
+
+/// Ordered shortcuts. Omitted tools remain available from the navigation menu.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct WorkspaceOrder(Vec<WorkspaceTool>);
+
+impl Default for WorkspaceOrder {
+    fn default() -> Self {
+        use WorkspaceTool::*;
+        Self(vec![Forum, Moments, Drive, Favorites])
+    }
+}
+
+impl<'de> Deserialize<'de> for WorkspaceOrder {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let tools = Vec::<WorkspaceTool>::deserialize(deserializer)?;
+        if tools
+            .iter()
+            .enumerate()
+            .any(|(index, tool)| tools[..index].contains(tool))
+        {
+            return Err(serde::de::Error::custom("duplicate workspace shortcut"));
+        }
+        Ok(Self(tools))
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkspaceNavigation {
+    #[default]
+    Auto,
+    Labels,
+    Icons,
+    Hidden,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RemoteAccessSchedule {
+    pub enabled: bool,
+    pub workday_start_minutes: u16,
+    pub workday_end_minutes: u16,
+    #[serde(default = "default_remote_access_schedule_days")]
+    pub active_weekdays: [bool; 7],
+}
+
+fn default_remote_access_schedule_days() -> [bool; 7] {
+    [false, true, true, true, true, true, false]
+}
+
+fn default_remote_access_wake_lead_minutes() -> u16 {
+    5
+}
+
+impl Default for RemoteAccessSchedule {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            workday_start_minutes: 9 * 60,
+            workday_end_minutes: 18 * 60,
+            active_weekdays: default_remote_access_schedule_days(),
+        }
+    }
+}
+
+/// Account preferences on this device only. Excluded from shared settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct OptionalFeatures {
+    pub forum: bool,
+    pub moments: bool,
+    pub status: bool,
+    pub drive: bool,
+    pub drive_sharing: bool,
+    pub remote_control: bool,
+}
+impl Default for OptionalFeatures {
+    fn default() -> Self {
+        Self {
+            forum: true,
+            moments: true,
+            status: true,
+            drive: true,
+            drive_sharing: true,
+            remote_control: false,
+        }
+    }
+}
+impl OptionalFeatures {
+    pub(crate) fn policy(self) -> [(mesh_talk_core::node::OptionalFeature, bool); 5] {
+        use mesh_talk_core::node::OptionalFeature::*;
+        [
+            (DriveSharing, self.drive && self.drive_sharing),
+            (Drive, self.drive),
+            (Forum, self.forum),
+            (Moments, self.moments),
+            (Status, self.status),
+        ]
+    }
 }
 
 /// The persisted, user-facing toggles (both default on: a messenger should keep
@@ -104,6 +225,12 @@ pub struct AppSettings {
     #[serde(default = "default_true")]
     pub message_sound: bool,
     #[serde(default)]
+    pub sound_profile: SoundProfile,
+    #[serde(default)]
+    pub send_sound: bool,
+    #[serde(default)]
+    pub save_sound: bool,
+    #[serde(default)]
     pub conversation_expiry: Arc<std::collections::BTreeMap<String, u64>>,
     #[serde(default)]
     pub hidden_through_ms: u64,
@@ -112,6 +239,20 @@ pub struct AppSettings {
     /// Direct calls and group voice are available unless the account has disabled them.
     #[serde(default = "default_true")]
     pub calls_enabled: bool,
+    #[serde(default)]
+    pub optional_features: OptionalFeatures,
+    /// Hold a system keep-awake lease while a remote-access grant is active.
+    #[serde(default = "default_true")]
+    pub keep_awake_remote_access: bool,
+    /// Restrict remote access to local scheduled hours on this host.
+    #[serde(default)]
+    pub remote_access_schedule: RemoteAccessSchedule,
+    /// Arm a best-effort host wake timer before the next allowed remote window.
+    #[serde(default)]
+    pub remote_access_wake_enabled: bool,
+    /// Minutes before the next window start to request host wake.
+    #[serde(default = "default_remote_access_wake_lead_minutes")]
+    pub remote_access_wake_lead_minutes: u16,
     #[serde(default)]
     pub voice_relay: VoiceRelay,
     #[serde(default)]
@@ -139,6 +280,10 @@ pub struct AppSettings {
     /// Preferred relay fingerprint. Other verified relays remain available for failover.
     #[serde(default)]
     pub bridge_hub_id: String,
+    #[serde(default)]
+    pub call_turn_office: String,
+    #[serde(default)]
+    pub alternate_turn_office: String,
     /// The incoming-call ringtone id (see frontend `lib/ringtones.ts`). A cosmetic UI
     /// preference; the backend only stores it. Defaults to the classic phone ring.
     #[serde(default = "default_ringtone")]
@@ -165,9 +310,26 @@ pub struct AppSettings {
     pub chat_text_size: ChatTextSize,
     #[serde(default)]
     pub personal_chat_collapsed: bool,
+    #[serde(default)]
+    pub workspace_navigation: WorkspaceNavigation,
+    #[serde(default = "default_true")]
+    pub compact_split_navigation: bool,
+    #[serde(default)]
+    pub conversation_list_collapsed: bool,
+    #[serde(default)]
+    pub workspace_order: WorkspaceOrder,
     /// Capture bindings remain local to this account on this device.
     #[serde(default)]
     pub screenshot_shortcuts: ScreenshotShortcuts,
+    /// Composer only. Absent follows the default, empty explicitly disables it.
+    #[serde(default)]
+    pub draft_translation_shortcut: Option<String>,
+    #[serde(default)]
+    pub speech_language: Option<String>,
+    #[serde(default)]
+    pub speech_auto_transcribe: bool,
+    #[serde(default)]
+    pub speech_shortcut: Option<String>,
 }
 
 /// The default ringtone id (the classic phone ring).
@@ -180,6 +342,16 @@ fn default_true() -> bool {
     true
 }
 
+fn apply_remote_wake_policy(settings: &AppSettings) {
+    crate::power::configure_remote_wake(crate::power::RemoteWakeConfig {
+        enabled: settings.remote_access_wake_enabled,
+        start_minutes: settings.remote_access_schedule.workday_start_minutes,
+        end_minutes: settings.remote_access_schedule.workday_end_minutes,
+        active_weekdays: settings.remote_access_schedule.active_weekdays,
+        lead_minutes: settings.remote_access_wake_lead_minutes,
+    });
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
@@ -190,12 +362,20 @@ impl Default for AppSettings {
             startup_verification: true,
             last_user: None,
             retention_days: 0,
-            message_tone: "".into(),
+            message_tone: "relay".into(),
+            sound_profile: SoundProfile::Original,
+            send_sound: false,
+            save_sound: false,
             message_sound: true,
             conversation_expiry: Default::default(),
             hidden_through_ms: 0,
             retention_seconds: 0,
             calls_enabled: true,
+            optional_features: Default::default(),
+            keep_awake_remote_access: true,
+            remote_access_schedule: Default::default(),
+            remote_access_wake_enabled: false,
+            remote_access_wake_lead_minutes: default_remote_access_wake_lead_minutes(),
             voice_relay: VoiceRelay::Off,
             assistance: Default::default(),
             peer_mailbox: Default::default(),
@@ -207,6 +387,8 @@ impl Default for AppSettings {
             bridge_discovery_enabled: false,
             origin_sharing_enabled: false,
             bridge_hub_id: String::new(),
+            call_turn_office: String::new(),
+            alternate_turn_office: String::new(),
             ringtone: default_ringtone(),
             privacy_level: PrivacyLevel::Balanced,
             notification_preview: true,
@@ -219,7 +401,15 @@ impl Default for AppSettings {
             chat_message_spacing: ChatMessageSpacing::default(),
             chat_text_size: ChatTextSize::default(),
             personal_chat_collapsed: false,
+            workspace_navigation: WorkspaceNavigation::default(),
+            compact_split_navigation: true,
+            conversation_list_collapsed: false,
+            workspace_order: WorkspaceOrder::default(),
             screenshot_shortcuts: ScreenshotShortcuts::default(),
+            draft_translation_shortcut: None,
+            speech_language: None,
+            speech_auto_transcribe: false,
+            speech_shortcut: None,
         }
     }
 }
@@ -230,6 +420,7 @@ impl Default for AppSettings {
 struct GlobalSettings {
     #[serde(skip_serializing_if = "Option::is_none")]
     update_channel: Option<crate::updates::UpdateChannel>,
+    update_mode: UpdateMode,
     discovery_port: Option<std::num::NonZeroU16>,
     minimize_to_tray: bool,
     stay_signed_in: bool,
@@ -241,6 +432,7 @@ impl Default for GlobalSettings {
     fn default() -> Self {
         Self {
             update_channel: None,
+            update_mode: UpdateMode::default(),
             discovery_port: None,
             minimize_to_tray: true,
             stay_signed_in: true,
@@ -254,6 +446,7 @@ impl From<&AppSettings> for GlobalSettings {
     fn from(value: &AppSettings) -> Self {
         Self {
             update_channel: None,
+            update_mode: UpdateMode::default(),
             discovery_port: value.discovery_port,
             minimize_to_tray: value.minimize_to_tray,
             stay_signed_in: value.stay_signed_in,
@@ -270,12 +463,26 @@ struct AccountSettings {
     notifications: bool,
     download_dir: String,
     retention_days: u32,
+    #[serde(default)]
     message_tone: std::sync::Arc<str>,
     message_sound: bool,
+    #[serde(default)]
+    sound_profile: SoundProfile,
+    send_sound: bool,
+    save_sound: bool,
     conversation_expiry: Arc<std::collections::BTreeMap<String, u64>>,
     hidden_through_ms: u64,
     retention_seconds: u32,
     calls_enabled: bool,
+    optional_features: OptionalFeatures,
+    #[serde(default = "default_true")]
+    keep_awake_remote_access: bool,
+    #[serde(default)]
+    remote_access_schedule: RemoteAccessSchedule,
+    #[serde(default)]
+    remote_access_wake_enabled: bool,
+    #[serde(default = "default_remote_access_wake_lead_minutes")]
+    remote_access_wake_lead_minutes: u16,
     voice_relay: VoiceRelay,
     assistance: mesh_talk_core::node::NetworkAssistance,
     peer_mailbox: mesh_talk_core::node::PeerMailboxPolicy,
@@ -286,6 +493,8 @@ struct AccountSettings {
     bridge_discovery_enabled: bool,
     origin_sharing_enabled: bool,
     bridge_hub_id: String,
+    call_turn_office: String,
+    alternate_turn_office: String,
     ringtone: String,
     privacy_level: PrivacyLevel,
     notification_preview: bool,
@@ -299,7 +508,19 @@ struct AccountSettings {
     chat_message_spacing: ChatMessageSpacing,
     chat_text_size: ChatTextSize,
     personal_chat_collapsed: bool,
+    workspace_navigation: WorkspaceNavigation,
+    compact_split_navigation: bool,
+    conversation_list_collapsed: bool,
+    workspace_order: WorkspaceOrder,
     screenshot_shortcuts: ScreenshotShortcuts,
+    #[serde(default)]
+    draft_translation_shortcut: Option<String>,
+    #[serde(default)]
+    speech_language: Option<String>,
+    #[serde(default)]
+    speech_auto_transcribe: Option<bool>,
+    #[serde(default)]
+    speech_shortcut: Option<String>,
 }
 
 impl Default for AccountSettings {
@@ -316,10 +537,18 @@ impl From<&AppSettings> for AccountSettings {
             retention_days: value.retention_days,
             message_tone: value.message_tone.clone(),
             message_sound: value.message_sound,
+            sound_profile: value.sound_profile,
+            send_sound: value.send_sound,
+            save_sound: value.save_sound,
             conversation_expiry: value.conversation_expiry.clone(),
             hidden_through_ms: value.hidden_through_ms,
             retention_seconds: value.retention_seconds,
             calls_enabled: value.calls_enabled,
+            optional_features: value.optional_features,
+            keep_awake_remote_access: value.keep_awake_remote_access,
+            remote_access_schedule: value.remote_access_schedule,
+            remote_access_wake_enabled: value.remote_access_wake_enabled,
+            remote_access_wake_lead_minutes: value.remote_access_wake_lead_minutes,
             voice_relay: value.voice_relay,
             assistance: value.assistance,
             peer_mailbox: value.peer_mailbox.clone(),
@@ -330,6 +559,8 @@ impl From<&AppSettings> for AccountSettings {
             bridge_discovery_enabled: value.bridge_discovery_enabled,
             origin_sharing_enabled: value.origin_sharing_enabled,
             bridge_hub_id: value.bridge_hub_id.clone(),
+            call_turn_office: value.call_turn_office.clone(),
+            alternate_turn_office: value.alternate_turn_office.clone(),
             ringtone: value.ringtone.clone(),
             privacy_level: value.privacy_level,
             notification_preview: value.notification_preview,
@@ -342,7 +573,15 @@ impl From<&AppSettings> for AccountSettings {
             chat_message_spacing: value.chat_message_spacing,
             chat_text_size: value.chat_text_size,
             personal_chat_collapsed: value.personal_chat_collapsed,
+            workspace_navigation: value.workspace_navigation,
+            compact_split_navigation: value.compact_split_navigation,
+            conversation_list_collapsed: value.conversation_list_collapsed,
+            workspace_order: value.workspace_order.clone(),
             screenshot_shortcuts: value.screenshot_shortcuts.clone(),
+            draft_translation_shortcut: value.draft_translation_shortcut.clone(),
+            speech_language: value.speech_language.clone(),
+            speech_auto_transcribe: Some(value.speech_auto_transcribe),
+            speech_shortcut: value.speech_shortcut.clone(),
         }
     }
 }
@@ -359,10 +598,18 @@ impl AccountSettings {
             retention_days: self.retention_days,
             message_tone: self.message_tone.clone(),
             message_sound: self.message_sound,
+            sound_profile: self.sound_profile,
+            send_sound: self.send_sound,
+            save_sound: self.save_sound,
             conversation_expiry: self.conversation_expiry.clone(),
             hidden_through_ms: self.hidden_through_ms,
             retention_seconds: self.retention_seconds,
             calls_enabled: self.calls_enabled,
+            optional_features: self.optional_features,
+            keep_awake_remote_access: self.keep_awake_remote_access,
+            remote_access_schedule: self.remote_access_schedule,
+            remote_access_wake_enabled: self.remote_access_wake_enabled,
+            remote_access_wake_lead_minutes: self.remote_access_wake_lead_minutes,
             voice_relay: self.voice_relay,
             assistance: self.assistance,
             peer_mailbox: self.peer_mailbox.clone(),
@@ -374,6 +621,8 @@ impl AccountSettings {
             bridge_discovery_enabled: self.bridge_discovery_enabled,
             origin_sharing_enabled: self.origin_sharing_enabled,
             bridge_hub_id: self.bridge_hub_id.clone(),
+            call_turn_office: self.call_turn_office.clone(),
+            alternate_turn_office: self.alternate_turn_office.clone(),
             ringtone: self.ringtone.clone(),
             privacy_level: self.privacy_level,
             notification_preview: self.notification_preview,
@@ -386,9 +635,32 @@ impl AccountSettings {
             chat_message_spacing: self.chat_message_spacing,
             chat_text_size: self.chat_text_size,
             personal_chat_collapsed: self.personal_chat_collapsed,
+            workspace_navigation: self.workspace_navigation,
+            compact_split_navigation: self.compact_split_navigation,
+            conversation_list_collapsed: self.conversation_list_collapsed,
+            workspace_order: self.workspace_order.clone(),
             screenshot_shortcuts: self.screenshot_shortcuts.clone(),
+            speech_language: self.speech_language.clone(),
+            // Only a legacy profile lacks the independent transcription preference.
+            speech_auto_transcribe: self
+                .speech_auto_transcribe
+                .unwrap_or_else(|| self.speech_language.as_ref().is_some_and(|v| !v.is_empty())),
+            speech_shortcut: self.speech_shortcut.clone(),
+            // Older versions accepted Redo. Disable that assignment on load
+            // instead of rejecting the account or an unrelated settings edit.
+            draft_translation_shortcut: self.draft_translation_shortcut.clone().map(|key| {
+                if draft_uses_redo(&key) {
+                    String::new()
+                } else {
+                    key
+                }
+            }),
         }
     }
+}
+
+fn draft_uses_redo(key: &str) -> bool {
+    matches!(key, "Control+KeyY" | "CommandOrControl+KeyY")
 }
 
 impl AppSettings {
@@ -450,13 +722,64 @@ impl AppSettings {
         };
         Some(self.hidden_through_ms.max(rolling).saturating_add(1))
     }
-    pub(crate) fn install_history(&self, node: &mesh_talk_core::node::Node) {
+    pub(crate) fn install_local_policy(&self, node: &mesh_talk_core::node::Node) {
+        for (feature, enabled) in self.optional_features.policy() {
+            node.set_optional_feature(feature, enabled);
+        }
         node.set_local_history_policy(self.window_ms(), self.hidden_through_ms);
     }
     fn validate_local(&self) -> Result<(), CommandError> {
+        if let Some(key) = self
+            .draft_translation_shortcut
+            .as_deref()
+            .filter(|s| !s.is_empty())
+        {
+            if draft_uses_redo(key) {
+                return Err(CommandError::InvalidInput("reserved draft shortcut".into()));
+            }
+            self.screenshot_shortcuts.validate_local_binding(key)?;
+        }
+        if let Some(language) = &self.speech_language
+            && !matches!(
+                language.as_str(),
+                "" | "system"
+                    | "zh-CN"
+                    | "en-US"
+                    | "zh-HK"
+                    | "zh-TW"
+                    | "fr-FR"
+                    | "de-DE"
+                    | "es-ES"
+                    | "pt-BR"
+                    | "ja-JP"
+                    | "ko-KR"
+            )
+        {
+            return Err(CommandError::InvalidInput(
+                "unsupported speech locale".into(),
+            ));
+        }
+        if let Some(key) = self
+            .speech_shortcut
+            .as_deref()
+            .filter(|key| !key.is_empty())
+        {
+            if draft_uses_redo(key)
+                || key
+                    == self
+                        .draft_translation_shortcut
+                        .as_deref()
+                        .unwrap_or("CommandOrControl+Shift+KeyL")
+            {
+                return Err(CommandError::InvalidInput(
+                    "reserved speech shortcut".into(),
+                ));
+            }
+            self.screenshot_shortcuts.validate_local_binding(key)?;
+        }
         let valid_tone = matches!(
             self.message_tone.as_ref(),
-            "" | "drop" | "wood" | "glass" | "bloom" | "pulse"
+            "" | "drop" | "wood" | "glass" | "bloom" | "pulse" | "relay" | "felt" | "prism"
         ) || ["data:audio/mpeg;base64,", "data:audio/wav;base64,"]
             .iter()
             .any(|prefix| {
@@ -474,7 +797,11 @@ impl AppSettings {
                 && matches!(key.split_once(':'), Some(("account" | "channel", id)) if !id.is_empty())
                 && matches!(duration, 60_000 | 300_000 | 3_600_000 | 86_400_000)
         });
-        if !valid_tone || !valid_expiry || (self.retention_seconds > 0 && self.retention_days > 0) {
+        if !valid_tone
+            || !valid_expiry
+            || self.remote_access_wake_lead_minutes > 180
+            || (self.retention_seconds > 0 && self.retention_days > 0)
+        {
             return Err(CommandError::InvalidInput(
                 "Invalid local chat preferences".into(),
             ));
@@ -497,6 +824,21 @@ struct SettingsRuntime {
     global: GlobalSettings,
     owner: Option<String>,
     current: AppSettings,
+    #[cfg(any(test, target_os = "macos", target_os = "windows"))]
+    remote_capture_policy: tokio::sync::watch::Sender<()>,
+}
+
+impl SettingsRuntime {
+    fn replace_current(&mut self, next: AppSettings) {
+        #[cfg(any(test, target_os = "macos", target_os = "windows"))]
+        let changed = self.current.remote_access_schedule != next.remote_access_schedule
+            || self.current.keep_awake_remote_access != next.keep_awake_remote_access;
+        self.current = next;
+        #[cfg(any(test, target_os = "macos", target_os = "windows"))]
+        if changed {
+            self.remote_capture_policy.send_replace(());
+        }
+    }
 }
 
 /// The active account's effective settings and the installation-wide controls.
@@ -517,8 +859,10 @@ impl SettingsState {
         )
     }
     fn global_controls(&self, settings: &AppSettings) -> GlobalSettings {
+        let global = &self.0.lock().unwrap().global;
         GlobalSettings {
-            update_channel: self.0.lock().unwrap().global.update_channel,
+            update_channel: global.update_channel,
+            update_mode: global.update_mode,
             ..GlobalSettings::from(settings)
         }
     }
@@ -624,14 +968,16 @@ impl SettingsState {
             .map(|owner| (owner.clone(), inner.current.retention_days))
     }
     pub fn set(&self, value: AppSettings) {
+        apply_remote_wake_policy(&value);
         let mut inner = self.0.lock().unwrap();
         inner.revision += 1;
         inner.global = GlobalSettings {
             update_channel: inner.global.update_channel,
+            update_mode: inner.global.update_mode,
             ..GlobalSettings::from(&value)
         };
         inner.owner = None;
-        inner.current = value;
+        inner.replace_current(value);
     }
 
     /// A failed settings load retires only the login that requested it. This
@@ -672,16 +1018,19 @@ impl SettingsState {
         inner.revision += 1;
         let loaded = account.with_global(&inner.global);
         loaded.validate_local()?;
-        inner.current = loaded;
+        apply_remote_wake_policy(&loaded);
+        inner.replace_current(loaded);
         inner.owner = Some(owner.to_owned());
         Ok(())
     }
 
     pub(crate) fn deactivate(&self) {
+        apply_remote_wake_policy(&AppSettings::default());
         let mut inner = self.0.lock().unwrap();
         inner.revision += 1;
         inner.owner = None;
-        inner.current = AccountSettings::default().with_global(&inner.global);
+        let settings = AccountSettings::default().with_global(&inner.global);
+        inner.replace_current(settings);
     }
 
     pub(crate) fn get_for_owner(&self, owner: &str) -> Result<AppSettings, CommandError> {
@@ -692,6 +1041,24 @@ impl SettingsState {
             ));
         }
         Ok(inner.current.clone())
+    }
+
+    #[cfg(any(test, target_os = "macos", target_os = "windows"))]
+    pub(crate) fn remote_capture_policy(
+        &self,
+        owner: &str,
+    ) -> Result<(RemoteAccessSchedule, bool, tokio::sync::watch::Receiver<()>), CommandError> {
+        let inner = self.0.lock().unwrap();
+        if inner.owner.as_deref() != Some(owner) {
+            return Err(CommandError::Authorization(
+                "settings owner mismatch".into(),
+            ));
+        }
+        Ok((
+            inner.current.remote_access_schedule,
+            inner.current.keep_awake_remote_access,
+            inner.remote_capture_policy.subscribe(),
+        ))
     }
 
     fn update_for_owner(
@@ -711,7 +1078,9 @@ impl SettingsState {
         inner.global.stay_signed_in = settings.stay_signed_in;
         inner.global.startup_verification = settings.startup_verification;
         inner.global.last_user = settings.last_user.clone();
-        inner.current = AccountSettings::from(&settings).with_global(&inner.global);
+        let next = AccountSettings::from(&settings).with_global(&inner.global);
+        inner.replace_current(next);
+        apply_remote_wake_policy(&inner.current);
         Ok(inner.global.clone())
     }
 
@@ -751,13 +1120,44 @@ impl SettingsState {
         inner.global.stay_signed_in = settings.stay_signed_in;
         inner.global.startup_verification = settings.startup_verification;
         inner.global.last_user = settings.last_user;
-        inner.current = AccountSettings::default().with_global(&inner.global);
+        let settings = AccountSettings::default().with_global(&inner.global);
+        inner.replace_current(settings);
+        apply_remote_wake_policy(&inner.current);
         Ok(inner.global.clone())
     }
 }
 
 /// The persistence file for the two toggles, under the app config dir.
 const SETTINGS_FILE: &str = "settings.json";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum UpdateMode {
+    Manual,
+    Check,
+    #[default]
+    Download,
+}
+
+#[tauri::command]
+pub(crate) async fn update_mode_preference<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    state: tauri::State<'_, SettingsState>,
+    mode: Option<UpdateMode>,
+) -> Result<Option<UpdateMode>, CommandError> {
+    if !crate::updates::native::available() {
+        return Ok(None);
+    }
+    let state = state.inner().clone();
+    let path = state.global_path(&app)?;
+    let save = state.1.clone().lock_owned().await;
+    tokio::task::spawn_blocking(move || {
+        let _save = save;
+        state.mode_preference(&path, mode).map(Some)
+    })
+    .await
+    .map_err(|_| CommandError::Internal("Update preference worker stopped".into()))?
+}
 
 /// An explicit selection replaces the installation choice. A legacy channel
 /// initializes it only once, so replaying an interrupted import is harmless.
@@ -780,6 +1180,23 @@ pub(crate) async fn update_channel_preference<R: tauri::Runtime>(
 }
 
 impl SettingsState {
+    fn mode_preference(
+        &self,
+        path: &std::path::Path,
+        mode: Option<UpdateMode>,
+    ) -> Result<UpdateMode, CommandError> {
+        let mut inner = self.0.lock().unwrap();
+        if let Some(mode) = mode
+            && mode != inner.global.update_mode
+        {
+            let mut global = inner.global.clone();
+            global.update_mode = mode;
+            config_store::prepare_account_write(path, &global)?.commit_durable()?;
+            inner.global = global;
+        }
+        Ok(inner.global.update_mode)
+    }
+
     fn channel_preference(
         &self,
         path: &std::path::Path,
@@ -919,7 +1336,7 @@ async fn apply_relay_settings(
 ) -> Result<(), CommandError> {
     let node = runtime.handle();
     state.commit_current(owner, revision, || {
-        settings.install_history(&node);
+        settings.install_local_policy(&node);
         Ok(())
     })?;
     node.set_physical_lan_only_if(settings.physical_lan_only, |commit| {
@@ -1214,6 +1631,9 @@ fn require_settings_account(
 }
 
 fn normalize_settings(mut settings: AppSettings) -> Result<AppSettings, CommandError> {
+    if !settings.optional_features.drive {
+        settings.optional_features.drive_sharing = false;
+    }
     settings.validate_local()?;
     settings.peer_mailbox.normalize();
     settings.screenshot_shortcuts.validate()?;
@@ -1238,14 +1658,41 @@ fn normalize_settings(mut settings: AppSettings) -> Result<AppSettings, CommandE
         ));
     }
     settings.bridge_hub_id = hub.to_ascii_lowercase();
+    for id in [
+        &mut settings.call_turn_office,
+        &mut settings.alternate_turn_office,
+    ] {
+        if !id.is_empty() && (id.len() != 32 || !id.bytes().all(|b| b.is_ascii_hexdigit())) {
+            return Err(CommandError::InvalidInput(
+                "Invalid call relay fingerprint".into(),
+            ));
+        }
+        id.make_ascii_lowercase();
+    }
+    if settings.call_turn_office.is_empty()
+        || settings.call_turn_office == settings.alternate_turn_office
+    {
+        settings.alternate_turn_office.clear();
+    }
     Ok(settings)
 }
 
 /// Linked preference records are not fresh local consent to relax protection.
 /// Keep each existing protection while still importing stronger and routine values.
 fn protect_imported_settings(previous: &AppSettings, mut next: AppSettings) -> AppSettings {
+    next.optional_features = previous.optional_features;
+    next.keep_awake_remote_access = previous.keep_awake_remote_access;
+    next.remote_access_schedule = previous.remote_access_schedule;
+    next.remote_access_wake_enabled = previous.remote_access_wake_enabled;
+    next.remote_access_wake_lead_minutes = previous.remote_access_wake_lead_minutes;
     next.discovery_port = previous.discovery_port;
     next.voice_relay = previous.voice_relay;
+    next.speech_language.clone_from(&previous.speech_language);
+    next.speech_auto_transcribe = previous.speech_auto_transcribe;
+    next.speech_shortcut.clone_from(&previous.speech_shortcut);
+    next.alternate_turn_office
+        .clone_from(&previous.alternate_turn_office);
+    next.call_turn_office.clone_from(&previous.call_turn_office);
     next.assistance = previous.assistance;
     next.peer_mailbox = previous.peer_mailbox.clone();
     let level = next.privacy_level;
@@ -1343,8 +1790,19 @@ async fn save_chat_reading(
                 inner.current.chat_message_spacing = next.chat_message_spacing;
                 inner.current.chat_text_size = next.chat_text_size;
                 inner.current.personal_chat_collapsed = next.personal_chat_collapsed;
+                inner.current.workspace_navigation = next.workspace_navigation;
+                inner.current.compact_split_navigation = next.compact_split_navigation;
+                inner.current.conversation_list_collapsed = next.conversation_list_collapsed;
+                inner.current.workspace_order = next.workspace_order;
                 inner.current.conversation_expiry = next.conversation_expiry;
+                inner.current.draft_translation_shortcut = next.draft_translation_shortcut;
+                inner.current.speech_language = next.speech_language;
+                inner.current.speech_auto_transcribe = next.speech_auto_transcribe;
+                inner.current.speech_shortcut = next.speech_shortcut;
                 inner.current.message_sound = next.message_sound;
+                inner.current.sound_profile = next.sound_profile;
+                inner.current.send_sound = next.send_sound;
+                inner.current.save_sound = next.save_sound;
                 inner.current.message_tone = next.message_tone;
                 Ok(())
             })
@@ -1615,7 +2073,7 @@ pub async fn set_app_settings<R: tauri::Runtime>(
                         }
                         return Err(error);
                     }
-                    settings.install_history(&runtime.handle());
+                    settings.install_local_policy(&runtime.handle());
                     state.update_for_owner(owner, settings)?;
                     Ok(clear_user)
                 })
@@ -1751,6 +2209,41 @@ mod tests {
     }
 
     #[test]
+    fn installation_update_mode_survives_channel_and_account_changes() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join(SETTINGS_FILE);
+        let state = SettingsState::isolated(path.clone());
+        assert_eq!(
+            state.mode_preference(&path, None).unwrap(),
+            UpdateMode::Download
+        );
+        assert!(!path.exists());
+        state
+            .mode_preference(&path, Some(UpdateMode::Manual))
+            .unwrap();
+        state
+            .channel_preference(&path, Some(crate::updates::UpdateChannel::Nightly), None)
+            .unwrap();
+        state.set(AppSettings::default());
+        assert_eq!(
+            state.global_controls(&AppSettings::default()).update_mode,
+            UpdateMode::Manual
+        );
+        let reopened = SettingsState::isolated(path.clone());
+        let app = tauri::test::mock_app();
+        load_into_state(app.handle(), &reopened).unwrap();
+        assert!(
+            reopened
+                .mode_preference(root.path(), Some(UpdateMode::Check))
+                .is_err()
+        );
+        assert_eq!(
+            reopened.mode_preference(&path, None).unwrap(),
+            UpdateMode::Manual
+        );
+    }
+
+    #[test]
     fn installation_channel_recovers_after_reload_and_import_cannot_replace_explicit_choice() {
         use crate::updates::UpdateChannel::{Nightly, Stable};
         let root = tempfile::tempdir().unwrap();
@@ -1814,12 +2307,20 @@ mod tests {
             "chat_message_spacing": "comfortable",
             "chat_text_size": "standard",
             "personal_chat_collapsed": false,
+            "workspace_navigation": "auto",
+            "compact_split_navigation": true,
+            "conversation_list_collapsed": false,
+            "workspace_order": ["forum","moments","drive","favorites"],
         });
         let edits = serde_json::json!({
             "chat_message_side": "left",
             "chat_message_spacing": "compact",
             "chat_text_size": "larger",
             "personal_chat_collapsed": true,
+            "workspace_navigation": "hidden",
+            "compact_split_navigation": false,
+            "conversation_list_collapsed": true,
+            "workspace_order": ["drive","forum"],
         });
         let assert_preferences = |settings: &AppSettings, expected: &serde_json::Value| {
             let settings = serde_json::to_value(settings).unwrap();
@@ -1828,6 +2329,14 @@ mod tests {
             }
         };
         assert_preferences(&legacy, &defaults);
+        for invalid in [
+            serde_json::json!(["drive", "drive"]),
+            serde_json::json!(["other"]),
+        ] {
+            assert!(
+                shared::patch(&legacy, &serde_json::json!({"workspace_order":invalid})).is_err()
+            );
+        }
         assert!(shared::chat_reading_patch(&edits));
         let changed = shared::patch(&legacy, &edits).unwrap();
         assert!(!shared::installation_patch(&edits));
@@ -1850,6 +2359,63 @@ mod tests {
         assert_eq!(
             serde_json::to_value(resized).unwrap()["chat_text_size"],
             "large"
+        );
+    }
+
+    #[test]
+    fn speech_defaults_migrate_without_syncing_or_losing_the_language() {
+        for (language, expected) in [
+            (None, false),
+            (Some(""), false),
+            (Some("zh-CN"), true),
+            (Some("system"), true),
+        ] {
+            let old: AccountSettings =
+                serde_json::from_value(serde_json::json!({"speech_language":language})).unwrap();
+            let mut app = old.with_global(&GlobalSettings::default());
+            assert_eq!(app.speech_auto_transcribe, expected);
+            app.speech_auto_transcribe = !expected;
+            assert!(!shared::values(&app).contains_key("settings.speech_auto_transcribe"));
+            let restored = AccountSettings::from(&app).with_global(&GlobalSettings::default());
+            assert_eq!(restored.speech_auto_transcribe, !expected);
+            assert_eq!(restored.speech_language, app.speech_language);
+        }
+    }
+
+    #[test]
+    fn draft_shortcut_is_local_and_cannot_override_capture_or_undo() {
+        let mut value = AppSettings::default();
+        for key in [
+            "CommandOrControl+KeyZ",
+            "CommandOrControl+KeyY",
+            "Control+KeyY",
+            "CommandOrControl+Shift+KeyX",
+            "Tab",
+        ] {
+            value.draft_translation_shortcut = Some(key.into());
+            assert!(normalize_settings(value.clone()).is_err());
+        }
+        value.draft_translation_shortcut = Some("Control+KeyY".into());
+        let upgraded = AccountSettings::from(&value).with_global(&GlobalSettings::default());
+        assert_eq!(upgraded.draft_translation_shortcut.as_deref(), Some(""));
+        assert!(upgraded.validate_local().is_ok());
+        value.draft_translation_shortcut = Some("CommandOrControl+Shift+KeyL".into());
+        assert!(normalize_settings(value.clone()).is_ok());
+        assert!(!shared::values(&value).contains_key("settings.draft_translation_shortcut"));
+        value.speech_language = Some("zh-CN".into());
+        value.speech_shortcut = value.draft_translation_shortcut.clone();
+        assert!(value.validate_local().is_err());
+        value.speech_shortcut = Some("CommandOrControl+Shift+KeyM".into());
+        assert!(value.validate_local().is_ok());
+        assert!(!shared::values(&value).contains_key("settings.speech_language"));
+        let local = AccountSettings::from(&value);
+        let restored: AccountSettings =
+            serde_json::from_slice(&serde_json::to_vec(&local).unwrap()).unwrap();
+        assert_eq!(restored.speech_language, value.speech_language);
+        assert_eq!(restored.speech_shortcut, value.speech_shortcut);
+        assert_eq!(
+            restored.draft_translation_shortcut,
+            value.draft_translation_shortcut
         );
     }
 
@@ -2768,6 +3334,58 @@ mod tests {
     }
 
     #[test]
+    fn optional_features_are_local_and_drive_sharing_stays_paused() {
+        let legacy: AccountSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(legacy.optional_features, OptionalFeatures::default());
+        let change = |current: &AppSettings, switches: serde_json::Value| {
+            normalize_settings(
+                shared::patch(current, &serde_json::json!({"optional_features":switches})).unwrap(),
+            )
+            .unwrap()
+        };
+        let app = change(
+            &AppSettings::default(),
+            serde_json::json!({"drive":false,"forum":false}),
+        );
+        assert_eq!(
+            protect_imported_settings(&app, AppSettings::default()).optional_features,
+            app.optional_features
+        );
+        let bytes = serde_json::to_vec(&AccountSettings::from(&app)).unwrap();
+        let stored: AccountSettings = serde_json::from_slice(&bytes).unwrap();
+        let restored = change(
+            &stored.with_global(&GlobalSettings::from(&app)),
+            serde_json::json!({"drive":true}),
+        );
+        assert!(restored.optional_features.drive);
+        assert!(
+            change(&restored, serde_json::json!({"driveSharing":true}))
+                .optional_features
+                .drive_sharing
+        );
+        for invalid in [
+            serde_json::json!({"other":true}),
+            serde_json::json!({"drive":null}),
+            serde_json::json!(false),
+        ] {
+            assert!(
+                shared::patch(&restored, &serde_json::json!({"optional_features":invalid}))
+                    .is_err()
+            );
+        }
+        assert!(!restored.optional_features.drive_sharing);
+        assert!(!restored.optional_features.forum);
+        assert!(legacy.optional_features.forum);
+        assert!(
+            !serde_json::to_value(GlobalSettings::from(&app))
+                .unwrap()
+                .as_object()
+                .unwrap()
+                .contains_key("optional_features")
+        );
+    }
+
+    #[test]
     fn account_settings_keep_private_values_separate_from_device_settings() {
         let alice = AccountSettings {
             retention_days: 7,
@@ -2777,6 +3395,7 @@ mod tests {
         let bob = AccountSettings::default();
         let global = GlobalSettings {
             update_channel: None,
+            update_mode: UpdateMode::default(),
             discovery_port: std::num::NonZeroU16::new(51000),
             minimize_to_tray: false,
             stay_signed_in: true,
@@ -2889,6 +3508,13 @@ mod tests {
 
     #[test]
     fn local_chat_preferences_are_bounded_private_and_backward_compatible() {
+        let fresh = AccountSettings::default();
+        assert_eq!(fresh.message_tone.as_ref(), "relay");
+        assert_eq!(fresh.sound_profile, SoundProfile::Original);
+        assert!(!fresh.send_sound && !fresh.save_sound);
+        let legacy: AccountSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(legacy.message_tone.as_ref(), "");
+        assert_eq!(legacy.sound_profile, SoundProfile::Classic);
         let old = AppSettings {
             retention_days: 1,
             ..Default::default()
@@ -2897,6 +3523,9 @@ mod tests {
         let mut new = AppSettings {
             retention_seconds: 30,
             message_sound: false,
+            sound_profile: SoundProfile::Quiet,
+            send_sound: true,
+            save_sound: true,
             message_tone: "data:audio/wav;base64,UklGRg==".into(),
             conversation_expiry: Arc::new([("account:a".into(), 60_000)].into()),
             ..Default::default()
@@ -2908,7 +3537,9 @@ mod tests {
         let restored: AccountSettings = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(restored.with_global(&GlobalSettings::from(&new)), new);
         new.validate_local().unwrap();
-        for id in ["", "drop", "wood", "glass", "bloom", "pulse"] {
+        for id in [
+            "", "drop", "wood", "glass", "bloom", "pulse", "relay", "felt", "prism",
+        ] {
             new.message_tone = id.into();
             new.validate_local().unwrap();
             let bytes = serde_json::to_vec(&AccountSettings::from(&new)).unwrap();
@@ -2922,6 +3553,9 @@ mod tests {
         new.message_tone = "".into();
         Arc::make_mut(&mut new.conversation_expiry).insert("account:a".into(), 1);
         assert!(new.validate_local().is_err());
+        Arc::make_mut(&mut new.conversation_expiry).insert("account:a".into(), 60_000);
+        new.remote_access_wake_lead_minutes = 181;
+        assert!(new.validate_local().is_err());
     }
 
     #[test]
@@ -2932,6 +3566,8 @@ mod tests {
         let json = r#"{"minimize_to_tray":true,"notifications":false}"#;
         let s: AppSettings = serde_json::from_str(json).expect("loads with defaults");
         assert!(s.calls_enabled);
+        assert_eq!(s.optional_features, OptionalFeatures::default());
+        assert!(!s.optional_features.remote_control);
         assert_eq!(s.ringtone, "classic", "ringtone defaults to classic");
         assert!(s.minimize_to_tray);
         assert!(!s.notifications);
@@ -2945,12 +3581,66 @@ mod tests {
         assert!(s.post_office_receive_enabled);
         assert!(!s.physical_lan_only);
         assert!(!s.bridge_discovery_enabled, "bridge discovery defaults off");
+        assert_eq!(s.remote_access_schedule, RemoteAccessSchedule::default());
+        assert!(!s.remote_access_wake_enabled);
+        assert_eq!(
+            s.remote_access_wake_lead_minutes,
+            default_remote_access_wake_lead_minutes()
+        );
         assert_eq!(
             serde_json::to_value(&s).unwrap()["origin_sharing_enabled"],
             serde_json::json!(false),
             "existing installations do not opt into origin disclosure"
         );
         assert!(s.bridge_hub_id.is_empty(), "no hub is pinned by default");
+    }
+
+    #[test]
+    fn remote_capture_watch_observes_only_capture_policy_changes() {
+        let state = SettingsState::default();
+        state.0.lock().unwrap().owner = Some("owner".into());
+        assert!(state.remote_capture_policy("other").is_err());
+        let (schedule, keep_awake, mut watch) = state.remote_capture_policy("owner").unwrap();
+        assert_eq!(schedule, RemoteAccessSchedule::default());
+        assert!(keep_awake);
+
+        let mut next = state.get_for_owner("owner").unwrap();
+        next.remote_access_wake_lead_minutes += 5;
+        state.update_for_owner("owner", next.clone()).unwrap();
+        assert!(!watch.has_changed().unwrap());
+
+        next.remote_access_schedule.enabled = true;
+        state.update_for_owner("owner", next.clone()).unwrap();
+        assert!(watch.has_changed().unwrap());
+        watch.borrow_and_update();
+        assert_eq!(
+            state.remote_capture_policy("owner").unwrap().0,
+            next.remote_access_schedule
+        );
+
+        next.keep_awake_remote_access = false;
+        state.update_for_owner("owner", next.clone()).unwrap();
+        next.keep_awake_remote_access = true;
+        state.update_for_owner("owner", next).unwrap();
+        assert!(watch.has_changed().unwrap());
+    }
+
+    #[test]
+    fn remote_access_schedule_without_day_selection_loads_with_weekday_defaults() {
+        let json = r#"{
+            "enabled": true,
+            "workday_start_minutes": 600,
+            "workday_end_minutes": 1200
+        }"#;
+        let schedule: RemoteAccessSchedule =
+            serde_json::from_str(json).expect("loads with weekday defaults");
+        assert!(schedule.enabled);
+        assert_eq!(schedule.workday_start_minutes, 600);
+        assert_eq!(schedule.workday_end_minutes, 1200);
+        assert_eq!(
+            schedule.active_weekdays,
+            [false, true, true, true, true, true, false]
+        );
     }
 
     #[test]
@@ -2993,6 +3683,8 @@ mod tests {
             physical_lan_only: true,
             bridge_discovery_enabled: true,
             bridge_hub_id: "0123456789abcdef0123456789abcdef".into(),
+            call_turn_office: "a".repeat(32),
+            alternate_turn_office: "b".repeat(32),
             ..AccountSettings::default()
         };
         config_store::write_account(&alice_path, &alice).unwrap();
@@ -3007,6 +3699,30 @@ mod tests {
         assert!(other.post_office_enabled);
         assert!(!other.bridge_discovery_enabled);
         assert!(other.bridge_hub_id.is_empty());
+        assert!(other.call_turn_office.is_empty());
+        assert!(other.alternate_turn_office.is_empty());
+        assert_eq!(saved.alternate_turn_office, "b".repeat(32));
+        let mut duplicate = saved.with_global(&GlobalSettings::default());
+        duplicate.alternate_turn_office = "A".repeat(32);
+        assert!(
+            normalize_settings(duplicate)
+                .unwrap()
+                .alternate_turn_office
+                .is_empty()
+        );
+        let local = saved.with_global(&GlobalSettings::default());
+        assert_eq!(local.call_turn_office, "a".repeat(32));
+        assert_eq!(
+            protect_imported_settings(&local, AppSettings::default()).call_turn_office,
+            local.call_turn_office
+        );
+        assert!(
+            normalize_settings(AppSettings {
+                call_turn_office: "bad".into(),
+                ..local
+            })
+            .is_err()
+        );
         assert!(
             !saved
                 .with_global(&GlobalSettings::default())

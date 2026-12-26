@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
-import "@/lib/i18n";
+import i18n from "@/lib/i18n";
 import { PersonalDownload } from "./PersonalTransfer";
 const { invoke, refresh, current } = vi.hoisted(() => ({
   invoke: vi.fn(),
@@ -118,6 +118,8 @@ it("clears plaintext on close and treats a failed source probe as unavailable", 
   });
   await toggle(true);
   expect(host.querySelector("select")!.value).toBe("encrypted");
+  expect(host.textContent).toContain(i18n.t("direct.probeFailed"));
+  expect(host.textContent).not.toContain(i18n.t("direct.noSource"));
   expect(host.querySelector("button")!.disabled).toBe(true);
   expect(host.querySelector('[role="alert"]')).not.toBeNull();
 });
@@ -207,4 +209,35 @@ it("keeps personal source labels visible without enabling a stale download", asy
   } finally {
     roster.addr = "first";
   }
+});
+
+it("retains the scheduled state when collapsed and retries a failed queue read", async () => {
+  await card(false);
+  await act(async () => host.querySelector("input")!.click());
+  const label = host.querySelector("label")!.textContent;
+  await toggle(false);
+  expect(host.querySelector("summary")!.textContent).not.toBe(label);
+  expect(host.querySelector("summary")!.textContent).toBe(
+    i18n.t("direct.queued"),
+  );
+  let offline = true;
+  invoke.mockImplementation(async (_, { action }) => {
+    if (action.kind === "devices") return [];
+    if (offline) throw new Error("offline");
+    return true;
+  });
+  await toggle(true);
+  expect(host.querySelector("input")!.disabled).toBe(true);
+  expect(host.querySelector("input")!.checked).toBe(false);
+  expect(host.querySelector("summary")!.textContent).not.toContain(
+    i18n.t("direct.queued"),
+  );
+  await choose("standard");
+  expect(host.querySelector('[role="alert"] button')).not.toBeNull();
+  offline = false;
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('[role="alert"] button')!.click(),
+  );
+  expect(host.querySelector("input")!.checked).toBe(true);
+  expect(host.querySelector("input")!.disabled).toBe(false);
 });

@@ -18,7 +18,7 @@
     {
       "id": "MT-CALL-002",
       "name": "direct, federated and TURN acceptance establish distinct claims",
-      "subject_file": "docs/post-office-federation.md",
+      "subject_file": "docs/network/post-office-federation.md",
       "context_files": ["crates/mesh-talk-core/src/node/call.rs", "crates/mesh-talk-core/src/node/call/relayed.rs", "frontend/e2e/call-media-turn.spec.ts", "frontend/e2e/helpers/call-signaling-host.ts", "crates/mesh-talk-core/src/postoffice/federation/indexed/tests/call_fixture.rs"],
       "min_score": 0.85,
       "scenario": "Review the maintained two-site acceptance and deployment contract. Assess what the opt-in SDK-backed test verifies compared with its substituted-signaling mode. Do not assume the suite has run.",

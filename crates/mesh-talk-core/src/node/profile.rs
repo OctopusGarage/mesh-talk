@@ -29,8 +29,11 @@ const PROFILE_DOMAIN: &[u8] = b"mesh-talk-profile-v1";
 /// `DmEnvelope` (which share the DM transport conversation).
 const PROFILE_MAGIC: &[u8] = b"MTPF1";
 
-/// Upper bound on a propagated avatar (the data-URL bytes). The UI resizes photos to
-/// ~10–30KB; 128KB is generous headroom while still rejecting an abusive blob.
+/// Admission for a new own-avatar edit, including the complete data URL.
+/// Reserve space for signed metadata, encryption and mailbox encapsulation.
+pub const MAX_PUBLISHED_AVATAR_BYTES: usize = 48 * 1024;
+
+/// Historical records and enrollment snapshots must remain readable.
 pub const MAX_AVATAR_BYTES: usize = 128 * 1024;
 
 /// serde helper for the 64-byte signature (serde derives arrays only up to len 32).
@@ -109,6 +112,11 @@ struct LegacyProfile {
     signature: [u8; 64],
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static AVATAR_SIGNATURES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl ProfilePayload {
     /// Build and sign a profile for `account`. `avatar` is the data-URL bytes (or `None`
     /// to clear). The caller is responsible for the size bound on a SET (see
@@ -116,6 +124,8 @@ impl ProfilePayload {
     pub fn new(account: &Account, avatar: Option<Vec<u8>>, updated_at: u64) -> Self {
         let account_ed25519_pub = account.public().ed25519_pub;
         let avatar_bytes = avatar.as_deref().unwrap_or(&[]);
+        #[cfg(test)]
+        AVATAR_SIGNATURES.set(AVATAR_SIGNATURES.get() + 1);
         let signature = account.sign(&signing_input(
             &account_ed25519_pub,
             updated_at,

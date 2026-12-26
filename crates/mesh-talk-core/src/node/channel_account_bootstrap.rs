@@ -180,9 +180,7 @@ impl DeviceControl {
             return None;
         };
         if event.kind != crate::eventlog::EventKind::ChannelDeviceInheritance
-            || !event.is_canonical()
-            || !event.verify_integrity()
-            || !event.verify_signature()
+            || !event.verify_signed_event()
             || event.author.ed25519_pub() != &device.ed25519_pub
             || device.account_cert.as_ref()?.account_ed25519_pub != grant.account_pub
         {
@@ -297,9 +295,7 @@ fn receive_key_admission(
         return Ok(None);
     };
     if event.kind != crate::eventlog::EventKind::ChannelDeviceInheritance
-        || !event.is_canonical()
-        || !event.verify_integrity()
-        || !event.verify_signature()
+        || !event.verify_signed_event()
         || state.epoch() != epoch
         || !authority.try_knows_authority(reference)?
         || !graph.descends(event.id, reference)?

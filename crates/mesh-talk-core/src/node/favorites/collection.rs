@@ -316,6 +316,13 @@ impl Node {
             if !selected.contains(&id) {
                 continue;
             }
+            // FavoriteMessage has no field for a typed collection. Projecting it
+            // would silently turn the entire record into an empty text message.
+            if e.forwarded.is_some() {
+                return Err(invalid(
+                    "Chat record collections cannot be saved or forwarded",
+                ));
+            }
             if e.protection.is_some() {
                 return Err(invalid("Protected messages cannot be saved to Favorites"));
             }

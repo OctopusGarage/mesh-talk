@@ -31,11 +31,7 @@ impl AccountFileProofs {
     }
 
     fn validate(event: &Event) -> Result<(), LogError> {
-        if event.kind != EventKind::FileManifest
-            || !event.is_canonical()
-            || !event.verify_integrity()
-            || !event.verify_signature()
-        {
+        if event.kind != EventKind::FileManifest || !event.verify_signed_event() {
             return Err(LogError::CorruptFile("invalid file proof".into()));
         }
         Ok(())

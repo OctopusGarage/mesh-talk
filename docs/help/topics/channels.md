@@ -36,7 +36,7 @@ before accepting.
   in their own time zone.
 
 The lifetime and owner are fixed at creation. The creator can choose **End
-chat now** in the members dialog and confirm to end the chat for everyone.
+chat now** under **More → Temporary chat settings** and confirm to end the chat for everyone.
 Offline members learn about early closure when they synchronize. A device
 that missed recent activity can initially hide an idle conversation until
 it catches up. Deleted history may be unavailable.
@@ -48,7 +48,7 @@ survive.
 
 ## Group photo and personal overrides
 
-Open the member control in the conversation header to see **Group photo**.
+Open **More → Group settings** to see **Group photo**.
 The current owner account can publish or remove the photo shared with members.
 An uploaded image is cropped to 256 pixels and must fit within 32 KiB after
 cropping. Choose a simpler image if the size limit is exceeded.
@@ -64,7 +64,7 @@ photos are never automatically published to the group.
 
 ## Group announcements
 
-Open the member control and find **Group announcement**. Members can read the
+Open **More → Group settings** and find **Group announcement**. Members can read the
 current text; the current owner account can choose **Write announcement** or
 **Edit announcement**, then **Preview** and **Publish**. Canceling leaves the
 published announcement unchanged. Announcements are plain text, preserve line
@@ -120,7 +120,7 @@ or end it. Its original expiry still applies.
 
 ## Review membership
 
-Open the channel's members control in the conversation header. Each account appears once, with its nickname, avatar, presence and role. Select a person to view their profile or start a private conversation. Device totals, device identities and other members' sharing preferences are not shown in this list. Open **Group settings** for your preferences and the group history policy.
+Open the channel's members control in the conversation header. Each account appears once, with its nickname, avatar, presence and role. Select a person to view their profile or start a private conversation. Device totals, device identities and other members' sharing preferences are not shown in this list. Open **More → Group settings** for shared information and history access. Expand **Your preferences** for sharing on this device or **Activity** for recent changes. Leave or dissolve the group at the bottom of settings. These actions require confirmation. Owners must transfer ownership from the member list before leaving.
 
 Membership belongs to your account. Linking another device does not require the
 group owner to invite or approve that device again. An accepted, reachable device
@@ -197,7 +197,7 @@ member/post-office copy confirmations remain separate observations.
 
 ## History for new members
 
-The owner can open **Members → Group settings** and change **History for new members**.
+The owner can open **More → Group settings** and change **History for new members**.
 Other members can view this setting. Pending invitees and closed channels cannot change it.
 
 - **Off** — None.
@@ -276,7 +276,7 @@ in-flight data or remove copies held by others.
 
 ## Share retained history
 
-Open **Members → Group settings → Your preferences**. **Stop sharing** disables this device's **Share a copy** participation; **Resume sharing** enables it again. Sharing lets authorized members obtain retained channel history and available attachments from this device. Turning it off does not stop incoming messages or recovery of your own authorized history. Upgrade all members before using these controls with older clients.
+Open **More → Group settings → Your preferences**. **Stop sharing** disables this device's **Share a copy** participation; **Resume sharing** enables it again. Sharing lets authorized members obtain retained channel history and available attachments from this device. Turning it off does not stop incoming messages or recovery of your own authorized history. Upgrade all members before using these controls with older clients.
 
 A reachable member must retain the needed events and keys and permit sharing for member recovery to work. An opaque post office can hold encrypted copies but cannot grant membership or recover missing endpoint identity keys. A retained message or file card does not guarantee that attachment contents remain available.
 
@@ -312,6 +312,6 @@ Recovered messages keep their original authored time and follow verified convers
 
 ## Further reference
 
-[Group reception and recovery limits](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/group-conversation-reception.md)
+[Group reception and recovery limits](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/features/group-conversation-reception.md)
 
 [Channel and identity architecture](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/ARCHITECTURE.md)

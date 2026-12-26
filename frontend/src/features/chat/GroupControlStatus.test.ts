@@ -164,16 +164,22 @@ it.each(["reaction", "recall"] as const)(
     expect(html).toContain(
       kind === "reaction" ? "Update reaction" : "Recall message",
     );
-    expect(html).toContain("Request cancellation");
+    if (kind === "recall") {
+      expect(html).toContain("Original message unavailable");
+      expect(html).not.toContain("Request cancellation");
+    } else expect(html).toContain("Request cancellation");
     expect(html).not.toContain("completed");
-    expect(
-      renderToStaticMarkup(
-        createElement(PendingGroupControls, {
-          group: "group",
-          hideMessageOperations: true,
-        }),
-      ),
-    ).toBe("");
+    const inChat = renderToStaticMarkup(
+      createElement(PendingGroupControls, {
+        group: "group",
+        hideMessageOperations: true,
+      }),
+    );
+    if (kind === "reaction") expect(inChat).toBe("");
+    else {
+      expect(inChat).toContain("Recall message");
+      expect(inChat).toContain("Check status");
+    }
   },
 );
 

@@ -289,13 +289,57 @@ it("bounds OCR, respects IME composition and retries a failed private tag save",
 
 it("keeps an unreadable sticker removable and allows undo without sending", async () => {
   const lib = personal()!;
-  vi.spyOn(lib, "read").mockRejectedValue(new Error("missing"));
+  vi.spyOn(lib, "read").mockRejectedValueOnce(new Error("missing"));
   await render(1);
   expect(tiles()[0].title).toBe("common.loadFailed");
-  expect(tiles()[0].disabled).toBe(true);
+  expect(tiles()[0].disabled).toBe(false);
+  await act(async () => tiles()[0].click());
+  expect(tiles()[0].title).not.toBe("common.loadFailed");
+  expect(send).not.toHaveBeenCalled();
   await click("remove");
   expect(rows()).toHaveLength(0);
   await click("undo");
   expect(rows()).toHaveLength(1);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("preserves the tag draft but blocks saving when the original disappears", async () => {
+  const lib = await render(1);
+  await click("tag");
+  const input = host.querySelector<HTMLInputElement>("#private-sticker-tag")!;
+  await change(input, "unsaved");
+  await act(async () => {
+    await lib.remove(new Set([rows()[0].hash]));
+  });
+  expect(host.contains(input)).toBe(true);
+  expect(input.value).toBe("unsaved");
+  expect(button("common.save").disabled).toBe(true);
+  await click("common.cancel");
+  expect(host.querySelector("input[type=search]")).toBe(document.activeElement);
+});
+
+it("retires private tag edits and restores focus when the active sticker library disappears", async () => {
+  await render(1);
+  const search = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+  for (const event of [
+    new Event("pointerdown", { bubbles: true }),
+    new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
+    new CompositionEvent("compositionstart", { bubbles: true }),
+  ])
+    search.dispatchEvent(event);
+  await click("tag");
+  await change(
+    host.querySelector<HTMLInputElement>("#private-sticker-tag")!,
+    "private draft",
+  );
+  await act(async () => usePacks.setState({ scope: null }));
+  const alert = host.querySelector('[role="alert"]');
+  expect(alert?.textContent).toBe("personalStickers.libraryChanged");
+  expect(document.activeElement).toBe(alert);
+  await act(async () =>
+    usePacks.setState({ scope: { owner: "another", account: "different" } }),
+  );
+  expect(host.querySelector("#private-sticker-tag")).toBeNull();
+  expect(host.textContent).not.toContain("private draft");
   expect(send).not.toHaveBeenCalled();
 });

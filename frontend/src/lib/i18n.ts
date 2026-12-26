@@ -1,6 +1,8 @@
 import { rememberPublicChoice } from "./appearancePersistence";
 import i18n, { type BackendModule } from "i18next";
 import { initReactI18next } from "react-i18next";
+import { isMacOverlay } from "./platform";
+import { invoke } from "@tauri-apps/api/core";
 import en from "@/locales/en.json";
 
 export const SUPPORTED_LANGUAGES = [
@@ -75,6 +77,10 @@ function initialLanguage(): Language {
 }
 
 i18n.on("languageChanged", (language) => {
+  if (isMacOverlay() && isLanguage(language))
+    void invoke("permission_guide_language", { language }).catch(
+      () => undefined,
+    );
   if (typeof document !== "undefined")
     document.documentElement.lang = resolveLanguage(language) ?? "en";
 });

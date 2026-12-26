@@ -12,54 +12,65 @@ impl Node {
         let mut hints = None;
         let mut hinted = None;
         loop {
+            if self.runtime_work.is_closed() {
+                return;
+            }
             if reload {
-                if self.forum_host_available() {
+                if self.feature_enabled(crate::node::OptionalFeature::Forum)
+                    && self.forum_host_available()
+                {
                     authors = self.forum_store.watched_authors().unwrap_or_default();
                 } else {
                     authors.clear();
                 }
                 previous.clear();
-                hints = (!authors.is_empty()).then(|| self.subscribe_forum_catalog_changes());
+                hints = if authors.is_empty() {
+                    None
+                } else {
+                    self.forum_reader().map(|reader| reader.subscribe())
+                };
                 reload = false;
             }
-            if !authors.is_empty() && self.forum_host_available() {
+            if !authors.is_empty()
+                && self.feature_enabled(crate::node::OptionalFeature::Forum)
+                && self.forum_host_available()
+            {
                 let mut routes = BTreeMap::new();
-                for device in self.forum_peers() {
-                    let route = {
-                        let roster = self.roster.lock().expect("roster lock");
-                        roster.get(&device).and_then(|peer| {
-                            let certificate =
-                                roster.announcement(&peer.public)?.account_cert.as_ref()?;
-                            Some((
-                                certificate.account_id(),
-                                certificate.account_ed25519_pub,
-                                peer.addr,
-                            ))
-                        })
-                    };
-                    if let Some((author, key, port)) = route
-                        && authors.contains(&author)
-                    {
-                        routes.insert(device, (author, key, port));
+                let Some(lease) = self.feature_lease(super::OptionalFeature::Forum) else {
+                    reload = true;
+                    continue;
+                };
+                for (announce, addr) in
+                    self.direct_service_candidates(self.forum_effective_scope(false))
+                {
+                    if let Some(cert) = announce.account_cert {
+                        let author = cert.account_id();
+                        if authors.contains(&author) {
+                            routes
+                                .insert(announce.user_id, (author, cert.account_ed25519_pub, addr));
+                        }
                     }
                 }
-                for (device, route) in &routes {
-                    if previous.get(device) == Some(route) && hinted.as_ref() != Some(device) {
-                        continue;
+                super::feature_registry::serve(lease, async {
+                    for (device, route) in &routes {
+                        if previous.get(device) == Some(route) && hinted.as_ref() != Some(device) {
+                            continue;
+                        }
+                        let (author, key, _) = route;
+                        let Ok(known) = self.forum_store.favorite_revisions(key) else {
+                            continue;
+                        };
+                        if !known.is_empty()
+                            && self
+                                .refresh_saved_status(device, author, known)
+                                .await
+                                .is_ok()
+                        {
+                            let _ = self.refresh_nearby_favorites_for(device).await;
+                        }
                     }
-                    let (author, key, _) = route;
-                    let Ok(known) = self.forum_store.favorite_revisions(key) else {
-                        continue;
-                    };
-                    if !known.is_empty()
-                        && self
-                            .refresh_saved_status(device, author, known)
-                            .await
-                            .is_ok()
-                    {
-                        let _ = self.refresh_nearby_favorites_for(device).await;
-                    }
-                }
+                })
+                .await;
                 previous = routes;
             } else {
                 previous.clear();
@@ -69,7 +80,7 @@ impl Node {
                 _=self.forum_saved_changed.notified()=>reload=true,
                 state=roster.changed(), if !authors.is_empty()=>{if state.is_err(){return;}},
                 hint=async {hints.as_mut().expect("active subscription").recv().await}, if hints.is_some()=>{
-                    match hint {Ok(device)=>hinted=Some(device),Err(RecvError::Lagged(_))=>previous.clear(),Err(RecvError::Closed)=>return}
+                    match hint {Ok(device)=>hinted=Some(device),Err(RecvError::Lagged(_))=>previous.clear(),Err(RecvError::Closed)=>reload=true}
                 }
             }
         }

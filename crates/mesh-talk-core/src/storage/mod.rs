@@ -4,6 +4,7 @@ pub mod errors;
 pub mod file_manager;
 pub mod record_log;
 pub mod serialization;
+pub mod work_summary;
 
 #[cfg(test)]
 mod tests;

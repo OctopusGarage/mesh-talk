@@ -6,7 +6,7 @@ test("owner history settings offer four windows, persist after reopening and bec
 }) => {
   await enterChat(page);
   await page.getByTestId(`conversation-row-${CHANNEL.id}`).click();
-  await page.getByTestId("members-trigger").click();
+  await page.getByTestId("conversation-more").click();
   await page.getByTestId("group-settings-trigger").click();
   const dialog = page.getByRole("dialog");
   const policy = dialog.getByRole("combobox", {
@@ -29,29 +29,40 @@ test("owner history settings offer four windows, persist after reopening and bec
     await expect(policy).toBeEnabled();
     await page.keyboard.press("Escape");
     await expect(dialog).not.toBeVisible();
-    await page.getByTestId("members-trigger").click();
+    await page.getByTestId("conversation-more").click();
     await page.getByTestId("group-settings-trigger").click();
     await expect(policy).toHaveValue(value);
   }
-  await dialog.getByTestId("group-members-back").click();
+  await page.keyboard.press("Escape");
+  await page.getByTestId("members-trigger").click();
   await dialog.getByRole("button", { name: "Transfer ownership bob" }).click();
   await dialog
     .getByRole("button", { name: "Transfer ownership", exact: true })
     .click();
-  await dialog.getByTestId("group-settings-trigger").click();
-  await expect(policy).toHaveCount(0);
-  await expect(
-    dialog.getByText("Latest 10 messages from the last 3 days", {
-      exact: true,
-    }),
-  ).toBeVisible();
   await page.keyboard.press("Escape");
-  await page.getByTestId("members-trigger").click();
+  await page.getByTestId("conversation-more").click();
   await page.getByTestId("group-settings-trigger").click();
   await expect(policy).toHaveCount(0);
   await expect(
-    dialog.getByText("Latest 10 messages from the last 3 days", {
-      exact: true,
-    }),
+    dialog
+      .locator("p")
+      .filter({ hasText: "Latest 10 messages from the last 3 days" })
+      .getByText(
+        "Read only. Changing history sharing requires group owner access.",
+        { exact: true },
+      ),
+  ).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByTestId("conversation-more").click();
+  await page.getByTestId("group-settings-trigger").click();
+  await expect(policy).toHaveCount(0);
+  await expect(
+    dialog
+      .locator("p")
+      .filter({ hasText: "Latest 10 messages from the last 3 days" })
+      .getByText(
+        "Read only. Changing history sharing requires group owner access.",
+        { exact: true },
+      ),
   ).toBeVisible();
 });

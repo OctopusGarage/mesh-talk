@@ -64,7 +64,7 @@ pub(super) trait SessionBackend {
         Ok(())
     }
     fn open_view(&self, conversation: &ConversationId) -> Result<Self::View, LogError>;
-    fn take_custody_view(
+    fn take_ready_custody_view(
         &self,
         _conversation: &ConversationId,
     ) -> Result<Option<Self::View>, LogError> {
@@ -72,9 +72,9 @@ pub(super) trait SessionBackend {
     }
     fn take_legacy_view(
         &self,
-        conversation: &ConversationId,
+        _conversation: &ConversationId,
     ) -> Result<Option<Self::View>, LogError> {
-        self.take_custody_view(conversation)
+        Ok(None)
     }
     fn retain_custody_view(&self, view: Self::View) -> Result<Option<Self::View>, LogError> {
         Ok(Some(view))
@@ -483,11 +483,11 @@ impl<S: NetworkSyncStore> SessionBackend for PagedNetworkBackend<'_, S> {
             .expect("store mutex not poisoned")
             .open_view(c)
     }
-    fn take_custody_view(&self, c: &ConversationId) -> Result<Option<S::View>, LogError> {
+    fn take_ready_custody_view(&self, c: &ConversationId) -> Result<Option<S::View>, LogError> {
         self.0
             .lock()
             .expect("store mutex not poisoned")
-            .take_custody_view(c)
+            .take_ready_custody_view(c)
     }
     fn take_legacy_view(&self, c: &ConversationId) -> Result<Option<S::View>, LogError> {
         self.0
@@ -741,21 +741,12 @@ pub(super) async fn open_prepared_view<B: SessionBackend>(
     backend: &B,
     conversation: &ConversationId,
 ) -> Result<B::View, SessionError> {
-    // Check out the existing exclusive connection lease before allocating a
-    // new durable selection. The backend rechecks exact source and authority.
-    // A retained range selection may still be partially prepared. Checkout
-    // qualifies its owner and authority, but does not establish readiness.
-    let view = match backend.take_custody_view(conversation)? {
-        Some(view) if backend.reusable_view(&view)? => view,
-        Some(view) => {
-            // An independent custody request needs the current source cut.
-            // Range checkout may legitimately preserve an older continuation;
-            // that exception must not become a completed legacy Have answer.
-            drop(view);
-            backend.open_view(conversation)?
-        }
-        None => backend.open_view(conversation)?,
-    };
+    // Checkout and exact qualification share a single synchronous store
+    // lease. A partial or stale range cut cannot answer this request.
+    if let Some(view) = backend.take_ready_custody_view(conversation)? {
+        return Ok(view);
+    }
+    let view = backend.open_view(conversation)?;
     prepare_view(backend, &view).await?;
     Ok(view)
 }

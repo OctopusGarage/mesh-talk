@@ -1,43 +1,182 @@
 # Recurring optimization goals
 
-Choose the outcome you want to review and paste its goal into a new session. Specify the branch, available targets and any time budget. For a repeat run, include the previous evidence and the checks still outstanding.
+Choose the outcome you want to review and paste its goal into a new session. Specify the branch, available targets and any time budget. The table suggests when to run each goal. It does not schedule runs. For a repeat run, include the previous evidence and the checks still outstanding.
 
 | Review focus | When to run |
 | --- | --- |
+| [Post-office log review](#post-office-log-review) | Weekly, after deployment, or when delivery stalls |
 | [Post-office performance](#post-office-performance) | Relay changes, idle-budget overruns or a fleet check |
 | [Desktop app performance](#desktop-app-performance) | Desktop or SDK changes, battery drain or slow interactions |
+| [Idle load and spikes](#idle-load-and-spikes) | Weekly, after background work changes or when averages hide bursts |
+| [Runtime logs and reliability](#runtime-logs-and-reliability) | Weekly, after an upgrade, or when delivery, stability or idle activity changes |
+| [Desktop UI and UX polish](#desktop-ui-and-ux-polish) | Monthly, before a release, or after a change to a frequently used workflow |
 | [Installer download size](#installer-download-size) | Monthly, after a size increase, or after a dependency or packaging change |
 | [SDK and application boundaries](#mesh-foundation-sdk-and-application-boundaries) | SDK upgrades or changes to communication paths |
 | [Codebase architecture and module depth](#codebase-architecture-and-module-depth) | Architecture reviews and changes that span multiple modules |
+| [Test strategy and coverage](#test-strategy-and-coverage) | Monthly, after an escaped regression, or when a capability or validation gate changes |
 | [Documentation accuracy](#documentation-accuracy-and-usability) | Changes to product behavior, commands or contributor workflows |
 | [Architecture diagram maintenance](#architecture-diagram-maintenance) | Periodically, or after a material capability, behavior or source-reference change |
+| [Discovery in AI assistants](#improve-discovery-in-ai-assistants-geo) | Monthly or after changes to the public site or product positioning |
+| [CI feedback time and reliability](#ci-feedback-time-and-reliability) | Every one or two weeks, after runner or matrix changes, or when PR checks repeatedly stall or need reruns |
+
+The performance goals share the [performance investigation workflow](#performance-investigation-workflow) and its [six profiling tools](#run-the-six-profiling-tools). Paste one goal block directly into a session with repository access.
+
+## Post-office log review
+
+```text
+Review the deployed Mac 2015, Mac mini and Windows post offices using the "Runtime logs and reliability" section in docs/evals/prompts/recurring-optimization-goals.md. Default to read-only analysis since the last checkpoint, or the last 24 hours on a first run. Follow docs/ARCHITECTURE.md#operational-logging-and-diagnostic-exports and the platform service guides. Do not restart nodes, deploy changes or contact users without explicit scope.
+
+Use node scripts/diagnostics/relay-review.mjs service on stdin with one host's previous then active log in order. Keep separate runs even for identical listening seconds. A null start, missing first transition (first differs from episode), invalid record, sequence gap or conflicting duplicate requires manual review. Compare each run with its own prior sequence, retaining unresolved episodes even after rotation. Recheck gaps on the next pass because emission can be out of order. Never advance a failed host's checkpoint.
+For desktop evidence pipe each volume separately into the same script with client, then all three oldest first with client YYYY-MM-DDTHH:MM:SS using the prior local window end (exclusive). Check missing volumes, clock changes, duplicate lines and partial windows before accepting totals. Keep the client watermark separate. Use a stable snapshot or retry if rotation overlaps collection.
+
+1. On each host record clock offset, process start, running revision or binary fingerprint and listener ownership. Compare the loaded launchd job or scheduled task with the installer. Confirm the configured private log directory and a listening record from this process where retained. Check both service volumes, earlier output and OS crash and log failure notices. Report gaps, rotation and dropped records separately. A prepared plist, an open socket or an empty log cannot establish health.
+2. Split by node and process start. Order health transitions by sequence within each process. Match failures and recoveries by operation and episode. Use the latest cumulative count once per episode. Keep unresolved episodes and truncated boundaries explicit. Report duration, recurrence and worst bursts for custody writes, cleanup, maintenance and federation. Keep identifiers, addresses, credentials and raw records out of the report.
+3. Correlate overlapping periods with authorized client evidence. Separate local acceptance, custody, exchange completion, recipient delivery and read state. Report repeated recovered bursts even when no episode remains open. Break down client failures, including sparse drain_stall_* and drain_resource_* phases and dropped observations. Treat phase counts as overlapping evidence. Later aggregate successes cannot close individual failures. Do not assign aggregate client timeouts to a specific relay. Compare CPU, memory, connections and physical I/O over matched intervals. Use the post-office performance goal for a verified quiet hour.
+4. Save a dated sanitized summary under ignored evaluation output. Give each host a coverage checkpoint, impact, confidence, unresolved risks and next check. For authorized changes, preserve existing arguments and identity, update one node at a time and verify fresh listening, federation readiness and recovery before continuing. Report missing end-to-end evidence.
+```
 
 ## Post-office performance
 
 ```text
-Set a goal to verify and, where measurements justify it, improve Mesh Talk post-office performance on requirements-work. Start with the deployed Mac 2015, Mac mini and Windows nodes. Record each running revision and use docs/performance-requirements.md as the acceptance standard.
+Set a goal to verify and, where measurements justify it, improve Mesh Talk post-office performance on the requested branch. Start with the deployed Mac 2015, Mac mini and Windows nodes in scope. Record each running revision and use docs/performance-requirements.md as the acceptance standard. Follow the "Performance investigation workflow" in docs/evals/prompts/recurring-optimization-goals.md. Use all six tools across the investigation (samply, cargo-flamegraph, DHAT, tokio-console, Criterion and hyperfine). Run instrumented workloads on isolated fixtures. Report evidence or a specific gap for each tool.
 
 1. Establish a per-node baseline with real clients connected and populated mailboxes. Distinguish startup and federation catch-up, active delivery, and return to idle. Confirm a quiet interval from custody, expiry and federation progress. Keep earlier windows and explain any bursts.
 2. Measure one continuous quiet hour. Target CPU at or below 3% of one logical core on average, process-attributable physical reads at or below 10 MiB, and writes at or below 2 MiB per node. Report the highest rolling five-minute CPU and investigate excursions above 3%. Record memory, wakeups, network bytes, established sockets, new connections and authenticated pool hits. Identify the platform counters and their sampling intervals.
 3. Trace the largest repeatable cost to its trigger and owner. For connection churn, distinguish client sessions, watches, and both legs of a gateway connection. Fix confirmed waste while preserving authentication, custody, delivery latency, expiry and federation convergence. Run focused regression and recovery checks, then repeat the same measurement on the candidate. Follow the deployment scope given for this run.
-4. Finish with a per-node before/after table, revisions, workload, evidence links and remaining gaps. If the current build already meets the targets and profiling reveals no material waste, finish with the verified baseline. If the run ends early, record the next measurement or fix so a later session can resume.
+4. Check errors and recurring warnings, verify recovery and leave the workflow handoff. Finish with a per-node before/after table, revisions, workload, evidence links and remaining gaps. If the current build already meets the targets and profiling reveals no material waste, finish with the verified baseline. If the run ends early, record the next measurement or fix so a later session can resume.
 ```
 
-The [headless performance checklist](../../performance-requirements.md#headless-post-office-nodes) also defines the tighter controlled-idle target. The [relay resource contract](../../post-office-federation.md#indexed-relay-runtime-and-resource-bounds) defines the behavior each optimization must preserve.
+The [headless performance checklist](../../performance-requirements.md#headless-post-office-nodes) also defines the tighter controlled-idle target. The [relay resource contract](../../network/post-office-federation.md#indexed-relay-runtime-and-resource-bounds) defines the behavior each optimization must preserve.
 
 ## Desktop app performance
 
 ```text
-Set a goal to keep the installed Mesh Talk desktop app responsive during use and inexpensive at idle on requirements-work. Use the deployed macOS, Windows and Ubuntu desktops in scope. Follow docs/performance-requirements.md for the controlled reference fixture, resource budgets and desktop acceptance policy.
+Set a goal to reduce Mesh Talk desktop CPU, wakeups and energy use while keeping private and group chat responsive in both directions. Use the requested branch and the macOS, Windows or Ubuntu desktops in scope. Read docs/performance-requirements.md and the "Performance investigation workflow" in docs/evals/prompts/recurring-optimization-goals.md. Use all six tools across the investigation (samply, cargo-flamegraph, DHAT, tokio-console, Criterion and hyperfine). Report evidence or a specific gap for each.
 
-1. Identify the running release-build commit and binary on each target. Record hardware, native or virtualized environment, profile size, connected peers and window state. Use a signed-in, populated profile. Distinguish startup, catch-up, visible idle, hidden idle and return to idle after activity.
-2. For the deployed idle check, let the app settle, warm up for five minutes, then sample one continuous 15-minute window in a recorded window state. Target average CPU ≤5% of one logical core and process-attributable disk reads ≤0.8 MiB/min per desktop. Include the Rust host and its renderer, GPU and network helpers. Report the three five-minute intervals and identify which process contributed each spike. Use OS disk counters and record their scope, including guest accounting on WSL2. Report missing counters, process restarts or user activity as gaps and retain the affected window. Evaluate the tighter visible and hidden reference-fixture targets separately.
-3. Trace the largest repeatable cost to a business operation and the event, timer or query that woke it. Use existing counters first. Change one variable per comparison. Coalesce duplicate work at its owner, suspend invisible rendering, or use the existing scheduler for bounded retries when the trace supports it. For a cache or history-window change, measure reads, retained memory and work on unchanged history together.
-4. Exercise the affected user path on the baseline and candidate under comparable conditions. For example, time the first actionable conversation, send and receive a message during catch-up, or reopen an attachment and return to idle. Verify delivery, history and recovery where affected. Check for costs shifted into latency, memory growth, writes, wakeups or network traffic. Follow the owning guide's observation period for any hourly claim.
-5. Report per-platform before/after measurements, revisions, process attribution, focused test results and evidence links. Finish with the verified baseline if it meets the targets and no material waste is evident. For a missed target, identify the remaining gap and the next discriminating measurement. Keep individual runs in evaluation artifacts.
+1. Recover the last evidence and open questions. Verify the actual running binary, app and SDK revisions, build flags, hardware, virtualization, populated signed-in profile, peers and network. Separate startup, catch-up, visible idle, hidden idle, active use and return to idle. Time the first actionable conversation and the expected message appearing separately.
+2. For each deployed idle check, settle and warm up for five minutes, then measure one continuous 15-minute window in a recorded state. Target average CPU ≤5% of one logical core and process-attributable physical reads ≤0.8 MiB/min per desktop. Include the Rust host and its renderer, GPU and network helpers. Report all three five-minute intervals and attribute spikes. Record OS counter scope, including guest accounting on WSL2. Evaluate the tighter reference-fixture targets separately. Keep mixed or interrupted windows and report the gap.
+3. Trace the largest repeatable cost to its trigger and owner. For renderer spikes check for hidden rendering and repeated IPC. Reproduce it with fixed input, add a failing regression for the wasted work, fix it at the application or SDK owner and rerun the same workload. Change one variable at a time. Compare reads, writes, retained memory, wakeups, power, CPU, network traffic and latency with profiling off.
+4. Use controlled test peers to test private and group send and receive on baseline and candidate, both at rest and during catch-up. Record queue wait, connect, authentication, durable receipt and first display where observable. Distinguish local acceptance, office custody and recipient delivery. Exercise a stalled route alongside a healthy one, cancellation, reconnect and return to idle. Check the affected UI or attachment path too.
+5. Verify the sustained result and inspect errors and recurring warnings using the workflow. Report each platform separately. Stop at a verified baseline if it already meets the targets and there is no material waste. Otherwise iterate within scope and leave a reproducible handoff for any unfinished work.
 ```
 
-See [desktop acceptance](../../performance-requirements.md#desktop-acceptance), [event-driven design](../../event-driven-design.md) and [scheduled work](../../scheduled-work.md).
+See [desktop acceptance](../../performance-requirements.md#desktop-acceptance), [event-driven design](../../architecture/event-driven-design.md) and [scheduled work](../../architecture/scheduled-work.md).
+
+## Idle load and spikes
+
+Use this goal when the app looks idle but resource use varies. Run it weekly
+or after a change to sync, storage, scheduling or rendering. Supply the branch,
+targets, time budget and last comparable evidence. The first run establishes
+a baseline. Each later run checks whether the previous improvement held.
+
+```text
+Set a goal to find out how much work Mesh Talk does while the user is inactive, what causes recurring bursts and whether the system returns to quiet operation. Reduce confirmed waste within the authorized scope. A passing average alone cannot establish smoothness.
+
+1. Read docs/performance-requirements.md and the "Performance investigation workflow" in docs/evals/prompts/recurring-optimization-goals.md. Select the desktop or post-office goal there for the deployed workload, duration and checks. Record the actual running build and recover the last comparable trace. Before sampling, fix the workload, warmup, observation window, sampling interval and spike threshold per resource. State the threshold source. If none exists, use a matched baseline's P95 as an exploratory marker and keep its numeric value fixed for comparisons. Keep these markers separate from acceptance limits.
+
+2. Capture a continuous low-overhead timeline without profilers. Aim for one-second counter deltas, record actual elapsed time and gaps, and retain the longer budget windows. Separate startup, catch-up, visible focused, visible unfocused, hidden and converged headless operation where applicable. Include a controlled send or reconnect and trace recovery through the last required commit and the next full quiet window. Preserve failed retries and report failure to settle. Split on build, process family or state changes. Flag competing host work, sleep and sampling overhead.
+
+3. Measure CPU as a percentage of one logical core for the whole app family and each process. Align wakeups/s, physical reads and writes/s, business commits, network bytes/s, dials, connection occupancy, queue depth, retries and useful completions. Include GPU and energy where available. Track settled memory median, peak and growth across repeated cycles. Mark missing counters explicitly. For CPU and other bursty rates report sample count, elapsed-time mean, standard deviation, P50/P95/P99 and maximum. Count consecutive above-threshold intervals as one burst. Break at gaps and phase boundaries. Report bursts per observed minute, time above threshold, longest duration, spacing and share of total CPU seconds or bytes in bursts. Show a time plot with phase changes and the worst burst alongside a quiet interval.
+
+4. Explain the largest and most frequent bursts separately. Compare what woke, what waited, what ran and what changed. For example, identify TCP slot holders and waiters by operation, then check whether group repair, file custody or mailbox sync actually advanced. Match SQL preparation, page scans, commits and checkpoints to I/O. A timeout near a peak is a lead. Confirm causality with on-CPU samples and a controlled replay that varies one trigger. Use the shared tool guide as relevant: samply and cargo-flamegraph for hot paths, DHAT for allocation churn, tokio-console for wakes and stalls, Criterion for a function and hyperfine for a finite end-to-end operation. Keep diagnostic runs separate from acceptance.
+
+5. Rank repeatable waste by total cost, worst pause and impact on delivery. For a confirmed cause, reproduce it in a focused regression, fix one owner at a time and repeat matched runs with instrumentation off. Verify unchanged input, useful progress on new input, failure, cancellation, reconnect and interactive send/receive under contention. Check that savings persist across retry cycles without shifting work to another process, resource or later phase. If no waste is confirmed, retain the baseline and specify the next discriminating measurement.
+
+6. Return one row per target, phase and metric with budget and source, baseline, candidate, change and evidence. Give separate verdicts for compliance (pass, fail or insufficient evidence), smoothness relative to matched runs and recovery time. Report run-to-run variation and unresolved peaks. Never extrapolate hourly writes from a shorter run or infer whole-app gains from a microbenchmark. Leave the shared handoff with redacted evidence, the fixed thresholds and the next repeat trigger.
+```
+
+## Performance investigation workflow
+
+Use this workflow with any performance goal. Keep the workload and the
+[measurement criteria](../../performance-requirements.md#qualifying-a-measurement)
+fixed across builds. Use the current branch when none is specified.
+Deploy only to authorized targets.
+
+### Establish what ran
+
+- Record the app and SDK commits, local patches, build profile, executable identity, PID, start time and helper membership. Verify the loaded image again at the end. On macOS compare the running image UUID with the built executable and the installed file. A replacement on disk can leave the old process running. Split results on a restart or helper change.
+- Record a monotonic timeline and align it with application log timestamps. Capture focus, visibility, user activity, pending work and peer changes throughout. Verify that background queues have settled even when the user is inactive. Keep catch-up and recovery costs, the time to the last required commit and any failure to settle.
+- Keep short samples (for example, ten seconds) alongside five-minute averages. Report the mean, peak and number of samples above the target with the denominator. Distinguish process energy estimates from whole-device power, physical I/O from logical database work and unavailable counters from zero. Extend the run to cover repeated retry cycles when investigating long backoff. Observe a full hour for hourly claims.
+
+### Run the six profiling tools
+
+Check installed versions and existing harnesses first. Install missing
+tools within scope and isolate benchmark-only dependencies. Run all six
+across the investigation on the same representative operation where practical.
+Use a separate optimized build with symbols or opt-in instrumentation as
+needed. Keep production allocators, logging, dependencies and release flags
+unchanged for profiling. Record the actual command, version, fixture, build,
+duration, artifact and finding for each tool. If blocked, record the exact
+platform, permission or build limitation, collect available fallback evidence
+and leave the missing check open. Installation alone proves no measurement.
+
+| Tool | What to measure | Evidence to retain |
+| --- | --- | --- |
+| [samply](https://github.com/mstange/samply) | Sample on-CPU stacks in a quiet period and during a reproducible spike. Verify symbols and process coverage. | Hot threads and call paths by phase, sample counts and losses. |
+| [cargo-flamegraph](https://github.com/flamegraph-rs/flamegraph) | Run `cargo flamegraph` on a bounded Rust workload with the same input before and after. | Comparable flame graphs, sampling event and the caller responsible for the hot path. |
+| [DHAT](https://docs.rs/dhat/latest/dhat/) | Profile heap allocations in an isolated Rust harness that exits cleanly. | Allocation sites, count, total bytes, peak live bytes and bytes still live at exit. Measure process memory separately. |
+| [tokio-console](https://github.com/tokio-rs/console) | Observe an instrumented Tokio runtime locally during a wake, stall and recovery. | Task polls, wakes, busy time, scheduling delay and tasks still active after cancellation. Correlate with CPU stacks. |
+| [Criterion](https://bheisler.github.io/criterion.rs/book/) | Benchmark the identified function with fixed data, including unchanged, changed and growing inputs. | Baseline and candidate distributions, sample sizes, uncertainty and correctness checks. |
+| [hyperfine](https://github.com/sharkdp/hyperfine) | Repeat a finite end-to-end command with a defined completion signal. Reset mutable state between trials and separate cold and warm runs. | Command timings, repetitions, warmups and failed exits. Measure GUI readiness independently of launcher exit. |
+
+On macOS, use `sample` for additional stack context, `vmmap -summary` for
+memory and bounded `fs_usage` traces for unexplained I/O when permitted.
+For each verified family member, align `ri_diskio_bytesread` and `ri_pageins`
+deltas with `TASK_VM_INFO` swap-in and decompression counters when available.
+Use the read-only task name from `task_name_for_pid` for `task_info` where
+permitted. Check the returned count in natural-sized units before reading
+each field, especially `ledger_swapins`. Treat inaccessible counters as
+unknown and release each Mach port when sampling ends. Split read bytes by
+intervals with page-ins, swap-ins, both or neither. Keep the full OS read
+total for acceptance. Coincidence does not identify a file or prove which
+bytes came from swap. Record host memory pressure and concurrent builds,
+then repeat on a settled host before attributing a change to code. Waiting stacks
+cannot establish CPU share. Use the [performance measurement guidance](../../performance-requirements.md)
+for platform-specific collection. Repeat acceptance on the normal release
+build with profilers and extra tracing disabled.
+
+### Explain and remove repeat work
+
+1. Correlate the spike with the [operational logs](../../ARCHITECTURE.md#operational-logging-and-diagnostic-exports). On desktop, match `host_work_v1` windows to host CPU and separate helper costs. Check dropped observations, skipped windows and rotation. SQL guard calls, elapsed query time and IPC dispatches alone cannot establish CPU cost. Add bounded aggregate counts at the owning boundary when attribution is missing.
+2. Follow one wake through scheduling, admission, useful work and completion. Compare attempts with actual changes, rows, bytes or deliveries. For historical routes, distinguish scheduled probes, TCP connect failures, repeated failures, slot eviction and generation or network resets. Counters overlap. Count skipped scans separately from actual TCP attempts. Separate local capacity, remote failure and cancellation.
+3. Prefer event-driven invalidation, coalescing at the owner and bounded repair through the existing scheduler. Preserve fair progress, cancellation and prompt recovery on fresh evidence. Check that first-choice work starts without a redundant timer and that background work leaves capacity for both sending and receiving. Measure queue pressure before changing socket limits.
+4. For repeated reads, compare versions at the authoritative owner. Bound retained entries and bytes, define eviction and test source, scope, membership and permission changes. Reuse prepared SQL with fresh bindings. Verify unchanged work with operation counts and changed work with real results. For shared mechanisms follow the [SDK boundary](../../architecture/sdk-business-boundary.md#choosing-an-owner-for-new-or-changed-mechanisms) and verify the consumer actually uses the candidate SDK.
+
+### Finish or resume
+
+Report comparable before/after windows, focused test commands and results,
+delivery evidence and remaining regressions. Investigate each system error
+and verify zero system errors in the final observation window. Classify
+recurring warnings and verify recovery without suppressing diagnostics. Report missing coverage explicitly. Keep raw profiles private and link redacted evidence outside tracked docs.
+Stop task-owned profilers and clean disposable fixtures. On interruption,
+save this handoff with the evidence. Verify live state before resuming.
+
+```text
+Branch and app/SDK revisions, build flags, installed and running identities
+Fixture, peers, phase, warmup and observation windows, exact reproduction
+Baseline and candidate measurements, spikes, sample losses and log coverage
+Tool commands and artifacts, confirmed cause, competing explanations
+Changes, regression and delivery checks, uninstalled or unverified work
+Next experiment, expected result under each explanation and stopping condition
+```
+
+## Runtime logs and reliability
+
+Copy this goal for one cycle. Optionally specify hosts, time range, previous report, time budget and whether the run is analysis only.
+
+```text
+Set a goal to find and fix user-visible failures and avoidable background work in Mesh Talk using recent runtime evidence. Start with the installed desktop app. Include other hosts only when in scope. Follow AGENTS.md, docs/ARCHITECTURE.md#operational-logging-and-diagnostic-exports and docs/performance-requirements.md.
+
+1. Establish coverage. Review the interval since the last check, defaulting to the last 24 hours on a first run. Record actual retained times, time zone, process starts, versions, binary identity and candidate revision. Separate restarts, builds, test processes and hosts. Include rotated logs and active and archived OS crash or hang reports. Flag missing intervals, dropped samples and uncertain source matches. Keep message content, secrets, identities, addresses and raw logs out of reports.
+2. Revisit previous findings and scan for new patterns across all levels, including informational counters. Look for crashes, stalls, storage errors, timeouts, queue pressure, authentication and protocol failures, stuck sends or transfers, repeated rejection, sync without progress and unexpected resource use. Check rare severe events as well as frequent ones. Compare rates and worst bursts across comparable windows. Decode counter resets, overlapping categories, sampled summaries and denominators before adding counts.
+3. Trace user impact. Follow docs/architecture/communication-channels.md to distinguish local acceptance, relay custody, recipient delivery and read state. Separate attempts from unique operations, background probes from interactive sends, and recovered retries from terminal failures or unknown outcomes. Check pending age and eventual progress where observable. Silence alone cannot establish success. Report what evidence would resolve an unknown outcome.
+4. Correlate spikes with startup, catch-up, active use, visible or hidden idle and return to idle. Check CPU, memory, physical reads and writes, wakeups, connections and database work against actual progress. Verify quiet conditions before making idle claims. For slow operations, locate timer boundaries and distinguish queue or lock wait, work under lock and commit. Use bounded profiling or isolated fixtures to test competing explanations. Mark hypotheses separately from confirmed causes.
+5. Prioritize data loss, crashes and blocked user actions, then recurring latency and wasted work. For each selected issue, trace the trigger to the owning code and callers, define an acceptance check and reproduce the failure. In analysis-only mode, report the proposed fix and verification plan. Otherwise fix confirmed defects at their owner within budget. Preserve authorization, delivery evidence, retry recovery and resource bounds. Avoid hiding symptoms by suppressing logs, relaxing deadlines or skipping necessary checks.
+6. Run focused regressions and affected verification via make verify-plan and make verify-changed. Exercise failure, recovery and return to idle. Repeat matched measurements on the candidate and check for costs shifted elsewhere. Use isolated test peers. Restarting or replacing an installed app and contacting real users require explicit scope. Restore temporary diagnostics. Distinguish tested source from verified deployment.
+7. Report coverage, user impact, severity, evidence, cause and confidence, changes, executed checks and comparable before/after figures. Mark previous findings resolved, recurring or unverified. If nothing actionable is confirmed, keep the baseline and explain its limits. Save a dated, sanitized summary in ignored evaluation output or an authorized artifact. Include the last covered timestamp, unresolved risks and the next discriminating check for the following run.
+```
+
+Use the [desktop](#desktop-app-performance) or [post-office](#post-office-performance) goal for sustained performance measurements.
 
 ## Desktop UI and UX polish
 
@@ -72,7 +211,7 @@ Set a goal to reduce the bytes users download and install for Mesh Talk while pr
 ## Mesh Foundation SDK and application boundaries
 
 ```text
-Review how Mesh Talk on requirements-work uses Mesh Foundation. Use docs/communication-channels.md to match each business caller to its audience, operation and completion evidence. Check for callers that independently select routes, seal payloads or schedule retries. Follow docs/sdk-business-boundary.md and docs/module-boundaries.md. Record the consumer commit and the SDK versions and features selected by Cargo. On the first run, map the production communication paths. On later runs, start with changed paths, SDK APIs and previously deferred candidates. State what you reviewed and what remains unexamined.
+Review how Mesh Talk uses Mesh Foundation on the requested branch. Use the current branch if none is specified. Use docs/architecture/communication-channels.md to match each business caller to its audience, operation and completion evidence. Check for callers that independently select routes, seal payloads or schedule retries. Follow docs/architecture/sdk-business-boundary.md and docs/architecture/module-boundaries.md. Record the consumer commit and the SDK versions and features selected by Cargo. On the first run, map the production communication paths. On later runs, start with changed paths, SDK APIs and previously deferred candidates. State what you reviewed and what remains unexamined.
 
 Trace each selected path from its production entry point through the application adapter to the released SDK operation or local implementation. Include discovery, direct sessions, relay and federation paths in the initial inventory. Identify what each layer owns. Distinguish active writers, historical readers and test fixtures. Answer four questions:
 
@@ -121,14 +260,14 @@ Finish when the selected gap has been rechecked, the budget is reached, or the e
 ## Documentation accuracy and usability
 
 ```text
-Set a goal to bring Mesh Talk's documentation and implementation into agreement on requirements-work and make each maintained guide easier to use. Follow docs/DOCUMENTATION_GUIDELINES.md for audience and ownership.
+Set a goal to bring Mesh Talk's documentation and implementation into agreement on the requested branch and make each maintained guide easier to use. Use the current branch if none is specified. Follow docs/DOCUMENTATION_GUIDELINES.md for audience and ownership.
 
 1. Record the revision and working-tree state. Inventory the tracked documentation, including contributor instructions, user help, site sources, crate guides, specifications and operational runbooks. On repeat runs, start with changed behavior, its readers and previous gaps, then cover the remaining inventory. Track coverage by document and capability.
 2. Check both directions. Trace each current behavioral claim to its production entry point, configuration, script or test. Trace implemented user and operator workflows back to instructions a reader can find. Walk examples as written: check prerequisites, flags, defaults, data paths, expected results and recovery. Give particular attention to commands that create state and to the distinction between local, CI and release gates.
 3. Resolve discrepancies against the owning requirement or recorded decision. Correct stale guidance. When production behavior violates a settled contract, fix the owning implementation and verify the failure and recovery paths. If the intended behavior is undecided, record the precise decision needed. Keep proposed capabilities and historical measurements clearly identified.
 4. Edit for the reader's task. Consolidate repeated rules in their owning guide, replace copies with precise links and add descriptive headings where readers struggle to locate an answer. Remove superseded material after checking inbound references and preserving applicable compatibility rules, operational evidence and release provenance.
 5. Run the affected checks. Verify paths and heading anchors, exercise changed instructions where feasible, and run help, structural or behavior tests as applicable. Recheck each fix and search other entry points for the same discrepancy. Finish when a follow-up pass finds no further evidence-backed corrections in the reviewed scope. If coverage or runtime evidence is incomplete, identify what remains and where the next run should resume.
-6. Commit verified, task-owned changes on requirements-work. If no changes are warranted, report that result. Summarize the revision, scope, findings, commands actually run and remaining gaps in the session. Keep run-specific reports out of the maintained guides.
+6. Confirm the checked-out branch matches the branch reviewed before committing verified, task-owned changes there. If no changes are warranted, report that result. Summarize the revision, scope, findings, commands actually run and remaining gaps in the session. Keep run-specific reports out of the maintained guides.
 ```
 
 ## Architecture diagram maintenance
@@ -174,7 +313,7 @@ Run a broad review monthly or after a material product or positioning change.
 Run a focused comparison after deploying a GEO change. Supply the previous
 artifact and any authorized search surfaces if available. Use the
 [public discovery review](public-discovery-review.md) for scoring and the
-[publication contract](../../help-system.md#public-discovery-and-factual-accuracy)
+[publication contract](../../development/help-system.md#public-discovery-and-factual-accuracy)
 for content ownership.
 
 Use [seo-audit](https://github.com/coreyhaines31/marketingskills/blob/e3c5fbbd53ff1d45fd9e868025a78f23064383e3/skills/seo-audit/SKILL.md)
@@ -200,7 +339,7 @@ Set a goal to improve discovery of Mesh-Talk for open-source LAN messaging and f
 
 ## CI feedback time and reliability
 
-Use this goal weekly or bi-weekly, after a runner or matrix change, or when ordinary PRs repeatedly wait for the same job or need a rerun. Supply the branch, previous baseline and time budget when available.
+Use this goal every one or two weeks, after a runner or matrix change, or when ordinary PRs repeatedly wait for the same job or need a rerun. Supply the branch, previous baseline and time budget when available.
 
 ```text
 Set a goal to shorten the time to trustworthy PR feedback and improve first-attempt reliability. Keep local gates lightweight and cross-platform acceptance in CI. Start with the branch in scope and its comparison base. Follow docs/ci-maintenance.md and docs/testing-feedback-loop.md.

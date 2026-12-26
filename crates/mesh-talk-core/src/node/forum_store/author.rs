@@ -15,7 +15,11 @@ pub(super) fn body_charge(summary: &ForumSummary, body: Option<&str>) -> usize {
 }
 
 impl ForumStore {
-    fn check_signer(&self, identity: &DeviceIdentity, cert: &DeviceCertificate) -> Result<()> {
+    pub(super) fn check_signer(
+        &self,
+        identity: &DeviceIdentity,
+        cert: &DeviceCertificate,
+    ) -> Result<()> {
         if identity.public().ed25519_pub != self.device
             || cert.account_ed25519_pub != self.account
             || !cert.verify_for_device(&self.device)
@@ -69,11 +73,11 @@ impl ForumStore {
             ));
         }
         db.execute(
-            "INSERT INTO nearby_forum_original(account,device,id,revision,summary,body,charge,markdown)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
+            "INSERT INTO nearby_forum_original(account,device,id,revision,summary,body,charge,markdown,forum_updated,publisher,indexed_revision,local_signer)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?4,?11)
              ON CONFLICT(account,device,id) DO UPDATE SET
                  revision=excluded.revision, summary=excluded.summary,
-                 body=excluded.body, charge=excluded.charge, markdown=excluded.markdown",
+                 body=excluded.body, charge=excluded.charge, markdown=excluded.markdown,forum_updated=excluded.forum_updated,publisher=excluded.publisher,indexed_revision=excluded.revision,local_signer=excluded.local_signer",
             params![
                 self.account,
                 self.device,
@@ -82,7 +86,7 @@ impl ForumStore {
                 raw,
                 body,
                 charge,
-                markdown
+                markdown, i64::try_from(summary.updated_at_ms).unwrap_or(i64::MAX), summary.certificate.account_id(),summary.certificate.device_ed25519_pub==self.device
             ],
         )?;
         self.observe_saved(db, summary, body)?;
@@ -260,7 +264,7 @@ impl ForumStore {
         self.read(|db| {
             let mut stmt = db.prepare_cached(
                 "SELECT ordinal,summary FROM nearby_forum_original
-                 WHERE account=?1 AND device=?2 AND body IS NOT NULL AND ordinal<?3 AND (?5 OR markdown=0)
+                 WHERE account=?1 AND device=?2 AND body IS NOT NULL AND ordinal<?3 AND (?5 OR markdown=0) AND (?6 OR local_signer=1)
                  ORDER BY ordinal DESC LIMIT ?4",
             )?;
             let rows = stmt.query_map(
@@ -268,7 +272,7 @@ impl ForumStore {
                     self.account,
                     self.device,
                     before.unwrap_or(i64::MAX),
-                    mesh_talk_protocol::forum::PAGE_SIZE as i64, rich_content
+                    mesh_talk_protocol::forum::PAGE_SIZE as i64, rich_content,self.hosting_on(db)?
                 ],
                 |r| Ok((r.get(0)?, r.get::<_, Vec<u8>>(1)?)),
             )?;

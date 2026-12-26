@@ -1,4 +1,4 @@
-import { mentionsName } from "@/lib/mentions";
+import { mentionIndex, mentionsName } from "@/lib/mentions";
 import { useAuth } from "./auth";
 import { chat } from "@/lib/api/chat";
 import { errorKind } from "@/lib/error";
@@ -31,6 +31,11 @@ export interface ConversationHistoryState
   searchTarget: (SearchTarget & { key: string; request: number }) | null;
   activeRequest: number;
   historyRevision: number | null;
+  historyPresentation: {
+    revision: number;
+    request: number;
+    key: string;
+  } | null;
   historyScanBusy: boolean;
   historyScanQueue: Conversation[];
   historyScanRevision: number | null;
@@ -78,6 +83,7 @@ export function emptyConversationHistory(): ConversationHistoryState {
     searchTarget: null,
     activeRequest: 0,
     historyRevision: null,
+    historyPresentation: null,
     historyScanBusy: false,
     historyScanQueue: [],
     historyScanRevision: null,
@@ -108,7 +114,7 @@ function snapshotPatch(
       : reconcileHistory(
           state,
           key,
-          receptionRows(key, rows),
+          receptionRows(state, key, rows),
           snapshot.discoverChanges &&
             state.historyBaselines.includes(key) &&
             Object.prototype.hasOwnProperty.call(state.ledger, key),
@@ -672,79 +678,108 @@ export async function scanConversationHistory(
   // Keep a bounded rotating work queue: later conversations receive a turn,
   // and an individual failure cannot force earlier snapshots to repeat.
   if (get().historyScanRevision !== revision) {
-    set({
-      historyScanRevision: revision,
-      historyScanQueue: [
-        ...get().historyScanQueue,
-        ...conversations.filter(
-          (c) =>
-            !get().historyScanQueue.some(
-              (pending) => convKey(pending) === convKey(c),
-            ) &&
-            (reconcileAtStartup
-              ? get().historyBaselines.includes(convKey(c))
-              : get().historyScanRevision === null ||
-                changed ||
-                !get().historyBaselines.includes(convKey(c))),
-        ),
-      ].slice(0, 4096),
-    });
+    const { historyScanQueue, historyBaselines, historyScanRevision } = get();
+    const queue = [...historyScanQueue];
+    const queued = new Set(queue.map(convKey));
+    const baselines = new Set(historyBaselines);
+    for (const conversation of conversations) {
+      if (queue.length >= 4096) break;
+      const key = convKey(conversation);
+      if (queued.has(key)) continue;
+      const eligible = reconcileAtStartup
+        ? baselines.has(key)
+        : historyScanRevision === null || changed || !baselines.has(key);
+      if (eligible) {
+        queue.push(conversation);
+        queued.add(key);
+      }
+    }
+    set({ historyScanRevision: revision, historyScanQueue: queue });
   } else if (!get().historyScanQueue.length && !changed) {
-    const missing = conversations.filter(
-      (c) => !get().historyBaselines.includes(convKey(c)),
-    );
+    const baselines = new Set(get().historyBaselines);
+    const missing = conversations.filter((c) => !baselines.has(convKey(c)));
     if (missing.length) set({ historyScanQueue: missing.slice(0, 4096) });
   }
-  const round = get().historyScanQueue.slice(0, 8);
-  if (round.length) {
+  // Establish the active chat's wider coverage before presentation, so
+  // older imported rows cannot be mistaken for newly unread messages.
+  const queue = get().historyScanQueue;
+  const { active, activeRequest: request, historyPresentation: seen } = get();
+  const key = active && convKey(active);
+  const present =
+    changed &&
+    key !== null &&
+    (seen?.revision !== revision ||
+      seen.request !== request ||
+      seen.key !== key);
+  if (queue.length || present) {
+    const cover = async (conversation: Conversation) => {
+      if (!current()) return;
+      const key = convKey(conversation);
+      const initialized = Object.prototype.hasOwnProperty.call(
+        get().ledger,
+        key,
+      );
+      try {
+        const rows = await readWithDeadline(() =>
+          historyFor(
+            conversation,
+            lease.owner!,
+            500,
+            Math.max(0, Date.now() - RECOVERY_HISTORY_AGE_MS),
+          ),
+        );
+        if (!current()) return;
+        set((state) => ({
+          ...snapshotPatch(state, key, rows, {
+            kind: "coverage",
+            initialized,
+          }),
+          historyScanQueue: state.historyScanQueue.filter(
+            (c) => convKey(c) !== key,
+          ),
+        }));
+      } catch {
+        if (!current()) return;
+        loaded = false;
+        set((state) => ({
+          historyScanQueue: [
+            ...state.historyScanQueue.filter((c) => convKey(c) !== key),
+            conversation,
+          ],
+        }));
+      }
+    };
     set({ historyScanBusy: true });
     try {
-      for (const conversation of round) {
+      const priority = present
+        ? queue.find((c) => convKey(c) === key)
+        : undefined;
+      if (priority) await cover(priority);
+      if (!current()) return;
+      if (present && loaded && get().activeRequest === request) {
+        loaded = await requestConversationReload(rawSet, get, true, current);
         if (!current()) return;
-        const key = convKey(conversation);
-        const initialized = Object.prototype.hasOwnProperty.call(
-          get().ledger,
-          key,
-        );
-        try {
-          const rows = await readWithDeadline(() =>
-            historyFor(
-              conversation,
-              lease.owner!,
-              500,
-              Math.max(0, Date.now() - RECOVERY_HISTORY_AGE_MS),
-            ),
-          );
-          if (!current()) return;
-          set((state) => ({
-            ...snapshotPatch(state, key, rows, {
-              kind: "coverage",
-              initialized,
-            }),
-            historyScanQueue: state.historyScanQueue.filter(
-              (c) => convKey(c) !== key,
-            ),
-          }));
-        } catch {
-          if (!current()) return;
-          loaded = false;
-          set((state) => ({
-            historyScanQueue: [
-              ...state.historyScanQueue.filter((c) => convKey(c) !== key),
-              conversation,
-            ],
-          }));
+        if (
+          loaded &&
+          get().activeRequest === request &&
+          get().active &&
+          convKey(get().active!) === key
+        ) {
+          set({ historyPresentation: { revision, request, key } });
         }
+      }
+      let remaining = priority ? 7 : 8;
+      for (const conversation of queue) {
+        if (!current() || !remaining) break;
+        if (conversation === priority) continue;
+        remaining--;
+        await cover(conversation);
       }
     } finally {
       // This scan owns the busy slot even when its roster request is superseded.
       if (lease.current()) rawSet({ historyScanBusy: false });
     }
   }
-  if (!current()) return;
-  if (changed && get().active)
-    loaded =
-      (await requestConversationReload(rawSet, get, true, current)) && loaded;
   if (!current()) return;
   if (loaded && !get().historyScanQueue.length)
     set({ historyRevision: get().historyScanRevision ?? revision });
@@ -757,7 +792,7 @@ function reconcileSnapshotCoverage(
   rows: import("@/lib/types").HistoryItem[],
   initialized: boolean,
 ): ReceptionState {
-  const messages = receptionRows(key, rows);
+  const messages = receptionRows(state, key, rows);
   const known = initialized && state.historyBaselines.includes(key);
   if (known && !state.historyFullBaselines.includes(key)) {
     // Only the comparable latest window has a baseline. Older expansion rows are
@@ -769,9 +804,20 @@ function reconcileSnapshotCoverage(
 }
 
 /** Classify mentions at the history boundary; never retain message text in receipts. */
-function receptionRows(key: string, rows: HistoryItem[]) {
+function receptionRows(
+  state: ConversationHistoryState & { members?: readonly { name: string }[] },
+  key: string,
+  rows: HistoryItem[],
+) {
   const user = useAuth.getState().user;
   const name = user?.display_name || user?.username || "";
+  const roster =
+    state.active?.kind === "channel" &&
+    convKey(state.active) === key &&
+    state.members?.length &&
+    rows.some((row) => row.text?.includes("@"))
+      ? mentionIndex([...state.members.map((m) => m.name), name])
+      : undefined;
   return rows.map((row) => ({
     id: row.id,
     fileMessageAliases: row.file_message_aliases,
@@ -784,6 +830,6 @@ function receptionRows(key: string, rows: HistoryItem[]) {
       key.startsWith("channel:") &&
       !row.from_me &&
       !row.protection &&
-      mentionsName(row.text, name),
+      mentionsName(row.text, name, roster),
   }));
 }

@@ -1,5 +1,9 @@
+import {
+  CLIENT_COMPATIBILITY_TTL_MS,
+  clientCompatibilityIssue,
+} from "@/lib/clientCompatibility";
 import { usePresence } from "./presence";
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, onTestFinished } from "vitest";
 
 // Exercise the delivery controller against a deterministic replacement for the
 // native snapshot commands. Individual tests inject disk failures in this map.
@@ -40,6 +44,54 @@ import { useTransfers } from "./transfers";
 import { useAvatars } from "./avatars";
 import { useDrafts } from "./drafts";
 import type { PersonalConversationState } from "@/lib/types";
+
+const outdatedInvite = clientCompatibilityIssue({
+  kind: "compatibility",
+  message: "account invitation compatibility: unsupported invitation version",
+})!;
+
+it("expires compatibility observations without new roster events and preserves a newer retry", async () => {
+  vi.useFakeTimers();
+  mockContactRoster(() => []);
+  const stop = useChat.getState().start();
+  try {
+    await vi.advanceTimersByTimeAsync(2000);
+    const { setCompatibilityIssues } = useChat.getState();
+    setCompatibilityIssues(["one", "two"], outdatedInvite);
+    await vi.advanceTimersByTimeAsync(1000);
+    setCompatibilityIssues(["two"], outdatedInvite);
+    await vi.advanceTimersByTimeAsync(CLIENT_COMPATIBILITY_TTL_MS - 1000);
+    expect(Object.keys(useChat.getState().compatibilityByAccount)).toEqual([
+      "one",
+      "two",
+    ]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(Object.keys(useChat.getState().compatibilityByAccount)).toEqual([
+      "two",
+    ]);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(useChat.getState().compatibilityByAccount).toEqual({});
+    const now = useChat.getState().expiryNow;
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(useChat.getState().expiryNow).toBe(now);
+  } finally {
+    stop();
+    useChat.getState().resetForLock();
+    vi.useRealTimers();
+  }
+});
+
+it("promotes compatibility errors passed through the shared chat error channel", () => {
+  useChat.setState({ compatibilityNotice: null });
+  useChat.getState().setError({
+    kind: "compatibility",
+    message: "account invitation compatibility: unsupported invitation version",
+  });
+  expect(useChat.getState().compatibilityNotice).toMatchObject({
+    reason: "outdated",
+  });
+  useChat.setState({ compatibilityNotice: null, error: null });
+});
 
 function committedGroupMessage(
   id: string,
@@ -199,6 +251,113 @@ it("pulls bounded native receipts through the existing unread owner and commits 
     vi.unstubAllGlobals();
   }
 });
+
+it.each(["recover", "repeated", "superseded", "denied", "logout"])(
+  "handles snapshot runtime admission before ACK (%s)",
+  async (scenario) => {
+    vi.useFakeTimers();
+    const scope = {
+      owner: "host",
+      account_id: "myacct",
+      device_id: "me",
+      runtime_id: "installed",
+    };
+    const cursor = { epoch: "0123456789abcdef0123456789abcdef", sequence: "1" };
+    let attempts = 0;
+    let acks = 0;
+    let saved = false;
+    vi.stubGlobal("localStorage", {
+      getItem: () => null,
+      setItem(key: string, value: string) {
+        if (
+          !key.startsWith("mesh-talk-reception-commit-v1:") ||
+          JSON.parse(value).cursor.sequence !== "1"
+        )
+          return;
+        attempts++;
+        if (
+          attempts === 1 ||
+          (attempts === 2 &&
+            ["repeated", "superseded", "logout"].includes(scenario))
+        )
+          throw {
+            kind: scenario === "denied" ? "authorization" : "internal",
+            message: "runtime admission timed out",
+          };
+        saved = true;
+      },
+    });
+    invoke.mockImplementation((command: string) => {
+      if (command === "owner_node_identity")
+        return Promise.resolve({ ...scope, supports_bounded_delivery: true });
+      if (command === "owner_reception_page")
+        return Promise.resolve({
+          scope,
+          token: "page",
+          after: { ...cursor, sequence: "0" },
+          next: cursor,
+          through: cursor,
+          complete: true,
+          receipts: [
+            {
+              kind: "dm",
+              event: {
+                message_id: "pending-message",
+                from_account: "friend",
+                from: "peer",
+                from_name: "Friend",
+                text: "hello",
+              },
+            },
+          ],
+        });
+      if (command === "owner_reception_ack") {
+        expect(saved).toBe(true);
+        acks++;
+        return Promise.resolve(false);
+      }
+      return Promise.resolve([]);
+    });
+    const stop = useChat.getState().start();
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(useChat.getState().unread["account:friend"]).toBe(1);
+      if (scenario === "denied") {
+        expect(attempts).toBe(1);
+        expect(acks).toBe(0);
+        expect(useChat.getState().error).toContain(
+          "runtime admission timed out",
+        );
+        return;
+      }
+      expect(attempts).toBe(2);
+      if (scenario !== "recover") {
+        expect(acks).toBe(0);
+        expect(useChat.getState().error).toContain("retrying");
+        if (scenario === "logout") {
+          stop();
+          await vi.advanceTimersByTimeAsync(4000);
+          expect(attempts).toBe(2);
+          expect(acks).toBe(0);
+          return;
+        }
+        if (scenario === "superseded")
+          useChat.setState({ error: "another issue" });
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(attempts).toBe(3);
+      }
+      expect(acks).toBe(1);
+      expect(useChat.getState().unread["account:friend"]).toBe(1);
+      expect(useChat.getState().error).toBe(
+        scenario === "superseded" ? "another issue" : null,
+      );
+    } finally {
+      if (scenario !== "logout") stop();
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  },
+);
 
 it("keeps recovery observations and unchanged empty pages out of durable receipt writes", async () => {
   vi.useFakeTimers();
@@ -462,7 +621,7 @@ it("keeps repeated roster pages out of document and full group refreshes", async
       "roster",
       ["unknown"],
       { roster: true },
-      Array(8).fill("roster"),
+      Array(9).fill("roster"),
     ]) {
       kinds = broadHint;
       invoke.mockClear();
@@ -4044,6 +4203,14 @@ describe("toggleReaction", () => {
       remove: true,
     });
   });
+  it("returns a rejected reaction to its open summary without changing counts", async () => {
+    invoke.mockRejectedValueOnce(new Error("Reaction unavailable"));
+    const before = useChat.getState().reactions;
+    expect(await useChat.getState().toggleReaction("t1", "👍", true)).toBe(
+      "Reaction unavailable",
+    );
+    expect(useChat.getState().reactions).toEqual(before);
+  });
   it("adds a reaction I have not made", async () => {
     await useChat.getState().toggleReaction("t1", "🎉");
     expect(invoke).toHaveBeenCalledWith("react_account", {
@@ -4328,6 +4495,9 @@ describe("incoming events", () => {
         useChat.getState().ledger["account:acctA"]["logical-source"]
           .receivedVia,
       ).toBe("post_office");
+      expect(
+        useChat.getState().ledger["account:acctA"]["logical-source"].receivedAt,
+      ).toEqual(expect.any(Number));
       expect(useChat.getState().unread["account:acctA"]).toBe(1);
     } finally {
       stop();
@@ -4812,7 +4982,7 @@ describe("contact deletion", () => {
     invoke.mockResolvedValue({ owner: "host", contacts: [] });
   });
   it("removes the contact and closes its conversation after persistence", async () => {
-    expect(await useChat.getState().deleteContact("contact")).toBe(true);
+    expect(await useChat.getState().deleteContact("contact", true)).toBe(true);
     expect(invoke).toHaveBeenCalledWith("delete_contact", {
       owner: "host",
       expectedAccount: "myacct",
@@ -4826,7 +4996,7 @@ describe("contact deletion", () => {
     expect(useChat.getState().messages["account:contact"]).toEqual([]);
   });
   it("keeps cached history when removing a contact without clearing", async () => {
-    expect(await useChat.getState().deleteContact("contact", false)).toBe(true);
+    expect(await useChat.getState().deleteContact("contact")).toBe(true);
     expect(invoke).toHaveBeenCalledWith("delete_contact", {
       owner: "host",
       expectedAccount: "myacct",
@@ -4874,7 +5044,7 @@ describe("contact deletion", () => {
       owner: "host",
       expectedAccount: "myacct",
       account: "contact",
-      clearHistory: true,
+      clearHistory: false,
     });
   });
   it("does not apply a deletion completion to a later session", async () => {
@@ -5220,6 +5390,44 @@ it("parks fallback history on blur and bounds resumed reads to ten days", async 
     expect(since).toBeGreaterThanOrEqual(before);
     expect(since).toBeLessThanOrEqual(Date.now() - 10 * 86400000);
   }
+});
+
+it("presents an imported revision before coverage and only once across background pages", async () => {
+  let revision = 42;
+  invoke.mockImplementation((command: string) => {
+    if (command === "owner_node_identity")
+      return Promise.resolve({
+        owner: "host",
+        device_id: "me",
+        account_id: "myacct",
+        history_revision: revision,
+      });
+    if (command === "list_accounts")
+      return Promise.resolve(
+        Array.from({ length: 20 }, (_, i) => ({
+          account_id: "a" + i,
+          names: [],
+          device_count: 1,
+        })),
+      );
+    return Promise.resolve([]);
+  });
+  useChat.setState({ active: { kind: "account", id: "a19", name: "Last" } });
+  const reads = () =>
+    invoke.mock.calls.filter(
+      ([command]) => command === "owner_account_history",
+    );
+  const visible = () =>
+    reads().filter(
+      ([, args]) => args.account === "a19" && args.sinceMs === undefined,
+    );
+  for (let i = 0; i < 4; i++) await useChat.getState().refreshRoster();
+  expect(reads()[0][1]).toMatchObject({ account: "a19" });
+  expect(visible()).toHaveLength(1);
+  expect(useChat.getState().historyRevision).toBe(42);
+  revision++;
+  await useChat.getState().refreshRoster();
+  expect(visible()).toHaveLength(2);
 });
 
 it("bounds import scan work per poll and visits later conversations", async () => {
@@ -5654,6 +5862,10 @@ it.each([false, true])(
     useChat.getState().resetForLock();
     imported = true;
     const stop = useChat.getState().start();
+    onTestFinished(() => {
+      stop();
+      vi.unstubAllGlobals();
+    });
     await vi.waitFor(() => expect(useChat.getState().ready).toBe(true));
     await vi.waitFor(() =>
       expect(useChat.getState().unreadIds["channel:team"]).toEqual([
@@ -5668,8 +5880,6 @@ it.each([false, true])(
       await useChat.getState().refreshRoster();
       expect(historyCalls()).toBe(reconciledCalls);
     }
-    stop();
-    vi.unstubAllGlobals();
   },
 );
 
@@ -7098,6 +7308,66 @@ it("revokes an old staged identity when a full reply races a newer pending start
   }
 });
 
+it.each([
+  ["https://third.example.org/catalog.json", null, true],
+  ["https://third.example.org/catalog.json", 12345678900000, false],
+  ["https://third.example.org/catalog.json?private=1", null, false],
+] as const)(
+  "stages sticker source %s with expiry %s only when eligible",
+  async (url, expiry, shared) => {
+    const { usePacks } = await import("./packs");
+    const { splitOrigin } = await import("@/lib/stickerOrigin");
+    const previous = usePacks.getState();
+    const pack: import("@/lib/pack").StickerPack = {
+      kind: "sticker",
+      id: "cats",
+      name: "Cats",
+      format: 1,
+      version: "1.0.0",
+      stickers: [
+        {
+          id: "wave",
+          label: "Wave",
+          fallback: "👋",
+          url: "data:image/jpeg;base64,/9j/2Q==",
+        },
+      ],
+    };
+    const origin = { url, sha256: "a".repeat(64) };
+    usePacks.setState({
+      packs: [pack],
+      readPack: async () => pack,
+      marketplaceOrigin: () => origin,
+    });
+    useChat.setState({
+      active: { kind: "account", id: "target", name: "Target" },
+    });
+    let staged: number[] = [];
+    invoke.mockImplementation(
+      async (cmd: string, args: { bytes: number[] }) => {
+        if (cmd === "write_temp_file") {
+          staged = args.bytes;
+          throw new Error("stop after staging");
+        }
+        return [];
+      },
+    );
+    try {
+      await useChat.getState().sendSticker("pack:cats:wave", "👋", expiry);
+      const { art, origin: reference } = splitOrigin(
+        Uint8Array.from(staged),
+        "image/jpeg",
+      );
+      expect([...art]).toEqual([255, 216, 255, 217]);
+      expect(reference).toEqual(
+        shared ? { ...origin, version: pack.version } : undefined,
+      );
+    } finally {
+      usePacks.setState(previous, true);
+    }
+  },
+);
+
 // Hybrid sticker delivery keeps the chosen bytes in the ordinary retryable file intent.
 it("sends installed sticker bytes as media and retries that snapshot after pack removal", async () => {
   const { usePacks } = await import("./packs");
@@ -7703,10 +7973,14 @@ describe("account group operation runtime", () => {
       useChat.setState({ active: conversation });
       await useChat.getState().send("hello", null);
       useChat.setState({ groupOperationIssue: "capacity" });
+      useChat.getState().setCompatibilityIssues(["one"], outdatedInvite);
+      useChat.getState().setCompatibilityNotice(outdatedInvite);
       f.account("replacement-account");
       await useChat.getState().refreshRoster();
       await vi.advanceTimersByTimeAsync(0);
       expect(useChat.getState().myAccountId).toBe("replacement-account");
+      expect(useChat.getState().compatibilityByAccount).toEqual({});
+      expect(useChat.getState().compatibilityNotice).toBeNull();
       expect(useChat.getState().groupOperations).toEqual({});
       expect(useChat.getState().groupOperationIssue).toBeUndefined();
       expect(useChat.getState().intents).toEqual({});
@@ -7827,7 +8101,15 @@ describe("account group message controls", () => {
       });
       if (kind === "reaction")
         await useChat.getState().toggleReaction("original-target", "👍");
-      else await useChat.getState().recallMessage("original-target");
+      else {
+        expect(await useChat.getState().recallMessage("original-target")).toBe(
+          true,
+        );
+        expect(
+          useChat.getState().groupOperations?.["original-control"]
+            ?.recallTarget,
+        ).toBe("original-target");
+      }
       expect(
         useChat.getState().groupOperations?.["original-control"]?.status?.phase
           .kind,
@@ -7908,6 +8190,36 @@ it.each(["switch_group", "change_account", "retire_session"] as const)(
   },
 );
 
+it.each(["rejected", "cancelled"] as const)(
+  "does not report a %s group recall as submitted",
+  async (kind) => {
+    const status = {
+      ...committedGroupMessage("original-control", "group", "event", "recall"),
+      phase:
+        kind === "rejected" ? { kind, reason: "not_authorized" } : { kind },
+      primary_event: null,
+      committed_events: [],
+      executions: [],
+    };
+    invoke.mockImplementation((command: string) =>
+      Promise.resolve(
+        command === "owner_new_account_group_operation_id"
+          ? "original-control"
+          : status,
+      ),
+    );
+    useChat.setState({
+      active: { kind: "channel", id: "group", name: "Group" },
+    });
+    expect(await useChat.getState().recallMessage("original-target")).toBe(
+      false,
+    );
+    expect(
+      useChat.getState().groupOperations?.["original-control"]?.status?.phase
+        .kind,
+    ).toBe(kind);
+  },
+);
 it("preserves the account DM recall command", async () => {
   invoke.mockResolvedValue(undefined);
   useChat.setState({
@@ -8861,7 +9173,7 @@ it("keeps unknown group admission on fast observation and activation prompt", as
   }
 });
 
-it.each(["held", "failed"])(
+it.each(["held", "failed", "unfocused"])(
   "shares one ordinary roster observation while %s group work cannot block chat",
   async (mode) => {
     vi.useFakeTimers();
@@ -8872,6 +9184,7 @@ it.each(["held", "failed"])(
     });
     const page = Object.assign(new EventTarget(), {
       visibilityState: "visible",
+      hasFocus: () => mode !== "unfocused",
     });
     vi.stubGlobal("document", page);
     const scope = {
@@ -8987,6 +9300,45 @@ it.each(["held", "failed"])(
             cmd === "owner_reception_ack",
         ),
       ).toHaveLength(0);
+      if (mode === "unfocused") {
+        release({ unchanged: true });
+        await vi.advanceTimersByTimeAsync(0);
+        const count = (name: string) =>
+          invoke.mock.calls.filter(([cmd]) => cmd === name).length;
+        const roster = "owner_roster_observation";
+        const groups = "owner_presence_if_groups_changed";
+        for (let i = 0; i < 2; i++) {
+          await vi.advanceTimersByTimeAsync(1000);
+          captured.current?.onRosterChanged(scope);
+          await vi.advanceTimersByTimeAsync(0);
+        }
+        expect([count(roster), count(groups)]).toEqual([1, 1]);
+        const pages = count("owner_reception_page");
+        captured.current?.onReceptionWake(scope);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(count("owner_reception_page")).toBe(pages + 1);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect([count(roster), count(groups)]).toEqual([2, 2]);
+        // Thirty renewals, one per second, including the first three above.
+        for (let second = 3; second < 30; second++) {
+          if (second % 3 === 0) release({ unchanged: true });
+          captured.current?.onRosterChanged(scope);
+          await vi.advanceTimersByTimeAsync(1000);
+        }
+        expect([count(roster), count(groups)]).toEqual([11, 11]);
+        release({ unchanged: true });
+        await vi.advanceTimersByTimeAsync(0);
+        captured.current?.onRosterChanged(scope);
+        page.visibilityState = "hidden";
+        page.dispatchEvent(new Event("visibilitychange"));
+        await vi.advanceTimersByTimeAsync(3000);
+        expect([count(roster), count(groups)]).toEqual([11, 11]);
+        page.visibilityState = "visible";
+        page.dispatchEvent(new Event("visibilitychange"));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(count("list_peers")).toBeGreaterThan(0);
+        return;
+      }
       if (mode === "failed") rejectGroup(new Error("group storage failed"));
       else release({ unchanged: true });
       await vi.advanceTimersByTimeAsync(0);
@@ -9087,6 +9439,8 @@ it("updates an existing one-copy group row to two on a native delivery invalidat
         device_id: "me",
         account_id: "myacct",
       });
+    if (command === "owner_delivery_statuses")
+      return Promise.resolve([{ id: "dm-one", status: "delivered" }]);
     if (command === "channel_custody_statuses")
       return Promise.resolve([
         { id: "confirmed-group-message", replicas, post_offices: 1 },
@@ -9114,6 +9468,20 @@ it("updates an existing one-copy group row to two on a native delivery invalidat
       },
     });
     const before = useChat.getState().messages["channel:team"][0];
+    invoke.mockClear();
+    for (const kind of ["files", "private_delivery"] as const) {
+      captured.current!.onStateChanged({
+        owner: "host",
+        device_id: "me",
+        account_id: "myacct",
+        kind,
+      });
+      await Promise.resolve();
+    }
+    expect(
+      invoke.mock.calls.some(([cmd]) => cmd === "channel_custody_statuses"),
+    ).toBe(false);
+    expect(useChat.getState().messages["channel:team"][0]).toBe(before);
     replicas = 2;
     captured.current!.onStateChanged({
       owner: "host",
@@ -9128,6 +9496,34 @@ it("updates an existing one-copy group row to two on a native delivery invalidat
     expect(
       useChat.getState().messages["channel:team"][0].postOfficeCopies,
     ).toBe(1);
+    await vi.waitFor(() => expect(useChat.getState().statusBusy).toBe(false));
+    useChat.setState({
+      active: { kind: "account", id: "target", name: "Target" },
+      messages: {
+        "account:target": [
+          {
+            id: "dm-one",
+            fromMe: true,
+            who: "me",
+            text: "hello",
+            replyTo: null,
+            wallClock: 1,
+            delivery: "awaiting",
+          },
+        ],
+      },
+    });
+    captured.current!.onStateChanged({
+      owner: "host",
+      device_id: "me",
+      account_id: "myacct",
+      kind: "private_delivery",
+    });
+    await vi.waitFor(() =>
+      expect(useChat.getState().messages["account:target"][0].delivery).toBe(
+        "delivered",
+      ),
+    );
   } finally {
     stop();
   }
@@ -9187,6 +9583,53 @@ it("resends saved bytes after pack removal and records recents only on acceptanc
   }
 });
 
+it("gates action sounds by owner, profile, visibility, call state and explicit choices", async () => {
+  const { useSettings } = await import("./settings");
+  const tones = await import("@/lib/ringtones");
+  const effects = await import("./chatRuntimeEffects");
+  const busy = vi.spyOn(effects, "chatAudioBusy").mockReturnValue(false);
+  const bind = vi.spyOn(tones, "bindActionSounds");
+  const previous = useSettings.getState();
+  const stop = useChat.getState().start();
+  try {
+    const allowed = bind.mock.calls[0][0];
+    const page = { hidden: false };
+    vi.stubGlobal("document", page);
+    useSettings.setState({ owner: "host", notificationsEnabled: true });
+    const setProfile = useSettings.getState().installLocal;
+    setProfile({ sound_profile: "original" });
+    expect(allowed("send")).toBe(false);
+    expect(allowed("ready")).toBe(false);
+    expect(allowed("linked")).toBe(true);
+    setProfile({
+      sound_profile: "original",
+      send_sound: true,
+      save_sound: true,
+    });
+    expect(allowed("send")).toBe(true);
+    expect(allowed("ready")).toBe(true);
+    page.hidden = true;
+    expect(allowed("ready")).toBe(false);
+    page.hidden = false;
+    busy.mockReturnValue(true);
+    expect(allowed("retry")).toBe(false);
+    busy.mockReturnValue(false);
+    setProfile({ sound_profile: "quiet", send_sound: true });
+    expect(allowed("send")).toBe(false);
+    setProfile({ sound_profile: "original", message_sound: false });
+    expect(allowed("linked")).toBe(false);
+    setProfile({ sound_profile: "original" });
+    useSettings.setState({ owner: "other" });
+    expect(allowed("retry")).toBe(false);
+  } finally {
+    vi.unstubAllGlobals();
+    stop();
+    bind.mockRestore();
+    busy.mockRestore();
+    useSettings.setState(previous);
+  }
+});
+
 it("plays message alerts only for the current owner with notifications and sound enabled", async () => {
   const { useSettings } = await import("./settings");
   const ringtones = await import("@/lib/ringtones");
@@ -9205,6 +9648,17 @@ it("plays message alerts only for the current owner with notifications and sound
     const notify = () => captured.current!.onMessageAlert(null);
     notify();
     expect(play).toHaveBeenCalledWith("wood");
+    useSettings
+      .getState()
+      .installLocal({ sound_profile: "original", message_tone: "relay" });
+    captured.current!.onMessageAlert(true);
+    expect(play).toHaveBeenLastCalledWith("mention");
+    useSettings
+      .getState()
+      .installLocal({ sound_profile: "quiet", message_tone: "felt" });
+    captured.current!.onMessageAlert(true);
+    expect(play).toHaveBeenLastCalledWith("felt", true);
+    play.mockClear();
     useSettings.getState().installLocal({ message_sound: false });
     notify();
     useSettings.getState().installLocal({ message_sound: true });
@@ -9215,7 +9669,7 @@ it("plays message alerts only for the current owner with notifications and sound
     useSettings.setState({ owner: "host" });
     useAuth.setState({ generation: useAuth.getState().generation + 1 });
     notify();
-    expect(play).toHaveBeenCalledTimes(1);
+    expect(play).not.toHaveBeenCalled();
     expect(stopAlert).toHaveBeenCalled();
   } finally {
     stop();

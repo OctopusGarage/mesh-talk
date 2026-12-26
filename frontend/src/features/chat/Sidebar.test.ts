@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, createElement } from "react";
+import { act, createElement, Profiler, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -15,6 +15,8 @@ const presenceState = vi.hoisted(() => ({
 const { chatState, policyState, serialPoll } = vi.hoisted(() => ({
   serialPoll: vi.fn(),
   chatState: {
+    compatibilityNotice: null as
+      import("@/lib/clientCompatibility").ClientCompatibilityIssue | null,
     active: null as null | { kind: string; id: string; name: string },
     unread: { "account:alice": 2 },
     pendingUnknownUnread: {},
@@ -40,8 +42,14 @@ const { chatState, policyState, serialPoll } = vi.hoisted(() => ({
       { pinned: boolean; custom_alias: string | null; hidden?: boolean }
     >,
     togglePinned: () => {},
-    setChannelHidden: () => {},
-    setAlias: () => {},
+    setChannelHidden: vi.fn(async () => {}),
+    unreadOwner: "owner",
+    markConversationRead: vi.fn(),
+    dismissPendingUnread: vi.fn(),
+    refreshRoster: vi.fn(),
+    ownershipCurrent: true,
+    setCompatibilityNotice: vi.fn(),
+    setAlias: vi.fn(async () => true),
     renameChannel: vi.fn(async (): Promise<unknown> => ({ kind: "committed" })),
     runEpoch: 1,
     identityEpoch: 1,
@@ -81,8 +89,11 @@ vi.mock("react-virtuoso", () => ({
 }));
 
 vi.mock("@/store/chat", () => ({
-  useChat: (selector: (state: typeof chatState) => unknown) =>
-    selector(chatState),
+  captureChatOwnership: () => ({ current: () => chatState.ownershipCurrent }),
+  useChat: Object.assign(
+    (selector: (state: typeof chatState) => unknown) => selector(chatState),
+    { getState: () => chatState },
+  ),
   convKey: (conv: { kind: string; id: string }) => `${conv.kind}:${conv.id}`,
 }));
 vi.mock("@/store/contactPolicy", () => ({
@@ -102,10 +113,21 @@ vi.mock("@/store/auth", () => {
     ),
   };
 });
+const presenceListeners = new Set<() => void>();
+function subscribePresence(listener: () => void) {
+  presenceListeners.add(listener);
+  return () => {
+    presenceListeners.delete(listener);
+  };
+}
 vi.mock("@/store/presence", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/store/presence")>()),
   usePresence: (selector: (state: typeof presenceState) => unknown) =>
-    selector(presenceState),
+    useSyncExternalStore(
+      subscribePresence,
+      () => selector(presenceState),
+      () => selector(presenceState),
+    ),
   usePresenceFor: (id: string) =>
     presenceState.map[id] ?? { online: false, last_seen_secs: null },
   groupPresenceLabel: () => "3 members · 0 known online",
@@ -793,6 +815,9 @@ it("keeps the personal row on failure and restores keyboard focus after saving a
     await act(async () => root.render(createElement(Sidebar)));
     await act(async () => toggle().click());
     expect(host.textContent).toContain(i18n.t("sidebar.personalSaveFailed"));
+    await act(async () => button("direct-messages-toggle").click());
+    expect(host.textContent).toContain(i18n.t("sidebar.personalSaveFailed"));
+    await act(async () => button("direct-messages-toggle").click());
     expect(toggle().getAttribute("aria-expanded")).toBe("true");
     await act(async () => {
       toggle().focus();
@@ -851,5 +876,769 @@ it("keeps the unread review at its opening height while sources change", async (
     await act(async () => root.unmount());
     host.remove();
     height.mockRestore();
+  }
+});
+
+it("retires disabled workspaces without replacing chat or hiding message favorites", async () => {
+  const { DesktopWorkspaces } = await import("./DesktopWorkspaces");
+  const original = useSettings.getState();
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  original.installLocal({});
+  const render = (active: "chat" | "forum") =>
+    root.render(
+      createElement(DesktopWorkspaces, {
+        active,
+        owner: "alice",
+        go: vi.fn(),
+        toggle: vi.fn(),
+        wide: true,
+        split: false,
+        forum: createElement("div", { "data-post": "open" }),
+        children: createElement("input", { "data-chat": "open" }),
+      }),
+    );
+  try {
+    await act(async () => render("chat"));
+    const chat = host.querySelector("[data-chat]")!;
+    expect(chat).not.toBeNull();
+    await act(async () => render("forum"));
+    await act(async () => render("chat"));
+    expect(host.querySelector("[data-post]")).not.toBeNull();
+    await act(async () =>
+      original.installLocal({
+        optional_features: {
+          forum: false,
+          drive: false,
+          driveSharing: false,
+          moments: false,
+          status: false,
+          remoteControl: false,
+        },
+      }),
+    );
+    expect(host.querySelector("[data-post]")).toBeNull();
+    for (const key of ["forum", "drive", "moments"])
+      expect(host.querySelector('[data-tool="' + key + '"]')).toBeNull();
+    expect(host.querySelector('[data-tool="favorites"]')).not.toBeNull();
+    expect(host.querySelector("[data-chat]")).toBe(chat);
+    await act(async () => original.installLocal({}));
+    expect(host.querySelector('[data-tool="drive"]')).not.toBeNull();
+    expect(host.querySelector("[data-chat]")).toBe(chat);
+  } finally {
+    await act(async () => root.unmount());
+    useSettings.setState(original);
+    host.remove();
+  }
+});
+
+it("adapts the rail without overriding explicit choices or hiding labels on touch", async () => {
+  const { navigationDisplay, splitBounds } = await import("@/lib/chatLayout");
+  expect(splitBounds(834)).toEqual({ min: 51, max: 52 });
+  expect(splitBounds(1300)).toEqual({ min: 38, max: 62 });
+  expect(navigationDisplay("auto", "small", false, true)).toBe("icons");
+  expect(navigationDisplay("auto", "large", false, true)).toBe("labels");
+  expect(navigationDisplay("auto", "large", true, true)).toBe("icons");
+  expect(navigationDisplay("auto", "large", true, false)).toBe("labels");
+  expect(navigationDisplay("auto", "touch", true, true)).toBe("labels");
+  for (const mode of ["hidden", "labels", "icons"] as const)
+    expect(navigationDisplay(mode, "small", true, true)).toBe(mode);
+});
+
+it("retains both panes and their drafts when folding, hiding and restoring the rail", async () => {
+  const { DesktopWorkspaces } = await import("./DesktopWorkspaces");
+  const original = useSettings.getState();
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const go = vi.fn();
+  const saveNavigation = vi.fn(
+    async (patch: {
+      workspace_navigation?: "labels" | "auto" | "icons" | "hidden";
+    }) => {
+      useSettings.setState({ navigationMode: patch.workspace_navigation });
+      return true;
+    },
+  );
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  try {
+    original.installLocal({});
+    useSettings.setState({
+      preferenceState: "loaded",
+      navigationMode: "labels",
+      saveNavigation,
+    });
+    await act(async () =>
+      root.render(
+        createElement(DesktopWorkspaces, {
+          owner: "alice",
+          active: "forum",
+          go,
+          toggle: vi.fn(),
+          split: true,
+          wide: true,
+          forum: createElement("textarea"),
+          children: createElement("input"),
+        }),
+      ),
+    );
+    const editor = host.querySelector("textarea")!;
+    editor.value = "Reading notes";
+    const chat = host.querySelector("input")!;
+    chat.value = "Unsent";
+    const rail = host.querySelector("nav")!;
+    await act(async () =>
+      rail
+        .querySelector<HTMLButtonElement>('[aria-label="Collapse navigation"]')!
+        .click(),
+    );
+    expect(rail.dataset.navigation).toBe("icons");
+    const shortcut = (isComposing = false) =>
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          code: "KeyB",
+          ctrlKey: true,
+          shiftKey: true,
+          isComposing,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    await act(async () => {
+      shortcut(true);
+    });
+    expect(rail.dataset.navigation).toBe("icons");
+    await act(async () => {
+      shortcut();
+    });
+    expect(rail.dataset.navigation).toBe("hidden");
+    const trigger = rail.querySelector<HTMLButtonElement>(
+      "[data-navigation-trigger]",
+    )!;
+    await act(async () => trigger.click());
+    await act(async () => {
+      document
+        .querySelector<HTMLElement>(
+          '[data-navigation-menu] [data-tool="forum"]',
+        )!
+        .dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Escape",
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+    });
+    expect(document.querySelector("[data-navigation-menu]")).toBeNull();
+    expect(go).not.toHaveBeenCalled();
+    await act(async () => trigger.click());
+    const flyout = document.querySelector("[data-navigation-menu]")!;
+    expect(flyout.querySelector('[data-tool="drive"]')).not.toBeNull();
+    await act(async () =>
+      flyout.querySelector<HTMLButtonElement>('[data-tool="chat"]')!.click(),
+    );
+    expect(go).toHaveBeenCalledWith("chat");
+    expect(document.querySelector("[data-navigation-menu]")).toBeNull();
+    await act(async () => {
+      shortcut();
+    });
+    expect(rail.dataset.navigation).toBe("icons");
+    expect(host.querySelector("textarea")).toBe(editor);
+    expect(host.querySelector("input")).toBe(chat);
+    const listKey = () =>
+      new KeyboardEvent("keydown", {
+        code: "KeyB",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+    const before = saveNavigation.mock.calls.length;
+    await act(async () => {
+      chat.dispatchEvent(listKey());
+      editor.dispatchEvent(listKey());
+    });
+    expect(saveNavigation).toHaveBeenCalledTimes(before);
+    await act(async () => {
+      document.dispatchEvent(listKey());
+    });
+    expect(saveNavigation).toHaveBeenLastCalledWith({
+      conversation_list_collapsed: true,
+    });
+    await act(async () =>
+      useSettings.setState({
+        navigationMode: "icons",
+        workspaceOrder: ["favorites", "drive"],
+      }),
+    );
+    expect(
+      Array.from(rail.querySelectorAll("[data-tool]"), (el) =>
+        el.getAttribute("data-tool"),
+      ),
+    ).toEqual(["chat", "favorites", "drive"]);
+    await act(async () => trigger.click());
+    expect(
+      document.querySelector('[data-navigation-menu] [data-tool="forum"]'),
+    ).not.toBeNull();
+    expect(host.querySelector("textarea")).toBe(editor);
+    expect(editor.value).toBe("Reading notes");
+    expect(chat.value).toBe("Unsent");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    useSettings.setState(original);
+    vi.unstubAllGlobals();
+  }
+});
+
+it("reorders pinned shortcuts without changing disabled features and resets both panes", async () => {
+  const { NavigationPreferences } = await import("./WorkspaceNavigation");
+  const original = useSettings.getState();
+  const saveNavigation = vi.fn(async () => true);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    useSettings.setState({
+      saveNavigation,
+      preferenceState: "loaded",
+      conversationListCollapsed: true,
+      workspaceOrder: ["forum", "moments", "drive"],
+      local: {
+        ...original.local,
+        features: {
+          ...original.local.features,
+          forum: true,
+          moments: false,
+          drive: true,
+        },
+      },
+    });
+    await act(async () => root.render(createElement(NavigationPreferences)));
+    const rows = host.querySelectorAll("fieldset > div");
+    expect(rows).toHaveLength(3);
+    await act(async () => rows[1].querySelector("button")!.click());
+    expect(saveNavigation).toHaveBeenLastCalledWith({
+      workspace_order: ["drive", "moments", "forum"],
+    });
+    await act(async () =>
+      rows[0].querySelector<HTMLButtonElement>('[role="switch"]')!.click(),
+    );
+    expect(saveNavigation).toHaveBeenLastCalledWith({
+      workspace_order: ["moments", "drive"],
+    });
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>("fieldset + button")!.click(),
+    );
+    expect(saveNavigation).toHaveBeenLastCalledWith({
+      workspace_order: ["forum", "moments", "drive", "favorites"],
+      conversation_list_collapsed: false,
+      workspace_navigation: "auto",
+      compact_split_navigation: true,
+    });
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    useSettings.setState(original);
+  }
+});
+
+it.each([true, false])(
+  "does not change rename scope while editing with initial management permission %s",
+  async (can_manage) => {
+    const channel = {
+      channel_id: "group",
+      name: "Study",
+      owner: "source",
+      member_count: 3,
+      can_manage,
+    };
+    chatState.channels = [channel];
+    chatState.setAlias.mockClear();
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(createElement(Sidebar)));
+      await act(async () =>
+        host
+          .querySelector<HTMLButtonElement>(
+            '[data-testid="conversation-actions-group"]',
+          )!
+          .click(),
+      );
+      await act(async () =>
+        document
+          .querySelector<HTMLElement>(
+            '[data-testid="conversation-rename-group"]',
+          )!
+          .click(),
+      );
+      const input = document.querySelector<HTMLInputElement>(
+        '[role="dialog"] input',
+      )!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )!.set!.call(input, "private draft");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      chatState.channels = [{ ...channel, can_manage: !can_manage }];
+      await act(async () => root.render(createElement(Sidebar)));
+      expect(document.body.textContent).toContain(
+        i18n.t("workspace.renameScopeChanged"),
+      );
+      await act(async () => {
+        input.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+        );
+      });
+      expect(chatState.setAlias).not.toHaveBeenCalled();
+      expect(chatState.renameChannel).not.toHaveBeenCalled();
+      expect(input.value).toBe("private draft");
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  },
+);
+
+it("skips roster renewals but publishes changed labels and offline folds", async () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const commit = vi.fn();
+  const update = (online: boolean, seconds: number) =>
+    act(async () => {
+      presenceState.map = {
+        alice: {
+          online,
+          last_seen_secs: seconds,
+          online_expires_in_secs: online ? 15 - seconds : undefined,
+        },
+      };
+      presenceListeners.forEach((notify) => notify());
+    });
+  try {
+    await act(async () =>
+      root.render(
+        createElement(
+          Profiler,
+          { id: "sidebar", onRender: commit },
+          createElement(Sidebar),
+        ),
+      ),
+    );
+    commit.mockClear();
+    for (let i = 1; i <= 10; i++) await update(true, i);
+    expect(commit).not.toHaveBeenCalled();
+    const title = () =>
+      host
+        .querySelector('[data-testid="contact-profile-alice"]')
+        ?.getAttribute("title");
+    expect(title()).toBe("Online");
+    await update(false, 540);
+    expect(title()).toMatch(/^Offline/);
+    const earlier = title();
+    commit.mockClear();
+    await update(false, 559);
+    expect(commit).not.toHaveBeenCalled();
+    await update(false, 600);
+    expect(title()).not.toBe(earlier);
+    await update(false, 601);
+    expect(title()).toBeUndefined();
+    await update(true, 0);
+    expect(title()).toBe("Online");
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("restores the reading row after inserts above it and falls back to pixels after removal", async () => {
+  const { workspacePosition, restoreWorkspacePosition } =
+    await import("@/lib/chatLayout");
+  const pane = document.createElement("div");
+  const row = document.createElement("div");
+  row.dataset.readingRow = "file-42";
+  pane.append(row);
+  pane.scrollTop = 140;
+  const owner = document.implementation.createHTMLDocument();
+  owner.body.append(pane);
+  Object.defineProperty(owner, "elementFromPoint", { value: () => row });
+  let top = -8;
+  row.getBoundingClientRect = () => new DOMRect(0, top, 100, 44);
+  const saved = workspacePosition(pane);
+  top += 90;
+  restoreWorkspacePosition(pane, saved);
+  expect(pane.scrollTop).toBe(230);
+  row.remove();
+  restoreWorkspacePosition(pane, saved);
+  expect(pane.scrollTop).toBe(140);
+});
+
+it("keeps a global route failure independent of channel creation and updates", () => {
+  chatState.compatibilityNotice = {
+    reason: "unreachable",
+    retryable: true,
+    canChooseDifferentMembers: true,
+  };
+  try {
+    const host = document.createElement("div");
+    host.innerHTML = renderToStaticMarkup(createElement(Sidebar));
+    const notice = host.querySelector('[data-testid="compatibility-summary"]')!;
+    expect(notice.textContent).toContain(
+      i18n.t("compatibility.status.unreachable"),
+    );
+    expect(notice.textContent).not.toContain(
+      i18n.t("createChannel.checkForUpdate"),
+    );
+    expect(notice.textContent).not.toContain(
+      i18n.t("createChannel.compatibility.unreachable"),
+    );
+  } finally {
+    chatState.compatibilityNotice = null;
+  }
+});
+
+it("retries alias failures without issuing a shared rename and restores the focused hidden channel", async () => {
+  chatState.channels = [
+    { channel_id: "group", name: "Study", owner: "other", member_count: 2 },
+  ];
+  chatState.favorites = {
+    group: { pinned: false, custom_alias: null, hidden: true },
+  };
+  chatState.setAlias
+    .mockReset()
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce(false)
+    .mockResolvedValueOnce(true);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const render = () => act(async () => root.render(createElement(Sidebar)));
+  const click = (id: string) =>
+    act(async () =>
+      document
+        .querySelector<HTMLElement>('[data-testid="' + id + '"]')!
+        .click(),
+    );
+  try {
+    chatState.ready = false;
+    await render();
+    chatState.ready = true;
+    await render();
+    const restore = Array.from(host.querySelectorAll("button")).find(
+      (button) => button.textContent === "Restore",
+    )!;
+    chatState.setChannelHidden.mockImplementationOnce(async () => {
+      chatState.favorites = {};
+    });
+    await act(async () => {
+      restore.focus();
+      restore.click();
+    });
+    expect(chatState.setChannelHidden).toHaveBeenCalledWith("group", false);
+    await render();
+    expect(document.activeElement?.getAttribute("data-testid")).toBe(
+      "conversation-row-group",
+    );
+    await click("conversation-actions-group");
+    await click("conversation-rename-group");
+    const input = document.querySelector<HTMLInputElement>(
+      "[role=dialog] input",
+    )!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(input, "New alias");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const enter = () =>
+      act(async () => {
+        input.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+        );
+      });
+    for (let i = 0; i < 2; i++) {
+      await enter();
+      expect(
+        document.querySelector("[role=dialog] [role=alert]")?.textContent,
+      ).toContain(i18n.t("workspace.renameFailed"));
+    }
+    await enter();
+    expect(chatState.setAlias).toHaveBeenLastCalledWith("group", "New alias");
+    expect(input.isConnected).toBe(false);
+    expect(chatState.renameChannel).not.toHaveBeenCalled();
+    await click("open-profile");
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+it("routes global compatibility actions through refresh, About and dismissal", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const about = vi.fn();
+  window.addEventListener("mesh-talk:open-about", about);
+  try {
+    for (const reason of ["unreachable", "outdated"] as const) {
+      chatState.compatibilityNotice = {
+        reason,
+        retryable: true,
+        canChooseDifferentMembers: true,
+      };
+      await act(async () => root.render(createElement(Sidebar)));
+      const notice = host.querySelector(
+        '[data-testid="compatibility-summary"]',
+      )!;
+      for (const button of notice.querySelectorAll("button"))
+        await act(async () => button.click());
+    }
+    expect(chatState.refreshRoster).toHaveBeenCalled();
+    expect(about).toHaveBeenCalled();
+    expect(chatState.setCompatibilityNotice).toHaveBeenCalledWith(null);
+  } finally {
+    window.removeEventListener("mesh-talk:open-about", about);
+    chatState.compatibilityNotice = null;
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
+it("keeps blank shared names out of the host and restores the originating row after cancel", async () => {
+  chatState.channels = [
+    { channel_id: "group", name: "Study", owner: "me", member_count: 2 },
+  ];
+  const host = document.body.appendChild(document.createElement("div")),
+    root = createRoot(host);
+  const click = (id: string) =>
+    act(async () =>
+      document
+        .querySelector<HTMLButtonElement>('[data-testid="' + id + '"]')!
+        .click(),
+    );
+  const edit = async () => {
+    await click("conversation-actions-group");
+    await click("conversation-rename-group");
+    return document.querySelector<HTMLInputElement>("[role=dialog] input")!;
+  };
+  const enter = (input: HTMLInputElement) =>
+    act(async () => {
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
+    });
+  try {
+    await act(async () => root.render(createElement(Sidebar)));
+    const row = host.querySelector<HTMLElement>(
+      "[data-testid=conversation-row-group]",
+    )!;
+    row.getClientRects = () =>
+      [new DOMRect(0, 0, 100, 20)] as unknown as DOMRectList;
+    const input = await edit();
+    await enter(input);
+    expect(chatState.renameChannel).not.toHaveBeenCalled();
+    expect(input.isConnected).toBe(false);
+    await vi.waitFor(() => expect(document.activeElement).toBe(row));
+    const blank = await edit();
+    act(() => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(blank, " ");
+      blank.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await enter(blank);
+    expect(blank.isConnected).toBe(true);
+    expect(chatState.renameChannel).not.toHaveBeenCalled();
+    await act(async () =>
+      [...document.querySelectorAll<HTMLButtonElement>("[role=dialog] button")]
+        .find((b) => b.textContent === "Cancel")!
+        .click(),
+    );
+    expect(blank.isConnected).toBe(false);
+    const last = await edit();
+    await act(async () => {
+      last.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    expect(last.isConnected).toBe(false);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+it("retires the confirmation for deleting a left group when account scope changes", async () => {
+  chatState.channels = [
+    {
+      channel_id: "group",
+      name: "Study",
+      owner: "other",
+      member_count: 2,
+      left: true,
+    },
+  ];
+  const host = document.body.appendChild(document.createElement("div")),
+    root = createRoot(host);
+  const render = () => act(async () => root.render(createElement(Sidebar)));
+  try {
+    await render();
+    for (const action of ["actions", "delete"])
+      await act(async () =>
+        document
+          .querySelector<HTMLButtonElement>(
+            '[data-testid="conversation-' + action + '-group"]',
+          )!
+          .click(),
+      );
+    const dialog = document.querySelector("[role=dialog]")!;
+    expect(dialog.textContent).toContain("Study");
+    chatState.myAccountId = "replacement";
+    await render();
+    expect(dialog.isConnected).toBe(false);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    chatState.myAccountId = "my-account";
+  }
+});
+it("does not steal focus when a hidden group returns after a failed restoration", async () => {
+  chatState.channels = [
+    { channel_id: "group", name: "Study", owner: "other", member_count: 2 },
+  ];
+  chatState.favorites = {
+    group: { pinned: false, custom_alias: null, hidden: true },
+  };
+  const host = document.body.appendChild(document.createElement("div")),
+    root = createRoot(host),
+    other = document.body.appendChild(document.createElement("button"));
+  const render = () => act(async () => root.render(createElement(Sidebar)));
+  try {
+    await render();
+    const button = [...host.querySelectorAll("button")].find(
+      (b) => b.textContent === "Restore",
+    )!;
+    await act(async () => button.click());
+    await act(async () => {
+      button.focus();
+      button.click();
+    });
+    expect(button.isConnected).toBe(true);
+    chatState.setChannelHidden.mockImplementationOnce(async () => {
+      chatState.favorites = {};
+      other.focus();
+    });
+    await act(async () => button.click());
+    await render();
+    expect(document.activeElement).toBe(other);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    other.remove();
+  }
+});
+
+it("moves unread focus to a neighboring clear button or the results after the last row", async () => {
+  const host = document.body.appendChild(document.createElement("div")),
+    root = createRoot(host);
+  const initial = chatState.unread;
+  const render = () => act(async () => root.render(createElement(Sidebar)));
+  const clear = (key: string) =>
+    document.querySelector<HTMLButtonElement>(
+      '[data-testid="clear-unread-' + key + '"]',
+    )!;
+  try {
+    chatState.unread = { ...initial, ["account:" + chatState.myAccountId]: 3 };
+    chatState.pendingUnknownUnread = { stranger: 1 };
+    await render();
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>(
+          "[data-testid=unread-review-trigger]",
+        )!
+        .click(),
+    );
+    const me = "account:" + chatState.myAccountId;
+    expect(clear(me).getAttribute("aria-label")).toContain(
+      i18n.t("personal.title"),
+    );
+    await act(async () => clear(me).click());
+    expect(chatState.markConversationRead).toHaveBeenCalledWith(me);
+    expect(document.activeElement).toBe(clear("pending:stranger"));
+    chatState.unread = initial;
+    await render();
+    await act(async () => clear("pending:stranger").click());
+    expect(chatState.dismissPendingUnread).toHaveBeenCalledWith("stranger");
+    expect(document.activeElement).toBe(clear("account:alice"));
+    chatState.pendingUnknownUnread = {};
+    await render();
+    await act(async () => clear("account:alice").click());
+    expect(document.activeElement).toBe(
+      document.querySelector("[data-unread-results]"),
+    );
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    chatState.unread = initial;
+    chatState.pendingUnknownUnread = {};
+  }
+});
+it("keeps refresh failure local, retries, and ignores a rejection after ownership retires", async () => {
+  const host = document.body.appendChild(document.createElement("div")),
+    root = createRoot(host);
+  const refresh = () =>
+    act(async () =>
+      [
+        ...document.querySelectorAll<HTMLButtonElement>(
+          "[data-testid=unread-review] button",
+        ),
+      ]
+        .find((b) => b.textContent === i18n.t("unread.refresh"))!
+        .click(),
+    );
+  try {
+    await act(async () => root.render(createElement(Sidebar)));
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>(
+          "[data-testid=unread-review-trigger]",
+        )!
+        .click(),
+    );
+    const review = document.querySelector("[data-testid=unread-review]")!;
+    chatState.refreshRoster
+      .mockReset()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(undefined);
+    await refresh();
+    expect(review.textContent).toContain(i18n.t("unread.refreshFailed"));
+    await refresh();
+    expect(review.textContent).not.toContain(i18n.t("unread.refreshFailed"));
+    chatState.ownershipCurrent = false;
+    await refresh();
+    expect(chatState.refreshRoster).toHaveBeenCalledTimes(2);
+    chatState.ownershipCurrent = true;
+    chatState.refreshRoster.mockImplementationOnce(async () => {
+      chatState.ownershipCurrent = false;
+      throw new Error("retired");
+    });
+    await refresh();
+    expect(review.textContent).not.toContain(i18n.t("unread.refreshFailed"));
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    chatState.ownershipCurrent = true;
+    chatState.refreshRoster.mockReset();
   }
 });

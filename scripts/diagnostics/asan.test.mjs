@@ -241,6 +241,7 @@ test("ASan compiles once and binds every consumer to the current producer archiv
   assert.deepEqual(asanArchiveArgs, [
     "--locked", "-p", "mesh-talk-core", "--lib",
     "--config", "profile.test.package.mesh-talk-core.opt-level=0",
+    "--config", "profile.test.package.mesh-talk-core.codegen-units=256",
     "-Z", "build-std", "--target", "x86_64-unknown-linux-gnu",
   ]);
   const producer = workflow.split("  cohort:\n")[1].split("  shards:\n")[0];
@@ -403,6 +404,48 @@ test("ASan observation retires after actual command failure and cancellation wit
     assert.equal(progress.at(-1).failed, true);
     assert.ok(existsSync(path.join(directory, "compile.log")));
   }
+});
+
+test("ASan reserves swap only on a validated producer with disk headroom", () => {
+  const workflow = readFileSync(new URL("../../.github/workflows/sanitizers.yml", import.meta.url), "utf8");
+  const producer = workflow.split("  cohort:\n")[1].split("  shards:\n")[0];
+  const step = producer.split(/^      - /mu).find(item => item.startsWith("name: Reserve swap for ASan compilation\n"));
+  assert.equal(workflow.match(/sudo swapon /gu)?.length, 1);
+  assert.ok(producer.indexOf(step) < producer.indexOf("CARGO_BUILD_JOBS:"));
+  const script = step.split("run: |\n")[1];
+  const simulate = (swap, disk, fail = "") => spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", `
+    node() { [[ "$*" == "scripts/ci/runner-storage.mjs --measure" && "$FAIL" != guard ]]; }
+    awk() { if [[ "$2" == /proc/meminfo ]]; then echo "$SWAP"; else command awk "$@"; fi; }
+    df() { echo header; echo "root 0 0 $DISK"; }
+    sudo() {
+      echo "$*" >&2
+      if [[ "$1" == mktemp ]]; then echo /asan-swap.mock; fi
+      [[ "$1" != "$FAIL" ]]
+    }
+    free() { :; }
+    ${script}
+  `], { encoding: "utf8", env: { PATH: process.env.PATH, SWAP: String(swap * 1024 ** 2), DISK: String(disk * 1024 ** 2), FAIL: fail } });
+  for (const result of [simulate(24, 80), simulate(3, 39), simulate(8, 55)]) {
+    assert.equal(result.status, 0);
+    assert.equal(result.stderr, "");
+  }
+  for (const [swap, disk, count] of [[3, 40, 8192], [3, 55, 8192], [3, 56, 24576], [8, 80, 24576]]) {
+    const reserved = simulate(swap, disk);
+    assert.equal(reserved.status, 0);
+    assert.deepEqual(reserved.stderr.trim().split("\n"), [
+      "mktemp /asan-swap.XXXXXXXX",
+      `dd if=/dev/zero of=/asan-swap.mock bs=1M count=${count} status=none`,
+      "mkswap /asan-swap.mock",
+      "swapon /asan-swap.mock",
+    ]);
+  }
+  const rejected = simulate(3, 40, "guard");
+  assert.equal(rejected.status, 1);
+  assert.equal(rejected.stderr, "");
+  assert.equal(simulate(3, 40, "swapon").status, 1);
+  const full = simulate(3, 56, "dd");
+  assert.equal(full.status, 1);
+  assert.doesNotMatch(full.stderr, /mkswap|swapon/u);
 });
 
 test("ASan bounds compiler concurrency after cache restoration while preserving eight serial consumers", () => {

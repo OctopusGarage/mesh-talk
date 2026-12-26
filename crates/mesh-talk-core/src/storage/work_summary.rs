@@ -1,0 +1,1331 @@
+//! Bounded, process-local desktop diagnostics. No timer or data-bearing keys.
+use std::{
+    collections::HashMap,
+    fmt,
+    panic::Location,
+    sync::{
+        Mutex, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+const INTERVAL: Duration = Duration::from_secs(30);
+const LIMIT: usize = 1024;
+static COLLECTOR: OnceLock<Collector> = OnceLock::new();
+
+struct Collector {
+    window: Mutex<Window>,
+    dropped: AtomicU64,
+    emit: fn(Summary),
+}
+
+/// Install once from the desktop logger. Other hosts remain disabled.
+/// The callback receives only fixed counters and static source sites.
+pub fn install(emit: fn(Summary)) {
+    COLLECTOR.get_or_init(|| Collector {
+        window: Mutex::new(Window::new(Instant::now())),
+        dropped: AtomicU64::new(0),
+        emit,
+    });
+}
+
+#[derive(Clone, Copy, Eq, PartialEq, Hash)]
+struct Site {
+    file: &'static str,
+    line: u32,
+}
+impl fmt::Display for Site {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Never include an absolute build path or a developer's home directory.
+        let mut parts = self.file.rsplit(['/', '\\']);
+        let file = match (parts.next(), parts.next()) {
+            // Only static labels may disambiguate colliding basenames.
+            (Some("network.rs"), Some("privacy_sync")) => "participant_network.rs",
+            (Some("indexed.rs"), Some("media_store")) => "media_indexed.rs",
+            (Some("indexed.rs"), Some("account_profile_data")) => "profile_indexed.rs",
+            (Some("indexed.rs"), Some("attachment_consent")) => "consent_indexed.rs",
+            (Some("indexed.rs"), Some("file_message_identity")) => "identity_indexed.rs",
+            (Some("indexed.rs"), Some("file_consent_store")) => "file_consent_indexed.rs",
+            (Some("preparation.rs"), Some("selection")) => "selection_preparation.rs",
+            (Some("preparation.rs"), Some("presentation")) => "presentation_preparation.rs",
+            (file, _) => file.unwrap_or(""),
+        };
+        if file.len() <= 64
+            && file.ends_with(".rs")
+            && file
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
+        {
+            write!(f, "{file}:{}", self.line)
+        } else {
+            write!(f, "other:{}", self.line)
+        }
+    }
+}
+
+#[derive(Default)]
+struct Cost {
+    calls: u64,
+    rows: u64,
+    pages: u64,
+    us: u64,
+    max_us: u64,
+}
+impl Cost {
+    fn add(&mut self, rows: u64, pages: u64, us: u64) {
+        self.calls = self.calls.saturating_add(1);
+        self.rows = self.rows.saturating_add(rows);
+        self.pages = self.pages.saturating_add(pages);
+        self.us = self.us.saturating_add(us);
+        self.max_us = self.max_us.max(us);
+    }
+}
+impl fmt::Display for Cost {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "calls={} rows={} pages={} us={} max_us={}",
+            self.calls, self.rows, self.pages, self.us, self.max_us
+        )
+    }
+}
+
+// Label the initiating task, never infer it from a shared repository call site.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum DbOwner {
+    #[default]
+    Other,
+    Inbound,
+    Mailbox,
+    Delivery,
+    Recovery,
+    Custody,
+    Control,
+    Target,
+    Sweep,
+    Retry,
+    Maintenance,
+    Account,
+    Profile,
+    Expiry,
+}
+const OWNER_NAMES: [&str; DbOwner::Expiry as usize + 1] = [
+    "other",
+    "inbound",
+    "mailbox",
+    "delivery",
+    "recovery",
+    "custody",
+    "control",
+    "target",
+    "sweep",
+    "retry",
+    "maintenance",
+    "account",
+    "profile",
+    "expiry",
+];
+
+tokio::task_local! { static OWNER: DbOwner; }
+impl DbOwner {
+    pub(crate) fn current() -> Self {
+        OWNER.try_with(|owner| *owner).unwrap_or_default()
+    }
+
+    pub(crate) fn scope<F: std::future::Future>(
+        self,
+        future: F,
+    ) -> impl std::future::Future<Output = F::Output> {
+        OWNER.scope(self, future)
+    }
+
+    pub(crate) fn run<T>(self, work: impl FnOnce() -> T) -> T {
+        OWNER.sync_scope(self, work)
+    }
+}
+
+#[derive(Default)]
+struct OwnerCost {
+    cost: Cost,
+    wait_us: u64,
+    wait_max_us: u64,
+}
+
+#[derive(Default)]
+struct SiteCost {
+    cost: Cost,
+    calls: [u32; OWNER_NAMES.len()],
+}
+
+// One correlated sample per window. Never combine maxima from different calls.
+struct SlowHold {
+    site: Site,
+    owner: DbOwner,
+    wait_us: u64,
+    held_us: u64,
+    commit_us: Option<u64>,
+    release_us: u64,
+}
+
+struct Window {
+    slow_hold: Option<SlowHold>,
+    owners: [OwnerCost; OWNER_NAMES.len()],
+    started: Instant,
+    sites: HashMap<Site, SiteCost>,
+    total: Cost,
+    longest_commit_us: u64,
+    longest_release_us: u64,
+    overflow: u64,
+    unknown: u64,
+    work: [u64; ACTIVITY_COUNT],
+    publication_rejections: [u64; REJECTION_LABELS.len()],
+    phases: [[u64; PHASE_COUNT]; 2],
+}
+impl Window {
+    fn new(started: Instant) -> Self {
+        Self {
+            slow_hold: None,
+            owners: Default::default(),
+            started,
+            sites: Default::default(),
+            total: Default::default(),
+            longest_commit_us: 0,
+            longest_release_us: 0,
+            overflow: 0,
+            unknown: 0,
+            work: [0; ACTIVITY_COUNT],
+            publication_rejections: Default::default(),
+            phases: [[0; PHASE_COUNT]; 2],
+        }
+    }
+    fn record(&mut self, site: Site, rows: u64, pages: Option<u64>, us: u64, wait_us: u64) {
+        let index = DbOwner::current() as usize;
+        let owner = &mut self.owners[index];
+        owner.cost.add(rows, pages.unwrap_or_default(), us);
+        owner.wait_us = owner.wait_us.saturating_add(wait_us);
+        owner.wait_max_us = owner.wait_max_us.max(wait_us);
+        if pages.is_none() {
+            self.unknown = self.unknown.saturating_add(1);
+        }
+        let pages = pages.unwrap_or_default();
+        self.total.add(rows, pages, us);
+        if self.sites.len() < LIMIT || self.sites.contains_key(&site) {
+            let entry = self.sites.entry(site).or_default();
+            entry.cost.add(rows, pages, us);
+            entry.calls[index] = entry.calls[index].saturating_add(1);
+        } else {
+            self.overflow = self.overflow.saturating_add(1);
+        }
+    }
+    fn observe_hold(&mut self, sample: SlowHold) {
+        self.longest_commit_us = self
+            .longest_commit_us
+            .max(sample.commit_us.unwrap_or_default());
+        self.longest_release_us = self.longest_release_us.max(sample.release_us);
+        if sample.held_us >= 100_000
+            && self
+                .slow_hold
+                .as_ref()
+                .is_none_or(|prior| sample.held_us > prior.held_us)
+        {
+            self.slow_hold = Some(sample);
+        }
+    }
+    fn take_due(&mut self, now: Instant) -> Option<Summary> {
+        let elapsed = now.saturating_duration_since(self.started);
+        if elapsed < INTERVAL {
+            return None;
+        }
+        Some(Summary {
+            window: std::mem::replace(self, Self::new(now)),
+            elapsed,
+            dropped: 0,
+        })
+    }
+}
+
+/// Displayed only in local operational logs. Counts describe completed work.
+pub struct Summary {
+    window: Window,
+    elapsed: Duration,
+    dropped: u64,
+}
+impl Summary {
+    /// Opt in on a detached window only. No work is added to database callbacks.
+    pub fn site_details(&self) -> (Vec<String>, u64) {
+        // The desktop sink caps each record at 8 KiB including its prefix.
+        // Retain the most frequent complete rows within two 6 KiB payloads.
+        const PAGE: usize = 6 * 1024;
+        let mut sites: Vec<_> = self.window.sites.iter().collect();
+        sites.sort_unstable_by_key(|(site, entry)| {
+            (std::cmp::Reverse(entry.cost.calls), site.file, site.line)
+        });
+        let mut omitted = self.window.total.calls;
+        let mut pages = Vec::new();
+        let mut page = String::new();
+        let mut row = String::new();
+        for (site, entry) in sites {
+            use std::fmt::Write;
+            row.clear();
+            write!(row, "{site}").expect("string write");
+            let mut represented = 0u64;
+            for (name, &count) in OWNER_NAMES.iter().zip(&entry.calls) {
+                if count > 0 {
+                    write!(row, ",{name}={count}").expect("string write");
+                    represented += u64::from(count);
+                }
+            }
+            row.push(';');
+            if row.len() > PAGE {
+                break;
+            }
+            if page.len() + row.len() > PAGE {
+                pages.push(std::mem::take(&mut page));
+                if pages.len() == 2 {
+                    break;
+                }
+            }
+            page.push_str(&row);
+            omitted = omitted.saturating_sub(represented);
+        }
+        if !page.is_empty() {
+            pages.push(page);
+        }
+        (pages, omitted)
+    }
+}
+impl fmt::Display for Summary {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let w = &self.window;
+        let [
+            drains,
+            failed,
+            topology,
+            authority,
+            duplex_probes,
+            misses,
+            retries,
+            rejected,
+            more_zero,
+            applied,
+            exchange_failed,
+            ipc,
+            yielded,
+            success,
+            timeout,
+            ..,
+        ] = w.work;
+        let empty = more_zero
+            .saturating_add(w.work[Activity::GroupCompleteZero as usize])
+            .saturating_add(w.work[Activity::GroupLimitedZero as usize])
+            .saturating_add(w.work[Activity::GroupRejectedZero as usize]);
+        let publication_probes = w.work[Activity::PublicationProbe as usize];
+        let file_probes = w.work[Activity::FileProbe as usize];
+        let probes = duplex_probes
+            .saturating_add(publication_probes)
+            .saturating_add(file_probes);
+        let dial_timeout = w.work[Activity::GroupDialTimeout as usize];
+        let dial_io = w.work[Activity::GroupDialIo as usize];
+        let transport = exchange_failed
+            .saturating_add(dial_timeout)
+            .saturating_add(dial_io);
+        write!(
+            f,
+            "window_ms={} sql=[{}] unknown_pages={} overflow={} dropped={} drains={drains} drain_failed={failed} topology_cancel={topology} history_checks={authority} probes={probes} misses={misses} retries={retries} rejected={rejected} group_empty={empty} group_applied={applied} group_transport_failed={transport} ipc={ipc} drain_yielded={yielded} drain_success={success} drain_timeout={timeout}",
+            self.elapsed.as_millis(),
+            w.total,
+            w.unknown,
+            w.overflow,
+            self.dropped
+        )?;
+        // Keep quiet windows small. Absent reason fields mean zero observed.
+        for (event, label) in [
+            (Activity::Gate, "gate"),
+            (Activity::Membership, "membership"),
+            (Activity::NoProgress, "no_progress"),
+            (Activity::DrainTransport, "transport"),
+            (Activity::Store, "store"),
+            (Activity::Protocol, "protocol"),
+            (Activity::Resource, "resource"),
+            (Activity::Capacity, "capacity"),
+            (Activity::Stale, "stale"),
+            (Activity::SourceWake, "source_wake"),
+            (Activity::Dirty, "dirty"),
+            (Activity::WatchChanged, "watch_changed"),
+            (Activity::WatchAbort, "watch_abort"),
+            (Activity::Explicit, "restart"),
+            (Activity::WatchError, "watch_error"),
+            (Activity::WatchDelta, "delta"),
+            (Activity::TimeoutDial, "timeout_dial"),
+            (Activity::TimeoutHistory, "timeout_history"),
+            (Activity::TimeoutExchange, "timeout_exchange"),
+        ] {
+            let count = w.work[event as usize];
+            if count != 0 {
+                write!(f, " drain_{label}={count}")?;
+            }
+        }
+        for (failure, prefix) in [
+            (DrainFailure::Stall, "stall"),
+            (DrainFailure::Resource, "resource"),
+        ] {
+            let labels: [&str; PHASE_COUNT] = [
+                "gate",
+                "history",
+                "foreground",
+                "turn",
+                "negotiate",
+                "lease",
+                "receipt",
+                "delta",
+                "entry",
+                "retry",
+                "control",
+                "control_have",
+                "control_upload",
+                "control_have_send",
+                "control_recheck",
+                "legacy",
+            ];
+            for (label, count) in labels.into_iter().zip(w.phases[failure as usize]) {
+                if count != 0 {
+                    write!(f, " drain_{prefix}_{label}={count}")?;
+                }
+            }
+        }
+        for (event, label) in [
+            (Activity::HistoricalSkip, "skipped"),
+            (Activity::HistoricalBackoff, "backoff"),
+            (Activity::HistoricalSpecFailed, "spec_failed"),
+            (Activity::HistoricalStandardFailed, "standard_failed"),
+            (Activity::HistoricalEvicted, "evicted"),
+            (Activity::HistoricalChanged, "changed"),
+            (Activity::HistoricalReset, "reset"),
+            (Activity::HistoricalNetwork, "network"),
+            (Activity::HistoricalSecond, "second_failed"),
+            (Activity::HistoricalMature, "mature_failed"),
+            (Activity::HistoricalScheduled, "scheduled_failed"),
+            (Activity::HistoricalConnect, "connect_failed"),
+            (Activity::HistoricalConnectExpired, "connect_expired"),
+            (Activity::HistoricalSuccess, "success"),
+        ] {
+            let count = w.work[event as usize];
+            if count != 0 {
+                write!(f, " historical_{label}={count}")?;
+            }
+        }
+        for (label, count) in [
+            ("commit_max_us", w.longest_commit_us),
+            ("release_max_us", w.longest_release_us),
+            ("profile_no_hint", w.work[Activity::ProfileNoHint as usize]),
+            (
+                "profile_original_missing",
+                w.work[Activity::ProfileOriginalMissing as usize],
+            ),
+            (
+                "profile_mismatch",
+                w.work[Activity::ProfileMismatch as usize],
+            ),
+            ("profile_reused", w.work[Activity::ProfileReused as usize]),
+            (
+                "profile_appended",
+                w.work[Activity::ProfileAppended as usize],
+            ),
+            ("group_dial_busy", w.work[Activity::GroupDialBusy as usize]),
+            (
+                "rejection_paused",
+                w.work[Activity::RejectionPaused as usize],
+            ),
+            ("rejection_busy", w.work[Activity::RejectionBusy as usize]),
+            (
+                "rejection_repeated",
+                w.work[Activity::RejectionRepeated as usize],
+            ),
+            (
+                "group_complete_zero",
+                w.work[Activity::GroupCompleteZero as usize],
+            ),
+            ("group_more_zero", more_zero),
+            (
+                "group_limited_zero",
+                w.work[Activity::GroupLimitedZero as usize],
+            ),
+            (
+                "group_rejected_zero",
+                w.work[Activity::GroupRejectedZero as usize],
+            ),
+            (
+                "group_probe_retry",
+                w.work[Activity::GroupProbeRetry as usize],
+            ),
+            (
+                "group_dial_deferred",
+                w.work[Activity::GroupDialDeferred as usize],
+            ),
+            ("group_dial_timeout", dial_timeout),
+            ("group_dial_io", dial_io),
+            ("group_exchange_failed", exchange_failed),
+            (
+                "group_attempt_timeout",
+                w.work[Activity::GroupAttemptTimeout as usize],
+            ),
+            ("history_missing", w.work[Activity::HistoryMissing as usize]),
+            ("history_unknown", w.work[Activity::HistoryUnknown as usize]),
+            (
+                "history_local_changed",
+                w.work[Activity::HistoryLocalChanged as usize],
+            ),
+            (
+                "history_remote_changed",
+                w.work[Activity::HistoryRemoteChanged as usize],
+            ),
+            ("history_cleared", w.work[Activity::HistoryCleared as usize]),
+            ("history_skipped", w.work[Activity::HistorySkipped as usize]),
+            (
+                "slow_cached_handshake",
+                w.work[Activity::SlowCachedHandshake as usize],
+            ),
+            (
+                "slow_cached_connect",
+                w.work[Activity::SlowCachedConnect as usize],
+            ),
+            ("slow_handshake", w.work[Activity::SlowHandshake as usize]),
+            ("slow_connect", w.work[Activity::SlowConnect as usize]),
+            (
+                "slow_retry_expired",
+                w.work[Activity::SlowRetryExpired as usize],
+            ),
+            (
+                "publication_missing",
+                w.work[Activity::PublicationMissing as usize],
+            ),
+            (
+                "publication_rejected",
+                w.publication_rejections
+                    .iter()
+                    .copied()
+                    .fold(0, u64::saturating_add),
+            ),
+            (
+                "publication_read_error",
+                w.work[Activity::PublicationReadError as usize],
+            ),
+            (
+                "publication_accepted",
+                w.work[Activity::PublicationAccepted as usize],
+            ),
+            (
+                "publication_refused",
+                w.work[Activity::PublicationRefused as usize],
+            ),
+            (
+                "publication_reserved",
+                w.work[Activity::PublicationReserved as usize],
+            ),
+            (
+                "publication_write_error",
+                w.work[Activity::PublicationWriteError as usize],
+            ),
+            (
+                "range_source_ids",
+                w.work[Activity::RangeSourceIds as usize],
+            ),
+            (
+                "range_receiver_ids",
+                w.work[Activity::RangeReceiverIds as usize],
+            ),
+            ("range_starts", w.work[Activity::RangeStarts as usize]),
+            (
+                "range_extended_pages",
+                w.work[Activity::RangeExtendedPages as usize],
+            ),
+            ("range_ends", w.work[Activity::RangeEnds as usize]),
+            ("range_reset", w.work[Activity::RangeReset as usize]),
+            ("view_new", w.work[Activity::ViewNew as usize]),
+            ("view_absent", w.work[Activity::ViewAbsent as usize]),
+            ("view_scope_miss", w.work[Activity::ViewScopeMiss as usize]),
+            ("view_stamp_miss", w.work[Activity::ViewStampMiss as usize]),
+            ("view_invalid", w.work[Activity::ViewInvalid as usize]),
+            ("view_reused", w.work[Activity::ViewReused as usize]),
+            ("view_not_cached", w.work[Activity::ViewNotCached as usize]),
+            ("view_changed", w.work[Activity::ViewChanged as usize]),
+            ("view_ineligible", w.work[Activity::ViewIneligible as usize]),
+            (
+                "view_resume_miss",
+                w.work[Activity::ViewResumeMiss as usize],
+            ),
+            ("view_resumed", w.work[Activity::ViewResumed as usize]),
+            ("view_pressure", w.work[Activity::ViewPressure as usize]),
+            ("view_displaced", w.work[Activity::ViewDisplaced as usize]),
+            ("probe_duplex", duplex_probes),
+            ("probe_publication", publication_probes),
+            ("probe_file", file_probes),
+            ("view_retained", w.work[Activity::ViewRetained as usize]),
+        ] {
+            if count != 0 {
+                write!(f, " {label}={count}")?;
+            }
+        }
+        for (label, count) in REJECTION_LABELS.iter().zip(w.publication_rejections) {
+            if count != 0 {
+                write!(f, " publication_reject_{label}={count}")?;
+            }
+        }
+        if let Some(h) = &w.slow_hold {
+            write!(
+                f,
+                " slow_hold=[{} owner={} wait_us={} held_us={}",
+                h.site, OWNER_NAMES[h.owner as usize], h.wait_us, h.held_us
+            )?;
+            if let Some(commit) = h.commit_us {
+                write!(f, " commit_us={commit}")?;
+            }
+            write!(f, " release_us={}]", h.release_us)?;
+        }
+        for (name, owner) in OWNER_NAMES.iter().zip(&w.owners) {
+            if owner.cost.calls != 0 {
+                write!(
+                    f,
+                    " db_{name}=[{} wait_us={} wait_max_us={}]",
+                    owner.cost, owner.wait_us, owner.wait_max_us
+                )?;
+            }
+        }
+        let mut sites: Vec<_> = w.sites.iter().collect();
+        for label in ["writes", "time"] {
+            let score = |cost: &Cost| {
+                if label == "writes" {
+                    cost.pages
+                } else {
+                    cost.us
+                }
+            };
+            sites.sort_unstable_by_key(|(_, entry)| std::cmp::Reverse(score(&entry.cost)));
+            for (site, entry) in sites
+                .iter()
+                .take(3)
+                .filter(|(_, entry)| score(&entry.cost) > 0)
+            {
+                write!(f, " {label}=[{site} {}]", entry.cost)?;
+            }
+        }
+        sites.sort_unstable_by_key(|(site, entry)| {
+            (std::cmp::Reverse(entry.cost.calls), site.file, site.line)
+        });
+        for (site, entry) in sites.iter().take(3) {
+            write!(f, " frequent=[{site} n={}] by_task=[", entry.cost.calls)?;
+            let mut separator = "";
+            for (name, count) in OWNER_NAMES.iter().zip(&entry.calls) {
+                if *count != 0 {
+                    write!(f, "{separator}{name}={count}")?;
+                    separator = " ";
+                }
+            }
+            write!(f, "]")?;
+        }
+        // Reuse the detached window. Busy account sync can otherwise hide
+        // every mailbox lookup from the global call ranking.
+        let mailbox = DbOwner::Mailbox as usize;
+        if sites.len() > 3 && w.owners[mailbox].cost.calls != 0 {
+            let rest = &mut sites[3..];
+            rest.sort_unstable_by_key(|(site, entry)| {
+                (
+                    std::cmp::Reverse(entry.calls[mailbox]),
+                    site.file,
+                    site.line,
+                )
+            });
+            for (site, entry) in rest.iter().take(3) {
+                let count = entry.calls[mailbox];
+                if count == 0 {
+                    break;
+                }
+                write!(f, " mailbox_site=[{site} n={count}]")?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Collector {
+    fn update(&self, change: impl FnOnce(&mut Window)) {
+        let Ok(mut window) = self.window.try_lock() else {
+            self.dropped.fetch_add(1, Ordering::Relaxed);
+            return;
+        };
+        change(&mut window);
+        let Some(mut summary) = window.take_due(Instant::now()) else {
+            return;
+        };
+        summary.dropped = self.dropped.swap(0, Ordering::Relaxed);
+        drop(window);
+        (self.emit)(summary);
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DrainPhase {
+    Gate,
+    History,
+    Foreground,
+    Turn,
+    Negotiate,
+    Lease,
+    Receipt,
+    Delta,
+    Entry,
+    Retry,
+    Control,
+    ControlHave,
+    ControlUpload,
+    ControlHaveSend,
+    ControlRecheck,
+    Legacy,
+}
+const PHASE_COUNT: usize = DrainPhase::Legacy as usize + 1;
+pub(crate) enum DrainFailure {
+    Stall,
+    Resource,
+}
+pub(crate) fn drain_phase(failure: DrainFailure, phase: DrainPhase) {
+    if let Some(collector) = COLLECTOR.get() {
+        collector.update(|w| {
+            let count = &mut w.phases[failure as usize][phase as usize];
+            *count = count.saturating_add(1);
+        });
+    }
+}
+
+/// One outcome per rejected cold publication read. Derive the aggregate
+/// from these buckets so a dropped observation cannot split the two.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum PublicationRejection {
+    Envelope,
+    Body,
+    Epoch,
+    Source,
+    Session,
+    Shape,
+}
+const REJECTION_LABELS: [&str; PublicationRejection::Shape as usize + 1] =
+    ["envelope", "body", "epoch", "source", "session", "shape"];
+
+impl PublicationRejection {
+    pub(crate) fn observe(self) {
+        if let Some(collector) = COLLECTOR.get() {
+            collector.update(|w| {
+                let count = &mut w.publication_rejections[self as usize];
+                *count = count.saturating_add(1);
+            });
+        }
+    }
+}
+
+pub(crate) enum Activity {
+    Drain,
+    Failed,
+    Topology,
+    Authority,
+    DuplexProbe,
+    Miss,
+    Retry,
+    Rejected,
+    GroupMoreZero,
+    Applied,
+    GroupExchangeFailed,
+    Ipc,
+    Yielded,
+    Success,
+    Timeout,
+    Gate,
+    Membership,
+    NoProgress,
+    DrainTransport,
+    Store,
+    Protocol,
+    Resource,
+    Capacity,
+    Stale,
+    SourceWake,
+    Dirty,
+    WatchChanged,
+    WatchAbort,
+    Explicit,
+    WatchError,
+    WatchDelta,
+    TimeoutDial,
+    TimeoutHistory,
+    TimeoutExchange,
+    HistoricalSkip,
+    HistoricalBackoff,
+    HistoricalSpecFailed,
+    HistoricalStandardFailed,
+    HistoricalEvicted,
+    HistoricalChanged,
+    HistoricalReset,
+    HistoricalNetwork,
+    HistoricalSecond,
+    HistoricalMature,
+    HistoricalScheduled,
+    HistoricalConnect,
+    HistoricalConnectExpired,
+    HistoricalSuccess,
+    ProfileReused,
+    ProfileAppended,
+    ProfileNoHint,
+    ProfileOriginalMissing,
+    ProfileMismatch,
+    GroupDialBusy,
+    RejectionPaused,
+    RejectionRepeated,
+    RejectionBusy,
+    GroupCompleteZero,
+    GroupLimitedZero,
+    GroupRejectedZero,
+    GroupDialDeferred,
+    HistoryMissing,
+    HistoryUnknown,
+    HistoryLocalChanged,
+    HistoryRemoteChanged,
+    HistoryCleared,
+    HistorySkipped,
+    SlowCachedHandshake,
+    SlowCachedConnect,
+    SlowHandshake,
+    SlowConnect,
+    SlowRetryExpired,
+    GroupProbeRetry,
+    GroupDialTimeout,
+    GroupDialIo,
+    GroupAttemptTimeout,
+    PublicationMissing,
+    PublicationReadError,
+    PublicationAccepted,
+    PublicationRefused,
+    PublicationReserved,
+    PublicationWriteError,
+    RangeSourceIds,
+    RangeReceiverIds,
+    RangeStarts,
+    RangeExtendedPages,
+    RangeEnds,
+    RangeReset,
+    ViewNew,
+    ViewAbsent,
+    ViewScopeMiss,
+    ViewStampMiss,
+    ViewInvalid,
+    ViewReused,
+    ViewNotCached,
+    ViewChanged,
+    ViewIneligible,
+    ViewResumeMiss,
+    ViewResumed,
+    ViewPressure,
+    ViewDisplaced,
+    PublicationProbe,
+    FileProbe,
+    ViewRetained,
+}
+impl Activity {
+    pub(crate) fn group_zero(complete: bool, limited: bool, rejected: bool) -> Self {
+        if rejected {
+            Self::GroupRejectedZero
+        } else if complete {
+            Self::GroupCompleteZero
+        } else if limited {
+            Self::GroupLimitedZero
+        } else {
+            Self::GroupMoreZero
+        }
+    }
+}
+const ACTIVITY_COUNT: usize = Activity::ViewRetained as usize + 1;
+/// Observe one successful participant SQL page, never the keys or digests.
+pub(crate) fn range_page(lane: u8, prior: u64, ids: usize, more: bool) {
+    if let Some(collector) = COLLECTOR.get() {
+        collector.update(|w| w.range_page(lane, prior, ids, more));
+    }
+}
+
+impl Window {
+    fn range_page(&mut self, lane: u8, prior: u64, ids: usize, more: bool) {
+        let direction = match lane {
+            0 => Activity::RangeSourceIds,
+            1 => Activity::RangeReceiverIds,
+            _ => return,
+        };
+        let mut add = |event: Activity, amount: u64| {
+            let counter = &mut self.work[event as usize];
+            *counter = counter.saturating_add(amount);
+        };
+        if ids != 0 {
+            add(direction, ids as u64);
+            add(
+                if prior == 0 {
+                    Activity::RangeStarts
+                } else {
+                    Activity::RangeExtendedPages
+                },
+                1,
+            );
+        }
+        if !more {
+            add(Activity::RangeEnds, 1);
+        }
+    }
+}
+
+pub(crate) fn activity(event: Activity) {
+    if let Some(collector) = COLLECTOR.get() {
+        collector.update(|w| {
+            let counter = &mut w.work[event as usize];
+            *counter = counter.saturating_add(1);
+        });
+    }
+}
+/// Count a handled desktop dispatch without retaining its name or arguments.
+pub fn ipc() {
+    activity(Activity::Ipc);
+}
+
+pub(super) struct Measurement {
+    site: Site,
+    start: Instant,
+    wait_us: u64,
+}
+impl Measurement {
+    #[track_caller]
+    pub(super) fn begin() -> Option<Self> {
+        COLLECTOR.get()?;
+        let location = Location::caller();
+        Some(Self {
+            site: Site {
+                file: location.file(),
+                line: location.line(),
+            },
+            start: Instant::now(),
+            wait_us: 0,
+        })
+    }
+    pub(super) fn acquired(mut self) -> Self {
+        let acquired = Instant::now();
+        self.wait_us = acquired
+            .duration_since(self.start)
+            .as_micros()
+            .min(u64::MAX as u128) as u64;
+        self.start = acquired;
+        self
+    }
+    pub(super) fn finish(
+        self,
+        rows: u64,
+        pages: Option<u64>,
+        commit: Option<Duration>,
+        release: Instant,
+    ) {
+        let end = Instant::now();
+        let us = end
+            .duration_since(self.start)
+            .as_micros()
+            .min(u64::MAX as u128) as u64;
+        if let Some(collector) = COLLECTOR.get() {
+            let release_us = end
+                .duration_since(release)
+                .as_micros()
+                .min(u64::MAX as u128) as u64;
+            let commit_us = commit.map(|t| t.as_micros().min(u64::MAX as u128) as u64);
+            let held_us = release
+                .duration_since(self.start)
+                .as_micros()
+                .min(u64::MAX as u128) as u64;
+            collector.update(|w| {
+                w.observe_hold(SlowHold {
+                    site: self.site,
+                    owner: DbOwner::current(),
+                    wait_us: self.wait_us,
+                    held_us,
+                    commit_us,
+                    release_us,
+                });
+                w.record(self.site, rows, pages, us, self.wait_us);
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn zero_apply_turns_partition_the_total_once_even_when_flags_overlap() {
+        let now = Instant::now();
+        let mut w = Window::new(now);
+        for complete in [false, true] {
+            for limited in [false, true] {
+                for rejected in [false, true] {
+                    w.work[Activity::group_zero(complete, limited, rejected) as usize] += 1;
+                }
+            }
+        }
+        let text = w.take_due(now + INTERVAL).unwrap().to_string();
+        assert!(text.contains("group_empty=8 group_applied=0"));
+        assert!(text.contains(
+            "group_complete_zero=2 group_more_zero=1 group_limited_zero=1 group_rejected_zero=4"
+        ));
+    }
+
+    #[test]
+    fn slow_hold_keeps_one_operation_together_and_resets() {
+        let now = Instant::now();
+        let mut w = Window::new(now);
+        let sample = |line, held_us, commit_us, release_us| SlowHold {
+            site: Site {
+                file: "/private/sync.rs",
+                line,
+            },
+            owner: DbOwner::Mailbox,
+            wait_us: line.into(),
+            held_us,
+            commit_us,
+            release_us,
+        };
+        w.observe_hold(sample(1, 99_999, None, 1));
+        assert!(w.slow_hold.is_none());
+        w.observe_hold(sample(2, 100_000, None, 2));
+        assert!(w.slow_hold.is_some());
+        w.observe_hold(sample(3, 200_000, Some(10), 3));
+        w.observe_hold(sample(4, 150_000, Some(120_000), 800_000));
+        let text = w.take_due(now + INTERVAL).unwrap().to_string();
+        assert!(text.contains(
+            "slow_hold=[sync.rs:3 owner=mailbox wait_us=3 held_us=200000 commit_us=10 release_us=3]"
+        ));
+        assert!(text.contains("commit_max_us=120000 release_max_us=800000"));
+        assert!(!text.contains("private"));
+        assert!(w.slow_hold.is_none());
+        w.observe_hold(sample(5, 110_000, None, 4));
+        let text = w.take_due(now + 2 * INTERVAL).unwrap().to_string();
+        assert!(text.contains("held_us=110000 release_us=4]"));
+    }
+
+    #[test]
+    fn probe_intents_reconcile_and_colliding_sites_use_only_static_labels() {
+        let now = Instant::now();
+        let mut w = Window::new(now);
+        w.work[Activity::DuplexProbe as usize] = 2;
+        w.work[Activity::PublicationProbe as usize] = 3;
+        w.work[Activity::FileProbe as usize] = 5;
+        for file in [
+            "/private/media_store/indexed.rs",
+            r"C:\private\account_profile_data\indexed.rs",
+            "/private/attachment_consent/indexed.rs",
+            "/private/file_message_identity/indexed.rs",
+            r"C:\private\file_consent_store\indexed.rs",
+            "/private/selection/preparation.rs",
+            r"C:\private\presentation\preparation.rs",
+            "/private/unlisted/preparation.rs",
+            "/private/unlisted/indexed.rs",
+            "/private/privacy_sync/network.rs",
+            r"C:\private\other\network.rs",
+        ] {
+            w.record(Site { file, line: 197 }, 0, None, 1, 0);
+        }
+        let summary = w.take_due(now + INTERVAL).unwrap();
+        let text = summary.to_string();
+        assert!(text.contains(" probes=10 "));
+        assert!(text.contains(" probe_duplex=2 probe_publication=3 probe_file=5"));
+        let (pages, omitted) = summary.site_details();
+        assert_eq!(omitted, 0);
+        let labels = pages.concat();
+        assert!(!labels.contains("private") && !labels.contains("unlisted"));
+        for name in [
+            "participant_network.rs",
+            "network.rs",
+            "selection_preparation.rs",
+            "presentation_preparation.rs",
+            "preparation.rs",
+        ] {
+            assert!(
+                labels
+                    .split(';')
+                    .any(|row| row == format!("{name}:197,other=1"))
+            );
+        }
+        for prefix in [
+            "media_",
+            "profile_",
+            "consent_",
+            "identity_",
+            "file_consent_",
+            "",
+        ] {
+            assert!(
+                labels
+                    .split(';')
+                    .any(|row| row == format!("{prefix}indexed.rs:197,other=1"))
+            );
+        }
+        w.work[Activity::DuplexProbe as usize] = u64::MAX;
+        w.work[Activity::FileProbe as usize] = 1;
+        let text = w.take_due(now + 2 * INTERVAL).unwrap().to_string();
+        assert!(text.contains(&format!(" probes={} ", u64::MAX)));
+        assert!(!text.contains("probe_publication="));
+    }
+
+    #[test]
+    fn detailed_sites_reconcile_owners_and_bound_unlisted_calls() {
+        let now = Instant::now();
+        let mut w = Window::new(now);
+        let site = Site {
+            file: "/private/lookup.rs",
+            line: 7,
+        };
+        w.record(site, 0, None, 1, 0);
+        DbOwner::Inbound.run(|| w.record(site, 0, None, 1, 0));
+        let summary = w.take_due(now + INTERVAL).unwrap();
+        assert!(!summary.to_string().contains("site_calls="));
+        let (pages, omitted) = summary.site_details();
+        assert_eq!(pages, ["lookup.rs:7,other=1,inbound=1;"]);
+        assert_eq!(omitted, 0);
+        assert!(summary.to_string().contains("frequent=[lookup.rs:7 n=2]"));
+        for line in 0..1100 {
+            w.record(Site { line, ..site }, 0, None, 1, 0);
+        }
+        let (pages, tail) = w.take_due(now + 2 * INTERVAL).unwrap().site_details();
+        assert_eq!(pages.len(), 2);
+        assert!(
+            pages
+                .iter()
+                .all(|p| p.len() <= 6 * 1024 && p.ends_with(';') && !p.contains("private"))
+        );
+        assert!(tail > 1100 - LIMIT as u64);
+        assert_eq!(pages.concat().matches(';').count() as u64 + tail, 1100);
+    }
+
+    #[test]
+    fn mailbox_sites_exclude_global_leaders_and_count_only_mailbox_calls() {
+        let now = Instant::now();
+        let mut w = Window::new(now);
+        for line in 1..=7 {
+            let site = Site {
+                file: "/private/lookup.rs",
+                line,
+            };
+            for _ in 0..(8 - line) {
+                DbOwner::Mailbox.run(|| w.record(site, 0, None, 1, 0));
+            }
+            DbOwner::Account.run(|| w.record(site, 0, None, 1, 0));
+        }
+        let text = w.take_due(now + INTERVAL).unwrap().to_string();
+        assert_eq!(text.matches(" mailbox_site=").count(), 3);
+        assert!(text.contains("mailbox_site=[lookup.rs:4 n=4] mailbox_site=[lookup.rs:5 n=3] mailbox_site=[lookup.rs:6 n=2]"));
+        assert!(!text.contains("private"));
+        w.record(
+            Site {
+                file: "lookup.rs",
+                line: 8,
+            },
+            0,
+            None,
+            1,
+            0,
+        );
+        assert!(
+            !w.take_due(now + 2 * INTERVAL)
+                .unwrap()
+                .to_string()
+                .contains("mailbox_site=")
+        );
+    }
+
+    #[test]
+    fn recovery_lanes_have_exclusive_labels() {
+        for (owner, name) in [
+            (DbOwner::Custody, "custody"),
+            (DbOwner::Control, "control"),
+            (DbOwner::Target, "target"),
+            (DbOwner::Sweep, "sweep"),
+            (DbOwner::Retry, "retry"),
+        ] {
+            DbOwner::Recovery.run(|| {
+                owner.run(|| assert_eq!(OWNER_NAMES[DbOwner::current() as usize], name));
+                assert_eq!(DbOwner::current(), DbOwner::Recovery);
+            });
+        }
+    }
+
+    #[test]
+    fn shared_site_counts_each_owner_once_and_separates_wait_from_work() {
+        let now = Instant::now();
+        let mut w = Window::new(now);
+        let site = Site {
+            file: "/private/sync.rs",
+            line: 7,
+        };
+        DbOwner::Recovery.run(|| {
+            for _ in 0..6 {
+                w.record(site, 0, Some(0), 1, 4);
+            }
+            DbOwner::Maintenance.run(|| w.record(site, 2, Some(1), 20, 50));
+            w.record(site, 0, Some(0), 1, 0);
+        });
+        for line in 8..12 {
+            w.record(Site { line, ..site }, 3, Some(10), 100, 0);
+        }
+        let text = w.take_due(now + INTERVAL).unwrap().to_string();
+        assert!(text.contains("sql=[calls=12 rows=14 pages=41 us=427 max_us=100]"));
+        assert!(text.contains(
+            "db_recovery=[calls=7 rows=0 pages=0 us=7 max_us=1 wait_us=24 wait_max_us=4]"
+        ));
+        assert!(text.contains(
+            "db_maintenance=[calls=1 rows=2 pages=1 us=20 max_us=20 wait_us=50 wait_max_us=50]"
+        ));
+        assert!(text.contains("db_other=[calls=4 "));
+        assert!(text.contains("frequent=[sync.rs:7 n=8] by_task=[recovery=7 maintenance=1]"));
+        assert!(!text.contains("private"));
+        assert!(!text.contains("db_profile="));
+        assert!(
+            !w.take_due(now + 2 * INTERVAL)
+                .unwrap()
+                .to_string()
+                .contains("db_")
+        );
+    }
+
+    #[test]
+    fn group_transport_total_excludes_local_pressure_and_outer_deadlines() {
+        let now = Instant::now();
+        let mut w = Window::new(now);
+        w.work[Activity::GroupDialTimeout as usize] = 2;
+        w.work[Activity::GroupDialIo as usize] = 3;
+        w.work[Activity::GroupExchangeFailed as usize] = 4;
+        w.work[Activity::GroupProbeRetry as usize] = 1;
+        w.work[Activity::GroupDialBusy as usize] = 7;
+        w.work[Activity::GroupAttemptTimeout as usize] = 5;
+        let text = w.take_due(now + INTERVAL).unwrap().to_string();
+        assert!(text.contains("group_transport_failed=9 "));
+        assert!(text.contains(
+            "group_dial_timeout=2 group_dial_io=3 group_exchange_failed=4 group_attempt_timeout=5"
+        ));
+        w.work[Activity::GroupDialIo as usize] = u64::MAX;
+        w.work[Activity::GroupExchangeFailed as usize] = 1;
+        let text = w.take_due(now + INTERVAL * 2).unwrap().to_string();
+        assert!(text.contains(&format!("group_transport_failed={}", u64::MAX)));
+        assert!(!text.contains("group_dial_timeout="));
+        assert!(!text.contains("group_attempt_timeout="));
+    }
+
+    #[test]
+    fn range_pages_separate_committed_ids_from_sql_changes_and_view_counts() {
+        let now = Instant::now();
+        let mut w = Window::new(now);
+        w.range_page(0, 0, 32, true);
+        w.range_page(0, 32, 7, false);
+        w.range_page(1, 0, 3, true);
+        w.range_page(1, 3, 0, false);
+        w.range_page(2, 0, 4, false);
+        w.work[Activity::ViewReused as usize] = 5;
+        let text = w.take_due(now + INTERVAL).unwrap().to_string();
+        assert!(text.contains("range_source_ids=39 range_receiver_ids=3 range_starts=2 range_extended_pages=1 range_ends=2 view_reused=5"));
+        assert!(!text.contains("view_absent="));
+        w.range_page(0, 0, 0, false);
+        let text = w.take_due(now + INTERVAL * 2).unwrap().to_string();
+        assert!(text.contains("range_ends=1"));
+        assert!(!text.contains("range_source_ids=") && !text.contains("range_starts="));
+    }
+
+    #[test]
+    fn profile_append_causes_are_sparse_and_distinct_from_relay_misses() {
+        let now = Instant::now();
+        let mut w = Window::new(now);
+        w.work[Activity::ProfileNoHint as usize] = 2;
+        w.work[Activity::ProfileOriginalMissing as usize] = 3;
+        w.work[Activity::ProfileMismatch as usize] = 4;
+        w.work[Activity::ProfileAppended as usize] = 9;
+        let text = w.take_due(now + INTERVAL).unwrap().to_string();
+        assert!(text.contains("profile_no_hint=2 profile_original_missing=3 profile_mismatch=4"));
+        assert!(text.contains("profile_appended=9"));
+        assert!(!text.contains("publication_missing="));
+        assert!(text.len() < 1536);
+    }
+
+    #[test]
+    fn window_is_bounded_redacted_and_keeps_write_and_latency_outliers() {
+        let now = Instant::now();
+        let mut w = Window::new(now);
+        for line in 0..=LIMIT {
+            w.record(
+                Site {
+                    file: "/Users/private/src/scope.rs",
+                    line: line as u32,
+                },
+                1,
+                Some(if line == 2 { 99 } else { 0 }),
+                if line == 9 { 50000 } else { 1 },
+                0,
+            );
+        }
+        assert_eq!(w.sites.len(), LIMIT);
+        assert!(
+            w.take_due(now + INTERVAL - Duration::from_millis(1))
+                .is_none()
+        );
+        w.phases[DrainFailure::Stall as usize][DrainPhase::Delta as usize] = 2;
+        w.phases[DrainFailure::Resource as usize][DrainPhase::Lease as usize] = 1;
+        w.phases[DrainFailure::Stall as usize][DrainPhase::ControlHave as usize] = 3;
+        w.phases[DrainFailure::Stall as usize][DrainPhase::ControlHaveSend as usize] = 5;
+        w.phases[DrainFailure::Stall as usize][DrainPhase::ControlRecheck as usize] = 6;
+        w.phases[DrainFailure::Resource as usize][DrainPhase::ControlUpload as usize] = 4;
+        w.work[Activity::Yielded as usize] = 2;
+        w.work[Activity::Success as usize] = 1;
+        w.work[Activity::Capacity as usize] = 3;
+        w.work[Activity::Stale as usize] = 4;
+        w.work[Activity::WatchError as usize] = 5;
+        w.work[Activity::TimeoutDial as usize] = 3;
+        w.work[Activity::TimeoutHistory as usize] = 2;
+        w.work[Activity::HistoricalSkip as usize] = 7;
+        w.work[Activity::HistoricalSpecFailed as usize] = 2;
+        w.work[Activity::HistoricalEvicted as usize] = 6;
+        w.work[Activity::HistoricalScheduled as usize] = 3;
+        w.work[Activity::HistoricalConnectExpired as usize] = 4;
+        w.longest_commit_us = 1234;
+        w.longest_release_us = 4321;
+        w.work[Activity::GroupCompleteZero as usize] = 7;
+        w.work[Activity::HistoryMissing as usize] = 2;
+        w.work[Activity::SlowHandshake as usize] = 1;
+        w.work[Activity::PublicationMissing as usize] = 1;
+        w.publication_rejections[PublicationRejection::Envelope as usize] = 1;
+        w.publication_rejections[PublicationRejection::Epoch as usize] = 1;
+        w.work[Activity::PublicationReadError as usize] = 3;
+        w.work[Activity::PublicationAccepted as usize] = 4;
+        w.work[Activity::PublicationRefused as usize] = 5;
+        w.work[Activity::PublicationReserved as usize] = 7;
+        w.work[Activity::PublicationWriteError as usize] = 6;
+        let text = w.take_due(now + INTERVAL).unwrap().to_string();
+        assert!(text.contains("commit_max_us=1234 release_max_us=4321 group_complete_zero=7"));
+        assert!(!text.contains("group_probe_retry="));
+        assert!(text.contains("publication_missing=1 publication_rejected=2 publication_read_error=3 publication_accepted=4 publication_refused=5 publication_reserved=7 publication_write_error=6"));
+        assert!(text.contains("publication_reject_envelope=1 publication_reject_epoch=1"));
+        assert!(!text.contains("publication_reject_body="));
+        assert!(text.contains("history_missing=2 slow_handshake=1"));
+        assert!(text.contains("drain_yielded=2 drain_success=1 drain_timeout=0"));
+        assert!(text.contains("drain_failed=0"));
+        assert!(text.contains("drain_capacity=3 drain_stale=4 drain_watch_error=5"));
+        assert!(text.contains("drain_timeout_dial=3 drain_timeout_history=2"));
+        assert!(text.contains("drain_stall_delta=2 drain_stall_control_have=3"));
+        assert!(text.contains("drain_stall_control_have_send=5 drain_stall_control_recheck=6"));
+        assert!(text.contains("drain_resource_lease=1 drain_resource_control_upload=4"));
+        assert!(!text.contains("drain_stall_lease="));
+        assert!(!text.contains("drain_timeout_exchange="));
+        assert!(!text.contains("drain_transport="));
+        assert!(text.contains("historical_skipped=7 historical_spec_failed=2"));
+        assert!(text.contains("historical_evicted=6 historical_scheduled_failed=3"));
+        assert!(text.contains("historical_connect_expired=4"));
+        assert!(!text.contains("historical_success="));
+        assert!(text.contains("writes=[scope.rs:2 ") && text.contains("time=[scope.rs:9 "));
+        assert!(text.contains("overflow=1") && !text.contains("private"));
+        assert!(text.len() < 1536 && w.sites.is_empty());
+        assert!(w.take_due(now + INTERVAL).is_none());
+    }
+}

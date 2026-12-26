@@ -26,6 +26,10 @@ const BACKFILL_MAGIC: &[u8] = b"MTBF1";
 pub struct PairingCode([u8; 16]);
 
 impl PairingCode {
+    pub(super) fn bytes(&self) -> &[u8; 16] {
+        &self.0
+    }
+
     /// A fresh random 128-bit code.
     pub fn generate() -> Self {
         use rand_core::RngCore;
@@ -159,6 +163,7 @@ impl PairingCode {
 /// (defense-in-depth — the code is already a full 128-bit secret, but a standing code with
 /// unlimited guesses is a needless window).
 pub struct PendingLink {
+    pub browser_only: bool,
     pub code: PairingCode,
     pub created_at_ms: u64,
     pub attempts: u32,

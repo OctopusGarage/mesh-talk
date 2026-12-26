@@ -25,10 +25,11 @@ it("keeps a selected message across history pages and deduplicates by canonical 
     ]),
   ).toEqual({ kind: "account", target: "alice", message_ids: ["two", "one"] });
 });
-it("excludes pending, failed, recalled, expired and sentinel messages", () => {
+it("excludes typed chat records, pending, failed, recalled, expired and sentinel messages", () => {
   for (const extra of [
     { id: null },
     { id: "0".repeat(64) },
+    { forwarded: { title: "History", messages: [] } },
     { pending: true },
     { failed: true },
     { recalled: true },

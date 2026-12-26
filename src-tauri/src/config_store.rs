@@ -249,6 +249,7 @@ pub(crate) fn archive_legacy_settings_at(source: &Path) -> std::io::Result<bool>
         !matches!(
             key.as_str(),
             "update_channel"
+                | "update_mode"
                 | "discovery_port"
                 | "minimize_to_tray"
                 | "stay_signed_in"

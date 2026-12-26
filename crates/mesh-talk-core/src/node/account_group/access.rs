@@ -18,24 +18,13 @@ pub(super) fn rank(role: AccountGroupRole) -> u8 {
         _ => 0,
     }
 }
-fn present(
-    log: &PersistentEventLog,
-    group: ConversationId,
-    id: EventId,
-) -> Result<bool, crate::eventlog::LogError> {
-    Ok(log.event_conversation(&id)? == Some(group))
-}
+#[track_caller]
 fn all_present(
     log: &PersistentEventLog,
     group: ConversationId,
     ids: impl IntoIterator<Item = EventId>,
 ) -> Result<bool, crate::eventlog::LogError> {
-    for id in ids {
-        if !present(log, group, id)? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
+    log.all_in_conversation(group, ids)
 }
 fn view_contains(
     log: &PersistentEventLog,
@@ -64,18 +53,12 @@ fn evaluated(
 ) -> Result<bool, crate::eventlog::LogError> {
     let sources = std::iter::once(&access.source)
         .chain(access.observation.sources.iter().map(|bound| &bound.source));
-    for source in sources {
-        if !all_present(
-            log,
-            group,
-            std::iter::once(source.lifetime.membership)
-                .chain(source.lifetime.acceptance)
-                .chain(source.authority.authority),
-        )? {
-            return Ok(false);
-        }
-    }
-    all_present(log, group, access.ownership)
+    let evidence = sources.flat_map(|source| {
+        std::iter::once(source.lifetime.membership)
+            .chain(source.lifetime.acceptance)
+            .chain(source.authority.authority)
+    });
+    all_present(log, group, evidence.chain(access.ownership))
 }
 fn scope_contains(
     scope: Option<&crate::node::channel::ChannelMembershipProjection>,
@@ -611,12 +594,12 @@ impl Node {
             sources: Vec::new(),
         };
         let proofs = self.account_group_proof_snapshot();
-        let heads: Vec<_> = self
-            .group_control_heads(group)
-            .into_iter()
-            .filter(|head| proofs.binding_current(&head.proof))
-            .collect();
-        if heads.len() > MAX_OBSERVED_SOURCES || self.group_control_has_unreadable_head(group) {
+        let (mut heads, complete) = self.group_control_snapshot(group);
+        if !complete {
+            return Ok((access, false));
+        }
+        heads.retain(|head| proofs.binding_current(&head.proof));
+        if heads.len() > MAX_OBSERVED_SOURCES {
             return Ok((access, false));
         }
         let own = self.identity.public();
@@ -1484,6 +1467,56 @@ mod raw_view_tests {
         )
         .unwrap();
         (directory, node)
+    }
+    #[test]
+    fn group_presence_batches_scope_checks_without_skipping_failures() {
+        use crate::storage::database::observations::READ_GUARDS;
+        let (_directory, node) = directory_test_node();
+        let group = crate::channel::new_channel_id();
+        let other = crate::channel::new_channel_id();
+        let mut log = node.log.lock().unwrap();
+        let mut ids = Vec::new();
+        for sequence in 1..=65 {
+            let event = Event::new(
+                &node.identity,
+                group,
+                sequence,
+                vec![],
+                sequence,
+                sequence,
+                EventKind::Message,
+                vec![1],
+            );
+            ids.push(event.id);
+            log.append(event).unwrap();
+        }
+        let missing = EventId::new([91; 32]);
+        let bodies = log.repository().unwrap().body_read_counts();
+        for count in [0usize, 1, 32, 33, 65] {
+            let before = READ_GUARDS.get();
+            assert!(all_present(&log, group, ids[..count].iter().copied()).unwrap());
+            assert_eq!(READ_GUARDS.get() - before, count.div_ceil(32));
+        }
+        // Measure the original per-event path on the same retained rows.
+        let before = READ_GUARDS.get();
+        for id in &ids {
+            assert_eq!(log.event_conversation(id).unwrap(), Some(group));
+        }
+        assert_eq!(READ_GUARDS.get() - before, 65);
+        assert_eq!(log.repository().unwrap().body_read_counts(), bodies);
+        assert!(!all_present(&log, other, [ids[0]]).unwrap());
+        log.fail_read_for(Some(ids[32]));
+        assert!(!all_present(&log, group, [missing, ids[32]]).unwrap());
+        assert!(all_present(&log, group, ids.iter().copied()).is_err());
+        log.fail_read_for(None);
+        assert!(all_present(&log, group, ids.iter().copied()).unwrap());
+        log.repository().unwrap().begin_retirement(&group).unwrap();
+        for expected in [group, other] {
+            assert!(matches!(
+                all_present(&log, expected, [ids[0]]),
+                Err(crate::eventlog::LogError::ConversationRetiring)
+            ));
+        }
     }
     fn finish_directory(
         node: &Node,

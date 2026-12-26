@@ -3,6 +3,21 @@
 set -euo pipefail
 umask 077
 
+scan_history() {
+    local scanner="$1"
+    "$scanner" git . --config .gitleaks.toml --redact -v --log-opts="--full-history HEAD"
+    # The default path exclusions include package-lock.json. Feed the actual
+    # patches without a file identity so those exclusions cannot skip them.
+    git log --full-history --diff-merges=first-parent --no-ext-diff --no-textconv --no-renames --text \
+        --format= -p HEAD -- ':(glob)**/package-lock.json' ':(glob)**/Cargo.lock' |
+        "$scanner" stdin --config .gitleaks.toml --redact
+}
+
+if [[ "${1:-}" == "--local" ]]; then
+    scan_history gitleaks
+    exit 0
+fi
+
 readonly version='8.30.1'
 readonly digest='551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb'
 readonly asset="gitleaks_${version}_linux_x64.tar.gz"
@@ -50,16 +65,24 @@ if [[ "$reported_version" != "$version" ]]; then
     printf '%s\n' 'Unexpected Gitleaks version' >&2
     exit 1
 fi
-# Exercise the candidate ruleset with a generated, disposable positive control.
-# Use the historical RFC fixture path so a file-wide exception fails this check.
-probe="$stage/control/crates/mesh-talk-core/src/node/call"
-mkdir -p "$probe"
-printf 'password = "%s"\n' "$(openssl rand -hex 24)" > "$probe/member_media.rs"
-control_status=0
+# Probe each formerly excluded category separately. One detected file
+# must not hide a missed detection in another.
 config_path="$PWD/.gitleaks.toml"
-(cd "$stage/control" && "$scanner" dir . --config "$config_path" --redact --exit-code 42) || control_status=$?
-if [[ "$control_status" != 42 ]]; then
-    printf 'Scanner positive control failed (status %s)\n' "$control_status" >&2
-    exit 1
-fi
-"$scanner" git . --config .gitleaks.toml --redact -v --log-opts="--full-history HEAD"
+# A public, reproducible sample keeps entropy-based detection stable across paths.
+value="$(printf '%s' 'mesh-talk scanner positive control' | sha256sum | cut -c1-48)"
+for path in \
+    crates/mesh-talk-core/src/node/call/member_media.rs \
+    src-tauri/src/commands.rs src-tauri/src/google_drive/oauth_tests.rs \
+    docs/network-design-reference.md specifications/testing_guidelines.md Cargo.lock; do
+    probe="$stage/control/$path"
+    mkdir -p "$(dirname "$probe")"
+    printf 'password = "%s"\n' "$value" > "$probe"
+    control_status=0
+    (cd "$stage/control" && "$scanner" dir . --config "$config_path" --redact --exit-code 42) || control_status=$?
+    if [[ "$control_status" != 42 ]]; then
+        printf 'Scanner positive control failed for %s (status %s)\n' "$path" "$control_status" >&2
+        exit 1
+    fi
+    rm -f "$probe"
+done
+scan_history "$scanner"

@@ -16,10 +16,42 @@ use tokio::{
     sync::{OwnedSemaphorePermit, Semaphore},
 };
 
-pub(super) const MAX_TCP_CONNECTIONS: usize = 8;
+pub(super) const MAX_TCP_CONNECTIONS: usize = 32;
+pub(super) const CHAT_SEND: usize = 4;
+pub(super) const MAIL_RECEIVE: usize = 2;
+pub(super) const INCOMING: usize = 2;
+pub(super) const SHARED_TCP: usize = MAX_TCP_CONNECTIONS - CHAT_SEND - MAIL_RECEIVE - INCOMING;
+
+// An inbound socket needs both a direction permit and an eligible class.
+// Chat sends and mailbox retrieval remain available under inbound pressure.
+pub(super) const INBOUND_CAPACITY: usize = 16;
+
+// Scope only the initiating future. Spawned maintenance and retained retries
+// do not inherit a user's priority. Route selection remains independent.
+tokio::task_local! {
+    static LIVE_CHAT: Option<Instant>;
+}
+
+pub(super) async fn live_chat<T>(work: impl std::future::Future<Output = T>) -> T {
+    LIVE_CHAT.scope(None, Box::pin(work)).await
+}
+
+pub(super) async fn live_chat_until<T>(
+    until: Instant,
+    work: impl std::future::Future<Output = T>,
+) -> T {
+    LIVE_CHAT.scope(Some(until), Box::pin(work)).await
+}
+
+pub(super) fn is_live_chat() -> bool {
+    LIVE_CHAT
+        .try_with(|deadline| deadline.is_none_or(|until| Instant::now() < until))
+        .unwrap_or(false)
+}
+
 const MAX_CONFERENCE_CONTROLS: usize = 16;
 pub(super) const MAX_WATCH_CONNECTIONS: usize = 4;
-pub(super) const MAX_DIRECTION_CONNECTIONS: usize = MAX_TCP_CONNECTIONS - 1;
+pub(super) const MAX_DIRECTION_CONNECTIONS: usize = MAX_TCP_CONNECTIONS - INCOMING;
 const IDLE_TTL: Duration = Duration::from_secs(15);
 const CAPACITY_WAIT: Duration = Duration::from_secs(2);
 const CAPACITY_REPORT_INTERVAL: Duration = Duration::from_secs(30);
@@ -27,101 +59,10 @@ const ACCOUNT_CAPABILITY_COOLDOWN: Duration = Duration::from_secs(60);
 const MAX_ACCOUNT_CAPABILITIES: usize = 256;
 const MAX_ROUTE_AFFINITIES: usize = 256;
 const MAX_AUTHENTICATION_GATES: usize = 256;
-#[derive(Default)]
-struct AuthenticationGate {
-    state: Mutex<AuthenticationState>,
-    changed: tokio::sync::Notify,
-}
-
-#[derive(Default)]
-struct AuthenticationState {
-    active: bool,
-    next_ticket: u64,
-    ordinary_due: bool,
-    ordinary: std::collections::VecDeque<u64>,
-    control: std::collections::VecDeque<u64>,
-}
-
-impl AuthenticationState {
-    fn queue(&mut self, priority: AuthenticationPriority) -> &mut std::collections::VecDeque<u64> {
-        match priority {
-            AuthenticationPriority::Ordinary => &mut self.ordinary,
-            AuthenticationPriority::Control => &mut self.control,
-        }
-    }
-    fn next(&self) -> Option<(AuthenticationPriority, u64)> {
-        if self.ordinary_due
-            && let Some(ticket) = self.ordinary.front()
-        {
-            Some((AuthenticationPriority::Ordinary, *ticket))
-        } else if let Some(ticket) = self.control.front() {
-            Some((AuthenticationPriority::Control, *ticket))
-        } else {
-            self.ordinary
-                .front()
-                .map(|ticket| (AuthenticationPriority::Ordinary, *ticket))
-        }
-    }
-}
-
-pub(in crate::node) struct AuthenticationLease {
-    gate: Arc<AuthenticationGate>,
-}
-impl Drop for AuthenticationLease {
-    fn drop(&mut self) {
-        self.gate.state.lock().unwrap().active = false;
-        self.gate.changed.notify_waiters();
-    }
-}
-
-struct AuthenticationWaiter {
-    gate: Arc<AuthenticationGate>,
-    priority: AuthenticationPriority,
-    ticket: u64,
-    queued: bool,
-}
-impl Drop for AuthenticationWaiter {
-    fn drop(&mut self) {
-        if self.queued {
-            self.gate
-                .state
-                .lock()
-                .unwrap()
-                .queue(self.priority)
-                .retain(|ticket| *ticket != self.ticket);
-            self.gate.changed.notify_waiters();
-        }
-    }
-}
-impl AuthenticationWaiter {
-    async fn wait(mut self) -> AuthenticationLease {
-        loop {
-            // Register before inspecting state: release/cancellation between the
-            // check and await must not lose the sole owner's handoff.
-            let changed = self.gate.changed.notified();
-            tokio::pin!(changed);
-            changed.as_mut().enable();
-            let admitted = {
-                let mut state = self.gate.state.lock().unwrap();
-                if !state.active && state.next() == Some((self.priority, self.ticket)) {
-                    state.queue(self.priority).pop_front();
-                    state.active = true;
-                    state.ordinary_due = self.priority == AuthenticationPriority::Control;
-                    true
-                } else {
-                    false
-                }
-            };
-            if admitted {
-                self.queued = false;
-                return AuthenticationLease {
-                    gate: self.gate.clone(),
-                };
-            }
-            changed.await;
-        }
-    }
-}
+use mesh_connect::admission::Gate as AuthenticationGate;
+pub(in crate::node) use mesh_connect::admission::{
+    Lease as AuthenticationLease, Priority as AuthenticationPriority,
+};
 
 /// Admission purpose is independent of queue priority. Short negotiations need
 /// local backpressure before their own deadline; delivery can wait through a
@@ -131,15 +72,12 @@ pub(in crate::node) enum AuthenticationAdmission {
     Backpressure,
     /// Bounded small attachment pulls and incoming mailbox drains.
     Receive,
+    Mailbox,
     RouteProgress,
     /// Direct DM and receipt delivery only uses endpoints with current evidence.
     RecipientDelivery,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::node) enum AuthenticationPriority {
-    Ordinary,
-    Control,
+    /// Bounded authenticated phone DM submissions, never background polls.
+    PhoneSubmit,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -173,10 +111,14 @@ impl Drop for ExpiryTask {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum TcpQueue {
     Inbound,
+    Live,
+    Mail,
+    Recipient,
     Ordinary,
+    PhoneSubmit,
     Receive,
 }
 
@@ -185,11 +127,15 @@ struct CapacityDiagnostics {
     next_report: Option<Instant>,
     timeouts: u64,
     receive_timeouts: u64,
+    recipient_timeouts: u64,
 }
 
 impl CapacityDiagnostics {
-    fn timed_out(&mut self, now: Instant, receive: bool) -> Option<(u64, u64)> {
-        if receive {
+    fn timed_out(&mut self, now: Instant, queue: TcpQueue) -> Option<(u64, u64, u64)> {
+        if matches!(queue, TcpQueue::Recipient | TcpQueue::Live) {
+            self.recipient_timeouts = self.recipient_timeouts.saturating_add(1);
+        }
+        if matches!(queue, TcpQueue::Receive | TcpQueue::Mail) {
             self.receive_timeouts = self.receive_timeouts.saturating_add(1);
         }
         self.timeouts = self.timeouts.saturating_add(1);
@@ -200,6 +146,7 @@ impl CapacityDiagnostics {
         Some((
             std::mem::take(&mut self.timeouts),
             std::mem::take(&mut self.receive_timeouts),
+            std::mem::take(&mut self.recipient_timeouts),
         ))
     }
 }
@@ -207,6 +154,57 @@ impl CapacityDiagnostics {
 type HistoricalRouteKey = ([u8; 32], [u8; 32], SocketAddr);
 type HistoricalAuthenticationRetries =
     super::delivery_retry::RetrySchedule<HistoricalRouteKey, (u64, u64)>;
+
+// Up to four five-minute cohorts can still inform the twenty-minute pause.
+const HISTORICAL_HINTS: usize = 1024;
+const SLOW_ROUTE_MEMORY: Duration = Duration::from_secs(120);
+const HISTORICAL_REPAIR: Duration = Duration::from_secs(300);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum HistoricalPacing {
+    Standard,
+    Speculative,
+}
+
+fn speculative_pause_active(failures: u32, at: Instant, now: Instant) -> bool {
+    let multiplier = 1u32 << failures.saturating_sub(1).min(2);
+    failures != 0 && now.saturating_duration_since(at) < HISTORICAL_REPAIR * multiplier
+}
+
+pub(super) enum HistoricalPause {
+    Shared,
+    Extended,
+}
+
+impl HistoricalPause {
+    pub(super) fn transport(self) -> TransportError {
+        if matches!(self, Self::Extended) {
+            crate::storage::work_summary::activity(
+                crate::storage::work_summary::Activity::HistoricalBackoff,
+            );
+        }
+        DialFailure::HistoricalCooldown.transport()
+    }
+}
+
+fn historical_probe_pause(
+    retries: &HistoricalAuthenticationRetries,
+    route: &HistoricalRouteKey,
+    generations: &(u64, u64),
+    now: Instant,
+) -> Option<HistoricalPause> {
+    // Count actual failures only, anchored at completion. Do not extend
+    // cooldowns on a scan, admission miss, cancelled attempt or local pressure.
+    let (failures, at) = retries.failure_history(route, generations)?;
+    if !speculative_pause_active(failures, at, now) {
+        return None;
+    }
+    Some(if retries.remaining(route, generations, now).is_some() {
+        HistoricalPause::Shared
+    } else {
+        HistoricalPause::Extended
+    })
+}
 
 fn historical_route_key(key: &PeerEndpointKey) -> HistoricalRouteKey {
     let mut address = key.address;
@@ -219,6 +217,8 @@ fn historical_route_key(key: &PeerEndpointKey) -> HistoricalRouteKey {
 pub(in crate::node) struct HistoricalAuthenticationAttempt<'a> {
     retries: &'a Mutex<HistoricalAuthenticationRetries>,
     key: HistoricalRouteKey,
+    pacing: HistoricalPacing,
+    prior_failures: u32,
     token: u64,
     completed: bool,
 }
@@ -229,6 +229,19 @@ impl HistoricalAuthenticationAttempt<'_> {
             .unwrap()
             .complete(&self.key, self.token, authenticated, now);
         self.completed = true;
+        use crate::storage::work_summary::{Activity, activity};
+        if !authenticated && self.prior_failures > 0 {
+            activity(if self.prior_failures == 1 {
+                Activity::HistoricalSecond
+            } else {
+                Activity::HistoricalMature
+            });
+        }
+        activity(match (authenticated, self.pacing) {
+            (true, _) => Activity::HistoricalSuccess,
+            (false, HistoricalPacing::Speculative) => Activity::HistoricalSpecFailed,
+            (false, HistoricalPacing::Standard) => Activity::HistoricalStandardFailed,
+        });
     }
 }
 impl Drop for HistoricalAuthenticationAttempt<'_> {
@@ -245,12 +258,23 @@ impl Drop for HistoricalAuthenticationAttempt<'_> {
 }
 
 const SLOW_AUTHENTICATION_REPORT_INTERVAL: Duration = Duration::from_secs(300);
+/// All offsets refer to the same attempt, after admission. A late poll can
+/// outlive the budget even if the underlying operation ultimately succeeds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::node) struct AuthenticationTiming {
+    pub elapsed: Duration,
+    pub budget: Duration,
+    pub armed: Duration,
+    pub tcp_ready: Option<Duration>,
+    pub returned: Duration,
+    pub expired: bool,
+}
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(in crate::node) struct SlowAuthenticationSummary {
     pub attempts: u64,
     pub failures: u64,
     pub historical: u64,
-    pub longest: Duration,
+    pub longest: AuthenticationTiming,
 }
 #[derive(Default)]
 struct SlowAuthenticationDiagnostics {
@@ -261,19 +285,19 @@ impl SlowAuthenticationDiagnostics {
     fn observe(
         &mut self,
         now: Instant,
-        elapsed: Duration,
+        timing: AuthenticationTiming,
         authenticated: bool,
         historical: bool,
         interactive: bool,
     ) -> Option<SlowAuthenticationSummary> {
-        if elapsed < Duration::from_secs(2) {
+        if timing.elapsed < Duration::from_secs(2) {
             return None;
         }
         let one = SlowAuthenticationSummary {
             attempts: 1,
             failures: u64::from(!authenticated),
             historical: u64::from(historical),
-            longest: elapsed,
+            longest: timing,
         };
         // Explicit user actions retain their own diagnostic; they cannot reset
         // the background window or turn background noise into repeated reports.
@@ -283,7 +307,9 @@ impl SlowAuthenticationDiagnostics {
         self.pending.attempts = self.pending.attempts.saturating_add(1);
         self.pending.failures = self.pending.failures.saturating_add(one.failures);
         self.pending.historical = self.pending.historical.saturating_add(one.historical);
-        self.pending.longest = self.pending.longest.max(elapsed);
+        if timing.elapsed > self.pending.longest.elapsed {
+            self.pending.longest = timing;
+        }
         if self.next_report.is_some_and(|next| now < next) {
             return None;
         }
@@ -335,14 +361,60 @@ async fn wait_registered_inbound(
     }
 }
 
+/// Snapshot only. Counters never grant admission or retain sockets.
+#[derive(Default)]
+pub(in crate::node) struct DialGauge(std::sync::atomic::AtomicUsize);
+
+impl DialGauge {
+    pub(in crate::node) fn active(&self) -> usize {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub(in crate::node) fn enter(&self) -> DialActivity<'_> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        DialActivity(self)
+    }
+}
+
+pub(in crate::node) struct DialActivity<'a>(&'a DialGauge);
+impl Drop for DialActivity<'_> {
+    fn drop(&mut self) {
+        self.0.0.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+const PEER_TCP: usize = 4;
+const RELAY_TCP: usize = 6;
+
+// A weak marker per admitted socket follows the same ownership transfers as
+// the global permits (including split channels and blocking file writes).
+struct PeerSocket {
+    key: [u8; 32],
+    owner: Weak<Semaphore>,
+    since: Instant,
+}
+
 pub(in crate::node) struct SessionPool {
+    peer_sockets: Mutex<Vec<PeerSocket>>,
+    peer_idle: tokio::sync::Notify,
+    connecting: DialGauge,
+    authenticating: DialGauge,
     authentication_gates: Mutex<Vec<(PeerEndpointKey, Weak<AuthenticationGate>)>>,
     capacity_diagnostics: Mutex<CapacityDiagnostics>,
     historical_authentication_retries: Mutex<HistoricalAuthenticationRetries>,
     slow_authentication_diagnostics: Mutex<SlowAuthenticationDiagnostics>,
+    // Share slow endpoint evidence across speculative owners, never admission
+    // authority. Historical routes keep their separate, longer schedule.
+    slow_routes: Mutex<HistoricalAuthenticationRetries>,
+    common: Arc<Semaphore>,
+    send: Arc<Semaphore>,
+    mail: Arc<Semaphore>,
+    incoming: Arc<Semaphore>,
     total: Arc<Semaphore>,
     outbound: Arc<Semaphore>,
     ordinary_turn: tokio::sync::Mutex<()>,
+    recipient_turn: tokio::sync::Mutex<()>,
+    phone_turn: tokio::sync::Mutex<()>,
     receive_turn: tokio::sync::Mutex<()>,
     watches: Arc<Semaphore>,
     conference_controls: Arc<Semaphore>,
@@ -360,23 +432,37 @@ pub(in crate::node) struct SessionPool {
 impl Default for SessionPool {
     fn default() -> Self {
         Self {
+            peer_sockets: Mutex::default(),
+            peer_idle: tokio::sync::Notify::new(),
+            connecting: DialGauge::default(),
+            authenticating: DialGauge::default(),
             authentication_gates: Mutex::new(Vec::new()),
             capacity_diagnostics: Mutex::new(CapacityDiagnostics::default()),
             historical_authentication_retries: Mutex::new(
                 HistoricalAuthenticationRetries::with_failure_bounds(
-                    Duration::from_secs(300),
-                    Duration::from_secs(300),
+                    HISTORICAL_REPAIR,
+                    HISTORICAL_REPAIR,
                 ),
             ),
+            slow_routes: Mutex::new(HistoricalAuthenticationRetries::with_failure_bounds(
+                Duration::from_secs(3),
+                Duration::from_secs(60),
+            )),
             slow_authentication_diagnostics: Mutex::new(SlowAuthenticationDiagnostics::default()),
+            common: Arc::new(Semaphore::new(SHARED_TCP)),
+            send: Arc::new(Semaphore::new(CHAT_SEND)),
+            mail: Arc::new(Semaphore::new(MAIL_RECEIVE)),
+            incoming: Arc::new(Semaphore::new(INCOMING)),
             total: Arc::new(Semaphore::new(MAX_TCP_CONNECTIONS)),
             outbound: Arc::new(Semaphore::new(MAX_DIRECTION_CONNECTIONS)),
             ordinary_turn: Default::default(),
+            recipient_turn: Default::default(),
+            phone_turn: Default::default(),
             receive_turn: Default::default(),
             watches: Arc::new(Semaphore::new(MAX_WATCH_CONNECTIONS)),
             conference_controls: Arc::new(Semaphore::new(MAX_CONFERENCE_CONTROLS)),
             historical: Arc::new(Semaphore::new(2)),
-            inbound: Arc::new(Semaphore::new(MAX_DIRECTION_CONNECTIONS)),
+            inbound: Arc::new(Semaphore::new(INBOUND_CAPACITY)),
             idle: Arc::new(Mutex::new(Vec::new())),
             inbound_idle: Arc::new(InboundIdleRegistry::default()),
             timings: Mutex::new(super::route_timing::RouteTimings::default()),
@@ -389,22 +475,193 @@ impl Default for SessionPool {
 }
 
 impl SessionPool {
-    pub(in crate::node) fn historical_authentication(
+    // Called only after global admission. Never wait on another peer while
+    // holding a slot. Drop the ledger guard before touching the idle pool.
+    pub(super) fn peer_socket(
+        &self,
+        peer: &PublicIdentity,
+        relay: bool,
+    ) -> Result<OwnedSemaphorePermit, TransportError> {
+        let limit = if relay { RELAY_TCP } else { PEER_TCP };
+        let claim = || {
+            let mut sockets = self.peer_sockets.lock().unwrap();
+            sockets.retain(|s| s.owner.strong_count() != 0);
+            if sockets.iter().filter(|s| s.key == peer.ed25519_pub).count() >= limit {
+                return None;
+            }
+            let owner = Arc::new(Semaphore::new(1));
+            sockets.push(PeerSocket {
+                key: peer.ed25519_pub,
+                owner: Arc::downgrade(&owner),
+                since: Instant::now(),
+            });
+            owner.try_acquire_owned().ok()
+        };
+        if let Some(permit) = claim() {
+            return Ok(permit);
+        }
+        let mut idle = self.idle.lock().unwrap();
+        if let Some(index) = idle
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| entry.channel.peer_identity() == peer)
+            .min_by_key(|(_, entry)| entry.returned)
+            .map(|(index, _)| index)
+        {
+            idle.swap_remove(index);
+        }
+        drop(idle);
+        claim().ok_or_else(|| DialFailure::Peer.transport())
+    }
+
+    /// Called after the failed dial has released all global and authentication
+    /// permits. A socket can either close or return to the reusable pool. Neither
+    /// wake grants a slot. The caller must repeat normal authenticated admission.
+    pub(super) async fn wait_for_peer_socket(&self, peer: &PublicIdentity) -> bool {
+        use futures_util::stream::{FuturesUnordered, StreamExt};
+        let wait = async {
+            let mut closed = FuturesUnordered::new();
+            {
+                let sockets = self.peer_sockets.lock().unwrap();
+                for slot in sockets.iter().filter(|slot| slot.key == peer.ed25519_pub) {
+                    if let Some(owner) = slot.owner.upgrade() {
+                        closed.push(owner.acquire_owned());
+                    }
+                }
+            }
+            if closed.len() < PEER_TCP {
+                return;
+            }
+            loop {
+                let idle = self.peer_idle.notified();
+                tokio::pin!(idle);
+                idle.as_mut().enable();
+                if self
+                    .idle
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|entry| entry.channel.peer_identity() == peer)
+                {
+                    return;
+                }
+                tokio::select! {
+                    _ = closed.next() => return,
+                    _ = &mut idle => {}
+                }
+            }
+        };
+        tokio::time::timeout(CAPACITY_WAIT, wait).await.is_ok()
+    }
+
+    /// Advisory skip before spawning periodic work. Admission repeats the
+    /// check after waiting on the exact endpoint and re-evaluating freshness.
+    pub(super) fn slow_route_paused(
         &self,
         key: &PeerEndpointKey,
         network: u64,
         now: Instant,
-    ) -> Result<HistoricalAuthenticationAttempt<'_>, TransportError> {
-        let route = historical_route_key(key);
-        let (token, _) = self
-            .historical_authentication_retries
+    ) -> bool {
+        self.slow_routes
             .lock()
             .unwrap()
-            .reserve(route, (key.generation, network), now)
-            .ok_or_else(|| TransportError::Noise("historical route retry deferred".into()))?;
+            .remaining(&historical_route_key(key), &(key.generation, network), now)
+            .is_some()
+    }
+
+    /// Retain occasional full attempts even while failures keep arriving.
+    pub(super) fn short_connect_retry(
+        &self,
+        key: &PeerEndpointKey,
+        network: u64,
+        now: Instant,
+    ) -> bool {
+        self.slow_routes
+            .lock()
+            .unwrap()
+            .failure_history(&historical_route_key(key), &(key.generation, network))
+            .is_some_and(|(count, last)| {
+                count >= 2
+                    && !count.is_multiple_of(4)
+                    && now.saturating_duration_since(last) < SLOW_ROUTE_MEMORY
+            })
+    }
+
+    pub(super) fn note_slow_route(&self, key: &PeerEndpointKey, network: u64, now: Instant) {
+        let mut retries = self.slow_routes.lock().unwrap();
+        let route = historical_route_key(key);
+        let generations = (key.generation, network);
+        if retries
+            .failure_history(&route, &generations)
+            .is_some_and(|(_, last)| now.saturating_duration_since(last) >= SLOW_ROUTE_MEMORY)
+        {
+            retries.forget(&route);
+        }
+        retries.finished(route, generations, false, now);
+    }
+
+    pub(super) fn historical_probe_deferred(
+        &self,
+        key: &PeerEndpointKey,
+        network: u64,
+        now: Instant,
+    ) -> bool {
+        self.historical_probe_pause(key, network, now).is_some()
+    }
+
+    pub(super) fn historical_probe_pause(
+        &self,
+        key: &PeerEndpointKey,
+        network: u64,
+        now: Instant,
+    ) -> Option<HistoricalPause> {
+        let retries = self.historical_authentication_retries.lock().unwrap();
+        historical_probe_pause(
+            &retries,
+            &historical_route_key(key),
+            &(key.generation, network),
+            now,
+        )
+    }
+
+    pub(in crate::node) fn historical_authentication(
+        &self,
+        key: &PeerEndpointKey,
+        network: u64,
+        pacing: HistoricalPacing,
+        now: Instant,
+    ) -> Result<HistoricalAuthenticationAttempt<'_>, TransportError> {
+        let route = historical_route_key(key);
+        let generations = (key.generation, network);
+        let mut retries = self.historical_authentication_retries.lock().unwrap();
+        if pacing == HistoricalPacing::Speculative
+            && let Some(pause) = historical_probe_pause(&retries, &route, &generations, now)
+        {
+            drop(retries);
+            return Err(pause.transport());
+        }
+        let prior_failures = retries
+            .failure_history(&route, &generations)
+            .map_or(0, |(count, _)| count);
+        let changed = prior_failures == 0 && retries.routes_changed(&route, &generations);
+        let (token, evicted) = retries
+            .reserve_preferring(route, generations, now, HISTORICAL_HINTS, |count, at| {
+                speculative_pause_active(count, at, now)
+            })
+            .ok_or_else(|| DialFailure::HistoricalCooldown.transport())?;
+        drop(retries);
+        use crate::storage::work_summary::{Activity, activity};
+        if evicted.is_some() {
+            activity(Activity::HistoricalEvicted);
+        }
+        if changed {
+            activity(Activity::HistoricalChanged);
+        }
         Ok(HistoricalAuthenticationAttempt {
             retries: &self.historical_authentication_retries,
             key: route,
+            pacing,
+            prior_failures,
             token,
             completed: false,
         })
@@ -412,7 +669,7 @@ impl SessionPool {
 
     pub(in crate::node) fn observe_slow_authentication(
         &self,
-        elapsed: Duration,
+        timing: AuthenticationTiming,
         authenticated: bool,
         historical: bool,
         interactive: bool,
@@ -422,7 +679,7 @@ impl SessionPool {
             .unwrap()
             .observe(
                 Instant::now(),
-                elapsed,
+                timing,
                 authenticated,
                 historical,
                 interactive,
@@ -434,7 +691,7 @@ impl SessionPool {
         self.historical
             .clone()
             .try_acquire_owned()
-            .map_err(|_| TransportError::Noise("historical route capacity busy".into()))
+            .map_err(|_| DialFailure::Historical.transport())
     }
 
     pub(in crate::node) fn historical_capacity_available(&self) -> bool {
@@ -504,10 +761,12 @@ impl SessionPool {
         admission: AuthenticationAdmission,
     ) -> Result<AuthenticationLease, TransportError> {
         let admission_wait = match admission {
-            AuthenticationAdmission::Backpressure | AuthenticationAdmission::Receive => {
-                CAPACITY_WAIT
-            }
-            AuthenticationAdmission::RouteProgress | AuthenticationAdmission::RecipientDelivery => {
+            AuthenticationAdmission::Backpressure
+            | AuthenticationAdmission::Receive
+            | AuthenticationAdmission::Mailbox => CAPACITY_WAIT,
+            AuthenticationAdmission::PhoneSubmit
+            | AuthenticationAdmission::RouteProgress
+            | AuthenticationAdmission::RecipientDelivery => {
                 CAPACITY_WAIT + self.authentication_timeout(&key.identity, key.address)
             }
         };
@@ -521,33 +780,19 @@ impl SessionPool {
                 gate
             } else {
                 if gates.len() >= MAX_AUTHENTICATION_GATES {
-                    return Err(TransportError::Noise(
-                        "peer authentication capacity busy".into(),
-                    ));
+                    return Err(DialFailure::Authentication.transport());
                 }
                 let gate = Arc::new(AuthenticationGate::default());
                 gates.push((key, Arc::downgrade(&gate)));
                 gate
             }
         };
-        let ticket = {
-            let mut state = gate.state.lock().unwrap();
-            let ticket = state.next_ticket;
-            state.next_ticket = ticket
-                .checked_add(1)
-                .ok_or_else(|| TransportError::Noise("peer authentication capacity busy".into()))?;
-            state.queue(priority).push_back(ticket);
-            ticket
-        };
-        let waiter = AuthenticationWaiter {
-            gate,
-            priority,
-            ticket,
-            queued: true,
-        };
+        let waiter = gate
+            .enqueue(priority)
+            .ok_or_else(|| DialFailure::Authentication.transport())?;
         tokio::time::timeout(admission_wait, waiter.wait())
             .await
-            .map_err(|_| TransportError::Noise("peer authentication capacity busy".into()))
+            .map_err(|_| DialFailure::Authentication.transport())
     }
 
     fn prune(&self) {
@@ -565,6 +810,11 @@ impl SessionPool {
     }
 
     pub(in crate::node) fn clear(&self) {
+        self.clear_sessions(crate::storage::work_summary::Activity::HistoricalReset);
+    }
+
+    fn clear_sessions(&self, reason: crate::storage::work_summary::Activity) {
+        self.slow_routes.lock().unwrap().clear();
         self.idle.lock().unwrap().clear();
         self.account_unsupported.lock().unwrap().clear();
         self.file_identity_unsupported.lock().unwrap().clear();
@@ -574,10 +824,11 @@ impl SessionPool {
             .lock()
             .unwrap()
             .clear();
+        crate::storage::work_summary::activity(reason);
     }
 
     pub(in crate::node) fn network_changed(&self) {
-        self.clear();
+        self.clear_sessions(crate::storage::work_summary::Activity::HistoricalNetwork);
         self.timings.lock().unwrap().clear();
     }
 
@@ -604,6 +855,10 @@ impl SessionPool {
             .succeeded(&peer.user_id(), address, elapsed);
         let mut address = address;
         address.set_ip(crate::transport::net::canonical_peer_ip(address.ip()));
+        self.slow_routes
+            .lock()
+            .unwrap()
+            .forget(&(peer.ed25519_pub, peer.x25519_pub, address));
         self.historical_authentication_retries
             .lock()
             .unwrap()
@@ -630,6 +885,17 @@ impl SessionPool {
             .lock()
             .unwrap()
             .routing_cost(&peer.user_id(), address, Instant::now())
+    }
+
+    pub(in crate::node) fn successful_route_cost(
+        &self,
+        peer: &PublicIdentity,
+        address: SocketAddr,
+    ) -> Option<Duration> {
+        self.timings
+            .lock()
+            .unwrap()
+            .successful_cost(&peer.user_id(), address, Instant::now())
     }
 
     pub(in crate::node) fn control_timeout(
@@ -666,8 +932,7 @@ impl SessionPool {
         &self,
     ) -> Option<(InboundIdleRegistration, tokio::sync::oneshot::Receiver<()>)> {
         let mut state = self.inbound_idle.state.lock().unwrap();
-        if state.entries.len() + usize::from(state.retiring.is_some()) >= MAX_DIRECTION_CONNECTIONS
-        {
+        if state.entries.len() + usize::from(state.retiring.is_some()) >= INBOUND_CAPACITY {
             return None;
         }
         let token = state.next.checked_add(1)?;
@@ -733,42 +998,87 @@ impl SessionPool {
         }
     }
 
-    fn prepare_capacity(&self, direction: &Arc<Semaphore>) {
+    fn prepare_capacity(&self, direction: &Arc<Semaphore>, full: bool) {
         self.prune();
-        if direction.available_permits() == 0 || self.total.available_permits() == 0 {
-            // Idle connections must never prevent a new identity/route or an
-            // incoming peer from making progress. Active sessions are untouched.
-            self.idle.lock().unwrap().clear();
-            if self.total.available_permits() == 0
-                || Arc::ptr_eq(direction, &self.inbound) && direction.available_permits() == 0
+        let inbound = Arc::ptr_eq(direction, &self.inbound);
+        if full
+            || (!inbound && direction.available_permits() == 0)
+            || self.total.available_permits() == 0
+        {
+            // A new socket needs one slot. Keep other authenticated routes warm.
+            let mut idle = self.idle.lock().unwrap();
+            if let Some((index, _)) = idle
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, entry)| entry.returned)
             {
-                self.retire_oldest_inbound_idle();
+                idle.swap_remove(index);
             }
+        }
+        if full
+            || self.total.available_permits() == 0
+            || (inbound && direction.available_permits() == 0)
+        {
+            self.retire_oldest_inbound_idle();
         }
     }
 
-    fn report_outbound_capacity_timeout(&self, waiting_since: Instant, receive: bool) {
+    pub(in crate::node) fn connecting(&self) -> DialActivity<'_> {
+        self.connecting.enter()
+    }
+
+    pub(in crate::node) fn authenticating(&self) -> DialActivity<'_> {
+        self.authenticating.enter()
+    }
+
+    fn report_outbound_capacity_timeout(&self, waiting_since: Instant, queue: TcpQueue) {
         let count = self
             .capacity_diagnostics
             .lock()
             .unwrap()
-            .timed_out(Instant::now(), receive);
-        if let Some((count, receive_count)) = count {
+            .timed_out(Instant::now(), queue);
+        if let Some((count, receive_count, recipient_count)) = count {
+            let idle = self.idle.try_lock().ok().map(|idle| idle.len());
+            let oldest_peer_ms = self
+                .peer_sockets
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|s| s.owner.strong_count() != 0)
+                .map(|s| s.since.elapsed().as_millis())
+                .max()
+                .unwrap_or(0);
             log::warn!(target: "mesh_talk::delivery",
-                "outbound TCP capacity wait exhausted wait_ms={} shared_available={} outbound_available={} timeouts_since_report={} receive_timeouts_since_report={}",
-                waiting_since.elapsed().as_millis(), self.total.available_permits(),
-                self.outbound.available_permits(), count, receive_count);
+                "outbound TCP capacity wait exhausted queue={queue:?} oldest_peer_ms={oldest_peer_ms} wait_ms={} total_available={} common_available={} send_available={} mail_available={} incoming_available={} outbound_available={} timeouts_since_report={} receive_timeouts_since_report={} recipient_timeouts_since_report={} inbound_available={} connecting={} authenticating={} outbound_idle={:?}",
+                waiting_since.elapsed().as_millis(), self.total.available_permits(),self.common.available_permits(),self.send.available_permits(),self.mail.available_permits(),self.incoming.available_permits(),
+                self.outbound.available_permits(), count, receive_count, recipient_count,
+                self.inbound.available_permits(), self.connecting.active(), self.authenticating.active(),
+                idle);
         }
     }
 
     async fn acquire(&self, queue: TcpQueue) -> Result<Vec<OwnedSemaphorePermit>, TransportError> {
         let waiting_since = Instant::now();
-        tokio::time::timeout(CAPACITY_WAIT, async {
-            // Only each FIFO's head joins the physical permit queues. A burst
-            // cannot bury the other class, and neither class reserves an idle
-            // socket. Drop the turn before dialing, including on cancellation.
+        // Phone submissions also have a 12s end-to-end gateway deadline.
+        let wait = if matches!(queue, TcpQueue::PhoneSubmit) {
+            Duration::from_secs(6)
+        } else {
+            CAPACITY_WAIT
+        };
+        let result = tokio::time::timeout(wait, async {
+            // Never queue an immediate send behind a retained retry waiting
+            // for common capacity. The class permit lives with the socket.
+            let reserve = match queue {
+                TcpQueue::Live | TcpQueue::PhoneSubmit => Some(&self.send),
+                TcpQueue::Mail => Some(&self.mail),
+                TcpQueue::Inbound => Some(&self.incoming),
+                _ => None,
+            };
             let (direction, _turn) = match queue {
+                TcpQueue::Live | TcpQueue::Mail => (&self.outbound, None),
+                TcpQueue::PhoneSubmit => (&self.outbound, Some(self.phone_turn.lock().await)),
                 TcpQueue::Receive => (&self.outbound, Some(self.receive_turn.lock().await)),
+                TcpQueue::Recipient => (&self.outbound, Some(self.recipient_turn.lock().await)),
                 TcpQueue::Ordinary => (&self.outbound, Some(self.ordinary_turn.lock().await)),
                 TcpQueue::Inbound => (&self.inbound, None),
             };
@@ -776,6 +1086,23 @@ impl SessionPool {
             // An active connection can become idle after the initial capacity
             // check; only its actual owner can release the TCP permits.
             let acquisition = async {
+                let class = if let Some(reserve) = reserve {
+                    // The listener acquires before accept. Park it on inbound
+                    // capacity so an idle listener never costs a common slot.
+                    let (first, second) = if matches!(queue, TcpQueue::Inbound) {
+                        (reserve, &self.common)
+                    } else {
+                        (&self.common, reserve)
+                    };
+                    tokio::select! {
+                        biased;
+                        permit = first.clone().acquire_owned() => permit,
+                        permit = second.clone().acquire_owned() => permit,
+                    }
+                } else {
+                    self.common.clone().acquire_owned().await
+                }
+                .map_err(|_| TransportError::AdmissionDenied)?;
                 let directional = direction
                     .clone()
                     .acquire_owned()
@@ -787,14 +1114,16 @@ impl SessionPool {
                     .acquire_owned()
                     .await
                     .map_err(|_| TransportError::AdmissionDenied)?;
-                Ok(vec![directional, shared])
+                Ok(vec![directional, shared, class])
             };
             tokio::pin!(acquisition);
             loop {
                 let changed = self.inbound_idle.changed.notified();
                 tokio::pin!(changed);
                 changed.as_mut().enable();
-                self.prepare_capacity(direction);
+                let full = self.common.available_permits() == 0
+                    && reserve.is_none_or(|r| r.available_permits() == 0);
+                self.prepare_capacity(direction, full);
                 tokio::select! {
                     result = &mut acquisition => return result,
                     _ = changed => {}
@@ -804,19 +1133,78 @@ impl SessionPool {
         .await
         .map_err(|_| {
             if !matches!(queue, TcpQueue::Inbound) {
-                self.report_outbound_capacity_timeout(
-                    waiting_since,
-                    matches!(queue, TcpQueue::Receive),
-                );
+                self.report_outbound_capacity_timeout(waiting_since, queue);
             }
-            TransportError::Noise("TCP connection capacity busy".into())
-        })?
+            DialFailure::Tcp.transport()
+        })?;
+        if result.is_ok() {
+            crate::transport::diagnostics::record_message(|m| {
+                let bucket = match queue {
+                    TcpQueue::Live | TcpQueue::PhoneSubmit => &mut m.send_admission,
+                    TcpQueue::Mail => &mut m.mail_admission,
+                    _ => return,
+                };
+                bucket.observe(waiting_since.elapsed());
+            });
+        }
+        result
+    }
+
+    /// Advisory only for retained group repair. An ordinary caller already
+    /// waiting for capacity gets the next chance. Preserve warm reuse and the
+    /// normal idle retirement path even when all shared leases are occupied.
+    pub(in crate::node) fn group_repair_busy(&self) -> bool {
+        if self.ordinary_turn.try_lock().is_err() {
+            return true;
+        }
+        if self.common.available_permits() > 0 || !self.idle.lock().unwrap().is_empty() {
+            return false;
+        }
+        let inbound = self.inbound_idle.state.lock().unwrap();
+        inbound.entries.is_empty() && inbound.retiring.is_none()
+    }
+
+    // Sibling repairs can reach the turnstile together on one wake. Queue
+    // behind existing callers only while shared capacity remains available.
+    pub(in crate::node) async fn group_repair_ready(&self) -> bool {
+        if !self.group_repair_busy() {
+            return true;
+        }
+        if self.common.available_permits() == 0 {
+            return false;
+        }
+        let Ok(_turn) =
+            tokio::time::timeout(Duration::from_millis(25), self.ordinary_turn.lock()).await
+        else {
+            return false;
+        };
+        self.common.available_permits() > 0
     }
 
     pub(in crate::node) async fn outbound(
         &self,
     ) -> Result<Vec<OwnedSemaphorePermit>, TransportError> {
         self.acquire(TcpQueue::Ordinary).await
+    }
+
+    pub(super) async fn live_outbound(&self) -> Result<Vec<OwnedSemaphorePermit>, TransportError> {
+        self.acquire(TcpQueue::Live).await
+    }
+
+    pub(super) async fn mail_outbound(&self) -> Result<Vec<OwnedSemaphorePermit>, TransportError> {
+        self.acquire(TcpQueue::Mail).await
+    }
+
+    pub(in crate::node) async fn recipient_outbound(
+        &self,
+    ) -> Result<Vec<OwnedSemaphorePermit>, TransportError> {
+        self.acquire(TcpQueue::Recipient).await
+    }
+
+    pub(in crate::node) async fn phone_outbound(
+        &self,
+    ) -> Result<Vec<OwnedSemaphorePermit>, TransportError> {
+        self.acquire(TcpQueue::PhoneSubmit).await
     }
 
     pub(in crate::node) async fn receive_outbound(
@@ -839,15 +1227,43 @@ impl SessionPool {
     ) -> Result<Vec<OwnedSemaphorePermit>, TransportError> {
         let permit = tokio::time::timeout(CAPACITY_WAIT, self.watches.clone().acquire_owned())
             .await
-            .map_err(|_| TransportError::Noise("mailbox watch capacity busy".into()))?
+            .map_err(|_| DialFailure::Watch.transport())?
             .map_err(|_| TransportError::AdmissionDenied)?;
         Ok(vec![permit])
+    }
+
+    /// Speculative probes never queue behind real traffic or evict a warm
+    /// channel. Leave headroom in both budgets at admission, without reserving
+    /// capacity from fresh, interactive or recipient dials.
+    pub(in crate::node) fn speculative_outbound(
+        &self,
+    ) -> Result<Vec<OwnedSemaphorePermit>, TransportError> {
+        self.prune();
+        let busy = || DialFailure::Historical.transport();
+        let class = self
+            .common
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| busy())?;
+        if self.common.available_permits() == 0 {
+            return Err(busy());
+        }
+        let directional = self
+            .outbound
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| busy())?;
+        let shared = self.total.clone().try_acquire_owned().map_err(|_| busy())?;
+        if self.outbound.available_permits() == 0 || self.total.available_permits() == 0 {
+            return Err(busy());
+        }
+        Ok(vec![directional, shared, class])
     }
 
     /// Fill the real budgets synchronously in saturation fixtures.
     #[cfg(test)]
     pub(in crate::node) fn try_outbound(&self) -> Option<Vec<OwnedSemaphorePermit>> {
-        self.prepare_capacity(&self.outbound);
+        self.prepare_capacity(&self.outbound, false);
         let directional = self.outbound.clone().try_acquire_owned().ok()?;
         let shared = self.total.clone().try_acquire_owned().ok()?;
         Some(vec![directional, shared])
@@ -1005,16 +1421,89 @@ impl SessionPool {
     }
 }
 
-/// Admission backpressure occurs locally, before any peer exchange. It provides
-/// no negative evidence about the peer's identity or protocol capabilities.
+/// Host dial outcomes cross the SDK's existing Noise(String) boundary here.
+/// Keep stable spellings for older consumers. Unknown failures never authorize
+/// replay or count as admission pressure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::node) enum DialFailure {
+    Authentication,
+    Tcp,
+    Peer,
+    Historical,
+    HistoricalCooldown,
+    SlowRouteCooldown,
+    Watch,
+    RemoteTimeout,
+}
+
+impl DialFailure {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Authentication => "peer authentication capacity busy",
+            Self::Tcp => "TCP connection capacity busy",
+            Self::Peer => "peer socket capacity busy",
+            Self::Historical => "historical route capacity busy",
+            Self::SlowRouteCooldown => "slow route retry deferred",
+            Self::HistoricalCooldown => "historical route retry deferred",
+            Self::Watch => "mailbox watch capacity busy",
+            Self::RemoteTimeout => "dial timed out",
+        }
+    }
+
+    pub(in crate::node) fn transport(self) -> TransportError {
+        TransportError::Noise(self.label().into())
+    }
+
+    pub(super) fn peer_busy(error: &TransportError) -> bool {
+        Self::classify(error) == Some(Self::Peer)
+    }
+
+    /// All candidates of a single dial use the same physical socket budget.
+    /// Endpoint-specific admission failures still allow another route.
+    pub(in crate::node) fn shared_budget_exhausted(error: &TransportError) -> bool {
+        matches!(
+            Self::classify(error),
+            Some(Self::Tcp | Self::Peer | Self::Watch)
+        )
+    }
+
+    fn classify(error: &TransportError) -> Option<Self> {
+        let TransportError::Noise(message) = error else {
+            return None;
+        };
+        [
+            Self::Authentication,
+            Self::Tcp,
+            Self::Peer,
+            Self::Historical,
+            Self::HistoricalCooldown,
+            Self::SlowRouteCooldown,
+            Self::Watch,
+            Self::RemoteTimeout,
+        ]
+        .into_iter()
+        .find(|kind| kind.label() == message)
+    }
+}
+
 pub(in crate::node) fn local_capacity_busy(error: &TransportError) -> bool {
-    matches!(error, TransportError::Noise(message) if matches!(message.as_str(),
-        "peer authentication capacity busy" | "TCP connection capacity busy" | "historical route capacity busy" | "historical route retry deferred"))
+    matches!(
+        DialFailure::classify(error),
+        Some(
+            DialFailure::Authentication
+                | DialFailure::Tcp
+                | DialFailure::Peer
+                | DialFailure::Historical
+                | DialFailure::HistoricalCooldown
+                | DialFailure::SlowRouteCooldown
+                | DialFailure::Watch
+        )
+    )
 }
 
 /// Only the deadline around the admitted TCP/Noise exchange signals a remote timeout.
 pub(in crate::node) fn remote_dial_timed_out(error: &TransportError) -> bool {
-    matches!(error, TransportError::Noise(message) if message == "dial timed out")
+    DialFailure::classify(error) == Some(DialFailure::RemoteTimeout)
 }
 
 pub(in crate::node) fn retryable_transport_error(error: &TransportError) -> bool {
@@ -1026,6 +1515,62 @@ pub(in crate::node) fn retryable_transport_error(error: &TransportError) -> bool
 
 pub(in crate::node) fn retryable_sync_error(error: &super::session::SessionError) -> bool {
     matches!(error, super::session::SessionError::Transport(error) if retryable_transport_error(error))
+}
+
+/// One caller-owned reconciliation budget. Only a previously used stream
+/// may be replaced, once. No timers or retained permits live in this policy.
+#[derive(Default)]
+pub(in crate::node) struct SyncExchange {
+    retry_pending: bool,
+    retry_spent: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::node) enum SyncOrigin {
+    Fresh,
+    Reused,
+    Replacement,
+}
+
+impl SyncExchange {
+    pub(in crate::node) async fn dial(
+        &mut self,
+        node: &Node,
+        peer: &crate::discovery::roster::PeerRecord,
+    ) -> Result<(SecureChannel<TcpStream>, SyncOrigin), TransportError> {
+        if std::mem::take(&mut self.retry_pending) {
+            return node
+                .privacy_dial(peer.addr, &peer.public)
+                .await
+                .map(|ch| (ch, SyncOrigin::Replacement));
+        }
+        node.privacy_sync_dial_with_reuse(peer.addr, &peer.public)
+            .await
+            .map(|(ch, reused)| {
+                (
+                    ch,
+                    if reused {
+                        SyncOrigin::Reused
+                    } else {
+                        SyncOrigin::Fresh
+                    },
+                )
+            })
+    }
+
+    /// Only invoke at a caller-proven replay-safe boundary.
+    pub(in crate::node) fn retry_closed(
+        &mut self,
+        origin: SyncOrigin,
+        error: &super::session::SessionError,
+    ) -> bool {
+        if self.retry_spent || origin != SyncOrigin::Reused || !retryable_sync_error(error) {
+            return false;
+        }
+        self.retry_spent = true;
+        self.retry_pending = true;
+        true
+    }
 }
 
 impl Node {
@@ -1308,7 +1853,12 @@ impl Node {
         }
         // Keep at most one idle channel per exact identity/route. Do not keep
         // the final outbound slot idle while other work is awaiting capacity.
-        if self.sessions.outbound.available_permits() == 0
+        // A reserved connection must never become an ordinary warm lease.
+        if channel.reception_capacity().iter().any(|p| {
+            Arc::ptr_eq(p.semaphore(), &self.sessions.send)
+                || Arc::ptr_eq(p.semaphore(), &self.sessions.mail)
+        }) || self.sessions.common.available_permits() == 0
+            || self.sessions.outbound.available_permits() == 0
             || self.sessions.total.available_permits() == 0
         {
             return;
@@ -1336,12 +1886,48 @@ impl Node {
             channel,
             _expiry: ExpiryTask(expiry.abort_handle()),
         });
+        drop(idle);
+        self.sessions.peer_idle.notify_waiters();
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::HistoricalPacing::Speculative;
     use super::*;
+
+    #[test]
+    fn sync_exchange_spends_only_one_replacement_on_reused_transport_closure() {
+        use super::super::session::SessionError;
+        let mut exchange = SyncExchange::default();
+        let closed =
+            SessionError::Transport(TransportError::Io(std::io::ErrorKind::UnexpectedEof.into()));
+        assert!(!exchange.retry_closed(SyncOrigin::Fresh, &closed));
+        assert!(!exchange.retry_closed(SyncOrigin::Reused, &SessionError::UnexpectedMessage));
+        assert!(!exchange.retry_closed(
+            SyncOrigin::Reused,
+            &SessionError::Transport(TransportError::AdmissionDenied)
+        ));
+        assert!(exchange.retry_closed(SyncOrigin::Reused, &closed));
+        assert!(!exchange.retry_closed(SyncOrigin::Replacement, &closed));
+        assert!(!exchange.retry_closed(SyncOrigin::Reused, &closed));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn dial_phase_counts_release_on_cancellation() {
+        let pool = SessionPool::default();
+        let connecting = pool.connecting();
+        let pending = async {
+            let _auth = pool.authenticating();
+            assert_eq!(pool.connecting.active(), 1);
+            assert_eq!(pool.authenticating.active(), 1);
+            std::future::pending::<()>().await
+        };
+        assert!(tokio::time::timeout(CAPACITY_WAIT, pending).await.is_err());
+        assert_eq!(pool.authenticating.active(), 0);
+        drop(connecting);
+        assert_eq!(pool.connecting.active(), 0);
+    }
 
     #[tokio::test]
     async fn conference_control_leases_preserve_mailbox_and_ordinary_connection_capacity() {
@@ -1373,9 +1959,9 @@ mod tests {
         assert_eq!(pool.test_capacity_snapshot().0, MAX_TCP_CONNECTIONS);
         let mut ordinary = Vec::new();
         for _ in 0..MAX_DIRECTION_CONNECTIONS {
-            ordinary.push(pool.outbound().await.unwrap());
+            ordinary.push(pool.try_outbound().unwrap());
         }
-        let inbound = pool.inbound().await.unwrap();
+        let inbound = [pool.inbound().await.unwrap(), pool.inbound().await.unwrap()];
         assert_eq!(pool.test_capacity_snapshot().0, 0);
         assert!(
             tokio::time::timeout(Duration::from_millis(10), pool.watch_outbound())
@@ -1394,6 +1980,149 @@ mod tests {
         }
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn group_repair_waits_only_for_a_brief_ordinary_turn_with_capacity() {
+        let pool = SessionPool::default();
+        let guard = pool.ordinary_turn.lock().await;
+        let mut ready = Box::pin(pool.group_repair_ready());
+        assert!(futures_util::poll!(&mut ready).is_pending());
+        drop(guard);
+        assert!(ready.await);
+        let guard = pool.ordinary_turn.lock().await;
+        let start = tokio::time::Instant::now();
+        assert!(!pool.group_repair_ready().await);
+        assert_eq!(start.elapsed(), Duration::from_millis(25));
+        drop(guard);
+        assert!(pool.group_repair_ready().await);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn group_repair_yields_to_ordinary_waiters_and_live_priority_expires() {
+        let pool = SessionPool::default();
+        let mut held = Vec::new();
+        for _ in 0..SHARED_TCP {
+            held.push(pool.outbound().await.unwrap());
+        }
+        assert!(pool.group_repair_busy());
+        assert!(matches!(
+            futures_util::poll!(Box::pin(pool.group_repair_ready())),
+            std::task::Poll::Ready(false)
+        ));
+        let mut pending = Box::pin(pool.outbound());
+        assert!(futures_util::poll!(&mut pending).is_pending());
+        held.pop();
+        assert!(pool.group_repair_busy());
+        drop(pending.await.unwrap());
+        assert!(!pool.group_repair_busy());
+        live_chat_until(Instant::now() + Duration::from_secs(15), async {
+            assert!(is_live_chat());
+            assert!(!tokio::spawn(async { is_live_chat() }).await.unwrap());
+        })
+        .await;
+        live_chat_until(Instant::now(), async {
+            assert!(!is_live_chat());
+        })
+        .await;
+        assert!(!is_live_chat());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn common_capacity_comparison_keeps_reservations_fixed_under_stalled_work() {
+        // Same twelve long requests and twelve short requests in every run.
+        // Isolate common capacity by leaving the other admission limits fixed.
+        for common in [4, 12, SHARED_TCP] {
+            let pool = SessionPool {
+                common: Arc::new(Semaphore::new(common)),
+                ..SessionPool::default()
+            };
+            let mut slow = Vec::new();
+            for _ in 0..12 {
+                slow.push(pool.outbound().await);
+            }
+            assert_eq!(slow.iter().filter(|r| r.is_ok()).count(), common.min(12));
+            let burst = futures_util::future::join_all((0..12).map(|_| pool.outbound())).await;
+            assert_eq!(
+                burst.iter().filter(|r| r.is_ok()).count(),
+                if common == SHARED_TCP { 12 } else { 0 }
+            );
+            drop((slow, burst));
+            assert_eq!(pool.common.available_permits(), common);
+            assert_eq!(pool.total.available_permits(), MAX_TCP_CONNECTIONS);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn background_saturation_preserves_send_mail_and_inbound_until_socket_drop() {
+        let pool = SessionPool::default();
+        let incoming = [pool.inbound().await.unwrap(), pool.inbound().await.unwrap()];
+        let mut held = Vec::new();
+        for _ in 0..SHARED_TCP {
+            held.push(pool.outbound().await.unwrap());
+        }
+        let mut queued = Box::pin(pool.outbound());
+        assert!(futures_util::poll!(&mut queued).is_pending());
+        assert!(pool.speculative_outbound().is_err());
+        let start = tokio::time::Instant::now();
+        let direct = [
+            pool.live_outbound().await.unwrap(),
+            pool.live_outbound().await.unwrap(),
+            pool.live_outbound().await.unwrap(),
+            pool.mail_outbound().await.unwrap(),
+        ];
+        let relay = pool.phone_outbound().await.unwrap();
+        let mail = pool.mail_outbound().await.unwrap();
+        assert_eq!(start, tokio::time::Instant::now());
+        assert_eq!(pool.total.available_permits(), 0);
+        let mut cancelled = Box::pin(pool.live_outbound());
+        assert!(futures_util::poll!(&mut cancelled).is_pending());
+        drop(cancelled);
+        drop(mail);
+        assert!(futures_util::poll!(&mut queued).is_pending());
+        let mut short_file = Box::pin(pool.receive_outbound());
+        assert!(futures_util::poll!(&mut short_file).is_pending());
+        drop(short_file);
+        let mail = pool.mail_outbound().await.unwrap();
+        drop((direct, relay, mail, incoming));
+        assert!(futures_util::poll!(&mut queued).is_pending());
+        drop(held.pop());
+        drop(queued.await.unwrap());
+        drop(held);
+        assert_eq!(pool.common.available_permits(), SHARED_TCP);
+        assert_eq!(pool.send.available_permits(), CHAT_SEND);
+        assert_eq!(pool.mail.available_permits(), MAIL_RECEIVE);
+        assert_eq!(pool.incoming.available_permits(), INCOMING);
+        assert_eq!(pool.total.available_permits(), MAX_TCP_CONNECTIONS);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn speculative_probes_yield_the_last_slot_and_release_partial_acquisitions() {
+        let pool = SessionPool::default();
+        for shared in [false, true] {
+            let mut active = if shared {
+                (1..MAX_TCP_CONNECTIONS)
+                    .map(|_| vec![pool.total.clone().try_acquire_owned().unwrap()])
+                    .collect::<Vec<_>>()
+            } else {
+                (1..MAX_DIRECTION_CONNECTIONS)
+                    .map(|_| pool.try_outbound().unwrap())
+                    .collect()
+            };
+            let before = pool.test_capacity_snapshot();
+            assert!(local_capacity_busy(
+                &pool.speculative_outbound().unwrap_err()
+            ));
+            assert_eq!(pool.test_capacity_snapshot(), before);
+            drop(pool.recipient_outbound().await.unwrap());
+            drop(active.pop());
+            let probe = pool.speculative_outbound().unwrap();
+            drop(pool.recipient_outbound().await.unwrap());
+            drop(probe);
+            drop(active);
+            assert_eq!(pool.total.available_permits(), MAX_TCP_CONNECTIONS);
+            assert_eq!(pool.outbound.available_permits(), MAX_DIRECTION_CONNECTIONS);
+        }
+    }
+
     fn historical_key() -> PeerEndpointKey {
         PeerEndpointKey {
             identity: crate::identity::device::DeviceIdentity::generate().public(),
@@ -1403,21 +2132,77 @@ mod tests {
     }
 
     #[test]
+    fn historical_probe_backoff_preserves_ordinary_recovery_and_does_not_slide() {
+        use HistoricalPacing::{Speculative, Standard};
+        let pool = SessionPool::default();
+        let key = historical_key();
+        let mut now = Instant::now();
+        let sec = Duration::from_secs;
+        for (prior, delay) in [300, 600, 1200, 1200].into_iter().enumerate() {
+            let mut attempt = pool
+                .historical_authentication(&key, 1, Speculative, now)
+                .unwrap();
+            assert_eq!(attempt.prior_failures, prior as u32);
+            now += sec(10);
+            attempt.complete(false, now);
+            assert!(pool.historical_probe_deferred(&key, 1, now + sec(delay - 1)));
+            assert!(!pool.historical_probe_deferred(&key, 2, now));
+            let mut changed = key.clone();
+            changed.generation += 1;
+            assert!(!pool.historical_probe_deferred(&changed, 1, now));
+            assert!(
+                pool.historical_authentication(&key, 1, Standard, now + sec(299))
+                    .is_err()
+            );
+            if delay > 300 {
+                // A protected request can still recover at the ordinary deadline.
+                drop(
+                    pool.historical_authentication(&key, 1, Standard, now + sec(300))
+                        .unwrap(),
+                );
+                assert!(
+                    pool.historical_authentication(&key, 1, Speculative, now + sec(delay - 1))
+                        .is_err()
+                );
+            }
+            now += sec(delay);
+            assert!(!pool.historical_probe_deferred(&key, 1, now));
+        }
+        let mut attempt = pool
+            .historical_authentication(&key, 1, Speculative, now)
+            .unwrap();
+        attempt.complete(false, now);
+        pool.authentication_succeeded(&key.identity, key.address, Duration::from_millis(1));
+        assert!(!pool.historical_probe_deferred(&key, 1, now));
+        assert!(
+            pool.historical_authentication(&key, 1, Speculative, now)
+                .is_ok()
+        );
+    }
+
+    #[test]
     fn failed_unchanged_historical_authentication_waits_for_sparse_repair() {
         let pool = SessionPool::default();
         let key = historical_key();
         let now = Instant::now();
-        let mut attempt = pool.historical_authentication(&key, 1, now).unwrap();
+        let mut attempt = pool
+            .historical_authentication(&key, 1, Speculative, now)
+            .unwrap();
         attempt.complete(false, now);
         for elapsed in [31, 60, 120, 299] {
             assert!(
-                pool.historical_authentication(&key, 1, now + Duration::from_secs(elapsed))
-                    .is_err(),
+                pool.historical_authentication(
+                    &key,
+                    1,
+                    Speculative,
+                    now + Duration::from_secs(elapsed)
+                )
+                .is_err(),
                 "unchanged failed historical endpoint retried after {elapsed}s"
             );
         }
         assert!(
-            pool.historical_authentication(&key, 1, now + Duration::from_secs(301))
+            pool.historical_authentication(&key, 1, Speculative, now + Duration::from_secs(301))
                 .is_ok(),
             "sparse repair must still recover an endpoint without new discovery"
         );
@@ -1428,18 +2213,24 @@ mod tests {
         let pool = SessionPool::default();
         let key = historical_key();
         let now = Instant::now();
-        drop(pool.historical_authentication(&key, 1, now).unwrap());
-        assert!(pool.historical_authentication(&key, 1, now).is_err());
+        drop(
+            pool.historical_authentication(&key, 1, Speculative, now)
+                .unwrap(),
+        );
+        assert!(
+            pool.historical_authentication(&key, 1, Speculative, now)
+                .is_err()
+        );
         let mut attempt = pool
-            .historical_authentication(&key, 1, now + Duration::from_secs(6))
+            .historical_authentication(&key, 1, Speculative, now + Duration::from_secs(6))
             .unwrap();
         attempt.complete(false, now + Duration::from_secs(6));
         assert!(
-            pool.historical_authentication(&key, 1, now + Duration::from_secs(35))
+            pool.historical_authentication(&key, 1, Speculative, now + Duration::from_secs(35))
                 .is_err()
         );
         assert!(
-            pool.historical_authentication(&key, 1, now + Duration::from_secs(307))
+            pool.historical_authentication(&key, 1, Speculative, now + Duration::from_secs(307))
                 .is_ok()
         );
     }
@@ -1449,14 +2240,17 @@ mod tests {
         let pool = SessionPool::default();
         let key = historical_key();
         let now = Instant::now();
-        let mut first = pool.historical_authentication(&key, 1, now).unwrap();
+        let mut first = pool
+            .historical_authentication(&key, 1, Speculative, now)
+            .unwrap();
         first.complete(false, now);
         let mapped = PeerEndpointKey {
             address: "[::ffff:127.0.0.1]:47479".parse().unwrap(),
             ..key.clone()
         };
         assert!(
-            pool.historical_authentication(&mapped, 1, now).is_err(),
+            pool.historical_authentication(&mapped, 1, Speculative, now)
+                .is_err(),
             "mapped addresses share the same failed endpoint"
         );
         for changed in [
@@ -1473,19 +2267,92 @@ mod tests {
                 ..key.clone()
             },
         ] {
-            assert!(pool.historical_authentication(&changed, 1, now).is_ok());
+            assert!(
+                pool.historical_authentication(&changed, 1, Speculative, now)
+                    .is_ok()
+            );
         }
         // A changed network replaces this route's reservation. The old guard
         // must not defer that replacement when it later retires.
-        let old = pool.historical_authentication(&key, 2, now).unwrap();
-        let mut newer = pool.historical_authentication(&key, 3, now).unwrap();
+        let old = pool
+            .historical_authentication(&key, 2, Speculative, now)
+            .unwrap();
+        let mut newer = pool
+            .historical_authentication(&key, 3, Speculative, now)
+            .unwrap();
         drop(old);
         newer.complete(true, now);
-        assert!(pool.historical_authentication(&key, 3, now).is_ok());
+        assert!(
+            pool.historical_authentication(&key, 3, Speculative, now)
+                .is_ok()
+        );
         pool.authentication_succeeded(&key.identity, key.address, Duration::from_millis(5));
         assert!(
-            pool.historical_authentication(&key, 3, now).is_ok(),
+            pool.historical_authentication(&key, 3, Speculative, now)
+                .is_ok(),
             "a real authenticated recovery clears earlier pacing"
+        );
+    }
+
+    #[test]
+    fn historical_rotation_keeps_first_failure_until_extended_pacing_starts() {
+        let pool = SessionPool::default();
+        let mut key = historical_key();
+        let start = Instant::now();
+        let mut attempts = [0; 6];
+        for i in 0..384 * attempts.len() {
+            key.address.set_port(1 + (i % 384) as u16);
+            let at = start + Duration::from_millis(i as u64 * 1500);
+            if pool.historical_probe_deferred(&key, 1, at) {
+                continue;
+            }
+            attempts[i / 384] += 1;
+            pool.historical_authentication(&key, 1, Speculative, at)
+                .unwrap()
+                .complete(false, at);
+        }
+        assert_eq!(attempts, [384, 384, 0, 384, 0, 0]);
+        assert!(!pool.historical_probe_deferred(&key, 2, start + Duration::from_secs(3500)));
+    }
+
+    #[test]
+    fn historical_churn_reclaims_expired_before_extended_probe_backoff() {
+        let pool = SessionPool::default();
+        let now = Instant::now();
+        let key = historical_key();
+        for at in [now, now + HISTORICAL_REPAIR] {
+            pool.historical_authentication(&key, 1, Speculative, at)
+                .unwrap()
+                .complete(false, at);
+        }
+        let mut other = key.clone();
+        for port in 1..HISTORICAL_HINTS as u16 {
+            other.address.set_port(port);
+            // Local deferrals fill the retained inventory in small cohorts
+            // without exceeding the separate limit on active cooldowns.
+            let at = now + HISTORICAL_REPAIR + Duration::from_secs(1 + u64::from(port / 200) * 10);
+            let attempt = pool
+                .historical_authentication(&other, 1, Speculative, at)
+                .unwrap();
+            attempt.retries.lock().unwrap().defer(
+                &attempt.key,
+                attempt.token,
+                Duration::from_secs(5),
+                at,
+            );
+        }
+        // All shared deadlines expired. Only the oldest still has a longer pause.
+        let at = now + HISTORICAL_REPAIR * 2 + Duration::from_secs(2);
+        other.address.set_port(HISTORICAL_HINTS as u16);
+        pool.historical_authentication(&other, 1, Speculative, at)
+            .unwrap()
+            .complete(false, at);
+        assert!(pool.historical_probe_deferred(&key, 1, at));
+        assert!(!pool.historical_probe_deferred(&key, 2, at));
+        assert!(!pool.historical_probe_deferred(&key, 1, now + HISTORICAL_REPAIR * 3));
+        assert!(
+            pool.historical_authentication(&key, 1, HistoricalPacing::Standard, at)
+                .is_ok()
         );
     }
 
@@ -1497,19 +2364,64 @@ mod tests {
         let mut held = Vec::new();
         for index in 0..256u64 {
             key.identity.ed25519_pub[..8].copy_from_slice(&index.to_le_bytes());
-            held.push(pool.historical_authentication(&key, 1, now).unwrap());
+            held.push(
+                pool.historical_authentication(&key, 1, Speculative, now)
+                    .unwrap(),
+            );
         }
         key.identity.ed25519_pub[..8].copy_from_slice(&256u64.to_le_bytes());
-        let error = pool.historical_authentication(&key, 1, now).err().unwrap();
+        let error = pool
+            .historical_authentication(&key, 1, Speculative, now)
+            .err()
+            .unwrap();
         assert!(
             local_capacity_busy(&error),
             "hint capacity is not a remote failure"
         );
         drop(held);
         assert!(
-            pool.historical_authentication(&key, 1, now + Duration::from_secs(6))
+            pool.historical_authentication(&key, 1, Speculative, now + Duration::from_secs(6))
                 .is_ok()
         );
+    }
+
+    fn timing(seconds: u64) -> AuthenticationTiming {
+        AuthenticationTiming {
+            elapsed: Duration::from_secs(seconds),
+            returned: Duration::from_secs(seconds),
+            budget: Duration::from_secs(10),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn slow_authentication_keeps_the_longest_attempt_offsets_together() {
+        let now = Instant::now();
+        let mut diagnostics = SlowAuthenticationDiagnostics::default();
+        diagnostics
+            .observe(now, timing(3), false, false, false)
+            .unwrap();
+        let late = AuthenticationTiming {
+            elapsed: Duration::from_secs(178),
+            budget: Duration::from_secs(20),
+            armed: Duration::from_millis(4),
+            tcp_ready: Some(Duration::from_millis(30)),
+            returned: Duration::from_secs(175),
+            expired: true,
+        };
+        assert!(diagnostics.observe(now, late, false, true, false).is_none());
+        let report = diagnostics
+            .observe(
+                now + SLOW_AUTHENTICATION_REPORT_INTERVAL,
+                timing(9),
+                true,
+                false,
+                false,
+            )
+            .unwrap();
+        assert_eq!(report.longest, late);
+        assert_eq!(report.failures, 1);
+        assert_eq!(report.attempts, 2);
     }
 
     #[test]
@@ -1518,45 +2430,33 @@ mod tests {
         let mut diagnostics = SlowAuthenticationDiagnostics::default();
         assert!(
             diagnostics
-                .observe(now, Duration::from_secs(1), false, true, false)
+                .observe(now, timing(1), false, true, false)
                 .is_none()
         );
         assert_eq!(
-            diagnostics.observe(now, Duration::from_secs(10), false, true, false),
+            diagnostics.observe(now, timing(10), false, true, false),
             Some(SlowAuthenticationSummary {
                 attempts: 1,
                 failures: 1,
                 historical: 1,
-                longest: Duration::from_secs(10)
+                longest: timing(10)
             })
         );
         assert!(
             diagnostics
-                .observe(
-                    now + Duration::from_secs(1),
-                    Duration::from_secs(10),
-                    false,
-                    true,
-                    false
-                )
+                .observe(now + Duration::from_secs(1), timing(10), false, true, false)
                 .is_none()
         );
         assert!(
             diagnostics
-                .observe(
-                    now + Duration::from_secs(2),
-                    Duration::from_secs(3),
-                    true,
-                    false,
-                    false
-                )
+                .observe(now + Duration::from_secs(2), timing(3), true, false, false)
                 .is_none()
         );
         assert_eq!(
             diagnostics
                 .observe(
                     now + Duration::from_secs(299),
-                    Duration::from_secs(4),
+                    timing(4),
                     false,
                     false,
                     true
@@ -1568,7 +2468,7 @@ mod tests {
         assert_eq!(
             diagnostics.observe(
                 now + Duration::from_secs(300),
-                Duration::from_secs(8),
+                timing(8),
                 false,
                 true,
                 false
@@ -1577,14 +2477,14 @@ mod tests {
                 attempts: 3,
                 failures: 2,
                 historical: 2,
-                longest: Duration::from_secs(10)
+                longest: timing(10)
             })
         );
         assert!(
             diagnostics
                 .observe(
                     now + Duration::from_secs(301),
-                    Duration::from_secs(10),
+                    timing(10),
                     false,
                     true,
                     false
@@ -1595,7 +2495,7 @@ mod tests {
         let mut independent = SlowAuthenticationDiagnostics::default();
         assert!(
             independent
-                .observe(now, Duration::from_secs(3), false, false, false)
+                .observe(now, timing(3), false, false, false)
                 .is_some()
         );
     }
@@ -1609,19 +2509,19 @@ mod tests {
                 attempts: u64::MAX,
                 failures: u64::MAX,
                 historical: u64::MAX,
-                longest: Duration::from_secs(10),
+                longest: timing(10),
             },
         };
         assert!(
             diagnostics
-                .observe(now, Duration::from_secs(3), false, true, false)
+                .observe(now, timing(3), false, true, false)
                 .is_none()
         );
         assert_eq!(
             diagnostics
                 .observe(
                     now + Duration::from_secs(300),
-                    Duration::from_secs(3),
+                    timing(3),
                     false,
                     true,
                     false
@@ -1656,6 +2556,78 @@ mod tests {
     }
 
     #[test]
+    fn slow_route_retry_keeps_full_recovery_attempts_and_forgets_stale_failures() {
+        let pool = SessionPool::default();
+        let key = authentication_key(1);
+        let mut now = Instant::now();
+        for short in [false, true, true, false, true] {
+            pool.note_slow_route(&key, 2, now);
+            now += Duration::from_secs(20);
+            assert_eq!(pool.short_connect_retry(&key, 2, now), short);
+            assert!(!pool.short_connect_retry(&key, 3, now));
+            let mut changed = key.clone();
+            changed.address.set_port(2);
+            assert!(!pool.short_connect_retry(&changed, 2, now));
+            changed = key.clone();
+            changed.generation += 1;
+            assert!(!pool.short_connect_retry(&changed, 2, now));
+        }
+        now += SLOW_ROUTE_MEMORY;
+        assert!(!pool.short_connect_retry(&key, 2, now));
+        pool.note_slow_route(&key, 2, now);
+        assert!(!pool.short_connect_retry(&key, 2, now));
+        pool.note_slow_route(&key, 2, now);
+        assert!(pool.short_connect_retry(&key, 2, now));
+        pool.authentication_succeeded(&key.identity, key.address, Duration::from_millis(50));
+        assert!(!pool.short_connect_retry(&key, 2, now));
+    }
+
+    #[test]
+    fn slow_route_sustained_failure_limits_speculative_attempts_without_renewing_on_skip() {
+        let pool = SessionPool::default();
+        let key = authentication_key(1);
+        let start = Instant::now();
+        let mut attempts = Vec::new();
+        // Even with a producer every second, a skip cannot push out recovery.
+        for second in 0..300 {
+            let now = start + Duration::from_secs(second);
+            if !pool.slow_route_paused(&key, 2, now) {
+                attempts.push(second);
+                pool.note_slow_route(&key, 2, now);
+            }
+        }
+        assert!((9..=10).contains(&attempts.len()), "{attempts:?}");
+        let last = start + Duration::from_secs(*attempts.last().unwrap());
+        assert!(pool.slow_route_paused(&key, 2, last + Duration::from_secs(59)));
+        assert!(!pool.slow_route_paused(&key, 2, last + Duration::from_secs(60)));
+        assert!(!pool.slow_route_paused(&key, 3, last));
+        pool.authentication_succeeded(&key.identity, key.address, Duration::from_millis(10));
+        assert!(!pool.slow_route_paused(&key, 2, last));
+    }
+
+    #[test]
+    fn slow_route_pause_is_short_exact_and_cleared_by_success() {
+        let pool = SessionPool::default();
+        let key = authentication_key(1);
+        let now = Instant::now();
+        pool.note_slow_route(&key, 2, now);
+        assert!(pool.slow_route_paused(&key, 2, now));
+        assert!(!pool.slow_route_paused(&key, 3, now));
+        let mut changed = key.clone();
+        changed.address.set_port(2);
+        assert!(!pool.slow_route_paused(&changed, 2, now));
+        changed = key.clone();
+        changed.generation += 1;
+        assert!(!pool.slow_route_paused(&changed, 2, now));
+        assert!(!pool.slow_route_paused(&key, 2, now + Duration::from_secs(4)));
+        pool.authentication_succeeded(&key.identity, key.address, Duration::from_millis(50));
+        assert!(!pool.slow_route_paused(&key, 2, now));
+        let pause = DialFailure::SlowRouteCooldown.transport();
+        assert!(local_capacity_busy(&pause));
+        assert!(!DialFailure::shared_budget_exhausted(&pause));
+    }
+
+    #[test]
     fn authenticated_resource_hint_is_exact_expiring_bounded_and_resettable() {
         let pool = SessionPool::default();
         let key = authentication_key(1);
@@ -1684,12 +2656,64 @@ mod tests {
         assert!(pool.route_affinities.lock().unwrap().is_empty());
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn peer_socket_wait_is_bounded_cancellable_and_device_scoped() {
+        let pool = SessionPool::default();
+        let peer = authentication_key(1).identity;
+        let other = authentication_key(2).identity;
+        let mut occupied: Vec<_> = (0..PEER_TCP)
+            .map(|_| pool.peer_socket(&peer, false).unwrap())
+            .collect();
+        let before = pool.test_capacity_snapshot();
+        {
+            let wait = pool.wait_for_peer_socket(&peer);
+            tokio::pin!(wait);
+            assert!(futures_util::poll!(&mut wait).is_pending());
+            drop(pool.peer_socket(&other, false).unwrap());
+            pool.peer_idle.notify_waiters();
+            assert!(futures_util::poll!(&mut wait).is_pending());
+            assert_eq!(pool.test_capacity_snapshot(), before);
+        }
+        drop(occupied.pop());
+        occupied.push(pool.peer_socket(&peer, false).unwrap());
+        assert!(!pool.wait_for_peer_socket(&peer).await);
+        assert!(pool.peer_socket(&peer, false).is_err());
+        drop(occupied);
+        assert!(pool.wait_for_peer_socket(&peer).await);
+        assert_eq!(pool.test_capacity_snapshot(), before);
+    }
+
+    #[test]
+    fn peer_socket_limits_follow_socket_owners_and_isolate_other_devices() {
+        let pool = SessionPool::default();
+        let peer = authentication_key(1).identity;
+        let other = authentication_key(2).identity;
+        let mut held = Vec::new();
+        for _ in 0..4 {
+            held.push(pool.peer_socket(&peer, false).unwrap());
+        }
+        let busy = pool.peer_socket(&peer, false).unwrap_err();
+        assert!(local_capacity_busy(&busy) && DialFailure::shared_budget_exhausted(&busy));
+        let independent = pool.peer_socket(&other, false).unwrap();
+        for _ in 0..2 {
+            held.push(pool.peer_socket(&peer, true).unwrap());
+        }
+        pool.clear();
+        assert!(pool.peer_socket(&peer, true).is_err());
+        drop((held, independent));
+        let _next = pool.peer_socket(&peer, false).unwrap();
+        assert_eq!(pool.peer_sockets.lock().unwrap().len(), 1);
+    }
+
     #[test]
     fn local_capacity_backpressure_never_classifies_identity_or_protocol_failures_as_busy() {
         for message in [
             "peer authentication capacity busy",
+            "peer socket capacity busy",
             "TCP connection capacity busy",
             "historical route capacity busy",
+            "historical route retry deferred",
+            "mailbox watch capacity busy",
         ] {
             assert!(local_capacity_busy(&TransportError::Noise(message.into())));
         }
@@ -1780,6 +2804,7 @@ mod tests {
             }
         );
         let pool = SessionPool::default();
+        let other_inbound = pool.inbound().await.unwrap();
         receiving.retain_connection_permits(pool.inbound().await.unwrap());
         let outbound: Vec<_> = (0..MAX_DIRECTION_CONNECTIONS)
             .map(|_| pool.try_outbound().unwrap())
@@ -1812,6 +2837,7 @@ mod tests {
         let admitted = admission.await.unwrap();
         drop(registration);
         drop(admitted);
+        drop(other_inbound);
         drop(outbound);
         assert_eq!(pool.total.available_permits(), MAX_TCP_CONNECTIONS);
     }
@@ -1837,7 +2863,7 @@ mod tests {
         pool.retire_oldest_inbound_idle();
         assert!(retired_second.try_recv().is_ok());
         drop(second);
-        let registrations: Vec<_> = (0..MAX_DIRECTION_CONNECTIONS)
+        let registrations: Vec<_> = (0..INBOUND_CAPACITY)
             .map(|_| pool.register_inbound_idle().unwrap())
             .collect();
         assert!(pool.register_inbound_idle().is_none());
@@ -1854,27 +2880,107 @@ mod tests {
     fn capacity_diagnostic_throttle_counts_timeouts_without_sliding_its_deadline() {
         let now = Instant::now();
         let mut diagnostics = CapacityDiagnostics::default();
-        assert_eq!(diagnostics.timed_out(now, false), Some((1, 0)));
+        assert_eq!(
+            diagnostics.timed_out(now, TcpQueue::Ordinary),
+            Some((1, 0, 0))
+        );
         for seconds in [0, 1, 15, 29] {
             assert_eq!(
-                diagnostics.timed_out(now + Duration::from_secs(seconds), true),
+                diagnostics.timed_out(now + Duration::from_secs(seconds), TcpQueue::Receive),
                 None
             );
         }
         assert_eq!(
-            diagnostics.timed_out(now + CAPACITY_REPORT_INTERVAL, false),
-            Some((5, 4))
+            diagnostics.timed_out(now + CAPACITY_REPORT_INTERVAL, TcpQueue::Ordinary),
+            Some((5, 4, 0))
         );
         assert_eq!(
-            diagnostics.timed_out(now + Duration::from_secs(59), false),
+            diagnostics.timed_out(now + Duration::from_secs(59), TcpQueue::Recipient),
             None
         );
         assert_eq!(
-            diagnostics.timed_out(now + CAPACITY_REPORT_INTERVAL * 2, false),
-            Some((2, 0))
+            diagnostics.timed_out(now + CAPACITY_REPORT_INTERVAL * 2, TcpQueue::Ordinary),
+            Some((2, 0, 1))
         );
         let mut independent_pool = CapacityDiagnostics::default();
-        assert_eq!(independent_pool.timed_out(now, false), Some((1, 0)));
+        assert_eq!(
+            independent_pool.timed_out(now, TcpQueue::Ordinary),
+            Some((1, 0, 0))
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn phone_submit_shares_capacity_without_waiting_behind_the_ordinary_backlog() {
+        let pool = SessionPool::default();
+        let mut active = (0..MAX_DIRECTION_CONNECTIONS)
+            .map(|_| pool.try_outbound().unwrap())
+            .collect::<Vec<_>>();
+        let mut first = Box::pin(pool.outbound());
+        let mut backlog = Box::pin(pool.outbound());
+        let mut receive = Box::pin(pool.receive_outbound());
+        let mut send = Box::pin(pool.phone_outbound());
+        for request in [&mut first, &mut backlog] {
+            assert!(futures_util::poll!(request).is_pending());
+        }
+        assert!(futures_util::poll!(&mut receive).is_pending());
+        assert!(futures_util::poll!(&mut send).is_pending());
+        drop(active.pop().unwrap());
+        let permit = first.await.unwrap();
+        assert!(futures_util::poll!(&mut backlog).is_pending());
+        drop(permit);
+        let permit = receive.await.unwrap();
+        assert!(futures_util::poll!(&mut send).is_pending());
+        drop(permit);
+        let permit = send.await.unwrap();
+        assert!(futures_util::poll!(&mut backlog).is_pending());
+        drop(permit);
+        active.push(backlog.await.unwrap());
+        let mut cancelled = Box::pin(pool.phone_outbound());
+        assert!(futures_util::poll!(&mut cancelled).is_pending());
+        drop(cancelled);
+        let busy = pool.phone_outbound().await.unwrap_err();
+        assert!(local_capacity_busy(&busy));
+        assert!(crate::node::BrowserAccess::submission_busy(
+            &crate::node::NodeError::Session(super::super::session::SessionError::Transport(busy))
+        ));
+        drop(active);
+        drop(pool.phone_outbound().await.unwrap());
+        assert_eq!(pool.total.available_permits(), MAX_TCP_CONNECTIONS);
+        assert_eq!(pool.outbound.available_permits(), MAX_DIRECTION_CONNECTIONS);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn recipient_turn_cancellation_and_timeout_leave_capacity_available_to_all_classes() {
+        let pool = SessionPool::default();
+        let mut active = (0..MAX_DIRECTION_CONNECTIONS)
+            .map(|_| pool.try_outbound().unwrap())
+            .collect::<Vec<_>>();
+        let mut cancelled = Box::pin(pool.recipient_outbound());
+        let mut next = Box::pin(pool.recipient_outbound());
+        assert!(futures_util::poll!(&mut cancelled).is_pending());
+        assert!(futures_util::poll!(&mut next).is_pending());
+        drop(cancelled);
+        assert!(futures_util::poll!(&mut next).is_pending());
+        drop(active.pop());
+        active.push(next.await.unwrap());
+        assert!(DialFailure::shared_budget_exhausted(
+            &pool.recipient_outbound().await.unwrap_err()
+        ));
+        assert!(pool.recipient_outbound().await.is_err());
+        assert_eq!(
+            pool.capacity_diagnostics.lock().unwrap().recipient_timeouts,
+            1
+        );
+        drop(active);
+        let all = [
+            pool.outbound().await.unwrap(),
+            pool.recipient_outbound().await.unwrap(),
+            pool.receive_outbound().await.unwrap(),
+            pool.phone_outbound().await.unwrap(),
+        ];
+        drop(all);
+        assert_eq!(pool.total.available_permits(), MAX_TCP_CONNECTIONS);
+        assert_eq!(pool.outbound.available_permits(), MAX_DIRECTION_CONNECTIONS);
     }
 
     #[tokio::test(start_paused = true)]
@@ -1908,7 +3014,7 @@ mod tests {
         let pool = SessionPool::default();
         let mut active = Vec::new();
         for _ in 0..MAX_DIRECTION_CONNECTIONS {
-            active.push(pool.outbound().await.unwrap());
+            active.push(pool.try_outbound().unwrap());
         }
         let mut cancelled = Box::pin(pool.receive_outbound());
         let mut waiting = Box::pin(pool.receive_outbound());
@@ -1950,7 +3056,7 @@ mod tests {
         assert_eq!(pool.capacity_diagnostics.lock().unwrap().timeouts, 0);
         assert!(pool.outbound().await.is_err());
         assert_eq!(pool.capacity_diagnostics.lock().unwrap().timeouts, 1);
-        let inbound = pool.inbound().await.unwrap();
+        let inbound = [pool.inbound().await.unwrap(), pool.inbound().await.unwrap()];
         assert!(pool.inbound().await.is_err());
         assert_eq!(
             pool.capacity_diagnostics.lock().unwrap().timeouts,
@@ -2111,10 +3217,7 @@ mod tests {
                 .1
                 .upgrade()
                 .unwrap()
-                .state
-                .lock()
-                .unwrap()
-                .active
+                .is_active()
         );
         assert_eq!(pool.outbound.available_permits(), MAX_DIRECTION_CONNECTIONS);
         drop(owner);

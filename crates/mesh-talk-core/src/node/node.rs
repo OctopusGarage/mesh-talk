@@ -202,6 +202,7 @@ pub struct HistoryEntry {
     /// An animated-sticker id (emoji codepoint) when this message is a sticker. The UI
     /// renders the bundled animation; `text` holds the fallback emoji char.
     pub sticker: Option<String>,
+    pub forwarded: Option<super::message::ForwardedCollection>,
 }
 
 /// File metadata for a [`HistoryEntry`] that represents a file/media message. Lets the
@@ -296,8 +297,9 @@ pub struct Node {
     pub(super) forum_saved_changed: tokio::sync::Notify,
     pub(super) forum_catalog: super::forum_catalog::ForumCatalog,
     pub(super) moment_grants: Mutex<std::collections::BTreeMap<(String, String), String>>,
+    pub(super) moment_refresh_locks: [tokio::sync::Mutex<()>; 32],
     pub(super) forum_readers: tokio::sync::Semaphore,
-    pub(super) forum_host: std::sync::OnceLock<Box<dyn Fn() -> bool + Send + Sync>>,
+    pub(super) direct_host: std::sync::OnceLock<Box<dyn Fn() -> bool + Send + Sync>>,
     pub(in crate::node) forwarding: Mutex<super::forwarding::ForwardStore>,
     pub(in crate::node) forwarding_gate: tokio::sync::Mutex<()>,
     pub(in crate::node) outgoing_requests_gate: tokio::sync::Mutex<()>,
@@ -361,6 +363,7 @@ pub struct Node {
         Mutex<Option<Arc<super::channel_account_maintenance::AccountChannelMaintenanceTestHook>>>,
     pub(in crate::node) privacy: Arc<super::privacy_runtime::PrivacyControl>,
     /// Host preference. Relay selection and every relay dial consult this live flag.
+    pub(in crate::node) public_mailbox: std::sync::OnceLock<super::public_mailbox::PublicMailboxes>,
     pub(in crate::node) peer_mailbox: tokio::sync::watch::Sender<super::PeerMailboxPolicy>,
     pub(in crate::node) post_office_enabled: std::sync::atomic::AtomicBool,
     pub(in crate::node) post_office_send_enabled: std::sync::atomic::AtomicBool,
@@ -472,7 +475,9 @@ pub struct Node {
     pub(in crate::node) channel_senders: Mutex<ChannelSenderStore>,
     pub(in crate::node) channel_checkpoints: super::channel::checkpoint::ChannelCheckpointStore,
     /// Last confirmed durable holders of our own channel events.
+    pub(in crate::node) public_profile_document_revision: std::sync::atomic::AtomicU64,
     pub(in crate::node) channel_custody_document_revision: std::sync::atomic::AtomicU64,
+    pub(super) live_mailbox_turns: super::channels::LiveMailboxTurns,
     pub(in crate::node) channel_custody: Mutex<ChannelCustodyStore>,
     #[cfg(test)]
     pub(in crate::node) channel_last_send: Mutex<Option<(usize, u64)>>,
@@ -526,7 +531,8 @@ pub struct Node {
     pub(in crate::node) outgoing_file_consents:
         Mutex<HashMap<(EventId, EventId), crate::eventlog::sync::FileConsentStatus>>,
     pub(in crate::node) channel_changes: tokio::sync::broadcast::Sender<ConversationId>,
-    pub(in crate::node) channel_recovery_pending: Mutex<HashSet<ConversationId>>,
+    pub(in crate::node) channel_recovery_retries: Mutex<super::channels::RecoveryRetries>,
+    pub(in crate::node) channel_recovery_pending: Mutex<super::channels::PendingRecovery>,
     pub(in crate::node) join_history_work: Mutex<super::join_history::indexed::HistoryWork>,
     pub(in crate::node) channel_recovery_notify: tokio::sync::Notify,
     /// Captured when a test starts its recovery worker; excludes periodic rescue.
@@ -578,6 +584,8 @@ pub struct Node {
     /// [`Node::take_profile_receiver`].
     pub(in crate::node) profile_incoming: super::runtime_delivery::HostPayload<ReceivedProfile>,
     pub(in crate::node) profile_rx: Mutex<Option<mpsc::UnboundedReceiver<ReceivedProfile>>>,
+    pub(super) signed_downloads: super::content_flights::Downloads,
+    optional_features: super::feature_registry::FeatureRegistry,
     /// Live stream of inbound call signals (WebRTC SDP/bye), surfaced to the app. Like
     /// `profile_incoming`, the node owns BOTH ends (created in `open_with_account`) so the
     /// constructor signature is unchanged; the runtime claims the receiver once via
@@ -632,7 +640,37 @@ pub(crate) struct LegacyPayloadTargets {
     pub file_incoming: mpsc::UnboundedSender<ReceivedFile>,
 }
 
+/// Device-local admission policy. Hosts install it before accepting connections.
+pub use super::feature_registry::OptionalFeature;
+
 impl Node {
+    pub fn set_optional_feature(&self, feature: OptionalFeature, enabled: bool) {
+        let changed = self.optional_features.set(feature, enabled);
+        if changed && matches!(feature, OptionalFeature::Forum) {
+            self.forum_saved_changed.notify_one();
+            if !enabled {
+                self.forum_catalog.sharing_restricted();
+                self.forum_catalog.clear_expected_authors();
+            }
+        }
+    }
+    pub fn feature_enabled(&self, feature: OptionalFeature) -> bool {
+        self.optional_features.enabled(feature)
+    }
+    /// The receiver stays invalid after a disable/enable cycle.
+    pub fn feature_lease(
+        &self,
+        feature: OptionalFeature,
+    ) -> Option<tokio::sync::watch::Receiver<bool>> {
+        let lease = self.optional_features.lease(feature)?;
+        (!self.runtime_work.is_closed()).then_some(lease)
+    }
+    pub(super) fn retire_feature_leases(&self) {
+        use OptionalFeature::*;
+        for feature in [Forum, Moments, Drive, DriveSharing, Status] {
+            self.optional_features.set(feature, false);
+        }
+    }
     pub(in crate::node) fn acquire_profile_compaction_lease(
         &self,
     ) -> Result<ProfileCompactionLease, LogError> {
@@ -1378,8 +1416,9 @@ impl Node {
             forum_saved_changed: Default::default(),
             forum_catalog: Default::default(),
             moment_grants: Default::default(),
+            moment_refresh_locks: Default::default(),
             forum_readers: tokio::sync::Semaphore::new(2),
-            forum_host: std::sync::OnceLock::new(),
+            direct_host: std::sync::OnceLock::new(),
             storage,
             local_history_policy: Default::default(),
             expiry_clock_start: (std::time::Instant::now(), now_millis()),
@@ -1476,6 +1515,8 @@ impl Node {
             profiles,
             profile_incoming: profile_tx,
             profile_rx: Mutex::new(profile_rx),
+            signed_downloads: Default::default(),
+            optional_features: Default::default(),
             relay_calls_enabled: Default::default(),
             relay_calls: Default::default(),
             call_signal_incoming: call_signal_tx,
@@ -1504,7 +1545,9 @@ impl Node {
             channel_migration: Mutex::new(channel_migration),
             channel_senders: Mutex::new(channel_senders),
             channel_checkpoints,
+            public_profile_document_revision: Default::default(),
             channel_custody_document_revision: Default::default(),
+            live_mailbox_turns: Default::default(),
             channel_custody: Mutex::new(channel_custody),
             prepared_sync_views: Mutex::new(Default::default()),
             channel_projection_cache: Mutex::new(Default::default()),
@@ -1548,7 +1591,8 @@ impl Node {
             outgoing_file_acks: Mutex::new(HashMap::new()),
             outgoing_file_consents: Mutex::new(HashMap::new()),
             channel_changes: tokio::sync::broadcast::channel(256).0,
-            channel_recovery_pending: Mutex::new(HashSet::new()),
+            channel_recovery_retries: Mutex::new(super::channels::recovery_retries()),
+            channel_recovery_pending: Mutex::default(),
             join_history_work: Mutex::new(Default::default()),
             channel_recovery_notify: tokio::sync::Notify::new(),
             #[cfg(test)]
@@ -1573,6 +1617,7 @@ impl Node {
                 delivery_control_ids,
             )),
             delivery_suspended: std::sync::atomic::AtomicBool::new(false),
+            public_mailbox: Default::default(),
             peer_mailbox: tokio::sync::watch::channel(Default::default()).0,
             post_office_enabled: std::sync::atomic::AtomicBool::new(true),
             post_office_send_enabled: std::sync::atomic::AtomicBool::new(true),
@@ -2112,11 +2157,14 @@ impl Node {
         {
             return Err(NodeError::Channel("channel is dissolved".into()));
         }
+        // Account-signed updates are ordered by profile revision. A new
+        // publication must not depend on an untransferable old avatar.
         let independent_profile = kind == EventKind::Profile
-            && self.linked_devices().iter().any(|device| {
-                super::conversation::dm_conversation_id(&self.identity.public(), &device.public)
-                    == channel
-            });
+            && (profile.as_ref().is_some_and(|p| p.payload.is_some())
+                || self.linked_devices().iter().any(|device| {
+                    super::conversation::dm_conversation_id(&self.identity.public(), &device.public)
+                        == channel
+                }));
         // Accepted immutable intents reserve their author's sequence even before
         // installation. Serialize every local allocation with that reservation.
         let mut delivery = self.delivery.lock().expect("delivery lock not poisoned");
@@ -2157,17 +2205,29 @@ impl Node {
                     wire,
                 )
             });
-        if let Some((key, _, _)) = &publication
-            && let Some(existing) = self.retained_profile_publication(
+        let miss = if let Some((key, _, _)) = &publication {
+            use super::profile_io::ProfilePublicationLookup as Lookup;
+            use crate::storage::work_summary::{Activity, activity};
+            match self.retained_profile_publication(
                 &log,
                 key,
                 channel,
                 required_profile_parent,
                 independent_profile,
-            )?
-        {
-            return Ok(existing);
-        }
+            )? {
+                Lookup::Retained(seq, id) => {
+                    drop(log);
+                    drop(delivery);
+                    activity(Activity::ProfileReused);
+                    return Ok((seq, id));
+                }
+                Lookup::NoHint => Some(Activity::ProfileNoHint),
+                Lookup::OriginalMissing => Some(Activity::ProfileOriginalMissing),
+                Lookup::Mismatch => Some(Activity::ProfileMismatch),
+            }
+        } else {
+            None
+        };
         // Sealing is new-publication work, after exact retained provenance misses.
         let ciphertext = if let Some((_, peer, wire)) = &publication {
             crate::dm::seal(&self.identity, &peer.x25519_pub, wire)
@@ -2202,6 +2262,11 @@ impl Node {
             kind,
             ciphertext,
         );
+        if publication.is_some() && !super::session::event_fits_frame(&event) {
+            return Err(NodeError::InvalidInput(
+                "profile exceeds transport frame".into(),
+            ));
+        }
         if event.kind == EventKind::FileManifest && !super::session::event_fits_frame(&event) {
             return Err(NodeError::File(
                 "file manifest exceeds transport frame".into(),
@@ -2217,6 +2282,13 @@ impl Node {
         if let Some((key, _, _)) = publication {
             log.append_profile_publication(event, &key)
                 .map_err(NodeError::Log)?;
+            drop(log);
+            drop(delivery);
+            use crate::storage::work_summary::{Activity, activity};
+            activity(Activity::ProfileAppended);
+            if let Some(reason) = miss {
+                activity(reason);
+            }
         } else if is_file_chunk {
             log.append_file_chunk(event)?;
         } else {

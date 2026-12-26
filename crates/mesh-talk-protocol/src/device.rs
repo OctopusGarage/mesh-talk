@@ -3,7 +3,6 @@
 //! `user_id()` spelling does not refer to a local sign-in UUID or account ID.
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 /// The public half of a device identity — safe to share on the network.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,11 +21,7 @@ impl PublicIdentity {
     }
 
     pub fn user_id_from(ed25519_pub: &[u8; 32]) -> String {
-        let mut hasher = Sha256::new();
-        hasher.update(b"mesh-talk-id-v1");
-        hasher.update(ed25519_pub);
-        let digest = hasher.finalize();
-        hex::encode(&digest[..16])
+        crate::IDENTITY.device_id(ed25519_pub)
     }
 }
 

@@ -463,31 +463,39 @@ async fn plain_channel_file_uses_signed_history_and_a_consented_native_pull() {
 #[tokio::test]
 async fn group_attachments_in_both_modes_complete_without_a_post_office() {
     tokio::time::timeout(Duration::from_secs(60), async {
-        let mut f = GroupRelayFixture::new().await;
-        // Remove the optional service and every published route to it before
-        // the cards or file bytes exist. Only the participant TCP servers run.
-        for task in f.tasks.iter().skip(1) {
-            task.abort();
-        }
-        let a_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let b_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let a_addr = a_listener.local_addr().unwrap();
-        let b_addr = b_listener.local_addr().unwrap();
-        let a_proof =
-            Announce::new_with_account(&f.a.identity, &f.a.account, "Alice", a_addr.port());
-        let b_proof = Announce::new_with_account(&f.b.identity, &f.b.account, "Bob", b_addr.port());
-        for (node, peer, address) in [(&f.a, &b_proof, b_addr), (&f.b, &a_proof, a_addr)] {
-            let mut roster = node.roster.lock().unwrap();
-            roster.forget(&f.p.public());
-            roster.forget(&f.q.public());
-            roster.update(peer, address.ip(), &node.user_id());
-            assert!(node.post_office_candidates(&roster).is_empty());
-        }
-        f.tasks
-            .push(tokio::spawn(f.a.clone().run_accept_loop(a_listener)));
-        f.tasks
-            .push(tokio::spawn(f.b.clone().run_accept_loop(b_listener)));
         for plain in [false, true] {
+            // The encrypted case replaces Bob's endpoint. Neither mode should
+            // inherit the other's roster, pooled sessions or retained controls.
+            let mut f = GroupRelayFixture::new().await;
+            // Remove the optional service and every published route to it before
+            // the cards or file bytes exist. Serve real inbound sessions only. The full accept
+            // loop would start delivery and channel recovery alongside our
+            // explicit file turns, once more for each replacement endpoint.
+            for task in f.tasks.iter().skip(1) {
+                task.abort();
+            }
+            let a_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let b_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let a_addr = a_listener.local_addr().unwrap();
+            let b_addr = b_listener.local_addr().unwrap();
+            let a_proof =
+                Announce::new_with_account(&f.a.identity, &f.a.account, "Alice", a_addr.port());
+            let b_proof =
+                Announce::new_with_account(&f.b.identity, &f.b.account, "Bob", b_addr.port());
+            for (node, peer, address) in [(&f.a, &b_proof, b_addr), (&f.b, &a_proof, a_addr)] {
+                let mut roster = node.roster.lock().unwrap();
+                roster.forget(&f.p.public());
+                roster.forget(&f.q.public());
+                roster.forget(&peer.public());
+                roster.update(peer, address.ip(), &node.user_id());
+                assert!(node.post_office_candidates(&roster).is_empty());
+            }
+            f.tasks.push(tokio::spawn(
+                f.a.clone().run_inbound_connections_for_test(a_listener),
+            ));
+            f.tasks.push(tokio::spawn(
+                f.b.clone().run_inbound_connections_for_test(b_listener),
+            ));
             let payload = vec![if plain { 0xae } else { 0x37 }; 70 * crate::file::CHUNK_SIZE];
             let input = f.directory.path().join(if plain {
                 "lan-plain.bin"
@@ -521,7 +529,11 @@ async fn group_attachments_in_both_modes_complete_without_a_post_office() {
             };
             f.a.flush_channel_file_record(f.group, file, offer).await;
             settle_group_files(&f.b, f.group).await;
-            assert_eq!(f.offers.try_recv().unwrap().file_conv, file);
+            let received = f
+                .offers
+                .try_recv()
+                .unwrap_or_else(|err| panic!("missing LAN offer for plain={plain}: {err}"));
+            assert_eq!(received.file_conv, file);
             assert_eq!(f.b.file_progress(file).unwrap().unwrap().done, 0);
             if plain {
                 f.b.decide_attachment(file, false).unwrap();
@@ -530,6 +542,7 @@ async fn group_attachments_in_both_modes_complete_without_a_post_office() {
                         .await
                         .unwrap();
                 assert_eq!(declined.entries.len(), 1);
+                assert_eq!(declined.entries[0].device_id, f.b.user_id());
                 assert_eq!(
                     declined.entries[0].decision,
                     super::ReceiveDecision::Declined
@@ -614,6 +627,42 @@ async fn group_attachments_in_both_modes_complete_without_a_post_office() {
             let output = input.with_extension("saved");
             f.b.save_file(file, &output).unwrap();
             assert_eq!(std::fs::read(output).unwrap(), payload);
+            if !plain {
+                assert!(
+                    f.b.delivery
+                        .lock()
+                        .unwrap()
+                        .file_completion(offer)
+                        .is_some()
+                );
+                f.a.roster.lock().unwrap().forget(&b_proof.public());
+                // A missed refresh must retain acceptance without inventing
+                // progress or completion from Bob's local export.
+                let unavailable =
+                    f.a.refresh_group_attachment_receipts(file, offer, None, || true)
+                        .await
+                        .unwrap();
+                assert_eq!(unavailable.entries.len(), 1);
+                let cached = &unavailable.entries[0];
+                assert_eq!(cached.device_id, f.b.user_id());
+                assert_eq!(cached.decision, ReceiveDecision::Accepted);
+                assert!(!cached.completed);
+                assert!(cached.progress.is_none());
+
+                // A new port forces a fresh authenticated session instead of
+                // depending on an idle socket surviving the large transfer.
+                let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let addr = listener.local_addr().unwrap();
+                let returning =
+                    Announce::new_with_account(&f.b.identity, &f.b.account, "Bob", addr.port());
+                f.tasks.push(tokio::spawn(
+                    f.b.clone().run_inbound_connections_for_test(listener),
+                ));
+                f.a.roster
+                    .lock()
+                    .unwrap()
+                    .update(&returning, addr.ip(), &f.a.user_id());
+            }
             let complete =
                 f.a.refresh_group_attachment_receipts(file, offer, None, || true)
                     .await

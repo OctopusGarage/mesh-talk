@@ -66,9 +66,12 @@ test("capture current desktop surfaces for the site and README", async ({
     "argentina",
     "players",
     "clubs",
+    "google-noto",
   ]);
-  await page.addInitScript(() =>
-    localStorage.setItem("mesh-talk-theme", "dark"),
+  const light = process.env.MESH_TALK_CAPTURE_LIGHT === "1";
+  await page.addInitScript(
+    (theme) => localStorage.setItem("mesh-talk-theme", theme),
+    light ? "light" : "dark",
   );
   await enterChat(page, "Cesc Fàbregas", "/?data=site");
 
@@ -97,18 +100,27 @@ test("capture current desktop surfaces for the site and README", async ({
   expect(avatarImages.count).toBeGreaterThan(0);
   expect(avatarImages.broken).toBe(0);
   const neutral = await page.screenshot({
-    path: resolve(output, "app-conversations.png"),
+    path: resolve(
+      output,
+      light ? "app-conversations-light.png" : "app-conversations.png",
+    ),
     scale: "device",
   });
   expect(neutral.readUInt32BE(16)).toBe(2560);
   expect(neutral.readUInt32BE(20)).toBe(1600);
   await page.getByTestId(`conversation-row-${BOB.account}`).click();
+  if (!(await page.getByTestId("verify-trigger").isVisible()))
+    await page.getByTestId("conversation-more").click();
   await page.getByTestId("verify-trigger").click();
   await expect(page.getByTestId("verify-dialog")).toBeVisible();
   await page.screenshot({
-    path: resolve(output, "app-verification.png"),
+    path: resolve(
+      output,
+      light ? "app-verification-light.png" : "app-verification.png",
+    ),
     scale: "device",
   });
+  if (light) return;
   await page.keyboard.press("Escape");
   await page.getByTestId(`conversation-row-${CHANNEL.id}`).click();
   await expect(
@@ -151,6 +163,8 @@ test("capture current desktop surfaces for the site and README", async ({
 
   await page.getByTestId(`conversation-row-${BOB.account}`).click();
   await expect(page.getByTestId("conversation-header")).toBeVisible();
+  if (!(await page.getByTestId("verify-trigger").isVisible()))
+    await page.getByTestId("conversation-more").click();
   await page.getByTestId("verify-trigger").click();
   await expect(page.getByTestId("verify-dialog")).toBeVisible();
   await page.screenshot({ path: resolve(output, "verify.png") });
@@ -170,7 +184,18 @@ test("capture current desktop surfaces for the site and README", async ({
   await page.getByTestId("composer-more-tools").click();
   await page.getByTestId("composer-emoji").click();
   await page.getByTestId("composer-stickers").click();
-  await expect(page.getByTestId("sticker-panel")).toBeVisible();
+  const grid = page.getByTestId("sticker-grid-scroll");
+  await expect(page.getByTestId("sticker-pack-switcher")).toHaveText(
+    "Google Noto",
+  );
+  const thumbs = grid.locator("img");
+  await expect(thumbs).toHaveCount(40);
+  await thumbs.evaluateAll(async (images) => {
+    await Promise.all(
+      images.map((image) => (image as HTMLImageElement).decode()),
+    );
+  });
+  await page.mouse.move(1000, 110);
   await page.screenshot({ path: resolve(output, "stickers.png") });
   await page.keyboard.press("Escape");
 

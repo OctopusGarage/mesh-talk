@@ -49,4 +49,4 @@ retrieve the documents; publishing an index does not guarantee automatic discove
 For an MCP-capable client, use the local [documentation MCP setup](../../tools/help/README.md#mcp-client-configuration).
 It exposes only public help. Mesh-Talk needs no model API key or running desktop
 session for this integration; your AI client's own model configuration is separate.
-See [help system maintenance](../help-system.md) for version and publication boundaries.
+See [help system maintenance](../development/help-system.md) for version and publication boundaries.

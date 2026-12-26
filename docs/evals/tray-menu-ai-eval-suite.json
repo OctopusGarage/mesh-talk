@@ -19,7 +19,7 @@
         "frontend/src/features/auth/LoginScreen.tsx",
         "src-tauri/src/lib.rs",
         "src-tauri/Cargo.toml",
-        "docs/platform-validation.md"
+        "docs/development/platform-validation.md"
       ]
     },
     {

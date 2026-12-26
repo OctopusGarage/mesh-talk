@@ -300,15 +300,23 @@ describe("onSignal — incoming offer", () => {
     }
   });
 
-  it("does NOT ring when the calls feature is disabled; declines the caller instead", () => {
-    useSettings.setState({ callsEnabled: false });
-    useCalls.getState().onSignal(offer("bob", "c1"));
-    expect(useCalls.getState().phase).toBe("idle"); // never rang
-    expect(invoke).toHaveBeenCalledWith("send_call_signal", {
-      target: "bob",
-      payload: JSON.stringify({ callId: "c1", kind: "bye", reason: "decline" }),
-    });
-  });
+  it.each([true, false])(
+    "reports disabled calling without ringing (video=%s)",
+    (video) => {
+      useSettings.setState({ callsEnabled: false });
+      useCalls.getState().onSignal(offer("bob", "c1", video));
+      expect(useCalls.getState().phase).toBe("idle");
+      expect(invoke).toHaveBeenCalledWith("send_call_signal", {
+        target: "bob",
+        payload: JSON.stringify({
+          callId: "c1",
+          kind: "bye",
+          reason: "failed",
+          callsDisabled: true,
+        }),
+      });
+    },
+  );
 });
 
 describe("onSignal — busy", () => {
@@ -1076,6 +1084,57 @@ describe("multi-device fan-out", () => {
     expect(useCalls.getState().endedReason).toBe("decline");
   });
 
+  it.each([
+    ["disabled", "disabled", "disabled"],
+    ["failed", "disabled", "disabled"],
+    ["disabled", "busy", "busy"],
+    ["decline", "disabled", "decline"],
+  ])("combines %s and %s as %s", async (first, second, expected) => {
+    await useCalls.getState().startCall(target, false);
+    const callId = useCalls.getState().callId;
+    function reply(from: string, outcome: string) {
+      const result =
+        outcome === "disabled"
+          ? { reason: "failed", callsDisabled: true }
+          : { reason: outcome };
+      useCalls.getState().onSignal({
+        from,
+        payload: JSON.stringify({ callId, kind: "bye", ...result }),
+      });
+    }
+    reply("d1", first);
+    expect(useCalls.getState().phase).toBe("outgoing");
+    reply("d2", second);
+    expect(useCalls.getState()).toMatchObject({
+      phase: "idle",
+      endedReason: expected,
+    });
+  });
+
+  it("lets another device answer a video call when calling is disabled on its sibling", async () => {
+    await useCalls.getState().startCall(target, true);
+    const callId = useCalls.getState().callId;
+    useCalls.getState().onSignal({
+      from: "d1",
+      payload: JSON.stringify({
+        callId,
+        kind: "bye",
+        reason: "failed",
+        callsDisabled: true,
+      }),
+    });
+    useCalls.getState().onSignal({
+      from: "d2",
+      payload: JSON.stringify({ callId, kind: "answer", sdp: "ANSWER" }),
+    });
+    await flush();
+    expect(useCalls.getState()).toMatchObject({
+      phase: "connecting",
+      peerId: "d2",
+      endedReason: null,
+    });
+  });
+
   it("finishes immediately when the only reachable device declines", async () => {
     invoke.mockImplementation(async (command, args) => {
       if (command === "send_call_signal" && args.target === "d1")
@@ -1150,6 +1209,12 @@ describe("multi-device fan-out", () => {
   it("recovers a lost pickup request without capturing before the grant", async () => {
     vi.useFakeTimers();
     try {
+      const mic = fakeTrack();
+      getUserMedia.mockResolvedValueOnce({
+        ...fakeStream(true),
+        getTracks: () => [mic],
+        getAudioTracks: () => [mic],
+      });
       const invitation = offer("caller", "lost-request");
       invitation.payload = JSON.stringify({
         ...JSON.parse(invitation.payload),
@@ -1157,6 +1222,8 @@ describe("multi-device fan-out", () => {
       });
       useCalls.getState().onSignal(invitation);
       const accepting = useCalls.getState().accept();
+      useCalls.getState().toggleMic();
+      expect(useCalls.getState().micOn).toBe(false);
       await vi.advanceTimersByTimeAsync(6_000);
       expect(
         signals("ringing").filter(
@@ -1173,6 +1240,7 @@ describe("multi-device fan-out", () => {
         }),
       });
       await accepting;
+      expect(mic.enabled).toBe(false);
       await vi.advanceTimersByTimeAsync(6_000);
       expect(
         signals("ringing").filter(
@@ -2201,8 +2269,8 @@ describe("window sharing", () => {
       windowShareBusy: false,
     });
   });
-  it("reports restoration failure and releases capture", async () => {
-    const { sender } = await connectedVideo();
+  it("reports restoration failure, releases capture and retries the disabled camera explicitly", async () => {
+    const { camera, sender } = await connectedVideo();
     const { stream, track } = capture("window");
     vi.stubGlobal("navigator", {
       mediaDevices: { getUserMedia, getDisplayMedia: async () => stream },
@@ -2215,7 +2283,18 @@ describe("window sharing", () => {
       sharedWindow: null,
       windowShareBusy: false,
       windowShareError: "restoreFailed",
+      camOn: false,
     });
+    expect(camera.enabled).toBe(false);
+    sender.replaceTrack.mockRejectedValueOnce(new Error("still unavailable"));
+    useCalls.getState().toggleCam();
+    await flush();
+    expect(camera.enabled).toBe(false);
+    useCalls.getState().toggleCam();
+    await flush();
+    expect(sender.replaceTrack).toHaveBeenLastCalledWith(camera);
+    expect(camera.enabled).toBe(true);
+    expect(useCalls.getState().windowShareError).toBeNull();
   });
   it.each(["resolve", "reject"])(
     "ignores stale replacement %s",
@@ -2485,8 +2564,13 @@ it("records a connected incoming call once and excludes ringing time", async () 
     now.mockReturnValue(10000);
     pc.connectionState = "connected";
     pc.onconnectionstatechange?.();
-    now.mockReturnValue(15000);
+    pc.connectionState = "disconnected";
     pc.onconnectionstatechange?.();
+    expect(useCalls.getState().reconnecting).toBe(true);
+    now.mockReturnValue(15000);
+    pc.connectionState = "connected";
+    pc.onconnectionstatechange?.();
+    expect(useCalls.getState().reconnecting).toBe(false);
     now.mockReturnValue(18500);
     useCalls.getState().hangup();
     useCalls.getState().teardown();

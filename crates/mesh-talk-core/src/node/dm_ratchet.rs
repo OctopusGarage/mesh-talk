@@ -54,6 +54,10 @@ pub(crate) struct PreparedRatchet {
     previous: Option<Vec<u8>>,
 }
 
+pub(super) fn sent_copy_key(peer: &PublicIdentity) -> String {
+    format!("sent-copy/{}", peer.user_id())
+}
+
 impl DmRatchet {
     pub fn new(sessions: RatchetSessions) -> Self {
         DmRatchet { sessions }
@@ -143,6 +147,38 @@ impl DmRatchet {
         }
     }
 
+    // Only after normal decryption failed for a certified sibling. A phone
+    // sends history without reading our outbound chain. Preserve that chain
+    // and never bootstrap over a receive state, even on authenticated replay.
+    pub(super) fn prepare_crossed_copy(
+        &self,
+        me: &DeviceIdentity,
+        peer: &PublicIdentity,
+        wire: &[u8],
+    ) -> Result<(Vec<u8>, PreparedRatchet), LogError> {
+        let denied = || LogError::Serialization("invalid crossed sent copy".into());
+        let key = sent_copy_key(peer);
+        let (header, ct) = unframe(wire).ok_or_else(denied)?;
+        let mut state = match self.sessions.get(&key) {
+            Some(state) => state,
+            None => {
+                let id = peer.user_id();
+                if id <= me.public().user_id()
+                    || self
+                        .sessions
+                        .get(&id)
+                        .is_none_or(|s| s.has_receiving_chain())
+                {
+                    return Err(denied());
+                }
+                me.foundation_identity()
+                    .init_ratchet_responder(&shared_root(me, peer)?)
+            }
+        };
+        let plain = state.ratchet_decrypt(&header, ct).map_err(|_| denied())?;
+        Ok((plain, self.prepared(key, &state)))
+    }
+
     fn prepared(&self, peer: String, state: &crate::ratchet::RatchetState) -> PreparedRatchet {
         let previous = self.sessions.get(&peer).map(|s| s.serialize());
         PreparedRatchet {
@@ -177,6 +213,67 @@ mod tests {
 
     fn manager(dir: &std::path::Path, name: &str) -> DmRatchet {
         DmRatchet::new(RatchetSessions::open(&dir.join(name), "pw").unwrap())
+    }
+
+    #[test]
+    fn crossed_phone_copy_keeps_outbound_and_rejects_replay_after_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut pair = [DeviceIdentity::generate(), DeviceIdentity::generate()];
+        pair.sort_by_key(|d| d.public().user_id());
+        let [pc, phone] = pair;
+        let mut desktop = manager(dir.path(), "desktop");
+        let mut mobile = manager(dir.path(), "phone");
+        let sent = desktop.encrypt(&pc, &phone.public(), b"existing").unwrap();
+        let copy = mobile.encrypt(&phone, &pc.public(), b"first").unwrap();
+        assert!(
+            desktop
+                .prepare_decrypt(&pc, &phone.public(), &copy)
+                .is_err()
+        );
+        let mut forged = copy.clone();
+        *forged.last_mut().unwrap() ^= 1;
+        assert!(
+            desktop
+                .prepare_crossed_copy(&pc, &phone.public(), &forged)
+                .is_err()
+        );
+        let (plain, prepared) = desktop
+            .prepare_crossed_copy(&pc, &phone.public(), &copy)
+            .unwrap();
+        assert_eq!(plain, b"first");
+        desktop.commit_prepared(&prepared).unwrap();
+        drop(desktop);
+        let mut desktop = manager(dir.path(), "desktop");
+        assert!(
+            desktop
+                .prepare_crossed_copy(&pc, &phone.public(), &copy)
+                .is_err()
+        );
+        let next = mobile.encrypt(&phone, &pc.public(), b"second").unwrap();
+        assert_eq!(
+            desktop
+                .prepare_crossed_copy(&pc, &phone.public(), &next)
+                .unwrap()
+                .0,
+            b"second"
+        );
+        let mut reader = manager(dir.path(), "reader");
+        assert_eq!(
+            reader.decrypt(&phone, &pc.public(), &sent).unwrap(),
+            b"existing"
+        );
+        let later = desktop.encrypt(&pc, &phone.public(), b"later").unwrap();
+        assert_eq!(
+            reader.decrypt(&phone, &pc.public(), &later).unwrap(),
+            b"later"
+        );
+        let mut established = manager(dir.path(), "established");
+        established.decrypt(&pc, &phone.public(), &copy).unwrap();
+        assert!(
+            established
+                .prepare_crossed_copy(&pc, &phone.public(), &copy)
+                .is_err()
+        );
     }
 
     #[test]

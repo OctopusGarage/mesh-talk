@@ -275,7 +275,7 @@ it("retries remembered authorization after a network error without opening Googl
   expect(onConnected).toHaveBeenCalledOnce();
 });
 
-it("keeps the grant connected after forgetting fails and allows retry", async () => {
+it("retires the active connection and retries only grant removal after a forget failure", async () => {
   api.resume.mockResolvedValue(true);
   api.forget.mockRejectedValueOnce(new Error("Could not forget account"));
   const onDisconnected = vi.fn();
@@ -290,12 +290,15 @@ it("keeps the grant connected after forgetting fails and allows retry", async ()
   );
   await click("Disconnect / change Google account");
   expect(host.textContent).toContain("Could not forget account");
-  expect(host.textContent).toContain("Google Drive connected");
-  expect(onDisconnected).not.toHaveBeenCalled();
-  await click("Disconnect / change Google account");
+  expect(host.textContent).not.toContain("Google Drive connected");
+  expect(host.textContent).toContain("Retry removing saved access");
+  expect(onDisconnected).toHaveBeenCalledOnce();
+  await click("Retry");
+  expect(api.forget).toHaveBeenCalledTimes(2);
+  expect(api.resume).toHaveBeenCalledOnce();
   expect(onDisconnected).toHaveBeenCalledOnce();
 });
-it("reports a failed authorization cancellation and releases the sign-in controls", async () => {
+it("keeps authorization owned until failed cancellation is retried successfully", async () => {
   api.connect.mockImplementationOnce(() => new Promise<void>(() => {}));
   api.disconnect.mockRejectedValueOnce(new Error("Cancellation failed"));
   await act(async () =>
@@ -309,6 +312,10 @@ it("reports a failed authorization cancellation and releases the sign-in control
   await click("Connect Google Drive");
   await click("Cancel");
   expect(host.textContent).toContain("Cancellation failed");
+  expect(host.querySelector("button")?.disabled).toBe(true);
+  await click("Cancel");
+  expect(api.disconnect).toHaveBeenCalledTimes(2);
+  expect(host.textContent).not.toContain("Cancellation failed");
   expect(
     [...host.querySelectorAll("button")].find(
       (item) => item.textContent === "Connect Google Drive",
@@ -380,6 +387,7 @@ it.each(["resolve", "reject"] as const)(
         fail = reject;
       }),
     );
+    const onDisconnecting = vi.fn();
     const onDisconnected = vi.fn();
     const onConnected = vi.fn();
     await act(async () =>
@@ -387,6 +395,7 @@ it.each(["resolve", "reject"] as const)(
         createElement(GoogleDriveConnection, {
           connectionId: "old",
           onConnected,
+          onDisconnecting,
           onDisconnected,
         }),
       ),
@@ -399,6 +408,7 @@ it.each(["resolve", "reject"] as const)(
       disconnect.click();
     });
     expect(api.forget).toHaveBeenCalledOnce();
+    expect(onDisconnecting).toHaveBeenCalledOnce();
     await act(async () =>
       root.render(
         createElement(GoogleDriveConnection, {

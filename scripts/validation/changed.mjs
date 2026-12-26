@@ -295,7 +295,6 @@ export async function executePlan(
     ], { cwd: path.resolve(cwd, check.cwd) });
     log(result.output);
   }
-  const prepared = await prepareRust(plan.rust, { cwd, run, log });
   async function execute(program, args, directory, logPath) {
     const started = Date.now();
     if (logPath) log(`Live test output: ${logPath}`);
@@ -304,7 +303,13 @@ export async function executePlan(
     log(`Test execution: ${((Date.now() - started) / 1000).toFixed(1)}s`);
     return result;
   }
-  for (const file of pendingNodeTests(plan)) {
+  const nodeTests = pendingNodeTests(plan);
+  if (nodeTests.includes("services/public-post-office/custody.test.mjs")) {
+    log("Build the shared protocol bindings for public office tests");
+    await execute(process.execPath, ["packages/web-protocol/build-wasm.mjs"], cwd);
+  }
+  const prepared = await prepareRust(plan.rust, { cwd, run, log });
+  for (const file of nodeTests) {
     const result = await execute(
       process.execPath,
       ["--test", "--test-reporter=tap", file],

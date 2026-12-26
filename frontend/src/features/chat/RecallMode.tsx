@@ -45,6 +45,7 @@ export function RecallMode({
   const interactive = useRef(open);
   useEffect(() => {
     interactive.current = open || !!onReadyChange;
+    if (!open) setError(false);
   }, [open, onReadyChange]);
   const lifetime = useRef<{ refresh: () => Promise<void> } | null>(null);
   useEffect(() => {
@@ -109,6 +110,12 @@ export function RecallMode({
       unsubscribe();
     };
   }, [owner, expectedAccount, convId, isChannel, onReadyChange]);
+  const wasOpen = useRef(open);
+  useEffect(() => {
+    if (open && !wasOpen.current && policy?.loading && !refreshing && !failed)
+      void lifetime.current?.refresh();
+    wasOpen.current = open;
+  }, [open, policy?.loading, refreshing, failed]);
   const decide = async (decision: RecallDecision) => {
     const current = lifetime.current;
     if (!policy || busy || refreshing || !current || policy.loading || failed)
@@ -131,18 +138,23 @@ export function RecallMode({
       }
     }
   };
-  const notice = policy?.enabled
+  const lastNotice = policy?.enabled
     ? t(isChannel ? "recallMode.groupWarning" : "recallMode.privateWarning")
     : policy?.confirming
       ? t("recallMode.confirming")
       : policy?.pending
         ? t(policy.incoming ? "recallMode.incoming" : "recallMode.pending")
         : null;
+  const notice =
+    (failed || refreshing || policy?.loading) && lastNotice
+      ? t("recallMode.lastKnown", { notice: lastNotice })
+      : lastNotice;
   const check = failed
     ? t("recallMode.failed")
     : refreshing || !policy || policy.loading
       ? t("recallMode.syncing")
       : null;
+  const dialogCheck = failed ? t("recallMode.retryCheck") : check;
   // Only invitations depend on verification to proceed.
   const label = notice ?? (onReadyChange ? check : null);
   const actions: RecallDecision[] = !policy?.can_manage
@@ -177,17 +189,27 @@ export function RecallMode({
               <Hourglass className="size-4 shrink-0" />
             )}
             {label}
+            {notice && check && (
+              <span className="text-xs font-normal">{check}</span>
+            )}
             <Info className="size-3.5 shrink-0" />
           </button>
         </div>
       )}
-      <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent>
+      <Dialog
+        open={open}
+        onOpenChange={(next) => {
+          if (!busy) onOpenChange(next);
+        }}
+      >
+        <DialogContent closeDisabled={busy}>
           <DialogHeader>
             <DialogTitle>{t("recallMode.title")}</DialogTitle>
             <DialogDescription>
-              {notice ?? check ?? t("recallMode.standard")}
-              {notice && check && <span className="block">{check}</span>}
+              {notice ?? dialogCheck ?? t("recallMode.standard")}
+              {notice && dialogCheck && (
+                <span className="block">{dialogCheck}</span>
+              )}
             </DialogDescription>
           </DialogHeader>
           <p className="text-sm">
@@ -202,7 +224,11 @@ export function RecallMode({
               <h3 className="mb-1 text-sm font-medium">
                 {t("recallMode.history")}
               </h3>
-              <ol className="max-h-32 overflow-y-auto text-xs text-muted-foreground">
+              <ol
+                tabIndex={0}
+                aria-label={t("recallMode.history")}
+                className="max-h-32 overflow-y-auto text-xs text-muted-foreground"
+              >
                 {policy.changes.map(([wall, enabled], index) => (
                   <li className="flex justify-between gap-3 py-1" key={index}>
                     <span>
@@ -220,13 +246,20 @@ export function RecallMode({
             </p>
           )}
           <div className="flex flex-wrap justify-end gap-2">
-            <Button variant="outline" onClick={() => onOpenChange(false)}>
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={() => onOpenChange(false)}
+            >
               {t("common.close")}
             </Button>
             {failed || policy?.loading ? (
               <Button
                 disabled={refreshing || busy}
-                onClick={() => lifetime.current?.refresh()}
+                onClick={() => {
+                  setError(false);
+                  void lifetime.current?.refresh();
+                }}
               >
                 {t("common.retry")}
               </Button>

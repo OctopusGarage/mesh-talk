@@ -414,7 +414,7 @@ async fn outbound_handshakes_are_bounded_and_cancellation_releases_capacity() {
         }
     });
     let mut callers = tokio::task::JoinSet::new();
-    for _ in 0..12 {
+    for _ in 0..session_pool::SHARED_TCP + 4 {
         let alice = alice.clone();
         let expected = DeviceIdentity::generate().public();
         callers.spawn(async move { alice.privacy_dial(addr, &expected).await });
@@ -422,14 +422,14 @@ async fn outbound_handshakes_are_bounded_and_cancellation_releases_capacity() {
     tokio::time::sleep(Duration::from_millis(250)).await;
     assert_eq!(
         accepted.load(Ordering::SeqCst),
-        7,
-        "one shared TCP slot must remain available to inbound traffic"
+        session_pool::SHARED_TCP,
+        "ordinary handshakes must leave chat and receive capacity free"
     );
     callers.abort_all();
     while callers.join_next().await.is_some() {}
     let attempt = tokio::spawn(async move { alice.privacy_dial(addr, &expected).await });
     tokio::time::timeout(Duration::from_secs(1), async {
-        while accepted.load(Ordering::SeqCst) != 8 {
+        while accepted.load(Ordering::SeqCst) != session_pool::SHARED_TCP + 1 {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
@@ -703,7 +703,7 @@ async fn shared_tcp_budget_limits_combined_inbound_and_outbound_and_accepts_afte
         }
     });
     let mut outgoing = tokio::task::JoinSet::new();
-    for _ in 0..7 {
+    for _ in 0..session_pool::SHARED_TCP {
         let alice = alice.clone();
         outgoing.spawn(async move {
             alice
@@ -712,19 +712,51 @@ async fn shared_tcp_budget_limits_combined_inbound_and_outbound_and_accepts_afte
         });
     }
     tokio::time::timeout(Duration::from_secs(1), async {
-        while count.load(Ordering::SeqCst) != 7 {
+        while count.load(Ordering::SeqCst) != session_pool::SHARED_TCP {
             tokio::task::yield_now().await;
         }
     })
     .await
     .unwrap();
-    let first = crate::transport::SecureChannel::connect(
-        TcpStream::connect(inbound).await.unwrap(),
-        &DeviceIdentity::generate(),
-        Some(&alice.identity.public()),
-    )
+    // Keep the ordinary handshakes stalled throughout the reserved
+    // live handshakes. A normal inbound connection must still be admitted.
+    for i in 0..session_pool::CHAT_SEND + session_pool::MAIL_RECEIVE {
+        let mail = i >= session_pool::CHAT_SEND;
+        let alice = alice.clone();
+        outgoing.spawn(async move {
+            let expected = DeviceIdentity::generate().public();
+            if mail {
+                alice
+                    .privacy_dial_with_admission(
+                        target,
+                        &expected,
+                        session_pool::AuthenticationAdmission::Mailbox,
+                    )
+                    .await
+            } else {
+                session_pool::live_chat(alice.privacy_dial(target, &expected)).await
+            }
+        });
+    }
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while count.load(Ordering::SeqCst) != session_pool::MAX_DIRECTION_CONNECTIONS {
+            tokio::task::yield_now().await;
+        }
+    })
     .await
     .unwrap();
+    let mut first = Vec::new();
+    for _ in 0..session_pool::INCOMING {
+        first.push(
+            crate::transport::SecureChannel::connect(
+                TcpStream::connect(inbound).await.unwrap(),
+                &DeviceIdentity::generate(),
+                Some(&alice.identity.public()),
+            )
+            .await
+            .unwrap(),
+        );
+    }
     let expected = alice.identity.public();
     let second = tokio::spawn(async move {
         crate::transport::SecureChannel::connect(
@@ -737,7 +769,7 @@ async fn shared_tcp_budget_limits_combined_inbound_and_outbound_and_accepts_afte
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(
         !second.is_finished(),
-        "seven outbound TCP handshakes plus one authenticated incoming connection exhaust the shared eight-slot budget"
+        "outbound handshakes and authenticated incoming connections exhaust the total budget"
     );
     drop(first);
     let second_channel = tokio::time::timeout(Duration::from_secs(1), second)
@@ -901,6 +933,20 @@ async fn sync_pool_rejects_retired_account_before_new_presence_arrives() {
     );
     assert_eq!(
         count.load(Ordering::SeqCst),
+        1,
+        "a retired session cannot authorize a cached dial without new presence"
+    );
+    // A signed observation for the adopted account permits a new dial. The
+    // listener still presents Bob's retired account and must fail admission.
+    alice.observe_directory_for_test(&crate::discovery::Announce::new_with_account(
+        &bob.identity,
+        &alice.account,
+        "Adopted Bob",
+        addr.port(),
+    ));
+    assert!(alice.privacy_sync_dial(addr, &expected).await.is_err());
+    assert_eq!(
+        count.load(Ordering::SeqCst),
         2,
         "fresh authentication must be attempted"
     );
@@ -960,13 +1006,27 @@ async fn sync_pool_reuses_authenticated_fallback_route_and_mapped_endpoint() {
     let (alice, _) = node(&dir.path().join("alice"));
     let (bob, _) = node(&dir.path().join("bob"));
     let expected = bob.identity.public();
-    let (addr, accepted, server) = counted_sync_peer(bob).await;
+    let (addr, accepted, server) = counted_sync_peer(bob.clone()).await;
+    // The reusable handshake must carry the same certified account and
+    // role as the directory proof. An identity-only socket is ineligible.
+    let proof = bob.signed_announce("Bob", addr.port());
+    bob.configure_privacy(
+        &dir.path().join("bob"),
+        "pw",
+        &proof,
+        Arc::new(DiscoveryVisibility::new(true)),
+    )
+    .unwrap();
     let unused = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let absent = unused.local_addr().unwrap();
     drop(unused);
     // Learn an authenticated route, then actually fall back to it from the
     // unavailable input. Other explicit listener addresses remain independent.
     drop(alice.privacy_dial(addr, &expected).await.unwrap());
+    alice.roster.lock().unwrap().forget(&expected);
+    // Directory presence permits reuse of a learned address without
+    // supplying a fresh direct route that could mask a broken fallback.
+    alice.observe_directory_for_test(&proof);
     let mut warm = alice.privacy_sync_dial(absent, &expected).await.unwrap();
     super::session::request_round(
         &mut warm,
@@ -1046,4 +1106,40 @@ async fn sync_pool_reuses_authenticated_route_after_verified_hint_loses_route_ra
         connections, 1,
         "the completed authenticated route must carry the next sync scope without another Noise handshake"
     );
+}
+
+#[tokio::test]
+async fn peer_socket_limit_rejects_a_fifth_dial_then_recovers_on_drop() {
+    let dir = tempfile::tempdir().unwrap();
+    let (alice, _) = node(&dir.path().join("alice"));
+    let (bob, _) = node(&dir.path().join("bob"));
+    let peer = bob.identity.public();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let pair = || async {
+        tokio::try_join!(alice.privacy_dial(addr, &peer), async {
+            let stream = listener.accept().await.unwrap().0;
+            bob.privacy_accept(stream).await
+        })
+        .unwrap()
+    };
+    let mut held = Vec::new();
+    for _ in 0..4 {
+        held.push(pair().await);
+    }
+    let before = alice.sessions.test_capacity_snapshot();
+    let Err(error) = alice.privacy_dial(addr, &peer).await else {
+        panic!("peer cap bypassed")
+    };
+    assert!(session_pool::local_capacity_busy(&error));
+    assert_eq!(alice.sessions.test_capacity_snapshot(), before);
+    drop(held.pop());
+    held.push(pair().await);
+    drop(held);
+    for node in [alice, bob] {
+        assert_eq!(
+            node.sessions.test_capacity_snapshot().0,
+            session_pool::MAX_TCP_CONNECTIONS
+        );
+    }
 }

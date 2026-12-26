@@ -21,7 +21,7 @@ and appearance data. Export and verification can pause messaging for longer.
 If you choose 2 GiB parts, copy every part into one folder, keep the filenames
 unchanged and open the `.mtbackup` file. Keep the recovery key separately.
 Check the missing counts and open important files on the new computer before
-removing anything from the old one. See [migration limits and space requirements](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/backup-recovery.md#move-to-another-computer).
+removing anything from the old one. See [migration limits and space requirements](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/features/backup-recovery.md#move-to-another-computer).
 
 ## Use Google Drive
 
@@ -48,6 +48,13 @@ Restoring retains the account fingerprint but creates a new device fingerprint. 
 
 ## Know what is excluded
 
+Current backups include the local deletion records known when the backup was
+created. Restore applies those records before importing history, so a linked
+device offering an older copy cannot bring back a matching deleted message.
+A backup taken before you deleted a message can still contain it. Older backup
+formats (schemas 1–5) also lack these local deletion records. See
+[Delete a chat or its history](history.md).
+
 In standard backups, chat photos, videos, files and folders restore as cards, including items sent to yourself. Save any contents you need separately or retain a supported attachment in Favorites. Received peer avatars are included as part of peer profiles.
 
 Backups include Favorites, their titles and notes, and retained Favorite attachments, even if the original chat history was cleared. Expired content stays unavailable. File cards without retained bytes remain visible; the preview reports missing Favorite files separately. Backups made before Favorites backup support contain no Favorites.
@@ -56,4 +63,4 @@ Backups exclude machine settings, device-only UI customizations, pending deliver
 
 ## Further reference
 
-[Complete backup and recovery guide](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/backup-recovery.md)
+[Complete backup and recovery guide](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/features/backup-recovery.md)

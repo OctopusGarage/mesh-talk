@@ -4,9 +4,61 @@ use crate::node::work_observation::reason as work;
 use futures_util::{FutureExt, StreamExt, stream::FuturesUnordered};
 use mesh_talk_protocol::mailbox::{RelayMailbox, watch::MailboxWatchToken};
 
-type Watch = (SecureChannel<TcpStream>, Vec<MailboxWatchToken>);
+type Watch = (SecureChannel<TcpStream>, Box<Observation>);
 const WATCH_REPAIR: Duration = Duration::from_secs(300);
 const LOCAL_REPAIR_COALESCE: Duration = Duration::from_secs(1);
+
+// A completed pass covers at most 64 observed scopes. Keep their exact
+// owners across socket replacement, never a grant to ingest or acknowledge.
+struct Observation {
+    peers: Vec<DrainPeer>,
+    federated: bool,
+    owners: Vec<usize>,
+    tokens: Vec<MailboxWatchToken>,
+    source: u64,
+    repair_at: tokio::time::Instant,
+    changed: Option<u64>,
+}
+
+impl Observation {
+    fn matches(&self, peers: &[DrainPeer], federated: bool) -> bool {
+        self.federated == federated && self.peers == peers
+    }
+
+    // The session already validated token count, order and conversation IDs.
+    // A replacement store, destructive change or equal repair response
+    // requires another full pass. Either mailbox selects the whole peer.
+    fn advance(&mut self, next: Vec<MailboxWatchToken>) {
+        let mut mask = 0u64;
+        for ((old, new), owner) in self.tokens.iter().zip(&next).zip(&self.owners) {
+            if old.store_uuid != new.store_uuid
+                || old.epoch != new.epoch
+                || new.revision < old.revision
+            {
+                mask = 0;
+                break;
+            }
+            if old != new {
+                mask |= 1u64 << owner;
+            }
+        }
+        self.changed = (mask != 0).then_some(mask);
+        self.tokens = next;
+    }
+
+    fn changed_peers(&self, source: u64, now: tokio::time::Instant) -> Option<u64> {
+        self.changed
+            .filter(|_| self.source == source && now < self.repair_at)
+    }
+}
+
+fn selected_turns(
+    batch: std::ops::Range<usize>,
+    peers: usize,
+    changed: Option<u64>,
+) -> impl Iterator<Item = usize> {
+    batch.filter(move |turn| changed.is_none_or(|mask| mask & (1u64 << (turn % peers)) != 0))
+}
 
 enum Completion {
     Drain {
@@ -15,6 +67,7 @@ enum Completion {
         retry_watch: Option<Duration>,
     },
     Watch(Option<Watch>),
+    Repair,
 }
 
 impl Node {
@@ -52,28 +105,41 @@ impl Node {
     fn receive_watch_scopes(
         &self,
         po: &PeerRecord,
-        peers: &[crate::discovery::Announce],
-    ) -> Option<Vec<ConversationId>> {
-        let federated = self.bridge_directory_allowed();
+        peers: &[DrainPeer],
+        federated: bool,
+    ) -> Option<(Vec<ConversationId>, Vec<usize>)> {
         if peers.is_empty() || peers.len() > if federated { 32 } else { 64 } {
             return None;
         }
         let mut scopes = Vec::new();
-        for peer in peers {
-            let other = peer.public();
-            scopes.push(RelayMailbox::derive_id(&self.identity, &other, Some(&po.public)).ok()?);
+        for (index, peer) in peers.iter().enumerate() {
+            if peer.history_only && !federated {
+                return None;
+            }
+            let other = &peer.public;
+            if !peer.history_only {
+                scopes.push((
+                    RelayMailbox::derive_id(&self.identity, other, Some(&po.public)).ok()?,
+                    index,
+                ));
+            }
             if federated {
-                scopes.push(RelayMailbox::derive_id(&self.identity, &other, None).ok()?);
+                scopes.push((
+                    RelayMailbox::derive_id(&self.identity, other, None).ok()?,
+                    index,
+                ));
             }
         }
-        scopes.sort_unstable_by_key(|conversation| *conversation.as_bytes());
-        scopes.dedup();
-        Some(scopes)
+        scopes.sort_unstable_by_key(|(conversation, _)| *conversation.as_bytes());
+        if scopes.is_empty() || scopes.windows(2).any(|w| w[0].0 == w[1].0) {
+            return None;
+        }
+        Some(scopes.into_iter().unzip())
     }
 
     async fn drain_with_watch(
         &self,
-        po: &PeerRecord,
+        po: PeerRecord,
         try_watch: bool,
         mut watch: Option<Watch>,
     ) -> Completion {
@@ -81,10 +147,16 @@ impl Node {
         if self.cached_peer_snapshot_async().await.is_err() {
             log::warn!("verified discovery cache update failed");
         }
+        let source = self.storage.database().source_epoch();
         let (peers, pending) = self.post_office_drain_peers();
+        let federated = self.bridge_directory_allowed();
         // A partial scope cannot establish quietness. Drain current peers now
         // and let the existing drain deadline revisit missing authority.
-        if pending {
+        if pending
+            || watch
+                .as_ref()
+                .is_some_and(|(_, state)| !state.matches(&peers, federated))
+        {
             watch = None;
         }
         if peers.is_empty() {
@@ -98,30 +170,38 @@ impl Node {
         let mut retry_watch = None;
         let mut legacy_channel = None;
         if !pending && watch.is_none() && try_watch {
-            if let Some(scopes) = self.receive_watch_scopes(po, &peers) {
-                let observed = tokio::time::timeout(
-                    super::super::delivery_runtime::RELAY_EXCHANGE_TIMEOUT,
-                    async {
-                        let mut channel = self.privacy_watch_dial(po.addr, &po.public).await?;
-                        if !super::super::session::mailbox_watch::negotiate(&mut channel).await? {
-                            // Explicit legacy support stays on this authenticated
-                            // connection. Transfer actual capacity before using it
-                            // as an ordinary sequential exchange; no second dial.
-                            channel
-                                .retain_connection_permits(self.sessions.receive_outbound().await?);
-                            return Ok((None, Some(channel)));
-                        }
-                        let tokens =
-                            super::super::session::mailbox_watch::observe(&mut channel, &scopes)
-                                .await?;
-                        Ok::<_, SessionError>((Some((channel, tokens)), None))
-                    },
-                )
+            if let Some((scopes, owners)) = self.receive_watch_scopes(&po, &peers, federated) {
+                let observed = tokio::time::timeout(self.mailbox_exchange_budget(&po), async {
+                    let mut channel = self.privacy_watch_dial(po.addr, &po.public).await?;
+                    if !super::super::session::mailbox_watch::negotiate(&mut channel).await? {
+                        // Explicit legacy support stays on this authenticated
+                        // connection. Transfer actual capacity before using it
+                        // as an ordinary sequential exchange; no second dial.
+                        channel.retain_connection_permits(self.sessions.receive_outbound().await?);
+                        return Ok((None, Some(channel)));
+                    }
+                    let tokens =
+                        super::super::session::mailbox_watch::observe(&mut channel, &scopes)
+                            .await?;
+                    Ok::<_, SessionError>((Some((channel, tokens)), None))
+                })
                 .await;
                 match observed {
                     Ok(Ok((Some(current), _))) => {
                         self.observe_mailbox_work(work::RECEIVE_NEGOTIATE_SUPPORTED, None);
-                        watch = Some(current);
+                        let (channel, tokens) = current;
+                        watch = Some((
+                            channel,
+                            Box::new(Observation {
+                                peers: peers.clone(),
+                                federated,
+                                owners,
+                                tokens,
+                                source,
+                                repair_at: tokio::time::Instant::now() + WATCH_REPAIR,
+                                changed: None,
+                            }),
+                        ));
                     }
                     Ok(Ok((None, channel))) => {
                         self.observe_mailbox_work(work::RECEIVE_NEGOTIATE_LEGACY, None);
@@ -145,14 +225,37 @@ impl Node {
             drop(channel);
             tokens
         });
-        // Observe BEFORE draining. Every captured peer gets a bounded turn before
-        // quiet admission; a shared rotating cursor alone is not full coverage.
-        for _ in 0..peers.len().div_ceil(8) {
-            if !self
-                .drain_one_post_office_with_channel(po, &peers, legacy_channel.take())
+        // Only a complete pass can supply a baseline. Keep the original cursor
+        // coordinates so interruptions still rotate fairly across the full set.
+        let changed = observed
+            .as_ref()
+            .and_then(|state| state.changed_peers(source, tokio::time::Instant::now()));
+        #[cfg(test)]
+        if let Some(mask) = changed {
+            self.trace_account_client(&po.public, || {
+                format!(
+                    "watch_delta selected={} total={}",
+                    mask.count_ones(),
+                    peers.len()
+                )
+            });
+        }
+        if changed.is_some() {
+            crate::storage::work_summary::activity(
+                crate::storage::work_summary::Activity::WatchDelta,
+            );
+        }
+        for batch in self.drain_batches(&po.public.user_id(), peers.len()) {
+            let mut batch = selected_turns(batch, peers.len(), changed).peekable();
+            if batch.peek().is_none() {
+                continue;
+            }
+            if let Some(reason) = self
+                .drain_one_post_office_with_channel(&po, &peers, batch, legacy_channel.take(), true)
                 .await
+                .watch_interruption()
             {
-                self.observe_mailbox_work(work::RECEIVE_DRAIN_FAILED, None);
+                self.observe_mailbox_work(reason, None);
                 return Completion::Drain {
                     result: Some(false),
                     watch: None,
@@ -160,19 +263,21 @@ impl Node {
                 };
             }
         }
-        if let Some(tokens) = observed {
+        if let Some(mut state) = observed {
+            if changed.is_none() {
+                state.source = source;
+                state.changed = None;
+                state.repair_at = tokio::time::Instant::now() + WATCH_REPAIR;
+            }
             #[cfg(test)]
             self.trace_account_client(&po.public, || "mailbox_watch_rearming".into());
-            let rearmed = tokio::time::timeout(
-                super::super::delivery_runtime::RELAY_EXCHANGE_TIMEOUT,
-                async {
-                    let mut channel = self.privacy_watch_dial(po.addr, &po.public).await?;
-                    if !super::super::session::mailbox_watch::negotiate(&mut channel).await? {
-                        return Err(SessionError::ResourceUnavailable);
-                    }
-                    Ok::<_, SessionError>((channel, tokens))
-                },
-            )
+            let rearmed = tokio::time::timeout(self.mailbox_exchange_budget(&po), async {
+                let mut channel = self.privacy_watch_dial(po.addr, &po.public).await?;
+                if !super::super::session::mailbox_watch::negotiate(&mut channel).await? {
+                    return Err(SessionError::ResourceUnavailable);
+                }
+                Ok::<_, SessionError>((channel, state))
+            })
             .await;
             match rearmed {
                 Ok(Ok(current)) => {
@@ -195,6 +300,11 @@ impl Node {
 
     pub(super) async fn run_watched_post_office_drains(self: Arc<Self>) {
         let mut network = self.network_changes.subscribe();
+        let mut members = self
+            .account_devices
+            .lock()
+            .expect("account devices")
+            .subscribe_membership_changes();
         let mut roster = self
             .roster
             .lock()
@@ -244,16 +354,14 @@ impl Node {
                     active.push(key.clone());
                     let (abort, registration) = futures_util::future::AbortHandle::new_pair();
                     cancellations.push((key.clone(), abort));
-                    let node = &self;
+                    // Own the peer in the drain so the queue can box the abortable
+                    // attempt directly, without another large async frame.
                     attempts.push(
-                        async move {
-                            let result = futures_util::future::Abortable::new(
-                                node.drain_with_watch(&po, try_watch, watch),
-                                registration,
-                            )
-                            .await;
-                            (key, result)
-                        }
+                        futures_util::future::Abortable::new(
+                            self.drain_with_watch(po, try_watch, watch),
+                            registration,
+                        )
+                        .map(move |result| (key, result))
                         .boxed(),
                     );
                 }
@@ -287,28 +395,39 @@ impl Node {
                                         retry_watch.retain(|(k,_)| k != &key);
                                         retry_watch.push((key.clone(), tokio::time::Instant::now()+delay));
                                     }
-                                    if let Some((mut channel, tokens)) = watch {
+                                    if let Some((mut channel, mut state)) = watch {
                                         watching.push(key.clone());
                                         let (abort, registration) = futures_util::future::AbortHandle::new_pair();
                                         cancellations.push((key.clone(), abort));
                                         let node = &self;
                                         attempts.push(async move {
                                             let wait = async {
-                                                match tokio::time::timeout(WATCH_REPAIR+Duration::from_secs(10), super::super::session::mailbox_watch::wait(&mut channel, &tokens)).await {
+                                                // Repeated changes cannot renew the full-repair deadline.
+                                                let deadline = if state.changed.is_some() {
+                                                    state.repair_at
+                                                } else {
+                                                    state.repair_at + Duration::from_secs(10)
+                                                };
+                                                match tokio::time::timeout_at(deadline, super::super::session::mailbox_watch::wait(&mut channel, &state.tokens)).await {
                                                     Ok(Ok(next)) => {
-                                                        node.observe_mailbox_work(if next == tokens { work::RECEIVE_WAIT_EQUAL } else { work::RECEIVE_WAIT_CHANGED }, None);
-                                                        Some((channel, next))
+                                                        node.observe_mailbox_work(if next == state.tokens { work::RECEIVE_WAIT_EQUAL } else { work::RECEIVE_WAIT_CHANGED }, None);
+                                                        state.advance(next);
+                                                        Completion::Watch(Some((channel, state)))
                                                     },
+                                                    Err(_) if state.changed.is_some() => Completion::Repair,
                                                     _ => {
                                                         node.observe_mailbox_work(work::RECEIVE_WAIT_ERROR, None);
-                                                        None
+                                                        Completion::Watch(None)
                                                     },
                                                 }
                                             };
-                                            let result = futures_util::future::Abortable::new(wait, registration).await.map(Completion::Watch);
+                                            let result = futures_util::future::Abortable::new(wait, registration).await;
                                             (key, result)
                                         }.boxed());
                                     }
+                                }
+                                Ok(Completion::Repair) => {
+                                    schedule.due.retain(|(k,_)| k != &key);
                                 }
                                 Ok(Completion::Watch(watch)) => {
                                     schedule.due.retain(|(k,_)| k != &key);
@@ -330,6 +449,10 @@ impl Node {
                         }
                     }
                     _ = tokio::time::sleep_until(wake) => {}
+                    changed = members.changed() => {
+                        if changed.is_err() { return; }
+                        break;
+                    },
                     _ = self.post_office_receive_notify.notified() => {
                         self.observe_mailbox_work(work::RECEIVE_EXPLICIT_RESTART, None);
                         break;
@@ -414,6 +537,125 @@ mod tests {
     };
 
     #[test]
+    fn watch_deltas_preserve_scope_owners_and_never_extend_full_repair() {
+        let now = tokio::time::Instant::now();
+        let peers: Vec<_> = (0..3)
+            .map(|i| DrainPeer {
+                public: DeviceIdentity::generate().public(),
+                history_only: i == 2,
+            })
+            .collect();
+        let mut state = Observation {
+            peers: peers.clone(),
+            federated: true,
+            owners: vec![1, 0, 2, 1, 0],
+            tokens: (0..5)
+                .map(|i| MailboxWatchToken {
+                    store_uuid: [1; 16],
+                    conversation: ConversationId::new([i; 32]),
+                    epoch: 0,
+                    first_seen: None,
+                    revision: 1,
+                })
+                .collect(),
+            source: 5,
+            repair_at: now + WATCH_REPAIR,
+            changed: None,
+        };
+        assert!(state.matches(&peers, true));
+        assert!(!state.matches(&peers, false));
+        assert!(!state.matches(&peers[..2], true));
+        let mut replaced = peers.clone();
+        replaced[2].history_only = false;
+        assert!(!state.matches(&replaced, true));
+        assert_eq!(state.changed_peers(5, now), None);
+        let mut next = state.tokens.clone();
+        next[0].revision += 1;
+        next[3].first_seen = Some(7);
+        state.advance(next);
+        let mask = state.changed_peers(5, now);
+        assert_eq!(selected_turns(2..5, 3, mask).collect::<Vec<_>>(), vec![4]);
+        assert_eq!(state.changed_peers(6, now), None);
+        let mut next = state.tokens.clone();
+        next[2].revision += 1;
+        next[1].revision += 1;
+        state.advance(next);
+        assert_eq!(state.changed_peers(5, now), Some(5));
+        assert_eq!(state.changed_peers(5, now + WATCH_REPAIR), None);
+        state.advance(state.tokens.clone());
+        assert_eq!(state.changed_peers(5, now), None);
+        for change in 0..3 {
+            let mut next = state.tokens.clone();
+            next[0].revision += 1;
+            match change {
+                0 => next[4].store_uuid = [3; 16],
+                1 => next[4].epoch += 1,
+                _ => next[4].revision = 0,
+            }
+            state.advance(next);
+            assert_eq!(state.changed_peers(5, now), None);
+        }
+        assert_eq!(
+            selected_turns(60..68, 64, Some(1 << 63)).collect::<Vec<_>>(),
+            vec![63]
+        );
+        assert_eq!(selected_turns(250..257, 257, None).count(), 7);
+    }
+
+    #[test]
+    fn fairness_yield_interrupts_watch_without_masking_prior_errors() {
+        assert_eq!(DrainBatchOutcome::Complete.watch_interruption(), None);
+        assert_eq!(
+            DrainBatchOutcome::interrupted_by_limit(true).watch_interruption(),
+            Some(work::RECEIVE_DRAIN_YIELDED)
+        );
+        for outcome in [
+            DrainBatchOutcome::Failed,
+            DrainBatchOutcome::interrupted_by_limit(false),
+        ] {
+            assert_eq!(
+                outcome.watch_interruption(),
+                Some(work::RECEIVE_DRAIN_FAILED)
+            );
+        }
+    }
+
+    #[test]
+    fn watched_drain_freezes_start_and_never_wraps_a_partial_batch_twice() {
+        let root = tempfile::tempdir().unwrap();
+        let peer = Announce::new_with_account(
+            &DeviceIdentity::generate(),
+            &Account::generate(),
+            "Peer",
+            9,
+        );
+        let (node, _, _) = super::super::super::test_support::node_with_files(
+            root.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &peer,
+        );
+        for n in [0, 1, 7, 8, 9, 15, 16, 17, 257] {
+            node.relay_drain_cursor
+                .lock()
+                .unwrap()
+                .insert("relay".into(), 7);
+            let mut batches = node.drain_batches("relay", n);
+            let mut turns = Vec::new();
+            for batch in &mut batches {
+                assert!((1..=8).contains(&batch.len()));
+                turns.extend(batch.map(|i| i % n));
+                // Simulate a concurrent foreground drain changing the next pass.
+                node.relay_drain_cursor
+                    .lock()
+                    .unwrap()
+                    .insert("relay".into(), 2);
+            }
+            assert_eq!(turns, (0..n).map(|i| (7 + i) % n).collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
     fn failed_relay_retains_its_deadline_while_modern_watches_park() {
         let root = tempfile::tempdir().unwrap();
         let peer = Announce::new_with_account(
@@ -436,6 +678,18 @@ mod tests {
             .update(&proof, "127.0.0.1".parse().unwrap(), &node.user_id());
         let candidates = node.post_office_drain_candidates();
         assert_eq!(candidates.len(), 1);
+        // A fast exchange must not hide a more recent slow handshake from
+        // watch negotiation, drain and rearm. Neither sample changes retry due.
+        let po = &candidates[0];
+        let fast = Duration::from_millis(25);
+        node.sessions.control_succeeded(&po.public, po.addr, fast);
+        assert_eq!(node.mailbox_exchange_budget(po), Duration::from_secs(5));
+        node.sessions
+            .authentication_succeeded(&po.public, po.addr, Duration::from_secs(8));
+        assert_eq!(node.mailbox_exchange_budget(po), Duration::from_secs(30));
+        node.sessions.control_succeeded(&po.public, po.addr, fast);
+        assert_eq!(node.mailbox_exchange_budget(po), Duration::from_secs(5));
+        assert!(node.relay_retry_due(&po.public));
         let now = tokio::time::Instant::now();
         let key = node.drain_key(&candidates[0]);
         assert_eq!(

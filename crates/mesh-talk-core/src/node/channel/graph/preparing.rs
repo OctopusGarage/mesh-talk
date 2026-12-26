@@ -11,7 +11,11 @@ use crate::{
     storage::profile::context::ProfileStorage,
 };
 use rusqlite::{Connection, OptionalExtension, params};
-use std::{borrow::Cow, cell::Cell, sync::Arc};
+use std::{
+    borrow::Cow,
+    cell::{Cell, RefCell},
+    sync::Arc,
+};
 
 const SCHEMA: &str = "
 CREATE TABLE channel_decision_work(job BLOB NOT NULL CHECK(length(job)=16),channel BLOB NOT NULL CHECK(length(channel)=32),event BLOB NOT NULL CHECK(length(event)=32),source_job BLOB NOT NULL CHECK(length(source_job)=16),revision INTEGER NOT NULL CHECK(revision>=0),selection BLOB CHECK(selection IS NULL OR length(selection)=16),child BLOB CHECK(child IS NULL OR length(child)=32),ancestor BLOB CHECK(ancestor IS NULL OR length(ancestor)=32),retired INTEGER NOT NULL CHECK(retired IN(0,1)),PRIMARY KEY(job,channel)) WITHOUT ROWID;
@@ -49,6 +53,16 @@ struct DecisionRow {
     retired: bool,
 }
 type PredicateAnswer = Option<(Option<Vec<u8>>, Option<bool>)>;
+// Private to one header reduction. Only a suspended reduction needs SQL
+// answers on its next turn. Keys outside these limits use the durable path.
+const MAX_REPLAY_ANSWERS: usize = 8;
+const MAX_REPLAY_KEY_BYTES: usize = 160;
+struct ReplayAnswer {
+    key: Vec<u8>,
+    after: Option<Vec<u8>>,
+    answer: Option<bool>,
+}
+
 pub(in crate::node) struct PreparingGraph<'a> {
     profile: Arc<ProfileStorage>,
     repository: &'a EventRepository,
@@ -61,6 +75,7 @@ pub(in crate::node) struct PreparingGraph<'a> {
     work: Cell<PreparationStep>,
     pending: Cell<bool>,
     network_prefix: bool,
+    replay: Option<RefCell<Vec<ReplayAnswer>>>,
 }
 impl<'a> PreparingGraph<'a> {
     pub(in crate::node) fn open(
@@ -92,6 +107,7 @@ impl<'a> PreparingGraph<'a> {
             work: Cell::new(PreparationStep::default()),
             pending: Cell::new(false),
             network_prefix: false,
+            replay: None,
         })
     }
     /// The network owner separately validates its immutable rank prefix and
@@ -106,6 +122,45 @@ impl<'a> PreparingGraph<'a> {
         graph.network_prefix = true;
         Ok(graph)
     }
+    pub(in crate::node) fn for_replay(mut self) -> Self {
+        self.replay = Some(RefCell::new(Vec::new()));
+        self
+    }
+
+    fn write_answer_on(
+        &self,
+        c: &Connection,
+        key: &[u8],
+        after: Option<&[u8]>,
+        answer: Option<bool>,
+    ) -> Result<(), LogError> {
+        c.execute("INSERT INTO channel_decision_answers VALUES(?1,?2,?3,?4,?5)
+            ON CONFLICT(job,channel,key) DO UPDATE SET after_key=excluded.after_key,answer=excluded.answer",
+            params![self.job.as_slice(),self.channel.as_bytes().as_slice(),key,after,answer])?;
+        Ok(())
+    }
+
+    /// Persist the last fully examined key of each predicate before yielding.
+    /// A successful reduction retires the decision in its checkpoint instead.
+    pub(in crate::node) fn suspend_if_pending(&self) -> Result<bool, LogError> {
+        if !self.pending() {
+            return Ok(false);
+        }
+        if let Some(buffer) = &self.replay
+            && !buffer.borrow().is_empty()
+        {
+            self.profile.database().transaction(|c| {
+                self.guard(c)?;
+                for row in buffer.borrow().iter() {
+                    self.write_answer_on(c, &row.key, row.after.as_deref(), row.answer)?;
+                }
+                Ok(())
+            })?;
+            buffer.borrow_mut().clear();
+        }
+        Ok(true)
+    }
+
     fn source_guard(&self, c: &Connection) -> Result<(), LogError> {
         if self.network_prefix {
             return super::require_source_prefix_on(
@@ -159,8 +214,16 @@ impl<'a> PreparingGraph<'a> {
                     let n=c.execute("DELETE FROM channel_decision_answers WHERE job=?1 AND channel=?2 AND key IN(SELECT key FROM channel_decision_answers WHERE job=?1 AND channel=?2 LIMIT ?3)",params![self.job.as_slice(),self.channel.as_bytes().as_slice(),i64::try_from(limit).map_err(|_|LogError::InvalidPageBudget)?])?;
                     let replaced=n<limit;
                     if replaced {
-                        c.execute("DELETE FROM channel_decision_work WHERE job=?1 AND channel=?2",params![self.job.as_slice(),self.channel.as_bytes().as_slice()])?;
-                        c.execute("INSERT INTO channel_decision_work VALUES(?1,?2,?3,?4,?5,NULL,NULL,NULL,0)",params![self.job.as_slice(),self.channel.as_bytes().as_slice(),self.event.as_bytes().as_slice(),self.source_job.as_slice(),self.revision])?;
+                        // The exact old row was checked under this transaction.
+                        // Reset every decision field without replacing the job key.
+                        let changed = c.execute(
+                            "UPDATE channel_decision_work SET event=?3,source_job=?4,revision=?5,
+                             selection=NULL,child=NULL,ancestor=NULL,retired=0 WHERE job=?1 AND channel=?2",
+                            params![self.job.as_slice(),self.channel.as_bytes().as_slice(),self.event.as_bytes().as_slice(),self.source_job.as_slice(),self.revision],
+                        )?;
+                        if changed != 1 {
+                            return Err(LogError::StaleCursor);
+                        }
                     }
                     Ok((n+usize::from(replaced),replaced))
                 })?;
@@ -286,7 +349,14 @@ impl<'a> PreparingGraph<'a> {
         Ok(())
     }
     fn answer(&self, key: &[u8]) -> Result<PredicateAnswer, LogError> {
-        self.profile.database().read(|c| {self.guard(c)?;c.query_row("SELECT after_key,answer FROM channel_decision_answers WHERE job=?1 AND channel=?2 AND key=?3",params![self.job.as_slice(),self.channel.as_bytes().as_slice(),key],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(Into::into)})
+        self.profile.database().read(|c| {
+            self.guard(c)?;
+            if let Some(buffer) = &self.replay
+                && let Some(row) = buffer.borrow().iter().find(|row| row.key == key)
+            {
+                return Ok(Some((row.after.clone(), row.answer)));
+            }
+            c.query_row("SELECT after_key,answer FROM channel_decision_answers WHERE job=?1 AND channel=?2 AND key=?3",params![self.job.as_slice(),self.channel.as_bytes().as_slice(),key],|r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(Into::into)})
     }
 }
 impl AuthorityGraph for PreparingGraph<'_> {
@@ -371,7 +441,34 @@ impl AuthorityGraph for PreparingGraph<'_> {
         if self.pending() {
             return Ok(());
         }
-        self.profile.database().transaction(|c| {self.guard(c)?;c.execute("INSERT INTO channel_decision_answers VALUES(?1,?2,?3,?4,?5) ON CONFLICT(job,channel,key) DO UPDATE SET after_key=excluded.after_key,answer=excluded.answer",params![self.job.as_slice(),self.channel.as_bytes().as_slice(),key,after,answer])?;Ok(())})
+        if let Some(buffer) = &self.replay {
+            let index = buffer.borrow().iter().position(|row| row.key == key);
+            if key.len().saturating_add(after.map_or(0, <[u8]>::len)) <= MAX_REPLAY_KEY_BYTES
+                && (index.is_some() || buffer.borrow().len() < MAX_REPLAY_ANSWERS)
+            {
+                self.profile.database().read(|c| self.guard(c))?;
+                let row = ReplayAnswer {
+                    key: key.to_vec(),
+                    after: after.map(<[u8]>::to_vec),
+                    answer,
+                };
+                if let Some(i) = index {
+                    buffer.borrow_mut()[i] = row;
+                } else {
+                    buffer.borrow_mut().push(row);
+                }
+                return Ok(());
+            }
+            // A growing cursor can cross the in-memory bound. Never replay its
+            // earlier staged cursor over the new durable value.
+            if let Some(i) = index {
+                buffer.borrow_mut().swap_remove(i);
+            }
+        }
+        self.profile.database().transaction(|c| {
+            self.guard(c)?;
+            self.write_answer_on(c, key, after, answer)
+        })
     }
     fn admit_fact(&self, bytes: usize) -> Result<bool, LogError> {
         if self.pending() {

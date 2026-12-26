@@ -3,9 +3,1011 @@
 Use this log to recover conclusions from discussions, implementation and
 verification when they affect future work.
 
+This is a provenance log, not a second requirements manual. Current normative
+behavior belongs to the owning architecture, network, performance, feature, or
+module guide. Keep decision entries concise, preserve their headings for
+existing references, and link to the current owner when an entry explains a
+rule maintained elsewhere. Long-term, difficult-to-reverse trade-offs may also
+have an ADR in `docs/adr/`.
+
+See the [ADR index](adr/README.md) for the small set of decisions promoted to
+long-term records.
+
+## Retry an interrupted Directory page once
+
+A lost v4 session can hide a newly published inventory from a current sibling
+for the entire legacy cooldown. Keep one bounded retry on the dedicated
+[Directory cursor](performance-requirements.md#bound-recovery-after-scoped-changes).
+Mixed-version probes retain their existing fallback order.
+
+## Distinguish Wake acknowledgement from Control eligibility
+
+An authenticated Wake can arrive while the requester is still cooling down.
+The [Control fixtures](ai-coding-reliability.md) observe scheduler readiness
+within the operation deadline and track interrupted pages by peer and lane.
+
+## Keep first recovery within the active operation
+
+A shared admission turn can briefly hide available session capacity. Let
+group repair queue behind that turn within its peer deadline. For attachment
+downloads, only new demand advances the first repair. Keep both bounds with
+the [recovery budgets](performance-requirements.md#bound-recovery-after-scoped-changes).
+
+## Preserve local admission deadlines during group recovery
+
+A peer deferred for local capacity can become eligible before an unrelated
+failed-group sweep. Keep the earlier deadline on the existing recovery
+worker and retain the member's own backoff. See the
+[recovery budgets](performance-requirements.md#bound-recovery-after-scoped-changes).
+
+## Bound the round trips for existing mailbox copies
+
+On an active publication, a client can check several previously selected
+single-part wrappers on the same TCP connection before reading replies.
+Keep exact custody and canonical progress separate. See the
+[mailbox exchange contract](network-design-reference.md#incremental-opaque-mailbox-synchronization).
+
+## Bound additional indexed relay capacity to ciphertext
+
+Permit a dedicated office build to reserve more headroom for encrypted
+mail without increasing event count, expiry, slack or the plaintext lease
+limit. Keep the default unchanged. See the
+[headless resource checks](performance-requirements.md#headless-post-office-nodes).
+
+## Let relay-only delivery start crossing offices during publication
+
+For a targeted send, publishing office-local history first delayed the only
+copy that can reach another office. Use [route-aware mailbox ordering](network-design-reference.md#incremental-opaque-mailbox-synchronization)
+within the existing worker. Dispatch a selected federated target ahead of
+cold history without moving the canonical resume position. When the recipient registers directly at a
+different office, [give its upload a bounded chance to finish](network-design-reference.md#c-relay-preference-failover-and-partitions)
+even if a closer office confirms custody first. Extend this window only
+from recent successful route evidence, never from a timeout penalty. In [federation](network/post-office-federation.md),
+give one recent local mismatch an early turn without advancing the fair cursor.
+Keep [scoped send status](features/bot-integrations.md#send-retry-and-inspect-acceptance)
+separate from both local acceptance and post-office custody.
+
+## Bound Linux browser partitions without extending deadlines
+
+Four round-robin Chromium partitions left only 46 seconds for a group voice
+journey previously measured at 53 seconds, with another case still queued.
+Use five Linux partitions from the [shared CLI inventory](ci-maintenance.md)
+and one worker per partition. Firefox uses two workers in its Linux job after
+serial execution reached only 110 of 111 cases. Keep zero retries, the original
+job deadlines and complete coverage and report collection.
+
+## Bound local admission retries for mandatory group inventory
+
+Two consecutive authentication reservations could push the first inventory
+page past the five-second wake window even after group access arrived. Allow
+one additional early attempt on the existing directory cursor. Keep optional
+pages, remote errors and sustained contention on their existing schedules.
+See the [admission regression](ai-coding-reliability.md).
+
+## Keep preference admission within the policy change window
+
+When Appearance is enabled with History off, one local capacity rejection
+could consume the entire five-second observation window. Give that peer one
+500 ms retry on the existing history scheduler. Repeated pressure retains
+the five-second delay. Ordinary history and remote failures keep their budgets.
+
+## Isolate delivery control scheduling state
+
+Keep control-work keys, route snapshots, task ownership and retry completion
+state in `node/delivery_runtime/delivery_control.rs`. The delivery runtime
+continues to own network authorization, durable delivery and file transfer.
+This boundary lets scheduling changes evolve without widening the transport or
+storage interfaces. Core compilation is the minimum regression check for the
+parent-child ownership contract.
+
+## Centralize client compatibility guidance
+
+Protocol capability failures use the stable `compatibility` command error and a
+shared renderer reason model. Feature modules surface the same compatibility
+notice with recovery actions appropriate to the operation. Account group
+creation authenticates all targets once inside the core's shared deadline.
+A missing route or an unanswered handshake cannot establish an old client.
+Only an authenticated incompatible reply warrants version guidance. Never
+attribute a batch failure to every selected account. Session observations
+are advisory and successful creation clears them for the selected accounts.
+The chat expiry scheduler removes observations after ten minutes even without
+roster events. Replacing the local identity clears observations and notices.
+New features must add their capability requirement to the shared model and provide an
+explicit oldest-supported-client regression before blocking or downgrading an
+operation. History paging rejection uses the same notice and update path, so
+legacy peers receive upgrade guidance instead of an unexplained terminal state.
+
+## Isolate session wire compatibility from reconciliation state
+
+Keep versioned encoding, attachment tags, file request/response validation and
+bounded `have` framing in `node/session/session_protocol.rs`. The session
+module retains the reconciliation state machine and round orchestration. This
+keeps wire compatibility changes local while preserving the existing node-local
+API and strict decoding behavior.
+
+## Bound replica repair to two distinct holders
+
+The content source rotation tracks holder eligibility across retries. Drive
+may read one adjacent segment ahead while the head is in flight. Only the
+ordered verifier can advance the partial file. Dropping the repair drops
+both requests. Compare only concurrent full segments after both authenticate.
+Reserve a slower holder for a bounded number of verified advances and use it
+immediately if the active set fails. Keep timing decisions local to the repair.
+See [resumable repair](features/mesh-drive.md#resumable-repair).
+
+## Checkpoint the ordered digest for replica retries
+
+Foundation owns the in-memory stream checkpoint. Drive authenticates complete
+frames against a tentative digest and restores the accepted prefix on any
+segment failure. A checkpoint never replaces rechecking a saved partial file
+or matching the final digest. See [resumable repair](features/mesh-drive.md#resumable-repair).
+
+## Share only the durable part of repeated consent reads
+
+Qualify the last manifest decision under the current participant owner and
+the same committed database source. Never retain a combined authorization
+result across network operations. Read the policy generation and latest
+explicit action under one current owner guard per offer.
+Revalidate the generation when replacing a publication.
+Keep each database admission observable.
+See [performance requirements](performance-requirements.md).
+
+## Separate legacy custody migration from live holder checks
+
+A complete journal revision with a signed head for every mapped observation
+needs no further projection wake. Continue observing projections while any
+row lacks a scope or complete head. Keep rotating repair independent and
+validate current bytes on live observations. Coverage cannot grant custody.
+See [performance requirements](performance-requirements.md).
+
+## Keep document locator batches private to account open
+
+The media index can resolve a bounded page of filenames while the account
+document store is unpublished. Each body still requires filesystem and
+integrity checks. Restore history floors from the same verified bytes.
+Live reads select again so replacements and damage remain observable.
+See [performance requirements](performance-requirements.md).
+
+## Share identity mechanisms while preserving application domains
+
+Keep one compile-time identity profile per wire protocol. Foundation computes
+the IDs and certificate input. Mesh Talk retains its existing prefixes and
+rejects foreign certificates. Built-in services reuse the node's admission
+and discovery paths. A valid signature or route alone cannot authorize a
+resource. See [SDK ownership](architecture/sdk-business-boundary.md).
+
+Bind the participant certificate to both keys of the authenticated session.
+Capture a feature lease at dispatch for cancellable requests. Re-enabling
+a service admits new requests without reviving old ones. Pass a
+[read-only resource handle](architecture/module-boundaries.md#built-in-resource-services)
+to each trusted consumer. Bind catalog subscriptions and page requests to
+that same activation. Keep network and publication authority with the node.
+Carry that activation through body retrieval and retries. A Drive transfer
+also requires the host guard at publication, including after source fallback.
+
+## Bound Drive custody by service and device
+
+Keep two library slots. Serialize quota scans, reads, writes and removal per
+authenticated device. Reserve outstanding upload suffixes across devices
+before checking free space. Only a pre-body busy response permits automatic
+retry. Keep the original transfer deadline and authorization checks.
+See [standalone storage](features/mesh-drive.md#standalone-storage).
+
+## Verify Drive byte streams independently of transport framing
+
+Foundation checks declared length and SHA-256 across arbitrary splits, including
+replayed prefixes. Drive owns framing, decryption and permission checks. The
+office acknowledges custody only after the verified file is durably published.
+
+## Bound local compiler memory across independent builds
+
+Cargo jobs apply to one invocation. Independent target directories can still
+run several multi-gigabyte compilers at once. Share two [compiler slots](development/build-retention.md#compiler-memory-budget)
+per macOS user for managed builds. Tie each slot to the compiler lifetime
+so cancelled jobs release capacity without manual recovery.
+
+## Coordinate playback through durable chunk publication
+
+When a signed download overlaps a [playback read](architecture/attachment-transfer.md),
+share a bounded completion signal inside the node. The reader rechecks its own
+offer and repository. Cancellation never transfers download ownership or
+creates a preview receipt. Resource lists group copies inside one snapshot
+and filter in discovery order before selecting a source.
+
+## Share resource services across built-in features
+
+Use the [built-in resource services](architecture/module-boundaries.md#built-in-resource-services)
+for direct route eligibility, inbound probes, feature leases, catalog pages
+and bounded content reads. Keep protocol versions, access grants, integrity
+proofs and publication decisions with the feature. Drive can check a direct
+link without constructing a forum session. Preserve the historical host guard,
+network epoch and scope encoding. Only existing service requests drive work.
+
+## Keep host authority across shared communication primitives
+
+Use the [Foundation development interfaces](architecture/sdk-business-boundary.md#development-checkout-interfaces)
+for connection admission, route observations, retry tokens, transient signals
+and custody decisions. Host code selects the authorized endpoint and owns
+durable completion. The browser shares header encoding and receive limits
+without exporting private keys to WASM. Keep the reference codec for
+independent wire checks.
+
+## Share packed chunk progress across attachment receivers
+
+Use Foundation Blob's bitmap operations for both single-source and parallel
+range selection. Keep the existing low-bit-first bytes, authenticated digest
+pages, staged writes and final publication in the [attachment owner](architecture/attachment-transfer.md).
+A progress bit cannot authorize a chunk or replace whole-object verification.
+The SDK sparse receiver needs a complete digest table, while this transport
+verifies bounded pages independently. Pass each authenticated digest to
+`BlobLayout::verify_chunk` for both live and staged ranges. Keep signed page
+formats and whole-file publication checks in the host. Generate a checksum
+only for legacy sources without a prior commitment. Verify every received
+stream against its declared length and expected digest.
+
+## Size range scratch by committed work
+
+A fixed first-byte slot loses previously computed singleton summaries
+when IDs share a prefix. Grow the [bounded scratch](performance-requirements.md#indexed-range-preparation-and-continuation)
+only after successful nonterminal pages. Keep it local to the SQL lane.
+Every hit still requires the full ID, live edges and the stored leaf.
+
+## Separate selection retirement progress from pending work
+
+Admission yields after any reclamation page, including the final page.
+Local maintenance continues only for unresolved work. The selection owner
+checks both scratch schemas inside the cleanup transaction and notifies
+after releasing the connection. A failed cleanup can roll back its own
+retirement marker, so try marking the same owned view once without deleting
+rows. Reopening the runtime reconstructs scratch if the database is faulted.
+
+## Qualify a retained selection once per independent checkout
+
+An exact reuse result already verifies readiness, current authority and the
+source cut. Return that view directly from the session helper. Preserve the
+separate checks before export and after any wait. File availability reads
+one bounded window against outgoing membership and the captured cutoff.
+Keep the result local to the request. See the
+[performance requirements](performance-requirements.md) for regression tests.
+
+## Separate contact work from inventory pagination
+
+Account maintenance owns two independent [contact scans](performance-requirements.md#account-contact-reconciliation).
+Only changed inputs, outstanding pages, retries and periodic repair require
+contact work. Keep these observations in the worker and retain durable receipts
+for recovery across restarts.
+
+## Reuse complete linked receipt scans
+
+Broad recovery wakes can repeat a full read of unchanged receipts. The
+[receipt owner](../frontend/src/lib/linkedReadReceipts.ts) checks History
+consent and probes the first page. It can skip further pages only after
+observing the same complete domain digest throughout a prior scan in this
+session. Local publication remains independent.
+
+## Reuse the signed avatar during publication preparation
+
+The avatar owner already reconstructs the signed projection on reopen
+and update. Compare its revision and bytes before signing again. Keep
+[per-recipient event checks](performance-requirements.md#participant-mailbox-and-dm-recovery)
+independent because a matching projection alone cannot authorize redelivery.
+
+## Reuse contact history query plans
+
+Contact expiry needs only existence across the sent, received and file-card
+stores. Probe their composite key with a bounded set of [statement shapes](performance-requirements.md).
+Keep actual results local to each read so newly committed history protects
+a contact immediately and unavailable metadata still fails closed.
+
+For hidden-contact snapshots, overlay the authenticated personal account index
+on the owner's saved policy. Only personal controls can override a local row.
+The roster still enumerates durable routes for offline contacts and checks
+history for expiry. Neither read belongs in the visibility overlay.
+
+## Check channel presentation ranks together
+
+The checkpoint owner reads control and replica ranks under one current
+source check. Keep their values separate so replica activity cannot change
+the control stamp. Revalidate at publication and retain no result across
+calls. See the [read budget](performance-requirements.md#channel-presentation-ranks).
+
+## Save channel predicate progress only when replay needs to resume
+
+A channel checkpoint reduction owns the answers for one event. Stage bounded
+predicate progress until the decision suspends, then save it atomically under
+the same source and event checks. A successful checkpoint retires its decision
+without writing disposable answers. An interruption may repeat this bounded
+turn. The published checkpoint and the retained event log remain authoritative.
+
+## Read settled group operation inputs in projection order
+
+Use the existing paired source and destructive revisions. Read file headers,
+local suppression and recall marks once per owner for the selected result
+page. Preserve each event position even when its header is missing.
+The caller still compares inputs across materialization and verifies the
+published head. See [performance requirements](performance-requirements.md).
+
+## Coalesce account-channel invalidations before observing state
+
+The timed maintenance owner reconciles current state for all trigger types.
+Use [one observation per queued burst](architecture/scheduled-work.md) and preserve
+notifications produced while it runs. Bound repeated observations with a
+fixed 500 ms follow-up window capped by the existing repair deadline.
+An unchanged input still costs a storage read before the semantic check.
+This does not apply to consumers
+that need each channel identity or to event-only progress drivers.
+
+## Share scope checks only inside a bounded database read
+
+For account-group evidence, reuse an active scope only while the profile
+connection excludes retirement. Recheck it on the next page. For direct
+attachment offers, check both sources of group evidence on the same profile
+connection. Neither shortcut authorizes a transfer. See the
+[scope read limits](performance-requirements.md#group-evidence-and-direct-offer-reads).
+
+Custody migration uses the same page limit for mixed groups. Treat a page as
+selection only. A migration write still checks the event scope live and
+reconsiders a concurrent change to the stored observation.
+
+For group repair, read local held peers for up to 16 message keys together.
+Consume each set only under the same custody revision. Keep signed observations
+and replica policy live per row. See [repair budgets](performance-requirements.md#preserve-interactive-send-and-receive-capacity).
+
+## Scope file discovery to one recovery pass
+
+Observe the account cursor and the participant commit index under the same
+read guard. A catch-up pass can share an exhausted result only while visiting
+its selected conversations. A full page preserves the next discovery turn.
+Live calls and the next pass start fresh. Per-conversation ownership checks,
+rotation and the post-pull scheduling check remain independent.
+
+## Resume pending attachment pulls when a direct route recovers
+
+A participant can stay visible while a direct path fails and returns at the
+same address. Let the [receive worker](architecture/scheduled-work.md#choose-an-existing-owner)
+observe the roster's rate-limited recovery signal independently of DM delivery.
+Keep the existing permission checks and sparse repair for unchanged routes.
+
+## Keep mailbox request preparation expiry local
+
+A background mailbox drain can spend its remaining idle allowance selecting
+controls or checking local state before a first or retry body GET. Defer that
+work locally without cooling the relay. Recheck the deadline before resuming
+a suspended drain. Charge a late scheduler yield locally only if it began
+with time remaining. Preserve the deadline for a sent query and the fairness
+cap for productive drains. See the [diagnostic contract](ARCHITECTURE.md#operational-logging-and-diagnostic-exports).
+
+## Share the participant database during background Profile selection
+
+A full query page can monopolize the shared connection while mailbox work
+is waiting. Use a smaller [background scan budget](performance-requirements.md)
+and resume the persisted selection on the existing maintenance turn.
+Keep the final verified deletion atomic.
+
+## Check parked range progress on checkout
+
+Ordinary range repair checks out a candidate by scope. Keep the captured
+metadata on the view and omit the unused second history stamp at parking.
+Checkout reacquires the compaction lease and rechecks live authority.
+Classify the owned selection before computing a current history stamp.
+An incomplete range or active ordered repair continues its captured prefix.
+Only completed answers need the current cutoff for independent reuse.
+The recent-history responder returns its selection after sending the last
+ready page. A pooled connection owns outstanding cursors, not idle indexes.
+Legacy preparation still requires an exact stamp at admission. See the
+[participant preparation budget](performance-requirements.md).
+
+## Preserve confirmed mailbox keys across overflow
+
+Retire one dispersed group of 128 keys when the open profile reaches
+4,096 retained hint confirmations and another key arrives. Clearing the
+set or retiring the next page in scan order can force every mailbox to
+repeat SQL preflights. Only successful preflights or committed writes
+admit keys. Publication barriers and inner retention checks still apply.
+See the [receive cache budget](performance-requirements.md).
+
+## Resolve selected recall identity once
+
+Keep logical IDs and verified alias selection in the file identity owner.
+The recall owner checks each deduplicated target against current recall and
+account evidence. No alias result survives the lookup. See the
+[read budget](performance-requirements.md#selected-message-recall).
+
+## Keep repeated consent scans within the existing budget
+
+Keep the first eight offer identities for each of at most 16 authors under
+the file book's existing revision checks. Only a short first page proves
+completeness. Read one bounded manifest snapshot under the owner check and
+release the connection before scalar decoding and integrity checks.
+
+Use dispersed eviction ranks when confirmed offers fill the quiet consent
+cache. A fixed-order sweep just beyond FIFO capacity can otherwise discard
+each next offer before reuse. Keep the same expiry and authorization fences.
+Read indexed legacy membership facts in guarded pages of at most eight
+lifetimes, releasing the profile connection between pages. See the
+[network contract](network-design-reference.md).
+
+## Keep local admission denial out of relay health
+
+A local privacy change can invalidate an in-flight relay exchange while
+another destination still needs that relay. Classify the obsolete channel
+as a stale local view. Keep remote failures on the existing cooldown and
+require fresh authorization before retrying. See the
+[delivery owner](../crates/mesh-talk-core/src/node/delivery_runtime.rs).
+
+## Finish slow federation batches at mailbox boundaries
+
+Reserve time for acknowledgement before starting more work. Route the
+remaining mail through the existing [paced continuation](network/post-office-federation.md#unchanged-federation-refreshes)
+without certifying convergence or extending the round deadline.
+
+## Isolate small-group recipients during live relay publication
+
+For a small group, use [staggered publication](performance-requirements.md#preserve-interactive-send-and-receive-capacity)
+so one stalled or disconnected mailbox cannot suppress all later recipients.
+Prefer members with fresh presence while preserving offline custody attempts.
+Retain the existing large-group, file and control paths. Each successful
+office confirmation still applies only to its own wrapper. Give overlapping
+sends for one member a bounded turn before dialing. Simultaneous publications
+can exhaust both office choices while the previous upload lease is active.
+Keep the wait on the original send so cancellation cannot start a later dial.
+
+## Federation retries separate route and local pressure
+
+One failed address must not increase the delay of a later local retry on a
+healthy alternate. Keep address failures per route and local deferrals per
+peer until a successful exchange. See the
+[relay budgets](network-design-reference.md) and the
+[federation scheduler](../crates/mesh-talk-core/src/bin/mesh-talk-node/federation_runtime.rs).
+
+## Single-choice menus follow the app theme
+
+Use AppSelect for desktop single-choice fields. Keep the labeled select as the
+form control and render its options in a themed menu while open. Arrow keys
+move focus, activation commits once, and Escape returns to the field without
+dismissing its parent. Editable search suggestions keep their own combobox
+behavior. The standalone phone client styles customizable selects where
+supported and otherwise uses the platform picker.
+
+## Keep private Markdown notes separate from chat retention
+
+Desktop Notes use the encrypted account document owner under History consent.
+One signed record per note and writing device retains divergent offline edits.
+Resolve only versions observed by the editor, including deletion markers.
+Verify to view applies per note. Reuse the desktop identity check on every
+open and keep unverified document reads free of protected text.
+Explicit sharing submits a text snapshot to a selected account. See
+[private notes](architecture/multi-device-sync-design.md#desktop-private-notes).
+
+## Keep desktop build inputs in source archives
+
+The default Git archive must include the desktop help catalog and topics,
+build retention wrapper, Tauri icon hook and macOS bundle verifier. Keep
+unrelated development guides and automation excluded. Exercise archive
+membership in the [repository hygiene tests](../scripts/diagnostics/repository-hygiene.test.mjs)
+when a build introduces another input outside the application directories.
+
+## Share decrypted pages across participant recovery work
+
+Use the participant MAIN pager for interleaved retained hints, ordered
+history and consent lookups. Grow it on demand under the
+[participant budget](performance-requirements.md), leaving relay, staging
+and scratch budgets independent. Recheck physical reads and retained memory
+when the working set changes. This keeps row freshness with SQLite.
+
+## Use federation for cross-site post offices
+
+A managed office serves its directory and federated exchanges through its
+own authenticated listener. Route to a pinned peer or an approved network
+member using signed discovery. Do not expose another office through a
+local TCP proxy. A client preference selects among reachable offices and
+grants no forwarding authority. Verify both directions and consented file
+bytes with the [four-machine rig](../scripts/e2e-four-machine-tailnet.py).
+
+## Keep cross-app selection separate from chat drafts
+
+A nonactivating AppKit panel owns external selection and translation at the
+source pointer. Never restore the main window or route external text through
+the chat composer. Opening the panel or changing the service or target
+requests one translation using the displayed service, including Google or AI.
+Selection gestures, typing and settings refreshes never trigger uploads.
+Handle Select All from keyboard and active-app menu events. A Command-assisted
+selection change or late key release requires a verified full range. Retry an
+empty explicit selection once. Passive drag reads never block newer gestures.
+Composer and history selection buttons share the current desktop icon with
+the native selection overlay. Keep it separate from optional in-app brand
+artwork and use the classic icon when no desktop image is supplied.
+All cross-app icon offers use the same placement rule. Keep a clear icon
+stationary and prefer the closest unobstructed position off the selected
+line on the same display. Check nearby window bounds off the main thread
+on presentation and once more after 300 ms for late toolbars. Ignore stale
+geometry and preserve the original selection anchor. Never depend on an
+app identifier, window title or screen capture for placement.
+An external Copy shortcut or menu item can offer the same icon after one
+pasteboard revision change. Check only metadata before a click. Allow one
+retry for ordinary copies and a second for remote terminal delivery, with
+no idle polling. A newer write cancels the offer. Only a matching source
+selection can enable replacement. Treat Control-C and Return as possible
+copies only after a recent drag in a supported terminal. These gestures
+never inject input and their results are copy-only.
+In Rex, show the icon on drag even without an accessible selection. On
+click, show the panel before waiting for the terminal and translate the
+accessible selection or a bounded range between two verified visible cells.
+When a Rex drag ends on empty cells, probe horizontally toward the other
+endpoint on the same row only. Keep exact multi-line ranges and never scan
+outside the drag or use a neighboring row.
+Require review for unmatched clipboard text. Never read the full buffer
+as a fallback. Record the clipboard revision at drag end to cover writes
+that precede the key notification.
+Only a direct Rex drag matching a visible single-line Codex prompt or
+its suffix may offer an explicit edit. Bind the focused element, window,
+row, selection and original text. Resolve a highlight to an end caret
+before deleting. Recheck the expected row after each edit and after paste.
+Retry observations only. Never send Return or replay a write. Prompt and
+model markers are heuristics, so unmatched layouts stay copy-only.
+History selections belong to the active conversation and offer copy only.
+Prefer the last selected character for keyboard actions. A field-wide
+rectangle can describe the container, so use its leading edge as fallback. Never probe by copying text.
+The Rust translation preferences store the last selection service separately
+from chat policy per device profile. Use the active Mesh Talk popover colors.
+Option-click previews locally and leaves the preference unchanged. Only an explicit replacement action may write back to the editor. Use one bounded selection ticket and
+revalidate the source before replacement. Never poll the clipboard or type
+into the current foreground application. See [settings](features/settings.md#desktop-chat-translation).
+
+## Guide device permissions at the point of use
+
+Read system permissions on demand and on return to the visible permission
+view. Visible device controls share one observation and discard it when the
+last control closes. Keep one primary action per permission and reveal manual
+recovery on failure. Notification review uses the existing notification owner.
+Keep Settings rows action-oriented with Enable and Manage. Try the native
+screen request once per visit before offering explicit settings recovery.
+Keep gesture instructions inside the native Settings pane. Present one
+Accessibility action and search destination for selection and remote input.
+Check event posting independently and surface an input failure on that row.
+Suppress input drag when Accessibility is already trusted.
+Only a packaged Mac app offers a bundle drag for Screen Recording and
+Accessibility, including remote input. Arm the same guide before native prompts and on explicit
+settings navigation. Track only the foreground Settings window geometry,
+with no additional permission request. Opening settings or completing a drag grants nothing.
+Keep media capture, linked-device approval and input authorization separate.
+Use the Permissions category for machine access. Guide settings switches
+without a drag target for media, photos and notifications. Confirm each
+grant with its platform owner before notifying visible views to refresh.
+Dismiss cross-app selection before guiding Accessibility, including WeChat
+and quick replacement. A stale entry can be reset only after the explicit
+replace action scoped to the current bundle and service. Never reset on drop.
+An upward drag from the labelled replacement control explicitly starts
+replacement. Continue with the same held gesture only on success. Ordinary
+row drags never reset access. Stay in the open Accessibility
+pane after reset, without issuing another prompt to open it. Wait for
+stable Settings bounds before presenting the guide, with a bounded fallback.
+A reset does not grant access or resume the original action.
+See [platform permissions](../specifications/platform_permissions.md).
+
+## Keep mobile identity independent of gateway location
+
+Keep the installed origin stable and authenticate changing routes separately.
+Scope a directory revision to the computer that answered the challenge.
+Re-fetch on owner changes even if two computers have the same content digest.
+Keep the paired client and independent offices as the text path. See
+[mobile architecture decisions](requirements/mobile-architecture-decisions.md) for the
+earlier full browser node, alternatives and evidence needed to revisit them.
+
+## Build one PWA protocol layout
+
+Copy browser protocol modules directly from the shared package into the
+installed scope. Require the generated Rust binding for both development
+and production. Packaging tests may supply fixture bytes through the same
+path. Use the real binding for [browser conformance](architecture/shared-client-office-architecture.md#building-and-testing-the-browser).
+
+## Bound native live signaling to one transit office
+
+Use authenticated federation presence to select an adjacent destination or
+one intermediate office. Require distinct direct source and destination
+neighbors at transit. Preserve the ingress deadline and turn the request
+into a terminal frame before forwarding it. Reuse the existing route cache,
+concurrency limits and receive leases without new timers or mailbox writes.
+See [call deployment](network/post-office-federation.md#one-to-one-call-deployment).
+
+## Coalesce participant recovery across short cross-network gaps
+
+Use the [public presence windows](network-design-reference.md#person-presence-contract)
+to decide when participant work needs a new online event. Keep fresh evidence
+for authorization and delivery. A returning direct endpoint can repair recent
+messages independently. Preserve prompt post-office service recovery.
+
+## Keep delivery clocks separate
+
+Show message times on demand. Keep the sender clock, local reception, signed
+remote confirmation and local receipt verification distinct. The encrypted
+delivery journal owns outgoing evidence across restarts and WebView resets.
+Legacy rows have no inferred timestamps. See [delivery clocks](network-design-reference.md#delivery-clocks).
+
+## Keep the public tour usable without loading every video
+
+Use a single muted player for the visible selection. Keep controls outside
+the image, including during loading and manual playback. Start after navigation
+settles and advance on completion. Scroll to the tour only for a direct link.
+Switching scenes or clips preserves the reader's position. Keep clip links
+valid across locales. Chapter links use the recording's English scene slug.
+Window magnification reuses the same decoder, timeline and subtitle track. Resume a suspended
+autoplay session on return and keep explicit pauses in force. Keep manual selection available with
+autoplay off, including by default for reduced motion or data saving. Keep timed
+explanations in English to match the recorded interface. The interactive
+delivery example runs locally with illustrative data and never contacts a
+real account. See [landing page clips](screenshots/README.md#landing-page-clips).
+
+## Retire outbound bridge work before cursor handoff
+
+The bridge host owns one cancellation scope for inventory, mailbox
+transfers, subscriptions and retries. Wait for active work to settle before
+handing off cursor files. Unconfirmed progress stays at the last persisted
+cursor so the replacement can retry the original envelope. Apply the same
+ownership in the native connector, the sole deployed bridge writer. Keep
+the JavaScript watcher in the [test fixture](../scripts/validation/pwa-bridge-fixture.mjs).
+The operator CLI provisions keys only.
+See the [bridge handoff contract](network/post-office-federation.md#automatic-account-bridge).
+
+## Share office signing inputs across runtimes
+
+Keep the v1 request and custody field order in the portable mailbox protocol.
+The default browser and office share one JS implementation with independent
+wire fixtures. Verify the Rust binding against those fixtures before changing
+the build default. Host code retains key access, nonce consumption, revocation
+and the storage transaction. See [the browser and office build checks](architecture/shared-client-office-architecture.md#building-and-testing-the-browser).
+
+## Reuse live custody receipts before quota checks
+
+Both office hosts apply the same Rust expiry check after authorization.
+A retry at capacity can recover its original receipt. Physical cleanup
+timing cannot extend that receipt. See [public custody boundaries](architecture/shared-client-office-architecture.md#public-custody-boundaries).
+
+## Separate foreground phone subscriptions from submission ownership
+
+Keep approved routes warm and coalesce mailbox hints at the existing
+foreground read owner. Choose one route for each submission. Preserve a
+pinned route after ambiguous acceptance, even if a faster socket appears.
+Only authenticated reads and verified receipts advance durable state.
+Keep the subscription when display names or avatars change. Rebuild only
+the native address watch when verified membership changes. A foreground
+network recovery during an active operation schedules one follow-up for
+the same conversation. A rate-limited read can probe a paired desktop
+without changing the ownership of a submitted message.
+See [foreground phone notifications](network/post-office-federation.md#foreground-phone-notifications).
+
+## Attribute recurring desktop work before tuning intervals
+
+Separate commit and release timing from whole database operations. Yield
+causal ordering only at resumable boundaries. Observe mailbox source and
+repair revisions together. Keep the longer speculative delay when another
+expired retry slot can be reclaimed without blocking current delivery.
+Retain expired historical failures separately from the active admission
+budget within the same [bounded schedule](network-design-reference.md).
+A rotation larger than one cooldown cohort otherwise forgets every first
+failure before the next visit and never reaches longer delays.
+
+Use [bounded local work windows](ARCHITECTURE.md#operational-logging-and-diagnostic-exports)
+and CPU stacks to distinguish repeated computation from disk activity.
+Both directions of authorized range sync share the same page builder.
+Coalesce shared branches within that transaction only. Preserve the SDK
+digest and selection lifetime across every page boundary.
+
+Ranked reads may share [view validation](performance-requirements.md#preserve-interactive-send-and-receive-capacity)
+when the same leased database still reports the same committed source and
+logical order job. Plain view checks cannot establish order validity.
+Share that check across a bounded contiguous run in the legacy membership
+prepass. The participant selects which kinds require individual work. Stop
+before processing the first such event and preserve the later authorization pass.
+In the subsequent pass, group single-parent message lookups under one guard
+but resolve dependencies in rank order after release. Seeing a parent header
+does not establish that policy admitted it. Keep receipt classification and
+multi-parent continuation on their existing path.
+Within one participant validation, read the repository binding, captured
+history order and authority revisions under one connection guard. Keep
+runtime policy checks outside that guard and repeat them on every validation.
+Range preparation shares its entry check with the nested synchronous
+preparation call. Keep the observation after work and both checks around
+ordered page reads. A later query or resumed turn always validates again.
+Parent traversal uses the same source check and reads current selection
+membership on every page. One scheduling hint per repository can retain
+the last scoped custody maxima for the exact group list on that source.
+It grants no permission to send, accept or retain an event.
+
+## Coalesce unchanged mailbox work at its owner
+
+Keep selected reaction progress, summaries and decoded facts inside their
+own [guarded write boundary](performance-requirements.md#preserve-interactive-send-and-receive-capacity).
+A local display query cannot announce new mail. Authenticated event changes
+and account transitions still invalidate work through the source owner.
+
+Use [keyed work coalescing](https://pkg.go.dev/k8s.io/client-go/util/workqueue)
+for duplicate wakes. Preserve changes received during an active turn for the
+next pass. Like [Syncthing delta indexes](https://docs.syncthing.net/specs/bep-v1.html#delta-index-exchange),
+pair a revision with its owner lifetime. Resume from an authenticated cursor
+only after processing the corresponding page. Mesh Talk retains the existing
+mailbox scheduler for retries and sparse recovery. Local cache hits cannot
+establish the current state of a remote mailbox.
+
+After full coverage, [mailbox notifications](network-design-reference.md#incremental-opaque-mailbox-synchronization)
+can select changed peers under unchanged local evidence. Repeated hints cannot
+extend the full repair deadline or confer any admission or delivery credit.
+
+## Reserve chat capacity in both directions
+
+Keep immediate chat, outbound mailbox retrieval and inbound acceptance
+available when background transfers saturate the common TCP budget. Preserve
+the total ceiling and release reservations with their actual socket owners.
+See the [network budget](network-design-reference.md#8-resource-budgets-compatibility-and-performance)
+and [performance checks](performance-requirements.md#preserve-interactive-send-and-receive-capacity).
+
+Run [group message distribution](network-design-reference.md#d-group-creation-distribution-and-member-recovery)
+and eligible mailbox publication concurrently. A stalled member can otherwise
+delay every relay-dependent member for the entire direct timeout. Keep retry
+admission separate from user-triggered work.
+
+Use 32 ordinary slots per Node. The former four common slots could all be
+held by slow background work while reserved capacity remained free. Size
+the common pool for twelve stalled operations plus twelve fresh ones.
+Bound inbound work, individual devices and file scheduling independently.
+The admission comparison measures slot availability. Validate end-to-end
+latency and resource use separately. Keep one accounting owner across traffic
+classes. [libp2p](https://github.com/libp2p/go-libp2p/blob/master/p2p/host/resource-manager/README.md)
+separates resource scopes from scheduling, and [Syncthing](https://docs.syncthing.net/advanced/device-numconnections.html)
+isolates metadata when multiple connections are available. Mesh Talk uses
+sequential authenticated exchanges, so a slow transfer cannot yield a stream
+on its busy socket. Compare common-capacity variants with fixed reservations,
+identical peers, relay delays and file sizes. Require both timely chat receipts
+and background completion before raising the ceiling.
+
+## Pace unchanged mailbox admission rejections
+
+Retain the durable pending ID and back off only after the same authenticated
+body is rejected again. Use the [existing bounded mailbox hints](network-design-reference.md)
+without a timer, persistent failure marker or new receive worker. Recheck
+changes to policy, cursor or local source on the next drain. A late drain may
+retry immediately. Preserve the bounded delay if the same body is rejected
+again with unchanged evidence, even after a long gap between drains.
+When another relay owns the same body at an unchanged rejection retry,
+leave the pending ID and expired hint due for the next drain. The duplicate
+does not renew the pause, acknowledge delivery or fail the rest of the batch.
+First attempts, changed evidence and capacity limits retain normal admission.
+
+## Separate private delivery progress from group custody reads
+
+A private retry used to cause signed message reads for every loaded outgoing
+row of the open group. Keep the internal delivery wake and use the existing
+[desktop revisions](architecture/event-driven-design.md) for host notification. Unknown
+delivery changes retain the broader refresh. No extra timer or reader is needed.
+
+## Bound chunk manifest validation to one group upload attempt
+
+Repeated authorization around network waits can reuse one successful decode
+for the exact file, body digest and transfer binding. Read and hash current
+bytes on every check and verify current retention, author and permissions.
+A changed binding requires full validation. Keep this evidence out of queued
+jobs and discard it with the attempt.
+
+## Amortize indexed federation inventory over bounded followups
+
+Use the existing four-frame requester burst on a mismatched mailbox. A
+single-frame push repeats the peer inventory for each full-size chunk.
+Keep the responder, session reservations and deadlines unchanged. Reconcile
+again after interruption because a sent prefix can exceed the committed one.
+See [relay limits](network/post-office-federation.md#indexed-relay-runtime-and-resource-bounds).
+
+## Preserve acknowledged history across selection gaps
+
+An excluded early row can prevent a contiguous dispatch prefix from advancing.
+Keep bounded acknowledged runs in the existing signed publication receipt.
+Reapply current authorization and [mailbox qualification](network-design-reference.md)
+before reuse. Prefer extra probes on overflow to skipping an unknown rank.
+Only a fresh custody check can confirm an explicit target.
+A domain-wide deletion invalidates the completion and requires a new
+authorized selection. Retain only acknowledged positions that independently
+qualify against the current relay and logical order. A deletion elsewhere
+must not require a network round trip per unchanged historical event.
+
+## Keep completed send work independent of receive checkpoint capacity
+
+When receive checkpoints occupy the optional store, a publication may lose
+its saved progress as soon as a competing upload displaces its view. Keep
+bounded, node-local completion hints for send-only work under the existing
+[mailbox qualification rules](network-design-reference.md). A hint never
+proves current custody. Receive checkpoints keep their storage priority.
+After a primary refusal, retain completed send-only receipts in a separate
+[bounded encrypted reserve](network-design-reference.md). This preserves
+validated completion across restart without reclaiming receive progress.
+Reuse still requires the existing source and remote checks.
+
+## Join desktop retirement before releasing native exit
+
+Native macOS termination can reach final cleanup without a vetoable Tauri
+exit request. AppKit, the ordinary Tauri exit handler and explicit updater
+restarts share the [desktop retirement fence](ARCHITECTURE.md#desktop-retirement).
+A window hidden to tray keeps its runtime.
+
+## Protect active traffic from speculative historical dials
+
+An ordinary cached-address probe needs headroom in both TCP budgets. Local
+capacity deferral preserves the remote failure history and does not evict
+a warm session. Bound scheduled historical TCP establishment inside the round
+so silent addresses can enter retry pacing without treating cancellation as a
+failure. Keep [route qualification](network-design-reference.md) and
+the existing retry scheduler authoritative.
+
+## Bound background mailbox turns by progress and elapsed time
+
+The receive owner captures one traversal order per pass. Shared cursors serve
+future attempts. A live transfer can yield its turn without reporting a relay
+failure or admitting a quiet watch. See the [network contract](network-design-reference.md)
+for progress evidence and limits.
+
+## Keep reclaimed media out of incremental mailbox replay
+
+A saved media copy and its verified original-author completion can end local
+recovery without retaining another ciphertext copy. Recheck the current offer
+and managed copy on replay and preserve explicit dependency repair. Keep the
+receipt session-bound and the [custody rules](network-design-reference.md#incremental-opaque-mailbox-synchronization)
+unchanged.
+
+## Reuse exact mailbox classifications across attachment cleanup
+
+Retiring transient chunks changes retained history and invalidates traversal.
+It does not change Profile processing or consent decisions. Keep a single
+in-memory interval of consecutive committed attachment cleanup revisions per
+repository for those two signed hints. Preserve exact ownership and fact checks.
+Ordinary deletion breaks continuity and reopening discards the interval.
+See [mailbox synchronization](network-design-reference.md#incremental-opaque-mailbox-synchronization).
+
+## Keep signed avatar revisions deliverable
+
+The marketplace tests each current avatar on Chromium and WebKit at 256 px.
+Keep source image limits separate from the 48 KiB complete data URL budget
+for signed profiles. Try JPEG qualities 0.85, 0.78, 0.70 and 0.60 at 256 px.
+For older packs and uploads, sample the original crop at 192 then 128 px
+if needed. Check new edits before the optimistic write and again in the
+native profile owner, even offline. Preserve the historical 128 KiB read limit.
+On identity load, only the owner can repair an oversized photo, with at most
+six JPEG encodes and no idle timer. A new edit or owner change cancels stale
+work. Signed revisions can travel independently of prior chat history, while
+a legacy projection still depends on its signed card. Keep oversized legacy
+records locally and skip them when preparing a sync page.
+
+For direct contact publication, reuse the retained pair sealed for that
+device and request a durable receipt for each record within the existing
+publisher deadline. Fall back to reconciliation for incompatible peers.
+Keep linked-device reconciliation bidirectional and preserve relay retries.
+
+## Allow a linked PC to reconnect while its owner is away
+
+Phase 1 needs host pre-authorization for one selected linked PC. Keep manual
+approval available. The WebView prototype holds one locally selected screen
+or window for a limited time. Granting view access never grants input.
+Keep restart authorization separate in the OS credential store. Bind it to
+the original account, host, controller keys and approved display layout.
+Restore only the policy. Switching monitors closes the visit before fresh
+native capture and admission. See the [access decision](requirements/remote-control-requirements.md#unattended-access-decision).
+
+## Start remote control with linked PCs
+
+Prove viewing and input between two same-account desktop clients before
+adding a mobile PWA controller. Evaluate a public-office relay and optional
+embedded Tailscale against the same cross-network scenarios. Keep the route
+choice open and host authorization independent of messaging grants.
+The experimental viewer can reuse one host-selected capture for one certified
+PC during a host-selected window (eight hours by default). Even an open-ended
+window ends on lock, capture loss or restart. Bound native input by both
+the original window and the selected visit duration. Allow explicit text
+exchange only inside negotiated control. A live post-office introduction can carry sealed
+signaling. Neither the viewing grant nor the route permits input.
+Authenticate each control request on the controller with the existing
+desktop identity check. Windows and Linux use the local password prompt.
+Issue a native input grant only for a single monitor after host approval.
+Bind the approval to the original capture generation across the Mac system
+prompt or the Windows local password challenge. Retire the Windows observer
+on session, display or power interruption. Linux hosts remain view-only
+until input and capture can be bound to the same portal session.
+Saved control on macOS and Windows restores the host's approval after sign-in
+and checks the approved display layout before a new visit.
+Accept omitted WebKitGTK surface metadata only for single-track Linux
+portal viewing. Keep window-only calls and monitor input strict.
+Keep input on the live channel. Keep the last 20 completed visits in
+local runtime memory only. Clear them on request or session teardown.
+See the
+[remote control requirements](requirements/remote-control-requirements.md).
+
+## Bind host keep-awake to linked display grants
+
+When a host opens a linked display grant on macOS, Windows or Linux, keep one
+system-awake lease for that grant's lifetime and release it after a short grace
+period on retirement. Keep lock, display-sleep and power-interruption
+retirement rules unchanged so wake retention never extends input authorization.
+This keeps
+pre-authorized remote visits reachable during the existing grant window
+without introducing a separate polling owner or persistent wake setting.
+
+Allow one local daily-window schedule with selected weekdays to gate native
+capture registrations on macOS and Windows. A saved edit to the schedule or
+keep-awake preference retires the old native capture through its existing
+lifecycle task. A new registration reads the saved preferences. Previously
+saved device approval survives this transition.
+Add a best-effort system wake lead for the next scheduled window. For this
+MVP, arm the host wake timer on Linux only and preserve existing behavior on
+unsupported hosts instead of introducing a failing requirement.
+
+## Keep range completion distinct from direct attachment negotiation
+
+Preserve both deployed `MRF1` encodings. Use the minimum attachment opening
+size before dispatch and retain the range responder's bound scope check.
+Only the expected acknowledgement permits successful reuse. Test through
+the [production listener](network-design-reference.md) on real loopback TCP.
+
+## Share channel transport backoff across recovery triggers
+
+A targeted wake and a fallback sweep can select the same failed member in
+one turn. Use the existing bounded retry schedule before peer admission so
+other replicas can proceed. Keep the [network recovery contract](network-design-reference.md)
+independent of foreground sends and delivery receipts.
+A recovery peer can replace a closed reused stream only before its first
+probe reply, consuming an existing turn and deadline. Keep this allowance
+with the session owner and later retries with the scheduler.
+Consecutive local deferrals and whole-attempt timeouts back off independently
+of remote failures. Preserve the route's failure count and bypass the pause
+on network or endpoint change. Use the [group recovery limits](network-design-reference.md)
+for member repair. Newly admitted local account-group text and stickers can
+claim live priority once for the exact committed effect. Keep this hint out
+of durable state so replay cannot consume the interactive reservation.
+
+## Keep phone pairing scannable at minimum desktop size
+
+Keep the contact selector directly above the QR. In short desktop windows
+place instructions beside the code so the entire quiet zone fits before
+scrolling. Narrow windows keep the stacked layout. See the
+[dialog sizing rule](ai-coding-reliability.md#stable-dialog-frames).
+
+## Separate account admission from encrypted mailbox addressing
+
+A phone pairs once with its computer. Offices can admit an account signing key
+across conversations. A signed device certificate and a fresh proof for the
+target mailbox still protect each request. A shared network or TLS root alone
+never grants access. Keep device exclusions independent from mailbox addresses
+and keep bridges scoped to their transport role. Use a separate account bridge
+credential for automatic discovery. A single account WSS session carries
+directory notices and separately signed operations for a bounded set of
+independent cursor pairs. Socket retirement cancels its queued requests.
+After an ambiguous deposit, use a fresh proof and the original envelope ID.
+Replicate operator-signed device exclusions to native offices that explicitly
+pin the issuer.
+Preserve restricted deployments
+and the pending application path. See
+[LAN office setup](network/post-office-federation.md#serve-a-local-office-over-https).
+
+## Keep page scale fixed only in the installed mobile client
+
+Use the [mobile playbook inventory](evals/README.md#mobile-pwa-acceptance-inventory) for display
+mode changes. Preserve browser zoom in tabs. Respect the browser’s default font size
+without a second app-specific size preference. Suppress selection on interface text, including live status updates. Keep
+editing, diagnostic values and message text in the action sheet selectable. Repair only missing public files of the active revision.
+Never clear identity or outbox data to repair offline launch.
+
+Keep Chats, Contacts and Settings local to the paired home screen. Reuse the
+verified directory and keep search and scroll state in memory per tab.
+Switching tabs must not start directory requests or chat timers. Hide the
+bottom navigation during pairing and conversation entry to leave room for the
+keyboard. Keep route selection scoped to the open conversation.
+
+## Read technical guides on the project site
+
+The public build renders selected owning guides from the same checkout as the
+manual. Keep the [publication list](../tools/help/reference.mjs) explicit.
+Resolve links to published sections at build time and retain source-only
+citations as text. The standalone manual and desktop help keep their portable
+links. See the [documentation guidelines](DOCUMENTATION_GUIDELINES.md).
+
 ## Publish a single English blog
 
-All landing languages share the same [English blog](help-system.md#publishing-blog-articles).
+All landing languages share the same [English blog](development/help-system.md#publishing-blog-articles).
 Each Markdown file is a dated record. Publish follow-ups when thinking changes.
 Discover categories and the archive directly from article metadata. Label
 speculative work and keep current product instructions in the manual.
@@ -17,11 +1019,11 @@ claims against cited revisions and evaluates proposals on their own terms.
 Generate each language from the existing selector and dictionaries at build time.
 This keeps shared links readable without script execution and avoids maintaining
 parallel product introductions. Keep the English manual separate from its
-translated navigation. See [public discovery](help-system.md#public-discovery-and-factual-accuracy).
+translated navigation. See [public discovery](development/help-system.md#public-discovery-and-factual-accuracy).
 
 ## Keep personal status independent of About and presence
 
-Use a separately signed, expiring [personal status](peer-trust.md#personal-status)
+Use a separately signed, expiring [personal status](features/peer-trust.md#personal-status)
 with the public profile audience. Preserve the long-lived biography and the
 existing wire formats. A reader can enforce expiry while offline.
 
@@ -30,8 +1032,10 @@ existing wire formats. A reader can enforce expiry while offline.
 Use one-way, publication-time grants with a live check on every disclosure.
 Keep originals on the publishing device because verification is installation
 local. Only a verified reader's current grant can retrieve a post. A grant
-change cannot recall previously downloaded copies. Keep the content out of
-the public forum and its replication paths. See [Personal Moments](communication-channels.md#personal-moments).
+change cannot recall previously downloaded copies. Bind publication to the displayed
+grant set and retain a local retry receipt with its original. Keep eviction
+hints local so the MTMO v1 wire format stays unchanged. Keep the content out of
+the public forum and its replication paths. See [Personal Moments](architecture/communication-channels.md#personal-moments).
 
 ## Keep conversations usable during history refresh
 
@@ -98,32 +1102,39 @@ Measure the static import graph and the warmup cost together.
 
 ## Separate feature maturity from access
 
-Use [Early access](settings.md#early-access) for capabilities that may disappear
+Use [Early access](features/settings.md#early-access) for capabilities that may disappear
 or still need real-world validation. Calling is generally available with a saved
-opt-out. Mark Nearby posts and My drive with quiet stage icons at their main
-entry points. Keep the feature name readable and disclose stage text on hover
-or deliberate keyboard focus. Returning focus after a dialog closes keeps
-the hint hidden until a new hover or focus. Use the same icons in settings.
+opt-out. Show stage icons in the Drive, Moments and Nearby page titles.
+Center each shortcut icon independently of its small upper-right stage badge.
+Disclose the name and stage on hover or deliberate keyboard focus. Returning
+focus after a dialog closes keeps the hint hidden until a new hover or focus.
+Use the same icons in settings.
 Keep details such as automatic copies under the parent feature. Sharing and
 automatic copies require separate decisions. Never use a maturity label to grant access.
+Store desktop feature switches per account and installation. Enforce them at
+command admission and inbound service boundaries. Restoring defaults must
+preserve a Drive sharing pause so recovery cannot silently republish files.
 
 ## Preserve verified chat state across one missed identity observation
 
-Use [desktop identity recovery](scheduled-work.md#desktop-identity-recovery)
+Use [desktop identity recovery](architecture/scheduled-work.md#desktop-identity-recovery)
 for transient read pressure. Keep runtime identity separate from receipt mode.
 A wake can request verification but cannot authorize a session.
 
 ## Treat the sidebar Wi-Fi name as a display hint
 
 Keep one missed name read separate from evidence that the device lost its
-interfaces. Follow the [sidebar refresh policy](scheduled-work.md) and retire
+interfaces. Follow the [sidebar refresh policy](architecture/scheduled-work.md) and retire
 old observations on network changes. Discovery and routing remain independent.
 
 ## Preserve receive progress under connection pressure
 
 Keep the existing socket limits. Share outbound admission fairly between
-[short encrypted pulls and mailbox drains](attachment-transfer.md) and other
-work. Local contention cannot penalize a relay. A pending group projection
+[short encrypted pulls and mailbox drains](architecture/attachment-transfer.md) and other
+work. Give direct recipient delivery its own FIFO head on the same permits.
+A dial waiting for socket capacity suppresses speculative route fanout. Once
+that budget expires, only already-started attempts may still win. Local
+contention cannot penalize a relay. A pending group projection
 blocks its own authority and prevents a partial watch from declaring quiet.
 
 ## Acquire Mac chat media only on demand
@@ -141,6 +1152,18 @@ conversation must release its selection and staged copies.
 
 Per-file public grants reuse authenticated device discovery and on-demand drive reads.
 They may last until revoked. No public listing is pushed to peers or stored at an office.
+Opening Network resources pulls authorized pages from discovered devices in
+bounded rounds. Search unseen pages locally to keep terms off the wire.
+Count eligible sources independently of matching files. Omit a paused
+publisher only on an explicit authenticated [sharing status](features/mesh-drive.md#network-resources).
+An empty list, timeout or disconnect cannot establish that sharing is off. Use peer events to
+retire unavailable sources and allow one bounded first-page retry after a
+failed source reconnects with the same identity. Window activation resumes
+parked work within the existing batch budget. Register grant expiry and
+batched rendering with the [shared renderer scheduler](architecture/scheduled-work.md).
+Group readable copies by digest and size. Reauthorize each candidate under
+its own source identity and revision and pin the digest before publication.
+Offline access requires an independently authorized host or a saved copy.
 A personal grant allows an authorized reader to request a file from its
 publisher. Sending an independent copy uses ordinary attachment admission.
 Members can explicitly retain a separately encrypted group file. Each host
@@ -153,7 +1176,7 @@ The sidebar rotates retries across the visible files while the native node
 owns in-flight uploads and durable receipts. A receipt confirms an earlier write and does not establish current durability.
 Repair verifies each segment independently so two partially damaged replicas
 can supply complementary ranges. Publication still requires the ordered file digest.
-See [Mesh Drive](mesh-drive.md).
+See [Mesh Drive](features/mesh-drive.md).
 
 ## Keep release presentation independent of editorial assistance
 
@@ -190,14 +1213,16 @@ Keep group assistance permissions local to each account on each device.
 The contribution switch preserves per-feature and group choices. It must
 never toggle discovery, post-office use, receiving help or device sync.
 Enforce the effective permissions at the node, including revocation for active
-forwarding. See [network preferences](settings.md#network-preferences-and-effective-behavior).
+forwarding. See [network preferences](features/settings.md#network-preferences-and-effective-behavior).
 
 ## Stop desktop panes at their scroll boundaries
 
 Apply `overscroll-behavior: none` to each independent scroll pane, including
 the virtualized message log and dialog surfaces. The document rule only
 protects the window. Keep native momentum and nested scrolling by leaving
-wheel and touch events to the WebView.
+wheel and touch events to the WebView. The conversation viewport guards
+against reverse movement when the virtualizer changes mounted rows between
+wheel steps. See [inline media](architecture/module-boundaries.md#inline-media-presentation).
 
 ## Recover isolated hosted runner loss on PRs
 
@@ -220,9 +1245,21 @@ Replay full per-case timings before changing the partitioner. Use per-binary
 round robin on Linux and keep the shorter measured Windows tail with hashing.
 Offer longer Windows shards first without a new dependency. Keep ASan outliers
 in two exact cohorts and include the receiving hash shards in the comparison.
-Serialize Cargo work on the ASan producer to limit peak memory pressure during
-instrumented compilation. Keep all eight test partitions independent.
+Keep the core crate recursion limit at 256 for the nested delivery future’s
+`Send` proof. Verify both normal and instrumented test compilation when changing it.
+Serialize Cargo work on the ASan producer and split the core test binary
+into 256 codegen units to limit LLVM memory pressure during instrumentation.
+Size temporary swap on the disposable hosted archive producer by available
+disk after cache restoration, leaving 32 GiB for staging. Keep all eight test partitions independent.
 See [CI maintenance](ci-maintenance.md).
+
+## Separate chat sticker installation from marketplace subscription
+
+Keep the existing sticker filename and media manifest. A removable image
+metadata record can pin a catalog and archive without requiring a second
+message. Include valid official and third-party origins by default. Only the
+recipient's install action may contact the publisher. Verify the pack and original artwork
+before committing to the scoped library. See [installation from chat](features/CUSTOMIZATION_PACKS.md#install-a-sticker-pack-from-chat).
 
 ## Keep saved stickers independent of pack membership
 
@@ -232,7 +1269,7 @@ a pack must preserve the saved bytes. Message Favorites, private sticker
 membership and delivery evidence have independent lifetimes. Keep search
 tags out of chat metadata. Share encoded ZIP payloads only when the original
 archive can be reconstructed byte for byte. See
-[personal stickers](CUSTOMIZATION_PACKS.md#personal-stickers).
+[personal stickers](features/CUSTOMIZATION_PACKS.md#personal-stickers).
 
 ## Keep independent resource checks off the Linux archive path
 
@@ -268,7 +1305,7 @@ Use the outbox and consent records for direct device rows and the existing
 signed member controls for groups. Show a shared decision only when the
 destinations agree. Keep local observation time separate from remote action
 time and post-office custody separate from receipt. See
-[attachment transfer](attachment-transfer.md).
+[attachment transfer](architecture/attachment-transfer.md).
 
 ## Keep attachment admission live at the relay soft limit
 
@@ -314,7 +1351,7 @@ signal when adding the sibling pickup explanation. See [one-to-one calls](help/t
 A consenting group voice participant can relay one encrypted publication to
 listeners on different interfaces. Sign the local address selected for each
 directly reachable device and keep the port, publication and upload shared.
-The [conference deployment guide](post-office-federation.md#distribute-conference-audio-at-a-site)
+The [conference deployment guide](network/post-office-federation.md#distribute-conference-audio-at-a-site)
 describes the corresponding office and member routes.
 
 ## Stable maintenance releases
@@ -351,11 +1388,11 @@ hit. Keep current Linux resource measurements, native
 Host verification, relevant sanitizer executions and default-branch security and
 deployment work. A missing receipt or changed verification policy selects fresh
 work. Measure wall time and runner minutes independently. The
-[PR merge flow](pr-merge-flow.md#post-merge-test-results) owns the per-lane rules.
+[PR merge flow](development/pr-merge-flow.md#post-merge-test-results) owns the per-lane rules.
 
 ## Require current route evidence for direct DM delivery
 
-DM sends and receipts use fresh direct observations or recently authenticated endpoints. Historical addresses belong to reconnection probes. With no roster entry, a recipient dial may reconnect to the exact saved IP and signed listening port of a locally allowed account through the same bounded historical authentication path. A relay-only roster entry disables this fallback. A post-office introduction permits mailbox delivery independently. See the [network design reference](network-design-reference.md).
+DM sends and receipts use fresh direct observations or recently authenticated endpoints. Historical addresses belong to reconnection probes. Repeated failures on an unchanged endpoint stretch ordinary speculative recovery from five to at most twenty minutes while the bounded hint survives. This limits repeated idle authentication at the cost of slower rediscovery when no fresh evidence arrives. Two scheduled historical TCP refusals or connect timeouts on the same device, IP, signed port and network/privacy generation retire the IP. Keep one return address per own or explicitly allowed device. Rediscovery or TCP success clears the in-memory strikes. Batch durable removals after probe shutdown, with no new timer or writes for a first strike. Restart forgets uncommitted strikes. Protected operations retain their existing admission policy. Only alternate routes need a stagger deadline. Poll the first route immediately, including a cached deferral. A cached contact address requires current presence for the exact device before a new TCP connection, including forced probes. Unknown status after restart, reconnect grace, a manual grant and prior authentication cannot substitute for presence. Two invisible contacts may need rediscovery or mailbox delivery. Post offices retain independent recovery. A post-office introduction permits mailbox delivery independently. See the [network design reference](network-design-reference.md).
 
 ## Keep chat reading layout local to the desktop profile
 
@@ -393,7 +1430,7 @@ outputs after publication. Keep test binaries in the sealed one-day artifact.
 
 A retry on another platform may leave successful jobs in the final run under
 new IDs. Preserve those results only after the final candidate gate and the
-[original execution checks](pr-merge-flow.md) establish that the platform and
+[original execution checks](development/pr-merge-flow.md) establish that the platform and
 its shared inputs never reran. Missing proof selects fresh verification.
 
 ## Reuse Linux workspace archives on partial CI reruns
@@ -406,7 +1443,7 @@ owns the artifact and receipt checks.
 ## Keep notification authorization in Settings
 
 Sending a message does not require desktop notification authorization. Keep permission
-observation and recovery in the [notification settings](settings.md#system-notification-permission).
+observation and recovery in the [notification settings](features/settings.md#system-notification-permission).
 
 ## Share the macOS bundle identity across install paths
 
@@ -428,7 +1465,7 @@ Offer outgoing window capture on Mac when the native system window picker is ava
 
 Keep one secondary entry in About for the project license, shipped component
 licenses and artwork sources. Bundle the notices locally for each target and
-expand individual texts on demand. The [desktop notices contract](module-boundaries.md#desktop-license-notices)
+expand individual texts on demand. The [desktop notices contract](architecture/module-boundaries.md#desktop-license-notices)
 owns generation, display and verification.
 
 ## Maintain the Windows flag font with the client
@@ -436,7 +1473,7 @@ owns generation, display and verification.
 Keep the 261 supported flag sequences in a project-maintained color font.
 Edit the local vector master and rebuild the WOFF2 offline. Preserve Unicode
 in all chat surfaces and continue using native fonts on other platforms.
-The [presentation contract](module-boundaries.md#windows-country-flag-presentation)
+The [presentation contract](architecture/module-boundaries.md#windows-country-flag-presentation)
 owns selection, provenance and acceptance.
 
 ## Retire declined invitations without deleting chat history
@@ -469,7 +1506,7 @@ account settings. Only the resulting message deadline travels with the send.
 Local retention controls reads and presentation at second precision while
 the existing periodic job reclaims storage. Preserve the previous cutoff when
 extending retention to avoid restoring hidden data. See
-[retention and backup](settings.md#retention-and-backup).
+[retention and backup](features/settings.md#retention-and-backup).
 
 ## Keep ordinary chat composition compact
 
@@ -479,7 +1516,7 @@ Keep the microphone beside Send and group picture selection and capture under
 Camera. Open in photo mode and request audio only when recording starts.
 [Video capture](help/topics/send-files.md#record-a-video) requires review and
 explicit attachment submission. Keep protected capture image-only.
-Keep file and folder actions visible below a collapsed [transfer settings](attachment-transfer.md#payload-modes)
+Keep file and folder actions visible below a collapsed [transfer settings](architecture/attachment-transfer.md#payload-modes)
 summary in private chats and groups. Check private direct availability on
 expansion and explain unavailable routes on hover or focus. Keep the selected
 protection and any plaintext warning visible before opening the native picker,
@@ -493,7 +1530,7 @@ describes member and post-office custody.
 Keep a main push acceptance gate. A recent, successful full PR UI run may supply
 desktop Chromium results when the checked-out candidate has the exact merged tree
 and expected parents. Start in audit mode and retain fresh main coverage and release
-checks. The [PR merge flow](pr-merge-flow.md) owns rollout and recovery.
+checks. The [PR merge flow](development/pr-merge-flow.md) owns rollout and recovery.
 
 ## Keep public architecture diagrams reproducible
 
@@ -509,8 +1546,20 @@ manifest when the audience supports them. Local image sends read source geometry
 Legacy images adopt their decoded proportions when metadata is unavailable;
 owned cached geometry is reused on virtualized remounts. Seed cold virtual-list
 row heights from available geometry and preserve the reader position during corrections. Waiting artwork can animate briefly inside its frame
-while determinate progress continues to reflect verified chunks. [Inline media presentation](module-boundaries.md#inline-media-presentation)
+while determinate progress continues to reflect verified chunks. [Inline media presentation](architecture/module-boundaries.md#inline-media-presentation)
 owns the bounds, compatibility rules and display contract.
+
+## Qualify desktop startup and idle performance by workload
+
+Track the actionable list and the first visible retained message separately.
+Native runs showed that a responsive list can precede usable history by tens
+of seconds. The [desktop performance targets](performance-requirements.md#desktop-acceptance)
+own the reference workload, timing and treatment of failed reads. Compare desktop
+memory across builds with the same populated workload and use a tenfold history
+fixture to test scaling. An empty account also removes the
+sidebar contents and message view, so its footprint delta cannot set a universal
+desktop limit. The headless node keeps its separate private-commit budget.
+Measure recovery separately from quiet idle.
 
 ## Preserve native installer compatibility when reducing downloads
 
@@ -536,6 +1585,218 @@ own format selection and verification.
   current decision. Keep feature contracts and operating instructions in their
   owning guides.
 
+## Keep phone presence and delivery tied to the correct identity
+
+Foreground presence belongs to the unlocked phone. Keep a short lease at
+approved office routes when the conversation is closed. An account match
+may satisfy presence, but never changes the pinned destination device.
+Do not persist online indicators or infer presence from cached contacts.
+See [phone directory replicas](network/post-office-federation.md#phone-directory-replicas).
+
+Use the public account nickname from authenticated desktop replies for phone
+presence. Never publish the private device label as a nickname. Cache the name
+under the paired account and computer. When an upgraded office session lacks
+a name, allow one read-only request to the paired computer on a foreground
+lease per launch. Mail never waits for that request. On replay and live
+discovery, an old generic phone label cannot displace a known nickname.
+
+Native private conversations share one author sequence across messages and
+controls. Verify author, signature, conversation and sequence before consuming
+a non-text control. Advance its cursor without advancing the text ratchet,
+displaying a message or issuing a text delivery receipt.
+
+A desktop-bound draft advances the phone ratchet only if it switches to
+an authorized office and seals an envelope. Keep retries on the original
+signed event after office submission starts.
+
+When both endpoints initiate before receiving, follow the native device ID
+tie-break. Only a signed peer text authenticated on the initial responder
+chain can resolve a crossing. The lower ID keeps its sending chain. The higher
+ID adopts the receiving chain and re-seals its pending office drafts at fresh
+author sequences, retaining their logical IDs and times. Commit replacements,
+receipt, mailbox cursor and session together. Resume deposits through the
+selected office after releasing the conversation lock. Never restart an
+established receiving chain.
+
+For phone chat history, order the latest 32 messages by send time before
+trimming the window or choosing a preview. Keep equal timestamps stable.
+Post-office cursor order governs retrieval and cryptographic processing only.
+
+For reads from the paired desktop, compare a version of the authorized
+window, including delivery state. Recheck access and expiry on every read.
+Only a sealed reply can confirm an unchanged view. Retain one volatile base
+per grant on the desktop (row hashes only) and one on the phone (row IDs
+bound to the encrypted session checkpoint). Send changed rows and references
+only if both sides retain that base. Fall back to a full window on eviction
+or a legacy gateway. Writes never depend on that cache.
+
+For sibling imports, compare the account archive digest before selecting
+a first page. Never skip a continuation. On desktop, cover the active chat's
+unread baseline before presenting the imported revision, then drain other
+chats within the same scan budget. Avoid presenting the same revision again
+on each background page. See [scheduled work](architecture/scheduled-work.md).
+
+After contact custody, use a separately authorized [computer mailbox](network/post-office-federation.md#paired-computer-history)
+for native account fanout. Keep the contact account in the message but
+encrypt and sign a separate event for the paired computer. Reuse its logical
+ID and clock across native import and direct repair. Checkpoint the pending
+envelope and advanced ratchet together before upload. Replay the same bytes
+after a lost response. A verified recipient receipt can also wake one retry
+of the matching pending computer envelope at the same office after the
+receipt commits. Never treat this deposit as contact delivery.
+With bridge discovery and history enabled, include certified siblings in
+the existing federated receive watch even after the phone leaves. A device
+certificate grants no general contact pull or upload rights. Recheck the
+pair, current policy and signed inner event at import.
+Keep a crossed phone sent-copy receive chain separate when the desktop
+already owns the sending direction. On participant startup, retry one indexed
+pending page per certified sibling with history enabled, since the office
+cursor can advance before local decryption succeeds.
+
+After verified recipient delivery, a paired phone can backfill its own retained
+outgoing office texts through the sealed account command. The desktop derives
+the sender and conversation, checks history policy and reuses account history
+import. Never resubmit a history copy to the contact. Match logical IDs across
+routes. A receipt, opening the chat, foreground return, network recovery or a
+successful desktop read can resume unfinished work. Atomically move the encrypted
+draft into a separate account and peer scoped queue when retiring the outbox
+row. Retain up to 4096 pending copies independently of the 32-message view.
+Reserve room before accepting an office send. A single writer per conversation
+publishes up to 32 texts or 8192 UTF-8 bytes per request and removes acknowledged
+IDs under the conversation lock. Startup and foreground recovery use indexed
+seeks, including conversations no longer visible in the recent list. The
+encrypted queue owns sent-history recovery. Persist pending recipient
+receipts under the office key that owns the retry. An
+authenticated phone publication wakes native siblings once per changed batch,
+including a durable prefix before an error. Ordinary sibling pulls and duplicate
+phone copies never echo a wake. Neither
+a mailbox receipt nor a contact's plaintext is proof of our own sent history.
+
+## Activate a new public route without exporting LAN history
+
+For a limited rollout, bind the bridge cursor to a specific phone as well
+as the mailbox, account and both office identities. Wait for the existing
+LAN lease verifier to accept that phone through the remote office. Advance
+over the retained LAN prefix without depositing it. Commit the activation
+before starting local watches and remote-to-local delivery. Reuse normal
+custody and retry handling thereafter. Existing deployments without a
+phone gate retain their original cursor format and backlog policy.
+
+## Resume saved phone deliveries in the foreground
+
+Use the existing conversation timer for both reading and reconnecting.
+Restore pending sends from the outbox even when the app missed the online
+event. Retry transport failures and temporary gateway failures after 1.5,
+3, 6 and 12 seconds. A hidden chat makes no new attempts. Preserve the
+original delivery path and message ID. Authorization and proof errors stop
+automatic submissions of the affected message. The same timer continues
+authorized foreground reads while manual retry is available.
+
+## Keep phone message actions compatible with desktop text chat
+
+Search only the visible conversation previews and the loaded message window.
+Store quotes with the encrypted draft, keyed by account and device. Submit an excerpt
+as ordinary message text through the existing encrypted queue. A quote is
+removable context before sending, never a verified attribution or a separate
+delivery event. Retry only the original queued message.
+
+## Keep mobile reading state private to the installed client
+
+Use the existing encrypted IndexedDB identity store for up to 32 unsent
+text drafts and a derived index of 32 recent chats per linked account.
+Key by account and recipient device. Preserve a newer draft in another
+window through revision checks. Only a successful queue transaction
+can consume the matching draft during submission. A reading anchor and
+a local new-message count never acknowledge delivery or mark remote
+messages read. A missing anchor falls back to the latest message.
+The verified directory remains authoritative for contact selection.
+Keep the online recovery entry independent from the offline shell. Verify
+an evicted asset against the active version before serving its replacement.
+Verify every cached digest before reporting offline readiness. Concurrent checks
+share the same work. Idle clients do no work.
+Version changes require explicit activation or the normal worker lifecycle.
+Do not replace an active editor or force a different window to reload.
+
+## Require an explicit decision before replacing conflicting desktop drafts
+
+A conflict advances the known linked version without authorizing a write.
+Only **Save local versions** retries the conflicting keys against that version.
+A new conflict pauses that key again. The mounted editor reads text and
+protection from the same owner as the save queue. Keep attachment progress
+separate from text admission so adding a file cannot resend accepted text.
+
+## Show reaction totals and personal participation
+
+A message shows the total for each emoji, including the current account's
+reaction. Mark that account's own reactions and keep them removable in writable
+chats. Neither the inline chips nor the paged summary presents a participant
+list. This display choice does not promise anonymity at the protocol level.
+
+## Commit phone work before choosing a network route
+
+Use automatic routing in the phone UI. Adding a verified office makes it a
+candidate for that chat. Show the active route separately. Access denial and
+failed identity checks never authorize a switch. After an outage, restore the
+computer only after an authorized chat read and a fresh check for office work.
+Keep the saved backup available for the next outage.
+
+The PWA stores text and quotes together under the installation key. Other windows
+observe revision changes without sharing draft bodies. A send with a configured
+backup starts as a durable desktop intent. Only before the first submission may it
+be sealed for that backup with the same logical ID. Once a route can have received
+the message, retries stay with that owner. Only verified custody permits a manual
+copy of the signed event to another office. See the [phone recovery rules](ai-coding-reliability.md).
+
+## Test the mobile PWA on Cloudflare before opening its integration PR
+
+Run `make pwa-dev-deploy` from the implementation checkout with the project
+Cloudflare account authenticated in Wrangler. The command publishes and
+checks each served asset against the local build. It deploys the Pages build's
+`pwa/` directory at `/mesh-talk/pwa/` on a stable
+Cloudflare development origin. Keep that origin across revisions so physical
+devices can exercise updates, cached shells and persisted device keys. Use
+test accounts and configure each test gateway for the development origin.
+Complete browser, device and messaging acceptance before opening the
+integration PR. After review and merge, the existing main-branch Pages
+workflow publishes the production PWA. The development site remains available
+across releases as a prerelease environment. Build identical assets from the
+same revision for both sites, including the manifest and service worker.
+The installation URL determines the QR code. Neither site gets a separate
+feature set, office or signing identity. The deploy command checks
+the production signature, both exact origins and lookalike rejection. Device
+enrollment is origin-specific. Publishing Pages must preserve the development
+site, its access and existing enrollments.
+
+Run the [browser enrollment and messaging scenario](../scripts/e2e-pwa-enrollment.mjs)
+with `PWA_TEST_BROWSER_CHANNEL=webkit` for WebKit engine coverage. Set
+`PWA_TEST_OFFICE=1 PWA_TEST_NATIVE_OFFICE=1` to include both post offices. The fixture stops the desktop node for this stage.
+Use `PWA_TEST_GATEWAY_OUTAGE=http-only` to keep its native transport online
+while disconnecting the browser gateway.
+Verify the installed Safari app in its default configuration before release.
+Keep Lockdown Mode enabled on devices testing the restricted-session behavior.
+
+## Select phone routes per capability
+
+Keep account grants, inbox wakeups and outbox recovery independent of the
+visible conversation. An approved account route uses one directory slot
+per installation. Mailbox-only grants retain their original scope. A wakeup
+carries no read authority. Resolve it locally before authenticated retrieval.
+See [phone directory replicas](network/post-office-federation.md#phone-directory-replicas).
+
+Target [interchangeable phone access nodes](roadmap.md#interchangeable-phone-access-nodes).
+The paired computer, LAN offices and public offices should serve the same
+foreground workflows within their grants. Keep account authority on linked
+devices and push registration independent of chat routing. Count a verified
+foreground phone lease toward account presence even with no open conversation.
+
+## Browser enrollment certifies a device without exporting the account secret
+
+The browser holds its own signing and exchange keys. A browser-scoped invitation
+authorizes the existing linked-device registry to certify the proven key pair.
+Only the public device certificate crosses the HTTPS enrollment endpoint.
+Native account migration requires a separate invitation. See
+[phone pairing](help/topics/link-devices.md#pair-a-phone-with-the-browser-gateway-preview).
+
 ## Recover a manual attachment export without repeating an overwrite
 
 A manual save authorizes one publication to the selected destination. Persist
@@ -558,8 +1819,13 @@ native record wins, including an empty list or tombstone. Import the matching
 legacy scope once and retire its copy only after successful native commit.
 Use the [storage ownership rule](ai-coding-reliability.md#choose-the-storage-owner)
 when adding a field, cache or native store.
-[Customization packs](CUSTOMIZATION_PACKS.md) and [privacy controls](privacy-controls.md)
+[Customization packs](features/CUSTOMIZATION_PACKS.md) and [privacy controls](features/privacy-controls.md)
 describe the feature-specific recovery behavior.
+
+For linked pack recovery, SQLite indexes pending IDs from the authoritative
+catalog. Re-reading every catalog on a timer scales with the installed library.
+A renderer-only list can miss committed edits from another window or a lost
+reply. The native index survives either case and includes pending deletions.
 
 ## Distinguish group voice invitations from connected calls
 
@@ -578,14 +1844,14 @@ audio. A site delegate can subscribe once and distribute that track to local
 listeners. Member forwarding starts off. An account may opt in on this installation
 for future meetings or grant access once. A meeting override ends on leave.
 An offer alone never lights the forwarding indicator. Legacy WebRTC rooms
-retain their four-device contract. See [conference audio](post-office-federation.md#distribute-conference-audio-at-a-site).
+retain their four-device contract. See [conference audio](network/post-office-federation.md#distribute-conference-audio-at-a-site).
 
 ## Recover an accepted account DM when its mailbox becomes available
 
 A recipient can stay online throughout a post-office outage. The sender retains
 mailbox retry eligibility for the original recipient envelope until exact
 custody, delivery, cancellation or expiry of the retry window. Use the existing
-[delivery scheduler](scheduled-work.md) and its bounded network lanes. A receipt
+[delivery scheduler](architecture/scheduled-work.md) and its bounded network lanes. A receipt
 from the intended recipient remains the completion criterion. When replaying
 history, use bounded two-record publication for direct-frame-sized events above the
 single-envelope limit on incremental mailboxes. Preserve the signed original
@@ -606,7 +1872,7 @@ Libraries publish diagnostic records through the process logger. Each executable
 owns filtering, formatting and retention. Managed relays admit fixed operational
 targets so routine failures can be diagnosed without collecting raw dependency
 messages or network addresses. See the [logging contract](ARCHITECTURE.md#operational-logging-and-diagnostic-exports)
-and [SDK integration example](sdk-business-boundary.md#receiving-sdk-diagnostics).
+and [SDK integration example](architecture/sdk-business-boundary.md#receiving-sdk-diagnostics).
 
 ## Choose communication APIs by audience and completion evidence
 
@@ -614,7 +1880,7 @@ Account, group and certified sibling scopes determine who can participate.
 Durable messages, synchronized state, verified files and live sessions have
 different admission, recovery and completion evidence within those scopes.
 Extend the matching operation before introducing a transport dependency in a
-feature. The [communication channel guide](communication-channels.md) maps
+feature. The [communication channel guide](architecture/communication-channels.md) maps
 caller intent to the current production entry points.
 
 ## Retry unconfirmed outgoing messages when the recipient comes online
@@ -622,13 +1888,15 @@ caller intent to the current production entry points.
 After the initial send, an online transition on a verified device of the recipient
 account admits unconfirmed account DMs up to ten days old. A newly discovered
 device receives a separately encrypted copy with the original logical ID and
-send time. A device-addressed SDK send stays bound to its original device. Opening the
-local window, periodic maintenance and repeated heartbeats do not admit a retry.
+send time. A device-addressed SDK send stays bound to its original device. Desktop focus, periodic maintenance and repeated heartbeats do not admit a retry.
+Opening a live DM and recovering a direct route can each request a bounded
+repair for that exact device. Only recipient storage evidence permits a
+receipt-only probe. Relay custody cannot suppress the next direct payload attempt.
 A transient local scan failure retains the same device and cursor for a delayed retry.
 A full destination list skips that single message and advances the scan without
 changing its original devices or receipt evidence.
 Keep delivery evidence available for late authenticated receipts at any age.
-See the [delivery scheduling contract](scheduled-work.md).
+See the [delivery scheduling contract](architecture/scheduled-work.md).
 
 ## Keep SQLCipher for local participant and post-office storage
 
@@ -649,13 +1917,26 @@ after transaction and checkpoint costs have been measured. See the
 
 ## Reserve sidebar space for conversations
 
-Keep Favorites, Drive, Moments and Nearby in one row with localized short labels
-and full accessible names. Follow that order for Tab navigation and return focus
-to the trigger when each dialog closes. Keep creation controls above the scroll region. At
+Keep Chat, Forum, Moments, Drive and Favorites reachable from a dedicated
+[navigation bar](features/settings.md#workspace-navigation) with accessible names.
+Automatic layout adapts to pointer type, width and split view. Manual choices
+belong to the local account on this device. Hiding the bar keeps a menu button
+with the unread count. Changing the bar must not recreate either content pane.
+Keep Chat pinned and retain unpinned tools in the menu. Only feature switches
+disable features. Store list collapse and shortcut order per local account.
+Focus mode and narrow-window adjustments are temporary. Compute split weights
+after subtracting the bar and separator. Load auxiliary pages on demand. Preserve their
+state within one unlocked runtime and suspend hidden effects. Wide windows
+can show chat alongside one page. Follow rail order for Tab navigation and
+restore shortcut focus on Escape. The embedded Forum uses the common Chat
+destination. Its noninteractive title shares the macOS drag band when the
+rail is visible. Other workspace insets use the page background. In the
+identity footer, omit the ready message and use one short line for discovery or
+connection issues. Keep creation controls above the scroll region. At
 normal scale in a connected session without warnings, reserve at least the
 window height minus 320 CSS pixels for conversations. Direct-message folding
 is session-local and does not change contact policy, pinning or offline
-expansion. Separately, [Message Yourself](settings.md#personal-chat-in-the-sidebar)
+expansion. Separately, [Message Yourself](features/settings.md#personal-chat-in-the-sidebar)
 defaults to expanded and keeps a compact bookmark when collapsed. The native
 account settings writer stores this explicit choice on the device. Only visible sections participate in conversation arrow navigation.
 Keep the disclosure arrow beside the section name and group the personal
@@ -719,27 +2000,38 @@ Keep the reusable Rust libraries together in Mesh Foundation. Pin the
 coordinated release so builds resolve reproducible dependencies. Keep Mesh
 Talk's product authorization and lifecycle in its adapters. Replication
 defines its own transport interface so consumers can compose it with Mesh
-Connect or another suitable channel. See [SDK ownership](sdk-business-boundary.md)
+Connect or another suitable channel. See [SDK ownership](architecture/sdk-business-boundary.md)
 for the current dependency and update procedure.
 
-Use the [SDK ownership decision](sdk-business-boundary.md#choosing-an-owner-for-new-or-changed-mechanisms)
+Use the [SDK ownership decision](architecture/sdk-business-boundary.md#choosing-an-owner-for-new-or-changed-mechanisms)
 when a consumer needs to customize or reproduce a shared mechanism. Revisit local
 candidates when another consumer or a released SDK capability supplies new evidence.
 
 Cross-repository acceptance uses committed consumer and Foundation revisions with
 verified temporary Cargo patches. The release gate uses coordinated registry pins.
-See [consumer acceptance](sdk-business-boundary.md#cross-repository-consumer-acceptance).
+See [consumer acceptance](architecture/sdk-business-boundary.md#cross-repository-consumer-acceptance).
+
+Count committed range IDs at the application SQL page boundary. Keep
+[view lifecycle observations](ARCHITECTURE.md#operational-logging-and-diagnostic-exports)
+separate from row changes so a rebuilt tree does not look like new traffic.
 
 Use the SDK range summary wire codec for every application range index. Keep
 authorization, prepared-view lifetime, and durable admission with the
 application repository; a canonical summary does not establish custody.
+A receiver may lease the ready outgoing index of its own live selection
+when that subset covers all selected IDs and there are no staged invitations.
+Keep the receiver checkpoint token independent. Never infer export permission
+from a receiver index or matching counts across different selections.
 
 ## Use introduction distance as a relay ranking hint
 
 A targeted exchange uses the known correspondent's fresh directory distance
 alongside authenticated timing and retry state. A first timeout supplies routing
 evidence even before a successful sample. Origin distance estimates forwarding
-work, while timing observes the local leg and control exchange. Retain the
+work, while timing observes the local leg and control exchange. A newer
+authentication can raise the estimated exchange cost until another control
+exchange succeeds. Route ordering and mailbox deadlines share this rule.
+Retain the
 configured healthy preference and rotate fallback relays because either direction
 can have durable copies on other paths. See the [relay ordering contract](network-design-reference.md#c-relay-preference-failover-and-partitions).
 
@@ -754,6 +2046,27 @@ admission; oversized old-peer responses are rejected before apply. Interrupted
 legacy exchanges retire their channel and do not establish convergence. No
 seven-day retention or control/key-event filter is introduced.
 
+The recovery owner retains failed member identities for early retries within a
+group. A quiet member that just completed a clean exchange is eligible again on
+a fresh group wake, route change or periodic full repair. The
+[scheduled work guide](architecture/scheduled-work.md) owns the retry bounds.
+A roster notification carries changed devices into the existing targeted
+queue. Restrict route repair to matching accepted members of joined groups.
+An unrelated discovery must neither reset the broad backoff nor advance
+the full repair deadline. Network restoration still reconciles every group.
+Control replay retains the group IDs on metadata wakes. Scope this work
+independently of pending retries and preserve the original repair deadline.
+Broaden on lost scope or concurrent routing changes.
+For a roster-only wake, control recipients use the same exact device keys
+as direct distribution. Post offices remain shared destinations. Control
+membership includes invitation and departure routes, so the joined-group
+history filter cannot decide which controls need replay.
+
+A comparison-only continuation reuses the preceding local repair pass.
+Keep fresh wakes, periodic sweeps and failed-member retries eligible for
+local work independently of peer presence. See the
+[group recovery budget](performance-requirements.md#compatibility-group-recovery-budget).
+
 ### Negotiate indexed group turns instead of truncating Have
 
 New group peers negotiate a domain-separated fingerprint capability probe before
@@ -767,8 +2080,10 @@ limited rather than appearing converged.
 The production source index contains only qualified outgoing SQL selection IDs,
 not raw repository rows or pending-only Have contributors. Exact body requests
 use the same selected outgoing rows, existing bounded dependency preparation,
-current access checks and bounded body loader. Each connection pins a source view;
-new probes requalify pooled snapshots and qualified ordinary appends extend the
+current access checks and bounded body loader. A connection pins its source view while a turn
+can continue. Return it to the existing qualified owner before acknowledging
+a completed pull or completion in both directions. New probes requalify
+pooled snapshots and qualified ordinary appends extend the
 prepared prefix. Cold derived preparation, receiver indexes and checkpoints are
 retained under the existing peer/scope-qualified owner across bounded turns.
 
@@ -807,6 +2122,9 @@ Disk-spilling encrypted SQL range summaries remove the full-history RAM index
 barrier. They remain derived scoped data under selection lifetime, not cached
 permission authority across restart. All local reads succeed before a checkpoint
 frontier is advanced; storage errors are neither empty sets nor equality.
+An unfinished builder may reuse a [bounded singleton digest](performance-requirements.md#indexed-range-preparation-and-continuation)
+after reading the live edges and leaf. This avoids repeating up to 240
+levels of SDK lifting without storing extra rows or changing the wire format.
 
 Group range repair negotiates a v2 ordered dependency lane. Random ID discovery
 can encounter children before parents; ascending qualified source ranks repair
@@ -828,7 +2146,7 @@ Retain online contacts. Each observed transition to offline starts a new local
 pending record rather than preserving a permanent filter/tombstone; stale offline
 routes cannot recreate it. Ever-chatted accounts remain protected after history
 clear. Explicit hide/delete controls keep precedence. The
-[contact policy](privacy-controls.md#discovered-contacts-without-chat-history)
+[contact policy](features/privacy-controls.md#discovered-contacts-without-chat-history)
 owns the storage migration, bounds and recovery contract. Reuse existing roster
 observations and contact-deadline scheduling; no separate cleanup worker or exact
 timing guarantee is needed. Regressions cover lifecycle transitions, actual
@@ -841,7 +2159,7 @@ reception worker, before main-thread presentation. Reuse local favorites, signed
 account profiles and retained verified routing identities; never expose a raw
 fingerprint as a display-name fallback. Keep transport payload identifiers intact.
 This replaces separate text/file title conventions without adding a renderer or
-network dependency. See [notification previews](settings.md#native-notification-previews)
+network dependency. See [notification previews](features/settings.md#native-notification-previews)
 for privacy, language, resource and verification boundaries.
 
 ## Image text extraction uses system Vision
@@ -852,7 +2170,7 @@ policy with the existing preview. A temporary transcript opens on demand for
 keyboard selection and leaves the image unobstructed by default. VisionKit overlay adoption remains deferred
 until native analysis completes reliably and all copy routes honor privacy
 settings. Device support alone did not establish completion in background probes.
-See [inline media presentation](module-boundaries.md#inline-media-presentation).
+See [inline media presentation](architecture/module-boundaries.md#inline-media-presentation).
 
 ## Group notification muting preserves unread history
 
@@ -863,7 +2181,7 @@ name-based mentions retain their notification exception; whole-message code
 blocks do not contain actionable mentions. Native presentation applies current
 settings under the existing session authority, preserving localized notification
 previews. See [notification help](help/topics/notifications.md#mute-a-group) and
-[module ownership](module-boundaries.md#group-notification-attention). Focused
+[module ownership](architecture/module-boundaries.md#group-notification-attention). Focused
 policy and persistence regressions cover the contract; physical macOS/Windows
 notification and resource acceptance remain pending.
 
@@ -881,7 +2199,7 @@ password-plus-file compromise or distributed replay/rollback protection.
 
 A completed linked-account restart requires the requested runtime installation,
 including for older pairing flows without an adoption record. See the
-[linked-account scheduling contract](scheduled-work.md#choose-an-existing-owner).
+[linked-account scheduling contract](architecture/scheduled-work.md#choose-an-existing-owner).
 
 ### Local TOTP recovery consumption
 
@@ -895,7 +2213,7 @@ The schema-1 catalog exposes app icon libraries through optional
 `appIconPacks` entries. Existing clients validate all entries in `packs` before
 filtering by app, so that array retains its existing pack kinds. The desktop
 loads icon libraries on demand and saves the selected image through the
-device-local app-icon owner. See [Desktop app icon libraries](CUSTOMIZATION_PACKS.md#desktop-app-icon-libraries).
+device-local app-icon owner. See [Desktop app icon libraries](features/CUSTOMIZATION_PACKS.md#desktop-app-icon-libraries).
 
 ## Apply desktop icon themes as one device-scoped selection
 
@@ -915,7 +2233,7 @@ The macOS default-icon selection keeps its preset separate from imported themes.
 The macOS plug-in owns its system-hosted tile. It reads the saved preset and
 redraws on notification. The tile automatically uses imported desktop artwork with the selected preset as its fallback. Launchpad can retain its built-in preset. The running application's Dock artwork retains its
 custom theme owner. Verify host redraw and visible Launchpad pixels separately.
-See [Desktop app icon libraries](CUSTOMIZATION_PACKS.md#desktop-app-icon-libraries).
+See [Desktop app icon libraries](features/CUSTOMIZATION_PACKS.md#desktop-app-icon-libraries).
 
 ## Include the offline icon kit in every macOS package
 
@@ -927,7 +2245,7 @@ fail acceptance instead of producing an app that silently hides the controls.
 Native verification owns signatures, architecture and complete resources; portable
 release acceptance binds the launcher and complete kit between DMG and updater.
 Keep visual Dock/Launchpad evidence separate from package structure. See
-[built-in defaults](CUSTOMIZATION_PACKS.md#built-in-defaults-on-macos).
+[built-in defaults](features/CUSTOMIZATION_PACKS.md#built-in-defaults-on-macos).
 
 ## Share renderer refresh scheduling within each WebView
 
@@ -938,14 +2256,24 @@ the shared timer. Each business owner retains its clock, visibility, retry, and
 stale-result policy. View-owned list reads apply the same visibility rule to
 scoped events, paged continuations and recovery wakes. A local favorites
 mutation owns its list refresh and identifies its notification to other readers.
-See [scheduled work and recovery](scheduled-work.md).
+See [scheduled work and recovery](architecture/scheduled-work.md).
 
 ## Drive and Bridge work wake from their lifecycle owners
 
 Drive uses connection-scoped progress hints and native authorization changes for
 active transfers. Snapshots keep their existing restart ownership through
 retirement. Bridge directory renewals run only while registration is allowed.
-See [scheduled work](scheduled-work.md) and [Drive recovery](backup-recovery.md#google-drive-backup-and-restore).
+Within a directory response, carry verified origin signatures across persistence
+and recheck the participant and lease at publication. The [origin disclosure
+contract](network-design-reference.md#optional-registration-origin-disclosure) owns these checks.
+See [scheduled work](architecture/scheduled-work.md) and [Drive recovery](features/backup-recovery.md#google-drive-backup-and-restore).
+
+## Reuse verified registration evidence during relay forwarding
+
+Verify the immutable registration origin once per received proof. Keep it
+inside the existing directory entry and check the current participant and
+lease on each use. Forward only the original signed data. Each receiver
+performs its own verification. See [registration-origin disclosure](network-design-reference.md#optional-registration-origin-disclosure).
 
 ## Scope federation comparison to proven mailbox changes
 
@@ -953,7 +2281,7 @@ After two post offices confirm equal inventories, consecutive committed appends
 can identify the complete set of affected federated mailboxes. Keep this proof
 in the endpoint lifetime and fall back to a full comparison on uncertain history
 or visibility. A local-only arrival can then avoid durable inventory staging.
-See [federation refreshes](post-office-federation.md#unchanged-federation-refreshes).
+See [federation refreshes](network/post-office-federation.md#unchanged-federation-refreshes).
 
 ## Require fresh-node idle evidence in full-scope Linux CI
 
@@ -974,8 +2302,19 @@ See [headless post-office nodes](performance-requirements.md#headless-post-offic
 
 ## Reuse confirmed mailbox dispatch across ordinary appends
 
+Read a completed publication from the primary and optional reserve under
+one profile guard. Only a primary miss permits fallback. Keep the payload,
+changed usage counters and reserve cleanup atomic. Attribute shared writes
+to their producers so a replacement can be distinguished from a lookup.
+Before evicting a primary publication for a completed one, prefer a reserve
+save that fits without eviction. This keeps alternating scopes reusable even
+when receive progress leaves only one primary publication slot.
+
 Record the last contiguous dispatched rank under the repository's ordered
-generation and the authenticated mailbox checkpoint. Explicit custody requests
+generation and the authenticated mailbox checkpoint. The exclusive upload
+owner also retains the contiguous acknowledged rank while a stream is
+unfinished. Requalify it on reconnect so the next completed checkpoint
+includes work from earlier streams. Explicit custody requests
 still obtain a current answer. The calling layer can use the answer established
 in that exchange. Indexed private-file dispatch uses its known manifest to select
 the recipient's identity supplement. Peer-wide discovery stays with the shared
@@ -985,16 +2324,56 @@ A retained, authenticated receipt waiting for its original keeps a bounded hint
 in the profile delivery owner. When either delivery key appears, authenticate
 again before committing its outcome. See [desktop resource limits](performance-requirements.md).
 
+Private file retry pacing may reuse an unchanged scheduling observation
+to defer a failed destination or continue a clean, admitted transfer on
+unchanged routes. A reused observation cannot qualify a new failure cooldown.
+Keep consent and route authority with the worker and the indexed store. See [scheduled work](architecture/scheduled-work.md).
+
+When preparing a file consent control, read the signed decision and its action
+sequence from the same selected row. A legacy policy generation cannot establish
+action identity. Recheck each selected upload under current authority.
+See [desktop resource limits](performance-requirements.md).
+
 ## Reuse authenticated relay connections across completed control exchanges
 
 Negotiate sequential reuse separately for directory queries and federation.
 Keep the authenticated identity, endpoint and policy bound to each retained
-connection. Preserve independent round deadlines and the original presence lease.
+connection. Under TCP capacity pressure, reclaim the oldest eligible idle outbound
+connection needed for a slot and preserve other reusable routes.
+Preserve independent round deadlines and the original presence lease.
+Retire an idle outbound federation connection before its remaining lifetime
+would shorten the next round. Keep the server lifetime cap for older clients.
+The `idle_checkout_preserves_the_whole_next_round` regression and the
+[loopback reuse tests](../crates/mesh-talk-core/src/postoffice/federation/indexed/reusable.rs)
+cover the last eligible checkout and retirement.
+
+Wait for the current V6 acceptance before sending a conditional inventory
+offer, including on retained connections. Overlapping these writes saved
+one round trip in an empty loopback exchange but did not establish a
+delivery improvement across sites. Compare recipient and receipt timings
+separately before changing the ordering again.
+
+Keep a negotiated mailbox selection usable across a bounded append to its
+existing members. A delivery can progress even when the original comparison
+can no longer certify equality. The [conditional inventory rules](network/post-office-federation.md#unchanged-federation-refreshes)
+keep both completion stamps fixed and reject any expansion of the selection.
+
+Measure [relay activity](network/post-office-federation.md#opt-in-ingestion-observation)
+at completed rounds and committed maintenance steps. A managed observation
+uses two snapshots in the existing loop so operators can separate warmup
+from an hour of service without enabling recurring SQL tracing.
+
 A participant reconciliation drains a pairwise relay mailbox once and updates
 both message and receipt projections from that exchange. See the
-[relay session contract](post-office-federation.md).
+[relay session contract](network/post-office-federation.md).
 
 ## Bounded local diagnostics
+
+Attribute desktop database work to the initiating future at the runtime
+boundary. Shared storage helpers serve multiple workflows. Keep a fixed
+unattributed bucket, count frequent sites independently of write and time
+rankings, and measure connection acquisition separately. See the
+[host window contract](ARCHITECTURE.md#operational-logging-and-diagnostic-exports).
 
 Desktop diagnostics use two fixed archive positions to preserve write order, retain only a drop count after failed writes, and read a bounded tail on demand.
 Support summaries contain fixed fields and counts. The raw local preview remains
@@ -1020,11 +2399,225 @@ legacy fallback when changing either side.
 ### Device calls across post-office sites
 
 Keep one-to-one signaling transient and addressed to authenticated devices.
-Use negotiated post-office directory support for one live federation hop.
+Use the bounded native route through at most one transit office. On both public
+hosts, allow only a single sealed frame per foreground receive permit.
+Bind both devices to the same account and mailbox and require a fresh shared
+visit ID. For PWA WebRTC use a separate visit for each complete, encrypted
+SDP description. Match reciprocal device permissions on the selected
+foreground socket and verify the peer signature at the caller. Keep local
+microphone checks separate from transmitting call audio. Recheck expiry after decryption because a browser may
+suspend timeout clocks. A WSS handoff grants no call or remote-control authority.
+A visible desktop viewer may retry one interrupted visit with a new
+identity and fresh checks. Never transfer input authority or queued actions
+across visits. See [remote recovery](requirements/remote-control-requirements.md#attended-viewing-prototype).
+
+Pin up to two call ICE issuers locally per account. Let WebRTC check actual
+candidate pairs instead of rating a relay by its credential response time. A synced message routing
+preference cannot authorize contacting a STUN or TURN provider. Fetch
+credentials only during setup and discard results after a policy change.
+The PWA starts each call dialog in direct mode. Only an explicit relay
+selection approves the displayed, pinned office as issuer for the call.
+Require a signed challenge and a fresh setup visit on the foreground socket.
+Keep the grant local to setup and outside invitations, history and custody.
 Keep media in WebRTC with optional site-managed TURN credentials and no
 per-call changes to host routing tables. Group meetings reuse the sealed
 device-addressed envelope and independently require both devices to have
-accepted membership in the named group at each endpoint. See [call deployment](post-office-federation.md#one-to-one-call-deployment).
+accepted membership in the named group at each endpoint. See [call deployment](network/post-office-federation.md#one-to-one-call-deployment).
+
+## Mobile browser text through a same-account node
+
+Only a signed-in desktop or interactive account node issues a phone
+invitation. Configure one to eight distinct canonical HTTPS origins on the
+shared browser router behind a trusted loopback proxy or opt-in native LAN TLS.
+The first origin is the invitation default. Preserve this order for offline
+transfer. The shared Rust policy bounds the list and rejects ambiguous entries.
+Each host checks canonical serialization with its URL parser. Scope mobile
+credentials and subscriptions to the actual request origin. Persist this
+origin on every record and preserve it in each signed snapshot. Reject
+untagged records even when only one origin is configured. The native
+installation owns one identity
+per local hostname across account sessions. LAN offices and built-in desktop
+HTTPS use the machine’s mDNS name for invitations and certificates. A single
+IPv4 listener checks local and peer addresses per connection so renewing a
+DHCP lease cannot strand the service or its upstream connector. Discovery
+uses the same checks. No background DNS polling or certificate rotation is
+needed when only the address changes. Keep the server key private, discard
+the CA key after signing, and never silently replace a broken identity. Only the
+installed account serves the shared browser router. Limit native HTTPS to 16
+connections, four seconds for TLS and 30 seconds for one request per connection.
+Keep the certificate-only code separate
+from native account export. Put it in the URL fragment, remove it on load and
+require confirmation before contacting the displayed gateway. The portable
+mailbox API accepts separately authorized LAN and hosted offices. Selecting
+one affects the current conversation only. A custody receipt and a recipient
+receipt have distinct meanings.
+
+On an authenticated desktop QR request, probe only the configured gateway
+with one TLS handshake (three-second timeout, no HTTP request or retries).
+Recheck the session before issuing the code. Include a transient leaf
+fingerprint, validity dates and desktop verification result, or an unavailable
+marker. For managed LAN TLS only, include the public root that signed the
+active leaf (at most 768 DER bytes) and its SHA-256 digest. Validate the digest locally and show
+it for visual comparison with the desktop, without transcription. Release the
+download URL on replacement or dismissal. Setup and a signed connectivity
+check can outlive the two-minute invitation. Enrollment still requires a
+fresh, explicit confirmation. A camera link and a forwarded link are
+indistinguishable to the page. A selected contact travels as a lookup hint,
+never a trusted recipient key. A linked phone accepts contact scans only for
+its existing gateway, keys and account, consumes a fresh invitation on tap
+and verifies the recipient through the signed lookup. The untrusted fragment grants no trust,
+does not pin a rotating certificate and never enters enrollment or storage.
+The phone still requires browser TLS and the signed gateway challenge.
+
+Restore the IndexedDB binding before showing onboarding. A phone that links
+in another tab can resume on foreground return. A separate Home Screen app
+scans in its own storage context and keeps its device keys there. An expired
+invitation never invalidates a saved binding. A linked phone opens its last
+chat or a signed contact picker. The authenticated contacts request has its
+own signature domain and consumes a fresh challenge. Return at most one
+current native announcement per other eligible account, newest first, up to
+64, without IP addresses, saved aliases or history. A tap rechecks the exact
+device and account via the existing recipient lookup before opening a chat.
+
+Drive and the browser gateway recheck the peer account on the authenticated
+channel after dialing. Each feature retains its own authorization. In
+particular, a browser messaging grant cannot serve as a Nearby Posts session
+or a Drive read grant. The browser and public offices use the Rust mailbox verifier. Keep
+[Web Crypto event operations](../packages/web-protocol/event.js) in the
+installed shell and exercise the forwarding CLI verifier separately against
+the same vectors. Only endpoints derive payload keys and check the expected
+mailbox signer. Require a signed profile on every paired desktop contact
+list row. The phone can send its current history version on reads and reuse
+rows only after the desktop confirms the version in a sealed response.
+
+Keep the phone on the existing signed DM format. Display ordinary text and
+the fallback text carried by a version-one MTB2 sticker. A protected, expiring,
+unknown or malformed body gets a placeholder only after the browser verifies
+the event, opens the ratchet and checks the account route. This lets later
+replies arrive without exposing restricted content or fetching artwork.
+
+### Separate public mailbox device and bridge authority
+
+A [desktop route](network/post-office-federation.md#connect-a-signed-in-desktop-to-a-public-mailbox)
+uses the signed-in device's certificate, explicit peer list and current
+direction policy. Bind it to the installation and account before opening
+a connection. Install the approved set together. Share a single bounded
+outbox attempt across offices. Keep subscription wakes, read progress and
+latency evidence separate for each office and correspondent. Reuse the native bridge's pinned HTTPS challenge, page and
+custody checks. The desktop owns its outbox and receive position. Store progress in the
+encrypted participant receive cache, bound to the account, both endpoint
+devices, office identity and origin. A missing checkpoint permits replay
+through event admission. A cursor never proves custody or delivery. A bridge
+owns relay ingress. Never infer a bridge grant or cross-account read
+permission from a device grant.
+
+### One phone enrollment across same-account desktops
+
+Store the opt-in LAN endpoint under the local owner, cryptographic account
+and desktop device. Do not replicate listener settings between computers.
+Explicit launcher overrides take precedence. Restart to change a listener.
+Revoke an individual phone through the running grant owner so that pending
+authorizations and account-signed withdrawals remain ordered. List active
+phone grants from that same signed directory. A sibling can accept a phone
+without a local pairing record and must also be able to revoke it.
+
+Enroll a phone once. Each full desktop holds the account signing key and
+its own device keys. A browser keeps its own keys and receives only a
+device certificate. The account signs a separate messaging grant binding
+both phone keys. Replicate the grant, its withdrawal and each gateway's
+HTTPS origin in the mandatory private device directory. Publish the gateway
+only after listener preparation. Reserve independent directory space for
+eight configured suggestions and eight live LAN listeners. A full configured
+list must still allow local discovery. Keep connection and lease limits
+independent of the number of candidates. The signed gateway record includes the optional
+public LAN root and bounded office suggestions. Keep private keys, peer
+lists and device grants out of the suggestions. Validate a private issuer
+against its advertised host and require user verification for system trust. A desktop must
+enable its listener and verify both the certified device and the current
+grant. Offline replicas learn withdrawals on synchronization. Enabling a
+gateway confers no public mailbox, Drive or remote-control permission.
+
+The phone checks a nonce-bound directory signature and the selected
+computer's challenge before disclosure. Keep foreground sessions separate
+by desktop identity. A new operation may choose a healthier desktop.
+Persist the selected desktop with the encrypted submission before sending.
+An ambiguous submission must return to that same outbox. Independent
+desktop outboxes can assign different native IDs to one phone request.
+
+The selected desktop opens authenticated, sealed phone requests and uses its
+ordinary account outbox. Bind each request ID to the phone key and reuse it
+after response loss. The desktop delivery worker owns the first attempt even
+if the phone disconnects. When local socket pressure outlasts the live
+wait, the desktop restores one ordinary retry for the exact untransmitted
+payload. Do not depend on a phone resubmission or a new presence event.
+Advance the desktop history revision once per new
+acceptance so the open conversation can refresh without a restart. Return only
+recent eligible text and delivery evidence.
+A recipient needs no browser RPC. Exercise an independently built current recipient with no phone grant.
+
+Keep contact presence, forwarding node reachability and delivery evidence
+separate. The route display uses existing foreground operations and a
+user-initiated identity check for one node. Do not poll saved alternatives.
+Network labels describe the address only. Keep up to 32 drafts and short
+previews per tab in memory. Browser navigation state contains only view names.
+
+Use the native signed roster for service discovery and .local for hostname
+resolution. A paired phone can request a nonce-bound gateway directory with
+a conditional content digest before selecting any contact. Keep signed contact
+pages for earlier clients. The primary computer can withdraw sibling offers.
+A standby can contribute additional routes while isolated. An account-approved
+LAN phone can also ask a LAN office for directly observed HTTPS listeners.
+Only return pinned Noise replies with matching LAN issuers. Never forward
+another office's recommendations recursively. A WSS wake conveys no authority.
+Keep live office suggestions scoped to their connection. The phone alone writes
+its installation-bound encrypted copy of desktop office hints, separately
+from contact pages. A hosted office can return that opaque copy but cannot
+enumerate the private LAN or authorize a new route by replaying it.
+
+The signed contacts response binds both the gateway list and office suggestions
+to the request nonce. The responding desktop can append live LAN offices using a
+policy-checked Noise query on a contacts request. Recheck authorization after
+the network wait. Keep transient listeners out of synchronized device records.
+Link confirmation enables automatic account probes. Show a dismissible
+summary after enrollment when the signed directory contains additional
+computers or office suggestions. Keep a suggestion distinct from a verified
+route. Reuse desktop readiness after offline recovery to refresh the signed
+directory without leaving the conversation or changing its draft.
+Verify the pinned office and a read using the phone's own grant before adding a
+route. Preserve separate permission for restricted mailboxes.
+Allow a user to verify all listed identities before opening a chat. Use
+the same signed challenges as individual checks. Keep the results in the
+open directory view and exclude mailbox proofs and access requests.
+An operator may authorize the entire account or delegate a single mailbox.
+While on backup, reuse foreground checks to probe the computer at most every
+30 seconds or on explicit refresh. Return only after an authorized chat read
+and a second check for pending submissions and receipts. A pinned office
+does not switch automatically.
+
+An office receives only opaque mail. Linking with automatic setup enables signed
+checks of desktop recommendations. Existing installations can opt in by
+verifying all suggestions. Restricted offices retain manual setup. Keep
+ambiguous submissions with their original delivery owner. Publish
+short-lived signed device presence through the approved directory while the
+phone is unlocked and visible. Directory visibility, custody and delivery are
+independent. See [office setup](network/post-office-federation.md#browser-access-and-public-post-office).
+
+An expired office introduction removes the route. It must not erase an
+authenticated browser mailbox binding. When an account DM is accepted, include
+a route-less recipient with an exact, unambiguous current account binding and
+an established DM session or a signed browser identity. Apply current privacy
+policy and deduplicate by device before committing the existing outbox. Never
+turn this evidence into a dial address, live presence or a delivery receipt.
+This also covers prior office-only contacts whose last proof carries the
+office port. Do not replay completed account messages to newly learned devices.
+
+## Give the desktop forum its own page
+
+Long reading and editing sessions need a stable list and independent navigation.
+Keep the network reader scoped to the page. The encrypted participant database owns the explicitly saved draft and
+revision markers for each account and device. Hosting another authorized
+device’s synced revisions requires a separate local hosting choice. The existing
+[author and offline-copy rules](architecture/communication-channels.md#nearby-posts) still apply.
 
 ## Keep nearby publishing in Mesh Talk
 
@@ -1032,15 +2625,19 @@ Nearby Posts uses Mesh Talk accounts and Foundation-backed secure sessions.
 The author account owns the revision history; authorized synchronized devices
 can publish it under their own explicit sharing scopes. LAN opt-ins retain
 their original audience on upgrade. Readers retain private offline copies.
-A saved copy survives a withdrawal, identified as withdrawn, and cannot be
-served by the reader. See [Nearby posts](communication-channels.md#nearby-posts).
+A reader can distribute an exact signed revision only with a separate
+author signature and explicit device-local consent. A withdrawn saved
+copy remains private. A carrier can relay the signed withdrawal.
+A known carrier is a retrieval hint only. Keep author identity, read markers
+and the live permission check independent of the device supplying the bytes.
+See [Nearby posts](architecture/communication-channels.md#nearby-posts).
 
 ## Keep local GUI validation off the developer’s foreground desktop
 
 Local automation shares the developer’s keyboard and pointer. Select background-safe
 fixtures and agent-desktop accessibility actions for routine native checks. Run
 focus-dependent acceptance scenarios on a dedicated desktop to preserve their
-coverage. The [platform validation guide](platform-validation.md#run-routine-checks-without-activating-the-desktop) owns the execution rule.
+coverage. The [platform validation guide](development/platform-validation.md#run-routine-checks-without-activating-the-desktop) owns the execution rule.
 
 ## Viewer-controlled message concealment
 
@@ -1051,7 +2648,7 @@ host commits these markers in the local user's profile. The renderer holds an
 in-memory projection and imports old WebView markers only when the host has no
 record. Delivery also commits its scoped ledger and cursor in the host before
 acknowledging a new prefix. See
-[Hide a message on this device](privacy-controls.md#hide-a-message-on-this-device).
+[Hide a message on this device](features/privacy-controls.md#hide-a-message-on-this-device).
 
 ## Browse avatar libraries by their contents
 
@@ -1128,18 +2725,18 @@ its signed grant. Encrypted custody separates the payload from the file card
 in a pairwise mailbox that exposes a short-retention marker and deadline.
 Reuse the existing relay maintenance owner for bounded daily reclamation.
 Resume and federation preserve the deadline. See
-[offline custody](attachment-transfer.md#offline-custody-retention-and-recall).
+[offline custody](architecture/attachment-transfer.md#offline-custody-retention-and-recall).
 
 History Data measures retained transcript records and file cards. Ordinary
 attachment bytes and transfer state are excluded. Standard backups keep cards for files, folders and inline media.
 Only independently retained Favorite attachments carry contents by default.
 Explicit local migration also includes eligible attachment bytes and portable
 account documents and preferences. The destination creates a new device.
-Google Drive and standard exports retain their existing budgets and formats. See [Backup and recovery](backup-recovery.md).
+Google Drive and standard exports retain their existing budgets and formats. See [Backup and recovery](features/backup-recovery.md).
 
 ## Direct transfer in a private conversation
 
-Keep the [open attachment menu](attachment-transfer.md#live-direct-transfer)
+Keep the [open attachment menu](architecture/attachment-transfer.md#live-direct-transfer)
 stable while routes refresh. Previous observations may preserve layout but
 cannot authorize a transfer.
 
@@ -1151,7 +2748,7 @@ an explicitly selected plaintext stream. The immediate-send shortcut remains
 independent of card sync. Private live invitations can target one exact device
 or let the first consenting eligible device claim the single stream.
 
-Keep ordinary attachments and [single-device live sessions](attachment-transfer.md#live-direct-transfer)
+Keep ordinary attachments and [single-device live sessions](architecture/attachment-transfer.md#live-direct-transfer)
 separate. Both support encrypted and plaintext bodies. Ordinary personal
 attachments always stay encrypted. A live send to another certified device
 or a private peer requires explicit acceptance and a save receipt. It has
@@ -1169,7 +2766,7 @@ is enabled. Legacy plaintext framing is unchanged.
 
 ## Chunk-addressed file transfer protocol (v2)
 
-The [attachment transfer architecture](attachment-transfer.md) is the current
+The [attachment transfer architecture](architecture/attachment-transfer.md) is the current
 implementation reference for both modes. This decision records mode compatibility,
 native I/O choices and storage ownership.
 
@@ -1202,13 +2799,13 @@ still required to confirm delivery. For PlainTcp, group recipients use a
 preferred first digest page to spread initial payload acquisition without
 durable group assignments. Encrypted recovery retains signed-parent order and
 spreads replica probes while preserving a lane for an eligible author. See
-[attachment receipt evidence](attachment-transfer.md#push-pull-and-destination-selection).
+[attachment receipt evidence](architecture/attachment-transfer.md#push-pull-and-destination-selection).
 
 Ordinary PlainTcp files use an MFM8 endpoint card and an immutable mixed
 snapshot. The post office receives the embedded MFM7 projection. Exact snapshot
 bytes own native range proofs, retention cost and retry progress. Restored bytes
 own export length and checksum. Previous file cards retain their original
-interpretation. See [attachment transfer](attachment-transfer.md#payload-modes).
+interpretation. See [attachment transfer](architecture/attachment-transfer.md#payload-modes).
 
 PlainTcp uses the existing authenticated TCP connection. A matching, approved
 manifest determines each exact range length. Linux and macOS send ranges
@@ -1245,24 +2842,24 @@ fallback. Push and pull share the [receive-window contract](performance-requirem
 with the native attachment repository. Ordinary encrypted media can share
 ordered pages after the required first-chunk format check. Retain per-event checks
 for special visibility, protected images and sticker aliases. Choose the
-[storage kind](attachment-transfer.md#chat-images-and-video) before signing a
+[storage kind](architecture/attachment-transfer.md#chat-images-and-video) before signing a
 new offer while keeping automatic receipt limits independent of storage.
 Preserve the original digest on retries of existing group operations.
 
 Show private and group sends in the conversation immediately after handoff.
 Preserve the local row key through exact event reconciliation. A temporary
 lack of file metadata must never create an upload tray or prevent a later
-draft. See [attachment presentation](attachment-transfer.md#chat-images-and-video).
+draft. See [attachment presentation](architecture/attachment-transfer.md#chat-images-and-video).
 
 Keep the signed media intent distinct from automatic receipt, playback and
-export. The [chat media policy](attachment-transfer.md#chat-images-and-video)
+export. The [chat media policy](architecture/attachment-transfer.md#chat-images-and-video)
 admits bounded video by default with an account-local opt-out. Preserve verified
 photos and videos in encrypted local history within the media protocol budget,
 including larger items subject to file consent. Archive the exact staged bytes
 before publication. Keep exported copies independent of chat cleanup. A poster
 failure leaves playback available.
 
-Keep [partial media reads](attachment-transfer.md#preview-an-incomplete-attachment)
+Keep [partial media reads](architecture/attachment-transfer.md#preview-an-incomplete-attachment)
 ephemeral. Only the original author supplies an independent image derivative.
 Video decoders can seek using original-author signed chunks from permitted
 replicas. No preview can establish custody, completion or a verified export.
@@ -1318,7 +2915,7 @@ queues the exact file scope in the encrypted recall store. Linked devices can si
 withdrawal, and the attachment worker retries known relays after route recovery or
 profile reopen. A relay preserves the withdrawal through the grant lifetime to
 prevent replay, denies further ranges, and reclaims the bytes when no grant remains.
-See [communication channels](communication-channels.md).
+See [communication channels](architecture/communication-channels.md).
 
 ## Retain Favorite attachments independently of downloads
 
@@ -1327,11 +2924,264 @@ without moving the profile key or changing the chat download directory. A messag
 receipt reports attachment retention separately. Use the transfer size limit for
 streaming, the inline limit for preview and the archive limit for backup. Keep
 the logical capacity budget optional and never evict live files automatically.
-See [Favorite lifetime and storage](favorites.md#lifetime-and-files).
+See [Favorite lifetime and storage](features/favorites.md#lifetime-and-files).
+
+## Separate local unlock from office access
+
+Keep desktop pairing authoritative. Scope WebAuthn verification to the configured
+PWA origin and an authorized device. Persist the local PRF gate separately from
+the office credential. The native public relay verifies WebAuthn with
+`webauthn-rs` and stores its credential in the encrypted relay profile.
+Keep challenges ephemeral and recheck device authority after verification.
+Only a matching device, mailbox and operation may consume a challenge.
+For subscriptions, bind the token, endpoint and both push keys. Consume
+the match before verification so a failed response cannot be replayed.
+Change the local data-key envelope on an exclusive maintenance launch
+before admitting writers. Only direct-key legacy stores need an atomic
+record migration. Keep device signing and exchange identities stable.
+The live page owns the shared IndexedDB connection and key handles. Do not
+cache mutable ratchets across writers. Read the last committed checkpoint
+under the existing conversation lock. See [PWA app lock](network/post-office-federation.md#pwa-app-lock). Trigger private mailbox alerts only from new
+bridge deposits. Commit native alert deadlines with new custody and use
+the HTTP listener lifetime for sending. Preserve the subscription revision
+across handoffs and guard completion against replacement. Treat notification
+delivery as advisory. See
+[mobile alerts and verification](network/post-office-federation.md#mobile-alerts-and-verification).
 
 ## Voice messages in chat
 
-Use the [bounded encrypted media path](attachment-transfer.md#chat-images-and-video)
+On macOS, offer device-local transcription from the recorder's existing microphone
+stream. Keep interim words out of draft storage and translation. Commit only a
+final result to the unchanged originating selection. The composer sends text
+and the audio preview sends one take, optionally with explicit, editable text
+inside the same encrypted attachment. Keep this choice on the take. Never copy
+the conversation draft into the attachment. Keep the recording available
+on recognition failure. The recognition language and hold shortcut belong to
+the account on this device. Store automatic transcription separately from the
+language. A legacy nonempty language enables automatic transcription until an
+explicit choice is stored. Manual transcription and language overrides apply
+only to the current recording. Late activation replays the bounded encoded take
+after stopping, without another microphone request or a second live audio buffer.
+Check local recognition on opening the recorder or General settings, changing
+language, or returning from an explicit settings link. Probe at most ten menu
+languages plus the system locale, without opening audio, prompting or polling.
+A missing local capability does not prove that a model is missing. Offer the
+Keyboard settings path and keep the original audio. Only retry a requested
+transcription on the same take and language, subject to the draft edit guard.
+See [voice input](help/topics/send-files.md#send-a-voice-message).
+
+Use the [bounded encrypted media path](architecture/attachment-transfer.md#chat-images-and-video)
 for recordings sent by explicit action after capture stops. Keep both takes until the user chooses one. Attachment intake holds up to four session-only drafts of two 2 MiB takes each. Switching chats stops the microphone, finishes encoding and restores takes only under their original conversation key. Session or identity changes clear them. Playback indicators are local hints for up to 512 recently played messages per renderer, never delivery or read receipts. A recipient can listen in place without accepting
 or exporting a file. Only a playback gesture starts a reader. Keep the duration
 in the existing signed basename so list rendering never needs to open audio.
+
+## Keep foreground wakeups separate from message delivery
+
+Reuse mailbox proofs, cursor reads and the existing bridge writer. A public
+WebSocket or LAN long poll signals work. Account bridges separate presence
+renewals from mail and reconcile both directions on reconnect. Only verified
+mail and signed custody receipts authorize cursor progress. Keep legacy HTTPS
+reconciliation available. Select alternatives from the conversation's
+consented routes, never the global picker or a suggestion alone. Pin before
+an ambiguous submission and preserve that owner on retry. See
+[foreground notifications](network/post-office-federation.md#foreground-phone-notifications).
+
+## Separate the group roster from group settings
+
+Members owns profile lookup, invitations, removal and ownership transfer.
+More opens group settings directly. Keep shared information and history
+before device preferences and activity. Put confirmed departure and dissolution
+at the end, outside the roster. See [channels](help/topics/channels.md).
+
+## Keep Chrome translation separate from messaging
+
+The independent Chrome client uses Native Messaging and a same-user Unix
+socket on macOS. Start a development desktop with `MESH_TALK_CHROME=1` to
+enable the listener for that process. Without this flag there is no listener.
+One explicit request translates text into Simplified Chinese using only
+installed Apple language pairs. Require the same unlocked desktop session
+at admission and delivery. The bridge has no agent, chat, online provider
+or credential access. Browser translation remains a separate user choice.
+
+The socket trusts the local OS user, including other processes running as
+that user. Restrict Chrome registration to the companion ID. Do not extend
+this trust boundary to online calls or automatic subtitle sessions.
+The listener sleeps on accept, handles one 32 KiB frame at a time and
+limits input to 4,000 characters. Allow one second for input and twenty
+seconds overall. No polling, transcript storage or startup model downloads.
+The companion repository MeshGrove/mesh-talk-chrome owns PROTOCOL.md.
+
+## Require explicit selection for online chat translation
+
+Use Apple on supported Macs and leave translation off elsewhere by default.
+Never silently fall back to another service. Switching services clears automatic
+translation and draft previews. Check the effective device policy before
+dispatching online text, including the peer, target and purpose. Keep online
+requests in the desktop host and exclude them from messaging and sync.
+Offer up to ten named AI Translation profiles per device profile. Keep the original
+relay identifier and credential in the first slot. Show profile names in chat
+so different models at one endpoint remain distinguishable. Limit each comparison
+to the primary and two other sources, including Apple and Google in the count.
+Each AI profile uses OpenAI-compatible Chat Completions and a
+Bearer key. Keep the key in the OS credential store. Bind credentials, queued
+requests and cache eligibility to the configuration revision. Replacing the
+profile revokes its automatic and draft permissions across affected chats.
+Comparison is opt-in for one message or one conversation. All selected
+services follow the primary service's visibility and direction rules, including
+when scrolling through earlier messages. Stored service selection times remain
+compatible with older profiles and do not filter messages. Never scan history in the background. Only the primary
+AI service may receive earlier messages with explicit permission. Device defaults
+cover direct chats only. Require separate consent per regular group or per
+manual request. Resetting a group clears its context grant. Assign speaker
+numbers within each request and omit stable member identifiers. Use a bounded window of already loaded rows preceding the
+visible target. For replies, use only the eligible parent within that window.
+For other messages, slide the window by position across pauses. Elapsed time alone does not establish a topic change. Bind one-time consent and cached results to the exact context.
+Changing the service or replacing its profile clears the grant. Keep drafts on the primary
+service and keep one independent queue per service under the shared cache budget.
+Keep translation defaults next to the interface language in Appearance & language.
+Keep conversation overrides in More. A blank model delegates selection to the relay.
+Only the synthetic setup request may discover an advertised default or automatic
+alias when the service requires a model. Never choose a catalog entry by position.
+
+Link the Swift bridge into the desktop executable. Hardened ad-hoc builds lack
+a signing team and cannot load a separately signed custom translation library.
+Keep system Translation frameworks weakly linked and create the SwiftUI host
+on demand on macOS 15. Keep device preferences and authorization in
+the Rust desktop host. Conversation overrides take precedence over device
+defaults. Only an explicit action can copy a draft preview into the editor.
+The unlocked account session owns bounded results above page navigation.
+Unmounting any chat view must preserve them. Restore exact automatic results
+during policy reads, but require current approval for new work. Never cache authorization,
+drafts or expiring messages. Drop results on lock and account changes.
+Keep draft language optional and inherit the message target by default.
+Draft translation has three modes independent of reading. Off hides the action
+but allows a one-time shortcut. Manual reveals the action without granting
+automatic uploads. Auto-preview retains the existing preview grant. Older
+profiles without a manual preference continue to follow their preview flag.
+A composer shortcut or icon authorizes one translation of the selection or
+draft using the primary service. Automatic preview remains a separate grant.
+Tab accepts a ready preview. Neither action sends a message. Reuse a matching
+preview, invalidate delayed replacements on edits, and retain at most one
+undo step in the mounted editor. Store the shortcut in device account settings.
+Keep chat translation in More for direct and group chats, even when enabled.
+Show the target there and keep identity-change warnings visible in the header.
+See [chat translation](features/settings.md#desktop-chat-translation).
+
+## Share protocol code below the browser and office entry points
+
+Keep service, bridge and browser imports directed toward shared modules.
+Release the native and Worker adapters with the current protocol and store
+schema on fresh profiles. Build the Worker and Node adapter with the shared
+Rust request, envelope, certificate and admission rules. Retire prototype paths
+as the shared implementation passes current-build acceptance. Preserve current account authority, receipts
+and cursor progress across restart, expiry and interrupted delivery.
+The opt-in native public profile owns account-keyed custody and per-envelope
+expiry inside the leased relay database. The relay maintenance owner reuses
+its existing deadline loop for public expiry. LAN mailbox ordinals and
+public account cursors have distinct owners.
+[Offline restore](network/post-office-federation.md#restore-a-public-account-into-a-stopped-native-relay)
+binds the original signing identity and origin. Commit authority and custody
+together under the relay lease. Reject unsupported state and overlapping
+grant sources. Never infer the cursor high water from retained envelopes.
+Store sealed phone directories in the public account's encrypted profile.
+Keep the device and mailbox in the key. Commit a signed device denial and
+directory deletion together. A delegated grant retains its issuing bridge
+so revoking that bridge also withdraws the authority it supplied.
+An account bridge may discover routes but cannot create or refresh them
+by forwarding mail. Retain absolute route deadlines in the public profile
+and snapshot. Keep short-lived signed presence packets out of both.
+The dedicated relay owns separate import and export checkpoints in its leased
+profile. Scope each checkpoint to the pinned office, account and mailbox.
+Commit local custody and the import checkpoint together. Enable export
+explicitly, snapshot retained envelope IDs before forwarding and advance
+after verifying upstream custody or applying an exclusion. Join admitted
+work before releasing the lease.
+For phone-gated publication, the existing LAN presence authority verifies the
+configured phone's signed lease under the same local denial owner used by
+HTTP. Commit the approving phone, historical exclusions and export boundary
+in one relay transaction. Resume that approval on restart. Lease renewals
+update directory presence through the live session and preserve the original
+lease expiry.
+For account discovery, require the local account and bridge grants and the
+public office's pinned revocation issuer. Use one inventory subscription.
+Schedule durable custody work only for mailboxes admitted by the current
+inventory. Apply signed device denials through the LAN denial owner before
+reconciling those routes. Retain absent cursors for one retention window.
+See the [implementation plan](architecture/shared-client-office-architecture.md).
+
+## Separate desktop update preparation from installation
+
+Eligible desktop installations can prepare signed releases while chat stays active.
+Only a user restart action may hand off to the installer. Keep cached bytes disposable
+and renew trust from the current release on reuse. Preserve the two-base catalog for
+existing clients when publishing [extended Stable coverage](updates.md#incremental-download-preparation).
+
+## Keep one modular core and explicit host authority
+
+Keep `mesh-talk-core` and NodeRuntime as one modular core with subdomain owners.
+Tauri and PWA remain adapters, while protocol authority stays with the core.
+The SDK supplies reusable mechanisms, while Mesh-Talk retains business policy,
+delivery, custody and recipient evidence. See [ADR 0003](adr/0003-modular-core-and-host-authority.md).
+
+## Classify TURN as explicit site-managed call infrastructure
+
+TURN media relay and mailbox-backed call signaling are opt-in site-managed call
+paths with pinned issuers, fresh approval and expiring credentials. Native WebView
+media and three-site topology remain unverified evidence gaps. See [ADR 0004](adr/0004-opt_in_site_managed_turn.md).
+
+## Keep sequential sessions and eventual convergence as the current contract
+
+Bounded exclusive sequential session reuse remains current. The product target is
+authenticated eventual convergence over retained data and authorized paths, not
+global linearizability or complete history on every device. See [ADR 0005](adr/0005-eventual-convergence-and-session-contract.md).
+
+## Bound release evidence and federation revocation claims
+
+Native WebView media and three-independent-site behavior require physical evidence
+before production-complete claims. Federation revocation remains bounded by the
+current snapshot and relay restart behavior, while short-lived TURN credentials
+converge through expiry. See [ADR 0006](adr/0006-release-evidence-and-revocation-latency.md).
+
+## Keep cross-site routes explicit and coturn site-managed
+
+Supported cross-site deployment requires a configured routed path or approved
+federation graph. Coturn is site-managed, receives short-lived device-bound
+credentials from the office issuer, and remains separate from conversation
+authority. See [ADR 0007](adr/0007-cross_site_routes_and_coturn_trust.md).
+
+## Keep originals in merged chat records
+
+Use the existing encrypted chunked archive for selections containing files.
+The [forwarding owner](features/message-forwarding.md#merged-record-format)
+defines media admission and size limits. A message frame cannot reliably carry
+even several thumbnails. Zoom must use the original retained image bytes.
+
+## Resume federation when local inventory becomes ready
+
+Use the [committed readiness epoch](network-design-reference.md#push-driven-reconciliation-and-recovery)
+to shorten at most one local preparation retry per completed exchange. Preserve
+independent pressure history and the expiry of unused authenticated sockets. Ordinary mail changes and a remote peer's
+preparation result cannot establish local readiness.
+
+## Measure federation retries from first dispatch
+
+Health episodes begin after a failure and omit preparation waits. Keep those
+semantics and measure slow completed exchanges separately in the existing
+scheduler, with a shared reporting limit and no identifiers. See the
+[logging contract](ARCHITECTURE.md#operational-logging-and-diagnostic-exports).
+
+## Recover a missed federation acknowledgement
+
+Keep the preceding completed comparison for an exact append proposal from
+the same peer. This bounds recovery work when the requester missed an
+acknowledgement. Only the latest comparison can skip inventory directly.
+See [conditional inventory](network/post-office-federation.md#unchanged-federation-refreshes).
+
+## Keep manual-lock desktop sessions visible on focus
+
+Continue checking native lock status on foreground return. Manual locking
+hides the chat before invoking the host, so keep the existing view and input
+focus while checking when the current user's loaded settings disable both
+automatic triggers. Cover the shell and portals while checking any automatic
+or unknown policy, since native locking can precede notification. A failed
+status read still locks the session.

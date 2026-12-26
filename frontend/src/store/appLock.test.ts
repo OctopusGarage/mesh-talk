@@ -16,6 +16,12 @@ import { useContactPolicy } from "./contactPolicy";
 import { usePrivacy } from "./privacy";
 import { auth } from "@/lib/api/auth";
 
+it("keeps chat locked when a foreground lock check fails", async () => {
+  invoke.mockRejectedValueOnce(new Error("offline"));
+  await useAppLock.getState().refresh();
+  expect(useAppLock.getState().locked).toBe(true);
+  expect(useChat.getState().active).toBeNull();
+});
 it("bounds the lock-status observation used before automatic login", async () => {
   vi.useFakeTimers();
   let finish!: (value: unknown) => void;
@@ -96,6 +102,18 @@ beforeEach(() => {
   invoke.mockResolvedValue(undefined);
 });
 
+it("never unlocks a different native account from a stale renderer", async () => {
+  invoke.mockImplementation(async (command) =>
+    command === "lock_status" ? { id: "replacement" } : undefined,
+  );
+  await useAppLock.getState().refresh();
+  expect(useAppLock.getState().locked).toBe(true);
+  await useAppLock.getState().unlock("password");
+  expect(useAppLock.getState().locked).toBe(true);
+  expect(invoke.mock.calls.some(([command]) => command === "unlock_app")).toBe(
+    false,
+  );
+});
 it("clears session chat and file metadata when locking", async () => {
   await useAppLock.getState().lock();
   const chat = useChat.getState();
@@ -157,3 +175,51 @@ it("keeps a late roster response from restoring locked session data", async () =
   expect(useChat.getState().peers).toEqual([]);
   expect(useChat.getState().ready).toBe(false);
 });
+
+it("keeps content covered when the native lock fails and retries before unlocking", async () => {
+  invoke.mockImplementation(async (command: string) => {
+    if (command === "lock_app") throw new Error("lock unavailable");
+  });
+  await useAppLock.getState().lock();
+  expect(useAppLock.getState().locked).toBe(true);
+  await useAppLock.getState().unlock("password");
+  expect(useAppLock.getState().locked).toBe(true);
+  expect(invoke.mock.calls.some(([command]) => command === "unlock_app")).toBe(
+    false,
+  );
+});
+
+it("applies repeated lock notifications once and ignores notifications after sign-out", async () => {
+  const { refresh } = useAppLock.getState();
+  await refresh(true);
+  expect(useChat.getState().active).toBeNull();
+  const generation = useAuth.getState().generation;
+  await refresh(true);
+  expect(useAuth.getState().generation).toBe(generation);
+  useAuth.setState({ user: null });
+  useAppLock.setState({ locked: false });
+  await refresh(true);
+  expect(useAppLock.getState().locked).toBe(false);
+});
+it.each(["busy", "replacement", "failed replacement", "current"])(
+  "checks the runtime generation before accepting a foreground lock (%s)",
+  async (mode) => {
+    let finish!: (value: unknown) => void;
+    let fail!: (error: Error) => void;
+    invoke.mockImplementationOnce(
+      () =>
+        new Promise((resolve, reject) => {
+          finish = resolve;
+          fail = reject;
+        }),
+    );
+    const pending = useAppLock.getState().refresh();
+    if (mode.includes("replacement")) useAuth.setState({ generation: 1 });
+    if (mode === "busy") useAppLock.setState({ busy: true });
+    if (mode === "failed replacement") fail(Error("old session"));
+    else finish({ id: "owner" });
+    await pending;
+    expect(useAppLock.getState().locked).toBe(mode === "current");
+    expect(useChat.getState().active === null).toBe(mode === "current");
+  },
+);

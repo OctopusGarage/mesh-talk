@@ -4,21 +4,19 @@ use crate::node::account_group::operations::AccountGroupDataWorkTurn;
 
 #[derive(Default)]
 pub(super) struct LocalMaintenance {
-    custody: Option<(EventId, String)>,
     custody_input: Option<CustodyInput>,
-    custody_selected: Option<CustodyInput>,
-    custody_active: bool,
-    custody_repair_page: bool,
+    custody_pass: Option<CustodyPass>,
     custody_repair_cursor: Option<(EventId, String)>,
     custody_repair_at: Option<std::time::Instant>,
     custody_retry: Option<(Option<CustodyInput>, std::time::Instant)>,
     inventory: Option<ConversationId>,
     inventory_cycle_pending: bool,
-    profile: Option<String>,
-    profile_projection: Option<AccountDocumentKey>,
+    profile: ProfileScan<String>,
+    profile_projection: ProfileScan<AccountDocumentKey>,
     personal: Option<DocumentConversation>,
     personal_retry_at: Option<std::time::Instant>,
     access: Option<ConversationId>,
+    data_retry: Option<std::time::Instant>,
     operation_data: Option<super::super::AccountGroupOperationId>,
     publication_input: Option<PublicationInput>,
     publication_selected: Option<PublicationInput>,
@@ -39,17 +37,35 @@ impl PublicationInput {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct CustodyInput {
-    projection: [u8; 32],
+    // None only after an entire journal revision has signed heads. No
+    // projection can supply a missing mapping until the journal changes.
+    projection: Option<[u8; 32]>,
     journal: u64,
 }
+enum CustodyPass {
+    Repair,
+    Migration {
+        selected: CustodyInput,
+        projection_only: bool,
+        unresolved: bool,
+        after: Option<(EventId, String)>,
+    },
+}
+
 impl CustodyInput {
-    fn capture(node: &Node) -> Result<Self, crate::eventlog::LogError> {
-        let projection = node.channel_custody_projection_revision()?;
+    fn capture(node: &Node, completed: Option<Self>) -> Result<Self, crate::eventlog::LogError> {
         let journal = node
             .channel_custody
             .lock()
             .expect("custody mutex")
             .revision();
+        let covered =
+            completed.is_some_and(|prior| prior.journal == journal && prior.projection.is_none());
+        let projection = if covered {
+            None
+        } else {
+            Some(node.channel_custody_projection_revision()?)
+        };
         Ok(Self {
             projection,
             journal,
@@ -59,6 +75,82 @@ impl CustodyInput {
 
 const PUBLICATION_REPAIR_INTERVAL: Duration = Duration::from_secs(5 * 60);
 const PUBLICATION_FAILURE_RETRY: Duration = Duration::from_secs(5);
+
+// Independent bounded scans. An unrelated inventory continuation must not
+// rewind a finished direction while the other direction is still paging.
+struct ProfileScan<K> {
+    after: Option<K>,
+    partial: bool,
+    selected: Option<(u64, u64)>,
+    complete: Option<(u64, u64)>,
+    repair: Option<std::time::Instant>,
+    retry: Option<(Option<(u64, u64)>, std::time::Instant)>,
+}
+
+impl<K> Default for ProfileScan<K> {
+    fn default() -> Self {
+        Self {
+            after: None,
+            partial: false,
+            selected: None,
+            complete: None,
+            repair: None,
+            retry: None,
+        }
+    }
+}
+
+impl<K> ProfileScan<K> {
+    fn deadline(&self) -> Option<std::time::Instant> {
+        self.retry.map(|(_, at)| at).or(self.repair)
+    }
+
+    fn advance(
+        &mut self,
+        input: Option<(u64, u64)>,
+        page: impl FnOnce(&mut Option<K>) -> Result<(), NodeError>,
+    ) -> bool {
+        let now = std::time::Instant::now();
+        if self
+            .retry
+            .is_some_and(|(last, at)| last == input && now < at)
+        {
+            return false;
+        }
+        if self.retry.is_none()
+            && self.selected.is_none()
+            && input.is_some()
+            && self.complete == input
+            && self.repair.is_some_and(|at| now < at)
+        {
+            return false;
+        }
+        self.repair = None;
+        self.retry = None;
+        if self.selected.is_none() {
+            self.selected = input;
+        }
+        if input.is_none() || page(&mut self.after).is_err() {
+            // A page can advance past a failed head. Keep rotating for fairness,
+            // but never acknowledge the partial pass as a complete observation.
+            self.partial = self.after.is_some();
+            self.selected = None;
+            self.complete = None;
+            self.retry = Some((input, std::time::Instant::now() + PUBLICATION_FAILURE_RETRY));
+            return false;
+        }
+        if self.after.is_some() {
+            return true;
+        }
+        if std::mem::take(&mut self.partial) {
+            self.selected = None;
+            return true;
+        }
+        self.complete = self.selected.take();
+        self.repair = Some(std::time::Instant::now() + PUBLICATION_REPAIR_INTERVAL);
+        self.complete != input
+    }
+}
 
 pub(super) struct LocalMaintenanceTurn {
     pub state: LocalMaintenance,
@@ -70,7 +162,7 @@ pub(super) struct LocalMaintenanceTurn {
 }
 
 impl LocalMaintenance {
-    pub(super) fn publication_deadline(&self) -> Option<std::time::Instant> {
+    pub(super) fn maintenance_deadline(&self) -> Option<std::time::Instant> {
         self.publication_retry
             .map(|(_, at)| at)
             .or(self.publication_repair_at)
@@ -80,65 +172,124 @@ impl LocalMaintenance {
                     .map(|(_, at)| at)
                     .or(self.custody_repair_at),
             )
+            .chain(self.profile.deadline())
+            .chain(self.profile_projection.deadline())
+            .chain(self.data_retry)
             .min()
     }
 
     fn maintain_custody(&mut self, node: &Node) -> (bool, bool) {
-        let input = CustodyInput::capture(node).ok();
+        let input = CustodyInput::capture(node, self.custody_input).ok();
         let now = std::time::Instant::now();
         let retry_due = self
             .custody_retry
             .is_none_or(|(previous, at)| previous != input || at <= now);
-        let dirty = self.custody_active
-            || input.is_none()
-            || self.custody_input != input
-            || self.custody_repair_at.is_none_or(|at| at <= now);
-        if !retry_due || !dirty {
+        if !retry_due {
             return (false, false);
         }
-        if input.is_none() {
-            self.custody_repair_at = None;
+        let Some(input) = input else {
             self.custody_retry = Some((None, now + PUBLICATION_FAILURE_RETRY));
             return (false, false);
-        }
-        if !self.custody_active {
-            self.custody_selected = input;
-            self.custody_repair_page = self.custody_input == input;
-            self.custody_active = true;
-        }
-        self.custody_retry = None;
-        self.custody_repair_at = None;
-        let result = if self.custody_repair_page {
-            node.migrate_channel_custody(&mut self.custody_repair_cursor)
-        } else {
-            node.migrate_channel_custody(&mut self.custody)
         };
-        match result {
-            Ok(_) if self.custody_repair_page => {
-                // Integrity repair rotates one page per sparse deadline; a
-                // timer alone must never drain the entire historical journal.
-                self.custody_selected = None;
-                self.custody_active = false;
-                self.custody_repair_at =
-                    Some(std::time::Instant::now() + PUBLICATION_REPAIR_INTERVAL);
-                (false, true)
+        self.custody_retry = None;
+        if self.custody_pass.is_none() {
+            let due = self.custody_repair_at.is_none_or(|at| at <= now);
+            if self.custody_input == Some(input) && !due {
+                return (false, false);
             }
-            Ok(false) => (true, false),
-            Ok(true) => {
-                self.custody_input = self.custody_selected.take();
-                self.custody_active = false;
-                self.custody_repair_cursor = None;
-                self.custody_repair_at =
-                    Some(std::time::Instant::now() + PUBLICATION_REPAIR_INTERVAL);
-                (false, true)
-            }
+            let same_journal = self
+                .custody_input
+                .is_some_and(|prior| prior.journal == input.journal);
+            // Preserve the sparse cursor and deadline across projection churn.
+            self.custody_pass = Some(if same_journal && due {
+                self.custody_repair_at = None;
+                CustodyPass::Repair
+            } else {
+                if !same_journal {
+                    self.custody_repair_at = None;
+                }
+                CustodyPass::Migration {
+                    selected: input,
+                    projection_only: same_journal,
+                    unresolved: false,
+                    after: None,
+                }
+            });
+        }
+        let result = match self.custody_pass.as_mut().expect("selected custody work") {
+            CustodyPass::Repair => node.migrate_channel_custody(&mut self.custody_repair_cursor),
+            CustodyPass::Migration {
+                after,
+                projection_only,
+                unresolved,
+                ..
+            } => node.migrate_channel_custody_page(after, *projection_only, unresolved),
+        };
+        let done = match result {
+            Ok(done) => done,
             Err(error) => {
                 log::debug!("custody migration awaits recovery: {error}");
-                self.custody_retry =
-                    Some((input, std::time::Instant::now() + PUBLICATION_FAILURE_RETRY));
-                (false, false)
+                self.custody_retry = Some((
+                    Some(input),
+                    std::time::Instant::now() + PUBLICATION_FAILURE_RETRY,
+                ));
+                return (false, false);
+            }
+        };
+        if let Some(CustodyPass::Migration {
+            selected,
+            projection_only,
+            unresolved,
+            ..
+        }) = &self.custody_pass
+        {
+            if !done {
+                return (true, false);
+            }
+            let mut completed = *selected;
+            if !unresolved {
+                completed.projection = None;
+            }
+            self.custody_input = Some(completed);
+            if !projection_only {
+                self.custody_repair_cursor = None;
             }
         }
+        // A repair always stops after one page, including a nonterminal one.
+        self.custody_pass = None;
+        self.custody_repair_at
+            .get_or_insert_with(|| std::time::Instant::now() + PUBLICATION_REPAIR_INTERVAL);
+        (false, true)
+    }
+
+    fn maintain_profiles(&mut self, node: &Node) -> bool {
+        // Release the profile owner before either page or the sync commit lock.
+        let revision = node
+            .profiles
+            .lock()
+            .expect("profiles mutex")
+            .revision()
+            .ok();
+        let publish = self.profile.advance(revision.map(|r| (r, 0)), |after| {
+            node.publish_public_profile_documents_page(after)
+                .inspect_err(|error| {
+                    log::debug!("contact profile publication deferred: {error}");
+                })
+        });
+        let documents = node
+            .public_profile_document_revision
+            .load(std::sync::atomic::Ordering::Acquire);
+        let policy = node.device_sync_policy_snapshot().1;
+        let project = self
+            .profile_projection
+            .advance(Some((documents, policy)), |after| {
+                let _commit = node.account_sync_commit.lock().expect("sync commit mutex");
+                node.project_public_profile_documents_page(after)
+                    .inspect_err(|error| {
+                        log::debug!("contact profile projection deferred: {error}");
+                    })
+            });
+        publish || project
     }
 
     pub(super) fn run(
@@ -223,17 +374,10 @@ impl LocalMaintenance {
                 self.inventory_cycle_pending = false;
             }
         }
-        if let Err(error) = node.publish_public_profile_documents_page(&mut self.profile) {
-            log::debug!("contact profile publication deferred: {error}");
-        }
-        {
-            let _commit = node.account_sync_commit.lock().expect("sync commit mutex");
-            if let Err(error) =
-                node.project_public_profile_documents_page(&mut self.profile_projection)
-            {
-                log::debug!("contact profile projection deferred: {error}");
-            }
-        }
+        more_inventory |= self.maintain_profiles(&node);
+        // A due operation wakes one journal scan even with optional history off.
+        // If no slot remains, actual worker retirement requests the next turn.
+        self.consume_data_retry(std::time::Instant::now());
         let data = select_data.then(|| {
             let turn = node.account_group_data_work(self.operation_data);
             self.operation_data = turn.after;
@@ -243,7 +387,8 @@ impl LocalMaintenance {
             turn
         });
         if custody_complete {
-            more_inventory |= CustodyInput::capture(&node).ok() != self.custody_input;
+            more_inventory |=
+                CustodyInput::capture(&node, self.custody_input).ok() != self.custody_input;
         }
         if publication_complete {
             // Only the selected stamp was acknowledged. Observe newer inputs
@@ -261,28 +406,45 @@ impl LocalMaintenance {
     }
 }
 
-/// A completed read-only selection reserves only currently available slots.
-/// Skipped jobs remain durable and must not pin the rotating scan's next page.
-pub(super) fn reserve_data<T>(
-    work: impl IntoIterator<Item = T>,
-    available: usize,
-    active: &mut HashSet<String>,
-    retry: &HashMap<String, std::time::Instant>,
-    now: std::time::Instant,
-    worker_key: impl Fn(&T) -> String,
-) -> Vec<T> {
-    let mut reserved = Vec::new();
-    for job in work {
-        if reserved.len() == available {
-            break;
+impl LocalMaintenance {
+    fn consume_data_retry(&mut self, now: std::time::Instant) {
+        if self.data_retry.is_some_and(|at| at <= now) {
+            self.data_retry = None;
+            self.operation_data = None;
         }
-        let key = worker_key(&job);
-        if !active.contains(&key) && retry.get(&key).is_none_or(|at| *at <= now) {
+    }
+
+    /// A completed read-only selection reserves only currently available slots.
+    /// Skipped jobs remain durable and must not pin the rotating scan's next page.
+    pub(super) fn reserve_data<T>(
+        &mut self,
+        work: impl IntoIterator<Item = T>,
+        available: usize,
+        active: &mut HashSet<String>,
+        retry: &HashMap<String, std::time::Instant>,
+        now: std::time::Instant,
+        worker_key: impl Fn(&T) -> String,
+    ) -> Vec<T> {
+        let mut reserved = Vec::new();
+        for job in work {
+            if reserved.len() == available {
+                break;
+            }
+            let key = worker_key(&job);
+            if active.contains(&key) {
+                continue;
+            }
+            if let Some(&at) = retry.get(&key).filter(|&&at| at > now) {
+                // This job need not have a sibling attachment page. Retain one
+                // earliest wake across bounded pages, never the selected payload.
+                self.data_retry = Some(self.data_retry.map_or(at, |old| old.min(at)));
+                continue;
+            }
             active.insert(key);
             reserved.push(job);
         }
+        reserved
     }
-    reserved
 }
 
 /// The parent may have returned overflow ownership to an earlier durable row
@@ -734,6 +896,69 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn migrated_custody_ignores_projection_churn_but_repairs_and_follows_missing_history() {
+        use crate::eventlog::{Author, Event, EventKind};
+        use crate::node::account_documents::AccountDocumentDomain;
+        let (_directory, node, channel, _) = custody_fixture().await;
+        let mut state = settle_publication(&node, LocalMaintenance::default()).await;
+        let builds = node.custody_certificate_builds();
+        let bodies = || node.account_documents.lock().unwrap().body_read_count();
+        let reads = bodies();
+        let repair = state.custody_repair_at;
+        for _ in 0..16 {
+            node.documents_changed_domain(Some(AccountDocumentDomain::ChannelCustody));
+            assert_eq!(state.maintain_custody(&node), (false, false));
+        }
+        assert_eq!(node.custody_certificate_builds(), builds);
+        assert_eq!(bodies(), reads);
+        assert_eq!(state.custody_repair_at, repair);
+        state.custody_repair_at = Some(std::time::Instant::now());
+        assert_eq!(state.maintain_custody(&node), (false, true));
+        assert!(bodies() > reads);
+        let pending = {
+            let log = node.log.lock().unwrap();
+            let author = Author::from_ed25519(node.identity.public().ed25519_pub);
+            let (parents, lamport) = log.prepare(&channel).unwrap();
+            let sequence = log.next_sequence(&channel, &author).unwrap();
+            Event::new(
+                &node.identity,
+                channel,
+                sequence,
+                parents,
+                lamport,
+                1,
+                EventKind::Message,
+                vec![1],
+            )
+        };
+        let event = pending.id;
+        let key = AccountDocumentKey::ChannelCustody {
+            channel: hex::encode(channel.as_bytes()),
+            event: hex::encode(event.as_bytes()),
+            holder: node.user_id(),
+        };
+        node.channel_custody
+            .lock()
+            .unwrap()
+            .confirm(event, &node.user_id())
+            .unwrap();
+        assert_eq!(state.maintain_custody(&node), (true, false));
+        assert_eq!(state.maintain_custody(&node), (false, true));
+        assert!(node.account_document_meta(&key).is_none());
+        let before = node.custody_certificate_builds();
+        node.log.lock().unwrap().append_durable(pending).unwrap();
+        assert_eq!(state.maintain_custody(&node), (true, false));
+        assert_eq!(state.maintain_custody(&node), (false, true));
+        assert!(node.account_document(&key).unwrap().is_some());
+        assert_eq!(
+            node.custody_certificate_builds() - before,
+            1,
+            "only the newly mapped event needs a witness"
+        );
+        assert_eq!(state.maintain_custody(&node), (false, false));
+    }
+
+    #[tokio::test]
     async fn unchanged_local_custody_migration_does_not_rebuild_certificates() {
         let (_directory, node, channel, event) = custody_fixture().await;
         let reads = node
@@ -817,6 +1042,49 @@ mod tests {
         let _state = settle_publication(&node, state).await;
         assert!(!node.account_document(&key).unwrap().unwrap().meta.tombstone);
         assert!(node.custody_certificate_builds() > before);
+    }
+
+    #[tokio::test]
+    async fn custody_scope_page_preserves_positions_and_rechecks_before_publish() {
+        use crate::storage::database::observations::READ_GUARDS;
+        let (_directory, node, channel, event) = custody_fixture().await;
+        let other = node.create_channel("Second", vec![]).await.unwrap();
+        node.send_channel_message(other, b"scope").await.unwrap();
+        let second = node
+            .channel_history(other, 20)
+            .unwrap()
+            .into_iter()
+            .find(|row| row.text == b"scope")
+            .unwrap()
+            .id;
+        let missing = EventId::new([91; 32]);
+        {
+            let mut log = node.log.lock().unwrap();
+            let ids = [event, missing, second, event].repeat(8);
+            let before = READ_GUARDS.get();
+            let bodies = log.repository().unwrap().body_read_counts();
+            assert_eq!(
+                log.event_conversation_page(&ids).unwrap(),
+                [Some(channel), None, Some(other), Some(channel)].repeat(8)
+            );
+            assert_eq!(READ_GUARDS.get() - before, 1);
+            assert_eq!(log.repository().unwrap().body_read_counts(), bodies);
+            assert!(log.event_conversation_page(&[event; 33]).is_err());
+            log.fail_read_for(Some(second));
+            assert!(log.event_conversation_page(&ids).is_err());
+            log.fail_read_for(None);
+            log.repository().unwrap().begin_retirement(&other).unwrap();
+            assert!(matches!(
+                log.event_conversation_page(&ids),
+                Err(crate::eventlog::LogError::ConversationRetiring)
+            ));
+        }
+        assert!(matches!(
+            node.publish_channel_custody(other, second, &node.identity.public(), true, true, false),
+            Err(NodeError::Log(
+                crate::eventlog::LogError::ConversationRetiring
+            ))
+        ));
     }
 
     #[tokio::test]
@@ -919,6 +1187,90 @@ mod tests {
         let state = settle_publication(&node, state).await;
         assert!(state.custody_retry.is_none());
         assert!(state.custody_input.is_some());
+    }
+
+    #[tokio::test]
+    async fn inventory_turns_skip_settled_profile_pages_and_reopen_on_changes() {
+        use crate::identity::account::Account;
+        use crate::storage::database::observations::READ_GUARDS;
+        let (_dir, node, _peer) = super::super::selection_tests::sibling_nodes();
+        let mut state = LocalMaintenance::default();
+        let insert = || {
+            let profile = crate::node::AccountProfile::new(
+                &Account::generate(),
+                1,
+                "Contact".into(),
+                String::new(),
+                None,
+            );
+            node.profiles.lock().unwrap().record(profile).unwrap();
+        };
+        for _ in 0..18 {
+            insert();
+        }
+        assert!(state.maintain_profiles(&node));
+        for _ in 0..8 {
+            if !state.maintain_profiles(&node) {
+                break;
+            }
+        }
+        assert!(state.profile.complete.is_some());
+        assert!(state.profile_projection.complete.is_some());
+        let before = READ_GUARDS.get();
+        for _ in 0..32 {
+            node.documents_changed_domain(Some(AccountDocumentDomain::ChannelCustody));
+            assert!(!state.maintain_profiles(&node));
+        }
+        assert_eq!(
+            READ_GUARDS.get() - before,
+            32,
+            "only the scalar profile revision per turn"
+        );
+        let previous = state.profile.complete;
+        insert();
+        assert!(state.maintain_profiles(&node));
+        insert();
+        for _ in 0..10 {
+            if !state.maintain_profiles(&node) {
+                break;
+            }
+        }
+        assert_ne!(state.profile.complete, previous);
+        assert_eq!(
+            state.profile.complete.unwrap().0,
+            node.profiles.lock().unwrap().revision().unwrap()
+        );
+        node.documents_changed_domain(Some(AccountDocumentDomain::PublicProfile));
+        assert!(state.maintain_profiles(&node));
+        state.profile.repair = Some(std::time::Instant::now());
+        assert!(state.maintain_profiles(&node));
+        assert!(state.profile.after.is_some());
+    }
+
+    #[test]
+    fn failed_profile_page_cannot_acknowledge_a_partial_pass() {
+        let mut scan = ProfileScan::<u32>::default();
+        let input = Some((1, 0));
+        assert!(!scan.advance(input, |after| {
+            *after = Some(12);
+            Err(NodeError::InvalidInput("test".into()))
+        }));
+        assert!(!scan.advance(input, |_| panic!("retry backoff")));
+        scan.retry.as_mut().unwrap().1 = std::time::Instant::now();
+        assert!(scan.advance(input, |after| {
+            assert_eq!(after.take(), Some(12));
+            Ok(())
+        }));
+        assert!(scan.complete.is_none());
+        assert!(!scan.advance(input, |after| {
+            assert!(after.is_none());
+            Ok(())
+        }));
+        assert_eq!(scan.complete, input);
+        assert!(!scan.advance(None, |_| panic!("missing observation")));
+        assert!(scan.complete.is_none());
+        assert!(!scan.advance(Some((2, 0)), |_| Ok(())));
+        assert_eq!(scan.complete, Some((2, 0)));
     }
 
     #[tokio::test]
@@ -1056,7 +1408,7 @@ mod tests {
         let before = source.account_documents.lock().unwrap().body_read_count();
         let turn = state.run(source.clone(), 0, false);
         assert!(source.account_documents.lock().unwrap().body_read_count() > before);
-        assert!(turn.state.publication_deadline().unwrap() > std::time::Instant::now());
+        assert!(turn.state.maintenance_deadline().unwrap() > std::time::Instant::now());
     }
 
     #[tokio::test]
@@ -1660,29 +2012,131 @@ mod tests {
         *node.account_client_test_hook.lock().unwrap() = None;
     }
 
+    #[test]
+    fn attachment_failure_backoff_stops_at_the_repair_interval() {
+        let mut failures = 0;
+        for seconds in [10, 20, 40, 80, 160, 300, 300] {
+            assert_eq!(
+                attachment_retry_delay(&mut failures),
+                Duration::from_secs(seconds)
+            );
+        }
+        failures = u8::MAX;
+        assert_eq!(attachment_retry_delay(&mut failures), RECONCILE_INTERVAL);
+    }
+
+    #[test]
+    fn explicit_data_retries_a_closed_stream_early_only_once() {
+        let closed = NodeError::Session(SessionError::Transport(
+            crate::transport::TransportError::Io(std::io::ErrorKind::UnexpectedEof.into()),
+        ));
+        let mut failures = 0;
+        for millis in [500, 20000, 40000, 80000, 160000, 300000, 300000] {
+            assert_eq!(
+                group_data_retry_delay(&closed, &mut failures),
+                Duration::from_millis(millis)
+            );
+        }
+        let invalid = NodeError::Channel("invalid response".into());
+        assert_eq!(group_data_retry_delay(&invalid, &mut 0), RETRY_INTERVAL);
+    }
+
+    #[test]
+    fn explicit_data_admission_retries_once_early_per_worker_until_recovery() {
+        let mut state = LocalMaintenance::default();
+        let mut active = HashSet::new();
+        let mut retry = HashMap::new();
+        let mut now = std::time::Instant::now();
+        let key = String::from("peer");
+        for millis in [500, 10000, 10000] {
+            defer_group_data_admission(&mut retry, key.clone(), now);
+            let due = now + Duration::from_millis(millis);
+            for _ in 0..3 {
+                assert!(
+                    state
+                        .reserve_data([key.clone()], 1, &mut active, &retry, now, Clone::clone)
+                        .is_empty()
+                );
+                assert_eq!(state.maintenance_deadline(), Some(due));
+            }
+            now = due;
+            state.consume_data_retry(now);
+            assert_eq!(
+                state.reserve_data([key.clone()], 1, &mut active, &retry, now, Clone::clone),
+                std::slice::from_ref(&key)
+            );
+            assert!(active.remove(&key));
+            assert_eq!(state.maintenance_deadline(), None);
+        }
+        // Success or a changed route clears the existing worker deadline.
+        retry.remove(&key);
+        defer_group_data_admission(&mut retry, key.clone(), now);
+        assert_eq!(retry[&key], now + Duration::from_millis(500));
+    }
+
+    #[test]
+    fn explicit_data_retry_wakes_without_a_sibling_attachment_page() {
+        let now = std::time::Instant::now();
+        let first = now + RETRY_INTERVAL;
+        let later = first + RETRY_INTERVAL;
+        let retry = HashMap::from([
+            ("peer".to_owned(), first),
+            ("invitation:1".to_owned(), later),
+        ]);
+        let mut state = LocalMaintenance::default();
+        let mut active = HashSet::new();
+        for key in ["invitation:1", "peer", "invitation:1"] {
+            assert!(
+                state
+                    .reserve_data([key.to_owned()], 1, &mut active, &retry, now, Clone::clone)
+                    .is_empty()
+            );
+        }
+        state.consume_data_retry(now);
+        assert_eq!(state.maintenance_deadline(), Some(first));
+        state.consume_data_retry(first);
+        assert_eq!(state.maintenance_deadline(), None);
+        assert_eq!(
+            state.reserve_data(
+                ["peer".to_owned(), "invitation:1".to_owned()],
+                2,
+                &mut active,
+                &retry,
+                first,
+                Clone::clone
+            ),
+            ["peer"]
+        );
+        assert_eq!(state.maintenance_deadline(), Some(later));
+        state.consume_data_retry(later);
+        assert_eq!(state.maintenance_deadline(), None);
+    }
+
     #[tokio::test]
     async fn capacity_change_at_selection_handoff_revisits_durable_work_on_ordinary_turn() {
         let (selected, received) = tokio::sync::oneshot::channel();
         let durable = vec!["peer-a".to_owned()];
         selected.send(durable.clone()).unwrap();
+        let mut state = LocalMaintenance::default();
         let mut active = HashSet::new();
         let now = std::time::Instant::now();
         let retry = HashMap::new();
         assert!(
-            reserve_data(
-                received.await.unwrap(),
-                0,
-                &mut active,
-                &retry,
-                now,
-                Clone::clone
-            )
-            .is_empty()
+            state
+                .reserve_data(
+                    received.await.unwrap(),
+                    0,
+                    &mut active,
+                    &retry,
+                    now,
+                    Clone::clone
+                )
+                .is_empty()
         );
         // The result's skipped selection is not a queue or destructive read.
         // A real capacity-release wake admits the next ordinary durable scan.
         assert_eq!(
-            reserve_data(durable, 1, &mut active, &retry, now, Clone::clone),
+            state.reserve_data(durable, 1, &mut active, &retry, now, Clone::clone),
             ["peer-a"]
         );
     }
@@ -1691,14 +2145,19 @@ mod tests {
     fn one_peer_batch_cannot_pin_later_peer_or_bypass_current_retry() {
         let now = std::time::Instant::now();
         let retry_at = now + RETRY_INTERVAL;
+        let mut state = LocalMaintenance::default();
         let mut active = HashSet::new();
         let retry = HashMap::from([("peer-a".to_owned(), retry_at)]);
         let first = vec!["peer-a".to_owned(); 128];
-        assert!(reserve_data(first, 2, &mut active, &retry, now, Clone::clone).is_empty());
+        assert!(
+            state
+                .reserve_data(first, 2, &mut active, &retry, now, Clone::clone)
+                .is_empty()
+        );
         // Keep the source's advanced cursor: the next bounded page can use the
         // free slot rather than waiting for all of A's prior files to finish.
         assert_eq!(
-            reserve_data(
+            state.reserve_data(
                 ["peer-b".to_owned()],
                 2,
                 &mut active,
@@ -1709,18 +2168,19 @@ mod tests {
             ["peer-b"]
         );
         assert!(
-            reserve_data(
-                ["peer-b".to_owned()],
-                1,
-                &mut active,
-                &retry,
-                now,
-                Clone::clone
-            )
-            .is_empty()
+            state
+                .reserve_data(
+                    ["peer-b".to_owned()],
+                    1,
+                    &mut active,
+                    &retry,
+                    now,
+                    Clone::clone
+                )
+                .is_empty()
         );
         assert_eq!(
-            reserve_data(
+            state.reserve_data(
                 ["peer-a".to_owned()],
                 1,
                 &mut active,

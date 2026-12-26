@@ -142,6 +142,7 @@ it("updates an open member view when a new summary version arrives", async () =>
 it("members can read but cannot publish announcements or a shared cover", async () => {
   await render("group", false);
   expect(host.querySelector("textarea")).toBeNull();
+  expect(host.textContent).toContain("Only the group owner");
   expect(host.textContent).not.toContain("Write announcement");
   expect(host.textContent).not.toContain("Set group photo");
 });
@@ -177,6 +178,47 @@ it("a failed publication keeps the draft and offers refresh before retry", async
   expect(host.querySelector('[role="alert"]')).not.toBeNull();
   expect(host.textContent).toContain("Welcome");
 });
+it.each([true, false])(
+  "unlocks dismissal when publishing authority retires (success=%s)",
+  async (success) => {
+    let finish!: () => void;
+    mocks.api.setChannelAnnouncement.mockImplementationOnce(
+      () =>
+        new Promise((resolve, reject) => {
+          finish = () =>
+            success ? resolve(empty()) : reject(new Error("rejected"));
+        }),
+    );
+    const onSaving = vi.fn();
+    const onDraft = vi.fn();
+    const show = (canManage: boolean) =>
+      act(async () =>
+        root.render(
+          createElement(ChannelMetadataSettings, {
+            channelId: "group",
+            canManage,
+            onSaving,
+            onDraft,
+          }),
+        ),
+      );
+    await show(true);
+    await click("Write announcement");
+    await input("Unread draft");
+    await click("Preview");
+    await click("Publish");
+    expect(onSaving).toHaveBeenLastCalledWith(true);
+    await show(false);
+    expect(onSaving).toHaveBeenLastCalledWith(false);
+    await act(async () => finish());
+    expect(onDraft).toHaveBeenLastCalledWith({
+      text: "Unread draft",
+      revision: null,
+    });
+    expect(host.querySelector("textarea")).toBeNull();
+    expect(onSaving).toHaveBeenLastCalledWith(false);
+  },
+);
 it("does not apply a completed save to a replacement group", async () => {
   let finish!: (value: unknown) => void;
   mocks.api.setChannelAnnouncement.mockImplementationOnce(
@@ -372,4 +414,79 @@ it("reports a failed native dismissal and lets opening a publication acknowledge
     transport.mockRestore();
     vi.unstubAllGlobals();
   }
+});
+
+it("retains unpublished text on cancel within the same authorized group", async () => {
+  await render();
+  await click("Write announcement");
+  await input("Unpublished");
+  await click("Preview");
+  await click("Cancel");
+  await click("Discard changes");
+  expect(document.activeElement?.textContent).toBe("Cancel");
+  await click("Cancel");
+  await click("Resume announcement draft");
+  expect(host.querySelector("textarea")?.value).toBe("Unpublished");
+  expect(mocks.api.setChannelAnnouncement).not.toHaveBeenCalled();
+});
+
+it("removes only the confirmed cover revision", async () => {
+  mocks.api.channelMetadata.mockResolvedValueOnce({
+    ...empty(),
+    cover: { content: "data:image/png;base64,AAAA", revision: "photo" },
+  });
+  mocks.api.setChannelCover.mockResolvedValueOnce(empty());
+  await render();
+  await click("Remove group photo");
+  await click("Cancel");
+  expect(mocks.api.setChannelCover).not.toHaveBeenCalled();
+  await click("Remove group photo");
+  await click("Remove");
+  expect(mocks.api.setChannelCover).toHaveBeenCalledWith(
+    "owner",
+    "account",
+    "group",
+    null,
+    "photo",
+  );
+  expect(host.textContent).not.toContain("Remove group photo");
+});
+
+it("reviews a stale draft against the latest publication before discarding it", async () => {
+  const onDraft = vi.fn();
+  mocks.api.channelMetadata.mockResolvedValueOnce({
+    ...empty(),
+    announcement: {
+      content: "Newer",
+      revision: "recent",
+      author: "account",
+      authored_at: 1,
+    },
+  });
+  await act(async () =>
+    root.render(
+      createElement(ChannelMetadataSettings, {
+        channelId: "group",
+        canManage: true,
+        initialDraft: { text: "Mine", revision: "old" },
+        onDraft,
+      }),
+    ),
+  );
+  await click("Resume announcement draft");
+  await click("Review my draft against this version");
+  expect(onDraft).toHaveBeenLastCalledWith({
+    text: "Mine",
+    revision: "recent",
+  });
+  expect(host.querySelector("textarea")?.value).toBe("Mine");
+  await click("Cancel");
+  await click("Discard changes");
+  await click("Discard changes");
+  expect(onDraft).toHaveBeenLastCalledWith();
+  await click("Delete announcement");
+  await click("Cancel");
+  expect(document.activeElement?.textContent).toBe("Delete announcement");
+  expect(host.textContent).toContain("Newer");
+  expect(mocks.api.setChannelAnnouncement).not.toHaveBeenCalled();
 });

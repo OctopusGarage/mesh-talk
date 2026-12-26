@@ -542,10 +542,7 @@ impl Node {
                 .file_message_identities
                 .lock()
                 .expect("file identity mutex");
-            (
-                identities.logical(conversation, id)?,
-                identities.aliases(conversation, id)?,
-            )
+            identities.recall_identity(conversation, id)?
         };
         if !aliases.contains(&logical) {
             aliases.push(logical);
@@ -964,6 +961,18 @@ mod selected_lookup_tests {
         );
         let host = account_conversation_id(&own.account_id(), &peer.account_id());
         let selected = EventId::new([19; 32]);
+        {
+            use crate::storage::database::observations::READ_GUARDS;
+            let identities = node.file_message_identities.lock().unwrap();
+            let before = READ_GUARDS.get();
+            for _ in 0..32 {
+                assert_eq!(
+                    identities.recall_identity(host, selected).unwrap(),
+                    (selected, vec![])
+                );
+            }
+            assert_eq!(READ_GUARDS.get() - before, 32);
+        }
         assert!(
             !node
                 .message_recalled_selected(

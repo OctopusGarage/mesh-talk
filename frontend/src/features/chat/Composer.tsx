@@ -1,3 +1,14 @@
+import {
+  useDrafts,
+  emptyRecovery,
+  retainRejected,
+  type ComposerRecovery,
+} from "@/store/drafts";
+import { Radio } from "@/components/ui/radio";
+import { AppSelect } from "@/components/ui/app-select";
+import { hasEditedCaption, captions } from "@/lib/voiceCaption";
+import { useVoiceDraft, type VoicePanel } from "./useVoiceDraft";
+import { useDraftEditor } from "./useDraftEditor";
 import { DirectSend, TransferPresets } from "./DirectTransfer";
 import { useDirectDevices } from "./useDirectDevices";
 import { deferredView } from "./deferredView";
@@ -55,6 +66,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { isMacOverlay } from "@/lib/platform";
+import { SelectionActionButton, SelectionPanel } from "./SelectionPanel";
 import { cn } from "@/lib/utils";
 import { ease, useMotionOK } from "@/lib/motion";
 import { ReplyPreview } from "./ReplyPreview";
@@ -176,10 +188,51 @@ const panelVariants = {
   }),
 };
 
+function textareaSelectionAnchor(
+  textarea: HTMLTextAreaElement,
+  offset: number,
+): { x: number; y: number } | null {
+  const rect = textarea.getBoundingClientRect();
+  if (!rect.width || !rect.height) return null;
+  const value = textarea.value;
+  const cursor = Math.max(0, Math.min(offset, value.length));
+  const style = window.getComputedStyle(textarea);
+  const mirror = document.createElement("div");
+  const marker = document.createElement("span");
+  marker.textContent = "\u200b";
+  mirror.style.position = "fixed";
+  mirror.style.left = `${rect.left}px`;
+  mirror.style.top = `${rect.top}px`;
+  mirror.style.width = `${rect.width}px`;
+  mirror.style.height = `${rect.height}px`;
+  mirror.style.boxSizing = "border-box";
+  mirror.style.overflow = "hidden";
+  mirror.style.visibility = "hidden";
+  mirror.style.whiteSpace = "pre-wrap";
+  mirror.style.wordBreak = "break-word";
+  mirror.style.font = style.font;
+  mirror.style.letterSpacing = style.letterSpacing;
+  mirror.style.lineHeight = style.lineHeight;
+  mirror.style.padding = style.padding;
+  mirror.style.border = style.border;
+  mirror.style.textIndent = style.textIndent;
+  mirror.style.textTransform = style.textTransform;
+  mirror.style.tabSize = style.tabSize;
+  mirror.textContent = value.slice(0, cursor);
+  mirror.append(marker);
+  document.body.append(mirror);
+  mirror.scrollTop = textarea.scrollTop;
+  mirror.scrollLeft = textarea.scrollLeft;
+  const markerRect = marker.getBoundingClientRect();
+  mirror.remove();
+  return { x: markerRect.left, y: markerRect.top };
+}
+
 export function Composer({
   onSend,
   admissionPending = false,
   initialDraft = "",
+  draftScope,
   initialProtection,
   acceptedClear,
   protectionReset,
@@ -191,8 +244,9 @@ export function Composer({
   directRecipient,
   onCamera,
   onVoice,
-  voiceOpen,
+  voicePanel,
   onAttachDirectory,
+  retainedPolicy,
   onPasteFiles,
   onScreenshot,
   screenshotAvailable = true,
@@ -201,6 +255,7 @@ export function Composer({
   onCaptureConsumed,
   placeholder,
   replyTo,
+  pendingReplyId,
   replyAuthorName,
   onCancelReply,
   mentionNames,
@@ -222,19 +277,26 @@ export function Composer({
   protectionReset?: { n: number; applyIf: () => boolean };
   acceptedClear?: { n: number; applyIf: () => boolean };
   initialDraft?: string;
+  draftScope?: readonly [string, number, string];
   initialProtection?: import("@/lib/types").MessageProtection;
   onProtectionChange?: (
     protection: import("@/lib/types").MessageProtection | undefined,
   ) => void;
   onDraftChange?: (text: string) => void;
   onCamera?: () => void;
-  voiceOpen?: boolean;
+  voicePanel?: VoicePanel;
   onVoice?: () => void;
   onAttach?: (mode?: AttachmentTransferMode) => void;
   allowPlainTransfer?: boolean;
   directRecipient?: { owner: string; account: string; name: string };
   onAttachDirectory?: (mode?: AttachmentTransferMode) => void;
   /** Send copied files after the user presses Enter or Send. */
+  retainedPolicy?: (file: File) =>
+    | {
+        protection?: import("@/lib/types").MessageProtection;
+        expiryDurationMs: number | null;
+      }
+    | undefined;
   onPasteFiles?: (files: File[]) => Promise<void>;
   /** Capture and edit a screenshot (hideWindow = hide the app first). */
   onScreenshot?: (hideWindow: boolean) => void;
@@ -244,6 +306,7 @@ export function Composer({
   captureActive?: boolean;
   onCaptureConsumed?: (file: File) => void;
   placeholder: string;
+  pendingReplyId?: string;
   replyTo?: ChatMessage | null;
   replyAuthorName?: string;
   onCancelReply?: () => void;
@@ -281,19 +344,83 @@ export function Composer({
       .filter(Boolean)
       .join(" · ");
   const motionOK = useMotionOK();
-  const [text, setText] = useState(initialDraft);
+  const [localText, setText] = useState(initialDraft);
+  // The store already merges linked-device refreshes with dirty local keys.
+  // Select just this editor's values so unrelated typing never repaints it.
+  const text = useDrafts((s) =>
+    draftScope &&
+    onDraftChange &&
+    s.loaded &&
+    s.owner === draftScope[0] &&
+    s.generation === draftScope[1]
+      ? (s.texts[draftScope[2]] ?? "")
+      : localText,
+  );
   const codeBlock = useMemo(() => decodeCodeBlock(text), [text]);
-  const [protection, setProtection] = useState<
+  const [localProtection, setProtection] = useState<
     import("@/lib/types").MessageProtection | undefined
   >(initialProtection);
-  const [sendRejected, setSendRejected] = useState(false);
+  const protection = useDrafts((s) =>
+    draftScope &&
+    onProtectionChange &&
+    s.loaded &&
+    s.owner === draftScope[0] &&
+    s.generation === draftScope[1]
+      ? s.protections[draftScope[2]]
+      : localProtection,
+  );
+  const [localRecovery, setLocalRecovery] = useState(emptyRecovery);
+  const recovery = useDrafts((s) =>
+    draftScope && s.owner === draftScope[0] && s.generation === draftScope[1]
+      ? (s.recovery.get(draftScope[2]) ?? emptyRecovery)
+      : localRecovery,
+  );
+  const updateRecovery = useCallback(
+    (edit: (previous: ComposerRecovery) => ComposerRecovery) => {
+      if (draftScope) useDrafts.getState().updateRecovery(...draftScope, edit);
+      else setLocalRecovery(edit);
+    },
+    [draftScope],
+  );
+  const { rejected: priorRejected, files: pendingFiles } = recovery;
+  const setPriorRejected = (
+    edit: (old: ComposerRecovery["rejected"]) => ComposerRecovery["rejected"],
+  ) => updateRecovery((old) => ({ ...old, rejected: edit(old.rejected) }));
+  const setPendingFiles = useCallback(
+    (edit: (old: ComposerRecovery["files"]) => ComposerRecovery["files"]) =>
+      updateRecovery((old) => {
+        const files = edit(old.files);
+        const failure = old.fileFailure;
+        return {
+          ...old,
+          files,
+          fileFailure:
+            failure && files.some((entry) => failure.keys.includes(entry.key))
+              ? failure
+              : undefined,
+        };
+      }),
+    [updateRecovery],
+  );
+  const mentionList = useId();
+  const [mentionIndex, setMentionIndex] = useState(0);
+  const [sendRejected, setSendRejected] = useState<
+    false | { text: string } | "previous"
+  >(false);
   const [screenshotMenuOpen, setScreenshotMenuOpen] = useState(false);
 
   const [mediaMenu, setMediaMenu] = useState<"camera" | "files" | null>(null);
   const [showTools, setShowTools] = useState(false);
   const [pendingSend, setPendingSend] = useState<"text" | "files" | null>(null);
   const queuing = pendingSend === "text";
-  const sendingFiles = pendingSend === "files";
+  const policyConsent = useRef<HTMLInputElement>(null);
+  const policies = pendingFiles.map(({ file }) => retainedPolicy?.(file));
+  const policyMismatch = policies.some(
+    (p) =>
+      p &&
+      (p.protection !== protection || p.expiryDurationMs !== expiryDurationMs),
+  );
+  const sendingFiles = pendingSend === "files" || !!recovery.transfer;
   const sendPendingRef = useRef(false);
   const sendEpoch = useRef(0);
   const draftRevision = useRef(0);
@@ -321,7 +448,23 @@ export function Composer({
     if (protectionReset?.applyIf()) setProtection(undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [protectionReset?.n]);
-  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
+  // Each insertion owns its preview even if the clipboard repeats a File object.
+  const insertion = useRef(pendingFiles[pendingFiles.length - 1]?.key ?? 0);
+  const [pasteFull, setPasteFull] = useState(false);
+  useEffect(() => setPasteFull(false), [pendingFiles]);
+  // Capture authorization ends with the keyed editor. Ordinary clipboard files
+  // may be restored, but camera and screenshot bytes must leave with their lease.
+  const [retireCapture] = useState(() => () => {
+    if (
+      draftScope &&
+      useDrafts
+        .getState()
+        .recovery.get(draftScope[2])
+        ?.files.some((f) => f.capture)
+    )
+      setPendingFiles((files) => files.filter((f) => !f.capture));
+  });
+  useEffect(() => retireCapture, [retireCapture]);
   const attachmentEditRevision = useRef(0);
   const observedAttachmentRevision = useRef(0);
   useEffect(() => {
@@ -340,7 +483,9 @@ export function Composer({
       if (hasCaptures.current) {
         const stale = screenshotFiles.current;
         attachmentEditRevision.current++;
-        setPendingFiles((files) => files.filter((file) => !stale.has(file)));
+        setPendingFiles((files) =>
+          files.filter(({ file }) => !stale.has(file)),
+        );
         screenshotFiles.current = new WeakSet();
         hasCaptures.current = false;
       }
@@ -351,28 +496,54 @@ export function Composer({
     hasCaptures.current = true;
     screenshotFiles.current.add(stagedScreenshot);
     attachmentEditRevision.current++;
-    setPendingFiles((files) => [...files, stagedScreenshot]);
+    const entry = {
+      file: stagedScreenshot,
+      capture: true,
+      key: ++insertion.current,
+    };
+    setPendingFiles((files) => [...files, entry]);
     onCaptureConsumed?.(stagedScreenshot);
     ref.current?.focus();
-  }, [captureActive, stagedScreenshot, onCaptureConsumed]);
+  }, [captureActive, stagedScreenshot, onCaptureConsumed, setPendingFiles]);
   const ref = useRef<HTMLTextAreaElement>(null);
+  const replyId = replyTo?.id ?? replyTo?.clientId ?? pendingReplyId;
+  const previousReply = useRef(replyId);
+  useEffect(() => {
+    if (replyId && previousReply.current !== replyId)
+      ref.current?.focus({ preventScroll: true });
+    previousReply.current = replyId;
+  }, [replyId]);
   const [expressionTab, setExpressionTab] = useState<
     "emoji" | "stickers" | null
   >(null);
   const [stickerPack, setStickerPack] = useState<string | null>(null);
+  const [stickerFocus, requestStickerFocus] = useState(0);
   const stickerNotice = useStickerActions(
     useCallback((id: string) => {
+      requestStickerFocus((n) => n + 1);
       setStickerPack(id);
       setExpressionTab("stickers");
     }, []),
+    Boolean(onSendSticker),
   );
   const [panelPointerMotion, setPanelPointerMotion] = useState(false);
   const panelMotion = { pointer: panelPointerMotion, reduced: !motionOK };
 
-  // Apply an external prefill (re-edit): replace the draft and focus, caret at the end.
+  // Recalled text must not overwrite an unsent draft. A guarded external
+  // restore has already checked the owning draft revision.
+  const [recalled, setRecalled] = useState<string | null>(null);
+  const appendButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (recalled) appendButton.current?.focus();
+  }, [recalled]);
   // Keyed on the bump counter so re-editing the same text twice still re-applies.
   useEffect(() => {
     if (!prefill || (prefill.applyIf && !prefill.applyIf())) return;
+    if (!prefill.applyIf && text && prefill.text && prefill.text !== text) {
+      setRecalled(prefill.text);
+      return;
+    }
+    setRecalled(null);
     setDraftText(prefill.text);
     onDraftChange?.(prefill.text);
     if (!prefill.text) return;
@@ -386,6 +557,31 @@ export function Composer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prefill?.n]);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  useLayoutEffect(() => {
+    if (localText === text && localProtection === protection) return;
+    draftRevision.current++;
+    setText(text);
+    setProtection(protection);
+    setMentionQuery(null);
+    setSendRejected(false);
+  }, [text, protection, localText, localProtection]);
+  const composerRef = useRef<HTMLDivElement>(null);
+  const translationBlocked = !!protection || expiryDurationMs != null;
+  const [authorizedRecipient, authorizeRecipient] = useState<string>();
+  const [selectionPanelOpen, setSelectionPanelOpen] = useState(false);
+  const [selectionAction, setSelectionAction] = useState<{
+    visible: boolean;
+    x: number;
+    y: number;
+    start: number;
+    end: number;
+    text: string;
+  }>({ visible: false, x: 0, y: 0, start: 0, end: 0, text: "" });
+
+  if (translationBlocked && (selectionAction.visible || selectionPanelOpen)) {
+    setSelectionPanelOpen(false);
+    setSelectionAction({ ...selectionAction, visible: false, text: "" });
+  }
 
   const keyboardFocusTarget = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -421,7 +617,17 @@ export function Composer({
         : null;
       setPanelPointerMotion(false);
       close();
-      if (returnTo) queueMicrotask(() => returnTo.focus());
+      if (focusedPanel)
+        queueMicrotask(() => {
+          if (
+            returnTo &&
+            !returnTo.disabled &&
+            returnTo.getClientRects().length
+          )
+            returnTo.focus();
+          if (document.activeElement !== returnTo || !returnTo)
+            ref.current?.focus();
+        });
     };
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("keydown", onKey);
@@ -433,10 +639,16 @@ export function Composer({
 
   const insertEmoji = (emoji: string) => {
     const el = ref.current;
-    const caret = el?.selectionStart ?? text.length;
-    const next = text.slice(0, caret) + emoji + text.slice(caret);
+    const source = codeBlock?.code ?? text;
+    const caret = el?.selectionStart ?? source.length;
+    const inserted =
+      source.slice(0, caret) + emoji + source.slice(el?.selectionEnd ?? caret);
+    const next = codeBlock
+      ? encodeCodeBlock(inserted, codeBlock.language)
+      : inserted;
     setDraftText(next);
     onDraftChange?.(next);
+    setMentionQuery(null);
     setPanelPointerMotion(false);
     setExpressionTab(null);
 
@@ -450,15 +662,28 @@ export function Composer({
   const suggestions = useMemo(() => {
     if (mentionQuery === null) return [];
     const q = mentionQuery.toLowerCase();
-    return mentionNames
-      .filter((n) => n && n.toLowerCase().startsWith(q) && n !== myName)
-      .slice(0, 6);
+    return [
+      ...new Set(
+        mentionNames.filter(
+          (n) => n && n.toLowerCase().startsWith(q) && n !== myName,
+        ),
+      ),
+    ];
   }, [mentionQuery, mentionNames, myName]);
 
+  const activeMention = mentionIndex < suggestions.length ? mentionIndex : 0;
+  useLayoutEffect(() => {
+    if (suggestions.length)
+      document
+        .getElementById(mentionList + "-" + activeMention)
+        ?.scrollIntoView?.({ block: "nearest" });
+  }, [activeMention, mentionList, suggestions]);
+  const mentionStart = Math.floor(activeMention / 6) * 6;
   const detectMention = (value: string, caret: number) => {
     const before = value.slice(0, caret);
-    const m = before.match(/@([\p{L}\p{N}_-]*)$/u);
-    setMentionQuery(m ? m[1] : null);
+    const m = before.match(/(?:^|[^\p{L}\p{N}_@])@([^@\r\n]*)$/u);
+    setMentionIndex(0);
+    setMentionQuery(m && !/https?:\/\/\S*$/iu.test(before) ? m[1] : null);
   };
 
   const applyMention = (name: string) => {
@@ -467,19 +692,77 @@ export function Composer({
     const caret = el.selectionStart ?? text.length;
     const before = text
       .slice(0, caret)
-      .replace(/@([\p{L}\p{N}_-]*)$/u, `@${name} `);
+      .replace(/@[^@\r\n]*$/u, () => `@${name} `);
     const next = before + text.slice(caret);
     setDraftText(next);
     onDraftChange?.(next);
     setMentionQuery(null);
-    queueMicrotask(() => el.focus());
+    queueMicrotask(() => {
+      el.focus();
+      el.setSelectionRange(before.length, before.length);
+    });
   };
 
+  const voiceBlocked = !!(
+    protection ||
+    pendingSend ||
+    admissionPending ||
+    codeBlock
+  );
+  const voice = useVoiceDraft(
+    voicePanel,
+    onVoice,
+    ref,
+    text,
+    draftRevision,
+    (next) => {
+      setDraftText(next);
+      onDraftChange?.(next);
+      setMentionQuery(null);
+      setSendRejected(false);
+    },
+    voiceBlocked,
+  );
+  const voiceHint =
+    voiceBlocked && !protection
+      ? t("voiceCapture.blocked")
+      : protection
+        ? t("protectedMessage.unsupported")
+        : voice.shortcut
+          ? [
+              t("voiceCapture.hold") + " " + formatShortcut(voice.shortcut),
+              voice.audioOnly && t("voiceCapture.only"),
+            ]
+              .filter(Boolean)
+              .join(" · ")
+          : undefined;
+  const voiceOpen = !!voicePanel && !voice.review;
+  const draft = useDraftEditor({
+    editor: ref,
+    revision: draftRevision,
+    text,
+    enabled:
+      !codeBlock &&
+      !translationBlocked &&
+      !pendingSend &&
+      !admissionPending &&
+      !voiceOpen &&
+      !suggestions.length,
+    change(next) {
+      setSendRejected(false);
+      setMentionQuery(null);
+      setDraftText(next);
+      onDraftChange?.(next);
+    },
+  });
+
   const send = () => {
-    if (sendPendingRef.current || admissionPending) return;
+    if (draft.waiting || voice.confirming) return;
+    if (sendPendingRef.current || admissionPending || sendingFiles) return;
     const epoch = sendEpoch.current;
     const active = () => sendEpoch.current === epoch;
     const pending = (kind: "text" | "files") => {
+      setSendRejected(false);
       sendPendingRef.current = true;
       setPendingSend(kind);
     };
@@ -488,49 +771,91 @@ export function Composer({
       sendPendingRef.current = false;
       setPendingSend(null);
     };
-    if (pendingFiles.length) {
+    if (pendingFiles.length && !voice.review) {
       if (!onPasteFiles) return;
+      if (policyMismatch && !policyConsent.current?.checked) {
+        policyConsent.current?.focus();
+        return;
+      }
+      if (policyConsent.current) policyConsent.current.checked = false;
       pending("files");
-      const submitFiles = async () => onPasteFiles(pendingFiles);
+      const ticket = Symbol();
+      updateRecovery((old) => ({
+        ...old,
+        transfer: ticket,
+        fileFailure: undefined,
+      }));
+      const retire = (count: number, failure?: AttachmentBatchError) => {
+        const affected =
+          failure?.invalidIndex === undefined
+            ? pendingFiles.slice(count)
+            : pendingFiles.slice(
+                failure.invalidIndex,
+                failure.invalidIndex + 1,
+              );
+        updateRecovery((old) =>
+          old.transfer !== ticket
+            ? old
+            : {
+                ...old,
+                transfer: undefined,
+                fileFailure: affected.some((entry) => old.files.includes(entry))
+                  ? {
+                      reason: failure?.reason,
+                      partial: count > 0,
+                      keys: affected.map((entry) => entry.key),
+                    }
+                  : undefined,
+                files: removeHandedOffFiles(old.files, pendingFiles, count),
+              },
+        );
+      };
+      const submitFiles = async () =>
+        onPasteFiles(pendingFiles.map((item) => item.file));
       void submitFiles()
         .then(
           () => {
+            retire(pendingFiles.length);
             if (!active()) return;
-            setPendingFiles((current) =>
-              removeHandedOffFiles(current, pendingFiles, pendingFiles.length),
-            );
             setSendRejected(false);
           },
           (error: unknown) => {
-            if (!active()) return;
-            if (error instanceof AttachmentBatchError) {
-              setPendingFiles((current) =>
-                removeHandedOffFiles(
-                  current,
-                  pendingFiles,
-                  error.handedOffCount,
-                ),
-              );
-            }
-            setSendRejected(true);
+            retire(
+              error instanceof AttachmentBatchError ? error.handedOffCount : 0,
+              error instanceof AttachmentBatchError ? error : undefined,
+            );
           },
         )
         .finally(release);
       return;
     }
+    if (pendingReplyId || priorRejected.length >= 4) return;
     const candidate = text.trim();
     if (!candidate || (codeBlock && !codeBlock.code.trim())) return;
     const revision = draftRevision.current;
     const current = () => active() && draftRevision.current === revision;
     const rejected = () => {
-      if (current()) setSendRejected(true);
-    };
-    const finish = (accepted: boolean) => {
-      if (!current()) return;
-      if (!accepted) {
-        rejected();
-        return;
+      if (active()) {
+        if (current() && !protection && draftScope)
+          updateRecovery((old) => ({ ...old, sendFailed: true }));
+        if (!current())
+          setPriorRejected((old) => retainRejected(old, candidate, protection));
+        setSendRejected(current() ? { text: candidate } : "previous");
       }
+    };
+    // Acceptance can clear the draft before the promise resolves.
+    const sendingTranscript = voice.review && voice.isTranscript(voice.review);
+    const finish = (accepted: boolean) => {
+      if (!accepted) return rejected();
+      if (!current()) return;
+      // Text-only review closes after acceptance. A separate attachment choice or edit stays on its take.
+      if (
+        voice.review &&
+        sendingTranscript &&
+        !captions.get(voice.review)?.attached &&
+        !hasEditedCaption(voice.review)
+      )
+        voicePanel?.onCancel();
       setSendRejected(false);
       setProtection(undefined);
       onProtectionChange?.(undefined);
@@ -576,9 +901,35 @@ export function Composer({
     const nativeEvent = "nativeEvent" in e ? e.nativeEvent : e;
     if (nativeEvent.isComposing || nativeEvent.keyCode === 229) return;
     if (codeBlock) return;
-    if (suggestions.length > 0 && e.key === "Enter") {
+    if ((nativeEvent.repeat || voice.confirming) && e.key === "Enter") {
       e.preventDefault();
-      applyMention(suggestions[0]);
+      return;
+    }
+    if (voice.start(nativeEvent)) return;
+    if (draft.keyDown(e)) return;
+    if (voice.undo(nativeEvent)) {
+      e.preventDefault();
+      return;
+    }
+    if (
+      suggestions.length &&
+      ["ArrowUp", "ArrowDown", "Escape"].includes(e.key)
+    ) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Escape") setMentionQuery(null);
+      else
+        setMentionIndex(
+          (activeMention +
+            (e.key === "ArrowUp" ? -1 : 1) +
+            suggestions.length) %
+            suggestions.length,
+        );
+      return;
+    }
+    if (suggestions.length > 0 && e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      applyMention(suggestions[activeMention]);
       return;
     }
     if (e.key === "Enter" && !e.shiftKey) {
@@ -593,12 +944,15 @@ export function Composer({
     // from other inputs, buttons or modal dialogs.
     if (
       voiceOpen ||
-      !pendingFiles.some((file) => screenshotFiles.current.has(file))
+      !pendingFiles.some(({ file }) => screenshotFiles.current.has(file))
     )
       return;
     const keyboard = (event: KeyboardEvent) => {
       if (
         event.defaultPrevented ||
+        event.key !== "Enter" ||
+        event.shiftKey ||
+        voice.review ||
         event.target !== document.body ||
         document.querySelector(
           '[role="dialog"][aria-modal="true"], dialog[open]',
@@ -619,9 +973,20 @@ export function Composer({
     const files = clipboardFiles(e.clipboardData);
     if (!files.length) return;
     e.preventDefault();
-    draftRevision.current += 1;
+    const existing = draftScope
+      ? [...useDrafts.getState().recovery.values()].flatMap((row) =>
+          row.files.map((item) => item.file),
+        )
+      : pendingFiles.map((item) => item.file);
+    const full =
+      existing.length + files.length > 64 ||
+      [...existing, ...files].reduce((sum, file) => sum + file.size, 0) >
+        2 * 1024 ** 3;
+    setPasteFull(full);
+    if (full) return;
     attachmentEditRevision.current++;
-    setPendingFiles((current) => [...current, ...files]);
+    const entries = files.map((file) => ({ file, key: ++insertion.current }));
+    setPendingFiles((current) => [...current, ...entries]);
     setSendRejected(false);
   };
 
@@ -658,6 +1023,76 @@ export function Composer({
       detectMention(el.value, el.selectionStart ?? el.value.length);
   };
 
+  const updateSelectionAction = useCallback(() => {
+    const textarea = ref.current;
+    const root = composerRef.current;
+    if (
+      !textarea ||
+      !root ||
+      codeBlock ||
+      translationBlocked ||
+      selectionPanelOpen
+    )
+      return;
+    const start = textarea.selectionStart ?? 0;
+    const end = textarea.selectionEnd ?? 0;
+    if (start === end || end - start > 4000) {
+      if (!selectionPanelOpen)
+        setSelectionAction((value) =>
+          value.visible ? { ...value, visible: false } : value,
+        );
+      return;
+    }
+    const anchor = textareaSelectionAnchor(textarea, end);
+    if (!anchor) return;
+    // Select All can leave the end marker outside the scrolled viewport.
+    // The field's right edge does not describe the width of selected text.
+    if (start === 0 && end === textarea.value.length) {
+      const rect = textarea.getBoundingClientRect();
+      if (
+        anchor.y < rect.top ||
+        anchor.y >= rect.bottom ||
+        anchor.x < rect.left ||
+        anchor.x > rect.right
+      ) {
+        anchor.x = rect.left + 12;
+        anchor.y = rect.top;
+      }
+    }
+    const rootRect =
+      textarea.parentElement?.getBoundingClientRect() ??
+      root.getBoundingClientRect();
+    const nextText = textarea.value.slice(start, end);
+    const right = rootRect.width - 36;
+    let x = Math.max(6, Math.min(anchor.x - rootRect.left + 8, right));
+    let y = anchor.y - rootRect.top - 30;
+    if (y < 4) y = anchor.y - rootRect.top + 24;
+    y = Math.max(4, Math.min(y, rootRect.height - 36));
+    if (!Number.isFinite(x)) x = 6;
+    if (!Number.isFinite(y)) y = 4;
+    setSelectionAction({
+      visible: true,
+      x,
+      y,
+      start,
+      end,
+      text: nextText,
+    });
+  }, [codeBlock, translationBlocked, selectionPanelOpen]);
+
+  useEffect(() => {
+    const update = () => {
+      if (document.activeElement !== ref.current && !selectionPanelOpen) return;
+      updateSelectionAction();
+    };
+    document.addEventListener("selectionchange", update);
+    window.addEventListener("resize", update);
+    return () => {
+      document.removeEventListener("selectionchange", update);
+      window.removeEventListener("resize", update);
+    };
+  }, [selectionPanelOpen, updateSelectionAction]);
+
   const renderExpiryMenu = (close: () => void) => (
     <PopoverContent side="top" align="start">
       <fieldset className="grid" disabled={queuing || admissionPending}>
@@ -667,7 +1102,7 @@ export function Composer({
             type="button"
             key={key}
             aria-pressed={expiryDurationMs === duration}
-            className="flex items-center justify-between gap-3 rounded-md px-3 py-2 text-left text-sm hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+            className="menu-action flex items-center justify-between gap-3 rounded-md px-3 py-2 text-left text-sm hover:bg-accent"
             onClick={() => {
               if (sendPendingRef.current || admissionPending) return;
               onExpiryDurationChange?.(duration);
@@ -702,7 +1137,7 @@ export function Composer({
               close();
               ref.current?.focus();
             }}
-            className="flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+            className="menu-action flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-sm hover:bg-accent disabled:opacity-50"
           >
             {t(
               mode === "normal"
@@ -723,7 +1158,7 @@ export function Composer({
   const expiryLabel = expiryOptions.find(
     ([duration]) => duration === expiryDurationMs,
   )?.[1];
-  return (
+  const composer = (
     <div
       hidden={voiceOpen}
       data-testid="composer"
@@ -790,20 +1225,33 @@ export function Composer({
           )}
         </div>
       )}
-      {replyTo && (
+      {(replyTo || pendingReplyId) && (
         <div
           data-testid="composer-reply-banner"
-          className="mx-auto mb-2 flex max-w-[820px] items-center gap-2 rounded-md bg-muted px-3 py-1.5 text-[13px]"
+          key={replyId}
+          className="reply-context mx-auto mb-2 flex max-w-[820px] items-center gap-2 rounded-md bg-muted px-3 py-1.5 text-[13px]"
         >
           <CornerUpLeft className="h-3.5 w-3.5 shrink-0 text-signal" />
           <span className="min-w-0 flex-1">
-            <span className="mb-0.5 block text-xs text-muted-foreground">
-              {t("composer.replyingTo")}
+            <span
+              role={pendingReplyId ? "status" : undefined}
+              className="mb-0.5 block text-xs text-muted-foreground"
+            >
+              {t(
+                pendingReplyId
+                  ? "composer.replyUnavailable"
+                  : "composer.replyingTo",
+              )}
             </span>
-            <ReplyPreview message={replyTo} authorName={replyAuthorName} />
+            {replyTo && (
+              <ReplyPreview message={replyTo} authorName={replyAuthorName} />
+            )}
           </span>
           <button
-            onClick={onCancelReply}
+            onClick={() => {
+              onCancelReply?.();
+              ref.current?.focus({ preventScroll: true });
+            }}
             type="button"
             aria-label={t("composer.cancelReply")}
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [@media(hover:none)]:h-11 [@media(hover:none)]:w-11"
@@ -813,14 +1261,39 @@ export function Composer({
         </div>
       )}
 
+      {pasteFull && <p role="alert">{t("composer.pasteFull")}</p>}
       {pendingFiles.length > 0 && (
         <div
           data-testid="composer-pending-files"
-          className="mx-auto mb-2 flex max-w-[820px] flex-wrap gap-2"
+          className="mx-auto mb-2 flex max-h-[24vh] max-w-[820px] flex-wrap gap-2 overflow-y-auto"
         >
-          {pendingFiles.map((file, index) => (
-            <span
-              key={`${file.name}-${index}`}
+          {!voice.review && text.trim() && (
+            <p role="status" className="w-full text-xs text-muted-foreground">
+              {t("composer.filesFirst")}
+            </p>
+          )}
+          {policyMismatch && !sendingFiles && (
+            <label className="flex w-full items-start gap-2 text-xs font-medium">
+              <input
+                type="checkbox"
+                ref={policyConsent}
+                key={JSON.stringify([
+                  pendingFiles.map((f) => f.key),
+                  protection,
+                  expiryDurationMs,
+                  policies,
+                ])}
+              />
+              {t("composer.confirmFilePolicy")}
+            </label>
+          )}
+          {pendingFiles.map(({ file, key }, index) => (
+            <motion.span
+              key={key}
+              layout={motionOK ? "position" : false}
+              initial={motionOK ? { opacity: 0 } : false}
+              animate={{ opacity: 1 }}
+              transition={motionOK ? { duration: 0.16, ease } : { duration: 0 }}
               className="flex max-w-full items-center gap-1 rounded-md bg-muted px-2 py-1 text-xs"
             >
               {file.type.startsWith("image/") ? (
@@ -834,29 +1307,57 @@ export function Composer({
               ) : (
                 <Paperclip className="h-3.5 w-3.5 shrink-0" />
               )}
-              <span className="truncate" title={file.name}>
+              <span
+                className="min-w-0 [overflow-wrap:anywhere]"
+                title={file.name}
+              >
                 {file.name}
+                {recovery.fileFailure?.reason &&
+                  recovery.fileFailure.keys.includes(key) && (
+                    <span className="block text-destructive">
+                      {t(recovery.fileFailure.reason)}
+                    </span>
+                  )}
               </span>
+              {policies[index] && (
+                <span className="min-w-0 [overflow-wrap:anywhere]">
+                  {t(
+                    policies[index].protection === "authenticate"
+                      ? "protectedMessage.modeVerify"
+                      : policies[index].protection === "click"
+                        ? "protectedMessage.open"
+                        : "protectedMessage.normal",
+                  )}{" "}
+                  ·{" "}
+                  {policies[index].expiryDurationMs === null
+                    ? t("composer.keep")
+                    : t("composer.expireAfterSend") +
+                      " " +
+                      policies[index].expiryDurationMs / 1000 +
+                      " s"}
+                </span>
+              )}
               <button
                 type="button"
                 disabled={sendingFiles}
-                aria-label={`${t("common.dismiss")} ${file.name}`}
+                aria-label={`${t("common.dismiss")} ${file.name} (${index + 1}/${pendingFiles.length})`}
                 onClick={() => {
                   attachmentEditRevision.current++;
                   setPendingFiles((files) =>
                     files.filter((_, i) => i !== index),
                   );
+                  ref.current?.focus({ preventScroll: true });
                 }}
                 className="rounded p-1 hover:bg-accent"
               >
                 <X className="h-3 w-3" />
               </button>
-            </span>
+            </motion.span>
           ))}
         </div>
       )}
 
-      <div className="relative mx-auto max-w-[820px]">
+      <div ref={composerRef} className="relative mx-auto max-w-[820px]">
         {stickerNotice && (
           <div
             role="status"
@@ -868,19 +1369,64 @@ export function Composer({
         {suggestions.length > 0 && (
           <div
             data-testid="mention-popover"
-            className="absolute bottom-full left-0 mb-2 w-56 overflow-hidden rounded-lg border bg-popover shadow-elevation"
+            className="absolute bottom-full left-0 mb-2 max-h-[35vh] w-56 max-w-full overflow-y-auto rounded-lg border bg-popover shadow-elevation"
           >
-            {suggestions.map((n) => (
-              <button
-                key={n}
-                data-testid={`mention-option-${n}`}
-                onClick={() => applyMention(n)}
-                className="block w-full px-3 py-2 text-left text-sm hover:bg-accent"
-              >
-                <span className="font-medium text-mention">@</span>
-                {n}
-              </button>
-            ))}
+            {suggestions.length > 6 && (
+              <div className="sticky top-0 flex items-center justify-between bg-popover">
+                {([-1, 1] as const).map((direction) => (
+                  <button
+                    key={direction}
+                    type="button"
+                    tabIndex={-1}
+                    className="menu-action px-3 py-2"
+                    aria-label={t(
+                      direction < 0
+                        ? "composer.previousMentions"
+                        : "composer.nextMentions",
+                    )}
+                    disabled={
+                      direction < 0
+                        ? !mentionStart
+                        : mentionStart + 6 >= suggestions.length
+                    }
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      setMentionIndex(mentionStart + 6 * direction);
+                      ref.current?.focus();
+                    }}
+                  >
+                    {direction < 0 ? "←" : "→"}
+                  </button>
+                ))}
+                <span className="pr-2 text-xs">
+                  {mentionStart + 1}–
+                  {Math.min(mentionStart + 6, suggestions.length)} /{" "}
+                  {suggestions.length}
+                </span>
+              </div>
+            )}
+            <div id={mentionList} role="listbox">
+              {suggestions
+                .slice(mentionStart, mentionStart + 6)
+                .map((n, index) => (
+                  <button
+                    key={n}
+                    id={`${mentionList}-${mentionStart + index}`}
+                    aria-posinset={mentionStart + index + 1}
+                    aria-setsize={suggestions.length}
+                    role="option"
+                    tabIndex={-1}
+                    onMouseDown={(e) => e.preventDefault()}
+                    aria-selected={mentionStart + index === activeMention}
+                    data-testid={`mention-option-${n}`}
+                    onClick={() => applyMention(n)}
+                    className="menu-action block w-full whitespace-normal [overflow-wrap:anywhere] px-3 py-2 text-left text-sm hover:bg-accent aria-selected:bg-accent"
+                  >
+                    <span className="font-medium text-mention">@</span>
+                    {n}
+                  </button>
+                ))}
+            </div>
           </div>
         )}
 
@@ -987,6 +1533,7 @@ export function Composer({
                 </div>
               ) : onSendSticker ? (
                 <StickerPicker
+                  focusRequest={stickerFocus}
                   selected={stickerPack}
                   onSelect={setStickerPack}
                   disabled={!!protection}
@@ -1118,6 +1665,11 @@ export function Composer({
                 data-composer-popover=""
                 aria-label={t("composer.cameraMenu")}
               >
+                {onImage && (
+                  <p className="px-3 py-2 text-xs text-muted-foreground">
+                    {t("composer.pickerHandoff")}
+                  </p>
+                )}
                 {onImage && (
                   <Button
                     variant="ghost"
@@ -1304,6 +1856,7 @@ export function Composer({
           )}
         </div>
 
+        {draft.feedback}
         {codeBlock && (
           <div className="mb-2 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
             <span className="inline-flex items-center gap-1 font-medium text-foreground">
@@ -1313,7 +1866,7 @@ export function Composer({
             <label className="sr-only" htmlFor="composer-code-language">
               {t("codeBlock.language")}
             </label>
-            <select
+            <AppSelect
               id="composer-code-language"
               aria-label={t("codeBlock.language")}
               className="max-w-28 rounded border bg-background p-1 text-xs"
@@ -1339,7 +1892,7 @@ export function Composer({
                   {language}
                 </option>
               ))}
-            </select>
+            </AppSelect>
             <Button
               variant="ghost"
               size="sm"
@@ -1354,7 +1907,73 @@ export function Composer({
             <span>{t("codeBlock.hint")}</span>
           </div>
         )}
-        <div className="flex items-end gap-2 rounded-lg border border-input bg-background p-1.5 motion-safe:transition-[border-color,box-shadow] duration-150 focus-within:border-signal focus-within:ring-1 focus-within:ring-signal/20">
+        <div
+          className={cn(
+            "relative flex items-end gap-2 rounded-lg border border-input bg-background p-1.5 motion-safe:transition-[border-color,box-shadow] duration-150 has-[textarea:focus]:border-signal",
+            voice.review && "flex-wrap",
+          )}
+        >
+          {selectionAction.visible && (
+            <SelectionActionButton
+              data-testid="composer-selection-action"
+              onBlur={(event) => {
+                if (
+                  selectionPanelOpen ||
+                  event.relatedTarget === ref.current ||
+                  (event.relatedTarget instanceof Element &&
+                    event.relatedTarget.closest(
+                      '[data-testid="composer-selection-panel"]',
+                    ))
+                )
+                  return;
+                setSelectionAction((value) => ({ ...value, visible: false }));
+                draft.blur();
+              }}
+              aria-label={t("translation.selectionActions")}
+              className="absolute z-40"
+              style={{
+                left: selectionAction.x,
+                top: selectionAction.y,
+              }}
+              onClick={(event) => {
+                authorizeRecipient(
+                  event.altKey
+                    ? "null"
+                    : (event.currentTarget.dataset.recipient ?? "null"),
+                );
+                setSelectionPanelOpen((open) => !open);
+              }}
+            />
+          )}
+          {selectionPanelOpen && selectionAction.visible && (
+            <SelectionPanel
+              anchor={composerRef.current}
+              authorized={authorizedRecipient}
+              initial={selectionAction.text}
+              close={() => {
+                ref.current?.focus({ preventScroll: true });
+                setSelectionPanelOpen(false);
+                setSelectionAction((value) => ({ ...value, visible: false }));
+              }}
+              apply={async (result) => {
+                const textarea = ref.current;
+                const { start, end, text: selected } = selectionAction;
+                if (
+                  !textarea ||
+                  textarea.value.slice(start, end) !== selected ||
+                  textarea.selectionStart !== start ||
+                  textarea.selectionEnd !== end
+                )
+                  throw new Error("Selection changed");
+                textarea.focus();
+                textarea.setRangeText(result, start, end, "end");
+                const next = textarea.value;
+                setDraftText(next);
+                onDraftChange?.(next);
+                detectMention(next, textarea.selectionEnd);
+              }}
+            />
+          )}
           <Button
             variant="ghost"
             size="icon"
@@ -1389,9 +2008,45 @@ export function Composer({
             ref={ref}
             rows={codeBlock ? 6 : 1}
             data-testid="composer-input"
+            aria-controls={suggestions.length ? mentionList : undefined}
+            aria-activedescendant={
+              suggestions.length ? `${mentionList}-${activeMention}` : undefined
+            }
             value={codeBlock ? codeBlock.code : text}
             onChange={onInput}
+            onSelect={(event) => {
+              const field = event.currentTarget;
+              if (
+                mentionQuery !== null &&
+                (field.selectionStart !== field.selectionEnd ||
+                  !field.value
+                    .slice(0, field.selectionStart)
+                    .endsWith("@" + mentionQuery))
+              )
+                setMentionQuery(null);
+              draft.selectionChanged(field);
+              updateSelectionAction();
+            }}
+            onCopy={updateSelectionAction}
+            onMouseUp={updateSelectionAction}
+            onKeyUp={updateSelectionAction}
+            onBlur={(event) => {
+              if (
+                event.relatedTarget instanceof HTMLElement &&
+                event.relatedTarget.dataset.testid ===
+                  "composer-selection-action"
+              )
+                return;
+              setMentionQuery(null);
+              draft.blur();
+              if (!selectionPanelOpen)
+                setSelectionAction((value) =>
+                  value.visible ? { ...value, visible: false } : value,
+                );
+            }}
             onKeyDown={onKeyDown}
+            onCompositionStart={() => draft.composition(true)}
+            onCompositionEnd={() => draft.composition(false)}
             onPaste={onPaste}
             placeholder={codeBlock ? t("codeBlock.placeholder") : placeholder}
             spellCheck={codeBlock ? false : undefined}
@@ -1401,61 +2056,214 @@ export function Composer({
             aria-label={placeholder}
             title={codeBlock ? t("codeBlock.hint") : t("redesign.keyboardHint")}
             className={cn(
-              "min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-[14px] leading-6 outline-none placeholder:text-muted-foreground",
+              "min-w-0 flex-1 resize-none bg-transparent px-1 py-1.5 text-[0.9375rem] leading-6 outline-none placeholder:text-muted-foreground",
+              voice.review && "basis-40",
               codeBlock ? "max-h-64 font-mono whitespace-pre" : "max-h-40",
             )}
           />
-          {onVoice && (
+          {onVoice && !voice.review && (
             <Button
               variant="ghost"
               size="icon"
               {...VoiceCaptureDialog.intent}
               data-testid="composer-voice"
-              aria-disabled={!!protection}
+              aria-disabled={voiceBlocked}
               className="h-9 w-9 shrink-0 text-muted-foreground aria-disabled:opacity-50"
               aria-label={t("voiceCapture.title")}
-              aria-description={
-                protection ? t("protectedMessage.unsupported") : undefined
+              aria-description={voiceHint}
+              aria-keyshortcuts={
+                voiceBlocked ? undefined : ariaShortcut(voice.shortcut)
               }
-              title={t(
-                protection
-                  ? "protectedMessage.unsupported"
-                  : "voiceCapture.title",
-              )}
-              onClick={protection ? undefined : onVoice}
+              title={[t("voiceCapture.title"), voiceHint]
+                .filter(Boolean)
+                .join(" · ")}
+              onClick={voiceBlocked ? undefined : () => voice.start()}
             >
               <Mic />
             </Button>
           )}
+          {draft.button}
           <Button
-            size="icon"
+            size={voice.review ? "sm" : "icon"}
             data-testid="composer-send"
-            aria-label={t("composer.send")}
-            title={codeBlock ? t("codeBlock.hint") : t("redesign.keyboardHint")}
-            className={cn(
-              "h-9 w-9 shrink-0 rounded-md bg-signal text-primary-foreground",
-            )}
-            disabled={
+            data-motion-state={
               sendingFiles ||
               queuing ||
               admissionPending ||
+              voice.confirming ||
+              draft.waiting
+                ? "busy"
+                : "idle"
+            }
+            aria-busy={
+              sendingFiles ||
+              queuing ||
+              admissionPending ||
+              voice.confirming ||
+              draft.waiting
+            }
+            aria-label={t(
+              voice.review
+                ? "voiceCapture.sendText"
+                : pendingFiles.length
+                  ? "composer.sendFiles"
+                  : "composer.send",
+            )}
+            title={codeBlock ? t("codeBlock.hint") : t("redesign.keyboardHint")}
+            className={cn(
+              "composer-submit h-9 shrink-0 rounded-md bg-signal text-primary-foreground",
+              voice.review
+                ? "ml-auto h-auto min-h-9 max-w-full whitespace-normal [overflow-wrap:anywhere]"
+                : "w-9",
+            )}
+            disabled={
+              voice.confirming ||
+              draft.waiting ||
+              sendingFiles ||
+              queuing ||
+              admissionPending ||
+              (!!pendingReplyId && !pendingFiles.length) ||
+              (priorRejected.length >= 4 && !pendingFiles.length) ||
               (!(codeBlock ? codeBlock.code.trim() : text.trim()) &&
-                pendingFiles.length === 0)
+                (!!voice.review || pendingFiles.length === 0))
             }
             onClick={() => {
-              send();
               ref.current?.focus();
+              send();
             }}
           >
             <SendHorizontal className="h-4 w-4" />
+            {voice.review && t("voiceCapture.sendText")}
           </Button>
         </div>
-        {sendRejected ? (
+        {recalled && (
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="max-h-16 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere]">
+              {recalled}
+            </span>
+            <Button
+              type="button"
+              size="sm"
+              ref={appendButton}
+              data-testid="append-recalled"
+              onClick={() => {
+                const next = text ? text + "\n" + recalled : recalled;
+                setDraftText(next);
+                onDraftChange?.(next);
+                setRecalled(null);
+                ref.current?.focus();
+              }}
+            >
+              {t("composer.appendRecalled")}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setRecalled(null);
+                ref.current?.focus();
+              }}
+            >
+              {t("common.cancel")}
+            </Button>
+          </div>
+        )}
+        {priorRejected.length >= 4 && (
+          <p role="alert">{t("composer.recoverFirst")}</p>
+        )}
+        {priorRejected.map((candidate) => (
+          <details
+            key={JSON.stringify([candidate.text, candidate.protection])}
+            className="max-h-28 overflow-y-auto text-xs"
+          >
+            <summary className="cursor-pointer">
+              {t("composer.previousNotQueued")} ·{" "}
+              {t(
+                candidate.protection === "authenticate"
+                  ? "protectedMessage.modeVerify"
+                  : candidate.protection === "click"
+                    ? "protectedMessage.open"
+                    : "protectedMessage.normal",
+              )}
+            </summary>
+            <textarea
+              readOnly
+              aria-label={t("composer.previousNotQueued")}
+              value={candidate.text}
+              className="w-full bg-background"
+              onFocus={(event) => event.currentTarget.select()}
+            />
+            <button
+              type="button"
+              className="mr-4 underline"
+              disabled={
+                !!codeBlock || !!voice.review || queuing || admissionPending
+              }
+              onClick={() => {
+                const next = text
+                  ? text + "\n" + candidate.text
+                  : candidate.text;
+                // Never weaken either draft when combining two messages.
+                if (
+                  candidate.protection &&
+                  (!protection || candidate.protection === "authenticate")
+                ) {
+                  setProtection(candidate.protection);
+                  onProtectionChange?.(candidate.protection);
+                }
+                setDraftText(next);
+                onDraftChange?.(next);
+                setPriorRejected((old) =>
+                  old.filter((value) => value !== candidate),
+                );
+                setSendRejected(false);
+                ref.current?.focus();
+              }}
+            >
+              {t("composer.appendRecalled")}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPriorRejected((old) =>
+                  old.filter((value) => value !== candidate),
+                );
+                if (priorRejected.length === 1 && sendRejected === "previous")
+                  setSendRejected(false);
+                ref.current?.focus();
+              }}
+            >
+              {t("common.dismiss")}
+            </button>
+          </details>
+        ))}
+        {sendingFiles ? (
+          <p
+            role="status"
+            className="mt-1.5 min-h-4 text-right text-[11px] text-muted-foreground"
+          >
+            {t("composer.staging")}
+          </p>
+        ) : (sendRejected &&
+            (sendRejected === "previous" ||
+              sendRejected.text === text.trim())) ||
+          recovery.sendFailed ||
+          recovery.fileFailure ? (
           <p
             role="alert"
             className="mt-1.5 min-h-4 text-right text-[11px] text-destructive"
           >
-            {t("composer.notQueued")}
+            {t(
+              recovery.fileFailure?.reason ??
+                (recovery.fileFailure?.partial
+                  ? "composer.partialHandoff"
+                  : recovery.fileFailure
+                    ? "composer.fileNotQueued"
+                    : sendRejected === "previous"
+                      ? "composer.previousNotQueued"
+                      : "composer.notQueued"),
+            )}
           </p>
         ) : queuing || admissionPending ? (
           <p
@@ -1469,6 +2277,17 @@ export function Composer({
         )}
       </div>
     </div>
+  );
+  return (
+    <>
+      {voice.panel && (
+        <VoiceCaptureDialog
+          {...voice.panel}
+          cancelLoad={voice.panel.onCancel}
+        />
+      )}
+      {composer}
+    </>
   );
 }
 
@@ -1555,8 +2374,7 @@ function AttachmentChoices({
                       : "cursor-pointer hover:bg-accent/50",
                   )}
                 >
-                  <input
-                    type="radio"
+                  <Radio
                     name={group}
                     className="size-3.5 shrink-0 accent-signal focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                     checked={live === fast}
@@ -1642,6 +2460,9 @@ function AttachmentChoices({
               )}
             </div>
           )}
+          <p className="px-3 py-1 text-xs text-muted-foreground">
+            {t("composer.pickerHandoff")}
+          </p>
           {[
             {
               action: file,

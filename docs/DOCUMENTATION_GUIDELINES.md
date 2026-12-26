@@ -20,7 +20,7 @@ The site and README may summarize a capability, but link to its owning guide
 for setup, flags, support matrices, and changing limits. Do not copy a CLI option
 table, release procedure, or full feature inventory into either overview.
 
-The [change alignment checklist](maintenance-checklist.md) owns the cross-surface
+The [change alignment checklist](development/maintenance-checklist.md) owns the cross-surface
 maintenance inventory: select applicable items when behavior changes, identify
 generated and externally published consumers, and record evidence or follow-ups
 in the PR. This guide owns writing and audience rules; the checklist links to
@@ -28,9 +28,10 @@ existing owners rather than duplicating their product contracts.
 
 ## Shared domain language
 
-[CONTEXT.md](../CONTEXT.md) owns domain definitions; [DDD conventions](domain-design.md)
-own modeling vocabulary, identifier mappings and the reference index. Use those
-terms in guides, code comments and reviews. Keep technical invariants in the
+[GLOSSARY.md](../GLOSSARY.md) owns domain definitions and compatibility notes.
+[DDD conventions](architecture/domain-design.md) own modeling vocabulary,
+identifier mappings and the reference index. Use those terms in guides, code
+comments and reviews. Keep technical invariants in the
 architecture/network references and implementation ownership in the module map.
 Do not create feature-local glossaries that redefine account/device identity,
 conversation membership, lifecycle or delivery outcomes.
@@ -52,7 +53,7 @@ changed most recently:
 4. **Offline delivery:** optional peer-operated post offices temporarily hold
    recipient-encrypted events, subject to capacity and a 30-day maximum age.
    Explicitly selected plaintext attachments use signed plaintext custody grants.
-   See the [attachment transfer architecture](attachment-transfer.md).
+   See the [attachment transfer architecture](architecture/attachment-transfer.md).
 5. **Reconnection and group recovery:** authorized members with sharing enabled can
    supply retained messages and eligible file chunks, even without the original
    sender. A reachable source, receiving approval and retained content are required.
@@ -69,15 +70,16 @@ Keep outcomes precise: local acceptance, relay custody, recipient confirmation,
 reading, file-card visibility and file-byte availability are distinct. A completed
 peer recovery check is a local observation, not proof that every offline device
 has no additional history. Calls and linked-device synchronization have their own
-reachability requirements. Link to [the glossary](../CONTEXT.md),
+reachability requirements. Link to [the glossary](../GLOSSARY.md),
 [network contracts](network-design-reference.md) and
-[group reception](group-conversation-reception.md) for the authoritative definitions.
+[group reception](features/group-conversation-reception.md) for the authoritative definitions.
 
 ## Public documentation styling
 
-The [public discovery contract](help-system.md#public-discovery-and-factual-accuracy)
+The [public discovery contract](development/help-system.md#public-discovery-and-factual-accuracy)
 owns canonical URLs, Markdown exports, sitemaps, application metadata and product
-fact consistency. Generate these with `node tools/help/build-site.mjs --out <dir>`;
+fact consistency. Generate the [PWA protocol binding](../tools/help/README.md)
+before building the site with `node tools/help/build-site.mjs --out <dir>`;
 do not maintain separate AI-only instructions or infer Stable availability from
 the documentation source version.
 
@@ -130,7 +132,9 @@ The [download adapter](../site/downloads.js) owns public Stable metadata lookup,
 platform detection, direct asset links and platform-specific installation help;
 see [website download behavior](updates.md#public-website-downloads). Tabs use arrow,
 Home and End keys; closing the viewer restores focus to the originating link.
-Avoid autoplay, scroll interception, remote fonts or analytics dependencies.
+Limit muted autoplay to the [visible tour](screenshots/README.md#landing-page-clips).
+Avoid scroll interception, remote fonts and analytics dependencies. The appearance
+switch affects this page only. Keep local examples independent of account data.
 Download choices lead to the authoritative Stable release assets and notes;
 they must not hard-code a current version or guess a binary URL.
 
@@ -269,8 +273,10 @@ over making every document use identical prose.
 - Distinguish implemented behavior, required configuration, tested scenarios,
   and intended future work. Do not promote a test result into a universal claim.
 - Prefer stable links to the owning guide over duplicated instructions. Use
-  relative links within the repository; the static site links to GitHub's
-  published guides.
+  relative links within the repository. Publish linked guides through
+  `tools/help/reference.mjs` and preserve chapter anchors in the site build.
+  Keep GitHub destinations for repository access, releases and issue reporting.
+  Public diagram evidence retains the revision, path and line range as text.
 - Keep screenshots representative, accessible, and labeled as demo data when
   appropriate. See the [screenshot guide](screenshots/README.md).
 - Write durable copy in English. Avoid release-number-dependent claims on the
@@ -298,8 +304,28 @@ The [user manual](help/README.md) owns task-oriented steps and menu locations.
 Its English Markdown and catalog generate the online reader, offline help and AI
 exports. Maintain those sources rather than editing generated pages or keeping
 a separate Wiki copy. Existing feature guides retain detailed policy ownership.
-See [help system maintenance](help-system.md) for supported Markdown, stable IDs,
+See [help system maintenance](development/help-system.md) for supported Markdown, stable IDs,
 version scope, controlled UI targets and focused validation.
+
+## Where to put a guide
+
+Use the [documentation map](README.md) to find the existing owner first.
+Keep cross-project references, review policies and release inputs at the root.
+Place focused guides by the question they answer.
+
+| Directory       | Reader's question                                           |
+| --------------- | ----------------------------------------------------------- |
+| `help/`         | How do I complete a task in the app?                        |
+| `features/`     | What does this feature do and what are its limits?          |
+| `architecture/` | Which component owns this behavior and how does it work?    |
+| `network/`      | How do peers and relays connect, and how do I operate them? |
+| `requirements/` | What outcomes and acceptance criteria are proposed?         |
+| `development/`  | How do I maintain, validate or merge a change?              |
+
+Link new guides from the map. When moving a guide, check relative links in
+both directions, validation contracts, evaluation inputs and the public
+reference list in [the site builder](../tools/help/reference.mjs). Published
+reference URLs use the filename, so keep those names unique across directories.
 
 ## Repository hygiene
 
@@ -320,7 +346,7 @@ visual baseline, not as a diary of an earlier investigation.
 
 `docs/evals/` accepts only its README, named `*-suite.json` inputs,
 `module-coverage.json` and reusable Markdown prompts. Operational validation
-guidance belongs in [platform validation](platform-validation.md),
+guidance belongs in [platform validation](development/platform-validation.md),
 [quality gates](quality-gates.md) or the [testing workflow](testing-feedback-loop.md).
 
 `.gitignore` owns the artifact policy. `node scripts/check-repository-hygiene.mjs`

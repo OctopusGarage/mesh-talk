@@ -22,4 +22,4 @@ Appearance can participate in linked-device synchronization when its category is
 
 ## Further reference
 
-[Customization packs](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/CUSTOMIZATION_PACKS.md)
+[Customization packs](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/features/CUSTOMIZATION_PACKS.md)

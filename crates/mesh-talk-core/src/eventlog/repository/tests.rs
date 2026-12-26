@@ -166,29 +166,61 @@ fn retained_prefix_reuses_active_scope_only_within_one_read() {
     );
     repository.append(&third).unwrap();
     let missing = EventId::new([9; 32]);
+    let mut hint = None;
+    let scope_lookups = || {
+        repository
+            .database
+            .read(|c| {
+                Ok(c.prepare_cached(
+                    "SELECT conversation FROM retained_events WHERE domain=?1 AND id=?2",
+                )?
+                .reset_status(rusqlite::StatementStatus::Run))
+            })
+            .unwrap()
+    };
+    let _ = scope_lookups();
+    assert_eq!(
+        repository
+            .retained_prefix_len(&[first.id], &mut hint)
+            .unwrap(),
+        1
+    );
+    assert_eq!(scope_lookups(), 1);
+    assert_eq!(
+        repository
+            .retained_prefix_len(&[second.id], &mut hint)
+            .unwrap(),
+        1
+    );
+    assert_eq!(scope_lookups(), 0, "warm page must use the covering index");
     repository.scope_queries.store(0, Ordering::Relaxed);
     assert_eq!(
         repository
-            .retained_prefix_len(&[first.id, second.id, missing])
+            .retained_prefix_len(&[first.id, second.id, missing], &mut hint)
             .unwrap(),
         2
     );
     assert_eq!(repository.scope_queries.load(Ordering::Relaxed), 1);
     assert_eq!(
         repository
-            .retained_prefix_len(&[first.id, third.id, second.id])
+            .retained_prefix_len(&[first.id, third.id, second.id], &mut hint)
             .unwrap(),
         3
     );
+    assert_eq!(hint, Some(first.conversation_id));
     repository.begin_retirement(&first.conversation_id).unwrap();
+    assert!(matches!(
+        repository.retained_prefix_len(&[second.id], &mut hint),
+        Err(LogError::ConversationRetiring)
+    ));
     assert_eq!(
         repository
-            .retained_prefix_len(&[missing, first.id])
+            .retained_prefix_len(&[missing, first.id], &mut hint)
             .unwrap(),
         0
     );
     assert!(matches!(
-        repository.retained_prefix_len(&[third.id, first.id]),
+        repository.retained_prefix_len(&[third.id, first.id], &mut hint),
         Err(LogError::ConversationRetiring)
     ));
 }
@@ -1746,11 +1778,19 @@ fn retirement_logical_visibility_precedes_physical_reclamation() {
         EventKind::Message,
     );
     repo.append(&e).unwrap();
+    let ids = [e.id, e.id, EventId::new([0; 32])];
+    let headers = repo.headers_by_id(&ids).unwrap();
+    assert_eq!(headers.len(), 1);
+    assert_eq!(headers[0].id, e.id);
     repo.database.transaction(|c| {
         c.execute("UPDATE event_conversations SET lifecycle=1,destructive_epoch=1,revision=2 WHERE domain=?1 AND conversation=?2", params![repo.domain.0.as_slice(),e.conversation_id.as_bytes().as_slice()])?;
         c.execute("INSERT INTO event_retirement_jobs(domain,conversation,store_uuid,epoch,revision) VALUES(?1,?2,?3,1,2)",params![repo.domain.0.as_slice(),e.conversation_id.as_bytes().as_slice(),repo.store_uuid.as_slice()])?;
         Ok(())
     }).unwrap();
+    assert!(matches!(
+        repo.headers_by_id(&ids),
+        Err(LogError::ConversationRetiring)
+    ));
     assert!(
         repo.get(&e.id).is_err(),
         "hidden bodies must be unavailable before physical deletion"

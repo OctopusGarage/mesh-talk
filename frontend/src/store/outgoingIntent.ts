@@ -1,3 +1,4 @@
+import { playActionSound } from "@/lib/ringtones";
 import {
   retainOutgoingMediaPreview,
   releaseOutgoingMediaPreview,
@@ -18,6 +19,7 @@ import { rememberOriginal } from "@/lib/savedDownloads";
 import { readWithDeadline } from "@/lib/readDeadline";
 import { chat } from "@/lib/api/chat";
 import { errorMessage, sendFailReason } from "@/lib/error";
+import { clientCompatibilityIssue } from "@/lib/clientCompatibility";
 import { captureChatOwner } from "./ownership";
 import { useTransfers } from "./transfers";
 import {
@@ -62,7 +64,10 @@ export interface OutgoingIntentContext extends OutgoingIntentState {
     conversation?: Conversation,
     invalidate?: boolean,
   ) => Promise<void>;
-  setError: (message: string) => void;
+  setError: (error: unknown) => void;
+  setCompatibilityNotice?: (
+    issue: import("@/lib/clientCompatibility").ClientCompatibilityIssue | null,
+  ) => void;
 }
 
 type Get = () => OutgoingIntentContext;
@@ -202,6 +207,8 @@ export async function refreshDeliveryStatuses(
     }
     const ids = [...requested];
     const projection = new Map<string, "awaiting" | "delivered">();
+    const custodyTimes = new Map<string, number>();
+    const timings = new Map<string, ChatMessage["deliveryTiming"]>();
     const observations = new Map<string, ChatMessage["deliveryObservation"]>();
     const custody = new Map<string, ChatMessage["deliveryCustody"]>();
     for (let i = 0; i < ids.length; i += 256) {
@@ -216,12 +223,15 @@ export async function refreshDeliveryStatuses(
       for (const row of rows) {
         if (!requestedBatch.has(row.id)) continue;
         projection.set(row.id, row.status);
+        if (row.status === "delivered" && row.timing)
+          timings.set(row.id, row.timing);
         if (
           row.status === "awaiting" &&
           (row.custody === "post_office" ||
             row.custody === "recipient_registered_office")
         ) {
           custody.set(row.id, row.custody);
+          if (row.custody_at) custodyTimes.set(row.id, row.custody_at);
         }
         const fact = row.observation;
         if (
@@ -267,6 +277,8 @@ export async function refreshDeliveryStatuses(
           projection,
           observations,
           custody,
+          timings,
+          custodyTimes,
         );
         if (next === message) continue;
         messages ??= currentMessages.slice();
@@ -280,6 +292,8 @@ export async function refreshDeliveryStatuses(
           projection,
           observations,
           custody,
+          timings,
+          custodyTimes,
         );
         if (message === intent.message) continue;
         intents ??= { ...state.intents };
@@ -679,10 +693,13 @@ export async function dispatchIntent(
       if (result.kind === "pending" || result.kind === "committed") {
         admitted = true;
         acknowledgeGroupIntent(guarded, get, clientId);
+        if (lease.current()) playActionSound("send");
       }
       if (!("status" in result)) return false;
       settleGroupSendIntents(guarded, get, result.status);
       if (result.kind === "rejected" || result.kind === "cancelled") {
+        if (result.kind === "rejected" && lease.current())
+          playActionSound("retry");
         if (!retainFailure) update(null);
         return false;
       }
@@ -754,6 +771,7 @@ export async function dispatchIntent(
       }
       admitted = true;
       if (!lease.current()) return false;
+      playActionSound("send");
       const hadIntent = !!get().intents[clientId];
       update(accepted);
       if (!lease.current()) return false;
@@ -789,6 +807,7 @@ export async function dispatchIntent(
     if (!lease.current()) return false;
     // Durable acceptance survives hydration failure, even if history already removed the intent.
     if (admitted) return true;
+    playActionSound("retry");
     if (payload.kind === "file") useTransfers.getState().clear(clientId);
     // A durable protected-text composer retains its rejected draft and sole retry ownership.
     if (!retainFailure) {
@@ -807,6 +826,9 @@ export async function dispatchIntent(
           ? "This attachment has too much metadata to send. Try a shorter name or a smaller folder."
           : `Couldn't send file: ${errorMessage(e)}`,
       );
+    const compatibility = clientCompatibilityIssue(e);
+    if (compatibility && lease.current())
+      get().setCompatibilityNotice?.(compatibility);
     return false;
   }
 }

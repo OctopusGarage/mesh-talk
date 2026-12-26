@@ -71,22 +71,33 @@ function file(value: unknown): ForwardedFile | null {
     source.size > FORWARDED_RECORD_MAX_BYTES
   )
     return invalid();
-  const encoded = text(source.data_base64, FORWARDED_RECORD_MAX_BYTES);
+  const encoded = source.data_base64;
   if (
-    encoded.length % 4 ||
-    !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(
-      encoded,
-    )
+    typeof encoded !== "string" ||
+    encoded.length !== Math.ceil(source.size / 3) * 4
   )
     return invalid();
-  const binary = atob(encoded);
-  if (binary.length !== source.size || btoa(binary) !== encoded)
-    return invalid();
+  // Four-character boundaries keep canonical padding checks local and bound
+  // temporary strings even for a full-size archive.
+  const bytes = new Uint8Array(source.size);
+  let offset = 0;
+  for (let start = 0; start < encoded.length; start += 65536) {
+    const part = encoded.slice(start, start + 65536);
+    const binary = atob(part);
+    if (
+      btoa(binary) !== part ||
+      (start + part.length < encoded.length && part.endsWith("="))
+    )
+      return invalid();
+    for (let i = 0; i < binary.length; i++)
+      bytes[offset++] = binary.charCodeAt(i);
+  }
+  if (offset !== source.size) return invalid();
   return {
     name,
     mime,
     size: source.size,
-    bytes: Uint8Array.from(binary, (c) => c.charCodeAt(0)),
+    bytes,
   };
 }
 export function decodeForwardedRecord(

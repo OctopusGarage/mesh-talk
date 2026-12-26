@@ -1,5 +1,11 @@
+import { RemoteViewStage } from "@/features/chat/FeatureStage";
+import { SettingsDialog } from "./SettingsDialog";
+import { LinkedViewDialog } from "./LinkedViewDialog";
+import { useSettings } from "@/store/settings";
+import { isTauri } from "@tauri-apps/api/core";
+import { lacksSystemWindowPicker } from "@/lib/platform";
 import { DeviceName } from "./DeviceName";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, Monitor } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { SafetyNumber } from "@/components/identity";
@@ -16,6 +22,7 @@ import { useChat } from "@/store/chat";
 import { DEVICE_OFFLINE_SECONDS } from "@/lib/contactLastSeen";
 import {
   ensureDeviceHistory,
+  presenceLabel,
   usePresence,
   usePresenceFor,
 } from "@/store/presence";
@@ -54,6 +61,21 @@ function AccountDevices({
   deviceId: string;
 }) {
   const { t } = useTranslation();
+  const callsEnabled = useSettings((s) =>
+    s.owner === owner ? s.callsEnabled : undefined,
+  );
+  const remote = useSettings((s) => s.local.features.remoteControl);
+  const enabled = remote && callsEnabled === true;
+
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const [settingsTarget, setSettingsTarget] = useState<string | null>(null);
+  const webRTC = typeof RTCPeerConnection !== "undefined";
+  const [selection, setSelection] = useState<{
+    peer: string;
+    host: boolean;
+    requestInput?: boolean;
+  } | null>(null);
   const peers = useChat((s) => s.peers);
   const presence = usePresenceFor(accountId);
   const history = usePresence((s) => s.deviceHistory);
@@ -86,7 +108,10 @@ function AccountDevices({
       setStatuses(next);
       setFailed(false);
     },
-    () => setFailed(true),
+    () => {
+      setStatuses(null);
+      setFailed(true);
+    },
     "state",
     (change) => isDeviceSyncInvalidation(change, owner),
   );
@@ -98,7 +123,8 @@ function AccountDevices({
       .map((device) => device.user_id),
   );
   // Reevaluate on the existing inventory refresh, including after wake.
-  const cutoff = Math.floor(Date.now() / 1000) - DEVICE_OFFLINE_SECONDS;
+  const now = Math.floor(Date.now() / 1000);
+  const cutoff = now - DEVICE_OFFLINE_SECONDS;
   const linked = (statuses ?? []).filter((s) => s.device_id !== deviceId);
   const siblings = linked
     .filter(
@@ -112,13 +138,50 @@ function AccountDevices({
     );
   const onlineCount =
     1 + siblings.filter((s) => online.has(s.device_id)).length;
+  const siblingPeer = (id: string) =>
+    peers.find(
+      (p) => p.user_id === id && p.account_id === accountId && !p.post_office,
+    );
+  const showAccess =
+    remote &&
+    !failed &&
+    linked.length > 0 &&
+    callsEnabled !== undefined &&
+    isTauri();
+  const returnFromVisit = useRef(false);
+  useLayoutEffect(() => {
+    if (!selection && returnFromVisit.current) {
+      returnFromVisit.current = false;
+      trigger.current?.focus({ preventScroll: true });
+    }
+  }, [selection]);
+  if (selection && !remote) setSelection(null);
+  if (remote && selection)
+    return (
+      <LinkedViewDialog
+        {...selection}
+        name={hostnames[selection.peer] || siblingPeer(selection.peer)?.name}
+        owner={owner}
+        allowed={
+          enabled &&
+          !failed &&
+          linked.some((d) => d.device_id === selection.peer)
+        }
+        dismiss={() => {
+          returnFromVisit.current = true;
+          setOpen(false);
+          setSelection(null);
+        }}
+      />
+    );
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button
           variant="ghost"
           size="sm"
           className="shrink-0 gap-1.5 text-xs text-muted-foreground"
+          ref={trigger}
           data-testid="personal-devices-trigger"
         >
           <Monitor className="h-3.5 w-3.5" aria-hidden="true" />
@@ -133,6 +196,9 @@ function AccountDevices({
       </PopoverTrigger>
       <PopoverContent
         align="start"
+        onCloseAutoFocus={(event) => {
+          if (settingsTarget) event.preventDefault();
+        }}
         className="w-80 max-w-[calc(100vw-2rem)] p-3"
         data-testid="personal-devices"
         aria-label={t("personal.devices")}
@@ -143,6 +209,11 @@ function AccountDevices({
         <p className="mt-1 text-xs text-muted-foreground">
           {t("personal.devicesDescription")}
         </p>
+        {enabled && !failed && siblings.length > 0 && webRTC && (
+          <p className="mt-1 text-xs text-muted-foreground">
+            {t("linkedView.routeHint")}
+          </p>
+        )}
         <ul
           className="mt-3 max-h-64 space-y-3 overflow-y-auto"
           aria-label={t("personal.devices")}
@@ -158,7 +229,7 @@ function AccountDevices({
             </div>
             <DeviceName
               device={deviceId}
-              compact
+              compact={!!hostnames[deviceId]}
               owner={owner}
               saved={(label) =>
                 setHostnames((prev) => ({ ...prev, [deviceId]: label }))
@@ -167,12 +238,23 @@ function AccountDevices({
             <OwnSafetyNumber deviceId={deviceId} />
           </li>
           {siblings.map((device) => {
-            const peer = peers.find(
-              (p) =>
-                p.user_id === device.device_id &&
-                p.account_id === accountId &&
-                !p.post_office,
-            );
+            const peer = siblingPeer(device.device_id);
+            const targetName =
+              (hostnames[device.device_id] ||
+                peer?.name ||
+                t("personal.linkedDevice")) +
+              " · " +
+              device.device_id.slice(-6);
+            const observed = seen?.get(device.device_id);
+            // Public presence can expire independently of a retained route.
+            // Older hosts omitted route flags, so keep their online gate.
+            const canAttempt =
+              peer?.directly_reachable === true ||
+              peer?.relay_call_available === true ||
+              (peer !== undefined &&
+                peer.directly_reachable === undefined &&
+                peer.relay_call_available === undefined &&
+                online.has(device.device_id));
             return (
               <li key={device.device_id} data-device-id={device.device_id}>
                 <div className="flex items-start justify-between gap-3 text-sm">
@@ -181,17 +263,78 @@ function AccountDevices({
                       peer?.name ||
                       t("personal.linkedDevice")}
                   </span>
-                  <span className="shrink-0 text-xs text-muted-foreground">
-                    {t(
-                      online.has(device.device_id)
-                        ? "presence.online"
-                        : "presence.offline",
+                  <span className="max-w-[55%] text-right text-xs text-muted-foreground">
+                    {presenceLabel(
+                      {
+                        online: online.has(device.device_id),
+                        last_seen_secs: observed
+                          ? Math.max(0, now - observed)
+                          : null,
+                      },
+                      t,
                     )}
                   </span>
                 </div>
                 <div className="select-text break-all font-mono text-xs text-muted-foreground">
                   {device.device_id}
                 </div>
+                {enabled && !failed && webRTC && !canAttempt && (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {t("linkedView.noRoute")}
+                  </p>
+                )}
+                {enabled && !failed && canAttempt && webRTC && (
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <div className="flex w-full items-center gap-2 text-xs">
+                      {t("linkedView.access")} <RemoteViewStage />
+                    </div>
+                    <Button
+                      aria-label={t("linkedView.view") + " · " + targetName}
+                      size="sm"
+                      variant="outline"
+                      onClick={() =>
+                        setSelection({ peer: device.device_id, host: false })
+                      }
+                    >
+                      {t("linkedView.view")}
+                    </Button>
+                    {isTauri() && (
+                      <Button
+                        aria-label={
+                          t("linkedView.control") + " · " + targetName
+                        }
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          setSelection({
+                            peer: device.device_id,
+                            host: false,
+                            requestInput: true,
+                          })
+                        }
+                      >
+                        {t("linkedView.control")}
+                      </Button>
+                    )}
+                    {!lacksSystemWindowPicker() &&
+                      typeof navigator.mediaDevices?.getDisplayMedia ===
+                        "function" && (
+                        <Button
+                          aria-label={t("linkedView.host") + " · " + targetName}
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            setSelection({
+                              peer: device.device_id,
+                              host: true,
+                            })
+                          }
+                        >
+                          {t("linkedView.host")}
+                        </Button>
+                      )}
+                  </div>
+                )}
               </li>
             );
           })}
@@ -208,11 +351,56 @@ function AccountDevices({
           <p className="mt-3 text-xs text-muted-foreground">
             {t("personal.noOtherDevices")}
           </p>
+        ) : siblings.length < linked.length ? (
+          <p className="mt-3 text-xs text-muted-foreground">
+            {t("personal.inactiveDevices")}
+          </p>
         ) : null}
+        {showAccess && (
+          <div className="mt-3 space-y-1.5 border-t pt-2">
+            {!enabled || !webRTC ? (
+              <p className="text-xs text-muted-foreground">
+                {t(!enabled ? "linkedView.callsOff" : "call.runtimeHint")}
+              </p>
+            ) : null}
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setOpen(false);
+                  setSettingsTarget(
+                    enabled ? "setting-remote-view" : "setting-calls",
+                  );
+                }}
+              >
+                {t("linkedView.openSettings")}
+              </Button>
+              <RemoteViewStage />
+            </div>
+          </div>
+        )}
         <div className="mt-3 border-t pt-2">
           <LinkDeviceDialog menuItem />
         </div>
       </PopoverContent>
+      {settingsTarget && (
+        <SettingsDialog
+          open
+          initialTarget={{
+            category: "notifications",
+            controlId: settingsTarget,
+          }}
+          onOpenChange={(next) => {
+            if (!next) setSettingsTarget(null);
+          }}
+          onCloseAutoFocus={(event) => {
+            if (!trigger.current?.isConnected) return;
+            event.preventDefault();
+            trigger.current.focus({ preventScroll: true });
+          }}
+        />
+      )}
     </Popover>
   );
 }

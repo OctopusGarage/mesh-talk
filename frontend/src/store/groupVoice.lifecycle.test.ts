@@ -931,6 +931,14 @@ describe("group voice lifecycle", () => {
     expect(Peer.all[0].close).not.toHaveBeenCalled();
   });
 
+  it("offers microphone recovery only for denied capture and never announces", async () => {
+    vi.mocked(navigator.mediaDevices.getUserMedia).mockRejectedValueOnce(
+      new DOMException("blocked", "NotAllowedError"),
+    );
+    await startGroupVoice("g", "local", "owner", ["host"]);
+    expect(useGroupVoice.getState().error).toBe("voiceCapture.permission");
+    expect(sent()).toEqual([]);
+  });
   it("contains microphone acquisition failure and never announces an unusable room", async () => {
     vi.mocked(navigator.mediaDevices.getUserMedia).mockRejectedValueOnce(
       new Error("permission denied"),

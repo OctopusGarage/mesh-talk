@@ -1,7 +1,10 @@
+import { createHash } from "node:crypto";
 import test from "node:test";
+import { parse } from "parse5";
 import assert from "node:assert/strict";
 import {
   mkdir,
+  readdir,
   readFile,
   writeFile,
   mkdtemp,
@@ -16,6 +19,15 @@ import { renderFigure } from "./blog-figures.mjs";
 import { publishBlog } from "./blog.mjs";
 import { reviewCase } from "./blog-eval.mjs";
 import { buildHelp } from "./build.mjs";
+
+import { writeProtocolFixture } from "./site-fixture.mjs";
+
+async function protocolFixture(t) {
+  const dir = await mkdtemp(join(tmpdir(), "mesh-site-binding-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeProtocolFixture(dir);
+  return dir;
+}
 
 const base = "https://example.test/products/chat/help/";
 test("help discovery preserves canonical version scope and escapes metadata", async (t) => {
@@ -97,12 +109,89 @@ test("invalid publication URLs fail before writing output", async (t) => {
   }
 });
 
+async function checkPublishedLinks(out, url) {
+  const base = new URL(url);
+  const files = new Set(
+    (await readdir(out, { recursive: true })).map((name) =>
+      name.replaceAll("\\", "/"),
+    ),
+  );
+  const ids = new Map(),
+    links = [];
+  for (const file of files) {
+    if (!file.endsWith(".html")) continue;
+    const pageIds = new Set();
+    ids.set(file, pageIds);
+    const nodes = [parse(await readFile(join(out, file), "utf8"))];
+    while (nodes.length) {
+      const node = nodes.pop();
+      nodes.push(...(node.childNodes ?? []));
+      for (const { name, value } of node.attrs ?? []) {
+        if (name === "id") pageIds.add(value);
+        if (name !== "href" && name !== "src") continue;
+        const target = new URL(value, new URL(file, url));
+        assert.doesNotMatch(
+          target.href,
+          /^https?:\/\/(?:raw\.githubusercontent\.com\/|github\.com\/[^/]+\/[^/]+\/(?:blob|tree|raw)\/)/i,
+          file,
+        );
+        if (target.origin !== base.origin) continue;
+        assert.ok(
+          target.href.startsWith(url),
+          file + " escapes project path: " + target,
+        );
+        links.push([file, target]);
+      }
+    }
+  }
+  for (const [file, target] of links) {
+    const path = decodeURIComponent(
+      target.pathname.slice(base.pathname.length),
+    );
+    const key = path === "" || path.endsWith("/") ? path + "index.html" : path;
+    assert.ok(files.has(key), file + " links to missing " + key);
+    if (target.hash && ids.has(key)) {
+      assert.ok(
+        ids.get(key).has(decodeURIComponent(target.hash.slice(1))),
+        file + " links to missing " + key + target.hash,
+      );
+    }
+  }
+}
+
+test("link checks ignore script text but validate real script sources", async (t) => {
+  const out = await mkdtemp(join(tmpdir(), "mesh-link-check-"));
+  t.after(() => rm(out, { recursive: true, force: true }));
+  const file = join(out, "index.html");
+  await writeFile(file, `<script>const example = 'href="absent"';</script >`);
+  await checkPublishedLinks(out, base);
+  await writeFile(file, "<script src='missing.js'></script>");
+  await assert.rejects(checkPublishedLinks(out, base), /links to missing missing.js/);
+});
+
 test("public site builds share the manual and honor a custom project subpath", async (t) => {
   const { buildPublicSite } = await import("./build-site.mjs");
   const out = await mkdtemp(join(tmpdir(), "mesh-discovery-"));
   t.after(() => rm(out, { recursive: true, force: true }));
   const url = "https://example.test/products/chat-$$/";
-  const data = await buildPublicSite({ out, url });
+  const data = await buildPublicSite({ out, url, bindings: await protocolFixture(t) });
+  await checkPublishedLinks(out, url);
+  for (const [prefix, relative] of [
+    ["", "../"],
+    ["v/" + data.version + "/", "../../../"],
+  ]) {
+    const calls = await readFile(
+      join(out, "help", prefix, "calls.html"),
+      "utf8",
+    );
+    assert.ok(
+      calls.includes(
+        'href="' +
+          relative +
+          'reference/post-office-federation.html#one-to-one-call-deployment"',
+      ),
+    );
+  }
   const recovery = await readFile(join(out, "404.html"), "utf8");
   const links = [...recovery.matchAll(/(?:href|src)="([^"]+)"/g)].map(
     ([, target]) => new URL(target, new URL("missing/deep/page", url)).href,
@@ -163,6 +252,10 @@ test("public site builds share the manual and honor a custom project subpath", a
   const locationSet = new Set(locations);
   assert.equal(locationSet.size, locations.length);
   assert.ok(locationSet.has(url));
+  assert.ok(
+    locationSet.has(url + "reference/post-office-metadata-privacy.html"),
+  );
+  assert.match(html, /href="reference\/post-office-metadata-privacy.html"/);
   const feed = await readFile(join(out, "blog/feed.xml"), "utf8");
   const posts = [...feed.matchAll(/<guid>([^<]+)<\/guid>/g)].map((m) => m[1]);
   const articles = await readPosts();
@@ -294,6 +387,71 @@ test("public site builds share the manual and honor a custom project subpath", a
     await access(join(out, relative));
   }
   await assert.rejects(access(join(out, "market")));
+});
+
+test("prerelease and public origins serve byte-identical PWA assets and trust the same office", async (t) => {
+  const { buildPublicSite } = await import("./build-site.mjs");
+  const out = await mkdtemp(join(tmpdir(), "mesh-pwa-channel-"));
+  t.after(() => rm(out, { recursive: true, force: true }));
+  const asset = (file) => readFile(join(out, "pwa", file), "utf8");
+  const bindings = await protocolFixture(t);
+  await assert.rejects(buildPublicSite({ out, bindings: join(bindings, "missing") }), /Missing PWA protocol binding/);
+  await buildPublicSite({ out, bindings });
+  const worker = await asset("sw.js");
+  const precache = JSON.parse(worker.match(/^const files = (.+);$/m)[1]);
+  for (const file of [
+    "shell.js", "scanner.js", "install.js", "scan-worker.js", "jsqr.js", "jsqr-license.txt",
+    "office.js", "live-call.js", "voice-session.js", "connection.js", "routes.js", "alerts.js", "root-setup.js", "device.js", "enroll.js",
+    "ratchet.js", "message.js", "receipt.js", "privacy.js", "offline.js", "recipient.js", "chat-tools.js",
+    "history-reader.js", "storage-worker.js", "storage-jobs.js", "storage-codec.js",
+    "message-storage.js", "directory.js", "outbox.js", "app.js",
+  ]) {
+    assert.match(precache[file], /^[0-9a-f]{64}$/);
+    assert.ok((await asset(file)).length);
+  }
+  for (const file of ["mesh_talk_protocol.js", "mesh_talk_protocol_bg.wasm"]) {
+    const bytes = await readFile(join(bindings, file));
+    assert.deepEqual(await readFile(join(out, "pwa", file)), bytes);
+    assert.equal(precache[file], createHash("sha256").update(bytes).digest("hex"));
+  }
+  assert.ok(!Object.hasOwn(precache, "web-envelope.js"));
+  for (const file of ["envelope.js", "event.js", "wire.js", "mailbox.js", "http.js", "office-request.js"]) {
+    const owner = file === "envelope.js" ? "wasm-envelope.js" : file;
+    const source = await readFile(new URL("../../packages/web-protocol/" + owner, import.meta.url), "utf8");
+    assert.equal(await asset(file), source);
+    assert.equal(precache[file], createHash("sha256").update(source).digest("hex"));
+  }
+  for (const classic of ["shell.js", "scan-worker.js", "recover.js", "sw.js"]) {
+    assert.doesNotMatch(await asset(classic), /^\s*(export|import)\b/m);
+  }
+  assert.match(await asset("scanner.js"), /export function scanCode/);
+  assert.match(await asset("install.js"), /export function installControls/);
+  for (const recovery of ["recover.html", "recover.js"]) {
+    assert.ok((await asset(recovery)).length);
+    assert.ok(!Object.hasOwn(precache, recovery));
+  }
+  const manifest = JSON.parse(await asset("manifest.webmanifest"));
+  assert.equal(manifest.name, "Mesh Talk");
+  assert.equal(manifest.short_name, manifest.name);
+  assert.match(await asset("index.html"), /<title>Mesh Talk<\/title>/);
+  const preview = "https://mesh-talk-pwa-uat-ebf2db82.kingson4wu.workers.dev/mesh-talk/";
+  const staged = join(out, "preview");
+  await buildPublicSite({ out: staged, url: preview, bindings });
+  const entries = await readdir(join(out, "pwa"));
+  assert.deepEqual((await readdir(join(staged, "pwa"))).sort(), entries.sort());
+  for (const file of entries) {
+    assert.deepEqual(
+      await readFile(join(staged, "pwa", file)),
+      await readFile(join(out, "pwa", file)),
+      file,
+    );
+  }
+  const { hostedOffice } = await import(join(out, "pwa", "install.js"));
+  const office = hostedOffice(preview + "pwa/");
+  assert.equal(office.url, "https://mesh-talk-public-post-office.kingson4wu.workers.dev");
+  assert.match(office.key, /^[a-f0-9]{64}$/);
+  assert.deepEqual(hostedOffice("https://octopusgarage.github.io/mesh-talk/pwa/"), office);
+  assert.equal(hostedOffice("https://self.example/mesh-talk/pwa/"), undefined);
 });
 
 test("one Markdown file adds an independent proposal without changing earlier exports", async (t) => {

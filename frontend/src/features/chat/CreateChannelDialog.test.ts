@@ -6,6 +6,13 @@ import { expect, it, vi } from "vitest";
 import "@/lib/i18n";
 
 const state = vi.hoisted(() => ({
+  policy: {
+    loaded: true,
+    error: null as string | null,
+    contacts: {},
+    owner: "test",
+    load: vi.fn(),
+  },
   myAccountId: "duncan",
   peers: [
     {
@@ -36,13 +43,15 @@ const state = vi.hoisted(() => ({
   accounts: [{ account_id: "einstein", names: ["爱咪斯坦"], device_count: 2 }],
   favorites: {},
   createChannel: vi.fn(),
+  refreshRoster: vi.fn(),
+  setCompatibilityNotice: vi.fn(),
+  setCompatibilityIssues: vi.fn(),
 }));
 vi.mock("@/store/chat", () => ({
   useChat: (select: (s: typeof state) => unknown) => select(state),
 }));
 vi.mock("@/store/contactPolicy", () => ({
-  useContactPolicy: (select: (s: unknown) => unknown) =>
-    select({ loaded: true, contacts: {} }),
+  useContactPolicy: (select: (s: unknown) => unknown) => select(state.policy),
 }));
 vi.mock("@/components/ui/dialog", () => {
   const Wrapper = ({ children }: { children: ReactNode }) =>
@@ -118,6 +127,87 @@ it.each([false, true])(
         });
       else
         expect(state.createChannel).toHaveBeenCalledWith("Team", ["einstein"]);
+    } finally {
+      state.peers = peers;
+      await act(async () => root.unmount());
+      host.remove();
+      state.createChannel.mockReset();
+    }
+  },
+);
+
+it.each([false, true])(
+  "preserves selection through a failed handshake and retry (multiple: %s)",
+  async (multiple) => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const peers = state.peers;
+    if (multiple)
+      state.peers = [
+        ...peers,
+        { ...peers[0], user_id: "second", account_id: "second" },
+      ];
+    state.setCompatibilityIssues.mockClear();
+    try {
+      state.createChannel
+        .mockRejectedValueOnce({
+          kind: "compatibility",
+          message: "account invitation compatibility: verification unavailable",
+        })
+        .mockResolvedValueOnce(true);
+      await act(async () => root.render(createElement(CreateChannelDialog)));
+      await act(async () => {
+        host
+          .querySelectorAll<HTMLButtonElement>('button[aria-pressed="false"]')
+          .forEach((button) => button.click());
+        const input = host.querySelector("input")!;
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )!.set!.call(input, "Team");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      const submit = () =>
+        act(async () => {
+          [...host.querySelectorAll("button")]
+            .find((button) => button.textContent === "Create")!
+            .click();
+        });
+      await submit();
+      expect(state.createChannel).toHaveBeenCalledOnce();
+      expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+        "could not be confirmed",
+      );
+      expect(host.querySelector('[role="alert"]')?.textContent).not.toMatch(
+        /update|older client/i,
+      );
+      expect(state.setCompatibilityNotice).not.toHaveBeenCalled();
+      if (multiple) expect(state.setCompatibilityIssues).not.toHaveBeenCalled();
+      else
+        expect(state.setCompatibilityIssues).toHaveBeenCalledWith(
+          ["einstein"],
+          expect.objectContaining({ reason: "temporarily_unavailable" }),
+        );
+      const [refresh, choose] = host.querySelectorAll<HTMLButtonElement>(
+        '[data-testid="compatibility-notice"] button',
+      );
+      state.refreshRoster.mockClear();
+      await act(async () => refresh.click());
+      expect(state.refreshRoster).toHaveBeenCalledOnce();
+      await act(async () => choose.click());
+      expect(host.querySelector('[role="alert"]')).toBeNull();
+      expect(host.contains(document.activeElement)).toBe(true);
+      await submit();
+      expect(state.createChannel).toHaveBeenCalledTimes(2);
+      expect(state.createChannel.mock.calls[1]).toEqual(
+        state.createChannel.mock.calls[0],
+      );
+      expect(state.setCompatibilityIssues).toHaveBeenLastCalledWith(
+        state.createChannel.mock.calls[0][1],
+        null,
+      );
+      expect(host.querySelector('[role="alert"]')).toBeNull();
     } finally {
       state.peers = peers;
       await act(async () => root.unmount());
@@ -329,7 +419,7 @@ it("starts a preselected temporary chat without sharing a local nickname", async
   }
 });
 
-it("clears the selection, name and lifetime together on cancel", async () => {
+it("preserves edits on cancel and clears them together on confirmed discard", async () => {
   const host = document.createElement("div");
   const root = createRoot(host);
   try {
@@ -351,12 +441,57 @@ it("clears the selection, name and lifetime together on cancel", async () => {
         .find((b) => b.textContent === "Cancel")!
         .click();
     });
+    expect(host.querySelector("input")!.value).toBe("Private");
+    const cancels = () =>
+      [...host.querySelectorAll("button")].filter(
+        (b) => b.textContent === "Cancel",
+      );
+    await act(async () => cancels()[1].click());
+    expect(cancels()).toHaveLength(1);
+    expect(host.querySelector("input")!.value).toBe("Private");
+    await act(async () => cancels()[0].click());
+    await act(async () => {
+      [...host.querySelectorAll("button")]
+        .find((b) => b.textContent === "Discard changes")!
+        .click();
+    });
     expect(host.querySelector("input")!.value).toBe("");
     expect(host.querySelector('button[aria-pressed="true"]')).toBeNull();
     expect(
       host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked,
     ).toBe(false);
   } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("keeps an invitation during contact loading, failure and retry", async () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const props = { initialAccount: "einstein", closeTemporary: vi.fn() };
+  const render = () =>
+    act(async () => root.render(createElement(CreateChannelDialog, props)));
+  try {
+    state.policy.loaded = false;
+    await render();
+    const title = host.querySelector("input")!.value;
+    expect(host.textContent).toContain("Loading");
+    expect(host.textContent).not.toContain("unavailable");
+    state.policy.error = "load";
+    await render();
+    expect(host.textContent).toContain("Could not load contact visibility");
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[role="alert"] button')!.click(),
+    );
+    expect(state.policy.load).toHaveBeenCalledWith("test");
+    state.policy.error = null;
+    state.policy.loaded = true;
+    await render();
+    expect(host.querySelector("input")!.value).toBe(title);
+    expect(host.querySelector('[aria-pressed="true"]')).not.toBeNull();
+  } finally {
+    state.policy.error = null;
+    state.policy.loaded = true;
     await act(async () => root.unmount());
   }
 });
@@ -385,6 +520,44 @@ it("blocks creation if a selected account disappears", async () => {
   } finally {
     state.peers = peers;
     await act(async () => dialog.unmount());
+  }
+});
+
+it("removes only unavailable invitations and preserves the temporary title and lifetime", async () => {
+  const peers = state.peers;
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const props = { initialAccount: "missing", closeTemporary: vi.fn() };
+  try {
+    state.createChannel.mockResolvedValue(true);
+    await act(async () =>
+      root.render(createElement(CreateChannelDialog, props)),
+    );
+    const input = host.querySelector("input")!;
+    const title = input.value;
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>('button[aria-pressed="false"]')!
+        .click(),
+    );
+    const button = (name: string) =>
+      [...host.querySelectorAll("button")].find((b) => b.textContent === name)!;
+    expect(button("Create").disabled).toBe(true);
+    await act(async () => button("Remove unavailable selections").click());
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(input.value).toBe(title);
+    expect(button("Create").disabled).toBe(false);
+    await act(async () => button("Create").click());
+    expect(state.createChannel).toHaveBeenCalledWith(title, ["einstein"], {
+      mode: "idle",
+      duration_ms: 259200000,
+    });
+  } finally {
+    state.peers = peers;
+    await act(async () => root.unmount());
+    host.remove();
+    state.createChannel.mockReset();
   }
 });
 

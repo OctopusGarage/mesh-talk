@@ -9,7 +9,7 @@
 // We mark the document root with `data-os="macos"` only when BOTH: we're inside the Tauri
 // webview (`__TAURI_INTERNALS__`) AND the platform looks like a Mac. CSS keys off it.
 
-function isTauri(): boolean {
+export function isTauri(): boolean {
   return (
     typeof window !== "undefined" &&
     "__TAURI_INTERNALS__" in (window as unknown as Record<string, unknown>)
@@ -68,6 +68,16 @@ export function applyPlatformClass(): void {
   } else if (needsCustomWindowControls()) {
     document.documentElement.setAttribute("data-os", "frameless");
   }
+}
+
+/** Only native hosts with a display observer and an input adapter. */
+export function supportsLinkedInputHost(): boolean {
+  return (
+    isMacOverlay() ||
+    (isTauri() &&
+      typeof navigator !== "undefined" &&
+      /Windows NT/i.test(navigator.userAgent || ""))
+  );
 }
 
 /** Linux capture comes from a portal-chosen image, which carries no monitor identity. */

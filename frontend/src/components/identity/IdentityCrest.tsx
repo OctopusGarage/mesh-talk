@@ -27,7 +27,7 @@ export interface IdentityCrestProps {
   status?: PresenceStatus;
   /** Visible subtitle and accessible label for the presence dot. */
   statusLabel?: string;
-  variant?: "compact" | "large";
+  variant?: "compact" | "header" | "large";
   /** When set, the glyph becomes an editable avatar (set/remove photo) keyed by this id. */
   editAvatarId?: string;
   /** Accessible label for the avatar-edit button (required when `editAvatarId` is set). */
@@ -37,7 +37,7 @@ export interface IdentityCrestProps {
 
 /**
  * IdentityCrest — the composed signature: IdentityGlyph + display name (display font)
- * + an optional short mono id and verified badge. `compact` for headers,
+ * + an optional short mono id and verified badge. `header` for conversations,
  * `large` for profile/verify panels.
  */
 export function IdentityCrest({
@@ -62,7 +62,7 @@ export function IdentityCrest({
       seed={avatarId ?? id}
       size={glyphSize}
       verified={verified}
-      title={name}
+      title={name || id}
       className={statusLabel ? "pointer-events-none" : undefined}
     />
   );
@@ -71,8 +71,11 @@ export function IdentityCrest({
       <div className="relative shrink-0">
         {editAvatarId ? (
           <AvatarEditMenu
+            contact
             id={editAvatarId}
-            ariaLabel={editAvatarLabel ?? name}
+            ariaLabel={
+              editAvatarLabel || [t("avatar.change"), name || id].join(" ")
+            }
             category="personal"
           >
             {glyph}
@@ -99,14 +102,18 @@ export function IdentityCrest({
       <div className="min-w-0">
         <div className="flex items-center gap-1.5">
           <span
-            title={name}
+            title={name || id}
             className={cn(
-              "min-w-0 font-display font-semibold tracking-tight",
+              "min-w-0 font-display font-semibold",
               wrapName ? "[overflow-wrap:anywhere]" : "truncate",
-              large ? "text-lg" : "text-sm",
+              large
+                ? "text-lg tracking-tight"
+                : variant === "header"
+                  ? "text-[1.0625rem] leading-6"
+                  : "text-sm tracking-tight",
             )}
           >
-            {name}
+            {name || id}
           </span>
           {verified && (
             <ShieldCheck
@@ -120,7 +127,7 @@ export function IdentityCrest({
         </div>
         {statusLabel && (
           <span
-            aria-hidden="true"
+            aria-hidden={status ? true : undefined}
             className="block truncate text-xs text-muted-foreground"
           >
             {statusLabel}

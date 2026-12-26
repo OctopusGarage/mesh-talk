@@ -92,11 +92,8 @@ impl Allocation {
                 continue;
             }
             let mut incomplete = false;
-            let missing: Vec<_> = range
+            let missing: Vec<_> = bitmap::missing(&self.bitmap, range)
                 .filter(|&index| {
-                    if bitmap_get(&self.bitmap, index) {
-                        return false;
-                    }
                     incomplete = true;
                     available.is_none_or(|available| bitmap_get(available, index))
                 })
@@ -158,6 +155,7 @@ impl ReceiveStorage {
 struct FileWork<'a> {
     storage: &'a Arc<ReceiveStorage>,
     manifest: &'a AnyManifest,
+    layout: BlobLayout,
     target: Arc<File>,
     state: Mutex<Allocation>,
     publication: tokio::sync::Mutex<()>,
@@ -204,8 +202,7 @@ impl FileWork<'_> {
             (state.bitmap.clone(), state.confirmed)
         };
         for &index in verified {
-            if !bitmap_get(&bitmap, index) {
-                bitmap_set(&mut bitmap, index);
+            if bitmap_set(&mut bitmap, index) {
                 confirmed += 1;
             }
         }
@@ -231,8 +228,9 @@ impl FileWork<'_> {
     fn release(&self, first: u32) {
         let mut state = self.state.lock().expect("range allocation lock");
         state.active -= 1;
-        if (first..(first + PAGE_CHUNKS).min(state.total))
-            .any(|index| !bitmap_get(&state.bitmap, index))
+        if bitmap::missing(&state.bitmap, first..(first + PAGE_CHUNKS).min(state.total))
+            .next()
+            .is_some()
         {
             state.pending.push_back(first);
         }
@@ -256,7 +254,8 @@ pub(in crate::node) async fn receive_from_sources<'a>(
     });
     let store = storage.store.as_ref();
     let file = manifest.file_conv();
-    let total = manifest.chunk_count();
+    let layout = transfer_layout(&manifest)?;
+    let total = layout.chunk_count();
     let author = manifest
         .range_author()
         .ok_or(SessionError::UnexpectedMessage)?;
@@ -349,8 +348,9 @@ pub(in crate::node) async fn receive_from_sources<'a>(
             return Err(NativePullFailure::LocalStorage);
         }
     };
-    let confirmed = (0..total).filter(|&i| bitmap_get(&bitmap, i)).count() as u32;
+    let confirmed = bitmap::count(&bitmap, total);
     let work = FileWork {
+        layout,
         manifest: &manifest,
         storage: &storage,
         target: Arc::new(target),
@@ -400,7 +400,7 @@ pub(in crate::node) async fn receive_from_sources<'a>(
     if !current() {
         return Err(NativePullFailure::AuthorizationChanged);
     }
-    if (0..total).any(|index| !bitmap_get(&bitmap, index)) {
+    if bitmap::count(&bitmap, total) != total {
         return failure.map_or(Ok(false), Err);
     }
     // A negotiated source knows the network phase has ended. Keep the final
@@ -422,7 +422,7 @@ pub(in crate::node) async fn receive_from_sources<'a>(
     let file_hash = verify_plain_file(&mut inspector, &target, &manifest).await?;
     if file_hash != manifest.checksum() {
         proof
-            .retain_verified(&mut inspector, &target, &manifest, chunk_size, &mut bitmap)
+            .retain_verified(&mut inspector, &target, layout, &mut bitmap)
             .await?;
         storage
             .run(move |store| store.save_bitmap(file, &bitmap))
@@ -517,7 +517,7 @@ async fn run_lane<'a>(
                         &mut peer.channel,
                         &mut receiver,
                         &work.target,
-                        manifest,
+                        work.layout,
                         index,
                         hash,
                     )
@@ -754,7 +754,7 @@ mod tests {
                 &mut channel,
                 &mut receive,
                 &target,
-                &manifest,
+                transfer_layout(&manifest).unwrap(),
                 index,
                 expected_hash,
             )
@@ -792,7 +792,7 @@ mod tests {
                         &mut channel,
                         &mut receive,
                         &target,
-                        &manifest,
+                        transfer_layout(&manifest).unwrap(),
                         0,
                         expected_hash,
                     )
@@ -1053,6 +1053,23 @@ mod tests {
         .unwrap();
         assert_eq!(probe.bitmap(file), Some(vec![1]));
         assert!(probe.claim(&claims).is_some());
+    }
+
+    #[test]
+    fn parallel_layout_rejects_ambiguous_counts_before_opening_a_lane() {
+        let staging = tempfile::tempdir().unwrap();
+        let (mut manifest, _) = parallel_source(staging.path(), 2);
+        let layout = transfer_layout(&manifest).unwrap();
+        assert_eq!(chunk_range(layout, 1).unwrap(), (4096, 4096 - 17));
+        assert!(chunk_range(layout, 2).is_err());
+        let AnyManifest::V6 { inner, .. } = &mut manifest else {
+            panic!("expected range manifest")
+        };
+        let AnyManifest::V4(card) = inner.as_mut() else {
+            panic!("expected compact layout")
+        };
+        card.v3.v2.chunk_count = 3;
+        assert!(transfer_layout(&manifest).is_err());
     }
 
     fn parallel_source(staging: &std::path::Path, chunk_count: u32) -> (AnyManifest, Vec<u8>) {

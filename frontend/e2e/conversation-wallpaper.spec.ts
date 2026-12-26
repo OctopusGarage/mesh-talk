@@ -6,14 +6,14 @@ import {
   waitForChatShell,
 } from "./helpers/session";
 
-// GPU gradient compositing can round an individual color channel by one level
-// between captures. Compare rendered pixels so this test still catches movement.
-async function maxPixelDrift(
+// Compare placement separately from GPU rounding. Two captures can round
+// in opposite directions at isolated pixels, even with animations disabled.
+async function expectSameWallpaper(
   page: import("@playwright/test").Page,
   a: Buffer,
   b: Buffer,
 ) {
-  return page.evaluate(
+  const drift = await page.evaluate(
     async ([first, second]) => {
       const pixels = async (base64: string) => {
         const image = await createImageBitmap(
@@ -33,13 +33,21 @@ async function maxPixelDrift(
       const right = await pixels(second);
       if (left.length !== right.length)
         throw new Error("Capture dimensions changed");
-      let max = 0;
-      for (let i = 0; i < left.length; i++)
-        max = Math.max(max, Math.abs(left[i] - right[i]));
-      return max;
+      let max = 0,
+        outliers = 0;
+      for (let i = 0; i < left.length; i += 4) {
+        let delta = 0;
+        for (let j = i; j < i + 4; j++)
+          delta = Math.max(delta, Math.abs(left[j] - right[j]));
+        max = Math.max(max, delta);
+        if (delta > 1) outliers++;
+      }
+      return { max, fraction: outliers / (left.length / 4) };
     },
     [a.toString("base64"), b.toString("base64")],
   );
+  expect(drift.max).toBeLessThanOrEqual(2);
+  expect(drift.fraction).toBeLessThanOrEqual(0.001);
 }
 
 for (const theme of ["argentina", "barcelona", "messi"] as const) {
@@ -104,22 +112,31 @@ test("wallpaper stays in place across conversation and composer changes", async 
     width: 96,
     height: 96,
   };
+  const placement = () =>
+    page.getByTestId("chat-shell").evaluate((el) => {
+      const style = getComputedStyle(el);
+      return [
+        el.getBoundingClientRect().toJSON(),
+        style.backgroundPosition,
+        style.backgroundSize,
+        style.backgroundImage,
+      ];
+    });
+  const initial = await placement();
   const privateWallpaper = await page.screenshot({ clip });
 
   await page.getByTestId("conversation-row-chan_team_dddd4444").click();
   await expect(page.getByTestId("conversation-header")).toContainText("team");
   await expect(page.getByRole("log")).toBeVisible();
   const channelWallpaper = await page.screenshot({ clip });
-  expect(
-    await maxPixelDrift(page, channelWallpaper, privateWallpaper),
-  ).toBeLessThanOrEqual(1);
+  expect(await placement()).toEqual(initial);
+  await expectSameWallpaper(page, channelWallpaper, privateWallpaper);
 
   await page.getByTestId("composer-more-tools").click();
   await expect(page.getByRole("group", { name: "Tools" })).toBeVisible();
   const expandedWallpaper = await page.screenshot({ clip });
-  expect(
-    await maxPixelDrift(page, expandedWallpaper, channelWallpaper),
-  ).toBeLessThanOrEqual(1);
+  expect(await placement()).toEqual(initial);
+  await expectSameWallpaper(page, expandedWallpaper, channelWallpaper);
 });
 
 async function holdRememberedChat(

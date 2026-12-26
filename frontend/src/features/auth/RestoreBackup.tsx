@@ -1,3 +1,4 @@
+import { AppSelect } from "@/components/ui/app-select";
 import { BackupContents } from "@/features/recovery/BackupContents";
 import { useEffect, useRef, useState } from "react";
 import { open as openFile } from "@tauri-apps/plugin-dialog";
@@ -25,7 +26,11 @@ function dateLabel(ms: number) {
   return new Date(ms).toLocaleString();
 }
 
-export function RestoreBackup({
+export function RestoreBackup(props: Parameters<typeof RestoreSession>[0]) {
+  const generation = useAuth((state) => state.generation);
+  return <RestoreSession key={generation} {...props} />;
+}
+function RestoreSession({
   onRestored,
   onStartFresh,
 }: {
@@ -43,14 +48,14 @@ export function RestoreBackup({
   const [transfer, setTransfer] = useState(false);
   const generation = useRef(0);
   const pending = useRef(false);
-  const authGeneration = useAuth((state) => state.generation);
+  const activeDownload = useRef<Promise<unknown> | null>(null);
   useEffect(() => {
     generation.current++;
     pending.current = false;
     return () => {
       generation.current = generation.current + 1;
     };
-  }, [authGeneration, open, source, connectionId]);
+  }, [open, source, connectionId]);
   const [path, setPath] = useState("");
   const [key, setKey] = useState("");
   const [preview, setPreview] = useState<BackupPreview | null>(null);
@@ -61,22 +66,77 @@ export function RestoreBackup({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
+  const verifiedSource = useRef<Pick<
+    BackupPreview,
+    "account_id" | "created_at_ms"
+  > | null>(null);
+  function clearLogin() {
+    verifiedSource.current = null;
+    setUsername("");
+    setPassword("");
+  }
+
+  function resetArchive() {
+    setCancellation("");
+    clearLogin();
+    setKey("");
+    setPreview(null);
+    setResult(null);
+    setCompromised(false);
+    setDownloaded(false);
+    setError("");
+  }
+
+  const [restoring, setRestoring] = useState(false);
+  const [choosing, setChoosing] = useState(false);
+  const [listing, setListing] = useState(false);
+  const [listFailed, setListFailed] = useState(false);
+  const [cancellation, setCancellation] = useState("");
+  const [canceling, setCanceling] = useState(false);
+  const errorLabel = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (error) errorLabel.current?.focus();
+  }, [error]);
+  const stepHeading = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (preview || result) stepHeading.current?.focus();
+  }, [preview, result]);
+
   const loadBackups = async () => {
     const run = generation.current;
     setBusy(true);
     setError("");
     try {
+      setListing(true);
       const list = await googleDrive.list(connectionId);
       if (run === generation.current) {
+        const prior = archives.find((item) => item.id === selectedArchive);
+        setListFailed(false);
         setArchives(list);
-        setSelectedArchive(list[0]?.id ?? "");
-        setDownloaded(false);
-        setPreview(null);
+        if (
+          !prior ||
+          !list.some(
+            (item) =>
+              item.id === prior.id &&
+              item.checksum === prior.checksum &&
+              item.size === prior.size,
+          )
+        ) {
+          setSelectedArchive(prior ? "" : (list[0]?.id ?? ""));
+          resetArchive();
+          if (prior) setError(t("recovery.archiveChanged"));
+        }
       }
     } catch (cause) {
-      if (run === generation.current) setError(errorMessage(cause));
+      if (run === generation.current) {
+        setError(errorMessage(cause));
+        setListFailed(true);
+      }
     } finally {
-      if (run === generation.current) setBusy(false);
+      if (run === generation.current) {
+        setListing(false);
+        setBusy(false);
+      }
     }
   };
   const choose = async () => {
@@ -85,21 +145,26 @@ export function RestoreBackup({
     const run = generation.current;
     setBusy(true);
     try {
+      setChoosing(true);
       const selected = await openFile({
         multiple: false,
         filters: [{ name: "Mesh-Talk backup", extensions: ["mtbackup"] }],
       });
       if (run === generation.current && typeof selected === "string") {
+        if (selected === path) {
+          // The file can change in place. Keep typed fields but require a fresh preview.
+          setPreview(null);
+          setError("");
+          return;
+        }
         setPath(selected);
-        setKey("");
-        setPreview(null);
-        setResult(null);
-        setError("");
+        resetArchive();
       }
     } catch (cause) {
       if (run === generation.current) setError(errorMessage(cause));
     } finally {
       if (run === generation.current) {
+        setChoosing(false);
         pending.current = false;
         setBusy(false);
       }
@@ -111,10 +176,18 @@ export function RestoreBackup({
     const run = generation.current;
     setBusy(true);
     setError("");
+    setCancellation("");
     try {
       if (source === "drive" && !downloaded) {
         setTransfer(true);
-        await googleDrive.download(connectionId, selectedArchive);
+        const download = googleDrive.download(connectionId, selectedArchive);
+        activeDownload.current = download;
+        try {
+          await download;
+        } finally {
+          if (activeDownload.current === download)
+            activeDownload.current = null;
+        }
         if (run !== generation.current) return;
         setDownloaded(true);
         setTransfer(false);
@@ -123,7 +196,20 @@ export function RestoreBackup({
         source === "drive"
           ? await googleDrive.inspect(connectionId, key)
           : await recovery.inspect(path, key);
-      if (run === generation.current) setPreview(next);
+      if (run === generation.current) {
+        const previous = verifiedSource.current;
+        if (
+          previous &&
+          (previous.account_id !== next.account_id ||
+            previous.created_at_ms !== next.created_at_ms)
+        )
+          clearLogin();
+        verifiedSource.current = {
+          account_id: next.account_id,
+          created_at_ms: next.created_at_ms,
+        };
+        setPreview(next);
+      }
     } catch (cause) {
       if (run === generation.current) {
         setError(errorMessage(cause));
@@ -144,6 +230,7 @@ export function RestoreBackup({
     setBusy(true);
     setError("");
     try {
+      setRestoring(true);
       const restored =
         source === "drive"
           ? await googleDrive.restore(
@@ -162,39 +249,38 @@ export function RestoreBackup({
       if (run === generation.current) setError(errorMessage(cause));
     } finally {
       if (run === generation.current) {
+        setRestoring(false);
         pending.current = false;
         setBusy(false);
       }
     }
   };
 
+  function changeOpen(next: boolean) {
+    if (busy) return;
+    setCancellation("");
+    setOpen(next);
+    if (!next) {
+      resetArchive();
+      setPath("");
+      setDriveConnected(false);
+      setArchives([]);
+      setSelectedArchive("");
+      setConnectionId(crypto.randomUUID());
+    }
+  }
+
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (!busy) {
-          setOpen(next);
-          if (!next) {
-            setKey("");
-            setPassword("");
-            setPreview(null);
-            setResult(null);
-            setCompromised(false);
-            setDownloaded(false);
-            setDriveConnected(false);
-            setArchives([]);
-            setSelectedArchive("");
-            setConnectionId(crypto.randomUUID());
-          }
-        }
-      }}
-    >
+    <Dialog open={open} onOpenChange={changeOpen}>
       <DialogTrigger asChild>
         <Button variant="outline" className="w-full">
           {t("recovery.restoreBackup")}
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-h-[min(43rem,calc(100vh-2rem))] max-w-lg overflow-y-auto">
+      <DialogContent
+        closeDisabled={busy}
+        className="max-h-[min(43rem,calc(100vh-2rem))] max-w-lg overflow-y-auto"
+      >
         <DialogHeader>
           <DialogTitle>{t("recovery.restoreBackup")}</DialogTitle>
           <DialogDescription>{t("recovery.restoreIntro")}</DialogDescription>
@@ -204,7 +290,7 @@ export function RestoreBackup({
             <>
               <div className="space-y-2">
                 <Label htmlFor="backup-source">{t("drive.source")}</Label>
-                <select
+                <AppSelect
                   id="backup-source"
                   className="w-full rounded-md border bg-background p-2"
                   disabled={busy}
@@ -212,8 +298,7 @@ export function RestoreBackup({
                   onChange={(event) => {
                     setSource(event.target.value);
                     setCompromised(false);
-                    setPreview(null);
-                    setKey("");
+                    resetArchive();
                     setDownloaded(false);
                     setError("");
                     setDriveConnected(false);
@@ -223,7 +308,7 @@ export function RestoreBackup({
                 >
                   <option value="local">{t("drive.local")}</option>
                   <option value="drive">{t("drive.cloud")}</option>
-                </select>
+                </AppSelect>
               </div>
               {open && source === "drive" && (
                 <div className="space-y-2">
@@ -232,6 +317,7 @@ export function RestoreBackup({
                     connectionId={connectionId}
                     disabled={busy}
                     onConnected={() => {
+                      setCancellation("");
                       setDriveConnected(true);
                       void loadBackups();
                     }}
@@ -240,8 +326,7 @@ export function RestoreBackup({
                       pending.current = false;
                       setDriveConnected(false);
                       setDownloaded(false);
-                      setPreview(null);
-                      setKey("");
+                      resetArchive();
                       setArchives([]);
                       setSelectedArchive("");
                     }}
@@ -254,27 +339,27 @@ export function RestoreBackup({
                         disabled={busy}
                         onClick={() => void loadBackups()}
                       >
-                        {busy && !transfer
-                          ? t("drive.loading")
-                          : t("drive.load")}
+                        {listing ? t("drive.loading") : t("drive.load")}
                       </Button>
                       {archives.length > 0 ? (
                         <>
                           <Label htmlFor="drive-backup">
                             {t("drive.choose")}
                           </Label>
-                          <select
+                          <AppSelect
                             id="drive-backup"
                             className="w-full rounded-md border bg-background p-2"
                             value={selectedArchive}
-                            disabled={busy}
+                            disabled={busy || listFailed}
                             onChange={(event) => {
                               setSelectedArchive(event.target.value);
                               setDownloaded(false);
-                              setPreview(null);
-                              setKey("");
+                              resetArchive();
                             }}
                           >
+                            {!selectedArchive && (
+                              <option value="">{t("drive.choose")}</option>
+                            )}
                             {archives.map((item) => (
                               <option key={item.id} value={item.id}>
                                 {item.name} (
@@ -282,36 +367,61 @@ export function RestoreBackup({
                                 MB)
                               </option>
                             ))}
-                          </select>
+                          </AppSelect>
                         </>
                       ) : (
-                        !busy && <p role="status">{t("drive.empty")}</p>
+                        !busy &&
+                        !listFailed && <p role="status">{t("drive.empty")}</p>
                       )}
                     </>
                   )}
+                  {cancellation && <p role="status">{cancellation}</p>}
                   {transfer && (
                     <>
+                      <p className="text-xs">{t("drive.cancelWarning")}</p>
                       <GoogleDriveProgress
                         operation="restore"
                         connectionId={connectionId}
                       />
                       <Button
                         variant="outline"
-                        onClick={() => {
-                          void googleDrive
-                            .disconnect(connectionId)
-                            .catch(() => {});
-                          generation.current++;
+                        disabled={canceling}
+                        onClick={async () => {
+                          const run = ++generation.current;
+                          setCanceling(true);
+                          let failure = "";
+                          try {
+                            await googleDrive.disconnect(connectionId);
+                          } catch (cause) {
+                            failure = errorMessage(cause);
+                          }
+                          if (run !== generation.current) return;
+                          setCanceling(false);
+                          if (failure) {
+                            setCancellation(failure);
+                            // A rejected disconnect does not prove the original
+                            // transfer stopped. Keep Cancel available for retry.
+                            await activeDownload.current?.catch(() => {});
+                            if (run !== generation.current) return;
+                            pending.current = false;
+                            setBusy(false);
+                            setTransfer(false);
+                            setDownloaded(false);
+                            return;
+                          }
                           pending.current = false;
                           setBusy(false);
                           setTransfer(false);
                           setDriveConnected(false);
                           setDownloaded(false);
                           setArchives([]);
+                          setSelectedArchive("");
+                          resetArchive();
+                          setCancellation(failure || t("drive.cancelled"));
                           setConnectionId(crypto.randomUUID());
                         }}
                       >
-                        {t("drive.cancel")}
+                        {canceling ? t("common.loading") : t("drive.cancel")}
                       </Button>
                     </>
                   )}
@@ -319,9 +429,21 @@ export function RestoreBackup({
               )}
               {source === "local" && (
                 <div className="space-y-2">
-                  <Label>{t("recovery.backupFile")}</Label>
+                  <Label htmlFor="restore-file">
+                    {t("recovery.backupFile")}
+                  </Label>
                   <Button
                     variant="secondary"
+                    id="restore-file"
+                    aria-label={[
+                      t("recovery.chooseFile"),
+                      path.split(/[\\/]/).pop(),
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
+                    aria-describedby={path ? "restore-path" : undefined}
+                    title={path}
+                    className="h-auto max-w-full whitespace-normal break-all"
                     onClick={() => void choose()}
                     disabled={busy}
                   >
@@ -329,6 +451,14 @@ export function RestoreBackup({
                       ? path.split(/[\\/]/).pop()
                       : t("recovery.chooseFile")}
                   </Button>
+                  {path && (
+                    <p
+                      id="restore-path"
+                      className="break-all text-xs text-muted-foreground"
+                    >
+                      {path}
+                    </p>
+                  )}
                 </div>
               )}
               {(source === "local" ? !!path : !!selectedArchive) && (
@@ -340,16 +470,23 @@ export function RestoreBackup({
                     id="restore-key"
                     data-testid="restore-key"
                     type="password"
+                    aria-describedby="backup-key-hint"
                     autoComplete="off"
                     value={key}
                     disabled={busy}
                     onChange={(event) => {
+                      if (preview) setError("");
+                      clearLogin();
                       setKey(event.target.value);
                       setPreview(null);
                     }}
                   />
-                  <p className="text-xs text-muted-foreground">
-                    {t("recovery.restoreKeyHint")}
+                  <p
+                    id="backup-key-hint"
+                    className="text-xs text-muted-foreground"
+                  >
+                    {t("recovery.restoreKeyHint")}{" "}
+                    {preview && t("recovery.resetHint")}
                   </p>
                 </div>
               )}
@@ -358,18 +495,18 @@ export function RestoreBackup({
                   data-testid="restore-inspect"
                   disabled={
                     (source === "drive"
-                      ? !driveConnected || !selectedArchive
+                      ? !driveConnected || listFailed || !selectedArchive
                       : !path) ||
                     !key ||
                     busy
                   }
                   onClick={() => void inspect()}
                 >
-                  {busy
+                  {busy && !listing && !choosing
                     ? transfer
                       ? t("drive.downloading")
                       : t("recovery.verifying")
-                    : t("recovery.continue")}
+                    : t("recovery.inspect")}
                 </Button>
               )}
             </>
@@ -380,7 +517,9 @@ export function RestoreBackup({
                 data-testid="restore-preview"
                 className="rounded-md border bg-muted/35 p-3 space-y-1"
               >
-                <p className="font-medium">{t("recovery.previewTitle")}</p>
+                <p tabIndex={-1} ref={stepHeading} className="font-medium">
+                  {t("recovery.previewTitle")}
+                </p>
                 <p>
                   {t("recovery.snapshotDate", {
                     date: dateLabel(preview.created_at_ms),
@@ -422,7 +561,7 @@ export function RestoreBackup({
                     disabled={busy}
                     variant="secondary"
                     onClick={() => {
-                      setOpen(false);
+                      changeOpen(false);
                       setKey("");
                       setPassword("");
                       setPreview(null);
@@ -456,21 +595,32 @@ export function RestoreBackup({
                       id="restore-password"
                       data-testid="restore-password"
                       type="password"
+                      aria-describedby="restore-password-hint"
                       autoComplete="new-password"
                       value={password}
                       disabled={busy}
                       onChange={(event) => setPassword(event.target.value)}
                     />
+                    <p id="restore-password-hint" className="text-xs">
+                      {t("login.passwordHint")}
+                    </p>
                   </div>
                   <p className="text-xs text-muted-foreground">
                     {t("recovery.newDeviceNote")}
                   </p>
                   <Button
                     data-testid="restore-commit"
-                    disabled={busy || !username.trim() || password.length < 8}
+                    disabled={
+                      busy ||
+                      (source === "drive" && listFailed) ||
+                      !username.trim() ||
+                      password.length < 8
+                    }
                     onClick={() => void restore()}
                   >
-                    {busy ? t("recovery.restoring") : t("recovery.restoreNow")}
+                    {restoring
+                      ? t("recovery.restoring")
+                      : t("recovery.restoreNow")}
                   </Button>
                 </>
               )}
@@ -481,7 +631,9 @@ export function RestoreBackup({
               role="status"
               className="space-y-2 rounded-md border border-signal/40 bg-signal/5 p-3"
             >
-              <p className="font-medium">{t("recovery.restoreComplete")}</p>
+              <p tabIndex={-1} ref={stepHeading} className="font-medium">
+                {t("recovery.restoreComplete")}
+              </p>
               <p className="text-xs">
                 {t("recovery.accountFingerprint")}:{" "}
                 <span className="break-all font-mono">
@@ -500,13 +652,18 @@ export function RestoreBackup({
                 })}
               </p>
               <BackupContents preview={result.preview} />
-              <Button onClick={() => setOpen(false)}>
+              <Button onClick={() => changeOpen(false)}>
                 {t("recovery.signInNext")}
               </Button>
             </div>
           )}
           {error && (
-            <p role="alert" className="text-destructive">
+            <p
+              ref={errorLabel}
+              tabIndex={-1}
+              role="alert"
+              className="text-destructive break-words"
+            >
               {error}
             </p>
           )}

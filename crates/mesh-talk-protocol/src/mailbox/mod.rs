@@ -11,6 +11,8 @@ use hkdf::Hkdf;
 use sha2::Sha256;
 use zeroize::Zeroize;
 
+pub mod browser;
+pub mod outbox;
 pub mod peer;
 mod segments;
 const DOMAIN: &[u8] = b"mesh-talk-post-office-opaque-v2";
@@ -234,7 +236,7 @@ impl RelayMailbox {
     }
 
     fn wrap_record(&self, inner: &Event, segment: bool) -> Result<Event, MailboxError> {
-        if !inner.is_canonical() || !inner.verify_integrity() || !inner.verify_signature() {
+        if !inner.verify_signed_event() {
             return Err(MailboxError::InvalidEnvelope);
         }
         let mut serialized =
@@ -296,8 +298,7 @@ impl RelayMailbox {
             || outer.wall_clock != 0
             || outer.ciphertext.len() < 28
             || outer.ciphertext.len() > BUCKETS[5] + 28
-            || !outer.verify_integrity()
-            || !outer.verify_signature()
+            || !outer.verify_signed_event()
         {
             return Err(MailboxError::InvalidEnvelope);
         }
@@ -339,11 +340,7 @@ impl RelayMailbox {
             .deserialize(&plaintext[4..4 + length]);
         plaintext.zeroize();
         let inner = result.map_err(|_| MailboxError::InvalidEnvelope)?;
-        if self.nonce_for(&inner.id, segment) != nonce
-            || !inner.is_canonical()
-            || !inner.verify_integrity()
-            || !inner.verify_signature()
-        {
+        if self.nonce_for(&inner.id, segment) != nonce || !inner.verify_signed_event() {
             return Err(MailboxError::InvalidEnvelope);
         }
         Ok(inner)
@@ -607,6 +604,20 @@ mod tests {
         let other_pair = RelayMailbox::federated(&alice, &carol.public()).unwrap();
         let outer = sent.wrap(&event).unwrap();
 
+        let wire = bincode::serialize(&outer).unwrap();
+        assert!(browser::verify_envelope(&wire, sent.id().as_bytes()));
+        assert!(!browser::verify_envelope(&wire, other_pair.id().as_bytes()));
+        assert!(!browser::verify_envelope(
+            &wire[..wire.len() - 1],
+            sent.id().as_bytes()
+        ));
+        let mut corrupt = wire.clone();
+        corrupt[0] ^= 1;
+        assert!(!browser::verify_envelope(&corrupt, sent.id().as_bytes()));
+        corrupt = wire;
+        corrupt.push(0);
+        assert!(!browser::verify_envelope(&corrupt, sent.id().as_bytes()));
+
         assert_eq!(sent.id(), received.id());
         assert_eq!(received.open(&outer).unwrap(), event);
         assert_ne!(sent.id(), other_pair.id());
@@ -667,6 +678,7 @@ pub mod delta;
 pub mod service;
 
 /// Durable bounded spool for mailbox hosts.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub mod spool;
 
 /// Budgeted mailbox retrieval with atomic cursor acknowledgement.

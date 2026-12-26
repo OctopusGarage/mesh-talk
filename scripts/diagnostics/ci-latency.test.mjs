@@ -16,6 +16,17 @@ const macShards = archiveProfile("macos-remaining").partitions;
 
 const workflowJob = (source, id) => source.split(`  ${id}:\n`)[1]?.split(/^  [a-z][\w-]*:\n/m)[0];
 
+test("archive consumers override the checkout stable channel with the producer compiler", () => {
+  for (const [file, name, output] of [
+    ["linux-workspace-consumer.yml", "Execute the exact archive cohort", "inputs.rust_version"],
+    ["ci.yml", "Execute validated macOS partition", "needs.macos-remaining-build.outputs.rustVersion"],
+    ["windows-workspace.yml", "Run validated serial shard and export partial coverage", "needs.build.outputs.rust"],
+  ]) {
+    const execution = step(read(file), name);
+    assert.ok(execution.split("\n").includes("          RUSTUP_TOOLCHAIN: ${{ " + output + " }}"), file);
+  }
+});
+
 test("nextest security minimum and every CI installer follow the version owner", () => {
   // GHSA-vc25-qg58-w57c: portable recording parsing is patched in 0.9.150.
   const minimum = [0, 9, 150];
@@ -182,7 +193,13 @@ test("Linux archives preserve the sole native cache writer and strict required a
 
   const consumer=read("linux-workspace-consumer.yml");
   assert.ok(producer.includes(`cargo-llvm-cov@${versions.llvmCov},cargo-nextest@${versions.nextest}`));
-  assert.doesNotMatch(consumer,/rust-cache|npm ci|npm run build|cargo (?:build|test|clippy)|frontend\//u);
+  const pwa = step(consumer, "Prepare Chromium and the packaged PWA Worker");
+  assert.match(pwa, /if: \$\{\{ steps\.scope\.outputs\.full == 'true' && inputs\.kind == 'ignored' \}\}/u);
+  assert.match(pwa, /npm run setup:wasm --prefix packages\/web-protocol/u);
+  assert.match(pwa, /npm run build --prefix services\/public-post-office/u);
+  assert.match(consumer, /ignored\) .*PWA_TEST_OFFICE_BUNDLE=1 bash scripts\/ci\/linux-workspace\.sh ignored/u);
+  assert.doesNotMatch(consumer, /rust-cache|cargo (?:build|test|clippy)/u);
+  assert.doesNotMatch(consumer.replace(pwa, ""), /npm ci|npm run build|cargo install|frontend\//u);
   assert.match(consumer,/timeout-minutes: 90/u);
   for(const text of ["needs.checks.outputs.rustVersion","linux-workspace-consumer.yml"]) assert.ok(ci.includes(text));
   for(const text of ["llvm-tools-preview","libwebkit2gtk-4.1-0","gdb","linux-crash-diagnostics.mjs setup","linux-crash-diagnostics.mjs selftest","linux-crash-diagnostics.mjs collect","runner-storage.mjs --measure"]) assert.ok(consumer.includes(text),text);
@@ -517,7 +534,7 @@ test("the stable UI gate requires coverage merged from all Linux shards", () => 
   assert.match(coverage, /needs: \[linux, unit-coverage, scope\]/);
   assert.match(coverage, /actions\/download-artifact@/);
   assert.match(coverage, /collect-ui-coverage.mjs/);
-  assert.match(coverage, /SOURCE_SHARDS: \$\{\{ vars\.UI_LINUX_SHARD_TOTAL != '' && vars\.UI_LINUX_SHARD_TOTAL \|\| '4' \}\}/);
+  assert.match(coverage, /SOURCE_SHARDS: \$\{\{ vars\.UI_LINUX_SHARD_TOTAL != '' && vars\.UI_LINUX_SHARD_TOTAL \|\| '5' \}\}/);
   assert.match(coverage, /merge-e2e-coverage.mjs/);
   assert.match(ui, /needs: \[linux, coverage, packs, portable-evidence, portable, chromium-extended, firefox-extended, health, scope\]/);
   assert.match(ui, /COVERAGE: \$\{\{ needs.coverage.result \}\}/);
@@ -759,20 +776,34 @@ test("ordinary process hang policy preserves heavy-case margin and dedicated exc
   assert.doesNotMatch(config, /on-timeout\s*=\s*"pass"/u);
 });
 
-test("Linux reserves four slots for the held sibling receipt without changing deadlines", () => {
-  const config = readFileSync(new URL("../../.config/nextest.toml", import.meta.url), "utf8");
-  const name = "node::account_group::tests::selected_source_control_latency::selected_source_receipt_overtakes_another_siblings_held_control_over_noise";
-  const overrides = config.split("[[profile.default.overrides]]").slice(1)
-    .map(section => section.split(/^\[/mu)[0])
-    .filter(section => section.includes(name));
-  assert.equal(overrides.length, 1);
-  const [entry] = overrides;
-  assert.ok(entry.includes(`platform = 'cfg(target_os = "linux")'`));
-  assert.ok(entry.includes(`filter = 'package(=mesh-talk-core) & test(=${name})'`));
-  assert.match(entry, /^priority = 100$/mu);
-  assert.match(entry, /^threads-required = 4$/mu);
-  assert.doesNotMatch(entry, /retries|slow-timeout|skip/u);
-});
+for (const [pkg, name] of [
+  ["mesh-talk-core", "node::account_group::tests::selected_source_control_latency::selected_source_receipt_overtakes_another_siblings_held_control_over_noise"],
+  ["mesh-talk-core", "node::account_group::tests::messages::reference_member_sends_over_noise_without_public_membership_or_optional_history"],
+  ["mesh-talk-core", "node::account_group::tests::selected_same_source_control_latency::same_source_cold_preparation_replaces_a_retired_partial_candidate"],
+  ["mesh-talk", "contact_policy::native_mesh_tests::registered_hide_keeps_real_multi_device_delivery_and_restart_history"],
+  ["mesh-talk-core", "node::account_group::tests::files::retired_file_copy_cannot_publish_a_prepared_managed_cache"],
+  ["mesh-talk-core", "node::account_group::tests::files::concurrent_signed_public_chunk_cannot_corrupt_a_same_account_file_result"],
+  ["mesh-talk-core", "node::channels::account_self_control::tests::reference_modern_decline_uses_noise_and_keeps_left_without_acceptance_or_archive"],
+  ["mesh-talk-core", "node::account_group::tests::simple_controls::legacy_reference_owner_policy_and_dissolve_commit_real_source_effects_over_noise"],
+  ["mesh-talk-core", "node::account_sync::selection_tests::account_wake_requires_fresh_inventory_despite_received_owner_access"],
+]) {
+  test(`Linux reserves four slots without changing deadlines for ${name}`, () => {
+    const config = readFileSync(new URL("../../.config/nextest.toml", import.meta.url), "utf8");
+    const overrides = config.split("[[profile.default.overrides]]").slice(1)
+      .map(section => section.split(/^\[/mu)[0])
+      .filter(section => section.includes(name));
+    assert.equal(overrides.length, 1);
+    const [entry] = overrides;
+    const platform = name.includes("account_wake_requires_fresh_inventory")
+      ? 'cfg(any(target_os = "linux", target_os = "macos"))'
+      : 'cfg(target_os = "linux")';
+    assert.ok(entry.includes(`platform = '${platform}'`));
+    assert.ok(entry.includes(`filter = 'package(=${pkg}) & test(=${name})'`));
+    assert.match(entry, /^priority = 100$/mu);
+    assert.match(entry, /^threads-required = 4$/mu);
+    assert.doesNotMatch(entry, /retries|slow-timeout|skip/u);
+  });
+}
 
 test("Nextest fixture acceleration changes only its owned profile", () => {
   const policy = 'slow-timeout = { period = "60s", terminate-after = 15, grace-period = "5s" }';
@@ -1309,6 +1340,7 @@ test("Linux native sessions share one verified build while Windows builds indepe
   assert.match(linux, /native-build.mjs --restore/u);
   const driver = step(linux, "Build source-pinned frontend, production app, CLI and native driver");
   assert.match(driver, /runner.os == 'Windows'/u);
+  assert.match(driver, /CARGO_BUILD_JOBS: '3'/u);
   assert.match(driver, /run: node scripts\/validation\/native-build\.mjs --ci-driver$/mu);
   assert.doesNotMatch(workflowJob(workflow, "linux-build"), /--ci-driver/u);
   assert.doesNotMatch(windows, /needs:/u);

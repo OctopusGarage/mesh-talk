@@ -1,3 +1,4 @@
+import { showConversationList } from "./helpers/sidebar-actions";
 import { waitForChatShell } from "./helpers/session";
 import { test, expect } from "./tauri-mock";
 import { seedMarketPacks, waitForPackBootstrap } from "./helpers/packs";
@@ -88,6 +89,7 @@ test("narrow gallery shows distinct pack covers before switching and restores th
   await page.setViewportSize({ width: 390, height: 700 });
   await seedMarketPacks(page, ["players", "cat-acrylic-avatars"]);
   await login(page);
+  await showConversationList(page);
   await page.getByTestId("open-profile").click();
   await page.getByRole("button", { name: "Change your photo" }).click();
   await page.getByText(/Choose from gallery/).click();

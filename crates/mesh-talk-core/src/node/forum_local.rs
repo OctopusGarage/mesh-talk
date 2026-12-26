@@ -5,6 +5,10 @@ use serde::Serialize;
 
 #[derive(Serialize)]
 pub struct NearbyPost {
+    pub carrier: Option<String>,
+    pub stale: bool,
+    pub digest: String,
+    pub carry: Option<bool>,
     pub id: String,
     pub device: String,
     pub author: String,
@@ -17,6 +21,7 @@ pub struct NearbyPost {
 
 #[derive(Serialize)]
 pub struct NearbyEntry {
+    pub digest: Option<String>,
     pub markdown: bool,
     pub images: Vec<String>,
     pub body: String,
@@ -29,6 +34,12 @@ impl From<ForumEntry> for NearbyPost {
     fn from(entry: ForumEntry) -> Self {
         let s = entry.summary;
         Self {
+            digest: hex::encode(s.digest),
+            carry: entry.carry,
+            carrier: entry.carrier,
+            stale: entry
+                .body_revision
+                .is_some_and(|revision| revision != s.revision),
             id: hex::encode(s.post_id),
             device: PublicIdentity::user_id_from(&s.certificate.device_ed25519_pub),
             author: s.certificate.account_id(),
@@ -41,12 +52,41 @@ impl From<ForumEntry> for NearbyPost {
     }
 }
 
+#[derive(Serialize)]
+pub struct NearbyWorkspace {
+    pub draft: Option<String>,
+    pub seen: Vec<(String, String, u64)>,
+    pub history: bool,
+}
 impl Node {
+    pub fn nearby_workspace(&self) -> Result<NearbyWorkspace, NodeError> {
+        let (draft, seen) = self.forum_store.workspace()?;
+        Ok(NearbyWorkspace {
+            draft,
+            seen,
+            history: self.device_sync_policy().history,
+        })
+    }
+    pub fn nearby_replace_draft(
+        &self,
+        previous: Option<&str>,
+        draft: Option<&str>,
+    ) -> Result<(), NodeError> {
+        Ok(self.forum_store.replace_draft(previous, draft)?)
+    }
+    pub fn nearby_mark_read(
+        &self,
+        author: &str,
+        id: [u8; 16],
+        revision: u64,
+    ) -> Result<(), NodeError> {
+        Ok(self.forum_store.mark_read(author, id, revision)?)
+    }
+
     /// The desktop host supplies current unlocked session authority. A node with
     /// no host policy installed cannot exchange forum data.
     pub fn set_forum_host_guard(&self, guard: impl Fn() -> bool + Send + Sync + 'static) {
-        let _ = self.forum_host.set(Box::new(guard));
-        self.forum_saved_changed.notify_one();
+        self.set_direct_host_guard(guard);
     }
 
     pub fn notify_forum_reader_unlocked(&self) {
@@ -54,7 +94,7 @@ impl Node {
     }
 
     pub(super) fn forum_host_available(&self) -> bool {
-        self.forum_host.get().is_some_and(|guard| guard())
+        self.direct_host_available()
     }
 
     #[cfg(test)]
@@ -78,7 +118,29 @@ impl Node {
     }
 
     pub fn nearby_page(&self, offset: usize) -> Result<(Vec<NearbyPost>, bool), NodeError> {
-        let (entries, more) = self.forum_store.snapshot_page(offset)?;
+        self.nearby_filtered_page(offset, false, None)
+    }
+    pub fn nearby_filtered_page(
+        &self,
+        offset: usize,
+        recent: bool,
+        author: Option<&str>,
+    ) -> Result<(Vec<NearbyPost>, bool), NodeError> {
+        self.nearby_board_selection(offset, recent, author, None)
+    }
+    pub fn nearby_board_selection(
+        &self,
+        offset: usize,
+        recent: bool,
+        author: Option<&str>,
+        post: Option<[u8; 16]>,
+    ) -> Result<(Vec<NearbyPost>, bool), NodeError> {
+        let (entries, more) = match post {
+            Some(_) => self
+                .forum_store
+                .board_selection(offset, recent, author, post)?,
+            None => self.forum_store.board_page(offset, recent, author)?,
+        };
         let posts = entries
             .into_iter()
             .filter(|entry| self.nearby_entry_visible(entry))
@@ -98,6 +160,18 @@ impl Node {
         author: &str,
         id: [u8; 16],
     ) -> Result<NearbyEntry, NodeError> {
+        self.forum_reader()
+            .ok_or_else(|| NodeError::Authorization("Forum unavailable".into()))?
+            .read_author(author, id)
+            .await
+    }
+
+    pub(super) async fn read_author_entry(
+        &self,
+        author: &str,
+        id: [u8; 16],
+        reader: &super::ForumReader<'_>,
+    ) -> Result<NearbyEntry, NodeError> {
         let missing = || NodeError::InvalidInput("Post body unavailable".into());
         if author == self.account_id() {
             return self
@@ -112,17 +186,25 @@ impl Node {
         if cached.as_ref().is_some_and(|copy| copy.current) {
             return Ok(cached.unwrap());
         }
-        let mut candidates = self.forum_peers();
-        candidates.sort_by_key(|device| device != &source);
-        let candidates: Vec<_> = {
+        // Keep a slot for a reachable signed copy even with many sibling devices.
+        // The live exchange still verifies the exact grant and network scope.
+        let eligible = reader.peers();
+        let carrier = self
+            .forum_store
+            .carry_source(author, id)?
+            .map(|(_, provider)| provider)
+            .filter(|provider| eligible.contains(provider));
+        let mut candidates: Vec<_> = {
             let roster = self.roster.lock().expect("roster lock");
-            candidates
+            eligible
                 .into_iter()
                 .filter(|device| {
-                    roster.get(device).and_then(|p| p.account_id.as_deref()) == Some(author)
+                    carrier.as_ref() == Some(device)
+                        || roster.get(device).and_then(|p| p.account_id.as_deref()) == Some(author)
                 })
                 .collect()
         };
+        candidates.sort_by_key(|device| (device != &source, carrier.as_ref() != Some(device)));
         for device in candidates.into_iter().take(3) {
             if self
                 .fetch_forum_body_for(&device, id, Some(author), false)
@@ -161,6 +243,7 @@ impl Node {
             } else {
                 vec![]
             },
+            digest: (revision == entry.summary.revision).then(|| hex::encode(entry.summary.digest)),
             current: revision == entry.summary.revision,
             body,
             revision,
@@ -174,6 +257,41 @@ impl Node {
             .iter()
             .map(|bytes| STANDARD.encode(bytes))
             .collect())
+    }
+
+    pub fn nearby_choose_carry(
+        &self,
+        device: &str,
+        id: [u8; 16],
+        revision: u64,
+        enabled: bool,
+    ) -> Result<(), NodeError> {
+        self.forum_store
+            .choose_carry(device, id, revision, enabled)?;
+        if !enabled {
+            self.forum_catalog.sharing_restricted();
+        }
+        self.note_forum_catalog_change();
+        Ok(())
+    }
+    pub fn nearby_hosting(&self) -> Result<bool, NodeError> {
+        Ok(self.forum_store.hosting()?)
+    }
+
+    pub async fn nearby_set_hosting_if(
+        &self,
+        enabled: bool,
+        authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
+    ) -> Result<(), NodeError> {
+        let _policy = self.privacy.gate.write().await;
+        authorize(&mut || {
+            self.forum_store.set_hosting(enabled)?;
+            if !enabled {
+                self.forum_catalog.sharing_restricted();
+            }
+            self.note_forum_catalog_change();
+            Ok(())
+        })
     }
 
     pub fn nearby_sharing(&self) -> Result<bool, NodeError> {
@@ -299,6 +417,7 @@ pub struct NearbyFavorite {
     pub post: NearbyPost,
     pub withdrawn: bool,
     pub saved_revision: Option<u64>,
+    pub saved_digest: Option<String>,
     pub body: Option<String>,
 }
 
@@ -322,11 +441,66 @@ impl Node {
         id: [u8; 16],
         note: &str,
     ) -> Result<(), NodeError> {
-        Ok(self.forum_store.set_saved_note(author, id, note)?)
+        let saved = self
+            .forum_store
+            .saved_post(author, id)?
+            .ok_or_else(|| NodeError::InvalidInput("Saved post unavailable".into()))?;
+        if !self.nearby_compare_saved_note(author, id, &saved.note, note)? {
+            return Err(NodeError::RequestConflict);
+        }
+        Ok(())
+    }
+
+    pub fn nearby_compare_saved_note(
+        &self,
+        author: &str,
+        id: [u8; 16],
+        expected: &str,
+        note: &str,
+    ) -> Result<bool, NodeError> {
+        Ok(self
+            .forum_store
+            .set_saved_note(author, id, expected, note)?)
+    }
+
+    pub fn nearby_stop_saved_carry(&self, author: &str, id: [u8; 16]) -> Result<(), NodeError> {
+        let saved = self
+            .forum_store
+            .saved_post(author, id)?
+            .ok_or_else(|| NodeError::InvalidInput("Saved post unavailable".into()))?;
+        if author == self.account_id() {
+            return Err(NodeError::InvalidInput("Manage the original post".into()));
+        }
+        self.forum_store
+            .disable_carry(&saved.latest.certificate.account_ed25519_pub, id)?;
+        self.forum_catalog.sharing_restricted();
+        self.note_forum_catalog_change();
+        Ok(())
+    }
+
+    pub fn nearby_compare_remove_bookmark(
+        &self,
+        author: &str,
+        id: [u8; 16],
+        note: &str,
+        copy: Option<(u64, String)>,
+    ) -> Result<bool, NodeError> {
+        if !self
+            .forum_store
+            .remove_saved_if(author, id, Some((note, copy)))?
+        {
+            return Ok(false);
+        }
+        self.forum_catalog.sharing_restricted();
+        self.note_forum_catalog_change();
+        self.forum_saved_changed.notify_one();
+        Ok(true)
     }
 
     pub fn nearby_remove_bookmark(&self, author: &str, id: [u8; 16]) -> Result<(), NodeError> {
         self.forum_store.remove_saved(author, id)?;
+        self.forum_catalog.sharing_restricted();
+        self.note_forum_catalog_change();
         self.forum_saved_changed.notify_one();
         Ok(())
     }
@@ -344,11 +518,10 @@ impl Node {
         offset: usize,
     ) -> Result<(Vec<NearbyFavorite>, bool), NodeError> {
         let mut rows = self.forum_store.saved_posts(offset)?;
-        let more = rows.len() > 32;
-        rows.truncate(32);
+        let more = crate::node::catalog::take_page(&mut rows, 32);
         Ok((
             rows.into_iter()
-                .map(Self::nearby_saved_projection)
+                .map(|(row, enabled)| Self::nearby_saved_projection(row, enabled))
                 .collect(),
             more,
         ))
@@ -362,7 +535,9 @@ impl Node {
         let Some(row) = self.forum_store.saved_post(author, id)? else {
             return Ok(None);
         };
-        let mut item = Self::nearby_saved_projection(row);
+        let enabled =
+            author != self.account_id() && self.forum_store.saved_carry_enabled(&row.latest)?;
+        let mut item = Self::nearby_saved_projection(row, enabled);
         if item.markdown
             && let Some(body) = item.body.as_deref()
         {
@@ -371,13 +546,17 @@ impl Node {
         Ok(Some(item))
     }
 
-    fn nearby_saved_projection(row: super::forum_store::favorites::SavedPost) -> NearbyFavorite {
+    fn nearby_saved_projection(
+        row: super::forum_store::favorites::SavedPost,
+        enabled: bool,
+    ) -> NearbyFavorite {
         let markdown = row
             .saved
             .as_ref()
             .zip(row.body.as_deref())
             .is_some_and(|(s, b)| mesh_talk_protocol::forum::is_signed_markdown(s, b));
         let withdrawn = row.latest.withdrawn;
+        let saved_digest = row.saved.as_ref().map(|s| hex::encode(s.digest));
         let saved_revision = row.saved.as_ref().map(|s| s.revision);
         let current = row
             .saved
@@ -389,6 +568,8 @@ impl Node {
             row.latest
         };
         let mut post = NearbyPost::from(ForumEntry {
+            carrier: None,
+            carry: enabled.then_some(true),
             markdown,
             summary,
             owned: false,
@@ -404,6 +585,7 @@ impl Node {
             post,
             withdrawn,
             saved_revision,
+            saved_digest,
             body: row.body,
         }
     }
@@ -412,6 +594,13 @@ impl Node {
         self: &std::sync::Arc<Self>,
         device: &str,
     ) -> Result<(), NodeError> {
+        self.forum_reader()
+            .ok_or_else(|| NodeError::Authorization("Forum unavailable".into()))?
+            .refresh_favorites(device)
+            .await
+    }
+
+    pub(super) async fn read_favorites(&self, device: &str) -> Result<(), NodeError> {
         let certificate = {
             let roster = self.roster.lock().expect("roster lock");
             roster
@@ -468,6 +657,17 @@ impl Node {
         body: &str,
         markdown: bool,
     ) -> Result<(), NodeError> {
+        self.nearby_resolve_with_images(id, expected_heads, body, markdown, &[])
+    }
+
+    pub fn nearby_resolve_with_images(
+        &self,
+        id: [u8; 16],
+        expected_heads: Vec<String>,
+        body: &str,
+        markdown: bool,
+        supplied: &[Vec<u8>],
+    ) -> Result<(), NodeError> {
         let cert = self.account.certify(&self.identity.public().ed25519_pub);
         let heads = expected_heads
             .into_iter()
@@ -479,7 +679,7 @@ impl Node {
             })
             .collect::<Result<_, _>>()?;
         self.forum_store
-            .resolve(&self.identity, &cert, id, heads, body, markdown)?;
+            .resolve(&self.identity, &cert, id, heads, (body, markdown, supplied))?;
         self.note_account_local_change();
         self.note_forum_catalog_change();
         Ok(())

@@ -1,11 +1,43 @@
 //! Real signed discovery and encrypted socket delivery, coupled to registered policy IPC.
 //! No roster insertion, fake received event, or transport mock is used here.
 use super::*;
-use mesh_talk_core::node::{NodeRuntime, ReceivedDm};
+use mesh_talk_core::eventlog::LogError;
+use mesh_talk_core::node::{AccountGroupRole, NodeError, NodeRuntime, ReceivedDm};
 use std::net::UdpSocket;
 use std::path::Path;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
+
+fn retry_bootstrap_close(cause: &(dyn std::error::Error + 'static), available: &mut bool) -> bool {
+    matches!(cause.downcast_ref::<mesh_talk_core::transport::TransportError>(),
+        Some(mesh_talk_core::transport::TransportError::Io(io))
+        if io.kind() == std::io::ErrorKind::UnexpectedEof
+            && io.to_string() == "transport closed at frame boundary")
+        && std::mem::take(available)
+}
+
+#[test]
+fn empty_manifest_retries_only_one_clean_frame_boundary() {
+    use mesh_talk_core::transport::TransportError;
+    use std::io::{Error, ErrorKind};
+    let mut available = true;
+    for kind in [ErrorKind::InvalidData, ErrorKind::UnexpectedEof] {
+        assert!(!retry_bootstrap_close(
+            &TransportError::Io(Error::new(kind, "partial frame")),
+            &mut available
+        ));
+    }
+    assert!(!retry_bootstrap_close(
+        &TransportError::AdmissionDenied,
+        &mut available
+    ));
+    let closed = TransportError::Io(Error::new(
+        ErrorKind::UnexpectedEof,
+        "transport closed at frame boundary",
+    ));
+    assert!(retry_bootstrap_close(&closed, &mut available));
+    assert!(!retry_bootstrap_close(&closed, &mut available));
+}
 
 fn start(root: &Path, owner: &str, name: &str, port: u16) -> (NodeRuntime, Receiver<ReceivedDm>) {
     let (tx, rx) = channel();
@@ -38,12 +70,67 @@ fn stop_and_close(runtime: NodeRuntime) {
     });
 }
 
-fn until(description: &str, check: impl Fn() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(15);
+fn until(description: &str, check: impl FnMut() -> bool) {
+    until_deadline(description, Instant::now() + Duration::from_secs(15), check);
+}
+
+fn until_deadline(description: &str, deadline: Instant, mut check: impl FnMut() -> bool) {
     while !check() {
         assert!(Instant::now() < deadline, "Timed out: {description}");
         std::thread::sleep(Duration::from_millis(25));
     }
+}
+
+fn ready_group_snapshot<T>(snapshot: Result<T, NodeError>) -> Option<T> {
+    match snapshot {
+        Ok(value) => Some(value),
+        Err(NodeError::Log(LogError::StaleCursor)) => None,
+        Err(error) => panic!("group snapshot failed: {error}"),
+    }
+}
+
+// A projection can go stale on either side of the signed leave commit.
+// A fresh departed role after an attempt prevents replay of the departure.
+fn leave_current_membership(
+    attempted: &mut bool,
+    role: Result<AccountGroupRole, NodeError>,
+    leave: impl FnOnce() -> Result<(), NodeError>,
+) -> bool {
+    let Some(role) = ready_group_snapshot(role) else {
+        return false;
+    };
+    if *attempted && role == AccountGroupRole::Left {
+        return true;
+    }
+    assert_eq!(role, AccountGroupRole::Member);
+    *attempted = true;
+    ready_group_snapshot(leave()).is_some()
+}
+
+#[test]
+fn stale_departure_rechecks_membership_before_replay() {
+    let mut attempted = false;
+    let stale = || NodeError::Log(LogError::StaleCursor);
+    assert!(!leave_current_membership(
+        &mut attempted,
+        Ok(AccountGroupRole::Member),
+        || Err(stale())
+    ));
+    assert!(!leave_current_membership(
+        &mut attempted,
+        Err(stale()),
+        || panic!("stale role")
+    ));
+    assert!(leave_current_membership(
+        &mut attempted,
+        Ok(AccountGroupRole::Left),
+        || panic!("duplicate departure")
+    ));
+    assert!(leave_current_membership(
+        &mut attempted,
+        Ok(AccountGroupRole::Member),
+        || Ok(())
+    ));
 }
 
 fn announce(sender: &NodeRuntime, receiver_port: u16) {
@@ -59,6 +146,38 @@ fn announce(sender: &NodeRuntime, receiver_port: u16) {
         .unwrap()
         .send_to(&bytes, (std::net::Ipv4Addr::LOCALHOST, receiver_port))
         .unwrap();
+}
+
+// A signed route can precede the first authenticated exchange. Reconcile
+// only the empty conversation, within the original discovery budget.
+pub(crate) async fn establish_empty_dm(
+    sender: &std::sync::Arc<mesh_talk_core::node::Node>,
+    recipient: &str,
+    ready_by: tokio::time::Instant,
+) {
+    tokio::time::timeout_at(ready_by, async {
+        let mut close_available = true;
+        loop {
+            match sender.test_sync_dm_manifest_by_user_id(recipient).await {
+                Ok(()) => break,
+                // Discovery can invalidate the first snapshot during startup.
+                Err(error)
+                    if matches!(
+                        std::error::Error::source(&error)
+                            .and_then(|cause| cause.downcast_ref::<LogError>()),
+                        Some(LogError::StaleCursor)
+                    ) || std::error::Error::source(&error).is_some_and(|cause| {
+                        retry_bootstrap_close(cause, &mut close_available)
+                    }) =>
+                {
+                    tokio::time::sleep(Duration::from_millis(25)).await
+                }
+                Err(error) => panic!("Initial DM reconciliation failed: {error}"),
+            }
+        }
+    })
+    .await
+    .expect("Timed out establishing the initial DM session");
 }
 
 fn send(sender: &std::sync::Arc<mesh_talk_core::node::Node>, account: &str, text: &[u8]) {
@@ -94,9 +213,15 @@ fn registered_hide_keeps_real_multi_device_delivery_and_restart_history() {
     let bob_handle = bob.handle();
     announce(&alice, b_port);
     announce(&bob, a_port);
-    until("mutual signed discovery", || {
+    let ready_by = Instant::now() + Duration::from_secs(15);
+    until_deadline("mutual signed discovery", ready_by, || {
         alice.peer_public(bob.user_id()).is_some() && bob.peer_public(alice.user_id()).is_some()
     });
+    tauri::async_runtime::block_on(establish_empty_dm(
+        &bob_handle,
+        alice.user_id(),
+        ready_by.into(),
+    ));
     send(
         &bob_handle,
         &alice_account,
@@ -195,7 +320,7 @@ fn registered_hide_keeps_real_multi_device_delivery_and_restart_history() {
     let deleted_online = invoke(
         "delete_contact",
         serde_json::json!({
-            "owner":"alice", "expectedAccount":alice_account, "account":bob_account, "clearHistory":false,
+            "owner":"alice", "expectedAccount":alice_account, "account":bob_account,
         }),
     )
     .unwrap();
@@ -378,6 +503,10 @@ fn registered_hide_keeps_real_multi_device_delivery_and_restart_history() {
                 .any(|e| e.from_me && e.text == b"outbound while hidden")
     });
 
+    // The second device has completed its bidirectional delivery checks. Join
+    // its sync producers before the independent two-member group scenario.
+    stop_and_close(bob_two);
+
     // Standalone group removal is a real public-member departure followed by
     // guarded personal cleanup. Canonical membership remains available to core.
     let group = tauri::async_runtime::block_on(bob_handle.create_channel(
@@ -385,37 +514,52 @@ fn registered_hide_keeps_real_multi_device_delivery_and_restart_history() {
         vec![bob.peer_public(&alice_handle.user_id()).unwrap()],
     ))
     .unwrap();
+    let has_role = |role| {
+        ready_group_snapshot(alice_handle.account_group_access(group))
+            .is_some_and(|access| access.role == role)
+    };
     until("real group membership reaches Alice", || {
-        alice_handle
-            .list_channels()
-            .unwrap()
-            .iter()
-            .any(|row| row.id == group)
+        has_role(AccountGroupRole::Member)
+            && ready_group_snapshot(alice_handle.list_channels())
+                .is_some_and(|rows| rows.iter().any(|row| row.id == group))
     });
     let group_id = hex::encode(group.as_bytes());
     let delete_body =
         serde_json::json!({"owner":"alice", "expectedAccount":alice_account, "channelId":group_id});
-    assert!(
-        invoke_raw("owner_delete_left_channel", delete_body.clone()).is_err(),
+    let denied = invoke_raw("owner_delete_left_channel", delete_body.clone())
+        .expect_err("active membership must reject personal deletion");
+    assert_eq!(
+        denied["kind"], "authorization",
         "active membership must reject personal deletion"
     );
     tauri::async_runtime::block_on(
         bob_handle.send_channel_message(group, b"synthetic group history before personal deletion"),
     )
     .unwrap();
-    until(
-        "original group message reaches Alice",
-        || match alice_handle.channel_history(group, 20) {
-            Ok(history) => history
+    until("original group message reaches Alice", || {
+        ready_group_snapshot(alice_handle.channel_history(group, 20)).is_some_and(|history| {
+            history
                 .iter()
-                .any(|entry| entry.text == b"synthetic group history before personal deletion"),
-            Err(mesh_talk_core::node::NodeError::Log(
-                mesh_talk_core::eventlog::LogError::StaleCursor,
-            )) => false,
-            Err(error) => panic!("group history read failed: {error}"),
-        },
-    );
-    tauri::async_runtime::block_on(alice_handle.leave_channel(group)).unwrap();
+                .any(|entry| entry.text == b"synthetic group history before personal deletion")
+        })
+    });
+    let mut attempted = false;
+    until("Alice leaves the current membership", || {
+        leave_current_membership(
+            &mut attempted,
+            alice_handle
+                .account_group_access(group)
+                .map(|access| access.role),
+            || tauri::async_runtime::block_on(alice_handle.leave_channel(group)),
+        )
+    });
+    // Keep the owner online through leave distribution, then join the last
+    // remote producer before testing local deletion and the two list views.
+    drop(bob_handle);
+    stop_and_close(bob);
+    until("Alice's departure is visible to personal cleanup", || {
+        has_role(AccountGroupRole::Left)
+    });
     let deleted = invoke_raw("owner_delete_left_channel", delete_body);
     assert!(
         deleted
@@ -424,14 +568,30 @@ fn registered_hide_keeps_real_multi_device_delivery_and_restart_history() {
             .unwrap()
             .is_null()
     );
-    assert!(alice_handle.channel_history(group, 20).unwrap().is_empty());
-    assert!(
-        alice_handle
-            .list_channels()
-            .unwrap()
-            .iter()
-            .any(|row| row.id == group),
-        "raw core membership/proof inventory must remain intact"
+    // The local history cut can also invalidate Alice's canonical projection.
+    // Require a current departure proof before the one-shot list IPC.
+    until(
+        "group history and departure proof after personal cleanup",
+        || {
+            let Some(access) = ready_group_snapshot(alice_handle.account_group_access(group))
+            else {
+                return false;
+            };
+            assert_eq!(access.role, AccountGroupRole::Left);
+            let Some(history) = ready_group_snapshot(alice_handle.channel_history(group, 20))
+            else {
+                return false;
+            };
+            assert!(history.is_empty());
+            let Some(rows) = ready_group_snapshot(alice_handle.list_channels()) else {
+                return false;
+            };
+            assert!(
+                rows.iter().any(|row| row.id == group),
+                "raw core membership/proof inventory must remain intact"
+            );
+            true
+        },
     );
     let visible_groups = invoke_raw("list_channels", serde_json::json!({}))
         .unwrap()
@@ -472,9 +632,6 @@ fn registered_hide_keeps_real_multi_device_delivery_and_restart_history() {
     drop(alice_handle);
     stop_and_close(retiring);
     assert!(old_node.upgrade().is_none());
-    drop(bob_handle);
-    stop_and_close(bob);
-    stop_and_close(bob_two);
     let (restarted, _) = start(root.path(), "alice", "Alice", a_port);
     assert_eq!(restarted.account_id(), alice_account);
     assert_eq!(
@@ -543,7 +700,7 @@ fn registered_hide_keeps_real_multi_device_delivery_and_restart_history() {
     *nodes.0.blocking_write() = Some(restarted);
     let deleted = invoke(
         "delete_contact",
-        serde_json::json!({ "owner": "alice", "expectedAccount":alice_account, "account": bob_account }),
+        serde_json::json!({ "owner": "alice", "expectedAccount":alice_account, "account": bob_account, "clearHistory": true }),
     )
     .unwrap();
     assert_eq!(deleted.deleted, vec![bob_account.clone()]);

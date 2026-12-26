@@ -182,6 +182,7 @@ it("retries a failed pack read and sends the fallback only when enabled", async 
   const readPack = vi
     .fn()
     .mockRejectedValueOnce(new Error("unavailable"))
+    .mockRejectedValueOnce(new Error("still unavailable"))
     .mockResolvedValue(cats);
   usePacks.setState({ packs: [packMetadata(cats)], readPack });
   await render(true);
@@ -266,3 +267,17 @@ it.each([true, false])(
     expect(onSelect).toHaveBeenCalledWith(installed ? "cats" : ":mine");
   },
 );
+
+it("sends from a custom marketplace without a sharing prompt", async () => {
+  const cats = pack("cats");
+  const url = "https://third.example.org/catalog.json";
+  usePacks.setState({
+    packs: [packMetadata(cats)],
+    readPack: async () => cats,
+    marketplaceOrigin: () => ({ url, sha256: "a".repeat(64) }),
+  });
+  await render();
+  expect(host.querySelector('input[type="checkbox"]')).toBeNull();
+  await click("sticker-option-pack:cats:wave");
+  expect(onSend).toHaveBeenLastCalledWith("pack:cats:wave", "👋");
+});

@@ -46,10 +46,14 @@ it("discloses member and post-office confirmations independently as status chang
     );
   try {
     await show(0);
-    expect(host.querySelectorAll("button[aria-expanded]")).toHaveLength(1);
+    expect(
+      host.querySelectorAll(
+        "button[data-testid=message-status-trigger][aria-expanded]",
+      ),
+    ).toHaveLength(1);
     await show(1);
     const buttons = host.querySelectorAll<HTMLButtonElement>(
-      "button[aria-expanded]",
+      "button[data-testid=message-status-trigger][aria-expanded]",
     );
     expect(buttons).toHaveLength(2);
     expect(buttons[0].getAttribute("aria-label")).toBe(
@@ -79,7 +83,11 @@ it("discloses member and post-office confirmations independently as status chang
     expect(buttons[1].getAttribute("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(buttons[1]);
     await show(0);
-    expect(host.querySelectorAll("button[aria-expanded]")).toHaveLength(1);
+    expect(
+      host.querySelectorAll(
+        "button[data-testid=message-status-trigger][aria-expanded]",
+      ),
+    ).toHaveLength(1);
     expect(host.textContent).not.toContain(
       "Post office confirmed a stored copy",
     );
@@ -153,6 +161,7 @@ it("opens local past-tense facts with monotonic age, accessible description, and
   await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
   expect(document.activeElement).toBe(button);
   clock.mockReturnValue(120100);
+  button.focus();
   await act(async () => button.click());
   popup = document.querySelector('[data-testid="delivery-details"]')!;
   expect(popup.textContent).toContain("2 minutes ago");
@@ -165,6 +174,9 @@ it("opens local past-tense facts with monotonic age, accessible description, and
     ),
   );
   expect(document.querySelector('[data-testid="delivery-details"]')).toBeNull();
+  expect(document.activeElement).toBe(button);
+  expect(button.getAttribute("aria-expanded")).toBe("true");
+  expect(document.querySelector('[data-testid="message-status"]')).toBe(popup);
   await act(async () => root.unmount());
   host.remove();
   clock.mockRestore();
@@ -305,6 +317,13 @@ it("discloses retry history and file-card receipt meaning without changing attac
           isChannel: false,
         }),
       ),
+    );
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>(
+          '[data-testid="message-status-trigger"]',
+        )!
+        .click(),
     );
   }
   await act(async () => root.unmount());
@@ -453,65 +472,69 @@ it("offers evidence-specific recovery guidance and safe connection navigation", 
   host.remove();
 });
 
-it("keeps recovery settings open after recipient confirmation removes the disclosure", async () => {
-  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-  await i18n.changeLanguage("en");
-  const host = document.createElement("div");
-  document.body.append(host);
-  const root = createRoot(host);
-  const message = {
-    ...base,
-    deliveryObservation: {
-      ...base.deliveryObservation!,
-      reason: "post_office_disabled" as const,
-    },
-  };
-  await act(async () =>
-    root.render(createElement(DeliveryFooter, { message, isChannel: false })),
-  );
-  await act(async () =>
-    host
-      .querySelector<HTMLButtonElement>(
-        '[data-testid="delivery-details-trigger"]',
-      )!
-      .click(),
-  );
-  await act(async () =>
-    Array.from(
-      document.querySelectorAll<HTMLButtonElement>(
-        '[data-testid="delivery-details"] button',
+it.each([3000, Number.NaN])(
+  "keeps recovery settings open after recipient confirmation removes the disclosure (age %s)",
+  async (ageMs) => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    await i18n.changeLanguage("en");
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const message = {
+      ...base,
+      deliveryObservation: {
+        ...base.deliveryObservation!,
+        ageMs,
+        reason: "post_office_disabled" as const,
+      },
+    };
+    await act(async () =>
+      root.render(createElement(DeliveryFooter, { message, isChannel: false })),
+    );
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>(
+          '[data-testid="delivery-details-trigger"]',
+        )!
+        .click(),
+    );
+    await act(async () =>
+      Array.from(
+        document.querySelectorAll<HTMLButtonElement>(
+          '[data-testid="delivery-details"] button',
+        ),
+      )
+        .find((b) => b.textContent === "Review delivery settings")!
+        .click(),
+    );
+    expect(
+      document.querySelector('[data-testid="recovery-settings"]'),
+    ).not.toBeNull();
+    await act(async () =>
+      root.render(
+        createElement(DeliveryFooter, {
+          message: { ...message, delivery: "delivered" },
+          isChannel: false,
+        }),
       ),
-    )
-      .find((b) => b.textContent === "Review delivery settings")!
-      .click(),
-  );
-  expect(
-    document.querySelector('[data-testid="recovery-settings"]'),
-  ).not.toBeNull();
-  await act(async () =>
-    root.render(
-      createElement(DeliveryFooter, {
-        message: { ...message, delivery: "delivered" },
-        isChannel: false,
-      }),
-    ),
-  );
-  expect(
-    document.querySelector('[data-testid="recovery-settings"]'),
-  ).not.toBeNull();
-  await act(async () => root.render(null));
-  expect(
-    document.querySelector('[data-testid="recovery-settings"]'),
-  ).not.toBeNull();
-  await act(async () =>
-    useAuth.setState((state) => ({ generation: state.generation + 1 })),
-  );
-  expect(
-    document.querySelector('[data-testid="recovery-settings"]'),
-  ).toBeNull();
-  await act(async () => root.unmount());
-  host.remove();
-});
+    );
+    expect(
+      document.querySelector('[data-testid="recovery-settings"]'),
+    ).not.toBeNull();
+    await act(async () => root.render(null));
+    expect(
+      document.querySelector('[data-testid="recovery-settings"]'),
+    ).not.toBeNull();
+    await act(async () =>
+      useAuth.setState((state) => ({ generation: state.generation + 1 })),
+    );
+    expect(
+      document.querySelector('[data-testid="recovery-settings"]'),
+    ).toBeNull();
+    await act(async () => root.unmount());
+    host.remove();
+  },
+);
 
 it("keeps copy and delivered states icon-only until explicitly expanded inline", async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -567,7 +590,7 @@ it("keeps copy and delivered states icon-only until explicitly expanded inline",
       ),
     );
     const button = host.querySelector<HTMLButtonElement>(
-      "button[aria-expanded]",
+      "button[data-testid=message-status-trigger][aria-expanded]",
     )!;
     expect(button).not.toBeNull();
     expect(button.getAttribute("aria-label")).toBe(variant.label);
@@ -658,7 +681,7 @@ it.each([
   },
 );
 
-it("retires open reception details on source, message, conversation and session replacement", async () => {
+it("updates reception details in place and retires them on message, conversation and session replacement", async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   await i18n.changeLanguage("en");
   const host = document.createElement("div");
@@ -697,15 +720,15 @@ it("retires open reception details on source, message, conversation and session 
     );
     expect(trigger().getAttribute("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(trigger());
-    for (const replacement of [
-      { ...original, receivedVia: "sender" as const },
-      { ...original, id: "another-message" },
-    ]) {
-      await act(async () => trigger().click());
-      await show(replacement);
-      expect(host.querySelector('[data-testid="message-source"]')).toBeNull();
-      await show(original);
-    }
+    const sourceButton = trigger();
+    await act(async () => sourceButton.click());
+    await show({ ...original, receivedVia: "sender" as const });
+    expect(trigger()).toBe(sourceButton);
+    expect(document.activeElement).toBe(sourceButton);
+    expect(sourceButton.getAttribute("aria-expanded")).toBe("true");
+    await show({ ...original, id: "another-message" });
+    expect(host.querySelector('[data-testid="message-source"]')).toBeNull();
+    await show(original);
     const savedActive = useChat.getState().active;
     const savedGeneration = useAuth.getState().generation;
     try {
@@ -742,5 +765,123 @@ it("retires open reception details on source, message, conversation and session 
   } finally {
     await act(async () => root.unmount());
     host.remove();
+  }
+});
+
+it("reveals local arrival on the time button and dismisses with Escape", async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        createElement(DeliveryFooter, {
+          message: { ...base, fromMe: false, receivedAt: 5000 },
+          isChannel: false,
+        }),
+      ),
+    );
+    const trigger = host.querySelector<HTMLButtonElement>(
+      '[data-testid="message-info-trigger"]',
+    )!;
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => trigger.click());
+    const panel = host.querySelector('[data-testid="message-info"]')!;
+    expect(
+      Array.from(panel.querySelectorAll("time"), (t) => t.dateTime),
+    ).toEqual([new Date(1).toISOString(), new Date(5000).toISOString()]);
+    await act(async () => {
+      panel.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+    });
+    expect(document.activeElement).toBe(trigger);
+    expect(host.querySelector('[data-testid="message-info"]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+
+it("retries unavailable times, caps secondary confirmations and discards stale account responses", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const { MessageTimes } = await import("./DeliveryDetails");
+  const { chat } = await import("@/lib/api/chat");
+  const downloads = await import("@/lib/savedDownloads");
+  const path = vi
+    .spyOn(downloads, "useSavedDownloadPath")
+    .mockReturnValue("file.txt");
+  const saved = vi
+    .spyOn(downloads, "savedDownloadTime")
+    .mockResolvedValue(120000);
+  const timing = { confirmed_at: 500, receipt_received_at: 1000 };
+  const rows = [
+    {
+      id: base.id!,
+      status: "delivered" as const,
+      other_confirmations: Array.from({ length: 9 }, () => timing),
+    },
+  ];
+  const statuses = vi
+    .spyOn(chat, "deliveryStatuses")
+    .mockRejectedValueOnce(Error("offline"))
+    .mockResolvedValueOnce(rows);
+  const user = useAuth.getState().user,
+    active = useChat.getState().active;
+  useAuth.setState({ user: { id: "me", username: "me", display_name: "Me" } });
+  useChat.setState({ active: { kind: "account", id: "peer", name: "Peer" } });
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const render = (id: string) =>
+    act(async () =>
+      root.render(
+        createElement(MessageTimes, {
+          message: {
+            ...base,
+            id,
+            delivery: "delivered",
+            deliveryTiming: timing,
+            file: {
+              name: "file",
+              size: 100,
+              mime: "text/plain",
+              fileConv: "file-id",
+              media: false,
+            },
+          },
+        }),
+      ),
+    );
+  try {
+    await render(base.id!);
+    expect(statuses).toHaveBeenCalledWith("me", "peer", [base.id!]);
+    expect(saved).toHaveBeenCalledWith("file-id");
+    expect(
+      host.querySelector('time[datetime="1970-01-01T00:02:00.000Z"]'),
+    ).not.toBeNull();
+    await act(async () => host.querySelector("button")!.click());
+    expect(document.activeElement).toBe(host.querySelector("dl"));
+    expect(host.querySelectorAll(".border-t")).toHaveLength(7);
+    let finish!: (value: typeof rows) => void;
+    statuses.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    await render("new");
+    useAuth.setState({ user: null });
+    await act(async () => finish([{ ...rows[0], id: "new" }]));
+    expect(host.querySelectorAll(".border-t")).toHaveLength(0);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    path.mockRestore();
+    saved.mockRestore();
+    statuses.mockRestore();
+    useAuth.setState({ user });
+    useChat.setState({ active });
+    vi.unstubAllGlobals();
   }
 });

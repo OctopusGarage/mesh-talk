@@ -478,3 +478,37 @@ it.each(["pending", "rejected"] as const)(
     expect(s.deleteCommittedHistory).not.toHaveBeenCalled();
   },
 );
+
+it("keeps acknowledged creation separate from newer navigation", async () => {
+  const s = session();
+  const pending = s.actions.createChannel("New", ["device"]);
+  s.patch({ activeRequest: 3 });
+  expect(await pending).toBe(true);
+  expect(s.open).not.toHaveBeenCalled();
+  expect(s.refreshRoster).toHaveBeenCalledOnce();
+});
+it("does not refresh or navigate after creation outlives the session", async () => {
+  const s = session();
+  const pending = s.actions.createChannel("New", ["device"]);
+  s.relogin();
+  expect(await pending).toBe(false);
+  expect(s.refreshRoster).not.toHaveBeenCalled();
+  expect(s.open).not.toHaveBeenCalled();
+});
+it("discards a verification failure from a retired session", async () => {
+  const s = session();
+  s.commands.createChannel.mockRejectedValueOnce({
+    kind: "compatibility",
+    message: "unreachable",
+  });
+  const pending = s.actions.createChannel("New", ["device"]);
+  s.relogin();
+  expect(await pending).toBe(false);
+});
+it("reports a failed refresh without presenting creation as retryable", async () => {
+  const s = session();
+  s.refreshRoster.mockRejectedValueOnce(new Error("offline"));
+  expect(await s.actions.createChannel("New", ["device"])).toBe(true);
+  expect(s.reportError).toHaveBeenCalledOnce();
+  expect(s.commands.createChannel).toHaveBeenCalledOnce();
+});

@@ -585,11 +585,8 @@ impl Node {
                 scope,
                 ProjectionScope::Display | ProjectionScope::AccountChannelMaintenance
             ) {
-                (
-                    Some(repository.source_revision()?),
-                    None,
-                    repository.destructive_policy_revision()?,
-                )
+                let (source, destructive) = repository.projection_revisions()?;
+                (Some(source), None, destructive)
             } else {
                 let (source, destructive, mut controls) =
                     if scope == ProjectionScope::ChannelCustody {

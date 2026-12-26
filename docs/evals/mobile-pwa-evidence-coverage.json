@@ -1,0 +1,1056 @@
+{
+  "version": 1,
+  "suite": "docs/evals/mobile-pwa-ai-eval-suite.json",
+  "purpose": "Evidence coverage registry. It records what each PWA case can prove and what remains unverified.",
+  "evidence_types": [
+    "source_review",
+    "browser_runtime",
+    "backend_runtime",
+    "screenshot_review",
+    "human_review",
+    "native_device"
+  ],
+  "cases": [
+    {
+      "id": "MT-PWA-001",
+      "name": "First launch and return",
+      "source_review": {
+        "status": "available",
+        "runner": "scripts/ai-eval.mjs"
+      },
+      "browser_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+      },
+      "backend_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+      },
+      "screenshot_review": {
+        "status": "available",
+        "captures": [
+          "link",
+          "install"
+        ],
+        "evidence_owner": "scripts/validation/pwa-capture.mjs"
+      },
+      "human_review": {
+        "status": "required",
+        "reason": "Source and screenshot automation cannot establish usability or native behavior."
+      },
+      "native_device": {
+        "status": "missing",
+        "reason": "No physical-device evidence is declared by this registry."
+      }
+    },
+    {
+      "id": "MT-PWA-002",
+      "name": "Find an existing conversation",
+      "source_review": {
+        "status": "available",
+        "runner": "scripts/ai-eval.mjs"
+      },
+      "browser_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+      },
+      "backend_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+      },
+      "screenshot_review": {
+        "status": "available",
+        "captures": [
+          "choose",
+          "contacts-tab",
+          "settings-tab",
+          "settings-scaled",
+          "settings-tab-zh",
+          "no-match"
+        ],
+        "evidence_owner": "scripts/validation/pwa-capture.mjs"
+      },
+      "human_review": {
+        "status": "required",
+        "reason": "Source and screenshot automation cannot establish usability or native behavior."
+      },
+      "native_device": {
+        "status": "missing",
+        "reason": "No physical-device evidence is declared by this registry."
+      }
+    },
+    {
+      "id": "MT-PWA-003",
+      "name": "Find an earlier message",
+      "source_review": {
+        "status": "available",
+        "runner": "scripts/ai-eval.mjs"
+      },
+      "browser_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+      },
+      "backend_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+      },
+      "screenshot_review": {
+        "status": "available",
+        "captures": [
+          "find",
+          "latest",
+          "unread"
+        ],
+        "evidence_owner": "scripts/validation/pwa-capture.mjs"
+      },
+      "human_review": {
+        "status": "required",
+        "reason": "Source and screenshot automation cannot establish usability or native behavior."
+      },
+      "native_device": {
+        "status": "missing",
+        "reason": "No physical-device evidence is declared by this registry."
+      }
+    },
+    {
+      "id": "MT-PWA-004",
+      "name": "Message actions and privacy",
+      "source_review": {
+        "status": "available",
+        "runner": "scripts/ai-eval.mjs"
+      },
+      "browser_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+      },
+      "backend_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+      },
+      "screenshot_review": {
+        "status": "available",
+        "captures": [
+          "actions",
+          "copy-fallback"
+        ],
+        "evidence_owner": "scripts/validation/pwa-capture.mjs"
+      },
+      "human_review": {
+        "status": "required",
+        "reason": "Source and screenshot automation cannot establish usability or native behavior."
+      },
+      "native_device": {
+        "status": "missing",
+        "reason": "No physical-device evidence is declared by this registry."
+      }
+    },
+    {
+      "id": "MT-PWA-005",
+      "name": "Quote and retry",
+      "source_review": {
+        "status": "available",
+        "runner": "scripts/ai-eval.mjs"
+      },
+      "browser_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+      },
+      "backend_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+      },
+      "screenshot_review": {
+        "status": "available",
+        "captures": [
+          "quote",
+          "oversize"
+        ],
+        "evidence_owner": "scripts/validation/pwa-capture.mjs"
+      },
+      "human_review": {
+        "status": "required",
+        "reason": "Source and screenshot automation cannot establish usability or native behavior."
+      },
+      "native_device": {
+        "status": "missing",
+        "reason": "No physical-device evidence is declared by this registry."
+      }
+    },
+    {
+      "id": "MT-PWA-006",
+      "name": "Reading and composing",
+      "source_review": {
+        "status": "available",
+        "runner": "scripts/ai-eval.mjs"
+      },
+      "browser_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+      },
+      "backend_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+      },
+      "screenshot_review": {
+        "status": "available",
+        "captures": [
+          "chat",
+          "compose"
+        ],
+        "evidence_owner": "scripts/validation/pwa-capture.mjs"
+      },
+      "human_review": {
+        "status": "required",
+        "reason": "Source and screenshot automation cannot establish usability or native behavior."
+      },
+      "native_device": {
+        "status": "missing",
+        "reason": "No physical-device evidence is declared by this registry."
+      }
+    },
+    {
+      "id": "MT-PWA-007",
+      "name": "Forwarding and delivery language",
+      "source_review": {
+        "status": "available",
+        "runner": "scripts/ai-eval.mjs"
+      },
+      "browser_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+      },
+      "backend_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+      },
+      "screenshot_review": {
+        "status": "available",
+        "captures": [
+          "routes"
+        ],
+        "evidence_owner": "scripts/validation/pwa-capture.mjs"
+      },
+      "human_review": {
+        "status": "required",
+        "reason": "Source and screenshot automation cannot establish usability or native behavior."
+      },
+      "native_device": {
+        "status": "missing",
+        "reason": "No physical-device evidence is declared by this registry."
+      }
+    },
+    {
+      "id": "MT-PWA-008",
+      "name": "Narrow screen and accessibility",
+      "source_review": {
+        "status": "available",
+        "runner": "scripts/ai-eval.mjs"
+      },
+      "browser_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+      },
+      "backend_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+      },
+      "screenshot_review": {
+        "status": "available",
+        "captures": [
+          "chat-zh",
+          "settings-zh"
+        ],
+        "evidence_owner": "scripts/validation/pwa-capture.mjs"
+      },
+      "human_review": {
+        "status": "required",
+        "reason": "Source and screenshot automation cannot establish usability or native behavior."
+      },
+      "native_device": {
+        "status": "missing",
+        "reason": "No physical-device evidence is declared by this registry."
+      }
+    },
+    {
+      "id": "MT-PWA-009",
+      "name": "Blocked startup and storage recovery",
+      "source_review": {
+        "status": "available",
+        "runner": "scripts/ai-eval.mjs"
+      },
+      "browser_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+      },
+      "backend_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+      },
+      "screenshot_review": {
+        "status": "available",
+        "captures": [
+          "blocked-IndexedDB",
+          "blocked-Web-Locks",
+          "blocked-Web-Crypto"
+        ],
+        "evidence_owner": "scripts/validation/pwa-capture.mjs"
+      },
+      "human_review": {
+        "status": "required",
+        "reason": "Source and screenshot automation cannot establish usability or native behavior."
+      },
+      "native_device": {
+        "status": "missing",
+        "reason": "No physical-device evidence is declared by this registry."
+      }
+    },
+    {
+      "id": "MT-PWA-010",
+      "name": "Camera permission and cancellation",
+      "source_review": {
+        "status": "available",
+        "runner": "scripts/ai-eval.mjs"
+      },
+      "browser_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+      },
+      "backend_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+      },
+      "screenshot_review": {
+        "status": "available",
+        "captures": [
+          "camera",
+          "denied"
+        ],
+        "evidence_owner": "scripts/validation/pwa-capture.mjs"
+      },
+      "human_review": {
+        "status": "required",
+        "reason": "Source and screenshot automation cannot establish usability or native behavior."
+      },
+      "native_device": {
+        "status": "missing",
+        "reason": "No physical-device evidence is declared by this registry."
+      }
+    },
+    {
+      "id": "MT-PWA-011",
+      "name": "Manual invitation",
+      "source_review": {
+        "status": "available",
+        "runner": "scripts/ai-eval.mjs"
+      },
+      "browser_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+      },
+      "backend_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+      },
+      "screenshot_review": {
+        "status": "available",
+        "captures": [
+          "manual",
+          "manual-error"
+        ],
+        "evidence_owner": "scripts/validation/pwa-capture.mjs"
+      },
+      "human_review": {
+        "status": "required",
+        "reason": "Source and screenshot automation cannot establish usability or native behavior."
+      },
+      "native_device": {
+        "status": "missing",
+        "reason": "No physical-device evidence is declared by this registry."
+      }
+    },
+    {
+      "id": "MT-PWA-012",
+      "name": "Confirm a scanned computer",
+      "source_review": {
+        "status": "available",
+        "runner": "scripts/ai-eval.mjs"
+      },
+      "browser_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+      },
+      "backend_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+      },
+      "screenshot_review": {
+        "status": "available",
+        "captures": [
+          "confirm",
+          "invalid-cert"
+        ],
+        "evidence_owner": "scripts/validation/pwa-capture.mjs"
+      },
+      "human_review": {
+        "status": "required",
+        "reason": "Source and screenshot automation cannot establish usability or native behavior."
+      },
+      "native_device": {
+        "status": "missing",
+        "reason": "No physical-device evidence is declared by this registry."
+      }
+    },
+    {
+      "id": "MT-PWA-013",
+      "name": "Install a managed certificate",
+      "source_review": {
+        "status": "available",
+        "runner": "scripts/ai-eval.mjs"
+      },
+      "browser_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+      },
+      "backend_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+      },
+      "screenshot_review": {
+        "status": "available",
+        "captures": [
+          "root",
+          "expired"
+        ],
+        "evidence_owner": "scripts/validation/pwa-capture.mjs"
+      },
+      "human_review": {
+        "status": "required",
+        "reason": "Source and screenshot automation cannot establish usability or native behavior."
+      },
+      "native_device": {
+        "status": "missing",
+        "reason": "No physical-device evidence is declared by this registry."
+      }
+    },
+    {
+      "id": "MT-PWA-014",
+      "name": "Connection and HTTP diagnostics",
+      "source_review": {
+        "status": "available",
+        "runner": "scripts/ai-eval.mjs"
+      },
+      "browser_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+      },
+      "backend_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+      },
+      "screenshot_review": {
+        "status": "available",
+        "captures": [
+          "certificate",
+          "throttled"
+        ],
+        "evidence_owner": "scripts/validation/pwa-capture.mjs"
+      },
+      "human_review": {
+        "status": "required",
+        "reason": "Source and screenshot automation cannot establish usability or native behavior."
+      },
+      "native_device": {
+        "status": "missing",
+        "reason": "No physical-device evidence is declared by this registry."
+      }
+    },
+    {
+      "id": "MT-PWA-015",
+      "name": "Directory loading and empty states",
+      "source_review": {
+        "status": "available",
+        "runner": "scripts/ai-eval.mjs"
+      },
+      "browser_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+      },
+      "backend_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+      },
+      "screenshot_review": {
+        "status": "available",
+        "captures": [
+          "no-contacts",
+          "forged-contact"
+        ],
+        "evidence_owner": "scripts/validation/pwa-capture.mjs"
+      },
+      "human_review": {
+        "status": "required",
+        "reason": "Source and screenshot automation cannot establish usability or native behavior."
+      },
+      "native_device": {
+        "status": "missing",
+        "reason": "No physical-device evidence is declared by this registry."
+      }
+    },
+    {
+      "id": "MT-PWA-016",
+      "name": "Start an empty conversation",
+      "source_review": {
+        "status": "available",
+        "runner": "scripts/ai-eval.mjs"
+      },
+      "browser_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+      },
+      "backend_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+      },
+      "screenshot_review": {
+        "status": "available",
+        "captures": [
+          "empty"
+        ],
+        "evidence_owner": "scripts/validation/pwa-capture.mjs"
+      },
+      "human_review": {
+        "status": "required",
+        "reason": "Source and screenshot automation cannot establish usability or native behavior."
+      },
+      "native_device": {
+        "status": "missing",
+        "reason": "No physical-device evidence is declared by this registry."
+      }
+    },
+    {
+      "id": "MT-PWA-017",
+      "name": "Draft isolation and composition",
+      "source_review": {
+        "status": "available",
+        "runner": "scripts/ai-eval.mjs"
+      },
+      "browser_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+      },
+      "backend_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+      },
+      "screenshot_review": {
+        "status": "available",
+        "captures": [
+          "draft",
+          "compose"
+        ],
+        "evidence_owner": "scripts/validation/pwa-capture.mjs"
+      },
+      "human_review": {
+        "status": "required",
+        "reason": "Source and screenshot automation cannot establish usability or native behavior."
+      },
+      "native_device": {
+        "status": "missing",
+        "reason": "No physical-device evidence is declared by this registry."
+      }
+    },
+    {
+      "id": "MT-PWA-018",
+      "name": "Delivery interruption and recovery",
+      "source_review": {
+        "status": "available",
+        "runner": "scripts/ai-eval.mjs"
+      },
+      "browser_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+      },
+      "backend_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+      },
+      "screenshot_review": {
+        "status": "available",
+        "captures": [
+          "offline"
+        ],
+        "evidence_owner": "scripts/validation/pwa-capture.mjs"
+      },
+      "human_review": {
+        "status": "required",
+        "reason": "Source and screenshot automation cannot establish usability or native behavior."
+      },
+      "native_device": {
+        "status": "missing",
+        "reason": "No physical-device evidence is declared by this registry."
+      }
+    },
+    {
+      "id": "MT-PWA-019",
+      "name": "Suggested backup consent",
+      "source_review": {
+        "status": "available",
+        "runner": "scripts/ai-eval.mjs"
+      },
+      "browser_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+      },
+      "backend_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+      },
+      "screenshot_review": {
+        "status": "available",
+        "captures": [
+          "suggested",
+          "partial-setup",
+          "office-denied"
+        ],
+        "evidence_owner": "scripts/validation/pwa-capture.mjs"
+      },
+      "human_review": {
+        "status": "required",
+        "reason": "Source and screenshot automation cannot establish usability or native behavior."
+      },
+      "native_device": {
+        "status": "missing",
+        "reason": "No physical-device evidence is declared by this registry."
+      }
+    },
+    {
+      "id": "MT-PWA-020",
+      "name": "Manual office and grant privacy",
+      "source_review": {
+        "status": "available",
+        "runner": "scripts/ai-eval.mjs"
+      },
+      "browser_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+      },
+      "backend_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+      },
+      "screenshot_review": {
+        "status": "available",
+        "captures": [
+          "office-form",
+          "grant",
+          "office-error"
+        ],
+        "evidence_owner": "scripts/validation/pwa-capture.mjs"
+      },
+      "human_review": {
+        "status": "required",
+        "reason": "Source and screenshot automation cannot establish usability or native behavior."
+      },
+      "native_device": {
+        "status": "missing",
+        "reason": "No physical-device evidence is declared by this registry."
+      }
+    },
+    {
+      "id": "MT-PWA-021",
+      "name": "Recover the computer route after automatic office failover",
+      "source_review": {
+        "status": "available",
+        "runner": "scripts/ai-eval.mjs"
+      },
+      "browser_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+      },
+      "backend_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+      },
+      "screenshot_review": {
+        "status": "available",
+        "captures": [
+          "office-picker",
+          "use-office",
+          "use-desktop",
+          "use-backup",
+          "backup"
+        ],
+        "evidence_owner": "scripts/validation/pwa-capture.mjs"
+      },
+      "human_review": {
+        "status": "required",
+        "reason": "Source and screenshot automation cannot establish usability or native behavior."
+      },
+      "native_device": {
+        "status": "missing",
+        "reason": "No physical-device evidence is declared by this registry."
+      }
+    },
+    {
+      "id": "MT-PWA-022",
+      "name": "Manual deposit and retrieval",
+      "source_review": {
+        "status": "available",
+        "runner": "scripts/ai-eval.mjs"
+      },
+      "browser_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+      },
+      "backend_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+      },
+      "screenshot_review": {
+        "status": "available",
+        "captures": [
+          "pull",
+          "deposit"
+        ],
+        "evidence_owner": "scripts/validation/pwa-capture.mjs"
+      },
+      "human_review": {
+        "status": "required",
+        "reason": "Source and screenshot automation cannot establish usability or native behavior."
+      },
+      "native_device": {
+        "status": "missing",
+        "reason": "No physical-device evidence is declared by this registry."
+      }
+    },
+    {
+      "id": "MT-PWA-023",
+      "name": "Device information and relinking",
+      "source_review": {
+        "status": "available",
+        "runner": "scripts/ai-eval.mjs"
+      },
+      "browser_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+      },
+      "backend_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+      },
+      "screenshot_review": {
+        "status": "available",
+        "captures": [
+          "devices",
+          "relink"
+        ],
+        "evidence_owner": "scripts/validation/pwa-capture.mjs"
+      },
+      "human_review": {
+        "status": "required",
+        "reason": "Source and screenshot automation cannot establish usability or native behavior."
+      },
+      "native_device": {
+        "status": "missing",
+        "reason": "No physical-device evidence is declared by this registry."
+      }
+    },
+    {
+      "id": "MT-PWA-024",
+      "name": "Back, focus and compact layouts",
+      "source_review": {
+        "status": "available",
+        "runner": "scripts/ai-eval.mjs"
+      },
+      "browser_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+      },
+      "backend_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+      },
+      "screenshot_review": {
+        "status": "available",
+        "captures": [
+          "settings-zh",
+          "actions",
+          "camera",
+          "find"
+        ],
+        "evidence_owner": "scripts/validation/pwa-capture.mjs"
+      },
+      "human_review": {
+        "status": "required",
+        "reason": "Source and screenshot automation cannot establish usability or native behavior."
+      },
+      "native_device": {
+        "status": "missing",
+        "reason": "No physical-device evidence is declared by this registry."
+      }
+    },
+    {
+      "id": "MT-PWA-025",
+      "name": "Installed scale and selection",
+      "source_review": {
+        "status": "available",
+        "runner": "scripts/ai-eval.mjs"
+      },
+      "browser_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+      },
+      "backend_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+      },
+      "screenshot_review": {
+        "status": "available",
+        "captures": [
+          "installed-home",
+          "browser-home",
+          "large-landscape",
+          "actions"
+        ],
+        "evidence_owner": "scripts/validation/pwa-capture.mjs"
+      },
+      "human_review": {
+        "status": "required",
+        "reason": "Source and screenshot automation cannot establish usability or native behavior."
+      },
+      "native_device": {
+        "status": "missing",
+        "reason": "No physical-device evidence is declared by this registry."
+      }
+    },
+    {
+      "id": "MT-PWA-026",
+      "name": "Installation and public sharing",
+      "source_review": {
+        "status": "available",
+        "runner": "scripts/ai-eval.mjs"
+      },
+      "browser_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+      },
+      "backend_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+      },
+      "screenshot_review": {
+        "status": "available",
+        "captures": [
+          "install",
+          "public-sharing",
+          "browser-home"
+        ],
+        "evidence_owner": "scripts/validation/pwa-capture.mjs"
+      },
+      "human_review": {
+        "status": "required",
+        "reason": "Source and screenshot automation cannot establish usability or native behavior."
+      },
+      "native_device": {
+        "status": "missing",
+        "reason": "No physical-device evidence is declared by this registry."
+      }
+    },
+    {
+      "id": "MT-PWA-027",
+      "name": "Offline repair",
+      "source_review": {
+        "status": "available",
+        "runner": "scripts/ai-eval.mjs"
+      },
+      "browser_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+      },
+      "backend_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+      },
+      "screenshot_review": {
+        "status": "available",
+        "captures": [
+          "repair",
+          "repaired",
+          "recovery-entry"
+        ],
+        "evidence_owner": "scripts/validation/pwa-capture.mjs"
+      },
+      "human_review": {
+        "status": "required",
+        "reason": "Source and screenshot automation cannot establish usability or native behavior."
+      },
+      "native_device": {
+        "status": "missing",
+        "reason": "No physical-device evidence is declared by this registry."
+      }
+    },
+    {
+      "id": "MT-PWA-028",
+      "name": "Filter the inbox without losing context",
+      "source_review": {
+        "status": "available",
+        "runner": "scripts/ai-eval.mjs"
+      },
+      "browser_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+      },
+      "backend_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+      },
+      "screenshot_review": {
+        "status": "available",
+        "captures": [
+          "draft",
+          "inbox-reply",
+          "empty-filter",
+          "contacts-tab"
+        ],
+        "evidence_owner": "scripts/validation/pwa-capture.mjs"
+      },
+      "human_review": {
+        "status": "required",
+        "reason": "Source and screenshot automation cannot establish usability or native behavior."
+      },
+      "native_device": {
+        "status": "missing",
+        "reason": "No physical-device evidence is declared by this registry."
+      }
+    },
+    {
+      "id": "MT-PWA-029",
+      "name": "Compact chat navigation and sheets",
+      "source_review": {
+        "status": "available",
+        "runner": "scripts/ai-eval.mjs"
+      },
+      "browser_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+      },
+      "backend_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+      },
+      "screenshot_review": {
+        "status": "available",
+        "captures": [
+          "chat",
+          "chat-zh",
+          "routes",
+          "settings-scaled"
+        ],
+        "evidence_owner": "scripts/validation/pwa-capture.mjs"
+      },
+      "human_review": {
+        "status": "required",
+        "reason": "Source and screenshot automation cannot establish usability or native behavior."
+      },
+      "native_device": {
+        "status": "missing",
+        "reason": "No physical-device evidence is declared by this registry."
+      }
+    },
+    {
+      "id": "MT-PWA-030",
+      "name": "Office alerts and access controls",
+      "source_review": {
+        "status": "available",
+        "runner": "scripts/ai-eval.mjs"
+      },
+      "browser_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+      },
+      "backend_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+      },
+      "screenshot_review": {
+        "status": "available",
+        "captures": [
+          "office-picker"
+        ],
+        "evidence_owner": "scripts/validation/pwa-capture.mjs"
+      },
+      "human_review": {
+        "status": "required",
+        "reason": "Source and screenshot automation cannot establish usability or native behavior."
+      },
+      "native_device": {
+        "status": "missing",
+        "reason": "No physical-device evidence is declared by this registry."
+      }
+    },
+    {
+      "id": "MT-PWA-031",
+      "name": "App lock and settings",
+      "source_review": {
+        "status": "available",
+        "runner": "scripts/ai-eval.mjs"
+      },
+      "browser_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+      },
+      "backend_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+      },
+      "screenshot_review": {
+        "status": "available",
+        "captures": [
+          "settings-tab",
+          "settings-tab-zh"
+        ],
+        "evidence_owner": "scripts/validation/pwa-capture.mjs"
+      },
+      "human_review": {
+        "status": "required",
+        "reason": "Source and screenshot automation cannot establish usability or native behavior."
+      },
+      "native_device": {
+        "status": "missing",
+        "reason": "No physical-device evidence is declared by this registry."
+      }
+    },
+    {
+      "id": "MT-PWA-032",
+      "name": "Gesture safety",
+      "source_review": {
+        "status": "available",
+        "runner": "scripts/ai-eval.mjs"
+      },
+      "browser_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+      },
+      "backend_runtime": {
+        "status": "planned",
+        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+      },
+      "screenshot_review": {
+        "status": "available",
+        "captures": [
+          "quote",
+          "actions"
+        ],
+        "evidence_owner": "scripts/validation/pwa-capture.mjs"
+      },
+      "human_review": {
+        "status": "required",
+        "reason": "Source and screenshot automation cannot establish usability or native behavior."
+      },
+      "native_device": {
+        "status": "missing",
+        "reason": "No physical-device evidence is declared by this registry."
+      }
+    }
+  ]
+}

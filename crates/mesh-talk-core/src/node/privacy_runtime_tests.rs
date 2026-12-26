@@ -9,6 +9,69 @@ use std::{
 use tokio::{net::TcpListener, sync::mpsc};
 const DEADLINE: Duration = Duration::from_secs(3);
 
+#[tokio::test(start_paused = true)]
+async fn private_probe_connect_stall_finishes_before_round_cancellation() {
+    use super::session_pool::HistoricalPacing::{Speculative, Standard};
+    let round = crate::node::transport::HANDSHAKE_TIMEOUT;
+    let started = tokio::time::Instant::now();
+    let stalled = DialPurpose::ScheduledProbe
+        .connect_budget(true, Speculative, || true)
+        .connect(std::future::pending::<io::Result<()>>());
+    let error = tokio::time::timeout(round, stalled)
+        .await
+        .expect("a stalled connect must reach endpoint failure accounting")
+        .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    assert_eq!(started.elapsed(), Duration::from_secs(8));
+    for (purpose, historical) in [
+        (DialPurpose::ScheduledProbe, false),
+        (DialPurpose::ForcedProbe, true),
+        (DialPurpose::Ordinary, true),
+    ] {
+        purpose
+            .connect_budget(historical, Speculative, || false)
+            .connect(async {
+                tokio::time::sleep(Duration::from_secs(9)).await;
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+    for purpose in [DialPurpose::Ordinary, DialPurpose::ScheduledProbe] {
+        let started = tokio::time::Instant::now();
+        let error = purpose
+            .connect_budget(false, Speculative, || true)
+            .connect(std::future::pending::<io::Result<()>>())
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert_eq!(started.elapsed(), Duration::from_secs(4));
+        assert!(purpose.connect_budget(false, Standard, || true) == ConnectBudget::Adaptive);
+    }
+    assert!(
+        DialPurpose::Ordinary.connect_budget(true, Speculative, || true) == ConnectBudget::Adaptive
+    );
+    assert!(
+        DialPurpose::Interactive.connect_budget(false, Speculative, || true)
+            == ConnectBudget::Adaptive
+    );
+    // Once TCP connects, the handshake still has its enclosing adaptive budget.
+    for historical in [true, false] {
+        let started = tokio::time::Instant::now();
+        tokio::time::timeout(round, async {
+            DialPurpose::ScheduledProbe
+                .connect_budget(historical, Speculative, || true)
+                .connect(async { Ok(()) })
+                .await
+                .unwrap();
+            tokio::time::sleep(Duration::from_secs(9)).await;
+        })
+        .await
+        .unwrap();
+        assert_eq!(started.elapsed(), Duration::from_secs(9));
+    }
+}
+
 #[test]
 fn preferred_route_hints_bound_churn_and_retain_recent_successes() {
     let dir = tempfile::tempdir().unwrap();
@@ -51,6 +114,7 @@ async fn historical_authentication_failures_are_paced_across_callers_and_fresh_d
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let proof = bob.signed_announce("Bob", address.port());
+    alice.observe_directory_for_test(&proof);
     {
         let mut guard = alice.privacy.state.write().unwrap();
         let state = guard.as_mut().unwrap();
@@ -83,15 +147,67 @@ async fn historical_authentication_failures_are_paced_across_callers_and_fresh_d
         })
     };
     let expected = bob.identity.public();
+    let busy = (1..super::session_pool::MAX_DIRECTION_CONNECTIONS)
+        .map(|_| alice.sessions.try_outbound().unwrap())
+        .collect::<Vec<_>>();
+    let pressure = alice
+        .privacy_dial(address, &expected)
+        .await
+        .err()
+        .expect("probe must yield");
+    assert!(super::session_pool::local_capacity_busy(&pressure));
+    assert_eq!(accepted.load(Ordering::SeqCst), 0);
+    drop(busy);
+    alice
+        .network_changes
+        .send_modify(|generation| *generation += 1);
     assert!(alice.historical_route_candidate(address, &expected, std::time::Instant::now()));
+    // The base delay has expired, but speculative work still owes ten minutes.
+    let key = alice.peer_endpoint_key(address, &expected);
+    let network = *alice.network_changes.borrow();
+    let now = std::time::Instant::now();
+    for age in [610, 305] {
+        let at = now - Duration::from_secs(age);
+        alice
+            .sessions
+            .historical_authentication(
+                &key,
+                network,
+                super::session_pool::HistoricalPacing::Speculative,
+                at,
+            )
+            .unwrap()
+            .complete(false, at);
+    }
     assert!(alice.privacy_dial(address, &expected).await.is_err());
+    assert_eq!(accepted.load(Ordering::SeqCst), 0);
+    assert!(
+        alice
+            .privacy_dial_with_admission(
+                address,
+                &expected,
+                super::session_pool::AuthenticationAdmission::Receive,
+            )
+            .await
+            .is_err()
+    );
     assert_eq!(accepted.load(Ordering::SeqCst), 1);
-    let second = tokio::time::timeout(
-        Duration::from_millis(200),
-        alice.privacy_dial(address, &expected),
-    )
-    .await
-    .expect("a separate background caller must defer without another network timeout");
+    // Another caller may already own endpoint admission during cooldown.
+    // Speculative work still owes the longer cooldown and must not queue.
+    let held = alice
+        .sessions
+        .authentication_admission(key.clone())
+        .await
+        .unwrap();
+    let cooled = futures_util::FutureExt::now_or_never(alice.privacy_dial(address, &expected))
+        .expect("a cooled historical route must not queue behind another authentication");
+    assert!(matches!(cooled, Err(ref error) if super::session_pool::local_capacity_busy(error)));
+    drop(held);
+    // An uncontended single candidate with a known cooldown has no
+    // alternate route to race. Its first poll must not wait on a timer.
+    tokio::task::yield_now().await;
+    let second = futures_util::FutureExt::now_or_never(alice.privacy_dial(address, &expected))
+        .expect("a cooled single route must defer on the first poll");
     assert!(second.is_err());
     assert_eq!(
         accepted.load(Ordering::SeqCst),
@@ -322,6 +438,7 @@ async fn private_probe_refreshes_public_presence_before_its_lease_expires() {
             });
         }
     });
+    alice.observe_directory_for_test(&proof);
     let probes = tokio::spawn(alice.run_private_route_probes());
     let result = tokio::time::timeout(Duration::from_secs(13), async {
         arrivals.recv().await.unwrap();
@@ -358,6 +475,7 @@ async fn private_probe_does_not_multiply_handshakes_for_one_devices_cached_addre
         "Bob",
         addr.port(),
     );
+    alice.observe_directory_for_test(&proof);
     {
         let mut state = alice.privacy.state.write().unwrap();
         let state = state.as_mut().unwrap();
@@ -423,6 +541,7 @@ async fn failed_private_probe_is_paced_but_replaced_route_is_immediately_eligibl
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let proof = bob.signed_announce("Bob", address.port());
+    alice.observe_directory_for_test(&proof);
     {
         let mut guard = alice.privacy.state.write().unwrap();
         let state = guard.as_mut().unwrap();
@@ -461,6 +580,7 @@ async fn failed_private_probe_is_paced_but_replaced_route_is_immediately_eligibl
     );
     let replacement = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let proof = bob.signed_announce("Bob", replacement.local_addr().unwrap().port());
+    alice.observe_directory_for_test(&proof);
     alice
         .privacy
         .state
@@ -516,6 +636,7 @@ async fn historical_route_probes_leave_capacity_for_healthy_foreground_sync() {
             "Cached departed device",
             address.port(),
         );
+        alice.observe_directory_for_test(&proof);
         {
             let mut state = alice.privacy.state.write().unwrap();
             let state = state.as_mut().unwrap();
@@ -650,12 +771,7 @@ async fn dm_flush_skips_cached_recipient_after_relay_only_discovery() {
         .await
         .unwrap();
     alice.roster.lock().unwrap().forget(&expected);
-    assert!(alice.pinned_return_endpoint(address, &expected));
-    let other_port = if address.port() == 1 { 2 } else { 1 };
-    assert!(!alice.pinned_return_endpoint(
-        std::net::SocketAddr::new(address.ip(), other_port),
-        &expected
-    ));
+    alice.flush_delivery(id).await;
     let relay = "127.0.0.1:9".parse().unwrap();
     {
         let mut roster = alice.roster.lock().unwrap();
@@ -718,6 +834,7 @@ async fn historical_probe_rotation_visits_unlaunched_peers_and_rechecks_privacy_
         .unwrap();
     let arrivals = Arc::new(Mutex::new(Vec::new()));
     let mut servers = tokio::task::JoinSet::new();
+    let mut proofs = Vec::new();
     for _ in 0..8 {
         let identity = DeviceIdentity::generate();
         let account = crate::identity::account::Account::generate();
@@ -729,12 +846,14 @@ async fn historical_probe_rotation_visits_unlaunched_peers_and_rechecks_privacy_
             "Cached departed device",
             address.port(),
         );
+        alice.observe_directory_for_test(&proof);
         {
             let mut state = alice.privacy.state.write().unwrap();
             let state = state.as_mut().unwrap();
             state.proofs.record(&proof).unwrap();
             state.routes.record(&proof.public(), address.ip()).unwrap();
         }
+        proofs.push(proof);
         let arrivals = arrivals.clone();
         servers.spawn(async move {
             let mut held = Vec::new();
@@ -760,7 +879,12 @@ async fn historical_probe_rotation_visits_unlaunched_peers_and_rechecks_privacy_
         visited, 8,
         "a canceled round must resume at peers it never launched rather than skipping the same cached suffix forever"
     );
+    // Going invisible revokes directory introductions, even if their leases
+    // had time left. Only the historical endpoints survive the transition.
     alice.set_invisible(true).await.unwrap();
+    for proof in &proofs {
+        assert!(!alice.has_live_presence(&proof.public(), std::time::Instant::now()));
+    }
     let before = arrivals.lock().unwrap().len();
     alice
         .probe_private_routes_with_budget(Duration::from_millis(100))
@@ -771,6 +895,9 @@ async fn historical_probe_rotation_visits_unlaunched_peers_and_rechecks_privacy_
         "retained routing metadata cannot bypass the current private policy"
     );
     alice.set_invisible(false).await.unwrap();
+    for proof in &proofs {
+        alice.observe_directory_for_test(proof);
+    }
     alice
         .probe_private_routes_with_budget(Duration::from_millis(100))
         .await;
@@ -2440,6 +2567,12 @@ async fn ipv4_mapped_authenticated_route_is_canonical_and_can_reply() {
         alice.cached_routing_peers()[0].addr.ip(),
         IpAddr::V4(Ipv4Addr::LOCALHOST)
     );
+    let rehomed = Announce::new_with_account(
+        &bob.identity,
+        &crate::identity::account::Account::generate(),
+        "Bob",
+        port,
+    );
     let expected = bob.identity.public();
     let server = tokio::spawn(async move {
         let (stream, _) = listener.accept().await.unwrap();
@@ -2454,6 +2587,17 @@ async fn ipv4_mapped_authenticated_route_is_canonical_and_can_reply() {
             .await
             .unwrap();
         assert_eq!(channel.recv().await.unwrap(), b"authenticated reply");
+        assert_eq!(
+            alice.authenticated_peer_account(&channel),
+            proof.account_id()
+        );
+        // A pinned device key alone does not authorize a different account.
+        alice.roster.lock().unwrap().update(
+            &rehomed,
+            IpAddr::V4(Ipv4Addr::LOCALHOST),
+            &alice.user_id(),
+        );
+        assert_eq!(alice.authenticated_peer_account(&channel), None);
         server.await.unwrap();
     })
     .await
@@ -3884,6 +4028,41 @@ pub(super) fn node(path: &Path) -> (Arc<Node>, mpsc::UnboundedReceiver<ReceivedD
 }
 
 #[tokio::test]
+async fn visibility_check_releases_privacy_state_before_interface_inventory() {
+    let dir = tempfile::tempdir().unwrap();
+    let (node, _) = node(dir.path());
+    let endpoint = "127.0.0.1:4567".parse().unwrap();
+    assert!(node.publicly_visible_at(endpoint));
+    node.initialize_physical_lan_only(true);
+    assert!(!node.publicly_visible_at(endpoint));
+    let weak = Arc::downgrade(&node);
+    let visibility = Arc::new(DiscoveryVisibility::with_inventory(true, move || {
+        let node = weak.upgrade().unwrap();
+        assert!(node.privacy.state.try_write().is_ok());
+        vec![crate::discovery::scope::LanInterface {
+            address: "127.0.0.1".parse().unwrap(),
+            prefix: 8,
+            index: Some(1),
+        }]
+    }));
+    node.configure_privacy(
+        dir.path(),
+        "pw",
+        &node.signed_announce("LAN", 4567),
+        visibility,
+    )
+    .unwrap();
+    assert!(node.publicly_visible_at(endpoint));
+    assert!(!node.publicly_visible_at("192.0.2.1:4567".parse().unwrap()));
+    node.set_invisible(true).await.unwrap();
+    assert!(!node.publicly_visible_at(endpoint));
+    node.set_physical_lan_only(false).await;
+    assert!(!node.publicly_visible_at(endpoint));
+    node.set_invisible(false).await.unwrap();
+    assert!(node.publicly_visible_at(endpoint));
+}
+
+#[tokio::test]
 async fn invisible_node_denies_stranger_before_responder_identity_auth() {
     let dir = tempfile::tempdir().unwrap();
     let (node, _) = node(dir.path());
@@ -3912,7 +4091,7 @@ async fn invisible_node_denies_stranger_before_responder_identity_auth() {
 }
 
 #[tokio::test]
-async fn explicit_send_grants_and_authenticates_return_contact_without_discovery() {
+async fn explicit_send_grants_and_authenticates_return_contact_after_rediscovery() {
     let dir = tempfile::tempdir().unwrap();
     let (alice, mut arx) = node(&dir.path().join("alice"));
     let (bob, mut brx) = node(&dir.path().join("bob"));
@@ -3959,6 +4138,14 @@ async fn explicit_send_grants_and_authenticates_return_contact_without_discovery
             .iter()
             .any(|a| a.id == bob.account_id())
     );
+    // Reobserve Alice's signed direct endpoint during a public window.
+    // Close the window before the reply so the grant still controls admission.
+    alice.set_invisible(false).await.unwrap();
+    bob.roster
+        .lock()
+        .unwrap()
+        .update(&aa, IpAddr::V4(Ipv4Addr::LOCALHOST), &bob.user_id());
+    alice.set_invisible(true).await.unwrap();
     bob.send_dm(&alice.user_id(), b"reply").await.unwrap();
     assert_eq!(
         tokio::time::timeout(DEADLINE, arx.recv())
@@ -4507,19 +4694,22 @@ async fn alternate_route_reclaims_idle_sessions_before_waiting_on_stale_route() 
         .unwrap()
         .update_routed(&proof, address.ip(), &alice.user_id());
     let expected = bob.identity.public();
-    let mut inbound = Vec::new();
-    for _ in 0..(crate::node::session_pool::MAX_DIRECTION_CONNECTIONS - 1) {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let (outbound, accepted) = tokio::join!(
-            alice.privacy_dial(listener.local_addr().unwrap(), &expected),
-            async {
-                let (stream, _) = listener.accept().await.unwrap();
-                bob.privacy_accept(stream).await.unwrap()
-            },
-        );
-        alice.recycle_sync_channel(outbound.unwrap());
-        inbound.push(accepted);
+    // Fill the shared pool independently of per-peer socket limits.
+    // Only one reclaimable channel and one free slot for the stale dial.
+    let mut busy = Vec::new();
+    for _ in 2..crate::node::session_pool::SHARED_TCP {
+        busy.push(alice.sessions.outbound().await.unwrap());
     }
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (outbound, _inbound) = tokio::join!(
+        alice.privacy_dial(listener.local_addr().unwrap(), &expected),
+        async {
+            let (stream, _) = listener.accept().await.unwrap();
+            bob.privacy_accept(stream).await.unwrap()
+        },
+    );
+    alice.recycle_sync_channel(outbound.unwrap());
+    assert_eq!(alice.sessions.test_capacity_snapshot().3, Some(1));
     let old = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let dial = alice.privacy_dial(old.local_addr().unwrap(), &expected);
     let server = async {
@@ -4539,6 +4729,7 @@ async fn alternate_route_reclaims_idle_sessions_before_waiting_on_stale_route() 
         "idle pooled connections must yield capacity to a reachable alternate route"
     );
     assert_eq!(result.unwrap().unwrap().peer_identity(), &expected);
+    assert_eq!(alice.sessions.test_capacity_snapshot().3, Some(0));
 }
 
 #[tokio::test]
@@ -5041,4 +5232,82 @@ async fn remember_peer_rechecks_stricter_policy_and_fresh_group_fallback() {
         );
         assert!(local.roster.lock().unwrap().peers().is_empty());
     }
+}
+
+#[tokio::test]
+async fn tcp_pressure_recipient_authenticates_before_the_ordinary_backlog() {
+    use crate::identity::account::Account;
+    use crate::node::{
+        session_pool::{AuthenticationAdmission, MAX_DIRECTION_CONNECTIONS},
+        test_support::node_with_files,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let alice = DeviceIdentity::generate();
+    let bob = DeviceIdentity::generate();
+    let alice_account = Account::generate();
+    let bob_account = Account::generate();
+    let ap = Announce::new_with_account(&alice, &alice_account, "Alice", 9);
+    let bp = Announce::new_with_account(&bob, &bob_account, "Bob", addr.port());
+    let (a, _, _) = node_with_files(&dir.path().join("a"), alice, alice_account, &bp);
+    let (b, _, _) = node_with_files(&dir.path().join("b"), bob, bob_account, &ap);
+    let server = tokio::spawn(b.run_accept_loop(listener));
+    let mut held = (0..MAX_DIRECTION_CONNECTIONS)
+        .map(|_| a.sessions.try_outbound().unwrap())
+        .collect::<Vec<_>>();
+    let mut head = Box::pin(a.sessions.outbound());
+    let mut tail = Box::pin(a.sessions.outbound());
+    assert!(futures_util::poll!(&mut head).is_pending());
+    assert!(futures_util::poll!(&mut tail).is_pending());
+    // Keep the ordinary head unpolled once it owns the first available slot.
+    drop(held.pop());
+    drop(held.pop());
+    let result = a
+        .privacy_dial_with_admission(
+            addr,
+            &bp.public(),
+            AuthenticationAdmission::RecipientDelivery,
+        )
+        .await;
+    server.abort();
+    let _ = server.await;
+    let channel = result.unwrap();
+    assert_eq!(*channel.peer_identity(), bp.public());
+    drop(head.await.unwrap());
+    drop(tail.await.unwrap());
+}
+
+#[tokio::test(start_paused = true)]
+async fn tcp_pressure_does_not_restart_the_queue_for_every_candidate() {
+    use crate::node::session_pool::{MAX_DIRECTION_CONNECTIONS, local_capacity_busy};
+    let dir = tempfile::tempdir().unwrap();
+    let (a, _) = node(dir.path());
+    let peer = DeviceIdentity::generate();
+    let proof = Announce::new(&peer, "Peer", 9123);
+    a.roster
+        .lock()
+        .unwrap()
+        .update(&proof, Ipv4Addr::LOCALHOST.into(), &a.user_id());
+    a.preferred_routes
+        .lock()
+        .unwrap()
+        .insert(peer.user_id(), "127.0.0.2:9123".parse().unwrap());
+    let addr = "127.0.0.3:9123".parse().unwrap();
+    assert_eq!(
+        a.privacy_route_candidates(addr, &peer.public(), Some(&proof))
+            .len(),
+        3
+    );
+    let _held = (0..MAX_DIRECTION_CONNECTIONS)
+        .map(|_| a.sessions.try_outbound().unwrap())
+        .collect::<Vec<_>>();
+    let start = tokio::time::Instant::now();
+    let result = a.privacy_dial_interactive(addr, &peer.public()).await;
+    assert!(local_capacity_busy(&result.err().expect("saturated")));
+    assert!(
+        start.elapsed() < Duration::from_secs(3),
+        "requeued for {:?}",
+        start.elapsed()
+    );
 }

@@ -58,7 +58,7 @@ async fn local(addr: SocketAddr) -> bool {
             .await
             .unwrap_or(false)
 }
-fn eligible(event: &Event, sender: &PublicIdentity, recipient: &PublicIdentity) -> bool {
+pub(super) fn eligible(event: &Event, sender: &PublicIdentity, recipient: &PublicIdentity) -> bool {
     event.kind == EventKind::Message
         && event.author.ed25519_pub() == &sender.ed25519_pub
         && (event.conversation_id == super::conversation::dm_conversation_id(sender, recipient)

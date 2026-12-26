@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
+import { PermissionLink } from "../DevicePermissions";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/store/auth";
@@ -24,6 +32,7 @@ export function MediaDeviceCheck() {
   const busyCall = ["outgoing", "incoming", "connecting", "connected"].includes(
     phase,
   );
+  const [attempted, setAttempted] = useState<MediaDeviceKind>();
   const [kind, setKind] = useState<MediaDeviceKind | null>(null);
   const [status, setStatus] = useState(""),
     [error, setError] = useState<string | null>(null);
@@ -31,6 +40,27 @@ export function MediaDeviceCheck() {
     [diagnostic, setDiagnostic] = useState("");
   const [checking, setChecking] = useState(false);
   const [advanced, setAdvanced] = useState(false);
+  const startButton = useRef<HTMLButtonElement | null>(null);
+  const stopButton = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const trigger = startButton.current;
+    if (!trigger) return;
+    if (kind) {
+      if (
+        document.activeElement === trigger ||
+        document.activeElement === document.body
+      )
+        stopButton.current?.focus({ preventScroll: true });
+    } else {
+      startButton.current = null;
+      if (
+        document.activeElement === document.body &&
+        trigger.isConnected &&
+        !trigger.disabled
+      )
+        trigger.focus({ preventScroll: true });
+    }
+  }, [kind, error, status]);
   const video = useRef<HTMLVideoElement>(null);
   const session = useRef<MediaDeviceCheckSession | null>(null);
   const abort = useRef<AbortController | null>(null);
@@ -67,6 +97,7 @@ export function MediaDeviceCheck() {
       abort.current === controller &&
       !controller.signal.aborted &&
       lease.current();
+    setAttempted(next);
     setKind(next);
     setStatus("capturing");
     setError(null);
@@ -80,7 +111,14 @@ export function MediaDeviceCheck() {
         return;
       }
       session.current = result;
-      setStatus(next === "audio" ? "audioMeterUnavailable" : "videoReady");
+      if (next === "video") {
+        const element = video.current;
+        if (!element) throw new Error("Missing preview");
+        element.srcObject = result.stream;
+        await element.play();
+        if (!current()) return;
+        setStatus("videoReady");
+      } else setStatus("audioMeterUnavailable");
       if (next === "audio" && typeof AudioContext !== "undefined") {
         try {
           const context = new AudioContext();
@@ -157,22 +195,6 @@ export function MediaDeviceCheck() {
       );
     }
   };
-  useEffect(() => {
-    const element = video.current;
-    if (
-      !element ||
-      kind !== "video" ||
-      status !== "videoReady" ||
-      !session.current
-    )
-      return;
-    element.srcObject = session.current.stream;
-    void element.play().catch(() => {});
-    return () => {
-      element.pause();
-      element.srcObject = null;
-    };
-  }, [kind, status]);
   const loopback = async () => {
     const active = session.current,
       controller = abort.current;
@@ -238,7 +260,10 @@ export function MediaDeviceCheck() {
             variant="outline"
             disabled={!owner || locked || busyCall || kind === device}
             data-testid={`media-check-${device}`}
-            onClick={() => void start(device)}
+            onClick={(event) => {
+              startButton.current = event.currentTarget;
+              void start(device);
+            }}
           >
             {t(`mediaCheck.${device}`)}
           </Button>
@@ -248,6 +273,7 @@ export function MediaDeviceCheck() {
             type="button"
             size="sm"
             variant="ghost"
+            ref={stopButton}
             data-testid="media-check-stop"
             onClick={() => {
               cleanup();
@@ -276,6 +302,11 @@ export function MediaDeviceCheck() {
           className="text-xs text-destructive"
         >
           {t(`mediaCheck.errors.${error}`)}
+          {error === "permission" && (
+            <PermissionLink
+              target={attempted === "audio" ? "microphone" : "camera"}
+            />
+          )}
         </p>
       )}
       {kind === "audio" && status === "audioReady" && (
@@ -305,9 +336,9 @@ export function MediaDeviceCheck() {
         data-testid="media-check-advanced"
         className="text-xs"
       >
-        <summary className="cursor-pointer py-2 font-medium">
+        <DisclosureSummary className="cursor-pointer py-2 font-medium">
           {t("mediaCheck.advanced")}
-        </summary>
+        </DisclosureSummary>
         <p className="mb-3 leading-relaxed text-muted-foreground">
           {t("mediaCheck.advancedHint")}
         </p>

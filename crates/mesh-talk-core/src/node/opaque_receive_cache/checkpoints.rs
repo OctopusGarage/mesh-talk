@@ -2,7 +2,151 @@
 //! Callers own envelope authentication and exact protocol-key construction.
 use super::*;
 use crate::node::opaque_relay::incremental::HISTORY_PUBLICATION_KEY_SUFFIX;
+use crate::node::opaque_relay::incremental::WRAPPER_PAGE_IDS;
+use crate::storage::database::MainWriteStamp;
 use rusqlite::OptionalExtension;
+
+fn committed_revision(c: &Connection) -> Result<Option<MainWriteStamp>, LogError> {
+    if c.is_autocommit() && c.path().is_some_and(|path| !path.is_empty()) {
+        crate::storage::database::EncryptedDatabase::main_write_stamp_on(c)
+    } else {
+        Ok(None)
+    }
+}
+
+const PROTECTED_USAGE_SQL: &str = "SELECT count(*),coalesce(sum(length(key)+length(value)),0) FROM opaque_checkpoints WHERE substr(key,-?1)<>?2";
+
+// One aggregate per open profile. The read-only preflight may decline an
+// optional publication. Only the guarded write transaction can admit it.
+#[derive(Default)]
+pub(super) struct ProtectedUsage {
+    snapshot: std::cell::Cell<Option<(MainWriteStamp, i64, i64)>>,
+}
+
+impl ProtectedUsage {
+    fn read(&self, c: &Connection) -> Result<(i64, i64), LogError> {
+        let revision = committed_revision(c)?;
+        if let Some((old, records, bytes)) = self.snapshot.get()
+            && revision.is_some_and(|now| old.unchanged_since(&now))
+        {
+            return Ok((records, bytes));
+        }
+        let (records, bytes) = c.prepare_cached(PROTECTED_USAGE_SQL)?.query_row(
+            params![
+                HISTORY_PUBLICATION_KEY_SUFFIX.len() as i64,
+                HISTORY_PUBLICATION_KEY_SUFFIX
+            ],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        self.snapshot
+            .set(revision.map(|stamp| (stamp, records, bytes)));
+        Ok((records, bytes))
+    }
+}
+
+// Runtime-only sealed hints, scoped to one profile connection. No authority
+// or decoded payload is cached. Both hits and misses expire on MAIN writes.
+// Keep the last full batch while filling the next, so one more key cannot
+// discard an entire recently read page at the capacity boundary.
+const WRAPPER_READ_LIMIT: usize = 512;
+#[derive(Default)]
+pub(super) struct WrapperReads {
+    revision: Option<MainWriteStamp>,
+    entries: std::collections::HashMap<Vec<u8>, Option<Vec<u8>>>,
+    previous: std::collections::HashMap<Vec<u8>, Option<Vec<u8>>>,
+    #[cfg(test)]
+    queries: usize,
+}
+
+impl WrapperReads {
+    fn select(&mut self, c: &Connection, keys: &[&[u8]]) -> Result<Vec<Option<Vec<u8>>>, LogError> {
+        // This profile has one leased writer. TEMP session traffic and
+        // participant scratch also advance total_changes. Neither can
+        // change a sealed MAIN mapping. Never publish uncommitted hints.
+        // A temporary MAIN can commit without flushing a page to disk.
+        let revision = committed_revision(c)?;
+        if !self
+            .revision
+            .zip(revision)
+            .is_some_and(|(old, now)| old.unchanged_since(&now))
+        {
+            self.entries.clear();
+            self.previous.clear();
+            self.revision = revision;
+        }
+        if keys.len() > WRAPPER_PAGE_IDS {
+            return Err(invalid("opaque wrapper page limit"));
+        }
+        let mut missing = [None; WRAPPER_PAGE_IDS];
+        let mut values = Vec::with_capacity(keys.len());
+        let mut misses = 0;
+        for (index, &key) in keys.iter().enumerate() {
+            if let Some(value) = self.entries.get(key).or_else(|| self.previous.get(key)) {
+                values.push(value.clone());
+            } else {
+                missing[index] = Some(key);
+                misses += 1;
+                values.push(None);
+            }
+        }
+        if misses == 0 {
+            return Ok(values);
+        }
+        #[cfg(test)]
+        {
+            self.queries += 1;
+        }
+        if misses == 1 {
+            let index = missing.iter().position(Option::is_some).expect("one miss");
+            let mut query =
+                c.prepare_cached("SELECT value FROM opaque_wrapper_ids WHERE key=?1")?;
+            values[index] = WRAPPERS.read_value(&mut query, keys[index])?;
+        } else {
+            // Keep the bounded input outermost. A single indexed join preserves
+            // duplicate positions and skips cached slots (bound as NULL).
+            static SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+                let slots = (0..WRAPPER_PAGE_IDS)
+                    .map(|index| format!("({index},?)"))
+                    .collect::<Vec<_>>()
+                    .join(",");
+                format!(
+                    "WITH wanted(pos,k) AS (VALUES {slots})
+                    SELECT w.value, wanted.pos FROM wanted CROSS JOIN opaque_wrapper_ids w
+                    WHERE wanted.k IS NOT NULL AND w.key=wanted.k"
+                )
+            });
+            let mut query = c.prepare_cached(&SQL)?;
+            let mut rows = query.query(rusqlite::params_from_iter(missing))?;
+            while let Some(row) = rows.next()? {
+                let index = usize::from(row.get::<_, u8>(1)?);
+                values[index] = Some(WRAPPERS.checked_value(row)?);
+            }
+        }
+        // Publish no partial page on SQL or blob validation failure.
+        if revision.is_some() {
+            for (key, value) in missing.into_iter().zip(&values) {
+                let Some(key) = key else { continue };
+                if self.entries.len() == WRAPPER_READ_LIMIT / 2 {
+                    if self.entries.contains_key(key) {
+                        continue; // Duplicate miss already inserted by this page.
+                    }
+                    self.previous.clear();
+                    std::mem::swap(&mut self.previous, &mut self.entries);
+                    // The discarded batch may contain hits from this page.
+                    // Restore all displaced slots, including cached absences.
+                    for (&key, value) in keys.iter().zip(&values) {
+                        if !self.previous.contains_key(key) {
+                            self.entries.insert(key.to_vec(), value.clone());
+                        }
+                    }
+                    break;
+                }
+                self.entries.insert(key.to_vec(), value.clone());
+            }
+        }
+        Ok(values)
+    }
+}
 
 const MAX_KEY: usize = 256;
 const CHECKPOINTS: Bucket = Bucket {
@@ -11,6 +155,38 @@ const CHECKPOINTS: Bucket = Bucket {
     bytes: 8 * 1024 * 1024,
     value_limit: 16 * 1024,
 };
+// Only completed send-only receipts declined by the primary bucket can
+// enter this FIFO. Receive cursors never compete with these rows.
+const PUBLICATIONS: Bucket = Bucket {
+    table: "opaque_publication_reserve",
+    entries: 128,
+    bytes: 2 * 1024 * 1024,
+    value_limit: 16 * 1024,
+};
+const RESERVE_SCHEMA: &str = "
+CREATE TABLE opaque_publication_reserve(sequence INTEGER PRIMARY KEY,key BLOB NOT NULL UNIQUE CHECK(length(key) BETWEEN 1 AND 256),value BLOB NOT NULL CHECK(length(value)<=16384));
+";
+
+pub(super) fn initialize_reserve(profile: &ProfileStorage) -> Result<(), LogError> {
+    profile.database().transaction(|c| {
+        let exists: bool = c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='opaque_publication_reserve')",
+            [],
+            |r| r.get(0),
+        )?;
+        if !exists {
+            c.execute_batch(RESERVE_SCHEMA)?;
+            c.execute(
+                "INSERT INTO opaque_checkpoint_usage VALUES(?1,0,0)",
+                [PUBLICATIONS.table],
+            )?;
+        }
+        crate::storage::profile::manifest::validate_ddl(c, RESERVE_SCHEMA)?;
+        PUBLICATIONS.usage(c)?;
+        Ok(())
+    })
+}
+
 const WRAPPERS: Bucket = Bucket {
     table: "opaque_wrapper_ids",
     entries: 250_000,
@@ -72,14 +248,10 @@ impl Bucket {
         }
         Ok((records, bytes))
     }
-    fn get(&self, cache: &OpaqueReceiveCache, key: &[u8]) -> Result<Option<Vec<u8>>, LogError> {
-        self.key(key)?;
-        let profile = cache.checkpoint_profile()?;
-        profile.database().read(|c| {
-            let sql = format!("SELECT value FROM {} WHERE key=?1", self.table);
-            let mut statement = c.prepare_cached(&sql)?;
-            self.read_value(&mut statement, key)
-        })
+    fn get_on(&self, c: &Connection, key: &[u8]) -> Result<Option<Vec<u8>>, LogError> {
+        let sql = format!("SELECT value FROM {} WHERE key=?1", self.table);
+        let mut statement = c.prepare_cached(&sql)?;
+        self.read_value(&mut statement, key)
     }
 
     fn read_value(
@@ -91,6 +263,10 @@ impl Bucket {
         let Some(row) = rows.next()? else {
             return Ok(None);
         };
+        self.checked_value(row).map(Some)
+    }
+
+    fn checked_value(&self, row: &rusqlite::Row<'_>) -> Result<Vec<u8>, LogError> {
         let value = row
             .get_ref(0)?
             .as_blob()
@@ -98,18 +274,46 @@ impl Bucket {
         if value.len() > self.value_limit {
             return Err(invalid("opaque cache blob limit"));
         }
-        Ok(Some(value.to_vec()))
+        Ok(value.to_vec())
     }
-    fn put(&self, cache: &OpaqueReceiveCache, key: &[u8], value: &[u8]) -> Result<bool, LogError> {
-        self.key(key)?;
-        if value.len() > self.value_limit {
-            return Err(invalid("opaque cache blob limit"));
+    /// Check scalar usage before looking up a replacement. No other row
+    /// is needed to decide whether this bucket can avoid FIFO eviction.
+    fn fits_without_eviction(
+        &self,
+        c: &Connection,
+        key: &[u8],
+        charge: i64,
+    ) -> Result<bool, LogError> {
+        let (records, bytes) = self.usage(c)?;
+        if records < self.entries && bytes + charge <= self.bytes {
+            return Ok(true);
         }
-        let profile = cache.checkpoint_profile()?;
-        let preflight = profile.database().read(|c| {
-            let existing: Option<(i64, bool)> = c.prepare_cached(&format!(
-                "SELECT length(key)+length(value),value=?2 FROM {} WHERE key=?1", self.table
-            ))?.query_row(params![key, value], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+        let previous: Option<i64> = c
+            .prepare_cached(&format!(
+                "SELECT length(key)+length(value) FROM {} WHERE key=?1",
+                self.table
+            ))?
+            .query_row([key], |row| row.get(0))
+            .optional()?;
+        Ok(previous.is_some_and(|old| old <= bytes && bytes - old + charge <= self.bytes))
+    }
+
+    fn preflight(
+        &self,
+        cache: &OpaqueReceiveCache,
+        profile: &ProfileStorage,
+        key: &[u8],
+        value: &[u8],
+        overflow: Option<&Bucket>,
+    ) -> Result<Option<bool>, LogError> {
+        profile.database().read(|c| {
+            let existing: Option<(i64, bool)> = c
+                .prepare_cached(&format!(
+                    "SELECT length(key)+length(value),value=?2 FROM {} WHERE key=?1",
+                    self.table
+                ))?
+                .query_row(params![key, value], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()?;
             if matches!(existing, Some((_, true))) {
                 return Ok(Some(true));
             }
@@ -123,20 +327,43 @@ impl Bucket {
                 if records + i64::from(existing.is_none()) > self.entries
                     || bytes - previous + charge > self.bytes
                 {
+                    // A nearly full receive store may have just one publication
+                    // slot. Keep it when the completed receipt fits the reserve.
+                    if let Some(reserve) = overflow
+                        && reserve.fits_without_eviction(c, key, charge)?
+                    {
+                        return Ok(Some(false));
+                    }
                     // At most 512 metadata rows; never fetch cached blobs. If all
                     // publication victims together cannot make room, installing
                     // a write authorizer would only expire unrelated SQL plans.
-                    let (protected_records, protected_bytes): (i64, i64) = c.prepare_cached(
-                        "SELECT count(*),coalesce(sum(length(key)+length(value)),0) FROM opaque_checkpoints WHERE substr(key,-?1)<>?2"
-                    )?.query_row(params![HISTORY_PUBLICATION_KEY_SUFFIX.len() as i64, HISTORY_PUBLICATION_KEY_SUFFIX], |r| Ok((r.get(0)?, r.get(1)?)))?;
-                    if protected_records + 1 > self.entries || protected_bytes + charge > self.bytes {
+                    let (protected_records, protected_bytes) = cache.protected_usage.read(c)?;
+                    if protected_records + 1 > self.entries || protected_bytes + charge > self.bytes
+                    {
                         return Ok(Some(false));
                     }
                 }
             }
             Ok(None)
-        })?;
-        if let Some(result) = preflight {
+        })
+    }
+
+    // Keep the read-only probe at its own site. Attribute mutations to the
+    // receipt, publication reserve or wrapper producer in host work summaries.
+    #[track_caller]
+    fn put(
+        &self,
+        cache: &OpaqueReceiveCache,
+        key: &[u8],
+        value: &[u8],
+        overflow: Option<&Bucket>,
+    ) -> Result<bool, LogError> {
+        self.key(key)?;
+        if value.len() > self.value_limit {
+            return Err(invalid("opaque cache blob limit"));
+        }
+        let profile = cache.checkpoint_profile()?;
+        if let Some(result) = self.preflight(cache, profile, key, value, overflow)? {
             return Ok(result);
         }
         // Validate the published barrier before entering the SQL guard. The
@@ -147,7 +374,8 @@ impl Bucket {
             let existing: Option<(i64,bool)> = c.query_row(&format!("SELECT length(key)+length(value),value=?2 FROM {} WHERE key=?1",self.table), params![key,value], |r| Ok((r.get(0)?,r.get(1)?))).optional()?;
             // A warmed poll is read-only, including FIFO metadata.
             if matches!(existing,Some((_,true))) { return Ok(true); }
-            let (mut records,mut bytes) = self.usage(c)?;
+            let original = self.usage(c)?;
+            let (mut records,mut bytes) = original;
             let charge = (key.len()+value.len()) as i64;
             let previous = existing.map_or(0, |(bytes,_)| bytes);
             if previous < 0 || previous > bytes { return Err(invalid("invalid opaque cache record charge")); }
@@ -155,6 +383,12 @@ impl Bucket {
             let added = i64::from(existing.is_none());
             if self.table == CHECKPOINTS.table && (records+added > self.entries || bytes+charge > self.bytes) {
                 let publication = key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX);
+                // Capacity may have changed since the read-only probe.
+                if let Some(reserve) = overflow
+                    && reserve.fits_without_eviction(c, key, charge)?
+                {
+                    return Ok(false);
+                }
                 // Plan before deleting. A publication can lack enough eligible
                 // victims; declining its optional write must leave both existing
                 // rows and usage counters untouched. Read at most 512 headers.
@@ -192,7 +426,20 @@ impl Bucket {
             } else {
                 c.execute(&format!("INSERT INTO {}(key,value) VALUES(?1,?2)",self.table), params![key,value])?;
             }
-            c.execute("UPDATE opaque_checkpoint_usage SET records=?2,bytes=?3 WHERE bucket=?1", params![self.table,records+added,bytes+charge])?;
+            // Equal-size replacements and balanced FIFO turnover keep the
+            // same charge. Always finish cross-bucket cleanup below.
+            if (records + added, bytes + charge) != original {
+                c.execute("UPDATE opaque_checkpoint_usage SET records=?2,bytes=?3 WHERE bucket=?1", params![self.table,records+added,bytes+charge])?;
+            }
+            // A replacement can move in either direction as capacity changes.
+            // Delete the old copy in this same transaction, so later FIFO
+            // eviction cannot uncover an obsolete proof.
+            if self.table == PUBLICATIONS.table {
+                CHECKPOINTS.remove_on(c, key)?;
+            } else if self.table == CHECKPOINTS.table && cache.publication_reserve_ready
+                && key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX) {
+                PUBLICATIONS.remove_on(c, key)?;
+            }
             Ok(true)
         })
     }
@@ -211,30 +458,33 @@ impl Bucket {
             return Ok(());
         }
         cache.checkpoint_source()?.check_write()?;
-        profile.database().transport_hint_transaction(|c| {
-            let charge: Option<i64> = c
-                .query_row(
-                    &format!(
-                        "SELECT length(key)+length(value) FROM {} WHERE key=?1",
-                        self.table
-                    ),
-                    [key],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            if let Some(charge) = charge {
-                let (records, bytes) = self.usage(c)?;
-                if records <= 0 || charge < 0 || charge > bytes {
-                    return Err(invalid("invalid opaque cache removal charge"));
-                }
-                c.execute(&format!("DELETE FROM {} WHERE key=?1", self.table), [key])?;
-                c.execute(
-                    "UPDATE opaque_checkpoint_usage SET records=?2,bytes=?3 WHERE bucket=?1",
-                    params![self.table, records - 1, bytes - charge],
-                )?;
+        profile
+            .database()
+            .transport_hint_transaction(|c| self.remove_on(c, key))
+    }
+    fn remove_on(&self, c: &Connection, key: &[u8]) -> Result<(), LogError> {
+        let charge: Option<i64> = c
+            .query_row(
+                &format!(
+                    "SELECT length(key)+length(value) FROM {} WHERE key=?1",
+                    self.table
+                ),
+                [key],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(charge) = charge {
+            let (records, bytes) = self.usage(c)?;
+            if records <= 0 || charge < 0 || charge > bytes {
+                return Err(invalid("invalid opaque cache removal charge"));
             }
-            Ok(())
-        })
+            c.execute(&format!("DELETE FROM {} WHERE key=?1", self.table), [key])?;
+            c.execute(
+                "UPDATE opaque_checkpoint_usage SET records=?2,bytes=?3 WHERE bucket=?1",
+                params![self.table, records - 1, bytes - charge],
+            )?;
+        }
+        Ok(())
     }
 }
 
@@ -253,23 +503,71 @@ impl OpaqueReceiveCache {
         Ok(source.profile())
     }
     pub(in crate::node) fn get_checkpoint(&self, key: &[u8]) -> Result<Option<Vec<u8>>, LogError> {
-        CHECKPOINTS.get(self, key)
+        CHECKPOINTS.key(key)?;
+        // Both tables belong to this published profile. A primary error
+        // must not fall through to potentially stale reserve data.
+        self.checkpoint_profile()?.database().read(|c| {
+            let primary = CHECKPOINTS.get_on(c, key)?;
+            if primary.is_none()
+                && self.publication_reserve_ready
+                && key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX)
+            {
+                return PUBLICATIONS.get_on(c, key);
+            }
+            Ok(primary)
+        })
     }
+    #[track_caller]
     pub(in crate::node) fn put_checkpoint(
         &self,
         key: &[u8],
         value: &[u8],
     ) -> Result<bool, LogError> {
-        CHECKPOINTS.put(self, key, value)
+        CHECKPOINTS.put(self, key, value, None)
+    }
+    /// Only the signed, completed publication caller can retry a declined
+    /// primary save in the reserve. General checkpoints retain their FIFO.
+    #[track_caller]
+    pub(in crate::node) fn put_completed_publication_primary(
+        &self,
+        key: &[u8],
+        value: &[u8],
+    ) -> Result<bool, LogError> {
+        if !key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX) {
+            return Err(invalid("expected publication checkpoint"));
+        }
+        let overflow = self.publication_reserve_ready.then_some(PUBLICATIONS);
+        CHECKPOINTS.put(self, key, value, overflow.as_ref())
     }
     pub(in crate::node) fn remove_checkpoint(&self, key: &[u8]) -> Result<(), LogError> {
+        if self.publication_reserve_ready && key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX) {
+            PUBLICATIONS.remove(self, key)?;
+        }
         CHECKPOINTS.remove(self, key)
+    }
+    pub(in crate::node) fn reserve_completed_publication(
+        &self,
+        key: &[u8],
+        value: &[u8],
+    ) -> Result<bool, LogError> {
+        if !self.publication_reserve_ready || !key.ends_with(HISTORY_PUBLICATION_KEY_SUFFIX) {
+            return Ok(false);
+        }
+        PUBLICATIONS.put(self, key, value, None)
     }
     pub(in crate::node) fn get_wrapper_hint(
         &self,
         key: &[u8],
     ) -> Result<Option<Vec<u8>>, LogError> {
-        WRAPPERS.get(self, key)
+        WRAPPERS.key(key)?;
+        self.checkpoint_profile()?.database().read(|c| {
+            Ok(self
+                .wrapper_reads
+                .borrow_mut()
+                .select(c, &[key])?
+                .pop()
+                .flatten())
+        })
     }
     /// One selected history page shares a publication barrier and SQL read.
     /// The caller must still authenticate each optional mapping under its key.
@@ -284,26 +582,36 @@ impl OpaqueReceiveCache {
             WRAPPERS.key(key)?;
         }
         self.checkpoint_profile()?.database().read(|c| {
-            let mut statement =
-                c.prepare_cached("SELECT value FROM opaque_wrapper_ids WHERE key=?1")?;
-            keys.iter()
-                .map(|key| WRAPPERS.read_value(&mut statement, key))
-                .collect()
+            let keys: Vec<_> = keys.iter().map(Vec::as_slice).collect();
+            self.wrapper_reads.borrow_mut().select(c, &keys)
         })
     }
+    #[track_caller]
     pub(in crate::node) fn put_wrapper_hint(
         &self,
         key: &[u8],
         value: &[u8],
     ) -> Result<bool, LogError> {
-        WRAPPERS.put(self, key, value)
+        WRAPPERS.put(self, key, value, None)
     }
     pub(in crate::node) fn session_epoch(&self) -> [u8; 16] {
         self.session
     }
     /// Resolve only this page's IDs; release the SQL guard before retained-log
     /// checks, since the event log can share the same profile connection.
+    #[cfg(test)]
     pub(in crate::node) fn seen_selected(
+        &self,
+        mailbox: ConversationId,
+        ids: &[EventId],
+        log: &PersistentEventLog,
+    ) -> Result<HashSet<EventId>, LogError> {
+        let mut seen = self.session_seen_selected(mailbox, ids, log)?;
+        seen.extend(self.retained_seen_selected(mailbox, ids, log)?);
+        Ok(seen)
+    }
+
+    pub(in crate::node) fn session_seen_selected(
         &self,
         mailbox: ConversationId,
         ids: &[EventId],
@@ -327,6 +635,7 @@ impl OpaqueReceiveCache {
         mailbox: ConversationId,
         ids: &[EventId],
         log: &PersistentEventLog,
+        scope_hint: &mut Option<ConversationId>,
     ) -> Result<usize, LogError> {
         let Some(source) = &self.source else {
             return Ok(0);
@@ -351,7 +660,7 @@ impl OpaqueReceiveCache {
         if inner_ids.is_empty() {
             return Ok(0);
         }
-        log.retained_prefix_len(&inner_ids)
+        log.retained_prefix_len(&inner_ids, scope_hint)
     }
 
     fn selected_hints(
@@ -359,7 +668,7 @@ impl OpaqueReceiveCache {
         mailbox: ConversationId,
         ids: &[EventId],
         log: &PersistentEventLog,
-        include_session: bool,
+        session_only: bool,
     ) -> Result<HashSet<EventId>, LogError> {
         if ids.len() > 1500 {
             return Err(invalid("opaque selected hint page limit"));
@@ -367,48 +676,44 @@ impl OpaqueReceiveCache {
         let Some(profile) = &self.profile else {
             return Ok(HashSet::new());
         };
+        if !session_only && self.source.is_none() {
+            return Ok(HashSet::new());
+        }
         let candidates = profile.database().read(|c| {
-            let mut session = if include_session {
-                Some(c.prepare_cached("SELECT inner_id FROM temp.opaque_runtime_session_hints WHERE mailbox=?1 AND outer_id=?2 AND session=?3")?)
-            } else { None };
-            let mut retained = if self.source.is_some() {
-                Some(c.prepare_cached("SELECT inner_id FROM opaque_retained_hints WHERE mailbox=?1 AND outer_id=?2")?)
-            } else { None };
+            let sql = if session_only {
+                "SELECT inner_id FROM temp.opaque_runtime_session_hints WHERE mailbox=?1 AND outer_id=?2 AND session=?3"
+            } else {
+                "SELECT inner_id FROM opaque_retained_hints WHERE mailbox=?1 AND outer_id=?2"
+            };
+            let mut statement = c.prepare_cached(sql)?;
             let mut result = Vec::with_capacity(ids.len());
             for outer in ids {
-                let session_inner = if let Some(statement) = &mut session {
-                    let mut rows = statement.query(params![mailbox.as_bytes().as_slice(),outer.as_bytes().as_slice(),self.session.as_slice()])?;
-                    match rows.next()? {
-                        Some(row) if matches!(row.get_ref(0)?, rusqlite::types::ValueRef::Null) => Some(None),
-                        Some(row) => Some(Some(id(row,0)?)),
-                        None => None,
-                    }
-                } else { None };
-                let retained_inner = if let Some(statement) = &mut retained {
-                    let mut rows = statement.query(params![mailbox.as_bytes().as_slice(),outer.as_bytes().as_slice()])?;
-                    rows.next()?.map(|row|id(row,0)).transpose()?
-                } else { None };
-                if session_inner.is_some() || retained_inner.is_some() {
-                    result.push((*outer, session_inner, retained_inner));
+                let mailbox = mailbox.as_bytes().as_slice();
+                let id_bytes = outer.as_bytes().as_slice();
+                let mut rows = if session_only {
+                    statement.query(params![mailbox, id_bytes, self.session.as_slice()])?
+                } else {
+                    statement.query(params![mailbox, id_bytes])?
+                };
+                if let Some(row) = rows.next()? {
+                    let inner = if session_only && matches!(row.get_ref(0)?, rusqlite::types::ValueRef::Null) {
+                        None
+                    } else {
+                        Some(id(row,0)?)
+                    };
+                    result.push((*outer,inner));
                 }
             }
             Ok(result)
         })?;
         let mut seen = HashSet::with_capacity(candidates.len());
-        for (outer, session_inner, retained_inner) in candidates {
-            let session_seen = match session_inner {
-                Some(None) => true,
-                Some(Some(inner)) => log.has(&inner)?,
-                None => false,
-            };
-            if session_seen
-                || match retained_inner {
-                    Some(inner) => log.has(&inner)?,
-                    None => false,
-                }
+        for (outer, inner) in candidates {
+            if let Some(inner) = inner
+                && !log.has(&inner)?
             {
-                seen.insert(outer);
+                continue;
             }
+            seen.insert(outer);
         }
         Ok(seen)
     }
@@ -524,6 +829,204 @@ mod tests {
     }
 
     #[test]
+    fn wrapper_reads_reuse_exact_hits_and_misses_until_a_write() {
+        let (_root, _profile, _device, _account, cache) = fixture();
+        let keys = [b"a".to_vec(), b"b".to_vec()];
+        cache.put_wrapper_hint(b"a", b"first").unwrap();
+        let expected = vec![Some(b"first".to_vec()), None];
+        assert_eq!(cache.get_wrapper_hint_page(&keys).unwrap(), expected);
+        assert_eq!(cache.get_wrapper_hint(b"a").unwrap(), expected[0]);
+        assert_eq!(cache.get_wrapper_hint(b"b").unwrap(), None);
+        assert_eq!(cache.wrapper_reads.borrow().queries, 1);
+        cache.put_wrapper_hint(b"a", b"next").unwrap();
+        cache.put_wrapper_hint(b"b", b"new").unwrap();
+        assert_eq!(
+            cache.get_wrapper_hint_page(&keys).unwrap(),
+            vec![Some(b"next".to_vec()), Some(b"new".to_vec())]
+        );
+        assert_eq!(cache.wrapper_reads.borrow().queries, 2);
+        for n in 0..=WRAPPER_READ_LIMIT {
+            cache.get_wrapper_hint(&n.to_le_bytes()).unwrap();
+        }
+        let reads = cache.wrapper_reads.borrow();
+        assert!(reads.entries.len() + reads.previous.len() <= WRAPPER_READ_LIMIT);
+    }
+
+    #[test]
+    fn wrapper_reads_survive_scratch_and_noop_but_refresh_on_committed_changes() {
+        let (_root, profile, _device, _account, mut cache) = fixture();
+        let keys = [b"a".to_vec(), b"missing".to_vec()];
+        cache.put_wrapper_hint(b"a", b"first").unwrap();
+        let expected = vec![Some(b"first".to_vec()), None];
+        assert_eq!(cache.get_wrapper_hint_page(&keys).unwrap(), expected);
+        cache.remember_session(ConversationId::new([7; 32]), &[EventId::new([8; 32])]);
+        assert_eq!(cache.get_wrapper_hint_page(&keys).unwrap(), expected);
+        assert_eq!(cache.wrapper_reads.borrow().queries, 1, "TEMP progress");
+        profile
+            .database()
+            .transaction(|tx| {
+                tx.execute("UPDATE opaque_wrapper_ids SET value=value WHERE 0", [])?;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(cache.get_wrapper_hint_page(&keys).unwrap(), expected);
+        assert_eq!(cache.wrapper_reads.borrow().queries, 1, "zero-row UPDATE");
+        cache.put_wrapper_hint(b"missing", b"new").unwrap();
+        assert_eq!(
+            cache.get_wrapper_hint(b"missing").unwrap(),
+            Some(b"new".to_vec())
+        );
+        assert_eq!(cache.wrapper_reads.borrow().queries, 2);
+    }
+
+    #[test]
+    fn wrapper_reads_bypass_temporary_main_without_pager_evidence() {
+        for c in [
+            Connection::open("").unwrap(),
+            Connection::open_in_memory().unwrap(),
+        ] {
+            c.execute_batch(SCHEMA).unwrap();
+            let mut reads = WrapperReads::default();
+            assert_eq!(reads.select(&c, &[b"a"]).unwrap(), vec![None]);
+            c.execute(
+                "INSERT INTO opaque_wrapper_ids(key,value) VALUES(x'61',x'01')",
+                [],
+            )
+            .unwrap();
+            assert_eq!(reads.select(&c, &[b"a"]).unwrap(), vec![Some(vec![1])]);
+            assert!(reads.entries.is_empty() && reads.previous.is_empty());
+        }
+    }
+
+    #[test]
+    fn wrapper_reads_never_publish_rolled_back_values() {
+        let (_root, profile, _device, _account, cache) = fixture();
+        cache.put_wrapper_hint(b"a", b"first").unwrap();
+        assert_eq!(
+            cache.get_wrapper_hint(b"a").unwrap(),
+            Some(b"first".to_vec())
+        );
+        let result: Result<(), LogError> = profile.database().transaction(|tx| {
+            tx.execute(
+                "UPDATE opaque_wrapper_ids SET value=?1 WHERE key=?2",
+                params![b"temporary", b"a"],
+            )?;
+            let mut reads = cache.wrapper_reads.borrow_mut();
+            assert_eq!(
+                reads.select(tx, &[b"a"])?,
+                vec![Some(b"temporary".to_vec())]
+            );
+            assert!(reads.entries.is_empty() && reads.previous.is_empty());
+            Err(invalid("roll back test mapping"))
+        });
+        assert!(result.is_err());
+        assert_eq!(
+            cache.get_wrapper_hint(b"a").unwrap(),
+            Some(b"first".to_vec())
+        );
+        assert_eq!(cache.wrapper_reads.borrow().queries, 3);
+    }
+
+    #[test]
+    fn wrapper_reads_keep_recent_page_across_capacity_boundary() {
+        let (_root, _profile, _device, _account, cache) = fixture();
+        cache.put_wrapper_hint(b"hot", b"sealed").unwrap();
+        for n in 0..WRAPPER_READ_LIMIT - 1 {
+            cache.get_wrapper_hint(&n.to_le_bytes()).unwrap();
+        }
+        let keys = [b"hot".to_vec(), b"absent".to_vec()];
+        let expected = vec![Some(b"sealed".to_vec()), None];
+        assert_eq!(cache.get_wrapper_hint_page(&keys).unwrap(), expected);
+        let reads = cache.wrapper_reads.borrow().queries;
+        assert_eq!(cache.get_wrapper_hint_page(&keys).unwrap(), expected);
+        assert_eq!(cache.wrapper_reads.borrow().queries, reads);
+        cache.put_wrapper_hint(b"hot", b"updated").unwrap();
+        cache.put_wrapper_hint(b"absent", b"present").unwrap();
+        assert_eq!(
+            cache.get_wrapper_hint_page(&keys).unwrap(),
+            vec![Some(b"updated".to_vec()), Some(b"present".to_vec())]
+        );
+        assert_eq!(cache.wrapper_reads.borrow().queries, reads + 1);
+    }
+
+    #[test]
+    fn wrapper_reads_keep_older_hits_and_misses_in_the_rotating_page() {
+        let (_root, _profile, _device, _account, cache) = fixture();
+        cache.put_wrapper_hint(b"hot", b"sealed").unwrap();
+        let mut keys = vec![b"hot".to_vec(), b"absent".to_vec()];
+        cache.get_wrapper_hint_page(&keys).unwrap();
+        for n in keys.len()..WRAPPER_READ_LIMIT {
+            cache.get_wrapper_hint(&n.to_le_bytes()).unwrap();
+        }
+        keys.extend([b"new".to_vec(), b"hot".to_vec(), b"new".to_vec()]);
+        let sealed = Some(b"sealed".to_vec());
+        let expected = vec![sealed.clone(), None, None, sealed, None];
+        assert_eq!(cache.get_wrapper_hint_page(&keys).unwrap(), expected);
+        let queries = cache.wrapper_reads.borrow().queries;
+        assert_eq!(cache.get_wrapper_hint_page(&keys).unwrap(), expected);
+        let reads = cache.wrapper_reads.borrow();
+        assert_eq!(reads.queries, queries);
+        assert!(reads.entries.len() + reads.previous.len() <= WRAPPER_READ_LIMIT);
+    }
+
+    #[test]
+    fn mixed_wrapper_page_preserves_positions_and_cached_misses_in_one_query() {
+        let (_root, _profile, _device, _account, cache) = fixture();
+        cache.put_wrapper_hint(b"b", b"two").unwrap();
+        cache.put_wrapper_hint(b"a", b"one").unwrap();
+        cache.put_wrapper_hint(b"c", b"three").unwrap();
+        assert_eq!(cache.get_wrapper_hint(b"a").unwrap(), Some(b"one".to_vec()));
+        assert_eq!(cache.get_wrapper_hint(b"x").unwrap(), None);
+        let keys = b"bcaxbz"
+            .iter()
+            .cycle()
+            .take(WRAPPER_PAGE_IDS)
+            .map(|&b| vec![b])
+            .collect::<Vec<_>>();
+        let expected = keys
+            .iter()
+            .map(|key| match key[0] {
+                b'a' => Some(b"one".to_vec()),
+                b'b' => Some(b"two".to_vec()),
+                b'c' => Some(b"three".to_vec()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        for _ in 0..2 {
+            assert_eq!(cache.get_wrapper_hint_page(&keys).unwrap(), expected);
+        }
+        assert_eq!(cache.wrapper_reads.borrow().queries, 3);
+        assert!(cache.get_wrapper_hint_page(&[]).unwrap().is_empty());
+        assert!(
+            cache
+                .get_wrapper_hint_page(&vec![vec![1]; WRAPPER_PAGE_IDS + 1])
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn malformed_wrapper_page_never_caches_partial_results() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(SCHEMA).unwrap();
+        c.execute_batch(
+            "INSERT INTO opaque_wrapper_ids(key,value) VALUES(x'61',x'01'),(x'62','bad')",
+        )
+        .unwrap();
+        let mut reads = WrapperReads::default();
+        assert!(reads.select(&c, &[b"a", b"b"]).is_err());
+        assert!(reads.entries.is_empty());
+        c.execute(
+            "UPDATE opaque_wrapper_ids SET value=x'02' WHERE key=x'62'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(
+            reads.select(&c, &[b"a", b"b"]).unwrap(),
+            vec![Some(vec![1]), Some(vec![2])]
+        );
+    }
+
+    #[test]
     fn quiet_checkpoint_and_wrapper_reads_do_not_sync_parent() {
         assert_quiet_io(|cache| {
             assert_eq!(
@@ -587,6 +1090,57 @@ mod tests {
     }
 
     #[test]
+    fn same_size_replacements_touch_only_payloads_and_keep_usage_exact() {
+        let (_root, profile, _device, _account, cache) = fixture();
+        let db = profile.database();
+        let key = publication_key(7);
+        let changes = || db.read(|c| Ok(c.total_changes())).unwrap();
+        let usage = || {
+            db.read(|c| {
+                Ok([
+                    CHECKPOINTS.usage(c)?,
+                    WRAPPERS.usage(c)?,
+                    PUBLICATIONS.usage(c)?,
+                ])
+            })
+            .unwrap()
+        };
+        let put = |value: &[u8]| {
+            assert!(cache.put_checkpoint(b"receipt", value).unwrap());
+            assert!(cache.put_wrapper_hint(b"wrapper", value).unwrap());
+            assert!(cache.reserve_completed_publication(&key, value).unwrap());
+        };
+        put(b"old");
+        let initial = usage();
+        let before = changes();
+        put(b"new");
+        assert_eq!(changes() - before, 3);
+        assert_eq!(usage(), initial);
+        assert_eq!(
+            cache.get_checkpoint(b"receipt").unwrap().as_deref(),
+            Some(b"new".as_slice())
+        );
+        assert_eq!(
+            cache.get_wrapper_hint(b"wrapper").unwrap().as_deref(),
+            Some(b"new".as_slice())
+        );
+        assert_eq!(
+            cache.get_checkpoint(&key).unwrap().as_deref(),
+            Some(b"new".as_slice())
+        );
+        let before = changes();
+        put(b"new");
+        assert_eq!(changes(), before);
+        put(b"longer");
+        assert_eq!(
+            usage(),
+            initial.map(|(records, bytes)| (records, bytes + 3))
+        );
+        put(b"old");
+        assert_eq!(usage(), initial);
+    }
+
+    #[test]
     fn failed_checkpoint_sql_write_preserves_previous_value_and_retries_after_reopen() {
         let (root, profile, device, account, cache) = fixture();
         cache.put_checkpoint(b"checkpoint", b"old").unwrap();
@@ -597,7 +1151,7 @@ mod tests {
         }).unwrap();
         let commits = profile.database().successful_write_commits();
         let usage = profile.database().read(|c| CHECKPOINTS.usage(c)).unwrap();
-        assert!(cache.put_checkpoint(b"checkpoint", b"new").is_err());
+        assert!(cache.put_checkpoint(b"checkpoint", b"resized").is_err());
         assert_eq!(profile.database().successful_write_commits(), commits);
         assert_eq!(
             cache.get_checkpoint(b"checkpoint").unwrap(),
@@ -642,11 +1196,11 @@ mod tests {
             usage
         );
         let commits = profile.database().successful_write_commits();
-        assert!(cache.put_checkpoint(b"checkpoint", b"new").unwrap());
+        assert!(cache.put_checkpoint(b"checkpoint", b"resized").unwrap());
         assert!(profile.database().successful_write_commits() > commits);
         assert_eq!(
             cache.get_checkpoint(b"checkpoint").unwrap(),
-            Some(b"new".to_vec())
+            Some(b"resized".to_vec())
         );
     }
 
@@ -736,6 +1290,11 @@ mod tests {
             changes
         );
         assert!(cache.put_checkpoint(&512u64.to_be_bytes(), b"v").unwrap());
+        assert_eq!(
+            profile.database().read(|c| Ok(c.total_changes())).unwrap() - changes,
+            2,
+            "one FIFO eviction and insert leave usage unchanged"
+        );
         assert_eq!(cache.get_checkpoint(&0u64.to_be_bytes()).unwrap(), None);
         assert_eq!(
             cache.get_checkpoint(&1u64.to_be_bytes()).unwrap(),
@@ -782,6 +1341,260 @@ mod tests {
         assert_eq!(
             profile.database().read(|c| Ok(c.total_changes())).unwrap(),
             changes
+        );
+    }
+
+    #[test]
+    fn completed_publication_prefers_free_reserve_space_and_preserves_fifo_at_capacity() {
+        let (_root, profile, _device, _account, mut cache) = fixture();
+        let primary = publication_key(0);
+        let incoming = publication_key(1);
+        for n in 0u64..511 {
+            assert!(cache.put_checkpoint(&n.to_be_bytes(), b"receive").unwrap());
+        }
+        assert!(
+            cache
+                .put_completed_publication_primary(&primary, b"old")
+                .unwrap()
+        );
+        let changes = || profile.database().read(|c| Ok(c.total_changes())).unwrap();
+        let before = changes();
+        assert!(
+            !cache
+                .put_completed_publication_primary(&incoming, b"new")
+                .unwrap()
+        );
+        assert_eq!(changes(), before);
+        assert!(
+            cache
+                .reserve_completed_publication(&incoming, b"new")
+                .unwrap()
+        );
+        for n in 2..=128 {
+            assert!(
+                cache
+                    .reserve_completed_publication(&publication_key(n), b"other")
+                    .unwrap()
+            );
+        }
+        // An exact replacement can fit even with both buckets at their row limit.
+        let before = changes();
+        assert!(
+            !cache
+                .put_completed_publication_primary(&incoming, b"new")
+                .unwrap()
+        );
+        assert!(
+            cache
+                .reserve_completed_publication(&incoming, b"new")
+                .unwrap()
+        );
+        assert_eq!(changes(), before);
+        assert_eq!(
+            cache.get_checkpoint(&primary).unwrap(),
+            Some(b"old".to_vec())
+        );
+        // If neither bucket has spare capacity, the primary may still
+        // replace a publication. No receive cursor can be its victim.
+        let next = publication_key(129);
+        assert!(
+            cache
+                .put_completed_publication_primary(&next, b"third")
+                .unwrap()
+        );
+        assert!(cache.get_checkpoint(&primary).unwrap().is_none());
+        assert_eq!(
+            cache.get_checkpoint(&incoming).unwrap(),
+            Some(b"new".to_vec())
+        );
+        cache.remove_checkpoint(&incoming).unwrap();
+        cache.publication_reserve_ready = false;
+        assert!(
+            cache
+                .put_completed_publication_primary(&primary, b"again")
+                .unwrap()
+        );
+        assert!(cache.get_checkpoint(&next).unwrap().is_none());
+        assert_eq!(
+            cache.get_checkpoint(&0u64.to_be_bytes()).unwrap(),
+            Some(b"receive".to_vec())
+        );
+        assert_eq!(
+            profile.database().read(|c| CHECKPOINTS.usage(c)).unwrap().0,
+            512
+        );
+    }
+
+    #[test]
+    fn publication_reserve_reopens_and_reclaims_only_its_own_fifo() {
+        let (root, profile, device, account, cache) = fixture();
+        assert!(
+            !cache
+                .reserve_completed_publication(b"receive", b"bad")
+                .unwrap()
+        );
+        for n in 0u64..512 {
+            assert!(cache.put_checkpoint(&n.to_be_bytes(), b"receive").unwrap());
+        }
+        for n in 0..=128 {
+            let key = publication_key(n);
+            assert!(!cache.put_checkpoint(&key, b"proof").unwrap());
+            assert!(cache.reserve_completed_publication(&key, b"proof").unwrap());
+        }
+        assert!(cache.get_checkpoint(&publication_key(0)).unwrap().is_none());
+        assert_eq!(
+            profile
+                .database()
+                .read(|c| PUBLICATIONS.usage(c))
+                .unwrap()
+                .0,
+            128
+        );
+        drop(cache);
+        drop(profile);
+        let profile = ProfileStorage::open_participant(
+            ProfileStorageLease::acquire(root.path()).unwrap(),
+            &device.public(),
+            &account.public(),
+            &root.path().join("events"),
+            &root.path().join("sent"),
+            "pw",
+        )
+        .unwrap();
+        profile.complete_participant("pw", None).unwrap();
+        let cache = OpaqueReceiveCache::open(
+            profile.clone(),
+            &root.path().join("events"),
+            "pw",
+            &device.public(),
+            &account.account_id(),
+        );
+        let key = publication_key(128);
+        assert_eq!(cache.get_checkpoint(&key).unwrap(), Some(b"proof".to_vec()));
+        assert_eq!(
+            cache.get_checkpoint(&0u64.to_be_bytes()).unwrap(),
+            Some(b"receive".to_vec())
+        );
+        assert_eq!(
+            profile.database().read(|c| CHECKPOINTS.usage(c)).unwrap().0,
+            512
+        );
+        cache.remove_checkpoint(&0u64.to_be_bytes()).unwrap();
+        assert!(cache.put_checkpoint(&key, b"replacement").unwrap());
+        assert!(
+            profile
+                .database()
+                .read(|c| PUBLICATIONS.get_on(c, &key))
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            cache.get_checkpoint(&key).unwrap(),
+            Some(b"replacement".to_vec())
+        );
+        cache.remove_checkpoint(&key).unwrap();
+        assert!(cache.get_checkpoint(&key).unwrap().is_none());
+    }
+
+    #[test]
+    fn publication_lookup_uses_one_guard_for_both_buckets() {
+        use crate::storage::database::observations::READ_GUARDS;
+        let (_root, _profile, _device, _account, cache) = fixture();
+        let key = publication_key(4);
+        let read = || {
+            let before = READ_GUARDS.get();
+            let result = cache.get_checkpoint(&key).unwrap();
+            assert_eq!(READ_GUARDS.get() - before, 1);
+            result
+        };
+        assert_eq!(read(), None);
+        assert!(cache.reserve_completed_publication(&key, b"proof").unwrap());
+        assert_eq!(read(), Some(b"proof".to_vec()));
+        assert!(cache.put_checkpoint(&key, b"primary").unwrap());
+        assert_eq!(read(), Some(b"primary".to_vec()));
+    }
+
+    #[test]
+    fn malformed_primary_never_exposes_a_reserve_proof() {
+        let (_root, profile, _device, _account, cache) = fixture();
+        let key = publication_key(5);
+        assert!(cache.reserve_completed_publication(&key, b"old").unwrap());
+        profile
+            .database()
+            .transaction(|c| {
+                c.execute(
+                    "INSERT INTO opaque_checkpoints(key,value) VALUES(?1,'invalid')",
+                    [key.as_slice()],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(cache.get_checkpoint(&key).is_err());
+    }
+
+    #[test]
+    fn publication_reserve_move_rolls_back_on_accounting_failure() {
+        let (_root, profile, _device, _account, cache) = fixture();
+        let key = publication_key(1);
+        assert!(cache.reserve_completed_publication(&key, b"old").unwrap());
+        profile.database().transaction(|c| {
+            c.execute_batch("CREATE TEMP TRIGGER fail_move BEFORE UPDATE ON opaque_checkpoint_usage WHEN OLD.bucket='opaque_publication_reserve' BEGIN SELECT RAISE(ABORT,'injected'); END;")?;
+            Ok(())
+        }).unwrap();
+        assert!(cache.put_checkpoint(&key, b"new").is_err());
+        assert!(
+            profile
+                .database()
+                .read(|c| CHECKPOINTS.get_on(c, &key))
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(cache.get_checkpoint(&key).unwrap(), Some(b"old".to_vec()));
+        assert_eq!(
+            profile.database().read(|c| PUBLICATIONS.usage(c)).unwrap(),
+            (1, key.len() as i64 + 3)
+        );
+    }
+
+    #[test]
+    fn publication_refusal_scans_once_until_capacity_changes() {
+        let (_root, profile, _device, _account, cache) = fixture();
+        for n in 0u64..512 {
+            assert!(cache.put_checkpoint(&n.to_be_bytes(), b"receive").unwrap());
+        }
+        let scans = || {
+            profile
+                .database()
+                .read(|c| {
+                    Ok(c.prepare_cached(PROTECTED_USAGE_SQL)?
+                        .reset_status(rusqlite::StatementStatus::FullscanStep))
+                })
+                .unwrap()
+        };
+        assert!(!cache.put_checkpoint(&publication_key(0), b"first").unwrap());
+        assert!(scans() > 0);
+        for n in 1..16 {
+            assert!(!cache.put_checkpoint(&publication_key(n), b"later").unwrap());
+        }
+        assert_eq!(scans(), 0);
+        // Free a slot and fill it with a publication. Count pressure returns
+        // but that slot is now reclaimable, unlike the original 512 rows.
+        cache.remove_checkpoint(&0u64.to_be_bytes()).unwrap();
+        assert!(cache.put_checkpoint(&publication_key(16), b"new").unwrap());
+        assert!(cache.put_checkpoint(&publication_key(17), b"next").unwrap());
+        assert!(
+            cache
+                .get_checkpoint(&publication_key(16))
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            cache.get_checkpoint(&1u64.to_be_bytes()).unwrap(),
+            Some(b"receive".to_vec())
+        );
+        assert_eq!(
+            cache.get_checkpoint(&publication_key(17)).unwrap(),
+            Some(b"next".to_vec())
         );
     }
 
@@ -932,6 +1745,12 @@ mod tests {
         log.append_durable(event).unwrap();
         cache.remember(mailbox, &[(first, inner), (missing, EventId::new([5; 32]))]);
         cache.remember_session(mailbox, &[control]);
+        assert_eq!(
+            cache
+                .session_seen_selected(mailbox, &[first, control], &log)
+                .unwrap(),
+            HashSet::from([control])
+        );
         let selected = [first, control, missing];
         assert_eq!(
             cache

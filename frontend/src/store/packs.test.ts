@@ -2,6 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { strToU8, zipSync } from "fflate";
 import {
   createPacksStore,
+  PackRefreshError,
   type PackStorage,
   type PackScope,
   type StoredPack,
@@ -412,6 +413,29 @@ it("discards a pending lookup completed after the desktop session changes", asyn
   expect(await read).toEqual([]);
 });
 
+it("rejects artwork replaced by another window before catalog refresh", async () => {
+  const { parsePack } = await import("@/lib/pack");
+  const pack = parsePack(archive());
+  const { io } = memory();
+  const row = {
+    id: pack.id,
+    pack,
+    sequence: 1,
+    pending: false,
+    version: null,
+    archive: null,
+  };
+  io.catalog = vi.fn(async () => [row]);
+  io.get = vi.fn(async () => ({ ...row, sequence: 2 }));
+  const use = createPacksStore(io);
+  use.getState().setScope("owner", "account");
+  await use.getState().load();
+  expect(await use.getState().readPack(pack.id)).toBeUndefined();
+  row.sequence = 2;
+  await use.getState().load();
+  expect(await use.getState().readPack(pack.id)).toEqual(pack);
+});
+
 it("loads metadata without reading unrelated payloads and discards held reads after removal", async () => {
   const { parsePack } = await import("@/lib/pack");
   const pack = parsePack(archive());
@@ -656,6 +680,10 @@ it("publishes pending payloads one at a time from metadata and refreshes acknowl
   await store.install(archive("first.theme"));
   await store.install(archive("later.theme"));
   vi.mocked(io.get).mockClear();
+  io.pendingIds = vi.fn(async () => ["first.theme", "later.theme"]);
+  io.catalog = vi
+    .fn()
+    .mockRejectedValue(new Error("unexpected idle catalog scan"));
   const visited: string[] = [];
   await store.forEachPending(async (row) => {
     visited.push(row.id);
@@ -664,6 +692,8 @@ it("publishes pending payloads one at a time from metadata and refreshes acknowl
       await store.acknowledge(row.id, row.sequence, version);
   });
   expect(visited).toEqual(["first.theme", "later.theme"]);
+  expect(io.pendingIds).toHaveBeenCalledTimes(1);
+  expect(io.catalog).not.toHaveBeenCalled();
   expect(io.pending).not.toHaveBeenCalled();
   expect(store.linkedVersion("later.theme")).toEqual(version);
   expect(store.linkedVersion("first.theme")).toBeNull();
@@ -924,4 +954,66 @@ it("preserves source metadata only when linked bytes match the installed marketp
     ),
   ).resolves.toBe(true);
   expect(store.marketplaceOrigin(id)).toBeUndefined();
+});
+
+it("keeps the selected theme when another requested payload is missing", async () => {
+  const { io } = memory();
+  const use = createPacksStore(io);
+  const store = use.getState();
+  store.setScope("owner", "account");
+  await store.install(archive("first.theme"));
+  expect(await store.prepareTheme("first.theme")).toBe(true);
+  await store.install(archive("abandoned.theme"));
+  expect(await store.prepareTheme("abandoned.theme", () => false)).toBe(false);
+  expect(await store.prepareTheme("missing.theme")).toBe(false);
+  expect(use.getState().selectedTheme?.id).toBe("first.theme");
+  expect(use.getState().preparedThemeId).toBe("first.theme");
+});
+
+it("retries a failed post-install refresh without another write or crossing accounts", async () => {
+  const { io } = memory();
+  const use = createPacksStore(io);
+  const store = use.getState();
+  store.setScope("owner", "first");
+  await store.load();
+  await store.install(archive());
+  expect(use.getState().packs[0].id).toBe("test.library");
+  const update = vi.spyOn(io, "update");
+  vi.spyOn(io, "list").mockRejectedValueOnce(new Error("read unavailable"));
+  const result: unknown = await store
+    .install(archive())
+    .catch((error: unknown) => error);
+  expect(result).toBeInstanceOf(PackRefreshError);
+  if (!(result instanceof PackRefreshError)) throw result;
+  expect(use.getState().packs).toEqual([]);
+  expect(use.getState().loaded).toBe(false);
+  await store.load();
+  expect(use.getState().packs[0].id).toBe("test.library");
+  expect(update).toHaveBeenCalledOnce();
+  store.setScope("owner", "second");
+  await expect(result.retry()).rejects.toThrow();
+  expect(use.getState().packs).toEqual([]);
+});
+
+it("invalidates the stale catalog after another window replaces a pack", async () => {
+  const { io } = memory();
+  const first = createPacksStore(io).getState();
+  const second = createPacksStore(io).getState();
+  for (const store of [first, second]) store.setScope("owner", "account");
+  await first.load();
+  const expected = first.contentToken("test.library");
+  await second.install(archive("test.library", "Newer"));
+  await expect(
+    first.install(archive(), undefined, {
+      expected,
+      current: () => true,
+      origin: {
+        url: "https://market.example/catalog.json",
+        sha256: "a".repeat(64),
+      },
+    }),
+  ).rejects.toThrow("Installed pack or marketplace changed");
+  await first.load();
+  expect(first.contentToken("test.library")).not.toBe(expected);
+  expect((await first.readPack("test.library"))?.name).toBe("Newer");
 });

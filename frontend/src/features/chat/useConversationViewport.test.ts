@@ -205,51 +205,70 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it("restores the reading position after switching away and back", async () => {
-  await render("account:alice");
-  const scroller = container.firstElementChild as HTMLElement;
-  Object.defineProperties(scroller, {
-    scrollHeight: { value: 1000, configurable: true },
-    clientHeight: { value: 300, configurable: true },
-  });
-  scroller.scrollTop = 120;
-  viewport.stopRestoring();
-  await act(async () => {
-    viewport.rangeChanged(1);
-    viewport.atBottomStateChange(false);
-    viewport.onScroll({
-      currentTarget: scroller,
-    } as React.UIEvent<HTMLElement>);
-  });
-  expect(viewport.showJump).toBe(true);
+it.each([false, true])(
+  "restores the reading position after switching away and back, visiting search: %s",
+  async (search) => {
+    await render("account:alice");
+    const scroller = container.firstElementChild as HTMLElement;
+    Object.defineProperties(scroller, {
+      scrollHeight: { value: 1000, configurable: true },
+      clientHeight: { value: 300, configurable: true },
+    });
+    scroller.scrollTop = 120;
+    viewport.stopRestoring();
+    await act(async () => {
+      viewport.rangeChanged(1);
+      viewport.atBottomStateChange(false);
+      viewport.onScroll({
+        currentTarget: scroller,
+      } as React.UIEvent<HTMLElement>);
+    });
+    expect(viewport.showJump).toBe(true);
 
-  await render("account:bob");
-  scroller.scrollTop = 0;
-  await render("account:alice");
-  expect(viewport.initialIndex).toBe(0);
-  await nextAnimationFrame();
-  expect(scroller.scrollTop).toBe(120);
-  expect(viewport.showJump).toBe(true);
+    if (search) {
+      await render("account:alice", {
+        key: "account:alice",
+        request: 15,
+        reference: { kind: "account", target: "alice", message_id: "target" },
+        context: messages,
+      });
+      await nextAnimationFrame();
+      viewport.stopRestoring();
+      scroller.scrollTop = 450;
+      await act(async () =>
+        viewport.onScroll({
+          currentTarget: scroller,
+        } as React.UIEvent<HTMLElement>),
+      );
+    }
+    await render("account:bob");
+    scroller.scrollTop = 0;
+    await render("account:alice");
+    expect(viewport.initialIndex).toBe(0);
+    await nextAnimationFrame();
+    expect(scroller.scrollTop).toBe(120);
+    expect(viewport.showJump).toBe(true);
 
-  // A late virtual-list measurement must not replace the restored position.
-  await act(async () => viewport.atBottomStateChange(true));
-  expect(viewport.showJump).toBe(true);
-  scroller.scrollTop = 700;
-  await act(async () => {
-    viewport.onScroll({
-      currentTarget: scroller,
-    } as React.UIEvent<HTMLElement>);
-  });
-  expect(scroller.scrollTop).toBe(120);
-  viewport.stopRestoring();
-  scroller.scrollTop = 240;
-  await act(async () => {
-    viewport.onScroll({
-      currentTarget: scroller,
-    } as React.UIEvent<HTMLElement>);
-  });
-  expect(scroller.scrollTop).toBe(240);
-});
+    // A late virtual-list measurement must not replace the restored position.
+    await act(async () => viewport.atBottomStateChange(true));
+    expect(viewport.showJump).toBe(true);
+    scroller.scrollTop = 700;
+    await act(async () => {
+      viewport.onScroll({
+        currentTarget: scroller,
+      } as React.UIEvent<HTMLElement>);
+    });
+    expect(scroller.scrollTop).toBe(120);
+    viewport.stopRestoring();
+    scroller.scrollTop = 240;
+    await act(async () => {
+      viewport.onScroll({
+        currentTarget: scroller,
+      } as React.UIEvent<HTMLElement>);
+    });
+    expect(scroller.scrollTop).toBe(240);
+  },
+);
 
 it("shows the jump button from the measured scroll position despite a stale bottom callback", async () => {
   await render("account:alice");
@@ -774,6 +793,34 @@ it("initializes the virtual list at the selected canonical search identity", asy
   expect(viewport.initialIndex).toBe(0);
 });
 
+it.each([false, true])(
+  "recovers a measured search row once unless the reader intervenes (input=%s)",
+  async (input) => {
+    await render("account:alice", {
+      key: "account:alice",
+      request: 1,
+      reference: { kind: "account", target: "alice", message_id: "target" },
+      context: messages,
+    });
+    const scrollToIndex = vi.fn();
+    viewport.virtuosoRef.current = {
+      scrollToIndex,
+    } as unknown as VirtuosoHandle;
+    await nextAnimationFrame();
+    expect(scrollToIndex).toHaveBeenCalledTimes(1);
+    viewport.rangeChanged(0, 1);
+    if (input) await act(async () => viewport.stopRestoring());
+    viewport.rangeChanged(0, 0);
+    viewport.rangeChanged(0, 0);
+    expect(scrollToIndex).toHaveBeenCalledTimes(input ? 1 : 2);
+    expect(scrollToIndex).toHaveBeenLastCalledWith({
+      index: 1,
+      align: "center",
+      behavior: "auto",
+    });
+  },
+);
+
 it("does not follow the live edge while exact search context is being measured", async () => {
   await render("account:alice", {
     key: "account:alice",
@@ -858,7 +905,10 @@ it("keeps the reading position when a wheel step and a row correction move in op
       top: rowDocumentTop - scroller.scrollTop,
       bottom: rowDocumentTop + 300 - scroller.scrollTop,
     }) as DOMRect;
-  scroller.append(row);
+  const list = document.createElement("div");
+  list.dataset.testid = "virtuoso-item-list";
+  list.append(row);
+  scroller.append(list);
   const wheel = async (deltaY: number) =>
     act(async () => {
       scroller.dispatchEvent(
@@ -878,8 +928,20 @@ it("keeps the reading position when a wheel step and a row correction move in op
   expect(row.getBoundingClientRect().top).toBe(0);
   await wheel(-60);
   expect(row.getBoundingClientRect().top).toBe(60);
+  // WebKit can paint a newly mounted predecessor before another scroll
+  // event. Preserve the reader even if total list height stays unchanged.
+  await act(async () => {
+    rowDocumentTop -= 19;
+    list.prepend(document.createElement("div"));
+  });
+  expect(row.getBoundingClientRect().top).toBe(60);
   await wheel(40);
   expect(row.getBoundingClientRect().top).toBe(20);
+  await act(async () => {
+    rowDocumentTop -= 5;
+    list.firstElementChild!.remove();
+  });
+  expect(row.getBoundingClientRect().top).toBe(15);
 });
 
 it("does not reverse the latest wheel movement when scrolling stops after row correction", async () => {

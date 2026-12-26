@@ -43,6 +43,8 @@ async function click(text: string) {
     (item) => item.textContent === text,
   );
   expect(button, text).toBeDefined();
+  const details = button!.closest("details");
+  if (details && !details.open) details.open = true;
   await act(async () => button!.click());
 }
 it("explains denied authorization inline and opens settings only after clicking", async () => {
@@ -51,6 +53,10 @@ it("explains denied authorization inline and opens settings only after clicking"
   expect(host.textContent).toContain(
     "Notifications are blocked in system settings",
   );
+  expect(host.querySelector("details")?.open).toBe(false);
+  expect(
+    [...host.querySelectorAll("button")].filter((b) => !b.closest("details")),
+  ).toHaveLength(1);
   expect(mocks.openSettings).not.toHaveBeenCalled();
   await click("Open system settings");
   expect(mocks.openSettings).toHaveBeenCalledOnce();

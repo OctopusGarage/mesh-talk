@@ -1,4 +1,12 @@
-import { useEffect, useState } from "react";
+import { AppSelect } from "@/components/ui/app-select";
+import {
+  useEffectEvent,
+  useEffect,
+  useState,
+  useId,
+  useRef,
+  useLayoutEffect,
+} from "react";
 import { useAuth } from "@/store/auth";
 import { useChat } from "@/store/chat";
 import { deviceSettings } from "@/lib/api/deviceSettings";
@@ -10,11 +18,25 @@ import { SELECT_CLASS, SettingsRow } from "./primitives";
 import type { SettingsController } from "./useSettingsController";
 export function FileSettings({
   controller: c,
+  limitDraft,
+  onLimitDraft,
+  onLimitSaving,
 }: {
   controller: SettingsController;
+  limitDraft?: string;
+  onLimitSaving?: (saving: boolean) => void;
+  onLimitDraft?: (value: string | undefined) => void;
 }) {
   const { t } = useTranslation();
   const s = c.settings;
+  const folderButton = useRef<HTMLButtonElement>(null);
+  const restoreFolder = useRef(false);
+  useLayoutEffect(() => {
+    if (!restoreFolder.current || c.saving || c.choosingFolder) return;
+    restoreFolder.current = false;
+    if (document.activeElement === document.body)
+      folderButton.current?.focus({ preventScroll: true });
+  }, [c.saving, c.choosingFolder]);
   const owner = useAuth((state) => state.user?.id);
   const device = useChat((state) => state.myId);
   return (
@@ -26,6 +48,9 @@ export function FileSettings({
       {owner && device && (
         <PersonalDownloadLimit
           key={owner + ":" + device}
+          initialDraft={limitDraft}
+          onDraft={onLimitDraft}
+          onSaving={onLimitSaving}
           owner={owner}
           device={device}
         />
@@ -42,9 +67,18 @@ export function FileSettings({
                   ? "settings.downloadFolderSet"
                   : "settings.downloadFolderDesc",
               )}
+              {c.saving && c.savingCategory === "files" && (
+                <span role="status">{t("settings.savingFolder")}</span>
+              )}
+              {c.savedCategory === "files" &&
+                !c.saving &&
+                !c.loadError &&
+                !c.errors?.files && (
+                  <span role="status"> · {t("settings.saved")}</span>
+                )}
               {s.download_dir && (
                 <p
-                  className="mt-1 break-all font-mono text-[11px]"
+                  className="mt-1 whitespace-pre-wrap break-all font-mono text-[11px]"
                   title={s.download_dir}
                 >
                   {s.download_dir}
@@ -57,8 +91,18 @@ export function FileSettings({
               id="setting-download-folder"
               variant="secondary"
               size="sm"
-              disabled={c.saving}
-              onClick={() => void c.chooseDownloadDir()}
+              aria-label={t(
+                s.download_dir
+                  ? "settings.changeDownloadFolder"
+                  : "settings.chooseFolder",
+              )}
+              disabled={c.saving || c.choosingFolder}
+              aria-busy={c.choosingFolder}
+              ref={folderButton}
+              onClick={() => {
+                restoreFolder.current = true;
+                void c.chooseDownloadDir();
+              }}
             >
               {t(
                 s.download_dir
@@ -73,14 +117,33 @@ export function FileSettings({
   );
 }
 
+// Retiring the settings page does not cancel an accepted native write.
+const limitWrites = new Map<string, Promise<number | null>>();
+
 export function PersonalDownloadLimit({
   owner,
   device,
+  initialDraft,
+  onDraft,
+  onSaving,
 }: {
+  initialDraft?: string;
+  onSaving?: (saving: boolean) => void;
+  onDraft?: (value: string | undefined) => void;
   owner: string;
   device: string;
 }) {
   const { t } = useTranslation();
+  const key = JSON.stringify([owner, device]);
+  const restore = useRef(initialDraft);
+  const clearSavedDraft = useEffectEvent(() => onDraft?.(undefined));
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const [limit, set] = useState<number | null>();
   const [custom, customize] = useState(false);
   const [draft, edit] = useState("");
@@ -89,13 +152,24 @@ export function PersonalDownloadLimit({
   const [attempt, retry] = useState(0);
   useEffect(() => {
     let active = true;
-    void deviceSettings(owner, device)
-      .downloadLimit()
+    const read = () => deviceSettings(owner, device).downloadLimit();
+    const pending = limitWrites.get(key);
+    void (pending ? pending.then(read, read) : read())
       .then((value) => {
         if (!active) return;
+        if (
+          restore.current !== undefined &&
+          String(value) === restore.current
+        ) {
+          restore.current = undefined;
+          clearSavedDraft();
+        }
         set(value);
-        customize(value !== null && ![0, 10, 50, 100].includes(value));
-        edit(String(value ?? 50));
+        customize(
+          restore.current !== undefined ||
+            (value !== null && ![0, 10, 50, 100].includes(value)),
+        );
+        edit(restore.current ?? String(value || 50));
       })
       .catch(() => {
         if (active) fail(true);
@@ -103,28 +177,67 @@ export function PersonalDownloadLimit({
     return () => {
       active = false;
     };
-  }, [owner, device, attempt]);
-  async function save(next: number | null) {
+  }, [owner, device, attempt, key]);
+  const returnToLimit = useRef(false);
+  useLayoutEffect(() => {
+    if (busy || !returnToLimit.current) return;
+    returnToLimit.current = false;
+    if (document.activeElement === document.body)
+      document.getElementById("setting-personal-download-limit")?.focus();
+  }, [busy, custom]);
+  async function save(next: number | null, fromEditor = false) {
     work(true);
+    onSaving?.(true);
     fail(false);
     try {
-      set(await deviceSettings(owner, device).setDownloadLimit(next));
-      customize(next !== null && ![0, 10, 50, 100].includes(next));
+      const write = deviceSettings(owner, device).setDownloadLimit(next);
+      limitWrites.set(key, write);
+      const saved = await write.finally(() => {
+        if (limitWrites.get(key) === write) limitWrites.delete(key);
+      });
+      if (!mounted.current) return;
+      if (fromEditor || String(saved) === draft) onDraft?.(undefined);
+      set(saved);
+      const preset = saved === null || [0, 10, 50, 100].includes(saved);
+      returnToLimit.current = custom && preset;
+      customize(!preset);
     } catch {
       fail(true);
     } finally {
       work(false);
+      onSaving?.(false);
     }
   }
   const n = Number(draft);
+  const invalid = !Number.isInteger(n) || n < 1 || n > 1048576;
+  const hint = useId();
   return (
     <>
       <SettingsRow
         id="setting-personal-download-limit"
         title={t("deviceSettings.limit")}
-        desc={t("deviceSettings.limitHint")}
+        desc={
+          <>
+            {t("deviceSettings.limitHint")}
+            {busy && (
+              <span role="status">{t("deviceSettings.savingLimit")}</span>
+            )}
+            {custom && limit !== undefined && (
+              <span role="status" className="block">
+                {t("deviceSettings.savedLimit", {
+                  limit:
+                    limit === null
+                      ? t("deviceSettings.all")
+                      : limit === 0
+                        ? t("deviceSettings.never")
+                        : limit + " MiB",
+                })}
+              </span>
+            )}
+          </>
+        }
         control={
-          <select
+          <AppSelect
             id="setting-personal-download-limit"
             className={SELECT_CLASS}
             disabled={busy || limit === undefined}
@@ -138,13 +251,14 @@ export function PersonalDownloadLimit({
             onChange={(e) => {
               const v = e.target.value;
               if (v === "custom") {
-                edit(String(limit || 50));
                 customize(true);
               } else void save(v === "all" ? null : Number(v));
             }}
           >
             {limit === undefined && (
-              <option value="loading">{t("common.loading")}</option>
+              <option value="loading">
+                {t(failed ? "common.loadFailed" : "common.loading")}
+              </option>
             )}
             <option value="0">{t("deviceSettings.never")}</option>
             {[10, 50, 100].map((n) => (
@@ -154,12 +268,14 @@ export function PersonalDownloadLimit({
             ))}
             <option value="all">{t("deviceSettings.all")}</option>
             <option value="custom">{t("deviceSettings.custom")}</option>
-          </select>
+          </AppSelect>
         }
       />
       {custom && (
-        <div className="flex items-center justify-end gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
           <input
+            aria-invalid={invalid}
+            aria-describedby={invalid ? hint : undefined}
             type="number"
             aria-label={t("deviceSettings.custom")}
             className={SELECT_CLASS}
@@ -167,28 +283,66 @@ export function PersonalDownloadLimit({
             min={1}
             max={1048576}
             value={draft}
-            onChange={(e) => edit(e.target.value)}
+            onChange={(e) => {
+              edit(e.target.value);
+              onDraft?.(
+                e.target.value === String(limit) ? undefined : e.target.value,
+              );
+            }}
           />{" "}
           MiB
           <Button
             type="button"
             size="sm"
-            disabled={
-              busy ||
-              !Number.isInteger(n) ||
-              n < 1 ||
-              n > 1048576 ||
-              n === limit
-            }
-            onClick={() => void save(n)}
+            disabled={busy || invalid || n === limit}
+            onClick={() => void save(n, true)}
           >
             {t("common.save")}
           </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={busy}
+            onClick={() => {
+              onDraft?.(undefined);
+              edit(String(limit || 50));
+              customize(limit != null && ![0, 10, 50, 100].includes(limit));
+              fail(false);
+              document
+                .getElementById("setting-personal-download-limit")
+                ?.focus();
+            }}
+          >
+            {t("common.cancel")}
+          </Button>
+          {invalid && (
+            <span
+              id={hint}
+              className="w-full text-end text-xs text-destructive"
+              role="status"
+            >
+              {t("deviceSettings.limitRange")}
+            </span>
+          )}
         </div>
       )}
       {failed && (
         <p role="alert" className="text-xs text-destructive">
-          {t("deviceSettings.error")}{" "}
+          {t(
+            limit === undefined ? "common.loadFailed" : "deviceSettings.error",
+          )}{" "}
+          {limit !== undefined && (
+            <span>
+              {t("deviceSettings.currentLimit", {
+                value:
+                  limit === null
+                    ? t("deviceSettings.all")
+                    : limit === 0
+                      ? t("deviceSettings.never")
+                      : `${limit} MiB`,
+              })}
+            </span>
+          )}
           {limit === undefined && (
             <button
               type="button"

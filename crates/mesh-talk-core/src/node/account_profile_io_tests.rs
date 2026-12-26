@@ -787,6 +787,39 @@ async fn publishing_profile_projects_newer_sibling_profile_pulled_in_same_round(
 }
 
 #[test]
+fn publication_avatar_reuses_exact_projection_and_repairs_conflicts() {
+    let dir = tempfile::tempdir().unwrap();
+    let account = Account::generate();
+    let node = open(dir.path(), &account);
+    let card = |revision, avatar| {
+        AccountProfile::new(&account, revision, "Alice".into(), String::new(), avatar)
+    };
+    let current = card(42, Some(vec![1, 2, 3]));
+    assert!(
+        node.account_profiles
+            .receive_account_profile(&current)
+            .unwrap()
+    );
+    let projected = node.account_profiles.current().unwrap();
+    let before = crate::node::profile::AVATAR_SIGNATURES.get();
+    for input in [&current, &card(41, None)] {
+        assert_eq!(node.publication_avatar(input).encode(), projected.encode());
+    }
+    assert_eq!(crate::node::profile::AVATAR_SIGNATURES.get(), before);
+    for input in [
+        card(42, None),
+        card(42, Some(vec![4])),
+        card(43, current.avatar.clone()),
+    ] {
+        let repaired = node.publication_avatar(&input);
+        assert_eq!(repaired.avatar, input.avatar);
+        assert_eq!(repaired.updated_at, input.revision);
+        assert!(repaired.verify());
+    }
+    assert_eq!(crate::node::profile::AVATAR_SIGNATURES.get(), before + 3);
+}
+
+#[test]
 fn unchanged_profile_publication_reuses_retained_events_across_retries_and_reopen() {
     let dir = tempfile::tempdir().unwrap();
     let account = Account::generate();
@@ -836,12 +869,18 @@ fn unchanged_profile_publication_reuses_retained_events_across_retries_and_reope
         .unwrap()
         .source_revision()
         .unwrap();
+    let signatures = crate::node::profile::AVATAR_SIGNATURES.get();
     for _ in 0..8 {
         assert_eq!(
             node.prepare_current_profile_delivery(&peer).unwrap(),
             Some(conversation)
         );
     }
+    assert_eq!(
+        crate::node::profile::AVATAR_SIGNATURES.get(),
+        signatures,
+        "unchanged retries must reuse the existing signed avatar projection"
+    );
     assert_eq!(
         node.log
             .lock()
@@ -1039,26 +1078,64 @@ fn profile_publication_reuse_rejects_message_parents_when_independent_is_require
         crate::node::conversation::dm_conversation_id(&node.identity.public(), &peer.public);
     node.append_event(conversation, crate::eventlog::EventKind::Message, vec![1])
         .unwrap();
-    node.prepare_current_profile_delivery(&peer)
-        .unwrap()
-        .unwrap();
     let wire = node
         .account_profile(&account.account_id())
         .unwrap()
         .unwrap()
         .encode();
     let key = node.profile_publication_key(&peer.public, &wire, None);
-    let log = node.log.lock().unwrap();
+    // Recreate a legacy publication. Current writers already omit message parents.
+    let mut log = node.log.lock().unwrap();
+    let (parents, lamport) = log.prepare(&conversation).unwrap();
+    let legacy = crate::eventlog::event::Event::new(
+        &node.identity,
+        conversation,
+        2,
+        parents,
+        lamport,
+        1,
+        crate::eventlog::EventKind::Profile,
+        crate::dm::seal(&node.identity, &peer.public.x25519_pub, &wire).unwrap(),
+    );
+    log.append_profile_publication(legacy, &key).unwrap();
+    use crate::node::profile_io::ProfilePublicationLookup as Lookup;
+    assert!(matches!(
+        node.retained_profile_publication(&log, &key, conversation, None, false)
+            .unwrap(),
+        Lookup::Retained(2, _)
+    ));
+    assert!(matches!(
+        node.retained_profile_publication(&log, &key, conversation, None, true)
+            .unwrap(),
+        Lookup::Mismatch
+    ));
+    assert!(matches!(
+        node.retained_profile_publication(&log, &[0; 32], conversation, None, true)
+            .unwrap(),
+        Lookup::NoHint
+    ));
+    let id = log.profile_publication_id(&key).unwrap().unwrap();
+    log.fail_read_for(Some(id));
     assert!(
         node.retained_profile_publication(&log, &key, conversation, None, false)
-            .unwrap()
-            .is_some()
+            .is_err()
     );
-    assert!(
-        node.retained_profile_publication(&log, &key, conversation, None, true)
-            .unwrap()
-            .is_none()
-    );
+    log.fail_read_for(None);
+    node.storage
+        .database()
+        .transaction(|c| {
+            c.execute(
+                "UPDATE profile_publication_hints SET event_id=zeroblob(32)",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    assert!(matches!(
+        node.retained_profile_publication(&log, &key, conversation, None, false)
+            .unwrap(),
+        Lookup::OriginalMissing
+    ));
 }
 
 #[test]

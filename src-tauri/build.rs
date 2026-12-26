@@ -1,4 +1,15 @@
+#[cfg(target_os = "macos")]
+#[path = "macos/build_translation.rs"]
+mod build_translation;
 fn main() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        println!("cargo:rerun-if-changed=windows/LinkedInput.c");
+        cc::Build::new()
+            .file("windows/LinkedInput.c")
+            .compile("mesh_linked_input");
+        println!("cargo:rustc-link-lib=wtsapi32");
+        println!("cargo:rustc-link-lib=user32");
+    }
     #[cfg(target_os = "macos")]
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         // Size optimization leaves Rust generic and nested names in the export table.
@@ -10,10 +21,20 @@ fn main() {
                 println!("cargo:rustc-link-arg-bin=mesh-talk=-Wl,-unexported_symbol,{prefix}*");
             }
         }
+        build_translation::build();
         println!("cargo:rerun-if-changed=macos/MediaPicker.m");
+        println!("cargo:rerun-if-changed=macos/LinkedInput.m");
+        println!("cargo:rerun-if-changed=macos/LinkedDesktop.m");
+        println!("cargo:rerun-if-changed=macos/SelectionOverlay.m");
+        println!("cargo:rerun-if-changed=macos/PermissionGuide.m");
+        println!("cargo:rustc-link-arg=-Wl,-weak_framework,ScreenCaptureKit");
         let mut picker = cc::Build::new();
         picker
             .file("macos/MediaPicker.m")
+            .file("macos/LinkedInput.m")
+            .file("macos/LinkedDesktop.m")
+            .file("macos/SelectionOverlay.m")
+            .file("macos/PermissionGuide.m")
             .flag("-fobjc-arc")
             .flag("-fblocks")
             .compile("mesh_media_picker");
@@ -35,7 +56,15 @@ fn main() {
             "missing Clang runtime: {path}"
         );
         println!("cargo:rustc-link-arg={path}");
-        for framework in ["Photos", "ImageIO", "AVFoundation"] {
+        for framework in [
+            "Photos",
+            "ImageIO",
+            "AVFoundation",
+            "Speech",
+            "QuartzCore",
+            "ApplicationServices",
+            "Carbon",
+        ] {
             println!("cargo:rustc-link-lib=framework={framework}");
         }
         // PhotosUI is optional on older deployment targets.

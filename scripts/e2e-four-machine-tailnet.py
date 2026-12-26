@@ -10,14 +10,12 @@ Build the arm64, x86_64 macOS, and Windows GNU debug CLI binaries with
 --features fast-test-kdf before running this script. Then run
 `python3 scripts/e2e-four-machine-tailnet.py` from this checkout. The script
 uses SSH aliases mac2015/windows10 and reaches mac-mini through mac2015.
-Set `MESH_TALK_E2E_FEDERATION=1` to use mutual relay federation instead of
-the legacy gateway. `MESH_TALK_E2E_BASE_PORT` chooses a fixed test port range.
+Temporary relays use mutual federation pins. `MESH_TALK_E2E_BASE_PORT` chooses a fixed test port range.
 Set `MESH_TALK_E2E_INSTALLED_RELAYS=1` to test the installed mac2015 and
 mac-mini services. Their pinned IDs can be overridden with
 `MESH_TALK_E2E_MAC2015_RELAY_ID` and `MESH_TALK_E2E_MACMINI_RELAY_ID`.
 `MESH_TALK_E2E_MAC2015_SSH` overrides the SSH alias when `.local` DNS fails.
-Federation modes always verify consented cross-relay file bytes and SHA-256.
-`MESH_TALK_E2E_BRIDGE_FILE=1` also enables that check in legacy gateway mode.
+Both modes require cross-site group delivery and consented file SHA-256.
 """
 
 import base64
@@ -102,7 +100,6 @@ def probe_until(node, fingerprint, endpoint):
 
 def run():
     installed = os.environ.get("MESH_TALK_E2E_INSTALLED_RELAYS") == "1"
-    federated = installed or os.environ.get("MESH_TALK_E2E_FEDERATION") == "1"
     for binary in (TAILNET.LOCAL_BINARY, INTEL, WINDOWS):
         if not binary.is_file():
             raise SystemExit(f"Build the test binary first: {binary}")
@@ -185,17 +182,15 @@ def run():
                 f.stop()
                 stop_remote(MAC2015, e_dir, "E")
                 stop_remote(MACMINI, f_dir, "F")
-                e_link = (("--federation-peer", f"{f_id}@{f_ip}:{f_udp}") if federated
-                          else ("--bridge-peer", f"{f_ip}:{f_udp}", "--bridge-peer-id", f_id))
+                e_link = ("--federation-peer", f"{f_id}@{f_ip}:{f_udp}")
                 e = remote(MAC2015, e_dir, "E", e_udp, e_tcp, ("--post-office", "--bridge", *e_link))
                 identity(e, "post-office")
-                f_link = (("--federation-peer", f"{e_id}@{e_ip}:{e_udp}") if federated
-                          else ("--bridge-peer", f"{e_ip}:{e_udp}", "--bridge-peer-id", e_id))
+                f_link = ("--federation-peer", f"{e_id}@{e_ip}:{e_udp}")
                 f = remote(MACMINI, f_dir, "F", f_udp, f_tcp, ("--post-office", "--bridge", *f_link))
                 identity(f, "post-office")
 
-            e_preference = ("--bridge-hub-id", e_id) if installed else ()
-            f_preference = ("--bridge-hub-id", f_id) if installed else ()
+            e_preference = ("--bridge-hub-id", e_id)
+            f_preference = ("--bridge-hub-id", f_id)
             a_dir = Path(local_dir) / "A"
             a_dir.mkdir()
             a = TAILNET.Node("A", [str(TAILNET.LOCAL_BINARY), "--keystore",
@@ -253,13 +248,8 @@ def run():
                 for _, _, other in clients:
                     if other != own:
                         peer(node, other)
-                if federated:
-                    peer(node, e_id if name in ("A", "B") else f_id)
-                    print(f"PASS: {name} discovered all three clients and its local relay", flush=True)
-                else:
-                    peer(node, e_id)
-                    peer(node, f_id)
-                    print(f"PASS: {name} discovered all three clients and both relays", flush=True)
+                peer(node, e_id if name in ("A", "B") else f_id)
+                print(f"PASS: {name} discovered all three clients and its local relay", flush=True)
 
             for source_name, source, source_id in clients:
                 for target_name, target, target_id in clients:
@@ -272,46 +262,41 @@ def run():
                     print(f"PASS: {source_name} -> {target_name} encrypted DM", flush=True)
             print("PASS: all 12 directed encrypted DMs on four physical machines", flush=True)
 
-            if federated:
-                a.send(f"/channel-new federation-{base} {b_id[:8]} {c_id[:8]} {d_id[:8]}")
-                group = a.expect(lambda line: re.match(r"^channel [0-9a-f]{64} created$", line), 90)
-                group_id = group.split()[1]
-                for sender_name, sender, sender_id in (("A", a, a_id), ("C", c, c_id)):
-                    token = f"federated-group-{sender_name}-{base}"
-                    sender.send(f"/channel-msg {group_id[:8]} {token}")
-                    for target_name, target, target_id in clients:
-                        if target_id == sender_id:
-                            continue
-                        target.expect(
-                            lambda line, token=token, sender_id=sender_id: line.startswith(
-                                f"channel {group_id} from {sender_id}:") and token in line,
-                            90,
-                        )
-                    print(f"PASS: {sender_name} group event reached all three members", flush=True)
+            a.send(f"/channel-new federation-{base} {b_id[:8]} {c_id[:8]} {d_id[:8]}")
+            group = a.expect(lambda line: re.match(r"^channel [0-9a-f]{64} created$", line), 90)
+            group_id = group.split()[1]
+            for sender_name, sender, sender_id in (("A", a, a_id), ("C", c, c_id)):
+                token = f"federated-group-{sender_name}-{base}"
+                sender.send(f"/channel-msg {group_id[:8]} {token}")
+                for target_name, target, target_id in clients:
+                    if target_id == sender_id:
+                        continue
+                    target.expect(
+                        lambda line, token=token, sender_id=sender_id: line.startswith(
+                            f"channel {group_id} from {sender_id}:") and token in line,
+                        90,
+                    )
+                print(f"PASS: {sender_name} group event reached all three members", flush=True)
 
             payload = os.urandom(4096)
             fixture = Path(local_dir) / "bridge-file.bin"
             fixture.write_bytes(payload)
             bridge_file_error = None
-            if not federated and os.environ.get("MESH_TALK_E2E_BRIDGE_FILE") != "1":
-                print("SKIP: optional legacy gateway file check; set MESH_TALK_E2E_BRIDGE_FILE=1",
-                      flush=True)
-            else:
-                try:
-                    a.send(f"/sendfile {c_id[:8]} {fixture}")
-                    offer = c.expect(lambda line: line.startswith(f"file offer from {a_id}:"), 90)
-                    file_id = re.search(r" id ([0-9a-f]{64})", offer).group(1)
-                    c.send(f"/receive {file_id}")
-                    saved = c.expect(lambda line: line.startswith(f"file from {a_id}:")
-                                     and " saved " in line, 120)
-                    saved_path = saved.split(" saved ", 1)[1]
-                    actual = macmini(f"shasum -a 256 {shlex.quote(saved_path)}").split()[0]
-                    if actual != hashlib.sha256(payload).hexdigest():
-                        raise AssertionError("A-to-C cross-relay file SHA-256 mismatch")
-                    print("PASS: A -> C consented file bytes crossed both relays", flush=True)
-                except (AssertionError, AttributeError, IndexError) as error:
-                    bridge_file_error = error
-                    print(f"FAIL: A -> C cross-relay file bytes: {error}", flush=True)
+            try:
+                a.send(f"/sendfile {c_id[:8]} {fixture}")
+                offer = c.expect(lambda line: line.startswith(f"file offer from {a_id}:"), 90)
+                file_id = re.search(r" id ([0-9a-f]{64})", offer).group(1)
+                c.send(f"/receive {file_id}")
+                saved = c.expect(lambda line: line.startswith(f"file from {a_id}:")
+                                 and " saved " in line, 120)
+                saved_path = saved.split(" saved ", 1)[1]
+                actual = macmini(f"shasum -a 256 {shlex.quote(saved_path)}").split()[0]
+                if actual != hashlib.sha256(payload).hexdigest():
+                    raise AssertionError("A-to-C cross-relay file SHA-256 mismatch")
+                print("PASS: A -> C consented file bytes crossed both relays", flush=True)
+            except (AssertionError, AttributeError, IndexError) as error:
+                bridge_file_error = error
+                print(f"FAIL: A -> C cross-relay file bytes: {error}", flush=True)
 
             p = remote(MAC2015, e_dir, "P", base + 14, base + 16)
             p_id = identity(p, "node")

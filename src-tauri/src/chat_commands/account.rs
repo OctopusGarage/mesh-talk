@@ -1,3 +1,4 @@
+mod phone_certificate;
 use super::{NodeState, PeerInfo};
 use crate::{commands::CommandError, runtime_admission::RuntimeAdmission, state::AppState};
 use serde::Serialize;
@@ -144,6 +145,46 @@ async fn prepare_linking_sync(
             .await?;
     }
     Ok(())
+}
+
+#[tauri::command]
+pub async fn start_phone_linking(
+    app: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+    password: Option<String>,
+) -> Result<String, CommandError> {
+    let admission = RuntimeAdmission::capture_current(&app, &state)?
+        .verify_identity(password, "link a phone to Mesh Talk")
+        .await?;
+    let unavailable = || {
+        CommandError::Validation(
+            "Phone gateway unavailable. Configure the desktop HTTPS gateway first.".into(),
+        )
+    };
+    let gateway = admission
+        .with_runtime(|rt| rt.phone_gateway_origin().ok_or_else(unavailable))
+        .await?;
+    // No session guard across network I/O. Start the invitation lifetime only afterwards.
+    let hint = phone_certificate::inspect(&gateway).await;
+    admission
+        .with_runtime(|rt| {
+            if rt.phone_gateway_origin().as_ref() != Some(&gateway) {
+                return Err(unavailable());
+            }
+            let invitation = rt.phone_invitation().ok_or_else(unavailable)?;
+            let mut url = format!("{invitation}&tls={hint}");
+            if let Some(root) = rt.phone_gateway_root() {
+                use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+                use sha2::{Digest, Sha256};
+                let fingerprint = hex::encode(Sha256::digest(&root));
+                url.push_str(&format!(
+                    "&ca={fingerprint}.{}",
+                    URL_SAFE_NO_PAD.encode(&root)
+                ));
+            }
+            Ok(url)
+        })
+        .await
 }
 
 #[tauri::command]

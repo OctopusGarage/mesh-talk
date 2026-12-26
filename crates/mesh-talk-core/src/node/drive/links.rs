@@ -94,11 +94,14 @@ impl Node {
             .filter(|p| !p.post_office)
             .and_then(|p| p.account_id)
             .ok_or_else(bad)?;
-        self.download_request(
-            &source,
-            device,
-            Request::Link(id.into(), secret.into()),
+        self.download_sources(
+            std::iter::once((
+                source,
+                device.to_owned(),
+                Request::Link(id.into(), secret.into()),
+            )),
             path,
+            None,
             guard,
         )
         .await

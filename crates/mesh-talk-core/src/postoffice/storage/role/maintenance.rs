@@ -167,6 +167,7 @@ impl IndexedRelayState {
             return Err(LogError::InvalidPageBudget);
         }
         let started = Instant::now();
+        let mut selected_expiry = false;
         let mut p=self.policy_transaction(now,|c,cutoff|{
             let reserved = self.notice_pressure_on(c)?;
             let mut p=RelayMaintenanceProgress::default();
@@ -181,6 +182,7 @@ impl IndexedRelayState {
             }else{
                 p.examined+=1;
                 let mut candidate=self.expired_on(c,cutoff,now)?;
+                selected_expiry = candidate.is_some();
                 if candidate.is_none() && self.drain_on(c)? && !self.limits.at_base(self.repository.domain_charge_on(c)?,reserved) {
                     p.examined+=1;
                     candidate=self.lru_on(c)?;
@@ -220,6 +222,19 @@ impl IndexedRelayState {
             Ok(p)
         })?;
         p.transaction_latency = Some(started.elapsed());
+        // Publish only after the policy transaction (including its commit) succeeded.
+        if let Some(counts) = &self.counters {
+            if p.selected_scopes != 0 {
+                RelayCounters::increment(if selected_expiry {
+                    &counts.expired
+                } else {
+                    &counts.pressure
+                });
+            }
+            if p.reclaim.as_ref().is_some_and(|progress| progress.complete) {
+                RelayCounters::increment(&counts.retired);
+            }
+        }
         Ok(p)
     }
 }

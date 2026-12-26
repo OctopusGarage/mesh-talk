@@ -1,3 +1,4 @@
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { FavoriteAttachment } from "./FavoriteAttachment";
 import { FavoritePages, FILE_PAGE } from "./FavoritePages";
 import { FavoriteProgress } from "./FavoriteProgress";
@@ -67,12 +68,40 @@ export function FavoriteEditor({
   const [metadata, setMetadata] = useState<FavoriteMetadata>(
     draft.existing?.metadata ?? { title: "", description: "", notes: {} },
   );
+  const saveButton = useRef<HTMLButtonElement>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (
+      error &&
+      !saving &&
+      (!document.activeElement || document.activeElement === document.body)
+    )
+      saveButton.current?.focus();
+  }, [error, saving]);
+  const [replaceSaved, setReplaceSaved] = useState(false);
   const [alreadySaved, setAlreadySaved] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const requestClose = () => {
+    if (saving) return;
+    if (
+      JSON.stringify(metadata) !==
+      JSON.stringify(
+        draft.existing?.metadata ?? { title: "", description: "", notes: {} },
+      )
+    )
+      setConfirmDiscard(true);
+    else onClose();
+  };
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (saving || !lease.current()) return;
+    if (
+      saving ||
+      confirmDiscard ||
+      !lease.current() ||
+      (alreadySaved && !replaceSaved)
+    )
+      return;
     setSaving(true);
     setError(null);
     try {
@@ -85,8 +114,7 @@ export function FavoriteEditor({
         JSON.stringify(result.metadata) !== JSON.stringify(metadata)
       ) {
         setExisting(result);
-        // Preserve newly typed remarks on a concurrent duplicate. The next
-        // explicit Save edits that item's existing revision with this draft.
+        // Compare the saved revision with the unsent draft before allowing replacement.
         setAlreadySaved(true);
       } else if (!existing && result.messages.some((message) => message.file)) {
         setReceipt(result);
@@ -143,15 +171,20 @@ export function FavoriteEditor({
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !saving) onClose();
+        if (!open) requestClose();
       }}
     >
-      <DialogContent className="max-w-2xl" data-testid="favorite-editor">
+      <DialogContent
+        closeDisabled={saving}
+        className="max-w-2xl"
+        data-testid="favorite-editor"
+      >
         <DialogHeader>
           <DialogTitle>
             {t(existing ? "messageFavorites.edit" : "messageFavorites.add")}
           </DialogTitle>
           <DialogDescription>
+            {existing && <>{t("messageFavorites.savedCopy")} · </>}
             {t("messageFavorites.editorHint", { count: draft.messages.length })}
           </DialogDescription>
         </DialogHeader>
@@ -160,6 +193,38 @@ export function FavoriteEditor({
           className="flex min-h-0 flex-col gap-4"
         >
           <div className="max-h-[60dvh] space-y-4 overflow-y-auto px-0.5">
+            {alreadySaved && existing && (
+              <section className="space-y-2 rounded-md border p-3 text-sm [overflow-wrap:anywhere]">
+                <p role="status">{t("messageFavorites.alreadySaved")}</p>
+                <p className="whitespace-pre-wrap">
+                  {t("messageFavorites.itemTitle")} ·{" "}
+                  {existing.metadata.title || "—"}
+                </p>
+                <p className="whitespace-pre-wrap">
+                  {t("messageFavorites.description")} ·{" "}
+                  {existing.metadata.description || "—"}
+                </p>
+                {draft.messages.map(
+                  (m, index) =>
+                    existing.metadata.notes[m.id!] && (
+                      <p key={m.id} className="whitespace-pre-wrap">
+                        {t("messageFavorites.noteFor", { index: index + 1 })} ·{" "}
+                        {existing.metadata.notes[m.id!]}
+                      </p>
+                    ),
+                )}
+                <label className="flex items-start gap-2">
+                  <input
+                    autoFocus
+                    type="checkbox"
+                    disabled={saving}
+                    checked={replaceSaved}
+                    onChange={(event) => setReplaceSaved(event.target.checked)}
+                  />
+                  {t("messageFavorites.replaceSaved")}
+                </label>
+              </section>
+            )}
             <label className="block space-y-1.5 text-sm font-medium">
               <span>{t("messageFavorites.itemTitle")}</span>
               <Input
@@ -223,11 +288,15 @@ export function FavoriteEditor({
                     />
                   )}
                   <details
-                    open={metadata.notes[message.id!] ? true : undefined}
+                    open={
+                      draft.existing?.metadata.notes[message.id!]
+                        ? true
+                        : undefined
+                    }
                   >
-                    <summary className="cursor-pointer rounded py-1 text-xs font-medium text-signal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                    <DisclosureSummary className="cursor-pointer rounded py-1 text-xs font-medium text-signal focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                       {t("messageFavorites.messageNote")}
-                    </summary>
+                    </DisclosureSummary>
                     <label className="mt-1 block">
                       <span className="sr-only">
                         {t("messageFavorites.noteFor", { index: index + 1 })}
@@ -267,26 +336,53 @@ export function FavoriteEditor({
                 )}
               />
             )}
-          {alreadySaved && (
-            <p role="status" className="text-sm text-muted-foreground">
-              {t("messageFavorites.alreadySaved")}
-            </p>
-          )}
           {error && (
             <p role="alert" className="break-words text-sm text-destructive">
               {t("messageFavorites.saveFailed", { error })}
             </p>
           )}
-          <div className="flex justify-end gap-2 border-t pt-3">
+          {confirmDiscard && (
+            <Dialog open onOpenChange={setConfirmDiscard}>
+              <DialogContent aria-describedby={undefined}>
+                <DialogHeader>
+                  <DialogTitle>{t("notes.discardPrompt")}</DialogTitle>
+                </DialogHeader>
+                <div className="flex flex-wrap justify-end gap-2">
+                  <Button
+                    type="button"
+                    autoFocus
+                    disabled={saving}
+                    onClick={() => setConfirmDiscard(false)}
+                  >
+                    {t("common.cancel")}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    disabled={saving}
+                    onClick={onClose}
+                  >
+                    {t("notes.discard")}
+                  </Button>
+                </div>
+              </DialogContent>
+            </Dialog>
+          )}
+          <div className="flex flex-wrap justify-end gap-2 border-t pt-3">
             <Button
               type="button"
               variant="ghost"
               disabled={saving}
-              onClick={onClose}
+              onClick={requestClose}
             >
               {t("common.cancel")}
             </Button>
-            <Button type="submit" disabled={saving} data-testid="favorite-save">
+            <Button
+              type="submit"
+              disabled={saving || (alreadySaved && !replaceSaved)}
+              ref={saveButton}
+              data-testid="favorite-save"
+            >
               {t(saving ? "messageFavorites.saving" : "common.save")}
             </Button>
           </div>

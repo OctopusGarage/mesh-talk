@@ -1,0 +1,970 @@
+// Exercise the signed public office to native relay path with private TLS.
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { createSocket } from "node:dgram";
+import { once } from "node:events";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { createServer as httpServer } from "node:http";
+import { connect, createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import {
+  bytes,
+  digest,
+  hex,
+  join as concat,
+  officeRequestText,
+  text,
+} from "../../packages/web-protocol/envelope.js";
+import { fingerprint } from "../../packages/web-protocol/wire.js";
+import { officeModules, prepareOffice, nativeOfficeAdapter } from "./pwa-office-fixture.mjs";
+
+const require = createRequire(
+  new URL("../../services/public-post-office/package.json", import.meta.url),
+);
+const { Miniflare } = require("miniflare");
+const dir = await mkdtemp(join(tmpdir(), "mesh-office-upstream-"));
+const children = new Map();
+const sockets = new Set();
+const servers = [];
+let worker;
+let siblingWorker;
+const binary = resolve(
+  process.env.MESH_TALK_NODE ?? "target/debug/mesh-talk-node",
+);
+const gated = process.env.PWA_TEST_UPSTREAM_PHONE === "1";
+const nativePublic = process.env.PWA_TEST_NATIVE_PUBLIC === "1";
+const discover = nativePublic || process.env.PWA_TEST_UPSTREAM_DISCOVER === "1";
+const accountKeys = await crypto.subtle.generateKey("Ed25519", false, [
+  "sign",
+  "verify",
+]);
+const account = hex(
+  new Uint8Array(await crypto.subtle.exportKey("raw", accountKeys.publicKey)),
+);
+const mailbox = "4d544633" + "21".repeat(28);
+const otherMailbox = "4d544633" + "42".repeat(28);
+const admin = "Bearer " + randomUUID();
+
+async function awaitValue(get, description) {
+  const deadline = Date.now() + 14000;
+  while (Date.now() < deadline) {
+    const value = await get();
+    if (value) return value;
+    await delay(100);
+  }
+  throw Error(description + " was unavailable");
+}
+
+async function listen(server) {
+  servers.push(server);
+  server.on("connection", (socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  return "https://127.0.0.1:" + server.address().port;
+}
+
+async function stop(child) {
+  const exited = children.get(child);
+  if (child.exitCode === null && child.signalCode === null)
+    child.kill("SIGTERM");
+  const watchdog = setTimeout(() => child.kill("SIGKILL"), 7000);
+  try {
+    const [code] = await exited;
+    assert.equal(code, 0);
+  } finally {
+    clearTimeout(watchdog);
+    children.delete(child);
+  }
+}
+
+fixture: try {
+  const openssl = (...args) =>
+    execFileSync("openssl", args, { cwd: dir, stdio: "ignore" });
+  openssl(
+    "req",
+    "-x509",
+    "-newkey",
+    "rsa:2048",
+    "-nodes",
+    "-days",
+    "1",
+    "-subj",
+    "/CN=Mesh Talk fixture CA",
+    "-addext",
+    "basicConstraints=critical,CA:TRUE",
+    "-keyout",
+    "ca.key",
+    "-out",
+    "ca.pem",
+  );
+  openssl(
+    "req",
+    "-newkey",
+    "rsa:2048",
+    "-nodes",
+    "-subj",
+    "/CN=127.0.0.1",
+    "-keyout",
+    "leaf.key",
+    "-out",
+    "leaf.csr",
+  );
+  await writeFile(
+    join(dir, "leaf.ext"),
+    "basicConstraints=CA:FALSE\nsubjectAltName=IP:127.0.0.1\nextendedKeyUsage=serverAuth\n",
+  );
+  openssl(
+    "x509",
+    "-req",
+    "-in",
+    "leaf.csr",
+    "-CA",
+    "ca.pem",
+    "-CAkey",
+    "ca.key",
+    "-CAcreateserial",
+    "-days",
+    "1",
+    "-extfile",
+    "leaf.ext",
+    "-out",
+    "leaf.pem",
+  );
+  openssl("x509", "-in", "ca.pem", "-outform", "DER", "-out", "ca.der");
+  const tls = {
+    key: await readFile(join(dir, "leaf.key")),
+    cert: await readFile(join(dir, "leaf.pem")),
+  };
+  const endpoint = await prepareOffice(tls, listen);
+  const signing = await crypto.subtle.generateKey("Ed25519", false, [
+    "sign",
+    "verify",
+  ]);
+  const device = hex(
+    new Uint8Array(await crypto.subtle.exportKey("raw", signing.publicKey)),
+  );
+  async function relayProfile(name) {
+    const grants = join(dir, name + "-grants.json");
+    await writeFile(
+      grants,
+      JSON.stringify([{ role: "bridge", account, device, mailbox }]),
+    );
+    const tcp = createServer().listen(0, "127.0.0.1");
+    await once(tcp, "listening");
+    const port = tcp.address().port;
+    await new Promise((resolve) => tcp.close(resolve));
+    const udp = createSocket("udp4").bind(0, "127.0.0.1");
+    await once(udp, "listening");
+    const discoveryPort = udp.address().port;
+    await new Promise((resolve) => udp.close(resolve));
+    return {
+      name,
+      grants,
+      port,
+      discoveryPort,
+      url: "http://127.0.0.1:" + port,
+    };
+  }
+  const local = await relayProfile("relay");
+  const { grants } = local;
+  async function start(extra = [], relay = local) {
+    const child = spawn(
+      binary,
+      [
+        "--name",
+        "Upstream fixture",
+        "--keystore",
+        join(dir, relay.name, "device"),
+        "--password",
+        "temporary",
+        "--post-office",
+        "--port",
+        "0",
+        "--discovery-port",
+        String(relay.discoveryPort),
+        "--office-http-port",
+        String(relay.port),
+        "--office-http-grants",
+        relay.grants,
+        ...(gated ? ["--bridge"] : []),
+        ...extra,
+      ],
+      { stdio: ["ignore", "ignore", "inherit"] },
+    );
+    children.set(child, once(child, "exit"));
+    const identity = await awaitValue(async () => {
+      assert.equal(child.exitCode, null, "Native relay exited during startup");
+      try {
+        const res = await fetch(relay.url + "/v1/identity", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ client: "00".repeat(32) }),
+          signal: AbortSignal.timeout(1000),
+        });
+        return res.ok && (await res.json());
+      } catch {
+        return undefined;
+      }
+    }, "Native relay identity");
+    relay.key = identity.publicKey;
+    return child;
+  }
+  const rules = [{ role: "revocation-source", account, key: account }];
+  let publicRelay;
+  if (nativePublic) {
+    publicRelay = await relayProfile("public");
+    await stop(await start(["--office-http-public"], publicRelay));
+    endpoint.key = publicRelay.key;
+    endpoint.worker = nativeOfficeAdapter(publicRelay.url);
+  } else {
+    worker = endpoint.worker = await createWorker(endpoint, "worker");
+  }
+  async function createWorker(target, name) {
+    return new Miniflare({
+      ...(await officeModules()),
+      compatibilityDate: "2026-07-01",
+      durableObjects: { MAIL: { className: "AccountMail", useSQLite: true } },
+      durableObjectsPersist: join(dir, name),
+      bindings: {
+        ADMIN_TOKEN_HASH: createHash("sha256").update(admin).digest("hex"),
+        ACCOUNT_KEYS: account,
+        PWA_ORIGIN: "https://phone.test",
+        NODE_SIGNING_PKCS8: target.secret,
+      },
+    });
+  }
+  const call = (action, body, authorization, target = endpoint) =>
+    target.worker.dispatchFetch("https://office.test/v1/" + action, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(authorization ? { Authorization: admin } : {}),
+      },
+      body: JSON.stringify({ account, ...body }),
+    });
+
+  async function grant(rule) {
+    if (nativePublic) rules.push({ account, ...rule });
+    else assert.equal((await call("grant", rule, true)).status, 200);
+  }
+
+  await stop(await start());
+  for (const key of [device, local.key])
+    await grant({ role: "bridge", device: key, mailbox });
+  async function enrollPhone() {
+    const keys = await crypto.subtle.generateKey("Ed25519", false, [
+      "sign",
+      "verify",
+    ]);
+    const ed = new Uint8Array(
+      await crypto.subtle.exportKey("raw", keys.publicKey),
+    );
+    const x = crypto.getRandomValues(new Uint8Array(32));
+    const device = hex(ed);
+    const sign = async (key, message) =>
+      new Uint8Array(await crypto.subtle.sign("Ed25519", key, message));
+    const certificate = await sign(
+      accountKeys.privateKey,
+      concat(text("mesh-talk-device-cert-v1"), bytes(account, 32), ed),
+    );
+    await grant({ role: "device", mailbox, device, certificate: hex(certificate) });
+    const prefix = (value) => {
+      const length = new Uint8Array(4);
+      new DataView(length.buffer).setUint32(0, value.length);
+      return concat(length, value);
+    };
+    const userId = await fingerprint("mesh-talk-id-v1", ed);
+    const announce = {
+      user_id: userId,
+      ed25519_pub: [...ed],
+      x25519_pub: [...x],
+      name: "Phone",
+      tcp_port: 443,
+      post_office: false,
+      account_cert: {
+        account_ed25519_pub: [...bytes(account, 32)],
+        device_ed25519_pub: [...ed],
+        signature: [...certificate],
+      },
+      sig: [
+        ...(await sign(
+          keys.privateKey,
+          concat(
+            text("mesh-talk-announce-v1"),
+            prefix(text(userId)),
+            ed,
+            x,
+            prefix(text("Phone")),
+            Uint8Array.of(1, 187, 0),
+            prefix(bytes(account, 32)),
+          ),
+        )),
+      ],
+    };
+    async function renew({
+      tamper = false,
+      invalidAnnouncement = false,
+      route = mailbox,
+    } = {}) {
+      const lease = JSON.stringify({
+        account,
+        mailbox: route,
+        device,
+        target: "ab".repeat(16),
+        announce: invalidAnnouncement
+          ? { ...announce, name: "Unsigned name" }
+          : announce,
+        expires: Math.floor(Date.now() / 1000) + 15,
+      });
+      const packet = JSON.stringify({
+        lease: tamper ? lease.replace('"Phone"', '"Other phone"') : lease,
+        signature: hex(
+          await sign(
+            keys.privateKey,
+            text("mesh-talk-office-presence-v1\n" + lease),
+          ),
+        ),
+      });
+      const scope = { mailbox: route, device, certificate: hex(certificate) };
+      const challenge = await call("challenge", scope);
+      assert.equal(challenge.status, 200);
+      const { nonce } = await challenge.json();
+      const proof = await officeRequestText(
+        "presence",
+        account,
+        device,
+        route,
+        nonce,
+        hex(await digest(text(packet))),
+      );
+      const reply = await call("presence", {
+        ...scope,
+        packet,
+        nonce,
+        signature: hex(await sign(keys.privateKey, text(proof))),
+      });
+      assert.equal(reply.status, tamper ? 403 : 200);
+    }
+    return { device, renew, signing: keys, certificate: hex(certificate) };
+  }
+  const phone = gated || discover ? await enrollPhone() : undefined;
+  const wrongPhone = gated && !discover ? await enrollPhone() : undefined;
+  if (gated) {
+    await writeFile(
+      grants,
+      JSON.stringify([
+        { role: "bridge", account, device, mailbox },
+        { role: "account", account },
+        { role: "account-bridge", account, device: local.key },
+        { role: "revocation-source", account, key: account },
+      ]),
+    );
+  }
+
+  async function deposit(
+    post = call,
+    route = mailbox,
+    author = { device, signing },
+  ) {
+    const body = crypto.getRandomValues(new Uint8Array(540));
+    const fields = new Uint8Array(108 + body.length);
+    fields.set(bytes(route, 32));
+    fields.set(bytes(author.device, 32), 32);
+    fields.set(body.subarray(0, 8), 64);
+    new DataView(fields.buffer).setBigUint64(100, BigInt(body.length), true);
+    fields.set(body, 108);
+    const domain = text("mesh-talk-event-v1");
+    const id = await digest(concat(domain, fields));
+    const signature = new Uint8Array(
+      await crypto.subtle.sign(
+        "Ed25519",
+        author.signing.privateKey,
+        concat(domain, id),
+      ),
+    );
+    const wire = concat(
+      id,
+      fields,
+      Uint8Array.of(64, 0, 0, 0, 0, 0, 0, 0),
+      signature,
+    );
+    const scope = {
+      device: author.device,
+      mailbox: route,
+      certificate: author.certificate,
+    };
+    const challenge = await post("challenge", scope);
+    assert.equal(challenge.status, 200);
+    const { nonce } = await challenge.json();
+    const proof = await officeRequestText(
+      "deposit",
+      account,
+      author.device,
+      route,
+      nonce,
+      hex(await digest(wire)),
+    );
+    const operation = await post("deposit", {
+      ...scope,
+      nonce,
+      event: hex(wire),
+      signature: hex(
+        new Uint8Array(
+          await crypto.subtle.sign(
+            "Ed25519",
+            author.signing.privateKey,
+            text(proof),
+          ),
+        ),
+      ),
+    });
+    assert.ok([200, 201].includes(operation.status), await operation.text());
+    return hex(wire.subarray(0, 32));
+  }
+  const settings = join(dir, "upstream.json");
+  const upstream = {
+    url: endpoint.office,
+    key: endpoint.key,
+    account,
+    mailbox,
+    ca_der: join(dir, "ca.der"),
+    publish: true,
+    ...(gated ? { start_on_phone: phone.device } : {}),
+  };
+  const scope = { account, device, mailbox };
+  const relayPost = (relay) => (action, body) =>
+    fetch(relay.url + "/v1/" + action, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...scope, ...body }),
+      signal: AbortSignal.timeout(2000),
+    });
+  const localPost = relayPost(local);
+  async function read(
+    post = localPost,
+    after = 0,
+    route = mailbox,
+    author = { device, signing },
+  ) {
+    const scope = {
+      device: author.device,
+      mailbox: route,
+      certificate: author.certificate,
+    };
+    const challenge = await post("challenge", scope);
+    assert.equal(challenge.status, 200);
+    const { nonce } = await challenge.json();
+    const proof = await officeRequestText(
+      "read",
+      account,
+      author.device,
+      route,
+      nonce,
+      `page-v1:${after}`,
+    );
+    const signature = hex(
+      new Uint8Array(
+        await crypto.subtle.sign(
+          "Ed25519",
+          author.signing.privateKey,
+          text(proof),
+        ),
+      ),
+    );
+    const result = await post("read", {
+      ...scope,
+      after,
+      nonce,
+      signature,
+    });
+    assert.equal(result.status, 200);
+    return result.json();
+  }
+  if (discover) {
+    const replica = await relayProfile("replica");
+    const third = await relayProfile("third");
+    await stop(await start([], replica));
+    await stop(await start([], third));
+    for (const relay of [local, replica, third]) {
+      await writeFile(
+        relay.grants,
+        JSON.stringify([
+          { role: "account", account },
+          { role: "account-bridge", account, device: relay.key },
+          { role: "revocation-source", account, key: endpoint.key },
+          ...[mailbox, otherMailbox].map((mailbox) => ({
+            role: "bridge",
+            account,
+            device,
+            mailbox,
+          })),
+        ]),
+      );
+      await grant({ role: "account-bridge", device: relay.key });
+    }
+    await grant({ role: "account" });
+    if (nativePublic) {
+      await writeFile(publicRelay.grants, JSON.stringify(rules));
+      await start(["--office-http-public"], publicRelay);
+    }
+    const { mailbox: _, ...config } = upstream;
+    await writeFile(settings, JSON.stringify({ ...config, discover: true }));
+    const connector = await start(["--office-upstream", settings]);
+    const secondConnector = await start(
+      ["--office-upstream", settings],
+      replica,
+    );
+    // Only the fixture proxy can reach this logical authority. A direct
+    // connection to its port cannot complete TLS.
+    const proxy = httpServer();
+    const proxyUrl = new URL(await listen(proxy));
+    let connections = 0;
+    proxy.on("connect", (request, downstream, head) => {
+      assert.equal(request.url, proxyUrl.host);
+      assert.equal(head.length, 0);
+      const remote = connect(Number(new URL(endpoint.office).port), "127.0.0.1");
+      downstream.on("error", () => remote.destroy());
+      downstream.on("close", () => remote.destroy());
+      remote.on("error", () => downstream.destroy());
+      remote.on("close", () => downstream.destroy());
+      remote.once("connect", () => {
+        connections++;
+        downstream.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+        downstream.pipe(remote).pipe(downstream);
+      });
+    });
+    const thirdSettings = join(dir, "third.json");
+    await writeFile(thirdSettings, JSON.stringify({
+      ...config,
+      discover: true,
+      url: proxyUrl.origin,
+      loopback_proxy_port: Number(proxyUrl.port),
+    }));
+    const thirdConnector = await start(["--office-upstream", thirdSettings], third);
+    const thirdPost = relayPost(third);
+    const secondPost = relayPost(replica);
+    await awaitValue(
+      () => endpoint.subscribed && endpoint.inventoryReads >= 3,
+      "Empty account inventory",
+    );
+    const prior = await deposit(localPost);
+    const unauthorized = await deposit(localPost, otherMailbox);
+    const incoming = await deposit(call, mailbox, phone);
+    if (gated) {
+      assert.equal(
+        (await read()).items.some((item) => item.id === incoming),
+        false,
+      );
+      await phone.renew();
+    }
+    await awaitValue(async () => {
+      return (
+        (await read()).items.some((item) => item.id === incoming) &&
+        (await read(secondPost)).items.some((item) => item.id === incoming) &&
+        (await read(thirdPost)).items.some((item) => item.id === incoming)
+      );
+    }, "Three LAN profiles discover a mailbox after signed phone activity");
+    const beforeBridgeDeposit = endpoint.inventoryReads;
+    const fromBridge = await deposit();
+    await awaitValue(async () => {
+      return (await read()).items.some((item) => item.id === fromBridge);
+    }, "Mailbox wake after a different bridge commits custody");
+    assert.equal(endpoint.inventoryReads, beforeBridgeDeposit);
+    const outgoing = await deposit(localPost);
+    await awaitValue(async () => {
+      return (await read(call)).items.some((item) => item.id === outgoing);
+    }, "Local custody exported from the discovered route");
+    await awaitValue(async () => {
+      return (await read(secondPost)).items.some(
+        (item) => item.id === outgoing,
+      );
+    }, "Second LAN profile imports the first LAN profile's bridged envelope");
+    const reversed = await deposit(secondPost);
+    await awaitValue(async () => {
+      return (await read()).items.some((item) => item.id === reversed);
+    }, "First LAN profile imports the second LAN profile's bridged envelope");
+    await awaitValue(async () => {
+      const ids = (await read(thirdPost)).items.map((item) => item.id);
+      return ids.includes(outgoing) && ids.includes(reversed);
+    }, "Third LAN office catches up from both other offices");
+    const fromThird = await deposit(thirdPost);
+    await awaitValue(async () => {
+      return (await read()).items.some((item) => item.id === fromThird) &&
+        (await read(secondPost)).items.some((item) => item.id === fromThird);
+    }, "Third LAN office publishes to both other offices");
+    assert.ok(connections >= 2, "HTTPS and WSS used the local proxy");
+    await stop(thirdConnector);
+    assert.deepEqual(
+      (await read(call)).items.map((item) => item.id),
+      [incoming, fromBridge, outgoing, reversed, fromThird],
+    );
+    assert.deepEqual((await read(call, 0, otherMailbox, phone)).items, []);
+    assert.equal(endpoint.depositIds.includes(prior), false);
+    assert.equal(endpoint.depositIds.includes(unauthorized), false);
+
+    endpoint.blockUpgrade = true;
+    assert.equal(endpoint.disconnectBridges(), 2);
+    const duringDisconnect = await deposit(call, mailbox, phone);
+    await awaitValue(async () => {
+      return (
+        (await read()).items.some((item) => item.id === duringDisconnect) &&
+        (await read(secondPost)).items.some(
+          (item) => item.id === duringDisconnect,
+        )
+      );
+    }, "Both profiles recover custody over HTTPS after their live sockets disconnect");
+    await stop(secondConnector);
+    await stop(connector);
+    const previous = await deposit(call, mailbox, phone);
+    const another = await deposit(call, otherMailbox, phone);
+    if (gated) await phone.renew({ route: otherMailbox });
+    const resumed = await start(["--office-upstream", settings]);
+    await awaitValue(async () => {
+      const first = await read();
+      const second = await read(localPost, 0, otherMailbox);
+      return (
+        first.items.some((item) => item.id === previous) &&
+        second.items.some((item) => item.id === another)
+      );
+    }, "HTTPS recovery discovered a route and resumed an existing cursor");
+    const reply = await deposit(localPost, otherMailbox);
+    await awaitValue(async () => {
+      return (await read(call, 0, otherMailbox, phone)).items.some(
+        (item) => item.id === reply,
+      );
+    }, "Second mailbox forwarded independently");
+    assert.deepEqual(
+      (await read(call, 0, otherMailbox, phone)).items.map((item) => item.id),
+      [another, reply],
+    );
+    await stop(resumed);
+
+    endpoint.blockUpgrade = false;
+    const socketReplies = [];
+    endpoint.trackSocketReply = (reply) => socketReplies.push(reply);
+    const watching = await start(["--office-upstream", settings]);
+    const connected = await awaitValue(() => {
+      return socketReplies.find(
+        ({ connection, action, mailbox: scope, status }) =>
+          action === "read" &&
+          scope === mailbox &&
+          status === 200 &&
+          socketReplies.some(
+            (reply) =>
+              reply.connection === connection &&
+              reply.action === "read" &&
+              reply.mailbox === otherMailbox &&
+              reply.status === 200,
+          ),
+      );
+    }, "One authenticated connection reads two distinct mailboxes");
+    const secondSocketDeposit = await deposit(localPost, otherMailbox);
+    await awaitValue(
+      () =>
+        socketReplies.some(
+          ({ connection, action, mailbox, status }) =>
+            connection === connected.connection &&
+            action === "deposit" &&
+            mailbox === otherMailbox &&
+            status === (nativePublic ? 200 : 201),
+        ),
+      "Second mailbox deposits on the existing account session",
+    );
+    assert.ok(
+      (await read(call, 0, otherMailbox, phone)).items.some(
+        (item) => item.id === secondSocketDeposit,
+      ),
+    );
+
+    const httpsDeposits = [];
+    endpoint.trackHttpDeposit = (id) => httpsDeposits.push(id);
+    endpoint.dropNextSocketReceipt = true;
+    const lost = await deposit(localPost);
+    await awaitValue(
+      () => httpsDeposits.includes(lost),
+      "An ambiguous WSS deposit is retried over HTTPS with the original ID",
+    );
+    assert.equal(endpoint.depositIds.filter((id) => id === lost).length, 2);
+    assert.equal(
+      (await read(call)).items.filter((item) => item.id === lost).length,
+      1,
+    );
+    const phoneScope = {
+      device: phone.device,
+      mailbox,
+      certificate: phone.certificate,
+    };
+    assert.equal((await localPost("challenge", phoneScope)).status, 200);
+    if (nativePublic) {
+      const signature = hex(new Uint8Array(await crypto.subtle.sign(
+        "Ed25519", accountKeys.privateKey,
+        text(["mesh-talk-office-deny-v1", account, phone.device].join("\n")),
+      )));
+      assert.equal((await call("deny", { device: phone.device, signature })).status, 200);
+    } else {
+      assert.equal((await call("revoke", { device: phone.device }, true)).status, 200);
+    }
+    await awaitValue(
+      async () => (await localPost("challenge", phoneScope)).status === 403,
+      "Signed account revocation reached the LAN office",
+    );
+    await stop(watching);
+    const parked = await start();
+    assert.equal((await localPost("challenge", phoneScope)).status, 403);
+    await stop(parked);
+    console.log(
+      "Native account WSS used one session for two mailboxes, retried a lost receipt, recovered over HTTPS and persisted revocation.",
+    );
+    break fixture;
+  }
+  const first = await deposit();
+  await writeFile(
+    settings,
+    JSON.stringify({ ...upstream, key: "55".repeat(32) }),
+  );
+  const beforePin = endpoint.requests;
+  const wrongPin = await start(["--office-upstream", settings]);
+  await awaitValue(
+    () => endpoint.requests > beforePin,
+    "Pinned office identity check",
+  );
+  assert.deepEqual((await read()).items, []);
+  assert.equal(endpoint.requests, beforePin + 1);
+  const prior = await deposit(localPost);
+  await stop(wrongPin);
+
+  await writeFile(settings, JSON.stringify(upstream));
+  const socketReads = [];
+  endpoint.trackSocketRead = (cursor) => socketReads.push(cursor);
+  const socketDeposits = [];
+  endpoint.trackDeposit = (body) =>
+    socketDeposits.push(body.event.slice(0, 64));
+  const routes = ["--office-upstream", settings];
+  let sibling;
+  if (!phone) {
+    sibling = await prepareOffice(tls, listen);
+    siblingWorker = sibling.worker = await createWorker(sibling, "sibling");
+    const rule = { role: "bridge", device: local.key, mailbox };
+    assert.equal((await call("grant", rule, true, sibling)).status, 200);
+    const path = join(dir, "sibling.json");
+    await writeFile(
+      path,
+      JSON.stringify({ ...upstream, url: sibling.office, key: sibling.key }),
+    );
+    routes.push("--office-upstream", path);
+  }
+  const connector = await start(routes);
+  const historical = [prior];
+  if (phone) {
+    await awaitValue(
+      () => endpoint.subscribed && endpoint.presenceReads > 0,
+      "Parked phone gate",
+    );
+    assert.deepEqual(
+      (await read()).items.map((item) => item.id),
+      [prior],
+    );
+    assert.deepEqual(socketReads, []);
+    const before = endpoint.presenceReads;
+    await wrongPhone.renew();
+    await awaitValue(
+      () => endpoint.presenceReads > before,
+      "Wrong phone lease observed",
+    );
+    await phone.renew({ tamper: true });
+    const readsBeforeInvalidAnnouncement = endpoint.presenceReads;
+    await phone.renew({ invalidAnnouncement: true });
+    await awaitValue(
+      () => endpoint.presenceReads > readsBeforeInvalidAnnouncement,
+      "Worker admitted lease with an invalid LAN announcement",
+    );
+    assert.deepEqual(
+      (await read()).items.map((item) => item.id),
+      [prior],
+    );
+    assert.deepEqual(socketReads, []);
+    assert.deepEqual(endpoint.depositIds, []);
+    historical.push(await deposit(localPost));
+    await phone.renew();
+  }
+  await awaitValue(async () => {
+    const page = await read();
+    return page.items.some((item) => item.id === first);
+  }, "Initial imported envelope");
+  await awaitValue(() => endpoint.subscribed, "Native upstream WSS");
+  const second = await deposit();
+  const page = await awaitValue(async () => {
+    const result = await read();
+    return result.items.length === historical.length + 2 && result;
+  }, "Envelope imported after a Worker wake");
+  assert.deepEqual(
+    page.items.map((item) => item.id),
+    [...historical, first, second],
+  );
+  assert.equal(
+    endpoint.depositIds.length,
+    0,
+    "Historical and imported mail stayed local",
+  );
+  assert.ok(socketReads.includes(0) && socketReads.includes(1));
+  if (phone) {
+    const before = endpoint.presenceReplies;
+    const mailReads = socketReads.length;
+    await phone.renew();
+    await awaitValue(
+      () => endpoint.presenceReplies > before,
+      "Renewed phone lease returned a LAN directory result",
+    );
+    assert.equal(socketReads.length, mailReads);
+  }
+  const live = await deposit(localPost);
+  await awaitValue(async () => {
+    const page = await read(call);
+    return page.items.some((item) => item.id === live);
+  }, "Outbound custody over WSS");
+  assert.deepEqual(socketDeposits, [live]);
+  if (sibling) {
+    await awaitValue(
+      () => sibling.subscribed && sibling.depositIds.includes(live),
+      "Independent public office receives local mail",
+    );
+    assert.deepEqual(sibling.depositIds, [live], "No cross-office transit");
+  }
+
+  endpoint.dropNextSocketReceipt = true;
+  const disconnected = await deposit(localPost);
+  await awaitValue(
+    () => endpoint.depositIds.filter((id) => id === disconnected).length === 2,
+    "Retry over HTTPS after loss of the WSS custody reply",
+  );
+  assert.deepEqual(socketDeposits, [live, disconnected]);
+  assert.equal(
+    (await read(call)).items.filter((item) => item.id === disconnected).length,
+    1,
+  );
+  await stop(connector);
+  if (phone) {
+    // Revocation clears volatile leases. The LAN profile keeps its
+    // approved activation and outbound boundary.
+    await call("revoke", { device: wrongPhone.device }, true);
+  }
+  endpoint.blockUpgrade = true;
+  const offlineSocket = await start(routes);
+  // Lose the reply after the Worker commits custody. The connector must
+  // resubmit the same envelope ID before advancing from durable local state.
+  endpoint.historyMailbox = mailbox;
+  endpoint.historyWires = [];
+  const forwarded = await deposit(localPost);
+  await awaitValue(
+    () => endpoint.historyWires.length === 1,
+    "Upstream commit with its reply lost",
+  );
+  await stop(offlineSocket);
+  const resumedCursors = [];
+  endpoint.trackRead = (cursor) => resumedCursors.push(cursor);
+  endpoint.blockUpgrade = true;
+  const reopened = await start([...routes.slice(2), ...routes.slice(0, 2)]);
+  if (sibling) {
+    await awaitValue(
+      () => sibling.depositIds.includes(forwarded),
+      "Healthy office progresses despite blocked peer upgrades",
+    );
+    assert.deepEqual(sibling.depositIds, [live, disconnected, forwarded]);
+  }
+  await awaitValue(() => resumedCursors.length, "Persisted upstream cursor");
+  assert.ok([4, 5].includes(resumedCursors[0]));
+  await awaitValue(
+    () => endpoint.historyWires.length === 2,
+    "Retry after restart with a lost upstream custody receipt",
+  );
+  assert.equal(endpoint.historyWires[0], endpoint.historyWires[1]);
+  assert.deepEqual(
+    (await read(call)).items.map((row) => row.id),
+    [first, second, live, disconnected, forwarded],
+  );
+  const third = await deposit();
+  await awaitValue(async () => {
+    const page = await read();
+    return page.items.some((item) => item.id === third);
+  }, "HTTPS import with the socket blocked");
+  const received = [
+    ...historical,
+    first,
+    second,
+    live,
+    disconnected,
+    forwarded,
+    third,
+  ];
+  if (phone) {
+    const signature = hex(
+      new Uint8Array(
+        await crypto.subtle.sign(
+          "Ed25519",
+          accountKeys.privateKey,
+          text(`mesh-talk-office-deny-v1\n${account}\n${phone.device}`),
+        ),
+      ),
+    );
+    const denied = await localPost("deny", {
+      device: phone.device,
+      signature,
+    });
+    assert.equal(denied.status, 200);
+    await stop(reopened);
+    const upstreamRequests = endpoint.requests;
+    const parked = await start(["--office-upstream", settings]);
+    await deposit();
+    const retained = await deposit(localPost);
+    const head = await read();
+    assert.equal(head.more, true);
+    const tail = await read(localPost, head.items.at(-1).cursor);
+    assert.equal(tail.more, false);
+    assert.deepEqual(
+      [...head.items, ...tail.items].map((item) => item.id),
+      [...received, retained],
+    );
+    assert.equal(
+      endpoint.requests,
+      upstreamRequests,
+      "Local revocation parked the upstream connector after restart",
+    );
+    await stop(parked);
+  } else {
+    const revoked = await call("revoke", { device: local.key }, true);
+    assert.equal(revoked.status, 200);
+    assert.equal(
+      (await call("challenge", { device: local.key, mailbox })).status,
+      403,
+    );
+    await deposit();
+    assert.deepEqual(
+      (await read()).items.map((item) => item.id),
+      received,
+    );
+    await stop(reopened);
+  }
+  console.log(
+    gated
+      ? "Native phone lease gated both directions, excluded prior mail and retained activation after restart."
+      : "Native upstream exchanged opaque custody over WSS, excluded historical mail, retried a lost receipt and recovered through HTTPS.",
+  );
+} finally {
+  try {
+    for (const child of children.keys()) await stop(child);
+  } finally {
+    for (const socket of sockets) socket.destroy();
+    await Promise.all(
+      servers.map((server) => new Promise((resolve) => server.close(resolve))),
+    );
+    await Promise.all([worker?.dispose(), siblingWorker?.dispose()]);
+    await rm(dir, { recursive: true, force: true });
+  }
+}

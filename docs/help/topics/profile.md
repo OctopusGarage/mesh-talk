@@ -39,8 +39,8 @@ backup or linking a device does not replace the original date.
 
 Expand **Account ID and QR code** to copy or share your account ID. The QR code
 identifies the account; it does not prove your real-world identity. See
-[profiles and verification](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/peer-trust.md) for evidence limits.
+[profiles and verification](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/features/peer-trust.md) for evidence limits.
 
 ## Further reference
 
-[Customization packs and avatar libraries](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/CUSTOMIZATION_PACKS.md)
+[Customization packs and avatar libraries](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/features/CUSTOMIZATION_PACKS.md)

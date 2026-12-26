@@ -1052,46 +1052,52 @@ mod call_fixture;
 
 #[tokio::test]
 async fn relay_call_crosses_trusted_offices_and_only_registered_recipients_fetch_it() {
-    for network_mode in [false, true] {
-        call_fixture::with_sites(network_mode, None, async |[caller, callee], _| {
-            let mut incoming = callee.take_call_signal_receiver().unwrap();
-            let mut returning = caller.take_call_signal_receiver().unwrap();
-            let offer = br#"{"kind":"offer"}"#;
-            let answer = br#"{"kind":"answer"}"#;
-            caller
-                .send_call_signal(&callee.user_id(), offer)
-                .await
-                .unwrap();
-            callee.refresh_bridge_directory().await;
-            let packet = incoming.try_recv().unwrap();
-            assert_eq!(
-                (packet.from, packet.payload),
-                (caller.user_id(), offer.to_vec())
-            );
-            callee
-                .send_call_signal(&caller.user_id(), answer)
-                .await
-                .unwrap();
-            caller.refresh_bridge_directory().await;
-            let packet = returning.try_recv().unwrap();
-            assert_eq!(
-                (packet.from, packet.payload),
-                (callee.user_id(), answer.to_vec())
-            );
-            caller
-                .send_call_signal(&callee.user_id(), offer)
-                .await
-                .unwrap();
-            callee.set_relay_calls_enabled(false);
-            callee.refresh_bridge_directory().await;
-            assert!(incoming.try_recv().is_err());
-            assert!(
+    for (network_mode, transit) in [(false, false), (true, false), (false, true), (true, true)] {
+        call_fixture::with_site_services(
+            network_mode,
+            None,
+            false,
+            transit,
+            async |[caller, callee], _| {
+                let mut incoming = callee.take_call_signal_receiver().unwrap();
+                let mut returning = caller.take_call_signal_receiver().unwrap();
+                let offer = br#"{"kind":"offer"}"#;
+                let answer = br#"{"kind":"answer"}"#;
                 caller
                     .send_call_signal(&callee.user_id(), offer)
                     .await
-                    .is_err()
-            );
-        })
+                    .unwrap();
+                callee.refresh_bridge_directory().await;
+                let packet = incoming.try_recv().unwrap();
+                assert_eq!(
+                    (packet.from, packet.payload),
+                    (caller.user_id(), offer.to_vec())
+                );
+                callee
+                    .send_call_signal(&caller.user_id(), answer)
+                    .await
+                    .unwrap();
+                caller.refresh_bridge_directory().await;
+                let packet = returning.try_recv().unwrap();
+                assert_eq!(
+                    (packet.from, packet.payload),
+                    (callee.user_id(), answer.to_vec())
+                );
+                caller
+                    .send_call_signal(&callee.user_id(), offer)
+                    .await
+                    .unwrap();
+                callee.set_relay_calls_enabled(false);
+                callee.refresh_bridge_directory().await;
+                assert!(incoming.try_recv().is_err());
+                assert!(
+                    caller
+                        .send_call_signal(&callee.user_id(), offer)
+                        .await
+                        .is_err()
+                );
+            },
+        )
         .await;
     }
 }

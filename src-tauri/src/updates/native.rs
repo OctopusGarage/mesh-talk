@@ -12,6 +12,8 @@ use super::{
     release_or_cancel, requested_release_from, selected_asset,
 };
 
+#[path = "payload_cache.rs"]
+mod cache;
 #[path = "delta_prepare.rs"]
 mod delta;
 
@@ -85,7 +87,7 @@ fn public_key() -> &'static str {
         .trim()
 }
 
-pub(super) fn available() -> bool {
+pub(crate) fn available() -> bool {
     // Keep package-manager/MSI ownership intact; this release publishes NSIS and AppImage updater payloads.
     #[cfg(target_os = "windows")]
     if tauri::utils::platform::bundle_type() != Some(tauri::utils::config::BundleType::Nsis) {
@@ -177,6 +179,7 @@ fn signed_update<R: tauri::Runtime>(
 // Only host code constructs this context; none of these inputs come from IPC.
 struct PreparationHost<'a, R: tauri::Runtime> {
     app: &'a tauri::AppHandle<R>,
+    cache_path: Option<std::path::PathBuf>,
     metadata_http: reqwest::Client,
     signature_http: reqwest::Client,
     payload_http: reqwest::Client,
@@ -194,10 +197,16 @@ pub async fn prepare_update<R: tauri::Runtime>(
     update_channel: Option<UpdateChannel>,
     on_progress: Channel<DownloadProgress>,
 ) -> Result<DownloadedUpdate, String> {
+    use tauri::Manager;
     let executable = std::env::current_exe().unwrap_or_default();
     prepare_from(
         PreparationHost {
             app: &app,
+            cache_path: app
+                .path()
+                .app_cache_dir()
+                .ok()
+                .map(|dir| dir.join("verified-update.bin")),
             metadata_http: client(Duration::from_secs(20))?,
             signature_http: client(Duration::from_secs(30))?,
             payload_http: client(Duration::from_secs(20 * 60))?,
@@ -264,8 +273,9 @@ async fn prepare_from<R: tauri::Runtime>(
         cancel.clone(),
     )
     .await?;
-    let (update, file_name) = match attempted {
-        delta::Preparation::Ready(update, file_name) => (*update, file_name),
+    let (update, file_name, cached) = match attempted {
+        delta::Preparation::Cached(update, file_name) => (*update, file_name, true),
+        delta::Preparation::Ready(update, file_name) => (*update, file_name, false),
         other => {
             let phase = matches!(other, delta::Preparation::Fallback)
                 .then_some(super::DownloadPhase::Fallback);
@@ -275,27 +285,43 @@ async fn prepare_from<R: tauri::Runtime>(
             )
             .await?;
             let update = signed_update(host.app, &version, payload, &signature, host.public_key)?;
-            let mut file = tokio::fs::File::create(&path)
-                .await
-                .map_err(|_| "Could not create the update file")?;
-            super::download_in_phase(
-                &host.payload_http,
-                payload,
-                &mut file,
-                &on_progress,
-                cancel.clone(),
-                phase,
-            )
-            .await?;
-            drop(file);
-            (update, payload.name.clone())
+            let cached = cache::restore(&host, payload, &path, &cancel).await;
+            if !cached {
+                let mut file = tokio::fs::File::create(&path)
+                    .await
+                    .map_err(|_| "Could not create the update file")?;
+                super::download_in_phase(
+                    &host.payload_http,
+                    payload,
+                    &mut file,
+                    &on_progress,
+                    cancel.clone(),
+                    phase,
+                )
+                .await?;
+                drop(file);
+            }
+            (update, payload.name.clone(), cached)
         }
     };
     let bytes = tokio::fs::read(&path)
         .await
         .map_err(|_| "Could not read the downloaded update")?;
     let verifier = update.clone();
-    tokio::task::spawn_blocking(move || verifier.verify(&bytes)).await.map_err(|_| "Update verification was interrupted")?.map_err(|_| "The update signature or signed version is invalid. Use the release page to download manually")?;
+    let slot = if cached { None } else { host.cache_path };
+    let stop = cancel.clone();
+    tokio::task::spawn_blocking(move || {
+        verifier.verify(&bytes)?;
+        if let Some(slot) = slot && !*stop.borrow() {
+            let _ = cache::persist(&slot, &bytes);
+        }
+        Ok::<_, tauri_plugin_updater::Error>(())
+    })
+    .await
+    .map_err(|_| "Update verification was interrupted")?
+    .map_err(|_| {
+        "The update signature or signed version is invalid. Use the release page to download manually"
+    })?;
     if *cancel.borrow() {
         return Err("Download canceled".into());
     }
@@ -355,6 +381,13 @@ pub async fn install_update<R: tauri::Runtime>(
     let _ = on_progress.send(InstallProgress::Restarting);
     // Tauri relaunches macOS bundles through LaunchServices and emits Exit so
     // single-instance resources and window state are released before reopening.
+    // Tauri restart requests cannot be vetoed in ExitRequested.
+    {
+        use tauri::Manager;
+        let exit = app.state::<std::sync::Arc<crate::desktop_exit::DesktopExit>>();
+        let node = app.state::<crate::chat_commands::NodeState>();
+        exit.retire(&node).await;
+    }
     app.request_restart();
     Ok(())
 }

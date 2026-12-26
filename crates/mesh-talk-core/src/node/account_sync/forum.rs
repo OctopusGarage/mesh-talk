@@ -19,6 +19,7 @@ impl Node {
         let (policy, current) = self.device_sync_policy_snapshot();
         policy.history
             && current == revision
+            && self.feature_enabled(crate::node::OptionalFeature::Forum)
             && self.forum_host_available()
             && !self
                 .delivery_suspended
@@ -182,14 +183,16 @@ impl Node {
             }
             let mut images = Vec::new();
             for size in &record.sizes {
-                let mut image = Vec::with_capacity(*size as usize);
-                while image.len() < *size as usize {
-                    let chunk = channel.recv().await.map_err(transport)?;
-                    if chunk.len() != CHUNK.min(*size as usize - image.len()) {
-                        return Err(invalid());
-                    }
-                    image.extend_from_slice(&chunk);
-                }
+                use crate::node::content::{ReadError, receive_frames};
+                let image =
+                    receive_frames(&mut channel, *size as usize, MAX_IMAGE_BYTES, CHUNK, || {
+                        true
+                    })
+                    .await
+                    .map_err(|error| match error {
+                        ReadError::Transport(error) => transport(error),
+                        ReadError::Framing => invalid(),
+                    })?;
                 images.push(image);
             }
             // Carry the privacy admission lease into the actual database worker;
@@ -293,15 +296,6 @@ mod tests {
                 .is_err()
         );
         assert!(a.nearby_resolve(id, heads[0..1].to_vec(), "stale").is_err());
-        a.nearby_resolve(id, heads, "merged").unwrap();
-        b.nearby_write(Some(id), Some(2), None).unwrap();
-        b.pull_forum_replica(&to_a).await.unwrap();
-        a.pull_forum_replica(&to_b).await.unwrap();
-        for node in [&a, &b] {
-            let (s, body) = node.forum_store.record(id).unwrap().unwrap();
-            assert!(s.withdrawn && body.is_none());
-            assert!(node.nearby_conflicts(id).unwrap().is_empty());
-        }
         let mut jpeg = std::io::Cursor::new(Vec::new());
         image::DynamicImage::new_rgb8(16, 16)
             .write_to(&mut jpeg, image::ImageFormat::Jpeg)
@@ -313,6 +307,25 @@ mod tests {
             mesh_talk_protocol::forum::MARKDOWN_PREFIX,
             image.len()
         );
+        assert!(
+            a.nearby_resolve_with_images(id, heads.clone(), &body, true, &[vec![0]])
+                .is_err()
+        );
+        assert_eq!(a.nearby_conflicts(id).unwrap().len(), 2);
+        a.nearby_resolve_with_images(id, heads, &body, true, std::slice::from_ref(&image))
+            .unwrap();
+        assert_eq!(
+            a.forum_store.replica_images(&body).unwrap(),
+            std::slice::from_ref(&image)
+        );
+        b.nearby_write(Some(id), Some(2), None).unwrap();
+        b.pull_forum_replica(&to_a).await.unwrap();
+        a.pull_forum_replica(&to_b).await.unwrap();
+        for node in [&a, &b] {
+            let (s, body) = node.forum_store.record(id).unwrap().unwrap();
+            assert!(s.withdrawn && body.is_none());
+            assert!(node.nearby_conflicts(id).unwrap().is_empty());
+        }
         let image_id = [32; 16];
         a.nearby_write_format(
             Some(image_id),
@@ -329,5 +342,86 @@ mod tests {
         assert!(b.pull_forum_replica(&to_a).await.is_err());
         a_server.abort();
         b_server.abort();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn forum_host_serves_synced_original_after_publisher_disconnects_and_stops_when_disabled()
+    {
+        use crate::discovery::{Announce, DiscoveryVisibility};
+        use crate::identity::{account::Account, device::DeviceIdentity};
+        use crate::node::test_support::node_with_files;
+        use std::net::Ipv4Addr;
+        let (root, source, host) = sibling_nodes();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let host_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let to_source = sibling_peer(&host, &source, listener.local_addr().unwrap());
+        sibling_peer(&source, &host, host_listener.local_addr().unwrap());
+        source.set_forum_host_guard(|| true);
+        host.set_forum_host_guard(|| true);
+        let server = tokio::spawn(source.clone().run_inbound_connections_for_test(listener));
+        let id = [54; 16];
+        source
+            .nearby_write(Some(id), Some(0), Some("hosted"))
+            .unwrap();
+        host.pull_forum_replica(&to_source).await.unwrap();
+        server.abort();
+        let _ = server.await;
+        drop(source);
+        let reader_key = DeviceIdentity::generate();
+        let reader_account = Account::generate();
+        let host_proof = Announce::new_with_account(
+            &host.identity,
+            &host.account,
+            "host",
+            host_listener.local_addr().unwrap().port(),
+        );
+        let reader_proof =
+            Announce::new_with_account(&reader_key, &reader_account, "reader", 45123);
+        let reader_dir = root.path().join("reader");
+        let (reader, _, _) = node_with_files(&reader_dir, reader_key, reader_account, &host_proof);
+        reader.set_forum_host_guard(|| true);
+        sibling_peer(&host, &reader, "127.0.0.1:45123".parse().unwrap());
+        for (node, proof, dir) in [
+            (&host, &host_proof, root.path().join("receiver")),
+            (&reader, &reader_proof, reader_dir),
+        ] {
+            node.configure_privacy(
+                &dir,
+                "pw",
+                proof,
+                Arc::new(DiscoveryVisibility::with_inventory(true, || {
+                    vec![crate::discovery::scope::LanInterface {
+                        address: Ipv4Addr::LOCALHOST.into(),
+                        prefix: 8,
+                        index: Some(1),
+                    }]
+                })),
+            )
+            .unwrap();
+        }
+        let serving = tokio::spawn(host.clone().run_inbound_connections_for_test(host_listener));
+        let device = host.user_id();
+        assert!(!host.nearby_sharing().unwrap());
+        host.nearby_set_sharing_if(true, |f| f()).await.unwrap();
+        reader.refresh_forum_peer(&device).await.unwrap();
+        assert!(reader.nearby_page(0).unwrap().0.is_empty());
+        host.nearby_set_hosting_if(true, |f| f()).await.unwrap();
+        reader.refresh_forum_peer(&device).await.unwrap();
+        reader.fetch_forum_body(&device, id).await.unwrap();
+        assert_eq!(
+            reader
+                .nearby_cached_entry(&device, id)
+                .unwrap()
+                .unwrap()
+                .body,
+            "hosted"
+        );
+        host.nearby_set_hosting_if(false, |f| f()).await.unwrap();
+        assert!(host.nearby_sharing().unwrap());
+        assert!(reader.fetch_forum_body(&device, id).await.is_err());
+        reader.nearby_clear_cache().unwrap();
+        reader.refresh_forum_peer(&device).await.unwrap();
+        assert!(reader.nearby_page(0).unwrap().0.is_empty());
+        serving.abort();
     }
 }

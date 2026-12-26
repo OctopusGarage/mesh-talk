@@ -81,6 +81,38 @@ it("distinguishes exact relay custody from recipient confirmation", async () => 
 });
 
 describe("automatic delivery footer", () => {
+  it("keeps the local receipt time in the expandable message details", async () => {
+    await i18n.changeLanguage("en");
+    const receivedAt = Date.UTC(2026, 11, 24, 4, 1, 20);
+    const html = render({
+      ...base,
+      fromMe: false,
+      wallClock: receivedAt - 60_000,
+      receivedAt,
+      delivery: undefined,
+    });
+    expect(html).not.toContain("Received on this device");
+    const { MessageTimes } = await import("./DeliveryDetails");
+    const details = renderToStaticMarkup(
+      createElement(MessageTimes, {
+        message: {
+          ...base,
+          fromMe: false,
+          wallClock: receivedAt - 60_000,
+          receivedAt,
+          delivery: undefined,
+        },
+      }),
+    );
+    expect(details).toContain("Received on this device");
+    expect(details).toContain(
+      new Date(receivedAt).toLocaleString("en", {
+        dateStyle: "medium",
+        timeStyle: "medium",
+      }),
+    );
+  });
+
   it("names a received file offer without claiming file delivery", async () => {
     await i18n.changeLanguage("en");
     const html = render({
@@ -390,4 +422,43 @@ it("lets a pending file's transfer surface own its sending label", async () => {
   const pendingText = render({ ...base, id: null, pending: true });
   expect(pendingText).not.toContain("> · sending");
   expect(pendingText).toContain('role="status" aria-label="sending…"');
+});
+
+it("keeps times collapsed and separates the two clocks", async () => {
+  const { MessageTimes } = await import("./DeliveryDetails");
+  const message = {
+    ...base,
+    delivery: "delivered" as const,
+    deliveryTiming: { confirmed_at: 2000, receipt_received_at: 3000 },
+  };
+  const closed = render(message);
+  expect(closed).toContain("message-info-trigger");
+  expect(closed).not.toContain(new Date(3000).toISOString());
+  const info = (m: ChatMessage) =>
+    renderToStaticMarkup(createElement(MessageTimes, { message: m }));
+  expect(info(message)).toContain(new Date(2000).toISOString());
+  expect(info(message)).toContain(new Date(3000).toISOString());
+  expect(info({ ...message, fromMe: false, receivedAt: 4000 })).toContain(
+    new Date(4000).toISOString(),
+  );
+  expect(info({ ...message, fromMe: false })).not.toContain(
+    new Date(3000).toISOString(),
+  );
+  expect(info({ ...base, receivedAt: 0, fromMe: false })).not.toContain(
+    new Date(0).toISOString(),
+  );
+});
+
+it("shows delayed local arrival and suppresses estimates when clocks disagree", async () => {
+  const { MessageTimes } = await import("./DeliveryDetails");
+  const m = { ...base, fromMe: false, wallClock: 1000000, receivedAt: 1300001 };
+  expect(render(m)).toContain("delayed-message");
+  expect(render({ ...m, receivedAt: 1000010 })).not.toContain(
+    "delayed-message",
+  );
+  const skew = renderToStaticMarkup(
+    createElement(MessageTimes, { message: { ...m, receivedAt: 999999 } }),
+  );
+  expect(skew).toContain(i18n.t("message.delivery.skew"));
+  expect(skew).not.toContain("≈");
 });

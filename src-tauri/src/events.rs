@@ -104,6 +104,7 @@ struct NotificationContext {
     language: Option<String>,
 }
 
+#[derive(Clone, Copy)]
 enum NotificationTarget<'a> {
     Dm(&'a str),
     Channel(&'a str),
@@ -274,7 +275,8 @@ fn notify_if_unfocused<R: Runtime>(
         log::warn!("Failed to show notification: {e}");
     } else if !focused && settings.message_sound {
         // Reuse the existing mute, mention and catch-up policy. No message content crosses here.
-        let _ = app_handle.emit_to("main", "message-alert", ());
+        let mention = matches!(target, NotificationTarget::MentionedChannel(_));
+        let _ = app_handle.emit_to("main", "message-alert", mention);
     }
 }
 
@@ -843,6 +845,54 @@ fn publish_file_received<R: Runtime>(
     }
 }
 
+#[derive(serde::Serialize, Clone)]
+pub(crate) struct NodeStateChangedEvent {
+    pub owner: String,
+    pub account_id: String,
+    pub device_id: String,
+    pub kind: &'static str,
+}
+
+pub(crate) fn emit_node_state_changed<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    event: NodeStateChangedEvent,
+) {
+    if crate::reception_host::invalidate_identity_kind(
+        app,
+        &event.owner,
+        &event.account_id,
+        &event.device_id,
+        event.kind,
+    ) {
+        return;
+    }
+    if crate::app_lock::app_locked(app) {
+        return;
+    }
+    if let Err(error) = app.emit("node-state-changed", event) {
+        log::warn!("Failed to emit node state invalidation: {error}");
+    }
+}
+
+pub(crate) fn notify_reception<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    owner: &str,
+    receipt: mesh_talk_core::node::HostReception,
+    presentation: presentation::NotificationPresentation,
+) {
+    match receipt {
+        mesh_talk_core::node::HostReception::DirectMessage(dm) => {
+            publish_dm_received(app, dm, false, Some(presentation))
+        }
+        mesh_talk_core::node::HostReception::ChannelMessage(message) => {
+            publish_channel_message(app, owner, message, false, Some(presentation))
+        }
+        mesh_talk_core::node::HostReception::File(file) => {
+            publish_file_received(app, owner, file, false, Some(presentation))
+        }
+    }
+}
+
 #[cfg(test)]
 mod notification_policy_tests {
     #[test]
@@ -1393,53 +1443,5 @@ mod notification_policy_tests {
             )
             .is_none()
         );
-    }
-}
-
-#[derive(serde::Serialize, Clone)]
-pub(crate) struct NodeStateChangedEvent {
-    pub owner: String,
-    pub account_id: String,
-    pub device_id: String,
-    pub kind: &'static str,
-}
-
-pub(crate) fn emit_node_state_changed<R: Runtime>(
-    app: &tauri::AppHandle<R>,
-    event: NodeStateChangedEvent,
-) {
-    if crate::reception_host::invalidate_identity_kind(
-        app,
-        &event.owner,
-        &event.account_id,
-        &event.device_id,
-        event.kind,
-    ) {
-        return;
-    }
-    if crate::app_lock::app_locked(app) {
-        return;
-    }
-    if let Err(error) = app.emit("node-state-changed", event) {
-        log::warn!("Failed to emit node state invalidation: {error}");
-    }
-}
-
-pub(crate) fn notify_reception<R: Runtime>(
-    app: &tauri::AppHandle<R>,
-    owner: &str,
-    receipt: mesh_talk_core::node::HostReception,
-    presentation: presentation::NotificationPresentation,
-) {
-    match receipt {
-        mesh_talk_core::node::HostReception::DirectMessage(dm) => {
-            publish_dm_received(app, dm, false, Some(presentation))
-        }
-        mesh_talk_core::node::HostReception::ChannelMessage(message) => {
-            publish_channel_message(app, owner, message, false, Some(presentation))
-        }
-        mesh_talk_core::node::HostReception::File(file) => {
-            publish_file_received(app, owner, file, false, Some(presentation))
-        }
     }
 }

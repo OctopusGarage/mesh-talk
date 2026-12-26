@@ -8,7 +8,7 @@ import { usePersonal, type Saved } from "@/lib/personalStickers";
 import { PersonalStickerGrid } from "./PersonalStickerGrid";
 import { AddSticker } from "./PersonalStickerActions";
 import { ArrowLeft, Check, ChevronDown, Settings2 } from "lucide-react";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { PackManager } from "@/components/PackManager";
 import { installedStickers } from "@/lib/stickerPacks";
@@ -23,11 +23,13 @@ const action =
 const scrollArea = "min-h-0 flex-1 overflow-y-auto overscroll-none p-2";
 
 export function StickerPicker({
+  focusRequest,
   selected,
   onSelect,
   disabled,
   onSend,
 }: {
+  focusRequest?: number;
   selected: string | null;
   onSelect: (id: string) => void;
   disabled: boolean;
@@ -50,6 +52,15 @@ export function StickerPicker({
     pack.id === "cats" && pack.name === "Cat Stickers"
       ? t("composer.stickerPackCats")
       : pack.name;
+  const categoryName = personal
+    ? t(
+        category === ":mine"
+          ? "personalStickers.mine"
+          : "personalStickers.recent",
+      )
+    : current
+      ? name(current)
+      : "";
   const source = selected?.startsWith(":source:")
     ? selected.slice(8)
     : undefined;
@@ -58,6 +69,13 @@ export function StickerPicker({
   const [query, setQuery] = useState("");
   const panel = useRef<HTMLDivElement>(null);
   const showSearch = packs.length >= 6 || query.length > 0;
+  const [tagging, setTagging] = useState(false);
+  useEffect(() => {
+    if (focusRequest)
+      panel.current
+        ?.querySelector<HTMLElement>("[data-primary-focus]")
+        ?.focus();
+  }, [focusRequest]);
   const previousView = useRef(view);
   useLayoutEffect(() => {
     if (previousView.current === view) return;
@@ -131,7 +149,7 @@ export function StickerPicker({
         }
       }}
     >
-      <div className="shrink-0 border-b px-2 py-1">
+      <div inert={tagging} className="shrink-0 border-b px-2 py-1">
         {view === "grid" ? (
           <div className="flex items-center gap-1">
             {([":recent", ":mine"] as const).map((id) => {
@@ -171,22 +189,14 @@ export function StickerPicker({
                   action + " min-w-0 flex-1 justify-between font-medium"
                 }
                 aria-label={t("composer.chooseStickerPack", {
-                  name: name(current),
+                  name: categoryName,
                 })}
                 onClick={() => {
                   setQuery("");
                   setView("packs");
                 }}
               >
-                <span className="truncate">
-                  {personal
-                    ? t(
-                        category === ":mine"
-                          ? "personalStickers.mine"
-                          : "personalStickers.recent",
-                      )
-                    : name(current)}
-                </span>
+                <span className="truncate">{categoryName}</span>
                 <ChevronDown aria-hidden="true" className="size-4 shrink-0" />
               </button>
             ) : (
@@ -288,6 +298,7 @@ export function StickerPicker({
         </div>
       ) : personal ? (
         <PersonalStickerGrid
+          onTagEditing={setTagging}
           key={category}
           recent={category === ":recent"}
           disabled={disabled}

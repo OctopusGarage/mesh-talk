@@ -1,9 +1,12 @@
+import { precedingText } from "./translationQueue";
+import { ScreenPermissionDialog } from "./DevicePermissions";
+import { Close as CloseMore } from "@radix-ui/react-popover";
+import { ConversationMain, ConversationMore } from "./ConversationTranslation";
 import {
   ForwardDialog,
   CameraCaptureDialog,
   ScreenshotEditor,
   ReactionSummaryDialog,
-  VoiceCaptureDialog,
 } from "./chatViews";
 import { warmChatViews } from "./warmChatViews";
 import { TemporaryLauncher } from "./CreateChannelDialog";
@@ -50,7 +53,6 @@ import {
 import { useFavoriteMembership } from "./favorites/useFavoriteMembership";
 import { displayIdentity } from "@/lib/displayIdentity";
 import {
-  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -61,18 +63,13 @@ import {
 } from "react";
 import { Virtuoso } from "react-virtuoso";
 import { AnimatePresence, motion } from "framer-motion";
-import {
-  ChevronDown,
-  CircleAlert,
-  Loader2,
-  MessagesSquare,
-  Upload,
-} from "lucide-react";
+import { ChevronDown, CircleAlert, MessagesSquare, Upload } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { messageSummary } from "@/lib/messagePresentation";
 import { usePacks } from "@/store/packs";
 import { needsCustomWindowControls } from "@/lib/platform";
 import { ConversationReceptionStatus } from "./ReceptionStatus";
+import { HistorySelectionAction } from "./SelectionPanel";
 import { Composer } from "./Composer";
 import { useDrafts } from "@/store/drafts";
 import {
@@ -107,7 +104,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { rosterProjection } from "@/lib/rosterProjection";
-import { mentionsName } from "@/lib/mentions";
+import { mentionIndex, mentionsName } from "@/lib/mentions";
 import { useCalls } from "@/store/calls";
 import { formatDay, formatTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -211,7 +208,10 @@ export function ConversationView() {
     },
     [conversationScope],
   );
+  const historySurface = useRef<HTMLDivElement>(null);
+  const moreTrigger = useRef<HTMLButtonElement>(null);
   const [recallDialog, setRecallDialog] = useState<string | null>(null);
+  if (recallDialog && recallDialog !== conversationScope) setRecallDialog(null);
   const [selection, selectExpiry] = useState<{
     scope: string;
     value: number | null;
@@ -240,6 +240,7 @@ export function ConversationView() {
   const toggleReaction = useChat((s) => s.toggleReaction);
   const reactionRemainder = useChat((s) => s.reactionRemainder);
   const [reactionTarget, setReactionTarget] = useState<{
+    trigger: HTMLElement | null;
     key: string;
     id: string;
   } | null>(null);
@@ -251,10 +252,14 @@ export function ConversationView() {
   const [pendingDelete, setPendingDelete] = useState<{
     key: string;
     target: { id: string } | { clientId: string };
+    recall?: boolean;
+    failed?: boolean;
   } | null>(null);
-  const [deleting, setDeleting] = useState(false);
+  const [deletingRequest, setDeleting] = useState<typeof pendingDelete>(null);
+  const deleting = !!pendingDelete && deletingRequest === pendingDelete;
   useEffect(() => setMemberProfile(null), [active?.id]);
   const attachments = useAttachmentIntake(t, {
+    expiryDurationMs: isPersonal ? null : expiryDurationMs,
     expiresAtSend,
     captureProtection: () => {
       const snapshot = useDrafts.getState().captureProtection(...draftScope);
@@ -320,7 +325,13 @@ export function ConversationView() {
 
   useEffect(() => {
     setPendingDelete(null);
-  }, [key]);
+  }, [conversationScope]);
+  const draftLoadFailed = useDrafts(
+    (s) =>
+      s.owner === owner &&
+      s.generation === authGeneration &&
+      s.error === "load",
+  );
   const draftsLoaded = useDrafts(
     (s) => s.owner === owner && s.generation === authGeneration && s.loaded,
   );
@@ -380,33 +391,90 @@ export function ConversationView() {
   const publications = capabilities.announcements
     ? activeChannel?.metadata?.announcement_history
     : undefined;
-  const messages = useMemo(
-    () =>
-      exactContext
-        ? exactContext.filter(
-            (message) =>
-              (!message.id || !deletedContextIds.includes(message.id)) &&
-              (message.expiresAtMs == null || message.expiresAtMs > expiryNow),
-          )
-        : publications?.length
-          ? withAnnouncementPublications(
-              historyMessages,
-              publications,
-              myAccountId,
-            )
-          : activeCallId
-            ? historyMessages.filter((m) => m.call?.call_id !== activeCallId)
-            : historyMessages,
-    [
-      exactContext,
-      activeCallId,
-      historyMessages,
-      deletedContextIds,
-      expiryNow,
-      publications,
-      myAccountId,
-    ],
-  );
+  const messages = useMemo(() => {
+    if (exactContext) {
+      const live = new Map(
+        historyMessages.filter((row) => row.id).map((row) => [row.id, row]),
+      );
+      const deleted = new Set(deletedContextIds);
+      return exactContext
+        .map((row) =>
+          row.id && !row.recalled ? (live.get(row.id) ?? row) : row,
+        )
+        .filter(
+          (row) =>
+            (!row.id || !deleted.has(row.id)) &&
+            (row.expiresAtMs == null || row.expiresAtMs > expiryNow),
+        );
+    }
+    return publications?.length
+      ? withAnnouncementPublications(historyMessages, publications, myAccountId)
+      : activeCallId
+        ? historyMessages.filter((m) => m.call?.call_id !== activeCallId)
+        : historyMessages;
+  }, [
+    exactContext,
+    activeCallId,
+    historyMessages,
+    deletedContextIds,
+    expiryNow,
+    publications,
+    myAccountId,
+  ]);
+  // Retire recalled search snapshots before the bounded live log evicts
+  // their replacement. Only this exact search owns the retained rows.
+  useLayoutEffect(() => {
+    if (!exactContext || !searchTarget || !("context" in searchTarget)) return;
+    const recalled = new Map(
+      historyMessages
+        .filter((row) => row.id && row.recalled)
+        .map((row) => [row.id, row]),
+    );
+    if (
+      !recalled.size ||
+      !exactContext.some(
+        (row) => row.id && !row.recalled && recalled.has(row.id),
+      )
+    )
+      return;
+    useChat.setState((state) =>
+      state.searchTarget !== searchTarget
+        ? state
+        : {
+            searchTarget: {
+              ...searchTarget,
+              context: exactContext.map((row) =>
+                row.id && !row.recalled ? (recalled.get(row.id) ?? row) : row,
+              ),
+            },
+          },
+    );
+  }, [exactContext, searchTarget, historyMessages]);
+  const deleteOrigin = useRef<{ scope: string; row: string } | null>(null);
+  const focusedRow = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const previous = focusedRow.current;
+    if (!previous) return;
+    const current = messages.find((m, i) => messageRowKey(m, i) === previous);
+    if (current) {
+      if (
+        current.recalled &&
+        document.hasFocus() &&
+        document.activeElement === document.body
+      ) {
+        const row = Array.from(
+          historySurface.current?.querySelectorAll<HTMLElement>(
+            "[data-message-id]",
+          ) ?? [],
+        ).find((el) => el.dataset.messageId === previous);
+        (row ?? historySurface.current)?.focus({ preventScroll: true });
+      }
+      return;
+    }
+    focusedRow.current = null;
+    if (document.hasFocus() && document.activeElement === document.body)
+      historySurface.current?.focus({ preventScroll: true });
+  }, [messages]);
   const savedMessageIds = useFavoriteMembership(
     active,
     messages,
@@ -469,11 +537,23 @@ export function ConversationView() {
     clearUnavailableUnread,
   } = useConversationNavigation(key, conversationScope, messages, viewport);
 
-  const [reply, setReply] = useState<{
-    key: string;
-    message: ChatMessage;
-  } | null>(null);
-  const replyTo = reply?.key === key ? reply.message : null;
+  // Keep only message IDs in this mounted session. A recalled, expired or
+  // removed message must never be resurrected from a reply snapshot.
+  const [replyIds, setReplyIds] = useState(new Map<string, string>());
+  const rememberReply = (message?: ChatMessage) => {
+    if (message?.id && replyIds.size >= 32 && !replyIds.has(draftKey)) {
+      useChat.getState().setError(t("composer.replyLimit"));
+      return;
+    }
+    setReplyIds((old) => {
+      const next = new Map(old);
+      next.delete(draftKey);
+      if (message?.id) {
+        next.set(draftKey, message.id);
+      }
+      return next;
+    });
+  };
   // "Re-edit" a recalled message: a (text, bump-counter) pushed into the composer.
   const [prefill, setPrefill] = useState<{
     key: string;
@@ -483,7 +563,6 @@ export function ConversationView() {
   } | null>(null);
   // The viewport owns live-edge intent and reveals navigation while reading history.
   useEffect(() => {
-    setReply(null);
     setPrefill(null);
   }, [key]);
 
@@ -519,6 +598,24 @@ export function ConversationView() {
     return m;
   }, [messages]);
 
+  const inspected =
+    reactionTarget?.key === key ? byId.get(reactionTarget.id) : undefined;
+  const showReactions =
+    !!inspected &&
+    !inspected.recalled &&
+    (inspected.expiresAtMs == null || inspected.expiresAtMs > Date.now());
+  useEffect(() => {
+    if (reactionTarget && !showReactions) setReactionTarget(null);
+  }, [reactionTarget, showReactions]);
+  const replyId = replyIds.get(draftKey);
+  const targetMessage = replyId ? byId.get(replyId) : null;
+  const replyTo =
+    targetMessage &&
+    !targetMessage.recalled &&
+    (targetMessage.expiresAtMs == null ||
+      targetMessage.expiresAtMs > Date.now())
+      ? targetMessage
+      : null;
   const reactionsByTarget = useMemo(() => {
     const m = new Map<string, ReactionInfo[]>();
     for (const r of reactions) {
@@ -539,6 +636,10 @@ export function ConversationView() {
     [active, members],
   );
 
+  const mentionRoster = useMemo(
+    () => mentionIndex([...mentionNames, myName]),
+    [mentionNames, myName],
+  );
   if (!active) {
     return (
       <main
@@ -607,11 +708,76 @@ export function ConversationView() {
   const recipient =
     peer && peerName ? { account: peer, name: peerName } : undefined;
 
+  const more = (verify: React.ReactNode, settings?: React.ReactElement) =>
+    !isPersonal &&
+    (settings || recipient || (owner && myAccountId && !readOnly)) ? (
+      <ConversationMore key={conversationScope} triggerRef={moreTrigger}>
+        {recipient && <AttachmentReceiveSettings account={recipient.account} />}
+        {owner && myAccountId && !readOnly && (
+          <CloseMore asChild>
+            <Button
+              aria-label={t("recallMode.title")}
+              variant="ghost"
+              size="sm"
+              onClick={() => setRecallDialog(conversationScope)}
+            >
+              <RecallIcon className="size-4" />
+              {t("recallMode.title")}
+            </Button>
+          </CloseMore>
+        )}
+        {recipient && active.kind === "account" && (
+          <TemporaryLauncher account={active.id} />
+        )}
+        {settings && (
+          <>
+            {(recipient || !readOnly) && <div className="my-1 border-t" />}
+            <CloseMore asChild>{settings}</CloseMore>
+          </>
+        )}
+        {verify && (
+          <>
+            <div className="my-1 border-t" />
+            {verify}
+          </>
+        )}
+      </ConversationMore>
+    ) : null;
+  const actions = (settings?: React.ReactElement) =>
+    recipient ? (
+      <VerifyContactDialog
+        key={`verify:${conversationScope}`}
+        accountId={recipient.account}
+        name={recipient.name}
+        actions={(verify) => more(verify, settings)}
+      />
+    ) : (
+      more(null, settings)
+    );
   return (
     // min-w-0 lets this flex child shrink below its content's intrinsic width, so a wide
     // message/image wraps within the pane instead of pushing it past the window edge (and
     // getting clipped under the shell's overflow-hidden / behind the sidebar).
-    <main
+    <ConversationMain
+      scope={
+        owner &&
+        myAccountId &&
+        (active.kind === "account" ||
+          (currentGroup &&
+            activeChannel &&
+            !activeChannel.temporary &&
+            !pendingInvite)) &&
+        !isPersonal &&
+        !readOnly &&
+        !exactContext
+          ? {
+              owner,
+              account: myAccountId,
+              peer: isChannel ? "group:" + active.id : active.id,
+              generation: authGeneration,
+            }
+          : null
+      }
       className="conversation-canvas relative flex min-w-0 flex-1 flex-col"
       onPointerDownCapture={() => {
         if (!exactContext) useChat.getState().markLegacyActiveRead();
@@ -658,7 +824,7 @@ export function ConversationView() {
         data-testid="conversation-header"
         data-tauri-drag-region
         data-titlebar-inset
-        className="flex min-h-[68px] items-center gap-3 border-b bg-card px-5 py-2.5"
+        className="@container flex min-h-[68px] items-center gap-1 border-b bg-card px-5 py-2.5"
       >
         {isPersonal ? (
           <PersonalHeader />
@@ -685,47 +851,40 @@ export function ConversationView() {
         ) : (
           <div className="flex-1" />
         )}
-        {!isPersonal && owner && myAccountId && !readOnly && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            title={t("recallMode.title")}
-            aria-label={t("recallMode.title")}
-            onClick={() => setRecallDialog(conversationScope)}
-          >
-            <RecallIcon className="size-4" />
-          </Button>
-        )}
         <ConversationHistoryDialog
           conversation={{ ...active, name: headerName }}
         />
-        {capabilities.groupVoice && currentGroup && owner && !pendingInvite && (
-          <GroupVoiceEntry
-            group={active.id}
-            self={myId}
-            owner={owner}
-            memberDevices={() => reachableGroupVoiceDevices(members)}
+        {capabilities.groupVoice &&
+          currentGroup &&
+          owner &&
+          !readOnly &&
+          !pendingInvite && (
+            <GroupVoiceEntry
+              group={active.id}
+              self={myId}
+              owner={owner}
+              memberDevices={() => reachableGroupVoiceDevices(members)}
+            />
+          )}
+        {recipient && (
+          <CallButtons
+            key={`calls:${conversationScope}`}
+            accountId={recipient.account}
+            name={recipient.name}
           />
         )}
-        {recipient && (
-          <Fragment key={`${conversationScope}:${recipient.account}`}>
-            {active.kind === "account" && (
-              <TemporaryLauncher account={active.id} />
-            )}
-            <AttachmentReceiveSettings account={recipient.account} />
-            <CallButtons accountId={recipient.account} name={recipient.name} />
-            <VerifyContactDialog
-              accountId={recipient.account}
-              name={recipient.name}
-            />
-          </Fragment>
-        )}
         {isChannel &&
-          !previousAccount &&
-          (sharedReference || (!archived && !pendingInvite)) && (
-            <MembersDialog key={key} dissolved={dissolved} />
-          )}
+        !previousAccount &&
+        (sharedReference || (!archived && !pendingInvite)) ? (
+          <MembersDialog
+            key={conversationScope}
+            dissolved={dissolved}
+            renderActions={actions}
+            moreTrigger={moreTrigger}
+          />
+        ) : (
+          actions()
+        )}
       </header>
       {activeChannel?.temporary && (
         <TemporaryNotice info={activeChannel.temporary} />
@@ -768,6 +927,7 @@ export function ConversationView() {
       )}
       {collection.selecting && (
         <CollectionToolbar
+          inspecting={collection.inspecting}
           selected={collection.selected}
           onCancel={collection.cancel}
           onCollect={() => collection.collect(collection.selected)}
@@ -841,7 +1001,30 @@ export function ConversationView() {
         }}
       />
 
-      <div className="conversation-log-surface relative flex-1 overflow-hidden">
+      <div
+        ref={historySurface}
+        tabIndex={-1}
+        onFocusCapture={(event) => {
+          focusedRow.current =
+            event.target.closest<HTMLElement>("[data-message-id]")?.dataset
+              .messageId ?? null;
+        }}
+        onBlurCapture={(event) => {
+          if (
+            event.relatedTarget &&
+            !event.currentTarget.contains(event.relatedTarget)
+          )
+            focusedRow.current = null;
+        }}
+        className="conversation-log-surface relative flex-1 overflow-hidden"
+      >
+        <HistorySelectionAction
+          context={
+            exactContext ? `${key}:search:${searchTarget?.request}` : key
+          }
+          enabled={messages.length > 0 && !collection.selecting}
+          surface={historySurface}
+        />
         {!loading && historyError && messages.length === 0 && (
           <div
             role="alert"
@@ -893,12 +1076,13 @@ export function ConversationView() {
           <div
             role="status"
             aria-busy="true"
-            className="flex h-full flex-col items-center justify-center gap-3 text-sm text-muted-foreground"
+            className="history-wait flex h-full flex-col items-center justify-center gap-3 text-sm text-muted-foreground"
           >
-            <Loader2
-              className="h-5 w-5 animate-spin text-signal motion-reduce:animate-none"
-              aria-hidden="true"
-            />
+            <div aria-hidden="true" className="history-skeleton">
+              <span />
+              <span />
+              <span />
+            </div>
             {t("redesign.loadingHistory")}
           </div>
         )}
@@ -915,7 +1099,19 @@ export function ConversationView() {
               {t(
                 previousAccount
                   ? "conversation.previousAccountEmpty"
-                  : "redesign.emptyConversation",
+                  : pendingInvite
+                    ? "conversation.pendingInviteHint"
+                    : accessPending
+                      ? "conversation.groupAccessPending"
+                      : sharedReference
+                        ? "conversation.sharedReferenceHint"
+                        : dissolved
+                          ? "conversation.dissolvedChannelHint"
+                          : left
+                            ? "conversation.leftChannelHint"
+                            : archived
+                              ? "conversation.archivedChannelHint"
+                              : "redesign.emptyConversation",
               )}
             </p>
           </div>
@@ -943,8 +1139,8 @@ export function ConversationView() {
               // Start pinned to the newest message (chat opens at the bottom).
               initialTopMostItemIndex={viewport.initialIndex}
               atBottomStateChange={viewport.atBottomStateChange}
-              rangeChanged={({ startIndex }) =>
-                viewport.rangeChanged(startIndex)
+              rangeChanged={({ startIndex, endIndex }) =>
+                viewport.rangeChanged(startIndex, endIndex)
               }
               onScroll={viewport.onScroll}
               onWheel={viewport.stopRestoring}
@@ -1035,7 +1231,9 @@ export function ConversationView() {
                   !prev || formatDay(prev.wallClock) !== formatDay(m.wallClock);
                 const parent = m.replyTo ? (byId.get(m.replyTo) ?? null) : null;
                 const mentioned =
-                  isChannel && !m.fromMe && mentionsName(m.text, myName);
+                  isChannel &&
+                  !m.fromMe &&
+                  mentionsName(m.text, myName, mentionRoster);
                 const authorMember = memberByDevice.get(m.who);
                 const authorIdentity = displayIdentity({
                   accountId: roster.accountForMember(
@@ -1051,6 +1249,7 @@ export function ConversationView() {
                 const authorAccount = authorIdentity.accountId;
                 return (
                   <div
+                    tabIndex={-1}
                     data-message-id={messageRowKey(m, i)}
                     className={cn(
                       "mx-auto max-w-[820px] px-0 pb-1 transition-colors duration-500 motion-reduce:transition-none",
@@ -1060,7 +1259,7 @@ export function ConversationView() {
                   >
                     {showDay && <DaySeparator label={formatDay(m.wallClock)} />}
                     {collection.selecting && (
-                      <label className="mx-4 flex items-center gap-2 rounded px-2 py-1 text-xs text-muted-foreground focus-within:ring-2 focus-within:ring-ring">
+                      <label className="mx-4 flex items-center gap-2 rounded px-2 py-1 text-xs text-muted-foreground">
                         <input
                           type="checkbox"
                           data-testid={`favorite-select-${m.id}`}
@@ -1089,6 +1288,40 @@ export function ConversationView() {
                       </label>
                     )}
                     <ArrivalBubble
+                      readHistory={
+                        (active.kind === "account" ||
+                          (currentGroup &&
+                            activeChannel &&
+                            !activeChannel.temporary &&
+                            !pendingInvite)) &&
+                        !readOnly &&
+                        !exactContext &&
+                        !m.announcement &&
+                        !m.metadataPending &&
+                        !isPersonal &&
+                        owner &&
+                        m.id &&
+                        !m.pending &&
+                        !m.failed &&
+                        !m.call
+                          ? (limit) =>
+                              precedingText(
+                                messages,
+                                i,
+                                limit,
+                                (id) =>
+                                  isConcealed(concealmentKey(owner, key, id)),
+                                isChannel
+                                  ? (device) =>
+                                      roster.accountForMember(
+                                        memberByDevice.get(device) ?? {
+                                          user_id: device,
+                                        },
+                                      ) || device
+                                  : undefined,
+                              )
+                          : undefined
+                      }
                       layout={layout}
                       onForward={
                         canForward(m)
@@ -1149,26 +1382,44 @@ export function ConversationView() {
                         m.id ? (reactionsByTarget.get(m.id) ?? []) : []
                       }
                       onMoreReactions={
-                        m.id && reactionRemainder[key]?.includes(m.id)
-                          ? () => setReactionTarget({ key, id: m.id! })
+                        m.id &&
+                        (reactionsByTarget.has(m.id) ||
+                          reactionRemainder[key]?.includes(m.id))
+                          ? (trigger) =>
+                              setReactionTarget({ key, id: m.id!, trigger })
                           : undefined
                       }
                       selfReactionId={selfReactionId}
                       myName={myName}
                       mentioned={mentioned}
-                      onReply={(message) => setReply({ key, message })}
+                      mentionRoster={mentionRoster}
+                      onReply={(message) => rememberReply(message)}
                       onReact={toggleReaction}
                       onRetry={retry}
                       onDelete={(msg) => {
                         if (msg.id)
-                          setPendingDelete({ key, target: { id: msg.id } });
+                          setPendingDelete({
+                            key: conversationScope,
+                            target: { id: msg.id },
+                          });
                         else if (msg.failed && msg.clientId)
                           setPendingDelete({
-                            key,
+                            key: conversationScope,
                             target: { clientId: msg.clientId },
                           });
                       }}
-                      onRecall={(msg) => msg.id && void recallMessage(msg.id)}
+                      onRecall={(msg) => {
+                        deleteOrigin.current = {
+                          scope: conversationScope,
+                          row: messageRowKey(m, i),
+                        };
+                        if (msg.id)
+                          setPendingDelete({
+                            key: conversationScope,
+                            target: { id: msg.id },
+                            recall: true,
+                          });
+                      }}
                       onReEdit={(text) =>
                         setPrefill((p) => ({
                           key: draftKey,
@@ -1218,25 +1469,67 @@ export function ConversationView() {
 
       {isChannel && (
         <div className="mx-auto max-h-56 w-full max-w-[820px] overflow-y-auto px-5">
-          <PendingGroupControls group={active.id} hideMessageOperations />
+          <PendingGroupControls
+            group={active.id}
+            recallTime={(id) => {
+              const message = byId.get(id);
+              return message ? formatTime(message.wallClock) : undefined;
+            }}
+            hideMessageOperations
+          />
         </div>
       )}
       <TransferBar transferKey={active.id} />
 
       <Dialog
-        open={pendingDelete?.key === key}
+        open={pendingDelete?.key === conversationScope}
         onOpenChange={(open) => {
           if (!open && !deleting) setPendingDelete(null);
         }}
       >
-        <DialogContent className="max-w-sm" data-testid="delete-message-dialog">
+        <DialogContent
+          className="max-w-sm"
+          data-testid="delete-message-dialog"
+          onCloseAutoFocus={(event) => {
+            const origin = deleteOrigin.current;
+            deleteOrigin.current = null;
+            if (!origin || origin.scope !== conversationScope) return;
+            event.preventDefault();
+            const active = document.activeElement;
+            if (
+              active &&
+              active !== document.body &&
+              !active.closest('[data-testid="delete-message-dialog"]')
+            )
+              return;
+            const row = Array.from(
+              historySurface.current?.querySelectorAll<HTMLElement>(
+                "[data-message-id]",
+              ) ?? [],
+            ).find((el) => el.dataset.messageId === origin.row);
+            (row ?? historySurface.current)?.focus({ preventScroll: true });
+          }}
+        >
           <DialogHeader>
-            <DialogTitle>{t("message.deleteLocalTitle")}</DialogTitle>
+            <DialogTitle>
+              {t(
+                pendingDelete?.recall
+                  ? "message.recall"
+                  : "message.deleteLocalTitle",
+              )}
+            </DialogTitle>
             <DialogDescription>
-              {t("message.deleteLocalDescription")}
+              {t(
+                pendingDelete?.recall
+                  ? "message.recallDescription"
+                  : "message.deleteLocalDescription",
+              )}
             </DialogDescription>
           </DialogHeader>
-          <div className="flex justify-end gap-2">
+          {pendingDelete?.failed && (
+            <p role="alert">{t("message.recallFailed")}</p>
+          )}
+          <div className="flex flex-wrap justify-end gap-2 [&_button]:h-auto [&_button]:max-w-full [&_button]:whitespace-normal [&_button]:[overflow-wrap:anywhere]">
             <Button
               variant="ghost"
               disabled={deleting}
@@ -1246,23 +1539,82 @@ export function ConversationView() {
             </Button>
             <Button
               variant="destructive"
-              data-testid="delete-message-confirm"
+              data-testid={
+                pendingDelete?.recall
+                  ? "recall-message-confirm"
+                  : "delete-message-confirm"
+              }
               disabled={deleting}
               onClick={() => {
-                if (!pendingDelete || pendingDelete.key !== key) return;
+                if (!pendingDelete || pendingDelete.key !== conversationScope)
+                  return;
                 if ("clientId" in pendingDelete.target) {
                   dismissFailedSend(pendingDelete.target.clientId);
                   setPendingDelete(null);
                   return;
                 }
-                setDeleting(true);
-                void deleteMessage(pendingDelete.target.id).finally(() => {
-                  setDeleting(false);
-                  setPendingDelete(null);
-                });
+                const id = pendingDelete.target.id;
+                if (pendingDelete.recall) {
+                  const message = byId.get(id);
+                  if (
+                    message?.expiresAtMs != null &&
+                    message.expiresAtMs <= Date.now()
+                  ) {
+                    setPendingDelete(null);
+                    useChat.getState().setError(t("protectedMessage.expired"));
+                    return;
+                  }
+                  if (
+                    readOnly ||
+                    !message ||
+                    message.recalled ||
+                    message.pending ||
+                    (!message.unlimitedRecall &&
+                      Date.now() - message.wallClock > 120_000)
+                  ) {
+                    setPendingDelete(null);
+                    useChat
+                      .getState()
+                      .setError(
+                        t(
+                          readOnly ||
+                            !message ||
+                            message.recalled ||
+                            message.pending
+                            ? "recallMode.unavailable"
+                            : "recallMode.windowClosed",
+                        ),
+                      );
+                    return;
+                  }
+                }
+                setDeleting(pendingDelete);
+                void (
+                  pendingDelete.recall ? recallMessage(id) : deleteMessage(id)
+                )
+                  .then((result) => {
+                    setPendingDelete((current) =>
+                      current !== pendingDelete
+                        ? current
+                        : pendingDelete.recall && result === false
+                          ? { ...pendingDelete, failed: true }
+                          : null,
+                    );
+                  })
+                  .finally(() => {
+                    setDeleting((current) =>
+                      current === pendingDelete ? null : current,
+                    );
+                  });
               }}
             >
-              {deleting ? t("common.loading") : t("message.deleteLocalAction")}
+              {deleting
+                ? t("common.loading")
+                : t(
+                    pendingDelete?.recall
+                      ? "message.recall"
+                      : "message.deleteLocalAction",
+                  )}
             </Button>
           </div>
         </DialogContent>
@@ -1316,12 +1668,30 @@ export function ConversationView() {
           )}
         </div>
       ) : preferenceState === "failed" ? (
-        <Button
-          variant="outline"
-          onClick={() => void useSettings.getState().load()}
-        >
-          {t("common.retry")}
-        </Button>
+        <div className="flex items-center justify-between gap-3 border-t px-5 py-3">
+          <p role="alert">{t("composer.preferencesFailed")}</p>
+          <Button
+            variant="outline"
+            onClick={() => void useSettings.getState().load()}
+          >
+            {t("common.retry")}
+          </Button>
+        </div>
+      ) : draftLoadFailed && owner ? (
+        <div className="border-t bg-card px-5 py-4 text-sm text-destructive">
+          {t("drafts.loadFailed")}{" "}
+          <button
+            type="button"
+            className="underline"
+            onClick={() =>
+              void useDrafts
+                .getState()
+                .start(owner, authGeneration, myAccountId)
+            }
+          >
+            {t("common.retry")}
+          </button>
+        </div>
       ) : !draftsLoaded || preferenceState === "loading" ? (
         <div
           className="border-t bg-card px-5 py-4 text-sm text-muted-foreground"
@@ -1338,6 +1708,7 @@ export function ConversationView() {
           captureActive={attachments.captureActive}
           onCaptureConsumed={attachments.consumeCapture}
           key={`${owner}:${authGeneration}:${key}`}
+          draftScope={draftScope}
           protectionReset={
             protectionReset?.key === draftKey ? protectionReset : undefined
           }
@@ -1364,13 +1735,14 @@ export function ConversationView() {
           }
           mentionNames={mentionNames}
           myName={myName}
+          pendingReplyId={replyTo ? undefined : replyId}
           replyTo={replyTo}
           replyAuthorName={replyTo ? replyAuthorName(replyTo) : undefined}
           prefill={prefill?.key === draftKey ? prefill : null}
           onSendSticker={(id, fallback, saved) => {
             void sendSticker(id, fallback, expiresAtSend(), saved);
           }}
-          onCancelReply={() => setReply(null)}
+          onCancelReply={() => rememberReply()}
           onAttach={attachments.attachFile}
           allowPlainTransfer={!isPersonal}
           directRecipient={
@@ -1384,7 +1756,45 @@ export function ConversationView() {
           onImage={attachments.pickMedia}
           onPhotoLibrary={attachments.pickPhotoLibrary}
           onCamera={attachments.openCamera}
-          voiceOpen={attachments.voiceOpen}
+          voicePanel={
+            attachments.voiceOpen
+              ? {
+                  scope:
+                    owner && myAccountId
+                      ? { owner, account: myAccountId }
+                      : undefined,
+                  claimOpening: attachments.claimVoice,
+                  initial: attachments.voiceTake,
+                  current: attachments.voiceCurrent,
+                  captureRevision: (expected) => {
+                    const unchanged = useDrafts
+                      .getState()
+                      .captureRevision(...draftScope);
+                    return () =>
+                      unchanged() &&
+                      (useDrafts.getState().texts[key] ?? "") === expected;
+                  },
+                  restoreDetached(text) {
+                    const drafts = useDrafts.getState();
+                    drafts.edit(...draftScope, text);
+                    const active = useChat.getState().active;
+                    if (active && convKey(active) === key) {
+                      const applyIf = drafts.captureRevision(...draftScope);
+                      setPrefill((p) => ({
+                        key: draftKey,
+                        n: (p?.n ?? 0) + 1,
+                        text,
+                        applyIf,
+                      }));
+                    }
+                  },
+                  reserveDraft: attachments.reserveVoiceDraft,
+                  retain: attachments.retainVoice,
+                  onCancel: attachments.cancelVoice,
+                  onSend: attachments.sendVoice,
+                }
+              : undefined
+          }
           onVoice={attachments.openVoice}
           onSend={(text, protection) => {
             const request = useChat.getState().activeRequest;
@@ -1398,7 +1808,23 @@ export function ConversationView() {
                 convKey(conversation) === key
               );
             };
-            if (!current()) return false;
+            if (
+              !current() ||
+              (replyId &&
+                (!replyTo ||
+                  (replyTo.expiresAtMs != null &&
+                    replyTo.expiresAtMs <= Date.now())))
+            )
+              return false;
+            const latest = useDrafts.getState();
+            if (
+              !latest.loaded ||
+              latest.owner !== owner ||
+              latest.generation !== authGeneration ||
+              (latest.texts[key] ?? "").trim() !== text.trim() ||
+              latest.protections[key] !== protection
+            )
+              return false;
             // Ordinary text transfers immediately; protected text keeps its draft
             // and retry ownership until durable acceptance.
             const admitted = protection
@@ -1424,6 +1850,14 @@ export function ConversationView() {
                   }) ?? false)
               : admitText(text, replyTo?.id ?? null, expiresAtSend());
             const finish = (accepted: boolean) => {
+              if (accepted && replyId)
+                setReplyIds((old) => {
+                  if (!replyId || old.get(draftKey) !== replyId) return old;
+                  const next = new Map(old);
+                  next.delete(draftKey);
+                  return next;
+                });
+
               if (
                 accepted &&
                 current() &&
@@ -1432,8 +1866,9 @@ export function ConversationView() {
                 if (useChat.getState().searchTarget?.key === key)
                   closeSearchContext();
                 else viewport.jumpToLatest();
-                setReply(null);
-                setPrefill(null);
+                setPrefill((previous) =>
+                  previous === prefill ? null : previous,
+                );
               }
               return accepted;
             };
@@ -1441,19 +1876,9 @@ export function ConversationView() {
               ? finish(admitted)
               : admitted.then(finish);
           }}
+          retainedPolicy={attachments.retainedPolicy}
           onPasteFiles={attachments.pasteFiles}
           onScreenshot={attachments.captureScreenshot}
-        />
-      )}
-      {attachments.voiceOpen && (
-        <VoiceCaptureDialog
-          key={`voice:${draftKey}`}
-          initial={attachments.voiceTake}
-          reserveDraft={attachments.reserveVoiceDraft}
-          retain={attachments.retainVoice}
-          cancelLoad={attachments.cancelVoice}
-          onCancel={attachments.cancelVoice}
-          onSend={attachments.sendVoice}
         />
       )}
       {attachments.cameraOpen && (
@@ -1468,6 +1893,12 @@ export function ConversationView() {
           }}
         />
       )}
+      {attachments.permissionNeeded && (
+        <ScreenPermissionDialog
+          close={attachments.dismissPermission}
+          retry={attachments.retryScreenshot}
+        />
+      )}
       {attachments.screenshotBytes && (
         <ScreenshotEditor
           cancelLoad={attachments.cancelScreenshot}
@@ -1476,12 +1907,14 @@ export function ConversationView() {
           onSend={attachments.sendScreenshot}
         />
       )}
-      {reactionTarget?.key === key && (
+      {reactionTarget && showReactions && (
         <ReactionSummaryDialog
           cancelLoad={() => setReactionTarget(null)}
           key={`${owner}:${authGeneration}:${receptionScope}:${key}:${reactionTarget.id}`}
           conversation={active}
           target={reactionTarget.id}
+          trigger={reactionTarget.trigger}
+          projection={reactions}
           readOnly={readOnly || !!exactContext}
           close={() => setReactionTarget(null)}
         />
@@ -1496,6 +1929,6 @@ export function ConversationView() {
           openConversation({ kind: "account", id: accountId, name });
         }}
       />
-    </main>
+    </ConversationMain>
   );
 }

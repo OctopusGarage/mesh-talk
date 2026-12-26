@@ -58,6 +58,13 @@ test("pasted file waits for Enter and transfers as an attachment", async ({
   await expect(page.getByTestId("composer-pending-files")).toContainText(
     "report.txt",
   );
+  await page.getByTestId("conversation-row-chan_team_dddd4444").click();
+  await expect(page.getByTestId("composer-input")).toBeVisible();
+  await expect(page.getByTestId("composer-pending-files")).toHaveCount(0);
+  await page.getByTestId("conversation-row-acc_bob_bbbb2222").click();
+  await expect(page.getByTestId("composer-pending-files")).toContainText(
+    "report.txt",
+  );
   await expect(page.getByTestId("composer-input")).toHaveValue("");
   expect(
     await page.evaluate(() =>

@@ -89,7 +89,7 @@ impl SessionLease {
         if rows > MAX_ROWS || bytes > MAX_BYTES || session_rows > MAX_ROWS {
             return Err(LogError::RelayCapacityUnavailable);
         }
-        if !unique.is_empty() {
+        if additional != 0 {
             let mut insert = c.prepare("INSERT INTO relay_federation_local_entries(session_id,conversation,digest,first_seen) VALUES(?1,?2,?3,?4) ON CONFLICT(session_id,conversation) DO NOTHING")?;
             for (key, (digest, first)) in unique {
                 insert.execute(params![
@@ -104,6 +104,8 @@ impl SessionLease {
         // cannot change selection counts or staging ownership.
         if !entries.is_empty() {
             c.execute("UPDATE relay_federation_sessions SET local_entries=?2,row_charge=?3,byte_charge=?4 WHERE session_id=?1",params![self.session_id,selected,session_rows,session_bytes])?;
+        }
+        if additional != 0 {
             c.execute(
                 "UPDATE relay_federation_runtime SET staged_rows=?1,staged_bytes=?2 WHERE singleton=1",
                 params![rows, bytes],

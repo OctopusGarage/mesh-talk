@@ -32,3 +32,33 @@ for (const viewport of [
     }
   });
 }
+
+test("disclosure keys preserve focus and checkboxes keep native fallback", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByTestId("login-tab-signin").click();
+  const help = page.getByTestId("login-form").locator("summary");
+  const details = help.locator("..");
+  await help.press("ArrowRight");
+  await expect(details).toHaveJSProperty("open", true);
+  await expect(help).toBeFocused();
+  await help.press("ArrowRight");
+  await expect(details).toHaveJSProperty("open", true);
+  await help.press("ArrowLeft");
+  await expect(details).toHaveJSProperty("open", false);
+  await help.press("Space");
+  await expect(details).toHaveJSProperty("open", true);
+  await help.click();
+  await expect(details).toHaveJSProperty("open", false);
+  const stay = page.getByTestId("login-stay-signed-in");
+  await expect(stay).toBeEnabled();
+  await expect(stay).toHaveCSS("appearance", "none");
+  const checked = await stay.isChecked();
+  await stay.press("Space");
+  await expect(stay).toBeChecked({ checked: !checked });
+  await expect(stay).toBeFocused();
+  await expect(stay).toHaveCSS("outline-style", "solid");
+  await page.emulateMedia({ forcedColors: "active" });
+  await expect(stay).not.toHaveCSS("appearance", "none");
+});

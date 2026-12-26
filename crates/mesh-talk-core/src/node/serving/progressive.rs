@@ -4,7 +4,7 @@ use crate::file::AnyManifest;
 use crate::identity::device::PublicIdentity;
 use crate::node::files::{file_transfer_fingerprint, mime_from_name, static_preview_at};
 
-pub(super) const THUMBNAIL: &[u8] = b"MT-THUMB-1";
+pub(in crate::node) const THUMBNAIL: &[u8] = b"MT-THUMB-1";
 const EDGE: u32 = 96;
 const INPUT: usize = 32 * 1024 * 1024;
 const RESPONSE: usize = 48 * 1024;
@@ -203,17 +203,17 @@ impl Node {
         len: u64,
     ) -> Result<Vec<u8>, NodeError> {
         let binding = self.video_offer(file)?;
-        if binding.0 != offer
-            || !(1..=RANGE).contains(&len)
-            || start.checked_add(len).is_none_or(|end| end > binding.1)
-        {
+        let read = crate::node::content::ContentRead::new(offer, binding.1, start, len, RANGE)
+            .ok_or_else(unavailable)?;
+        if binding.0 != read.version {
             return Err(unavailable());
         }
         if self.media.contains(file) {
             let store = self.media.clone();
+            let range = read.bytes.clone();
             let permit = self.runtime_work.admit().ok_or_else(unavailable)?;
             let read = permit
-                .spawn_blocking(move || store.playback_range(file, binding.1, start..start + len))
+                .spawn_blocking(move || store.playback_range(file, binding.1, range))
                 .await
                 .map_err(|_| unavailable())?
                 .into_inner();
@@ -233,7 +233,9 @@ impl Node {
         let mut output = Vec::with_capacity(len as usize);
         let mut connection = None;
         let mut sources = None;
-        for index in start / stride..=(start + len - 1) / stride {
+        // One total overlap allowance per read, independent of chunk count.
+        let overlap = tokio::time::Instant::now() + Duration::from_millis(50);
+        for index in start / stride..=(read.bytes.end - 1) / stride {
             let idx = u32::try_from(index).map_err(|_| unavailable())?;
             let open = |e: Event| {
                 if e.conversation_id != file
@@ -249,13 +251,26 @@ impl Node {
                     .ok()
                     .filter(|bytes| bytes.len() as u64 == stride.min(m.size() - index * stride))
             };
-            let mut body = self
-                .log
-                .lock()
-                .expect("log lock")
-                .repository()?
-                .authored_file_chunk(&file, author, idx, 4 * 57 * 1024)?
-                .and_then(open);
+            let pending = self.signed_downloads.observe(file, author, idx);
+            let local = || -> Result<_, NodeError> {
+                let chunk = self
+                    .log
+                    .lock()
+                    .expect("log lock")
+                    .repository()?
+                    .authored_file_chunk(&file, author, idx, 4 * 57 * 1024)?;
+                Ok(chunk.and_then(open))
+            };
+            let mut body = local()?;
+            if body.is_none()
+                && let Some(mut signal) = pending
+            {
+                let _ = tokio::time::timeout_at(overlap, signal.changed()).await;
+                if self.video_offer(file)? != binding {
+                    return Err(unavailable());
+                }
+                body = local()?;
+            }
             while body.is_none() {
                 if connection.is_none() {
                     if sources.is_none() {
@@ -303,9 +318,10 @@ impl Node {
                 }
             }
             let bytes = body.unwrap();
-            let from = start.saturating_sub(index * stride) as usize;
-            let to = bytes.len().min((start + len - index * stride) as usize);
-            output.extend_from_slice(&bytes[from..to]);
+            output.extend_from_slice(
+                crate::node::content::window(&read.bytes, index * stride, &bytes)
+                    .ok_or_else(unavailable)?,
+            );
         }
         if self.video_offer(file)? != binding {
             return Err(unavailable());
@@ -323,6 +339,53 @@ mod tests {
         identity::{account::Account, device::DeviceIdentity},
         node::test_support::node_with_files,
     };
+
+    #[tokio::test]
+    async fn playback_uses_committed_download_when_source_has_disconnected() {
+        use crate::eventlog::sync::network::NetworkSyncStore;
+        let source = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        let alice = DeviceIdentity::generate();
+        let bob = DeviceIdentity::generate();
+        let aa = Account::generate();
+        let bb = Account::generate();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let ap = Announce::new_with_account(&alice, &aa, "Alice", addr.port());
+        let bp = Announce::new_with_account(&bob, &bb, "Bob", 9);
+        let (a, _, _) = node_with_files(source.path(), alice, aa, &bp);
+        let (b, _, _) = node_with_files(target.path(), bob, bb, &ap);
+        b.set_attachment_global_auto(true).unwrap();
+        let path = source.path().join("clip.mp4");
+        std::fs::write(&path, vec![42; CHUNK_SIZE * 2]).unwrap();
+        let (id, file) = a
+            .enqueue_file_to_account(&b.account_id(), &path, FileKind::File)
+            .await
+            .unwrap();
+        let offer = a.delivery.lock().unwrap().message(id).unwrap().destinations[0]
+            .event
+            .clone();
+        b.log.lock().unwrap().append_durable(offer.clone()).unwrap();
+        b.process_file_events(offer.conversation_id);
+        let author = Author::from_ed25519(ap.public().ed25519_pub);
+        let server = tokio::spawn(a.run_accept_loop(listener));
+        let mut channel = b.privacy_sync_dial(addr, &ap.public()).await.unwrap();
+        let store = b.sync_store(channel.peer_identity());
+        let event = crate::node::session::request_signed_chunk(&mut channel, file, author, 0)
+            .await
+            .unwrap()
+            .unwrap();
+        drop(channel);
+        server.abort();
+        let _ = server.await;
+        let flight = b.signed_downloads.track(file, author, 0).unwrap();
+        let (read, ()) = tokio::join!(biased;
+            b.video_range(file,offer.id,3,16),
+            async {store.lock().unwrap().ingest(event).unwrap();drop(flight);}
+        );
+        assert_eq!(read.unwrap(), [42; 16]);
+        assert_eq!(b.file_progress(file).unwrap().unwrap().done, 1);
+    }
 
     #[tokio::test]
     async fn progressive_reads_are_ephemeral_bound_and_revocable() {

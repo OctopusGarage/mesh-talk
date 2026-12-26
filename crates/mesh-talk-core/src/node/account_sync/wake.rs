@@ -9,7 +9,28 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 const SENDERS: usize = 2;
-const DEBOUNCE: Duration = Duration::from_millis(100);
+// Open one fixed window on the first unpublished change. Other select arms
+// (including a completed send) can still run, but cannot release a newer
+// revision early. A continuous stream never slides the deadline forward.
+const WAKE_WINDOW: Duration = Duration::from_millis(500);
+
+struct WakeBatch {
+    released: u64,
+    due: Option<tokio::time::Instant>,
+}
+
+impl WakeBatch {
+    fn observe(&mut self, revision: u64, now: tokio::time::Instant) {
+        if revision > self.released {
+            self.due.get_or_insert(now + WAKE_WINDOW);
+        }
+        if self.due.is_some_and(|deadline| deadline <= now) {
+            self.released = revision;
+            self.due = None;
+        }
+    }
+}
+
 const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(5);
 const FAILURE_COOLDOWN: Duration = Duration::from_secs(60);
 
@@ -159,6 +180,17 @@ impl Node {
             self.account_wake.revision.load(Ordering::Acquire),
         )
     }
+    #[cfg(test)]
+    pub(super) fn received_wake_for_test(&self, source: &Node, token: ([u8; 16], u64)) -> bool {
+        self.account_wake
+            .received
+            .lock()
+            .unwrap()
+            .seen
+            .get(&wake_identity(&source.identity.public()))
+            .is_some_and(|&(epoch, revision)| epoch == token.0 && revision >= token.1)
+    }
+
     pub(super) fn pending_control_wakes(&self) -> Vec<ControlWakeHint> {
         let own = self.account_id();
         let devices = self.linked_devices();
@@ -332,6 +364,10 @@ impl Node {
             .subscribe_changes();
         let mut network = self.network_changes.subscribe();
         let mut availability = self.account_wake.availability.changed.subscribe();
+        let mut batch = WakeBatch {
+            released: self.account_wake.revision.load(Ordering::Acquire),
+            due: None,
+        };
         let mut acknowledged: HashMap<String, u64> = HashMap::new();
         let mut retry_after: HashMap<String, WakeRetry> = HashMap::new();
         let mut active = HashSet::new();
@@ -355,7 +391,7 @@ impl Node {
                 let node = self.clone();
                 let owner = id.clone();
                 let routes = wake_routes(&peer);
-                let revision = self.account_wake.revision.load(Ordering::Acquire);
+                let revision = batch.released;
                 let task = senders.spawn(permit.track(async move {
                     let result = tokio::time::timeout(
                         EXCHANGE_TIMEOUT,
@@ -380,7 +416,14 @@ impl Node {
                 } => {}
                 _ = tick.tick() => {}
                 _ = availability.changed() => {}
-                _ = self.account_wake.changed.notified() => { tokio::time::sleep(DEBOUNCE).await; }
+                _ = self.account_wake.changed.notified(), if batch.due.is_none() => {
+                    batch.observe(self.account_wake.revision.load(Ordering::Acquire), tokio::time::Instant::now());
+                    continue;
+                }
+                _ = async {
+                    if let Some(at) = batch.due { tokio::time::sleep_until(at).await; }
+                    else { std::future::pending::<()>().await; }
+                } => {}
                 changed = roster.changed() => {
                     if changed.is_err() { return; }
                     for (id, routes) in task_owners.values() {
@@ -416,7 +459,11 @@ impl Node {
                     }
                 }
             }
-            let revision = self.account_wake.revision.load(Ordering::Acquire);
+            batch.observe(
+                self.account_wake.revision.load(Ordering::Acquire),
+                tokio::time::Instant::now(),
+            );
+            let revision = batch.released;
             let devices = self.linked_devices();
             let certified: HashSet<_> = devices
                 .iter()
@@ -469,6 +516,27 @@ fn wake_routes(peer: &PeerRecord) -> Vec<std::net::SocketAddr> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn phone_history_burst_has_one_fixed_deadline_and_no_idle_timer() {
+        let start = tokio::time::Instant::now();
+        let mut batch = WakeBatch {
+            released: 1,
+            due: None,
+        };
+        for i in 0..1000 {
+            batch.observe(i + 2, start + Duration::from_micros(i * 499));
+            assert_eq!(batch.released, 1);
+            assert_eq!(batch.due, Some(start + WAKE_WINDOW));
+        }
+        let at = start + WAKE_WINDOW;
+        batch.observe(1001, at);
+        assert_eq!(batch.released, 1001);
+        batch.observe(1001, at);
+        assert_eq!(batch.due, None);
+        batch.observe(1002, at);
+        assert_eq!(batch.due, Some(at + WAKE_WINDOW));
+    }
 
     #[test]
     fn control_wake_receipt_time_never_changes_token_identity() {
@@ -754,6 +822,42 @@ mod tests {
             "existing read receipt is a no-op"
         );
         assert_eq!(*ui.borrow(), legacy_receipt);
+    }
+
+    #[test]
+    fn phone_history_wakes_once_per_changed_batch_and_never_echoes_a_pull() {
+        use crate::node::{
+            BackfillRecord, DmEnvelope, MessageBody, conversation::account_conversation_id,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let identity = crate::identity::device::DeviceIdentity::generate();
+        let account = crate::identity::account::Account::generate();
+        let proof = crate::discovery::Announce::new_with_account(&identity, &account, "local", 1);
+        let (node, _, _) =
+            crate::node::test_support::node_with_files(dir.path(), identity, account, &proof);
+        let own = node.account_id();
+        let other = crate::identity::account::Account::generate().account_id();
+        let row = |n: u8| BackfillRecord {
+            from: own.clone(),
+            conv: *account_conversation_id(&own, &other).as_bytes(),
+            event_id: [n; 32],
+            wall_clock: u64::from(n),
+            plaintext: DmEnvelope::new(
+                own.clone(),
+                other.clone(),
+                [n; 32],
+                MessageBody::new(vec![b'x'], None).encode(),
+            )
+            .encode(),
+        };
+        let revision = || node.account_wake.revision.load(Ordering::Acquire);
+        let before = revision();
+        node.publish_phone_history(&[row(1), row(2)]).unwrap();
+        assert_eq!(revision(), before + 1);
+        node.publish_phone_history(&[row(1), row(2)]).unwrap();
+        node.import_account_backfill(&[row(3)]).unwrap();
+        assert_eq!(revision(), before + 1);
+        assert_eq!(node.account_history(&other, 8).unwrap().len(), 3);
     }
 
     #[test]

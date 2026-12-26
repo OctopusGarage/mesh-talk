@@ -45,7 +45,7 @@ const RECENT_IDS: usize = 4096;
 struct ChurnObservation {
     counts: [u64; 32],
     queries: [u64; 28],
-    receive: [u64; 60],
+    receive: [u64; 70],
     recent: HashSet<(ConversationId, EventId)>,
     fifo: VecDeque<(ConversationId, EventId)>,
     repeats: u64,
@@ -61,7 +61,7 @@ impl Default for ChurnObservation {
         Self {
             counts: [0; 32],
             queries: [0; 28],
-            receive: [0; 60],
+            receive: [0; 70],
             recent: HashSet::new(),
             fifo: VecDeque::new(),
             repeats: 0,
@@ -271,6 +271,52 @@ pub(in crate::node) mod reason {
     pub const REPLAY_ROSTER_INPUT: usize = 117;
     pub const REPLAY_AVAILABILITY_INPUT: usize = 118;
     pub const REPLAY_MAINTENANCE_INPUT: usize = 119;
+    pub const HISTORICAL_PRESSURE: usize = 120;
+    pub const ADMISSION_DEPENDENCY: usize = 121;
+    pub const ADMISSION_POLICY: usize = 122;
+    pub const ADMISSION_INTEGRITY: usize = 123;
+    pub const ADMISSION_STORAGE: usize = 124;
+    pub const ADMISSION_OTHER: usize = 125;
+    pub const RECEIVE_DRAIN_YIELDED: usize = 126;
+
+    pub const DRAIN_RESOURCE: usize = 127;
+    pub const DRAIN_CAPACITY: usize = 128;
+    pub const DRAIN_STALE: usize = 129;
+
+    pub(in crate::node) fn drain_error(error: &crate::node::session::SessionError) -> usize {
+        use crate::node::delivery_runtime::{LocalRelayPause, local_relay_pause};
+        use crate::node::session::SessionError;
+        if let Some(pause) = local_relay_pause(error) {
+            return match pause {
+                LocalRelayPause::Resource => DRAIN_RESOURCE,
+                LocalRelayPause::Capacity => DRAIN_CAPACITY,
+                LocalRelayPause::StaleView => DRAIN_STALE,
+            };
+        }
+        match error {
+            SessionError::NoProgress => DRAIN_NO_PROGRESS,
+            SessionError::Transport(_) => DRAIN_TRANSPORT_FAILED,
+            SessionError::Store(_) => DRAIN_STORE_FAILED,
+            SessionError::ResourceUnavailable => DRAIN_RESOURCE,
+            SessionError::Serialization(_)
+            | SessionError::UnexpectedMessage
+            | SessionError::ShortCustodyUnsupported => DRAIN_PROTOCOL_FAILED,
+        }
+    }
+
+    pub(in crate::node) fn admission(error: &crate::eventlog::LogError) -> usize {
+        use crate::eventlog::LogError;
+        match error {
+            LogError::MissingParents(_) => ADMISSION_DEPENDENCY,
+            LogError::AdmissionRejected(_) => ADMISSION_POLICY,
+            LogError::Database(_)
+            | LogError::Io(_)
+            | LogError::Storage(_)
+            | LogError::CorruptFile(_) => ADMISSION_STORAGE,
+            error if error.is_peer_rejection() => ADMISSION_INTEGRITY,
+            _ => ADMISSION_OTHER,
+        }
+    }
     pub const QUERY_STAMP_UNKNOWN: usize = 32;
     pub const QUERY_META_HIT: usize = 33;
     pub const QUERY_META_MISS: usize = 34;
@@ -354,6 +400,68 @@ impl Node {
         class: usize,
         outer: Option<(ConversationId, EventId)>,
     ) {
+        use crate::storage::work_summary::{Activity, activity};
+        match class {
+            reason::QUERY_VIEW_NEW => activity(Activity::ViewNew),
+            reason::QUERY_VIEW_ABSENT => activity(Activity::ViewAbsent),
+            reason::QUERY_SCOPE_MISS => activity(Activity::ViewScopeMiss),
+            reason::QUERY_STAMP_MISS => activity(Activity::ViewStampMiss),
+            reason::QUERY_VIEW_INVALID => activity(Activity::ViewInvalid),
+            reason::QUERY_VIEW_REUSED => activity(Activity::ViewReused),
+            reason::QUERY_VIEW_RETAINED => activity(Activity::ViewRetained),
+            reason::RECEIVE_DRAIN_START => activity(Activity::Drain),
+            reason::RECEIVE_DRAIN_YIELDED => activity(Activity::Yielded),
+            reason::RECEIVE_DRAIN_SUCCESS => activity(Activity::Success),
+            reason::RECEIVE_SOURCE_WAKE => activity(Activity::SourceWake),
+            reason::RECEIVE_DRAIN_DIRTY => activity(Activity::Dirty),
+            reason::RECEIVE_WAIT_CHANGED => activity(Activity::WatchChanged),
+            reason::RECEIVE_WATCH_ABORT => activity(Activity::WatchAbort),
+            reason::RECEIVE_EXPLICIT_RESTART => activity(Activity::Explicit),
+            reason::RECEIVE_WAIT_ERROR => activity(Activity::WatchError),
+            reason::DRAIN_RECEIVE_GATE => activity(Activity::Gate),
+            reason::DRAIN_GROUP_LOOKUP_FAILED => activity(Activity::Membership),
+            reason::DRAIN_NO_PROGRESS => activity(Activity::NoProgress),
+            reason::DRAIN_TRANSPORT_FAILED => activity(Activity::DrainTransport),
+            reason::DRAIN_STORE_FAILED => activity(Activity::Store),
+            reason::DRAIN_PROTOCOL_FAILED => activity(Activity::Protocol),
+            reason::DRAIN_RESOURCE => activity(Activity::Resource),
+            reason::DRAIN_CAPACITY => activity(Activity::Capacity),
+            reason::DRAIN_STALE => activity(Activity::Stale),
+            reason::DRAIN_TIMEOUT => activity(Activity::Timeout),
+            reason::RECEIVE_DRAIN_FAILED => activity(Activity::Failed),
+            reason::RECEIVE_TOPOLOGY_CANCEL => activity(Activity::Topology),
+            reason::COMPLETION_MISSING => activity(Activity::HistoryMissing),
+            reason::COMPLETION_STAMP_UNKNOWN => activity(Activity::HistoryUnknown),
+            reason::COMPLETION_LOCAL_CHANGED => activity(Activity::HistoryLocalChanged),
+            reason::COMPLETION_REMOTE_CHANGED => activity(Activity::HistoryRemoteChanged),
+            reason::COMPLETION_REMOTE_CLEARED => activity(Activity::HistoryCleared),
+            reason::VIEW_SKIP => activity(Activity::HistorySkipped),
+            reason::HISTORY_AUTHORITY_CHECK => activity(Activity::Authority),
+            reason::HISTORY_CUSTODY_MISS => activity(Activity::Miss),
+            reason::GET_RETRY => activity(Activity::Retry),
+            reason::ADMISSION_POLICY => activity(Activity::Rejected),
+            // Zero-apply turns are classified once where the full report is available.
+            reason::CHANNEL_SYNC_OK_APPLIED => activity(Activity::Applied),
+            reason::CHANNEL_SYNC_TRANSPORT_FAILED => activity(Activity::GroupExchangeFailed),
+            reason::CHANNEL_SYNC_TIMEOUT => activity(Activity::GroupAttemptTimeout),
+            _ => {}
+        }
+        self.record_work_trace(class, outer);
+    }
+
+    pub(super) fn observe_group_dial_failure(&self, remote_timeout: bool) {
+        use crate::storage::work_summary::{Activity, activity};
+        activity(if remote_timeout {
+            Activity::GroupDialTimeout
+        } else {
+            Activity::GroupDialIo
+        });
+        // Keep the optional trace's existing combined class without charging
+        // the host's exchange counter for a dial that never opened a stream.
+        self.record_work_trace(reason::CHANNEL_SYNC_TRANSPORT_FAILED, None);
+    }
+
+    fn record_work_trace(&self, class: usize, outer: Option<(ConversationId, EventId)>) {
         let Some(slot) = &self.order_work_observation else {
             return;
         };
@@ -462,7 +570,7 @@ impl Node {
         emit_info(
             logger,
             format_args!(
-                "receive_work best_effort=true counts={:?} labels=drain_start,drain_success,drain_failed,drain_empty,negotiate_supported,negotiate_legacy,negotiate_error,scope_limit,rearm_ok,rearm_error,wait_changed,wait_equal,wait_error,drain_dirty,source_wake,network_restart,policy_restart,topology_cancel,explicit_restart,watch_abort,drain_receive_gate,drain_group_lookup_failed,drain_no_progress,drain_transport_failed,drain_store_failed,drain_protocol_or_resource_failed,drain_timeout,channel_sync_ok_zero,channel_sync_ok_applied,channel_sync_no_progress,channel_sync_transport_failed,channel_sync_timeout,channel_sync_store_failed,channel_sync_protocol_or_resource_failed,history_authority_check,history_custody_probe,history_custody_miss,retained_prefix_batch,view_reject_repository,view_reject_policy,view_changed_destructive,view_changed_roster,view_changed_proofs,view_changed_files,view_changed_controls,view_changed_receipts,view_changed_members,fanout_account_complete,fanout_account_more,fanout_account_limited,fanout_account_deferred,fanout_replay_complete,fanout_replay_more,fanout_replay_limited,fanout_replay_deferred,replay_metadata_input,replay_network_input,replay_roster_input,replay_availability_input,replay_maintenance_input mailbox_counts={:?} query_counts={:?} mailbox_recent={} mailbox_repeats={} history_probe_repeats={custody_repeats} file_history_probes={file_probes} distribution_origins={:?} distribution_origin_overflow={} age_ms={} native_pull_route_interrupted={native_route_interrupted} native_pull_authorization_changed={native_authorization_changed} native_pull_local_storage={native_local_storage}",
+                "receive_work best_effort=true counts={:?} labels=drain_start,drain_success,drain_failed,drain_empty,negotiate_supported,negotiate_legacy,negotiate_error,scope_limit,rearm_ok,rearm_error,wait_changed,wait_equal,wait_error,drain_dirty,source_wake,network_restart,policy_restart,topology_cancel,explicit_restart,watch_abort,drain_receive_gate,drain_group_lookup_failed,drain_no_progress,drain_transport_failed,drain_store_failed,drain_protocol_or_resource_failed,drain_timeout,channel_sync_ok_zero,channel_sync_ok_applied,channel_sync_no_progress,channel_sync_transport_failed,channel_sync_timeout,channel_sync_store_failed,channel_sync_protocol_or_resource_failed,history_authority_check,history_custody_probe,history_custody_miss,retained_prefix_batch,view_reject_repository,view_reject_policy,view_changed_destructive,view_changed_roster,view_changed_proofs,view_changed_files,view_changed_controls,view_changed_receipts,view_changed_members,fanout_account_complete,fanout_account_more,fanout_account_limited,fanout_account_deferred,fanout_replay_complete,fanout_replay_more,fanout_replay_limited,fanout_replay_deferred,replay_metadata_input,replay_network_input,replay_roster_input,replay_availability_input,replay_maintenance_input,historical_pressure,admission_dependency,admission_policy,admission_integrity,admission_storage,admission_other,drain_yielded,drain_resource,drain_capacity,drain_stale mailbox_counts={:?} query_counts={:?} mailbox_recent={} mailbox_repeats={} history_probe_repeats={custody_repeats} file_history_probes={file_probes} distribution_origins={:?} distribution_origin_overflow={} age_ms={} native_pull_route_interrupted={native_route_interrupted} native_pull_authorization_changed={native_authorization_changed} native_pull_local_storage={native_local_storage}",
                 receive,
                 counts,
                 queries,
@@ -689,6 +797,45 @@ mod tests {
             self.0.lock().unwrap().push(record.args().to_string());
         }
         fn flush(&self) {}
+    }
+
+    #[test]
+    fn drain_deferrals_are_separate_from_exchange_failures() {
+        use crate::eventlog::LogError;
+        use crate::node::session::SessionError;
+        use crate::transport::TransportError;
+        for (error, expected) in [
+            (SessionError::ResourceUnavailable, reason::DRAIN_RESOURCE),
+            (
+                SessionError::Transport(TransportError::AdmissionDenied),
+                reason::DRAIN_STALE,
+            ),
+            (
+                SessionError::Store(LogError::StaleCursor),
+                reason::DRAIN_STALE,
+            ),
+            (
+                SessionError::Store(LogError::CorruptFile("bad".into())),
+                reason::DRAIN_STORE_FAILED,
+            ),
+            (
+                SessionError::Transport(TransportError::Noise(
+                    "TCP connection capacity busy".into(),
+                )),
+                reason::DRAIN_CAPACITY,
+            ),
+            (
+                SessionError::Transport(TransportError::Noise("closed".into())),
+                reason::DRAIN_TRANSPORT_FAILED,
+            ),
+            (
+                SessionError::UnexpectedMessage,
+                reason::DRAIN_PROTOCOL_FAILED,
+            ),
+            (SessionError::NoProgress, reason::DRAIN_NO_PROGRESS),
+        ] {
+            assert_eq!(reason::drain_error(&error), expected);
+        }
     }
 
     #[test]
@@ -937,6 +1084,22 @@ mod tests {
     }
 
     #[test]
+    fn mailbox_admission_diagnostics_classify_without_retaining_payloads() {
+        use crate::eventlog::LogError;
+        let mut observation = ChurnObservation::default();
+        for error in [
+            LogError::MissingParents(vec![]),
+            LogError::AdmissionRejected("private".into()),
+            LogError::BadSignature,
+            LogError::CorruptFile("private".into()),
+            LogError::StaleCursor,
+        ] {
+            observation.record(reason::admission(&error), None);
+        }
+        assert_eq!(&observation.receive[60..=65], &[0, 1, 1, 1, 1, 1]);
+    }
+
+    #[test]
     fn receive_observation_has_independent_bounded_saturating_slots() {
         let mut observation = ChurnObservation::default();
         observation.record(reason::OUTER, None);
@@ -946,7 +1109,13 @@ mod tests {
         observation.record(reason::CHANNEL_SYNC_PROTOCOL_FAILED, None);
         observation.record(reason::VIEW_CHANGED_MEMBERS, None);
         observation.record(reason::REPLAY_MAINTENANCE_INPUT, None);
-        observation.record(reason::REPLAY_MAINTENANCE_INPUT + 1, None);
+        observation.record(reason::RECEIVE_DRAIN_YIELDED, None);
+        observation.record(reason::DRAIN_RESOURCE, None);
+        observation.record(reason::DRAIN_CAPACITY, None);
+        observation.record(reason::DRAIN_STALE, None);
+        observation.record(reason::DRAIN_STALE + 1, None);
+        assert_eq!(observation.receive[67..], [1, 1, 1]);
+        assert_eq!(observation.receive[66], 1);
         observation.record(usize::MAX, None);
         assert_eq!(observation.counts[0], 1);
         assert_eq!(observation.queries[1], 1);
@@ -958,7 +1127,7 @@ mod tests {
             observation.receive[reason::REPLAY_MAINTENANCE_INPUT - 60],
             1
         );
-        assert_eq!(observation.receive.iter().sum::<u64>(), 5);
+        assert_eq!(observation.receive[..67].iter().sum::<u64>(), 6);
         observation.receive[0] = u64::MAX;
         observation.record(reason::RECEIVE_DRAIN_START, None);
         assert_eq!(observation.receive[0], u64::MAX);

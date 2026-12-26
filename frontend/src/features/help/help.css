@@ -77,10 +77,6 @@
 .help-result[aria-current] {
   background: hsl(var(--accent));
 }
-.help-result:focus-visible {
-  outline: 2px solid hsl(var(--ring));
-  outline-offset: -2px;
-}
 .help-reading-pane {
   min-height: 0;
   min-width: 0;
@@ -199,4 +195,13 @@
   .help-article h1 {
     font-size: 1.25rem;
   }
+}
+
+.help-article a[href^="https://" i]::after {
+  content: " ↗" / "";
+}
+
+.help-result:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: -2px;
 }

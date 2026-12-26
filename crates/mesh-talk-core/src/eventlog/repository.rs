@@ -2,7 +2,7 @@
 //! Runtime repositories retain the exclusive profile lease. Raw Lamport order
 //! never claims causal order.
 use super::{AppendOutcome, Author, ConversationId, Event, EventId, EventKind, LogError};
-use crate::storage::database::EncryptedDatabase;
+use crate::storage::database::{CommittedSource, EncryptedDatabase};
 use bincode::Options;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use std::sync::Arc;
@@ -94,15 +94,14 @@ struct RankedHeader {
     header: EventHeader,
 }
 
-/// Short-lived evidence from the single leased MAIN connection. The source
-/// epoch also invalidates ordinary writes that leave the file version unchanged.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct CommittedSource {
-    epoch: u64,
-    main_version: u32,
-}
-
 type NetworkAuthorityRevisions = (i64, i64, Option<[i64; 32]>);
+
+struct NetworkRevisionSnapshot {
+    committed: CommittedSource,
+    revisions: NetworkAuthorityRevisions,
+    // Scheduling only. One exact group list and its message/manifest maxima.
+    custody: Option<(Box<[ConversationId]>, [i64; 2])>,
+}
 
 struct PublishedOrder {
     source: CommittedSource,
@@ -114,6 +113,7 @@ struct PublishedOrder {
 pub(crate) struct EventRepository {
     database: RepositoryOwner,
     domain: EventDomainId,
+    attachment_cleanup_span: std::sync::Mutex<Option<(i64, i64)>>,
     payload_schema: std::sync::OnceLock<()>,
     signature_proofs: Box<std::sync::Mutex<std::collections::HashSet<SignatureProof>>>,
     #[cfg(test)]
@@ -121,7 +121,8 @@ pub(crate) struct EventRepository {
     store_uuid: [u8; 16],
     selection_owner: [u8; 16],
     selection_admission: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-    network_revisions: std::sync::Mutex<Option<(CommittedSource, NetworkAuthorityRevisions)>>,
+    projection_revisions: std::sync::Mutex<Option<(CommittedSource, (i64, i64))>>,
+    network_revisions: std::sync::Mutex<Option<NetworkRevisionSnapshot>>,
     history_binding: std::sync::Mutex<Option<(CommittedSource, network::HistorySyncBinding)>>,
     published_order: std::sync::Mutex<Option<PublishedOrder>>,
     rank_headers: std::sync::Mutex<Vec<Option<RankedHeader>>>,
@@ -134,6 +135,8 @@ pub(crate) struct EventRepository {
     // the header independently before the counted single BLOB fetch.
     #[cfg(test)]
     network_header_fetches: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    rank_header_reads: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
     scope_queries: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
@@ -160,15 +163,7 @@ impl std::ops::Deref for RepositoryOwner {
 }
 impl EventRepository {
     fn committed_source_on(&self, c: &Connection) -> Result<Option<CommittedSource>, LogError> {
-        if !c.is_autocommit() {
-            return Ok(None);
-        }
-        Ok(
-            EncryptedDatabase::main_data_version_on(c)?.map(|main_version| CommittedSource {
-                epoch: self.database.source_epoch(),
-                main_version,
-            }),
-        )
+        self.database.committed_source_on(c)
     }
     #[cfg(test)]
     pub(crate) fn ancestry_vertex_reads(&self) -> usize {
@@ -231,6 +226,7 @@ impl EventRepository {
         })?;
         let repository = Self {
             database,
+            attachment_cleanup_span: Default::default(),
             payload_schema: Default::default(),
             domain,
             signature_proofs: Default::default(),
@@ -239,6 +235,7 @@ impl EventRepository {
             store_uuid,
             selection_owner: *uuid::Uuid::new_v4().as_bytes(),
             selection_admission: Default::default(),
+            projection_revisions: Default::default(),
             network_revisions: Default::default(),
             history_binding: Default::default(),
             published_order: Default::default(),
@@ -250,6 +247,8 @@ impl EventRepository {
             fingerprint_ids: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(test)]
             network_header_fetches: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(test)]
+            rank_header_reads: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(test)]
             scope_queries: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(test)]
@@ -464,14 +463,18 @@ impl EventRepository {
         self.database.read(|c| self.has_on(c, id))
     }
 
-    pub(crate) fn retained_prefix_len(&self, ids: &[EventId]) -> Result<usize, LogError> {
+    pub(crate) fn retained_prefix_len(
+        &self,
+        ids: &[EventId],
+        scope_hint: &mut Option<ConversationId>,
+    ) -> Result<usize, LogError> {
         self.database.read(|c| {
             // The exclusive connection guard covers the whole page. Consecutive
             // IDs in one conversation share its current retirement check.
             let mut active: Option<ConversationId> = None;
             let mut retained = c.prepare_cached(SELECT_SCOPED_RETAINED_ID)?;
             for (index, id) in ids.iter().enumerate() {
-                if let Some(conv) = active {
+                if let Some(conv) = active.or(*scope_hint) {
                     // A covering index proves the exact ID without touching the
                     // signed body's table page. A miss may belong to another scope.
                     let present: bool = retained.query_row(
@@ -483,6 +486,12 @@ impl EventRepository {
                         |row| row.get(0),
                     )?;
                     if present {
+                        // A previous page suggests only an index key. Retirement
+                        // authority never survives the connection guard.
+                        if active.is_none() {
+                            self.require_active_on(c, &conv)?;
+                            active = Some(conv);
+                        }
                         continue;
                     }
                 }
@@ -491,6 +500,7 @@ impl EventRepository {
                 };
                 self.require_active_on(c, &conv)?;
                 active = Some(conv);
+                *scope_hint = active;
             }
             Ok(ids.len())
         })
@@ -498,6 +508,7 @@ impl EventRepository {
 
     /// Inherent allocation bound: one complete signed Event, including arbitrarily
     /// many accepted parents. Use body pages when a caller needs a byte budget.
+    #[track_caller]
     pub(crate) fn get(&self, id: &EventId) -> Result<Option<Event>, LogError> {
         self.database.read(|c| self.get_on(c, id))
     }
@@ -535,6 +546,17 @@ impl EventRepository {
         })
     }
     pub(crate) fn get_on(&self, c: &Connection, id: &EventId) -> Result<Option<Event>, LogError> {
+        self.get_checked_on(c, id, |_| Ok(()))
+    }
+
+    // Keep the header cursor open through the body copy. Callers can enforce
+    // additional bounds on this exact row without a second metadata lookup.
+    fn get_checked_on(
+        &self,
+        c: &Connection,
+        id: &EventId,
+        check: impl FnOnce(&EventHeader) -> Result<(), LogError>,
+    ) -> Result<Option<Event>, LogError> {
         // End both SQL result lifetimes before deserializing. During the BLOB
         // copy SQLite and Rust each own encoded bytes; during decode only Rust
         // owns them. This keeps the documented three-copy estimate meaningful.
@@ -551,6 +573,7 @@ impl EventRepository {
             if size(row, 12)? != size(row, 11)? {
                 return Err(corrupt("stored event length disagrees with body"));
             }
+            check(&header)?;
             #[cfg(test)]
             self.body_fetches
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);

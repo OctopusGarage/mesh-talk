@@ -310,7 +310,8 @@ impl ChannelCheckpointStore {
                         edges: budget.edges,
                         bytes: budget.bytes - work.bytes,
                     },
-                )?;
+                )?
+                .for_replay();
                 let processed = self
                     .profile
                     .database()
@@ -327,7 +328,7 @@ impl ChannelCheckpointStore {
                         EventKind::ChannelReplica | EventKind::ChannelJoinHistory
                     ) {
                     let event = graph.event(header.id)?;
-                    if graph.pending() {
+                    if graph.suspend_if_pending()? {
                         return Ok(add_work(work, graph.work()));
                     }
                     Some(
@@ -349,7 +350,7 @@ impl ChannelCheckpointStore {
                 } else {
                     reducer.step_header(&header, &graph)?
                 };
-                if graph.pending() {
+                if graph.suspend_if_pending()? {
                     return Ok(add_work(work, graph.work()));
                 }
                 // Open authenticated control payloads outside the database mutex.
@@ -392,7 +393,7 @@ impl ChannelCheckpointStore {
                         }
                     }
                 }
-                if graph.pending() {
+                if graph.suspend_if_pending()? {
                     return Ok(add_work(work, graph.work()));
                 }
                 let activity = activity_before.finish(&reducer, &header, event.as_ref(), &own);
@@ -402,7 +403,7 @@ impl ChannelCheckpointStore {
                     .ok_or_else(|| invalid("missing channel projection owner"))?
                     .clone();
                 let after_accept = facts.after_accept(&reducer, &header, &graph)?;
-                if graph.pending() {
+                if graph.suspend_if_pending()? {
                     return Ok(add_work(work, graph.work()));
                 }
                 self.profile.database().transaction(|c| {

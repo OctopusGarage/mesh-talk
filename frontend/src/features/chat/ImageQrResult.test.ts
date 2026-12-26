@@ -65,6 +65,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await act(async () => root.unmount());
+  host.remove();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
@@ -116,7 +117,10 @@ it.each([
 it("opens validated links and surfaces an opener failure", async () => {
   fixture.openUrl.mockRejectedValueOnce(new Error("denied"));
   await render();
-  await result("https://example.com");
+  await result("https://EXAMPLE.com");
+  expect(host.querySelector("p.select-text")?.textContent).toBe(
+    "https://EXAMPLE.com",
+  );
   await act(async () =>
     [...host.querySelectorAll("button")]
       .find((b) => b.textContent === "files.qrOpenLink")!
@@ -154,6 +158,16 @@ it("expires an unavailable image rather than leaving scanning pending", async ()
   await render(null);
   await act(async () => vi.advanceTimersByTime(15000));
   expect(host.textContent).toContain("files.qrUnreadable");
+});
+it("keeps a decoded result when the same image acquires its original", async () => {
+  await render("blob:thumbnail");
+  await result("visible code");
+  const worker = ScanWorker.latest;
+  const content = host.querySelector("[role=region]");
+  await render("blob:original");
+  expect(ScanWorker.latest).toBe(worker);
+  expect(host.querySelector("[role=region]")).toBe(content);
+  expect(content?.textContent).toContain("visible code");
 });
 it("reports unavailable canvas pixels", async () => {
   vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue(null);
@@ -266,6 +280,37 @@ it("respects a preview veto when navigating to a scanned account", async () => {
   expect(onOpenChat).toHaveBeenCalledOnce();
   expect(fixture.open).not.toHaveBeenCalled();
 });
+it("applies the clipboard policy to native QR selections and respects cancellation", async () => {
+  const clipboard = await import("@/lib/sensitiveClipboard");
+  const copy = vi
+    .spyOn(clipboard, "copySensitiveText")
+    .mockResolvedValueOnce(false)
+    .mockImplementationOnce(async (value, _prompt, write) => {
+      await write!(value);
+      return true;
+    });
+  await render();
+  document.body.append(host);
+  await result("decoded text");
+  const text = host.querySelector("p.select-text")!.firstChild!;
+  window.getSelection()!.setBaseAndExtent(text, 0, text, 7);
+  const setData = vi.fn();
+  for (const count of [0, 1]) {
+    const event = new Event("copy", { cancelable: true, bubbles: true });
+    Object.defineProperty(event, "clipboardData", { value: { setData } });
+    await act(async () => {
+      document.dispatchEvent(event);
+    });
+    expect(event.defaultPrevented).toBe(true);
+    expect(setData).toHaveBeenCalledTimes(count);
+  }
+  expect(copy).toHaveBeenCalledWith(
+    "decoded",
+    "settings.confirmCopyPrompt",
+    expect.any(Function),
+  );
+  expect(setData).toHaveBeenCalledWith("text/plain", "decoded");
+});
 it("retries a missing code and recovers from a denied clipboard write", async () => {
   const clipboard = await import("@/lib/sensitiveClipboard");
   const copy = vi
@@ -297,7 +342,7 @@ it("retries a missing code and recovers from a denied clipboard write", async ()
     "settings.confirmCopyPrompt",
   );
   fixture.current = false;
-  await click("common.copied");
+  await click("common.copy");
   expect(copy).toHaveBeenCalledTimes(3);
 });
 it("immediately reports an unavailable original", async () => {
@@ -337,3 +382,90 @@ it.each(["success", "failure"])(
     expect(host.textContent).not.toContain("common.copyFailed");
   },
 );
+
+it("focuses Close without scrolling and leaves subsequent focus alone", async () => {
+  document.body.append(host);
+  const focus = vi.spyOn(HTMLButtonElement.prototype, "focus");
+  await render();
+  expect(document.activeElement).toBe(host.querySelector("button"));
+  expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+  focus.mockClear();
+  await result("https://example.com");
+  expect(focus).not.toHaveBeenCalled();
+});
+
+it.each(["files.qrOpenLink", "common.copy"])(
+  "keeps %s focused and rejects repeat activation until failure",
+  async (label) => {
+    document.body.append(host);
+    const clipboard = await import("@/lib/sensitiveClipboard");
+    let reject!: (error: Error) => void;
+    const pending = new Promise<never>((_, fail) => {
+      reject = fail;
+    });
+    const action =
+      label === "common.copy"
+        ? vi.spyOn(clipboard, "copySensitiveText")
+        : fixture.openUrl;
+    action.mockReturnValueOnce(pending);
+    await render();
+    await result("https://example.com");
+    const button = [...host.querySelectorAll("button")].find(
+      (b) => b.textContent === label,
+    )!;
+    button.focus();
+    await act(async () => button.click());
+    expect(button.getAttribute("aria-busy")).toBe("true");
+    expect(button.disabled).toBe(false);
+    await act(async () => button.click());
+    expect(action).toHaveBeenCalledOnce();
+    await act(async () => reject(new Error("denied")));
+    expect(document.activeElement).toBe(button);
+    expect(button.getAttribute("aria-disabled")).toBe("false");
+    expect(host.querySelector('[role="alert"]')).toBeTruthy();
+  },
+);
+
+it("leaves unrelated copies alone and rejects cross-boundary, unavailable and retired QR transfers", async () => {
+  const clipboard = await import("@/lib/sensitiveClipboard");
+  const copy = vi
+    .spyOn(clipboard, "copySensitiveText")
+    .mockImplementation(async (value, _prompt, write) => {
+      await write!(value);
+      return true;
+    });
+  await render();
+  document.body.append(host);
+  await result("decoded");
+  const node = host.querySelector("p.select-text")!;
+  const text = node.firstChild!;
+  const outside = host.appendChild(document.createTextNode("external"));
+  const selection = window.getSelection()!;
+  const send = () =>
+    document.dispatchEvent(
+      new Event("copy", { bubbles: true, cancelable: true }),
+    );
+  selection.removeAllRanges();
+  expect(send()).toBe(true);
+  selection.setBaseAndExtent(outside, 0, outside, 2);
+  expect(send()).toBe(true);
+  selection.setBaseAndExtent(text, 0, outside, 2);
+  expect(send()).toBe(false);
+  selection.collapse(text, 1);
+  expect(send()).toBe(false);
+  expect(copy).not.toHaveBeenCalled();
+  expect(
+    node.dispatchEvent(
+      new Event("dragstart", { bubbles: true, cancelable: true }),
+    ),
+  ).toBe(false);
+  selection.setBaseAndExtent(text, 0, text, 2);
+  await act(async () => {
+    expect(send()).toBe(false);
+  });
+  expect(host.textContent).toContain("common.copyFailed");
+  fixture.current = false;
+  expect(send()).toBe(false);
+  expect(copy).toHaveBeenCalledOnce();
+  selection.removeAllRanges();
+});

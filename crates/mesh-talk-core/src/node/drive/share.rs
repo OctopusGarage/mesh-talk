@@ -1,7 +1,7 @@
 //! Explicit, account-scoped, expiring read access over authenticated direct connections.
 use super::*;
 use crate::transport::SecureChannel;
-use sha2::{Digest, Sha256};
+use mesh_blob::BlobStreamVerifier;
 use std::{sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -24,35 +24,35 @@ pub(crate) enum Request {
     Range(Uuid, u64, u64),
     Release(Uuid),
 }
+// Only a listing may return this status. Legacy readers reject non-array
+// replies without accepting any entries.
+const SHARING_OFF: &[u8] = br#"{"sharing":false}"#;
+const UNAVAILABLE: &str = "Drive source unavailable or access expired";
 fn unavailable() -> NodeError {
-    invalid("Drive source unavailable or access expired")
+    invalid(UNAVAILABLE)
 }
-fn account(node: &Node, ch: &Channel) -> Option<String> {
-    let public = ch.peer_identity();
-    let peer = node.routing_peer(&public.user_id())?;
-    if !ch.io_admitted()
-        || peer.public != *public
-        || peer.post_office
-        || !node.personal_peer_allowed(public, ch.peer_announcement())
-    {
-        return None;
-    }
-    if let Some(a) = ch.peer_announcement()
-        && (a.public() != *public
-            || !a.verify()
-            || a.post_office
-            || a.account_id() != peer.account_id)
-    {
-        return None;
-    }
-    if peer.account_id.as_deref() == Some(node.account_id().as_str())
-        && !node.certified_sibling(public)
-    {
-        return None;
-    }
-    peer.account_id
-        .filter(|a| node.account_id_for_device(public).as_ref() == Some(a))
+// Only an unavailable source can be retried. A host callback or filesystem
+// error stays terminal even if its display text matches a remote failure.
+#[derive(Debug)]
+pub(super) enum FetchError {
+    Source,
+    Terminal(NodeError),
 }
+
+impl From<NodeError> for FetchError {
+    fn from(error: NodeError) -> Self {
+        Self::Terminal(error)
+    }
+}
+impl From<FetchError> for NodeError {
+    fn from(error: FetchError) -> Self {
+        match error {
+            FetchError::Source => unavailable(),
+            FetchError::Terminal(error) => error,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Default, PartialEq)]
 struct PublicAudience {
     lan: bool,
@@ -129,11 +129,14 @@ impl Node {
             audience = serde_json::to_string(&[group]).map_err(|_| unavailable())?;
         }
         self.drive_read(|c, owner| {
-            let sql = "SELECT DISTINCT d.id,d.name,d.size,d.revision,d.modified,'' FROM drive_v1 d
+            let sql = "SELECT d.id,d.name,d.size,d.revision,d.modified,'',d.digest,
+                max(g.account=?5) + 2*max(g.account='public:lan') +
+                4*max(g.account='public:reachable') +
+                8*max(g.account NOT IN (?5,'public:lan','public:reachable')) FROM drive_v1 d
                 JOIN drive_grant_v1 g ON g.owner=d.owner AND g.id=d.id
                 WHERE d.owner=?1 AND g.account IN (SELECT value FROM json_each(?2))
                 AND g.expires>?3 AND d.trash=0 AND d.secret IS NOT NULL
-                UNION ALL SELECT id,name,size,1,modified,space FROM drive_archive_v1
+                GROUP BY d.id UNION ALL SELECT id,name,size,1,modified,space,digest,8 FROM drive_archive_v1
                 WHERE owner=?1 AND space IN (SELECT value FROM json_each(?2))
                 ORDER BY 1 LIMIT 21 OFFSET ?4";
             let mut stmt = c.prepare(sql)?;
@@ -141,10 +144,13 @@ impl Node {
                 owner,
                 audience,
                 super::super::node::now_millis() as i64,
-                offset
+                offset,
+                reader
             ];
             let rows = stmt.query_map(bindings, |r| {
                 Ok(DriveEntry {
+                    sha256: Some(hex::encode(r.get::<_, [u8; 32]>(6)?)),
+                    access_mask: r.get(7)?,
                     id: r.get(0)?,
                     parent: r.get(5)?,
                     name: r.get(1)?,
@@ -197,18 +203,29 @@ impl Node {
         let Ok(req) = serde_json::from_slice::<Request>(bytes) else {
             return;
         };
-        let Some(reader) = account(self, ch) else {
+        let Some(reader) = self.authenticated_peer_account(ch) else {
             return;
         };
-        let link = super::super::forum::ForumLink::new(self, ch, false).ok();
+        let Some(lease) = self.feature_lease(super::super::OptionalFeature::DriveSharing) else {
+            if matches!(req, Request::List(_) | Request::Group(_, _)) {
+                let _ = timeout(Duration::from_secs(1), ch.send(SHARING_OFF)).await;
+            }
+            return;
+        };
+        crate::node::feature_registry::serve(lease, self.serve_enabled_drive(ch, req, reader))
+            .await;
+    }
+
+    async fn serve_enabled_drive(self: &Arc<Self>, ch: &mut Channel, req: Request, reader: String) {
+        let link = super::super::direct_service::DirectLink::new(self, ch, false);
         let audience = || {
-            use super::super::ForumSharingScope;
+            use super::super::direct_service::DirectScope;
             let Some(link) = &link else {
                 return PublicAudience::default();
             };
             PublicAudience {
-                lan: link.permits_scope(self, ForumSharingScope::Lan),
-                reachable: link.permits_scope(self, self.forum_effective_scope(false)),
+                lan: link.permits_scope(self, DirectScope::Lan),
+                reachable: link.permits_scope(self, self.direct_scope(DirectScope::AllEligible)),
             }
         };
         let network = audience();
@@ -233,7 +250,9 @@ impl Node {
                     .await
                     .ok()?
                     .ok()?;
-                    if network != audience() || account(self, ch).as_ref() != Some(&reader) {
+                    if network != audience()
+                        || self.authenticated_peer_account(ch).as_ref() != Some(&reader)
+                    {
                         return None;
                     }
                     ch.send(&serde_json::to_vec(&rows).ok()?).await.ok()?;
@@ -274,7 +293,9 @@ impl Node {
                     let key = mesh_storage::EncryptionKey::from_derived_key(record.key);
                     let mut left = record.size;
                     let mut frame = vec![0; BLOCK + 16];
-                    if network != audience() || account(self, ch).as_ref() != Some(&reader) {
+                    if network != audience()
+                        || self.authenticated_peer_account(ch).as_ref() != Some(&reader)
+                    {
                         return None;
                     }
                     ch.send(&serde_json::to_vec(&(left, record.digest)).ok()?)
@@ -304,7 +325,7 @@ impl Node {
                         .await
                         .ok()?
                             || network != audience()
-                            || account(self, ch).as_ref() != Some(&reader)
+                            || self.authenticated_peer_account(ch).as_ref() != Some(&reader)
                         {
                             return None;
                         }
@@ -324,21 +345,21 @@ impl Node {
         source: &str,
         device: &str,
         req: Request,
-    ) -> Result<Channel, NodeError> {
+    ) -> Result<Channel, FetchError> {
         let mut ch = if source == "office"
             && let Some((key, addr)) = self.pinned_store(device)?
         {
             if !self.relay_allowed(&key) {
-                return Err(unavailable());
+                return Err(FetchError::Source);
             }
             let ch = self
                 .privacy_dial(addr, &key)
                 .await
-                .map_err(|_| unavailable())?;
+                .map_err(|_| FetchError::Source)?;
             if !self.relay_allowed(ch.peer_identity())
                 || self.pinned_store(device)? != Some((key, addr))
             {
-                return Err(unavailable());
+                return Err(FetchError::Source);
             }
             ch
         } else {
@@ -351,21 +372,22 @@ impl Node {
                         p.account_id.as_deref() == Some(source)
                     }
                 })
-                .ok_or_else(unavailable)?;
+                .ok_or(FetchError::Source)?;
             let ch = self
                 .privacy_dial(peer.addr, &peer.public)
                 .await
-                .map_err(|_| unavailable())?;
-            if (!peer.post_office && account(self, &ch).as_deref() != Some(source))
+                .map_err(|_| FetchError::Source)?;
+            if (!peer.post_office
+                && self.authenticated_peer_account(&ch).as_deref() != Some(source))
                 || (peer.post_office && !self.relay_allowed(ch.peer_identity()))
             {
-                return Err(unavailable());
+                return Err(FetchError::Source);
             }
             ch
         };
         let mut bytes = PREFIX.to_vec();
-        bytes.extend(serde_json::to_vec(&req).map_err(|_| unavailable())?);
-        ch.send(&bytes).await.map_err(|_| unavailable())?;
+        bytes.extend(serde_json::to_vec(&req).map_err(|_| FetchError::Source)?);
+        ch.send(&bytes).await.map_err(|_| FetchError::Source)?;
         Ok(ch)
     }
     pub async fn drive_browse(
@@ -377,6 +399,19 @@ impl Node {
         self.drive_browse_scope(source, device, offset, None).await
     }
     pub async fn drive_browse_scope(
+        &self,
+        source: &str,
+        device: &str,
+        offset: u32,
+        group: Option<String>,
+    ) -> Result<DrivePage, NodeError> {
+        self.drive_reader(source, device, group)
+            .ok_or_else(unavailable)?
+            .page(offset)
+            .await
+    }
+
+    pub(in crate::node) async fn read_drive_page(
         &self,
         source: &str,
         device: &str,
@@ -397,6 +432,12 @@ impl Node {
         timeout(Duration::from_secs(10), async {
             let mut ch = self.drive_request(source, device, request).await?;
             let bytes = ch.recv().await.map_err(|_| unavailable())?;
+            if bytes.as_slice() == SHARING_OFF && source != "office" {
+                return Ok(DrivePage {
+                    sharing_disabled: true,
+                    ..Default::default()
+                });
+            }
             if bytes.len() > 48 * 1024 {
                 return Err(unavailable());
             }
@@ -405,6 +446,9 @@ impl Node {
             if entries.len() > 21
                 || entries.iter().any(|e| {
                     e.folder
+                        || e.sha256.as_ref().is_some_and(|d| {
+                            d.len() != 64 || !d.bytes().all(|b| b.is_ascii_hexdigit())
+                        })
                         || e.size > 64 << 30
                         || Uuid::parse_str(&e.id).is_err()
                         || name_ok(&e.name).is_err()
@@ -412,8 +456,7 @@ impl Node {
             {
                 return Err(unavailable());
             }
-            let more = entries.len() > 20;
-            entries.truncate(20);
+            let more = crate::node::catalog::take_page(&mut entries, 20);
             Ok(DrivePage {
                 entries,
                 more,
@@ -433,61 +476,148 @@ impl Node {
         path: &Path,
         guard: impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError> + Send,
     ) -> Result<(), NodeError> {
-        self.download_request(source, device, Request::Get(id, revision), path, guard)
-            .await
+        self.download_sources(
+            std::iter::once((
+                source.to_owned(),
+                device.to_owned(),
+                Request::Get(id, revision),
+            )),
+            path,
+            None,
+            guard,
+        )
+        .await
     }
-    pub(super) async fn download_request(
+    /// Each alternate must independently authorize the same content. Local IO
+    /// and session failures stop the transfer instead of contacting another host.
+    pub async fn drive_fetch(
+        &self,
+        primary: DriveSource,
+        alternatives: Vec<DriveSource>,
+        sha256: Option<String>,
+        path: &Path,
+        guard: impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError> + Send,
+    ) -> Result<(), NodeError> {
+        let digest = sha256
+            .map(|hex| {
+                hex::decode(hex)
+                    .ok()
+                    .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
+                    .ok_or_else(unavailable)
+            })
+            .transpose()?;
+        if alternatives.len() > 7 || (!alternatives.is_empty() && digest.is_none()) {
+            return Err(unavailable());
+        }
+        let sources = std::iter::once(primary)
+            .chain(alternatives)
+            .map(|h| (h.source, h.device, Request::Get(h.id, h.revision)));
+        self.download_sources(sources, path, digest, guard).await
+    }
+
+    // One activation and one deadline for all attempts. The host may revoke
+    // access before invoking its callback, including during final publication.
+    pub(super) async fn download_sources(
+        &self,
+        sources: impl Iterator<Item = (String, String, Request)> + Send,
+        path: &Path,
+        digest: Option<[u8; 32]>,
+        mut guard: impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError> + Send,
+    ) -> Result<(), NodeError> {
+        let lease = self
+            .feature_lease(crate::node::OptionalFeature::Drive)
+            .ok_or_else(unavailable)?;
+        let _permit = self.runtime_work.admit().ok_or_else(unavailable)?;
+        let mut cancellation = lease.clone();
+        let deadline = tokio::time::Instant::now() + TIME;
+        let mut guarded = |commit: &mut dyn FnMut() -> Result<(), NodeError>| {
+            guard(&mut || {
+                if lease.has_changed().unwrap_or(true) {
+                    return Err(unavailable());
+                }
+                commit()
+            })
+        };
+        for (source, device, request) in sources {
+            guarded(&mut || Ok(()))?;
+            let work = self.download_request(&source, &device, request, path, digest, &mut guarded);
+            // Once persist_noclobber succeeds the result is committed. Do not
+            // turn it into a failure if the service closes on the same poll.
+            let result = tokio::select! {
+                biased;
+                _ = cancellation.changed() => return Err(unavailable()),
+                result = tokio::time::timeout_at(deadline, work) => result.map_err(|_| unavailable())?,
+            };
+            match result {
+                Err(FetchError::Source) => continue,
+                other => return other.map_err(Into::into),
+            }
+        }
+        Err(unavailable())
+    }
+    async fn download_request(
         &self,
         source: &str,
         device: &str,
         request: Request,
         path: &Path,
+        pinned: Option<[u8; 32]>,
         mut guard: impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError> + Send,
-    ) -> Result<(), NodeError> {
+    ) -> Result<(), FetchError> {
         timeout(TIME, async {
-            let mut ch = self.drive_request(source, device, request).await?;
-            let header = ch.recv().await.map_err(|_| unavailable())?;
-            let (mut left, expected): (u64, [u8; 32]) =
-                serde_json::from_slice(&header).map_err(|_| unavailable())?;
+            // A silent direct source must leave time for the next candidate.
+            // Offices can stage a complete snapshot before returning a header.
+            let mut ch = timeout(
+                Duration::from_secs(10),
+                self.drive_request(source, device, request),
+            )
+            .await
+            .map_err(|_| FetchError::Source)??;
+            let header = timeout(
+                if source == "office" {
+                    TIME
+                } else {
+                    Duration::from_secs(10)
+                },
+                ch.recv(),
+            )
+            .await
+            .map_err(|_| FetchError::Source)?
+            .map_err(|_| FetchError::Source)?;
+            let (left, expected): (u64, [u8; 32]) =
+                serde_json::from_slice(&header).map_err(|_| FetchError::Source)?;
+            if pinned.is_some_and(|digest| digest != expected) {
+                return Err(FetchError::Source);
+            }
             let parent = path.parent().ok_or_else(unavailable)?;
             if left > 64 << 30
                 || crate::storage::space::available_bytes(parent).map_err(io)? < left + (64 << 20)
             {
-                return Err(invalid("Insufficient space or oversized file"));
+                return Err(invalid("Insufficient space or oversized file").into());
             }
-            let (file, tmp) = tempfile::NamedTempFile::new_in(parent)
-                .map_err(io)?
-                .into_parts();
-            let mut file = tokio::fs::File::from_std(file);
-            let mut digest = Sha256::new();
-            while left > 0 {
-                let part = timeout(Duration::from_secs(10), ch.recv())
-                    .await
-                    .map_err(|_| unavailable())?
-                    .map_err(|_| unavailable())?;
-                if part.is_empty() || part.len() as u64 > left {
-                    return Err(unavailable());
-                }
+            let mut file = crate::node::content::StagedWrite::new(parent).map_err(io)?;
+            let mut verifier = BlobStreamVerifier::new(left);
+            let mut reader = crate::node::content::FrameReader::variable(left);
+            while let Some(part) = timeout(Duration::from_secs(10), reader.next(&mut ch))
+                .await
+                .map_err(|_| FetchError::Source)?
+                .map_err(|_| FetchError::Source)?
+            {
                 guard(&mut || Ok(()))?;
-                digest.update(&part);
-                file.write_all(&part).await.map_err(io)?;
-                left -= part.len() as u64;
+                verifier.push(&part).map_err(|_| FetchError::Source)?;
+                file.output.write_all(&part).await.map_err(io)?;
             }
-            if <[u8; 32]>::from(digest.finalize()) != expected {
-                return Err(unavailable());
-            }
-            file.flush().await.map_err(io)?;
-            file.sync_all().await.map_err(io)?;
-            drop(file);
-            let mut tmp = Some(tmp);
+            verifier.finish(&expected).map_err(|_| FetchError::Source)?;
+            let mut tmp = Some(file.finish().await.map_err(io)?);
             guard(&mut || {
                 tmp.take()
                     .ok_or_else(unavailable)?
                     .persist_noclobber(path)
                     .map_err(|e| io(e.error))
             })
+            .map_err(FetchError::Terminal)
         })
         .await
-        .map_err(|_| unavailable())?
+        .map_err(|_| FetchError::Source)?
     }
 }

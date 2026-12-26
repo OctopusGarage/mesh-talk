@@ -1,0 +1,517 @@
+import {
+  officeRequestText,
+  verifyCustodySignature,
+  digest,
+  mailPageFits,
+  receiptIsLive,
+} from "./envelope.js";
+import { ConnectionProblem, contact, identityReply } from "./http.js";
+// Every operation is explicitly directed to the selected post office.
+import { fingerprint, hex, unhex, utf8, verify } from "./wire.js";
+
+// One foreground socket per selected office. Only an idle, exact-scope
+// session may take a request. A lost reply never triggers an implicit resend.
+const sessions = new Map();
+const phoneMetadata = (action) => action === "directory" || action === "presence";
+export function attachOfficeSession(
+  office, proof, socket, signal, fail, supersede = fail,
+) {
+  signal.throwIfAborted();
+  const boxes = [
+    proof.mailbox,
+    ...(proof.also ?? []).map((item) => item.mailbox),
+  ];
+  let permit,
+    expiry,
+    pending,
+    visitId,
+    sequence = 0;
+  function clearPermit() {
+    clearTimeout(expiry);
+    permit?.signal?.removeEventListener("abort", clearPermit);
+    permit = undefined;
+  }
+  const send = (route, action, body, listen, deadline = route.signal) => {
+    const phone = phoneMetadata(action);
+    if (
+      pending ||
+      signal.aborted ||
+      socket.readyState !== 1 ||
+      (route.signal && !phone) ||
+      route.lifetimeSignal !== office.lifetimeSignal ||
+      route.url !== office.url ||
+      body.account !== proof.account ||
+      body.device !== proof.device ||
+      (proof.mailbox === "4d544633" + "00".repeat(28)
+        ? action !== "presence-bridge" || body.packet !== '{"discover":true}'
+        : !phone && action !== "read" && action !== "deposit" && action !== "live") ||
+      !boxes.includes(body.mailbox)
+    )
+      return;
+    deadline?.throwIfAborted();
+    const id = ++sequence;
+    const frame = JSON.stringify({ id, action, body });
+    if (utf8(frame).length > 128 * 1024) return;
+    if (listen) {
+      clearPermit();
+      visitId = id;
+    }
+    return new Promise((resolve, reject) => {
+      // The caller's shorter deadline also covers the socket exchange.
+      const timer = setTimeout(fail, 15000);
+      deadline?.addEventListener("abort", fail, { once: true });
+      pending = {
+        id, listen, resolve, reject,
+        finish() {
+          clearTimeout(timer);
+          deadline?.removeEventListener("abort", fail);
+        },
+      };
+      try {
+        socket.send(frame);
+      } catch {
+        fail();
+      }
+    });
+  };
+  const session = { send, supersede };
+  const previous = sessions.get(office.key);
+  sessions.set(office.key, session);
+  signal.addEventListener(
+    "abort",
+    () => {
+      clearPermit();
+      if (sessions.get(office.key) === session) sessions.delete(office.key);
+      if (pending) {
+        pending.finish();
+        pending.reject(new ConnectionProblem(new URL(office.url).origin));
+        pending = undefined;
+      }
+    },
+    { once: true },
+  );
+  // The old owner closes its socket, rejects its single pending request and
+  // releases its permit. Its abort handler cannot unregister the replacement.
+  previous?.supersede();
+  return (data) => {
+    if (signal.aborted || sessions.get(office.key) !== session) return;
+    try {
+      if (typeof data !== "string" || data.length > 144 * 1024) return fail();
+      const { id, status, value, live } = JSON.parse(data);
+      if (live) {
+        const current = permit;
+        if (!current || Date.now() >= current.expires) return;
+        const verifying = visitId;
+        clearPermit();
+        const active = () =>
+          !signal.aborted &&
+          !current.signal?.aborted &&
+          socket.readyState === 1 &&
+          sessions.get(office.key) === session &&
+          verifying === visitId &&
+          Date.now() < current.expires;
+        return verifyLive(live, current, proof.device)
+          .then((sealed) => {
+            if (active()) current.receive(sealed);
+          })
+          .catch(() => {
+            if (active()) fail();
+          });
+      }
+      if (
+        !pending ||
+        pending.id !== id ||
+        !Number.isInteger(status) ||
+        status < 200 ||
+        status > 599 ||
+        !value ||
+        typeof value !== "object"
+      )
+        return fail();
+      const reply = Response.json(value, { status });
+      if (
+        pending.listen &&
+        status === 200 &&
+        value.listening === true &&
+        !pending.listen.signal?.aborted &&
+        pending.listen.expires > Date.now()
+      ) {
+        permit = pending.listen;
+        permit.signal?.addEventListener("abort", clearPermit, { once: true });
+        expiry = setTimeout(clearPermit, permit.expires - Date.now());
+      }
+      pending.finish();
+      pending.resolve(reply);
+      pending = undefined;
+    } catch {
+      fail();
+    }
+  };
+}
+
+async function request(office, action, body, phoneSocket = false) {
+  office.lifetimeSignal?.throwIfAborted();
+  const url = new URL(office.url);
+  if (url.protocol !== "https:" || url.href !== url.origin + "/")
+    throw Error("Enter an HTTPS origin for the post office");
+  office.beforeRequest?.();
+  const exchange =
+    phoneSocket || action === "read" || action === "deposit" || action === "presence-bridge"
+      ? sessions.get(office.key)?.send(office, action, body)
+      : undefined;
+  const response = await (exchange ??
+    contact(new URL("/v1/" + action, url), {
+      method: "POST",
+      cache: "no-store",
+      credentials: "omit",
+      redirect: "error",
+      signal: office.signal || office.lifetimeSignal
+        ? AbortSignal.any([
+            ...(office.signal ? [office.signal] : []),
+            ...(office.lifetimeSignal ? [office.lifetimeSignal] : []),
+            AbortSignal.timeout(office.signal || action === "watch" ? 25000 : 15000),
+          ])
+        : AbortSignal.timeout(action === "watch" ? 25000 : 15000),
+      referrerPolicy: "no-referrer",
+      headers: {
+        "Content-Type": "application/json",
+        ...(action === "watch" ? { Connection: "close" } : {}),
+      },
+      body: JSON.stringify(body),
+    }));
+  if (action === "identity") return identityReply(response);
+  if (!response.ok)
+    throw Object.assign(
+      Error(
+        response.status === 507
+          ? "Post-office quota reached"
+          : "Post office declined the request (" + response.status + ")",
+      ),
+      { status: response.status },
+    );
+  return response.json();
+}
+export async function checkOffice(office) {
+  const key = unhex(office.key, 32);
+  const client = hex(crypto.getRandomValues(new Uint8Array(32)));
+  const { signature, accountAccess } = await request(office, "identity", {
+    client,
+  });
+  if (
+    !(await verify(
+      key,
+      unhex(signature, 64),
+      utf8("mesh-talk-public-office-identity-v1\n" + client),
+    ))
+  )
+    throw Error("Post-office identity changed");
+  return accountAccess === true;
+}
+export async function mailProof(
+  office,
+  device,
+  account,
+  mailbox,
+  action,
+  value,
+  capabilities,
+) {
+  if (office.admit) await office.admit();
+  const supportsAccounts = await checkOffice(office);
+  if (office.accountOnly && !supportsAccounts) return;
+  const pub = hex(
+    new Uint8Array(
+      await crypto.subtle.exportKey("raw", device.signing.publicKey),
+    ),
+  );
+  const context = { device: pub, account, mailbox };
+  if (device.certificate)
+    context.certificate = hex(device.certificate.signature);
+  if (action === "apply") context.apply = true;
+  const { nonce, accountAccess, directory, events, multi, inbox, inboxFrame, live, watch, phoneSocket } =
+    await request(office, "challenge", context);
+  if (office.accountOnly && accountAccess !== true) return;
+  if (capabilities) {
+    capabilities.phoneSocket = phoneSocket === 1 && phoneMetadata(action);
+    capabilities.accountAccess = supportsAccounts && accountAccess === true;
+  }
+  if (action === "live" && live !== 1)
+    throw Error("Live signaling unavailable");
+  if (action === "events" && events !== 1) return;
+  let watchFrame;
+  if (action === "events") {
+    if (office.inbox && inbox === 1 && accountAccess === true && device.certificate)
+      value = '{"subscribe":true,"inbox":1}';
+    if (typeof office.inbox === "function" && inbox === 2 && accountAccess === true && device.certificate) {
+      // MTF3 is constant. A single signed watch set fits the 4096-byte upgrade limit.
+      const ids = await office.inbox();
+      let suffixes = "";
+      for (const id of ids) {
+        if (id === mailbox || !id.startsWith("4d544633")) continue;
+        suffixes += String.fromCharCode(...unhex(id.slice(8), 28));
+        if (inboxFrame !== true && suffixes.length === 63 * 28) break;
+        if (suffixes.length > 2048 * 28) throw Error("Inbox watch capacity exceeded");
+      }
+      if (suffixes.length > 63 * 28) {
+        watchFrame = Uint8Array.from(suffixes, c => c.charCodeAt(0));
+        value = "inbox-v2/" + hex(new Uint8Array(await crypto.subtle.digest("SHA-256", watchFrame)));
+      } else value = "inbox-v1/" + btoa(suffixes).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+    }
+    office.multiplex?.(multi === 1);
+    office.live?.(live === 1);
+  }
+  if (action === "read")
+    office.capability?.(
+      watch === 1 ? "watch" : events === 1 ? "events" : undefined,
+    );
+  if (action === "directory" && directory !== 1)
+    throw Error("Directory unavailable");
+  unhex(nonce, 32);
+  const deposit = action === "deposit";
+  const presence =
+    action === "live" ||
+    action === "directory" ||
+    action === "events" ||
+    action === "mobile" ||
+    action === "presence" ||
+    action === "presence-bridge";
+  const payload = presence
+    ? hex(new Uint8Array(await crypto.subtle.digest("SHA-256", utf8(value))))
+    : deposit
+      ? hex(new Uint8Array(await crypto.subtle.digest("SHA-256", value)))
+      : action === "read"
+        ? "page-v1:" + value
+        : String(value);
+  const signature = hex(
+    new Uint8Array(
+      await crypto.subtle.sign(
+        "Ed25519",
+        device.signing.privateKey,
+        utf8(
+          await officeRequestText(
+            action,
+            account,
+            pub,
+            mailbox,
+            nonce,
+            payload,
+          ),
+        ),
+      ),
+    ),
+  );
+  const proof = {
+    ...context,
+    nonce,
+    signature,
+    ...(presence
+      ? { packet: value }
+      : deposit
+        ? { event: hex(value) }
+        : { after: value }),
+  };
+  if (watchFrame) Object.defineProperty(proof, "watchFrame", { value: watchFrame });
+  return proof;
+}
+export async function mailRequest(
+  office,
+  device,
+  account,
+  mailbox,
+  action,
+  value,
+) {
+  const capabilities = {};
+  const proof = await mailProof(
+    office,
+    device,
+    account,
+    mailbox,
+    action,
+    value,
+    capabilities,
+  );
+  if (office.accountOnly && !proof) return;
+  const result = await request(office, action, proof, capabilities.phoneSocket);
+  if (office.accountOnly && !Array.isArray(result?.items))
+    throw Error("Invalid post-office page");
+  if (
+    action === "read" &&
+    (!Array.isArray(result.items) ||
+      !(await mailPageFits(result.items)) ||
+      typeof result.more !== "boolean" ||
+      (result.more && !result.items.length))
+  ) {
+    throw Error("Invalid post-office page");
+  }
+  if (action === "read" && capabilities.accountAccess) office.confirmAccount?.();
+  if (action === "deposit") {
+    if (
+      result.id !== hex(value.subarray(0, 32)) ||
+      !(await verifyCustodySignature(
+        unhex(office.key, 32),
+        unhex(result.signature, 64),
+        account,
+        mailbox,
+        result.id,
+        result.cursor,
+        result.expires,
+      )) ||
+      !(await receiptIsLive(Date.now(), result.expires))
+    )
+      throw Error("Invalid post-office custody receipt");
+  }
+  return result;
+}
+
+// One fresh rendezvous per sealed frame. The call owner supplies a unique
+// shared visit ID and remains responsible for decryption and endpoint consent.
+export async function liveRequest(
+  office,
+  device,
+  account,
+  mailbox,
+  peer,
+  visit,
+  operation,
+  signal,
+  role,
+) {
+  signal?.throwIfAborted();
+  const session = sessions.get(office.key);
+  if (!session) throw Error("No live office session");
+  unhex(peer, 32);
+  unhex(visit, 32);
+  // Reserve one second for clock skew inside the office and peer 20 s limit.
+  const expires = Date.now() + 19000;
+  const turn = operation === "turn";
+  const listen = typeof operation === "function";
+  if (role !== undefined && (!listen || !["offer", "answer"].includes(role)))
+    throw Error("Invalid live role");
+  if (
+    !listen && !turn &&
+    (!(operation instanceof Uint8Array) ||
+      !operation.length ||
+      operation.length > 48 * 1024)
+  )
+    throw Error("Invalid sealed frame");
+  const packet = JSON.stringify({
+    peer,
+    visit,
+    expires,
+    ...(turn ? { turn: true } : listen ? { listen: role ?? true } : { sealed: hex(operation) }),
+  });
+  const proof = await mailProof(
+    signal
+      ? {
+          ...office,
+          signal: office.signal ? AbortSignal.any([office.signal, signal]) : signal,
+        }
+      : office,
+    device,
+    account,
+    mailbox,
+    "live",
+    packet,
+  );
+  signal?.throwIfAborted();
+  if (!proof || sessions.get(office.key) !== session || Date.now() >= expires)
+    throw Error("Live office session changed");
+  const response = await session.send(
+    office,
+    "live",
+    proof,
+    listen
+      ? { account, mailbox, peer, visit, expires, receive: operation, signal }
+      : undefined,
+    signal,
+  );
+  signal?.throwIfAborted();
+  if (!response?.ok) throw Error("Live office route unavailable");
+  const value = await response.json();
+  signal?.throwIfAborted();
+  if (sessions.get(office.key) !== session || Date.now() >= expires)
+    throw Error("Live office session changed");
+  if (turn) {
+    const { servers, signature } = value;
+    if (typeof servers !== "string" || utf8(servers).length > 8192 ||
+        !(await verify(unhex(office.key, 32), unhex(signature, 64),
+          utf8(["mesh-talk-live-turn-v1", proof.nonce, visit, servers].join("\n")))))
+      throw Error("Invalid relay issuer");
+    const id = await fingerprint("mesh-talk-id-v1", unhex(proof.device, 32));
+    const list = JSON.parse(servers);
+    const entry = list?.[0];
+    const expiry = Number(entry?.username?.split(":")[0]);
+    signal?.throwIfAborted();
+    if (sessions.get(office.key) !== session || Date.now() >= expires ||
+        !Array.isArray(list) || !Number.isSafeInteger(expiry) ||
+        expiry * 1000 <= Date.now() || expiry * 1000 > Date.now() + 3660000 ||
+        entry.username !== expiry + ":" + id ||
+        typeof entry.credential !== "string" || !/^[a-zA-Z0-9+/]{27}=$/.test(entry.credential) ||
+        !Array.isArray(entry.urls) || !entry.urls.length || entry.urls.length > 4 ||
+        !entry.urls.every((url) => typeof url === "string" && url.length <= 512 &&
+          /^turns?:[^/@#?\s]+(?:\?transport=(?:udp|tcp))?$/.test(url)))
+      throw Error("Invalid relay configuration");
+    return JSON.stringify({ urls: entry.urls, username: entry.username, credential: entry.credential });
+  }
+  if ((listen ? value.listening : value.forwarded) !== true)
+    throw Error("Invalid live reply");
+  if (role === "answer") {
+    const invitation = await verifyLive(
+      value.invitation,
+      { account, mailbox, peer },
+      proof.device,
+      true,
+    );
+    signal?.throwIfAborted();
+    if (sessions.get(office.key) !== session || Date.now() >= expires)
+      throw Error("Live office session changed");
+    return invitation;
+  }
+}
+
+async function verifyLive(body, permit, recipient, invitation = false) {
+  const { account, device, mailbox, packet, signature, nonce } = body;
+  if (
+    account !== permit.account ||
+    device !== permit.peer ||
+    mailbox !== permit.mailbox ||
+    typeof packet !== "string" ||
+    packet.length > 97 * 1024 ||
+    !/^[a-f0-9]{64}$/.test(nonce)
+  )
+    throw Error("Invalid live route");
+  const frame = JSON.parse(packet);
+  const { peer, visit, expires, sealed } = frame;
+  if (
+    peer !== recipient ||
+    Object.keys(frame).length !== 4 ||
+    (invitation
+      ? frame.listen !== "offer" || typeof visit !== "string" || !/^[a-f0-9]{64}$/.test(visit)
+      : visit !== permit.visit) ||
+    !Number.isSafeInteger(expires) ||
+    expires <= Date.now() ||
+    expires > Date.now() + 20000 ||
+    (!invitation && (
+      typeof sealed !== "string" ||
+      !sealed.length ||
+      sealed.length > 96 * 1024 ||
+      sealed.length % 2
+    ))
+  )
+    throw Error("Invalid live payload");
+  const input = await officeRequestText(
+    "live",
+    account,
+    device,
+    mailbox,
+    nonce,
+    hex(await digest(utf8(packet))),
+  );
+  if (
+    !(await verify(unhex(device, 32), unhex(signature, 64), utf8(input))) ||
+    expires <= Date.now()
+  )
+    throw Error("Invalid live proof");
+  return invitation ? visit : unhex(sealed, sealed.length / 2);
+}

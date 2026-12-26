@@ -1,9 +1,11 @@
+import { useNavigationMarker } from "@/lib/motion";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import {
   Settings,
   SlidersHorizontal,
   Palette,
   Bell,
+  KeyRound,
   Keyboard,
   ShieldCheck,
   FolderDown,
@@ -31,12 +33,14 @@ import {
 import { useSettingsController } from "./settings/useSettingsController";
 import { SettingsError } from "./settings/primitives";
 import { settingsIntent } from "./settings/loadSettingsPage";
+import type { AppSettings } from "@/lib/types";
 import { SettingsPage } from "./settings/SettingsPage";
 import { SettingsSearch } from "./settings/SettingsSearch";
 
 const icons = {
   general: SlidersHorizontal,
   appearance: Palette,
+  permissions: KeyRound,
   notifications: Bell,
   shortcuts: Keyboard,
   privacy: ShieldCheck,
@@ -101,13 +105,19 @@ export function SettingsDialog({
   initialTarget?: { category: SettingsCategory; controlId?: string };
 } = {}) {
   const { t } = useTranslation();
+  const [savingLimit, setSavingLimit] = useState(false);
+  const [limitDraft, setLimitDraft] = useState<string>();
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [internalOpen, setInternalOpen] = useState(false);
   const open = controlledOpen ?? internalOpen;
   const setOpen = onOpenChange ?? setInternalOpen;
   const [category, setCategory] = useState<SettingsCategory>("general");
-  const [presetDraft, setPresetDraft] = useState(false);
+  const [presetDraft, setPresetDraft] = useState<
+    AppSettings["privacy_level"] | null
+  >(null);
   const panel = useRef<HTMLDivElement>(null);
   const navigation = useRef<HTMLElement>(null);
+  useNavigationMarker(navigation, open ? category : null);
   const focusTarget = useRef<string | null>(null);
   const controller = useSettingsController(open);
   const initialCategory =
@@ -117,27 +127,117 @@ export function SettingsDialog({
   const initialControlId = initialTarget?.controlId;
   useLayoutEffect(() => {
     if (!open) return;
+    if (panel.current) panel.current.scrollTop = 0;
     focusTarget.current = initialControlId ? `#${initialControlId}` : null;
     setCategory(initialCategory);
   }, [open, controller.identity, initialCategory, initialControlId]);
   useLayoutEffect(() => {
-    if (category !== "privacy") setPresetDraft(false);
-    if (panel.current) panel.current.scrollTop = 0;
-  }, [category]);
+    setConfirmDiscard(false);
+    setPresetDraft(null);
+    setLimitDraft(undefined);
+    setSavingLimit(false);
+  }, [open, controller.identity]);
+  const generalOrigin = useRef("#setting-early-access");
+  const recoverLayout = useRef<SettingsCategory | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (
+      !open ||
+      (category !== "appearance" &&
+        category !== "general" &&
+        category !== "files") ||
+      (recoverLayout.current && recoverLayout.current !== category)
+    ) {
+      recoverLayout.current = undefined;
+      return;
+    }
+    if (
+      controller.loadError?.kind === "refresh" ||
+      (recoverLayout.current && controller.loadError)
+    ) {
+      const retry = panel.current?.querySelector<HTMLButtonElement>(
+        '[data-testid="settings-error"] button',
+      );
+      if (
+        document.activeElement === document.body ||
+        document.activeElement === panel.current
+      )
+        retry?.focus();
+    } else if (recoverLayout.current && controller.settings) {
+      recoverLayout.current = undefined;
+      if (
+        document.activeElement === document.body ||
+        document.activeElement === panel.current
+      )
+        focusTarget.current =
+          category === "general"
+            ? generalOrigin.current
+            : category === "files"
+              ? "button#setting-download-folder"
+              : "#setting-chat-layout";
+    }
+  }, [category, open, controller.loadError, controller.settings]);
+  const pendingFocus = useRef<MutationObserver | null>(null);
+  useLayoutEffect(
+    () => () => {
+      pendingFocus.current?.disconnect();
+      pendingFocus.current = null;
+    },
+    [open, category, controller.identity],
+  );
   const focusRequestedControl = useCallback(() => {
     if (!focusTarget.current) return;
-    const editor = panel.current?.querySelector<HTMLElement>(
-      focusTarget.current,
-    );
+    if (
+      [
+        "#setting-ringtone",
+        "#setting-media-device-check",
+        "#setting-voice-relay",
+      ].includes(focusTarget.current)
+    ) {
+      if (!controller.settings) return;
+      if (!controller.settings.calls_enabled) {
+        focusTarget.current = "#setting-calls";
+        if (category !== "notifications") {
+          setCategory("notifications");
+          return;
+        }
+      }
+    }
+    const editor =
+      panel.current?.querySelector<HTMLElement>(focusTarget.current) ??
+      (focusTarget.current === generalOrigin.current
+        ? panel.current?.querySelector<HTMLElement>("#setting-early-access")
+        : null);
     if (!editor) return;
     const details = editor.closest("details");
     if (details) details.open = true;
     editor.scrollIntoView({ block: "nearest" });
-    if (editor.matches(":disabled"))
-      panel.current?.focus({ preventScroll: true });
-    else editor.focus({ preventScroll: true });
+    pendingFocus.current?.disconnect();
+    if (editor.matches(":disabled")) {
+      const fallback = panel.current;
+      fallback?.focus({ preventScroll: true });
+      if (
+        editor.id === "setting-attachment-receive" &&
+        editor.getAttribute("aria-busy") === "true"
+      ) {
+        const observer = new MutationObserver(() => {
+          if (editor.getAttribute("aria-busy") === "true") return;
+          observer.disconnect();
+          if (
+            editor.isConnected &&
+            document.activeElement === fallback &&
+            !editor.matches(":disabled")
+          )
+            editor.focus({ preventScroll: true });
+        });
+        observer.observe(editor, {
+          attributes: true,
+          attributeFilter: ["aria-busy", "disabled"],
+        });
+        pendingFocus.current = observer;
+      }
+    } else editor.focus({ preventScroll: true });
     focusTarget.current = null;
-  }, []);
+  }, [category, controller.settings]);
   useLayoutEffect(() => {
     if (open) focusRequestedControl();
   }, [
@@ -180,28 +280,41 @@ export function SettingsDialog({
     };
   }, [open, category]);
   const navigate = (destination: SettingsCategory, controlId?: string) => {
-    if (
-      !controller.settings?.calls_enabled &&
-      (controlId === "setting-ringtone" ||
-        controlId === "setting-media-device-check" ||
-        controlId === "setting-voice-relay")
-    ) {
-      destination = "notifications";
-      controlId = "setting-calls";
-    }
     focusTarget.current = controlId ? "#" + controlId : null;
     if (panel.current) panel.current.scrollTop = 0;
     panel.current?.focus({ preventScroll: true });
     if (category === destination) focusRequestedControl();
     else setCategory(destination);
   };
+  const savingPreset =
+    !!presetDraft &&
+    controller.saving &&
+    controller.savingCategory === "privacy";
+  useLayoutEffect(() => {
+    if (
+      presetDraft &&
+      (presetDraft === controller.settings?.privacy_level ||
+        presetDraft === controller.loadError?.savedPreset)
+    )
+      setPresetDraft(null);
+  }, [presetDraft, controller.settings?.privacy_level, controller.loadError]);
   const showControl = (controlId: string) => {
     const destination = settingsCategoryForControl(controlId);
     if (!destination) return;
     navigate(destination, controlId);
   };
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next && (savingPreset || savingLimit)) return;
+        if (!next && (presetDraft || limitDraft !== undefined)) {
+          setConfirmDiscard(true);
+          return;
+        }
+        setOpen(next);
+      }}
+    >
       {controlledOpen === undefined && (
         <DialogTrigger asChild>
           <Button
@@ -217,11 +330,22 @@ export function SettingsDialog({
         </DialogTrigger>
       )}
       <DialogContent
+        closeDisabled={savingPreset}
         onEscapeKeyDown={(event) => {
+          if (
+            event.isComposing ||
+            event.keyCode === 229 ||
+            (document.activeElement instanceof HTMLSelectElement &&
+              CSS.supports("selector(:open)") &&
+              document.activeElement.matches(":open"))
+          ) {
+            event.preventDefault();
+            return;
+          }
           if (
             event.target instanceof Element &&
             event.target.closest(
-              '[data-shortcut-recording], [role="combobox"][aria-expanded="true"]',
+              '[data-shortcut-recording], [data-confirming-removal], [role="combobox"][aria-expanded="true"]',
             )
           )
             event.preventDefault();
@@ -262,7 +386,7 @@ export function SettingsDialog({
               >
                 <p
                   id={`settings-group-${group.id}`}
-                  className="mb-1 px-2.5 text-[11px] font-medium text-muted-foreground max-[700px]:sr-only"
+                  className="mb-1 px-2.5 text-xs font-medium text-muted-foreground max-[700px]:sr-only"
                 >
                   {t(`settings.groups.${group.id}`)}
                 </p>
@@ -281,7 +405,7 @@ export function SettingsDialog({
                         focusTarget.current = null;
                         setCategory(id);
                       }}
-                      className={`flex shrink-0 items-center gap-2 rounded-md px-2.5 py-2 text-left text-[13px] font-medium outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${category === id ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground"}`}
+                      className={`settings-category flex shrink-0 items-center gap-2 rounded-md px-2.5 py-2 text-left text-[13px] font-medium ${category === id ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent hover:text-foreground"}`}
                     >
                       <Icon aria-hidden className="size-4 shrink-0" />
                       {t(`settings.categories.${id}`)}
@@ -294,6 +418,12 @@ export function SettingsDialog({
           <div
             id="settings-category-panel"
             ref={panel}
+            onFocusCapture={(event) => {
+              if (category !== "general") return;
+              const origin =
+                event.target.closest<HTMLElement>('[id^="setting-"]');
+              if (origin) generalOrigin.current = "#" + origin.id;
+            }}
             role="region"
             aria-labelledby={`settings-nav-${category}`}
             tabIndex={0}
@@ -305,25 +435,42 @@ export function SettingsDialog({
               className="min-w-0 space-y-3 pb-2"
             >
               <div>
-                <h2 className="text-[15px] font-semibold">
+                <h2 className="text-base font-semibold">
                   {t(`settings.categories.${category}`)}
                 </h2>
-                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">
                   {t(
                     category === "appearance"
                       ? "settings.appearanceSyncHint"
-                      : category === "general" || category === "shortcuts"
+                      : category === "general" ||
+                          category === "permissions" ||
+                          category === "shortcuts"
                         ? "settings.scopeComputer"
                         : "settings.scopeAccount",
+                  )}
+                  {category === "general" && (
+                    <span className="block">
+                      {t("earlyAccess.title")} · {t("settings.scopeAccount")}
+                    </span>
                   )}
                 </p>
               </div>
               <SettingsError
                 error={controller.loadError}
-                onRetry={controller.reload}
+                onRetry={() => {
+                  recoverLayout.current =
+                    (category === "appearance" ||
+                      category === "general" ||
+                      category === "files") &&
+                    (recoverLayout.current === category ||
+                      controller.loadError?.kind === "refresh")
+                      ? category
+                      : undefined;
+                  controller.reload();
+                }}
               />
               {!controller.settings && !controller.loadError && (
-                <p role="status" className="text-xs text-muted-foreground">
+                <p role="status" className="text-[13px] text-muted-foreground">
                   {t("common.loading")}
                 </p>
               )}
@@ -339,10 +486,15 @@ export function SettingsDialog({
                 enabled={open}
                 controller={controller}
                 onReady={focusRequestedControl}
+                limitDraft={limitDraft}
+                onLimitDraft={setLimitDraft}
+                onLimitSaving={setSavingLimit}
+                presetDraft={presetDraft}
                 onDraftChange={setPresetDraft}
                 onAgentSettings={() =>
                   showControl("setting-local-agent-access")
                 }
+                onVisibility={() => navigate("connection", "manage-privacy")}
                 onNotifications={() =>
                   showControl("setting-notification-preview")
                 }
@@ -353,16 +505,71 @@ export function SettingsDialog({
         <div
           role="status"
           aria-live="polite"
-          className="min-h-5 text-xs text-muted-foreground"
+          tabIndex={
+            category === "appearance" && !controller.layoutEdits?.[0].length
+              ? undefined
+              : 0
+          }
+          className="min-h-5 max-h-14 overflow-y-auto [overflow-wrap:anywhere] text-[13px] text-muted-foreground"
         >
-          {controller.saving
-            ? t("settings.saving")
-            : category === "privacy" && presetDraft
-              ? t("settings.presetNotApplied")
-              : controller.savedCategory === category
-                ? t("settings.saved")
-                : t("settings.saveImmediately")}
+          {category === "appearance" &&
+            !!controller.layoutEdits?.[0].length && (
+              <span className="block">
+                {t("settings.chatLayout.title")} · {t("settings.saving")}
+              </span>
+            )}
+          {savingLimit
+            ? t("deviceSettings.savingLimit")
+            : category === "files"
+              ? limitDraft !== undefined
+                ? t("deviceSettings.unsavedLimit")
+                : null
+              : category === "appearance" || controller.loadError
+                ? null
+                : controller.savingCategory === category && controller.saving
+                  ? t("settings.saving")
+                  : category === "privacy" && presetDraft
+                    ? t("settings.presetNotApplied")
+                    : controller.savedCategory === category
+                      ? t("settings.saved")
+                      : t("settings.saveImmediately")}
         </div>
+        {confirmDiscard &&
+          !savingLimit &&
+          !savingPreset &&
+          (presetDraft || limitDraft !== undefined) && (
+            <Dialog open onOpenChange={setConfirmDiscard}>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>{t("notes.discardPrompt")}</DialogTitle>
+                  <DialogDescription>
+                    {presetDraft && t("settings.presetNotApplied")}{" "}
+                    {limitDraft !== undefined &&
+                      t("deviceSettings.unsavedLimit")}
+                  </DialogDescription>
+                </DialogHeader>
+                <div className="flex flex-wrap justify-end gap-2">
+                  <Button
+                    autoFocus
+                    variant="outline"
+                    onClick={() => setConfirmDiscard(false)}
+                  >
+                    {t("common.cancel")}
+                  </Button>
+                  <Button
+                    variant="destructive"
+                    onClick={() => {
+                      setConfirmDiscard(false);
+                      setPresetDraft(null);
+                      setOpen(false);
+                    }}
+                  >
+                    {t("notes.discard")}
+                  </Button>
+                </div>
+              </DialogContent>
+            </Dialog>
+          )}
       </DialogContent>
     </Dialog>
   );

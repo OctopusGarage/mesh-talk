@@ -620,3 +620,63 @@ test("pairing preference seeds preserve existing values and reject retired accou
   expect(result.rejected).toBe(true);
   expect(result.rows).toEqual([result.first]);
 });
+
+test("sidebar phone pairing keeps the entire LAN QR scannable and cancels on close", async ({
+  page,
+}) => {
+  await enterChat(page);
+  await page.evaluate(() => {
+    const tauri = (
+      window as unknown as {
+        __TAURI_INTERNALS__: {
+          invoke: (
+            name: string,
+            args: Record<string, unknown>,
+          ) => Promise<unknown>;
+        };
+      }
+    ).__TAURI_INTERNALS__;
+    const invoke = tauri.invoke.bind(tauri);
+    tauri.invoke = (name, args) => {
+      if (name === "start_phone_linking") {
+        return Promise.resolve(
+          "https://example.test/mesh-talk/pwa/#link=synthetic&tls=1.u.1.2." +
+            "ab".repeat(32) +
+            "&ca=" +
+            "cd".repeat(32) +
+            "." +
+            "z".repeat(570),
+        );
+      }
+      if (name === "stop_linking") document.body.dataset.linkStopped = "true";
+      return invoke(name, args);
+    };
+  });
+  await page.getByTestId("sidebar-overflow").click();
+  await page.getByTestId("sidebar-action-link").click();
+  await page.getByTestId("link-phone").click();
+  const dialog = page.getByTestId("link-device-dialog");
+  const qr = dialog.getByTestId("phone-qr");
+  for (const [width, height] of [
+    [760, 520],
+    [390, 720],
+    [1040, 720],
+    [1280, 800],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await expect(qr).toBeInViewport({ ratio: 0.999 });
+    const box = await qr.boundingBox();
+    expect(box!.height).toBeCloseTo(box!.width, 0);
+    expect(
+      await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBe(true);
+  }
+  await expect(dialog.getByTestId("phone-root")).toContainText("CDCDCDCD");
+  await expect(dialog).not.toContainText("#link=");
+  await page.keyboard.press("Escape");
+  await expect(qr).toHaveCount(0);
+  await expect(page.locator("body")).toHaveAttribute(
+    "data-link-stopped",
+    "true",
+  );
+});

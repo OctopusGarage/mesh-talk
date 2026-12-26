@@ -1,7 +1,11 @@
+import { scheduleRefreshDeadline } from "@/lib/recoveryRefresh";
+import { disabledFeatures, readFeatures } from "@/lib/types";
 import {
   DEFAULT_CHAT_LAYOUT,
   readChatLayout,
   type ChatLayout,
+  type NavigationMode,
+  workspaceTools,
 } from "@/lib/chatLayout";
 import type { AppSettings, NetworkAssistance, VoiceRelay } from "@/lib/types";
 import { create } from "zustand";
@@ -37,6 +41,29 @@ const emptyRegistration = (): ScreenshotRegistration => ({
 let registrationRequest = 0;
 let layoutRevision = 0;
 let personalRevision = 0;
+let navigationRevision = 0;
+let loadedRuntime: (() => boolean) | undefined;
+let navigationErrorCurrent: (() => boolean) | undefined;
+let pendingNavigation:
+  { current: () => boolean; cancel: () => void } | undefined;
+const navigationDefaults = {
+  navigationMode: "auto" as NavigationMode,
+  compactSplitNavigation: true,
+  workspaceOrder: [...workspaceTools],
+  conversationListCollapsed: false,
+  navigationSaving: false,
+  navigationDelayed: false,
+  navigationChecking: false,
+  navigationError: "",
+};
+function readNavigation(s: Partial<AppSettings>) {
+  return {
+    workspaceOrder: s.workspace_order ?? [...workspaceTools],
+    conversationListCollapsed: s.conversation_list_collapsed ?? false,
+    navigationMode: s.workspace_navigation ?? "auto",
+    compactSplitNavigation: s.compact_split_navigation ?? true,
+  };
+}
 let relayRevision = 0;
 let muteRevision = 0;
 let expiryRevision = 0;
@@ -45,12 +72,20 @@ let expiryUpdate: Promise<void> = Promise.resolve();
 
 function localPreferences(settings: Partial<AppSettings>) {
   return {
+    features: readFeatures(settings.optional_features),
+    speechLanguage: settings.speech_language || "system",
+    speechAuto: settings.speech_auto_transcribe ?? !!settings.speech_language,
+    speechShortcut: settings.speech_shortcut,
+    draftShortcut: settings.draft_translation_shortcut,
     windowMs:
       (settings.retention_seconds || (settings.retention_days ?? 0) * 86400) *
       1000,
     hiddenThrough: settings.hidden_through_ms ?? 0,
     sound: settings.message_sound ?? true,
     tone: settings.message_tone ?? "",
+    profile: settings.sound_profile ?? "classic",
+    sendSound: settings.send_sound ?? false,
+    saveSound: settings.save_sound ?? false,
   };
 }
 let muteUpdate: Promise<void> = Promise.resolve();
@@ -58,7 +93,18 @@ let muteUpdate: Promise<void> = Promise.resolve();
 /** App-setting flags the UI needs reactively (most settings are read in Rust, but a few —
  * like the calls toggle and the ringtone — drive UI affordances / playback and
  * must re-render on change). */
-interface SettingsStore {
+interface SettingsStore extends Readonly<typeof navigationDefaults> {
+  checkNavigation: () => Promise<void>;
+  saveNavigation: (
+    patch: Pick<
+      AppSettings,
+      | "workspace_navigation"
+      | "compact_split_navigation"
+      | "workspace_order"
+      | "conversation_list_collapsed"
+    >,
+  ) => Promise<boolean>;
+  dismissNavigationError: () => void;
   personalCollapsed: boolean;
   savePersonalCollapsed: (collapsed: boolean) => Promise<void>;
   chatLayout: ChatLayout;
@@ -105,6 +151,103 @@ interface SettingsStore {
 export { balancedPrivacy } from "@/lib/privacySettings";
 
 export const useSettings = create<SettingsStore>((set, get) => ({
+  ...navigationDefaults,
+  dismissNavigationError: () => set({ navigationError: "" }),
+  checkNavigation: async () => {
+    const write = pendingNavigation;
+    if (
+      !write?.current() ||
+      !get().navigationDelayed ||
+      get().navigationChecking
+    )
+      return;
+    set({ navigationChecking: true });
+    try {
+      const saved = await readWithDeadline(() => settingsApi.get());
+      if (write.current())
+        set({
+          ...readNavigation(saved),
+          navigationChecking: false,
+          navigationError: "",
+        });
+    } catch (error) {
+      if (write.current())
+        set({
+          navigationChecking: false,
+          navigationError: errorMessage(error),
+        });
+    }
+  },
+  saveNavigation: async (patch) => {
+    const lease = captureRuntimeOwner();
+    const previous = get();
+    if (
+      !lease.owner ||
+      lease.owner !== previous.owner ||
+      !lease.current() ||
+      previous.preferenceState !== "loaded" ||
+      previous.navigationSaving
+    )
+      return false;
+    const revision = ++navigationRevision;
+    const current = () =>
+      revision === navigationRevision &&
+      get().owner === lease.owner &&
+      lease.current();
+    const acknowledged = {
+      workspaceOrder: previous.workspaceOrder,
+      conversationListCollapsed: previous.conversationListCollapsed,
+      navigationMode: previous.navigationMode,
+      compactSplitNavigation: previous.compactSplitNavigation,
+      navigationSaving: false,
+      navigationError: "",
+    };
+    navigationErrorCurrent = undefined;
+    // A delayed native mutation still owns the writer. A readback must never release it.
+    const cancel = scheduleRefreshDeadline(15000, () => {
+      if (current()) set({ navigationDelayed: true });
+    });
+    pendingNavigation = { current, cancel };
+    // Apply immediately, then roll back only this writer's proposal on failure.
+    const proposed = {
+      workspaceOrder: patch.workspace_order ?? previous.workspaceOrder,
+      conversationListCollapsed:
+        patch.conversation_list_collapsed ?? previous.conversationListCollapsed,
+      navigationMode: patch.workspace_navigation ?? previous.navigationMode,
+      compactSplitNavigation:
+        patch.compact_split_navigation ?? previous.compactSplitNavigation,
+    };
+    set({ ...proposed, navigationSaving: true, navigationError: "" });
+    try {
+      await settingsApi.update(patch, current);
+      if (!current()) return false;
+      pendingNavigation = undefined;
+      navigationRevision++;
+      set({
+        ...proposed,
+        navigationSaving: false,
+        navigationChecking: false,
+        navigationDelayed: false,
+        navigationError: "",
+      });
+      return true;
+    } catch (error) {
+      if (current()) {
+        pendingNavigation = undefined;
+        navigationRevision++;
+        navigationErrorCurrent = lease.current;
+        set({
+          ...acknowledged,
+          navigationDelayed: false,
+          navigationChecking: false,
+          navigationError: errorMessage(error),
+        });
+      }
+      return false;
+    } finally {
+      cancel();
+    }
+  },
   personalCollapsed: false,
   savePersonalCollapsed: async (collapsed) => {
     const lease = captureRuntimeOwner();
@@ -128,8 +271,9 @@ export const useSettings = create<SettingsStore>((set, get) => ({
     )
       set({ chatLayout: layout });
   },
-  local: localPreferences({}),
+  local: localPreferences({ optional_features: disabledFeatures }),
   installLocal: (settings) => {
+    loadedRuntime = captureRuntimeOwner().current;
     preferenceRevision++;
     set({ local: localPreferences(settings) });
   },
@@ -179,10 +323,24 @@ export const useSettings = create<SettingsStore>((set, get) => ({
   },
   owner: null,
   setOwner: (owner) => {
-    if (get().owner === owner) return;
+    // ChatApp rebinds on login, run and identity changes, even for the same user.
+    if (get().owner === owner) {
+      // Fresh runtime must re-read local settings before exposing destinations.
+      if (
+        (!loadedRuntime || loadedRuntime()) &&
+        (!pendingNavigation || pendingNavigation.current()) &&
+        (!navigationErrorCurrent || navigationErrorCurrent())
+      )
+        return;
+    }
+    loadedRuntime = undefined;
+    navigationErrorCurrent = undefined;
+    pendingNavigation?.cancel();
+    pendingNavigation = undefined;
     registrationRequest++;
     layoutRevision++;
     personalRevision++;
+    navigationRevision++;
     muteRevision++;
     set({
       screenshotShortcuts: { ...DEFAULT_SCREENSHOT_SHORTCUTS },
@@ -191,6 +349,7 @@ export const useSettings = create<SettingsStore>((set, get) => ({
       screenshotRegistrationPending: false,
       screenshotRecording: false,
       owner,
+      ...navigationDefaults,
       personalCollapsed: false,
       chatLayout: DEFAULT_CHAT_LAYOUT,
       callsEnabled: false,
@@ -199,7 +358,7 @@ export const useSettings = create<SettingsStore>((set, get) => ({
       mutedGroups: [],
       preferenceState: "loading",
       expiryByChat: {},
-      local: localPreferences({}),
+      local: localPreferences({ optional_features: disabledFeatures }),
       notificationsEnabled: null,
       ringtone: DEFAULT_RINGTONE,
       privacy: balancedPrivacy,
@@ -267,13 +426,20 @@ export const useSettings = create<SettingsStore>((set, get) => ({
     const relayAtStart = relayRevision;
     const layoutAtStart = layoutRevision;
     const personalAtStart = personalRevision;
+    const navigationAtStart = navigationRevision;
     try {
       const s = await readWithDeadline(() => settingsApi.get());
       if (!lease.current() || get().owner !== lease.owner) return;
+      loadedRuntime = lease.current;
       if (layoutAtStart === layoutRevision)
         get().setChatLayout(readChatLayout(s));
       set({
         preferenceState: "loaded",
+        ...(navigationAtStart === navigationRevision && !get().navigationSaving
+          ? {
+              ...readNavigation(s),
+            }
+          : {}),
         ...(personalAtStart === personalRevision
           ? { personalCollapsed: s.personal_chat_collapsed === true }
           : {}),

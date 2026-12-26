@@ -174,7 +174,7 @@ impl ProfilePublisherInput {
                     p.public.user_id(),
                     (
                         ProfilePublicationTarget::observe(p),
-                        p.presence_deadline(now),
+                        p.scheduling_deadline(now),
                     ),
                 )
             })
@@ -210,7 +210,7 @@ fn profile_republish_targets<'a>(
         }
         let uid = p.public.user_id();
         let target = ProfilePublicationTarget::observe(p);
-        let presence_until = p.presence_deadline(now);
+        let presence_until = p.scheduling_deadline(now);
         let changed = published.get(&uid).is_none_or(|previous| {
             previous.revision != revision
                 || previous.scope != scope
@@ -427,7 +427,7 @@ async fn run_profile_publisher(
             if let Some(p) = published.get_mut(&peer.public.user_id())
                 && p.presence_until.is_some_and(|at| at > now)
             {
-                p.presence_until = peer.presence_deadline(now);
+                p.presence_until = peer.scheduling_deadline(now);
             }
         }
         if !dirty && !reconcile {
@@ -604,6 +604,7 @@ pub struct RuntimeEvents {
 /// A running node plus the background tasks that drive it. Use [`Self::stop`]
 /// before reopening its stores. Drop only requests best-effort cancellation.
 pub struct NodeRuntime {
+    pub(crate) phone_link: Option<crate::browser_gateway::PhoneLink>,
     node: Arc<Node>,
     roster: Arc<Mutex<Roster>>,
     /// Durable directory of last-seen peer display names. Outlives the live roster (which
@@ -865,6 +866,7 @@ impl NodeRuntime {
             events,
             network,
             network_cost,
+            features,
             assistance,
             peer_mailbox,
             discovery_socket,
@@ -877,6 +879,7 @@ impl NodeRuntime {
             events,
             network,
             network_cost,
+            features,
             assistance,
             peer_mailbox,
             discovery_socket,
@@ -894,6 +897,7 @@ impl NodeRuntime {
         events: Option<RuntimeEvents>,
         network: RuntimeNetworkOptions,
         network_cost: super::NetworkCost,
+        features: Option<[(super::OptionalFeature, bool); 5]>,
         assistance: super::NetworkAssistance,
         peer_mailbox: super::PeerMailboxPolicy,
         discovery_socket: Option<tokio::net::UdpSocket>,
@@ -1090,6 +1094,9 @@ impl NodeRuntime {
         node.set_network_assistance(assistance);
         node.set_peer_mailbox(peer_mailbox);
         node.set_network_cost(network_cost);
+        for (feature, enabled) in features.into_iter().flatten() {
+            node.set_optional_feature(feature, enabled);
+        }
         let names = Arc::new(Mutex::new(names));
         // Load policy and verified account proofs before discovery or accept/drain tasks.
         let visibility = Arc::new(crate::discovery::visibility::DiscoveryVisibility::new(
@@ -1108,7 +1115,11 @@ impl NodeRuntime {
                     if let Some(hook) = PRIVACY_OPEN_HOOKS.lock().unwrap().remove(&directory) {
                         hook();
                     }
-                    node.configure_privacy(&directory, &password, &own, visibility)
+                    node.configure_privacy(&directory, &password, &own, visibility)?;
+                    if let Ok(settings) = std::env::var("MESH_TALK_DESKTOP_OFFICES") {
+                        node.configure_public_mailboxes(&settings, None)?;
+                    }
+                    Ok::<_, std::io::Error>(())
                 })
                 .await
                 .map_err(|_| {
@@ -1200,12 +1211,14 @@ impl NodeRuntime {
                 let node = Arc::clone(&node);
                 let roster = Arc::clone(&roster);
                 let names = Arc::clone(&names);
-                tasks.push(tokio::spawn(run_profile_publisher(
-                    node,
-                    roster,
-                    names,
-                    Duration::from_secs(PROFILE_PUBLICATION_REPAIR_SECS),
-                )));
+                tasks.push(tokio::spawn(
+                    crate::storage::work_summary::DbOwner::Profile.scope(run_profile_publisher(
+                        node,
+                        roster,
+                        names,
+                        Duration::from_secs(PROFILE_PUBLICATION_REPAIR_SECS),
+                    )),
+                ));
             }
 
             for task in tasks {
@@ -1222,6 +1235,7 @@ impl NodeRuntime {
                 display_name: Mutex::new(current_name.to_string()),
                 participant,
                 account_path: dir.join("account.keystore"),
+                phone_link: None,
                 password: password.to_string(),
             })
         });

@@ -12,6 +12,8 @@ mod share;
 mod stores;
 mod versions;
 pub(crate) use share::{PREFIX, Request};
+// Never a legacy "ready" or eight-byte resume offset. Only before Retain data.
+pub(crate) const RETAIN_BUSY: &[u8] = b"MTDR1-busy";
 #[cfg(test)]
 mod tests;
 use super::{Node, NodeError};
@@ -162,6 +164,14 @@ pub enum DriveAction {
         revision: i64,
     },
 }
+#[derive(Deserialize, Clone)]
+pub struct DriveSource {
+    pub source: String,
+    pub device: String,
+    pub id: String,
+    pub revision: i64,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct DriveEntry {
     pub id: String,
@@ -174,9 +184,21 @@ pub struct DriveEntry {
     pub shared: bool,
     #[serde(default)]
     pub replicas: u32,
+    /// Optional on pre-aggregation peers. Only advertised for readable remote files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    #[serde(default)]
+    pub access_mask: u8,
 }
 #[derive(Default, Serialize)]
 pub struct DrivePage {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub sharing_disabled: bool,
+    /// Local catalog only. Never included in remote entry advertisements.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub trail: Vec<(String, String)>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub folders: std::collections::BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -243,22 +265,31 @@ pub(crate) fn name_ok(name: &str) -> Result<(), LogError> {
     }
     Ok(())
 }
-fn check_parent(c: &Connection, owner: &str, mut parent: String, id: &str) -> Result<(), LogError> {
+fn check_parent(
+    c: &Connection,
+    owner: &str,
+    mut parent: String,
+    id: &str,
+) -> Result<Vec<(String, String)>, LogError> {
+    let mut trail = Vec::new();
     for _ in 0..64 {
         if parent.is_empty() {
-            return Ok(());
+            trail.reverse();
+            return Ok(trail);
         }
         if parent == id {
             return Err(reject("Cannot move into a descendant"));
         }
-        parent = c
+        let (next, name): (String, String) = c
             .query_row(
-                "SELECT parent FROM drive_v1 WHERE owner=? AND id=? AND secret IS NULL AND trash=0",
+                "SELECT parent,name FROM drive_v1 WHERE owner=? AND id=? AND secret IS NULL AND trash=0",
                 params![owner, parent],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?
             .ok_or_else(|| reject("Folder unavailable"))?;
+        trail.push((parent, name));
+        parent = next;
     }
     Err(reject("Folder nesting limit reached"))
 }

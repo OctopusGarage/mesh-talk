@@ -211,6 +211,11 @@ impl AppLock {
         if locked {
             *app.totp_pending.lock().unwrap() = None;
             *app.drafts.lock().unwrap() = None;
+            #[cfg(target_os = "macos")]
+            {
+                crate::permissions::dismiss_guide();
+                crate::selection_overlay::suspend();
+            }
             let _ = handle.emit("app-locked", ());
         }
     }
@@ -262,6 +267,11 @@ pub fn lock_app(
         .map_err(CommandError::Authorization)??;
     *app.totp_pending.lock().unwrap() = None;
     *app.drafts.lock().unwrap() = None;
+    #[cfg(target_os = "macos")]
+    {
+        crate::permissions::dismiss_guide();
+        crate::selection_overlay::suspend();
+    }
     Ok(())
 }
 

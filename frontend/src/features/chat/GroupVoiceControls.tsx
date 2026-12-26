@@ -1,3 +1,4 @@
+import { PermissionLink } from "./DevicePermissions";
 import {
   Users,
   Ellipsis,
@@ -69,8 +70,18 @@ export function GroupVoiceEntry({
   const enabled = useSettings((state) => state.callsEnabled);
   const invite = useLiveInvite(group);
   const active = useGroupVoice((state) => state.active);
+  const expired = useGroupVoice((state) => state.invites[group]);
   const directCall = useCalls((state) => state.phase !== "idle");
-  if (!enabled || active || directCall) return null;
+  if (active?.group === group) return null;
+  if (!enabled || active || directCall)
+    return (
+      <span
+        role="status"
+        className="max-w-40 break-words text-xs text-muted-foreground"
+      >
+        {t(enabled ? "groupVoice.inAnotherCall" : "groupVoice.callsOff")}
+      </span>
+    );
   if (invite) {
     return (
       <Button
@@ -87,6 +98,11 @@ export function GroupVoiceEntry({
   }
   return (
     <ContextMenu>
+      {!!expired && (
+        <span role="status" className="text-xs">
+          {t("groupVoice.expired")}
+        </span>
+      )}
       <ContextMenuTrigger asChild data-context-menu>
         <Button
           type="button"
@@ -94,6 +110,8 @@ export function GroupVoiceEntry({
           size="icon"
           aria-label={t("groupVoice.start")}
           title={t("groupVoice.startHint")}
+          aria-keyshortcuts="Shift+F10"
+          aria-description={t("groupVoice.startHint")}
           onClick={() =>
             void startGroupVoice(group, self, owner, memberDevices())
           }
@@ -135,7 +153,13 @@ export function GroupVoiceEntry({
   );
 }
 
-function RemoteAudio({ stream }: { stream: MediaStream }) {
+function RemoteAudio({
+  stream,
+  device,
+}: {
+  stream: MediaStream;
+  device: string;
+}) {
   const { t } = useTranslation();
   const element = useRef<HTMLAudioElement>(null);
   const [blocked, setBlocked] = useState(false);
@@ -170,7 +194,7 @@ function RemoteAudio({ stream }: { stream: MediaStream }) {
             );
           }}
         >
-          {t("groupVoice.play")}
+          {t("groupVoice.play")} · <bdi>{device.slice(-6)}</bdi>
         </Button>
       )}
     </>
@@ -197,7 +221,7 @@ export function GroupVoiceControls() {
   return (
     <section
       aria-label={t("groupVoice.title")}
-      className="absolute bottom-4 right-4 z-40 w-72 max-w-[calc(100%-2rem)] space-y-3 rounded-xl border bg-popover p-4 text-popover-foreground shadow-elevation"
+      className="absolute bottom-4 right-4 z-40 max-h-[calc(100%-2rem)] overflow-y-auto w-72 max-w-[calc(100%-2rem)] space-y-3 rounded-xl border bg-popover p-4 text-popover-foreground shadow-elevation"
     >
       {active && (
         <div className="flex flex-wrap items-center gap-2">
@@ -291,13 +315,16 @@ export function GroupVoiceControls() {
           <span role="alert" className="min-w-0 break-words">
             {t(error)}
           </span>
+          {error === "voiceCapture.permission" && (
+            <PermissionLink target="microphone" />
+          )}
           <Button onClick={() => useGroupVoice.setState({ error: null })}>
             {t("groupVoice.dismiss")}
           </Button>
         </div>
       )}
       {Object.entries(audio).map(([device, stream]) => (
-        <RemoteAudio key={device} stream={stream} />
+        <RemoteAudio key={device} device={device} stream={stream} />
       ))}
     </section>
   );

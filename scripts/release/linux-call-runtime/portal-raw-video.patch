@@ -1,0 +1,10 @@
+--- a/Source/WebCore/platform/mediastream/gstreamer/DesktopPortal.cpp
++++ b/Source/WebCore/platform/mediastream/gstreamer/DesktopPortal.cpp
+@@ -304,4 +304,7 @@
+     gst_caps_set_simple(nodeData.caps.get(), "format", G_TYPE_STRING, "DMA_DRM", "drm-format", G_TYPE_STRING, drmFormat.utf8(), nullptr);
+ #endif
++    // Some portal sources only offer shared memory. Keep the DMA path
++    // preferred and negotiate raw frames on the same selected node.
++    gst_caps_append(nodeData.caps.get(), gst_caps_new_empty_simple("video/x-raw"));
+     return nodeData;
+ }

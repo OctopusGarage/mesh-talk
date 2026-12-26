@@ -100,12 +100,38 @@ it("does not reveal a delayed log path after the dialog closes", async () => {
   await act(async () => path.resolve("/tmp/log"));
   expect(native.reveal).not.toHaveBeenCalled();
 });
+it("does not overlap exports or announce success after cancellation or denial", async () => {
+  const selection = deferred<string | null>();
+  native.save.mockReturnValueOnce(selection.promise);
+  await render(true);
+  await act(async () => {
+    void controller.saveLogTail();
+    void controller.copyLogTail();
+  });
+  expect(controller.logAction).toBe("save");
+  expect(navigator.clipboard.writeText).not.toHaveBeenCalled();
+  await act(async () => selection.resolve(null));
+  expect(controller.logAction).toBeNull();
+  vi.mocked(navigator.clipboard.writeText).mockRejectedValueOnce(
+    new Error("denied"),
+  );
+  await act(async () => {
+    await controller.copyLogTail();
+  });
+  expect(controller.logAction).toBeNull();
+  expect(controller.error).toContain("denied");
+  await act(async () => {
+    await controller.copyLogTail();
+  });
+  expect(controller.logAction).toBe("copied");
+});
 it("saves the support summary without requesting raw log text", async () => {
   native.save.mockResolvedValue("/tmp/support.txt");
   await render(true);
   await act(async () => {
     await controller.saveLogTail();
   });
+  expect(controller.logAction).toBe("saved");
   expect(native.invoke).toHaveBeenCalledWith("save_log_tail", {
     dest: "/tmp/support.txt",
     summary: true,

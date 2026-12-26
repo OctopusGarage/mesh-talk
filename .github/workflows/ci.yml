@@ -986,6 +986,7 @@ jobs:
           path: ${{ runner.temp }}/macos-remaining-archive
       - name: Execute validated macOS partition
         env:
+          RUSTUP_TOOLCHAIN: ${{ needs.macos-remaining-build.outputs.rustVersion }}
           CARGO_BUILD_JOBS: '2'
           RUST_TEST_THREADS: '4'
           MANIFEST_SHA: ${{ needs.macos-remaining-build.outputs.manifestSha256 }}

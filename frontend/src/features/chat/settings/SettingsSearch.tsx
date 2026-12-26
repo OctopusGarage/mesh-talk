@@ -3,7 +3,7 @@ import { Search } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { isTauri } from "@tauri-apps/api/core";
 import { Input } from "@/components/ui/input";
-import { isMacOverlay } from "@/lib/platform";
+import { isMacOverlay, isTauri as hasDesktopHost } from "@/lib/platform";
 import {
   SETTINGS_CATEGORIES,
   SETTINGS_CONTROLS,
@@ -31,16 +31,41 @@ function matches(query: string, label: (key: string) => string) {
     const name = label("settings.categories." + category);
     if (includes(name)) results.push({ category, title: name });
     for (const [control, key] of Object.entries(SETTINGS_CONTROLS[category])) {
-      if (control === "setting-startup-verification" && !isMacOverlay())
+      if (
+        category === "permissions" &&
+        !isMacOverlay() &&
+        ![
+          "permission-camera",
+          "permission-microphone",
+          "permission-notifications",
+        ].includes(control)
+      )
+        continue;
+      if (control === "setting-chat-translation" && !hasDesktopHost()) continue;
+      if (
+        (control === "setting-startup-verification" ||
+          control.startsWith("setting-speech-")) &&
+        !isMacOverlay()
+      )
         continue;
       if (
         control === "setting-app-icon" &&
         !appIconSurface(isTauri(), navigator.userAgent)
       )
         continue;
-      const title = [key, ...(SETTINGS_SUBITEMS[control] ?? [])]
-        .map(label)
-        .find(includes);
+      const match = [key, ...(SETTINGS_SUBITEMS[control] ?? [])].find((id) =>
+        includes(
+          id === "translation.relaySearch"
+            ? "AI Translation " + label(id)
+            : label(id),
+        ),
+      );
+      // Keep technical aliases searchable without listing keywords in the menu.
+      const title =
+        match &&
+        label(
+          match === "translation.relaySearch" ? "translation.relay" : match,
+        );
       if (!title || title === name) continue;
       // Keep the matching alias for sorting and show which feature it leads to.
       const feature = earlyAccessTargets.find(

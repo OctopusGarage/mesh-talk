@@ -21,6 +21,10 @@ vi.mock("@/store/avatars", () => ({
 vi.mock("@/store/ownership", () => ({
   captureRuntimeOwner: () => ({ current: () => mocks.current }),
 }));
+vi.mock("@/components/AvatarGallery", () => ({
+  AvatarGallery: ({ open }: { open: boolean }) =>
+    open ? createElement("div", { "data-gallery": true }, "Gallery") : null,
+}));
 vi.mock("@/lib/avatarImage", () => ({ pickImageFile: mocks.pick }));
 vi.mock("@/features/chat/AvatarCropDialog", () => ({
   AvatarCropDialog: ({
@@ -41,12 +45,13 @@ vi.mock("@/features/chat/AvatarCropDialog", () => ({
 import { AvatarEditMenu } from "./AvatarEditMenu";
 let root: Root;
 let host: HTMLDivElement;
-const render = async (id = "contact", category?: "group") =>
+const render = async (id = "contact", category?: "group" | "personal") =>
   act(async () => {
     root.render(
       createElement(AvatarEditMenu, {
         id,
         category,
+        contact: category === "personal",
         ariaLabel: "Edit photo",
         children: createElement("span", null, "Photo"),
       }),
@@ -118,6 +123,9 @@ it("shows a failed cropped photo and retries its original bytes", async () => {
   await act(async () => button("Change photo…").click());
   await act(async () => button("Confirm crop").click());
   expect(document.querySelector('[role="alert"]')).not.toBeNull();
+  mocks.pick.mockResolvedValueOnce(null);
+  await act(async () => button("Change photo…").click());
+  await open();
   await act(async () => button("Retry").click());
   expect(mocks.save.mock.calls).toEqual([
     ["contact", "chosen-photo"],
@@ -155,6 +163,27 @@ it("does not expose a retired session's failure", async () => {
   expect(document.querySelector('[role="alert"]')).toBeNull();
 });
 
+it("keeps a failed save retryable when the next file picker is cancelled", async () => {
+  let fail!: (error: Error) => void;
+  mocks.save.mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        fail = reject;
+      }),
+  );
+  await render();
+  await open();
+  await act(async () => button("Remove photo").click());
+  await open();
+  await act(async () => button("Change photo…").click());
+  await act(async () => fail(new Error("storage")));
+  await act(async () => button("Retry").click());
+  expect(mocks.save.mock.calls).toEqual([
+    ["contact", null],
+    ["contact", null],
+  ]);
+});
+
 it("keeps a newer successful choice visible when an earlier action fails", async () => {
   let fail!: (error: Error) => void;
   mocks.save.mockImplementationOnce(
@@ -178,4 +207,33 @@ it("keeps a newer successful choice visible when an earlier action fails", async
     ["contact", null],
     ["contact", "chosen-photo"],
   ]);
+});
+
+it("offers to follow a contact only for a private override", async () => {
+  await render("contact", "personal");
+  await open();
+  expect(document.body.textContent).toContain("Contact’s photo");
+  expect(button("Remove photo")).toBeUndefined();
+  expect(button("Use contact’s photo")).toBeUndefined();
+  mocks.local.friend = "local";
+  await render("friend", "personal");
+  await open();
+  expect(document.body.textContent).toContain("Only for my account");
+  await act(async () => button("Use contact’s photo").click());
+  expect(mocks.save).toHaveBeenCalledWith("friend", null);
+});
+
+it("recovers from a rejected contact picker by opening the gallery without saving", async () => {
+  mocks.local.contact = "saved-photo";
+  mocks.pick.mockRejectedValueOnce(new Error("unavailable"));
+  await render("contact", "personal");
+  await open();
+  await act(async () => button(i18n.t("avatar.change")).click());
+  expect(document.querySelector("[role=alert]")?.textContent).toContain(
+    i18n.t("avatar.decodeFailed"),
+  );
+  await act(async () => button(i18n.t("avatar.gallery")).click());
+  expect(document.querySelector("[data-gallery]")).not.toBeNull();
+  expect(document.querySelector("[role=alert]")).toBeNull();
+  expect(mocks.save).not.toHaveBeenCalled();
 });

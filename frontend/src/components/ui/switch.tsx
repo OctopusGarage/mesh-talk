@@ -1,11 +1,13 @@
 import { cn } from "@/lib/utils";
 
 interface SwitchProps {
+  ref?: React.Ref<HTMLButtonElement>;
   checked: boolean;
   onCheckedChange: (checked: boolean) => void;
   disabled?: boolean;
   id?: string;
   "aria-label"?: string;
+  "aria-description"?: string;
 }
 
 /**
@@ -28,15 +30,15 @@ export function Switch({
       disabled={disabled}
       onClick={() => onCheckedChange(!checked)}
       className={cn(
-        "inline-flex h-9 w-10 shrink-0 cursor-pointer items-center justify-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [@media(hover:none)]:h-11 [@media(hover:none)]:w-11",
+        "group/switch inline-flex h-9 w-10 shrink-0 cursor-pointer items-center justify-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [@media(hover:none)]:h-11 [@media(hover:none)]:w-11",
         "disabled:cursor-not-allowed disabled:opacity-50",
       )}
       {...rest}
     >
       <span
         className={cn(
-          "pointer-events-none relative flex h-5 w-9 items-center rounded-full transition-colors duration-100",
-          checked ? "bg-primary" : "bg-input",
+          "pointer-events-none relative flex h-5 w-9 items-center rounded-full transition-[background-color,box-shadow] duration-100 group-active/switch:ring-4 group-active/switch:ring-ring/15 group-disabled/switch:ring-0",
+          checked ? "bg-primary" : "bg-muted-foreground/55",
         )}
       >
         <span

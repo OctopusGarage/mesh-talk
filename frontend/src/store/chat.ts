@@ -16,7 +16,11 @@ import {
   startRecoveryRefresh,
   RECOVERY_REFRESH_MS,
 } from "@/lib/recoveryRefresh";
-import { visibleUntil, startChatExpiry } from "./chatExpiry";
+import {
+  expireCompatibility,
+  visibleUntil,
+  startChatExpiry,
+} from "./chatExpiry";
 import {
   reception as receptionApi,
   type HostReception,
@@ -31,8 +35,9 @@ import type { NodeIdentity, PersonalConversationState } from "@/lib/types";
 import { useDrafts } from "./drafts";
 import { usePacks } from "./packs";
 import { stickerPackId, stickerById } from "@/lib/stickerPacks";
+import { attachOrigin, splitOrigin } from "@/lib/stickerOrigin";
 import { snapshotSticker } from "@/lib/stickerMedia";
-import { mentionsName } from "@/lib/mentions";
+import { mentionIndex, mentionsName } from "@/lib/mentions";
 import { useAuth } from "./auth";
 import {
   createContactExpiry,
@@ -55,8 +60,9 @@ import { createChannelRefresh } from "./channelRefresh";
 import { chat } from "@/lib/api/chat";
 import { contactPolicy, favorites as favoritesApi } from "@/lib/api/contacts";
 import { errorMessage } from "@/lib/error";
+import { clientCompatibilityIssue } from "@/lib/clientCompatibility";
 import { useSettings } from "./settings";
-import { createMessageAlert } from "@/lib/ringtones";
+import { createMessageAlert, bindActionSounds } from "@/lib/ringtones";
 import { subscribeNodeEvents } from "@/lib/events";
 import {
   loadPendingUnread,
@@ -84,6 +90,7 @@ import {
   observeCallPeerRoster,
   applyChatFileProgress,
   applyChatProfile,
+  chatAudioBusy,
   finishChatAvatarIdentity,
   resetChatFileAvailability,
   resetChatFiles,
@@ -120,6 +127,7 @@ import {
   completeSendIntentState,
   expireConversationMessages,
   openConversationState,
+  withConversationCacheBudget,
   deleteConversationMessage,
   clearConversationMessages,
 } from "./conversationState";
@@ -137,6 +145,10 @@ import type {
   ReceptionCursor,
   ReceptionScope,
 } from "@/lib/types";
+import type {
+  ClientCompatibilityIssue,
+  ClientCompatibilityObservation,
+} from "@/lib/clientCompatibility";
 
 import type {
   ChatMessage,
@@ -496,6 +508,8 @@ export interface ChatState
   // on the Rust side; mirrored here so the sidebar can sort/rename without a roundtrip.
   favorites: Record<string, FavoriteInfo>;
   error: string | null; // transient action error (file/reaction send), surfaced to the user
+  compatibilityNotice: ClientCompatibilityIssue | null;
+  compatibilityByAccount: Record<string, ClientCompatibilityObservation>;
   bootFailed: boolean; // identity did not resolve within the latest boot window
 
   resetForLock: () => void;
@@ -506,9 +520,14 @@ export interface ChatState
   loadFavorites: () => Promise<void>;
   togglePinned: (id: string, pinned: boolean) => Promise<void>;
   setChannelHidden: (id: string, hidden: boolean) => Promise<void>;
-  setAlias: (id: string, alias: string | null) => Promise<void>;
+  setAlias: (id: string, alias: string | null) => Promise<boolean>;
   dismissFile: (fileConv: string) => void;
   clearError: () => void;
+  setCompatibilityNotice: (issue: ClientCompatibilityIssue | null) => void;
+  setCompatibilityIssues: (
+    accountIds: string[],
+    issue: ClientCompatibilityIssue | null,
+  ) => void;
   refreshRoster: () => Promise<void>;
   refreshChannels: (channelId?: string | null) => Promise<void>;
   deleteContact: (account: string, clearHistory?: boolean) => Promise<boolean>;
@@ -561,11 +580,11 @@ export interface ChatState
     target: string,
     emoji: string,
     remove?: boolean,
-  ) => Promise<void>;
+  ) => Promise<void | string | GroupOperationOutcome>;
   /** Delete one message from this device only (local). */
   deleteMessage: (target: string) => Promise<void>;
   /** Recall (unsend) one of my own messages within the 2-minute window. */
-  recallMessage: (target: string) => Promise<void>;
+  recallMessage: (target: string) => Promise<boolean>;
   /** Clear all local history for the active conversation. */
   clearConversation: () => Promise<boolean>;
   /** Send an animated sticker (by id) as its own message; `fallback` is its emoji char. */
@@ -579,6 +598,8 @@ export interface ChatState
 
 function invalidateConversationIdentity(state: ChatState): Partial<ChatState> {
   return {
+    compatibilityNotice: null,
+    compatibilityByAccount: {},
     accountSeen: undefined,
     personalConversationStates: {},
     personalHistoryFloors: {},
@@ -633,6 +654,8 @@ function emptySessionData() {
     incomingFiles: [],
     favorites: NO_FAVORITES,
     error: null,
+    compatibilityNotice: null,
+    compatibilityByAccount: {},
     bootFailed: false,
   };
 }
@@ -831,13 +854,18 @@ function accountRosterProjection(peers: PeerInfo[]): string {
 
 function transientIdentityRead(error: unknown) {
   return (
-    error instanceof NativeReadUnavailable ||
-    (typeof error === "object" &&
-      error !== null &&
-      "kind" in error &&
-      error.kind === "internal" &&
-      "message" in error &&
-      error.message === "runtime admission timed out")
+    error instanceof NativeReadUnavailable || runtimeAdmissionTimeout(error)
+  );
+}
+
+function runtimeAdmissionTimeout(error: unknown) {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "kind" in error &&
+    error.kind === "internal" &&
+    "message" in error &&
+    error.message === "runtime admission timed out"
   );
 }
 
@@ -1081,11 +1109,21 @@ async function refreshRosterSnapshot(
   }
 }
 
-export const useChat = create<ChatState>((rawSet, get) => ({
+const createChatState = (rawSet: Set, get: Get): ChatState => ({
   ...emptySessionData(),
   runEpoch: 0,
 
   clearError: () => rawSet({ error: null }),
+  setCompatibilityNotice: (issue) => rawSet({ compatibilityNotice: issue }),
+  setCompatibilityIssues: (accountIds, issue) =>
+    rawSet((state) => {
+      const next = { ...state.compatibilityByAccount };
+      for (const accountId of accountIds) {
+        if (issue) next[accountId] = { issue, observedAt: Date.now() };
+        else delete next[accountId];
+      }
+      return { compatibilityByAccount: next };
+    }),
   cancelGroupOperation: (id) => cancelGroupOperationIntent(rawSet, get, id),
   refreshGroupOperations: () => refreshGroupOperationIntents(rawSet, get),
   onGroupOperationTerminal: (status) => {
@@ -1120,7 +1158,15 @@ export const useChat = create<ChatState>((rawSet, get) => ({
         .reconcileCommitted(status)
         .catch(() => {});
   },
-  setError: (msg) => rawSet({ error: msg }),
+  setError: (error) => {
+    const message = errorMessage(error);
+    const compatibility =
+      clientCompatibilityIssue(error) ?? clientCompatibilityIssue(message);
+    rawSet({
+      error: message,
+      ...(compatibility ? { compatibilityNotice: compatibility } : {}),
+    });
+  },
 
   resetForLock: () => {
     resetOutgoingMediaPreviews();
@@ -1151,28 +1197,27 @@ export const useChat = create<ChatState>((rawSet, get) => ({
     }
   },
 
-  // Optimistically update the local mirror, persist, then reconcile from disk so the
-  // truth on disk (which prunes empty entries) is reflected.
+  // Project only acknowledged writes, even when the follow-up read fails.
   togglePinned: async (id, pinned) => {
     const lease = captureChat(get);
     const set = guardedSet(rawSet, lease.current);
     if (!lease.current()) return;
-    set((s) => {
-      const prev = s.favorites[id];
-      return {
-        favorites: {
-          ...s.favorites,
-          [id]: {
-            id,
-            pinned,
-            custom_alias: prev?.custom_alias ?? null,
-            hidden: prev?.hidden ?? false,
-          },
-        },
-      };
-    });
     try {
       await favoritesApi.setFavorite(lease.owner!, id, pinned);
+      set((s) => {
+        const prev = s.favorites[id];
+        return {
+          favorites: {
+            ...s.favorites,
+            [id]: {
+              id,
+              pinned,
+              custom_alias: prev?.custom_alias ?? null,
+              hidden: prev?.hidden ?? false,
+            },
+          },
+        };
+      });
       if (lease.current())
         notifySyncInvalidation({ owner: lease.owner!, kind: "contacts" });
     } catch (e) {
@@ -1184,56 +1229,59 @@ export const useChat = create<ChatState>((rawSet, get) => ({
   setAlias: async (id, alias) => {
     const lease = captureChat(get);
     const set = guardedSet(rawSet, lease.current);
-    if (!lease.current()) return;
+    if (!lease.current()) return false;
     const trimmed = alias?.trim() ? alias.trim() : null;
-    set((s) => {
-      const prev = s.favorites[id];
-      return {
-        favorites: {
-          ...s.favorites,
-          [id]: {
-            id,
-            pinned: prev?.pinned ?? false,
-            custom_alias: trimmed,
-            hidden: prev?.hidden ?? false,
-          },
-        },
-      };
-    });
     try {
       await favoritesApi.setAlias(lease.owner!, id, trimmed);
+      set((s) => {
+        const prev = s.favorites[id];
+        return {
+          favorites: {
+            ...s.favorites,
+            [id]: {
+              id,
+              pinned: prev?.pinned ?? false,
+              custom_alias: trimmed,
+              hidden: prev?.hidden ?? false,
+            },
+          },
+        };
+      });
       if (lease.current())
         notifySyncInvalidation({ owner: lease.owner!, kind: "contacts" });
     } catch (e) {
       set({ error: `Couldn't rename contact: ${errorMessage(e)}` });
+      if (lease.current()) await get().loadFavorites();
+      return false;
     }
     if (lease.current()) await get().loadFavorites();
+    return lease.current();
   },
 
   setChannelHidden: async (id, hidden) => {
     const lease = captureChat(get);
     const set = guardedSet(rawSet, lease.current);
     if (!lease.current()) return;
-    set((s) => {
-      const prev = s.favorites[id];
-      return {
-        favorites: {
-          ...s.favorites,
-          [id]: {
-            id,
-            pinned: prev?.pinned ?? false,
-            custom_alias: prev?.custom_alias ?? null,
-            hidden,
-          },
-        },
-        active:
-          hidden && s.active?.kind === "channel" && s.active.id === id
-            ? null
-            : s.active,
-      };
-    });
     try {
       await favoritesApi.setChannelHidden(lease.owner!, id, hidden);
+      set((s) => {
+        const prev = s.favorites[id];
+        return {
+          favorites: {
+            ...s.favorites,
+            [id]: {
+              id,
+              pinned: prev?.pinned ?? false,
+              custom_alias: prev?.custom_alias ?? null,
+              hidden,
+            },
+          },
+          active:
+            hidden && s.active?.kind === "channel" && s.active.id === id
+              ? null
+              : s.active,
+        };
+      });
       if (lease.current())
         notifySyncInvalidation({ owner: lease.owner!, kind: "contacts" });
     } catch (e) {
@@ -1365,7 +1413,19 @@ export const useChat = create<ChatState>((rawSet, get) => ({
         reception: state.reception,
       };
     };
+    const delayedSave =
+      "Saving received messages is taking longer than usual. Automatically retrying.";
+    let retryingAdmission = false;
+    function resetAdmission() {
+      if (retryingAdmission && lease.current() && get().error === delayedSave)
+        set({ error: null });
+      retryingAdmission = false;
+    }
     const failReception = (error: unknown) => {
+      if (retryingAdmission && runtimeAdmissionTimeout(error)) {
+        if (lease.current() && !get().error) set({ error: delayedSave });
+        return;
+      }
       const message = `Couldn't save received messages: ${errorMessage(error)}`;
       if (lease.current() && get().error !== message) set({ error: message });
     };
@@ -1385,8 +1445,24 @@ export const useChat = create<ChatState>((rawSet, get) => ({
           while (queued) {
             const next = queued;
             queued = null;
-            if (receiptScope === next.scope && lease.current())
+            if (receiptScope !== next.scope || !lease.current()) continue;
+            // Native admission expires before staging the snapshot. Re-enter
+            // once after that five-second wait, preferring a newer queued edit.
+            // Repeated failures belong to the delivery pump's normal backoff.
+            try {
               await saveReceptionSnapshot(next.scope, next.value);
+            } catch (error) {
+              if (receiptScope !== next.scope || !lease.current()) continue;
+              if (runtimeAdmissionTimeout(error)) {
+                if (!retryingAdmission) {
+                  retryingAdmission = true;
+                  queued ??= next;
+                  continue;
+                }
+              } else resetAdmission();
+              throw error;
+            }
+            if (receiptScope === next.scope) resetAdmission();
           }
         } finally {
           running = null;
@@ -1403,6 +1479,7 @@ export const useChat = create<ChatState>((rawSet, get) => ({
       deliveryRuntime = runtime;
       receiptCursor = null;
       receiptScope = null;
+      resetAdmission();
       receiptPending = false;
       receiptDirty = false;
       if (!runtime || !lease.current() || !lease.owner) return;
@@ -1584,6 +1661,10 @@ export const useChat = create<ChatState>((rawSet, get) => ({
                 (file) => visibleUntil(file, local) > now,
               )
             : state.incomingFiles,
+          compatibilityByAccount: expireCompatibility(
+            state.compatibilityByAccount,
+            now,
+          ),
           expiryNow: now,
           ...(state.channels.some(
             (c) => c.temporary && c.temporary.expires_at_ms <= now,
@@ -1606,14 +1687,38 @@ export const useChat = create<ChatState>((rawSet, get) => ({
       );
     const expire = expiry.refresh;
     const alert = createMessageAlert();
+    const actions = bindActionSounds((action) => {
+      const { local, owner, notificationsEnabled } = useSettings.getState();
+      if (
+        !lease.current() ||
+        owner !== lease.owner ||
+        !notificationsEnabled ||
+        !local.sound ||
+        local.profile !== "original" ||
+        typeof document === "undefined" ||
+        document.hidden ||
+        chatAudioBusy()
+      )
+        return false;
+      if (action === "send") return local.sendSound;
+      if (action === "ready") return local.saveSound;
+      return true;
+    });
     const stopPolicy = useSettings.subscribe((current, old) => {
       if (
         current.owner !== old.owner ||
         current.local.tone !== old.local.tone ||
+        current.local.profile !== old.local.profile ||
         !current.local.sound ||
         !current.notificationsEnabled
       )
         alert.stop();
+      if (
+        current.local !== old.local ||
+        current.owner !== old.owner ||
+        !current.notificationsEnabled
+      )
+        actions.stop();
       if (
         current.local.windowMs !== old.local.windowMs ||
         current.local.hiddenThrough !== old.local.hiddenThrough
@@ -1696,6 +1801,10 @@ export const useChat = create<ChatState>((rawSet, get) => ({
       ) {
         pruneOutgoingMediaPreviews();
         expiry.schedule();
+      } else if (
+        state.compatibilityByAccount !== previous.compatibilityByAccount
+      ) {
+        expiry.schedule();
       }
     });
     observeContactDeadline();
@@ -1711,7 +1820,18 @@ export const useChat = create<ChatState>((rawSet, get) => ({
       lastRecoveryHint = performance.now();
       get().retryBoot(get().bootFailed);
     };
+    let nextRosterHint = 0;
+    let rosterHintRuntime: string | undefined;
+    let cancelRosterHint: (() => void) | undefined;
+    const resetRosterHints = () => {
+      cancelRosterHint?.();
+      cancelRosterHint = undefined;
+      nextRosterHint = 0;
+      rosterHintRuntime = undefined;
+    };
     const resumeReception = () => {
+      // Activation has its own full reads. A hidden view needs no trailing hint.
+      resetRosterHints();
       if (
         typeof document === "undefined" ||
         document.visibilityState !== "hidden"
@@ -1851,9 +1971,16 @@ export const useChat = create<ChatState>((rawSet, get) => ({
           : undefined;
       notifySyncInvalidation({
         owner: lease.owner!,
-        kind,
+        kind: kind === "private_delivery" ? "delivery" : kind,
         rosterObservation: ticket,
       });
+      // Neither private retries nor transfer progress changes group custody.
+      // A legacy delivery wake still covers both DM and group projections.
+      if (kind === "private_delivery" || kind === "files") {
+        if (get().active?.kind !== "channel")
+          void get().refreshStatuses(undefined, true);
+        return;
+      }
       if (kind === "state") {
         // The roster refresh already admits group repair through the shared
         // cooldown and visibility gate. Group-specific wakes still run directly.
@@ -1874,16 +2001,35 @@ export const useChat = create<ChatState>((rawSet, get) => ({
         scope.runtime_id === state.deliveryRuntime
       );
     };
+    const rosterVisible = (scope: ReceptionScope) =>
+      get().ready &&
+      matchesRuntime(scope) &&
+      (typeof document === "undefined" ||
+        document.visibilityState !== "hidden");
+    const publishRosterHint = (scope: ReceptionScope) => {
+      if (!rosterVisible(scope)) return;
+      // Keep the first renewal prompt. A stream of renewals cannot push
+      // the next observation back or allocate a ticket per notification.
+      rosterHintRuntime = scope.runtime_id;
+      nextRosterHint = performance.now() + 3000;
+      applyInvalidation("roster");
+    };
     const unlisten = subscribeNodeEvents({
-      onMessageAlert: () => {
+      onMessageAlert: (mention) => {
         const { local, owner, notificationsEnabled } = useSettings.getState();
         if (
           lease.current() &&
           owner === lease.owner &&
           notificationsEnabled !== false &&
           local.sound
-        )
-          alert.play(local.tone);
+        ) {
+          actions.stop();
+          if (local.profile === "quiet") alert.play(local.tone, true);
+          else
+            alert.play(
+              mention && local.profile === "original" ? "mention" : local.tone,
+            );
+        }
       },
       onReceptionWake: (scope) => {
         // Runtime installation emits this wake. It can accelerate a fresh
@@ -1903,13 +2049,22 @@ export const useChat = create<ChatState>((rawSet, get) => ({
       onRosterChanged: (scope) => {
         // These hints only update the roster presentation. Activation uses a
         // fresh snapshot, and durable receipt wakes have their own handler.
+        if (!rosterVisible(scope)) return;
+        const delay = nextRosterHint - performance.now();
         if (
-          get().ready &&
-          matchesRuntime(scope) &&
-          (typeof document === "undefined" ||
-            document.visibilityState !== "hidden")
-        )
-          applyInvalidation("roster");
+          delay > 0 &&
+          rosterHintRuntime === scope.runtime_id &&
+          typeof document !== "undefined" &&
+          document.hasFocus?.() === false
+        ) {
+          cancelRosterHint ??= scheduleRefreshDeadline(delay, () => {
+            cancelRosterHint = undefined;
+            publishRosterHint(scope);
+          });
+          return;
+        }
+        resetRosterHints();
+        publishRosterHint(scope);
       },
       onStateChanged: (e) => {
         const state = get();
@@ -2009,6 +2164,7 @@ export const useChat = create<ChatState>((rawSet, get) => ({
         window.removeEventListener("pagehide", flushReceipts);
       if (typeof document !== "undefined")
         document.removeEventListener?.("visibilitychange", flushReceipts);
+      resetRosterHints();
       stopRosterRecovery();
       stopChannelRecovery();
       stopControlObservation();
@@ -2027,6 +2183,7 @@ export const useChat = create<ChatState>((rawSet, get) => ({
         document.removeEventListener?.("visibilitychange", resumeReception);
       }
       alert.stop();
+      actions.release();
       unlisten();
       if (get().runEpoch === lease.run) {
         resetOutgoingMediaPreviews();
@@ -2041,7 +2198,7 @@ export const useChat = create<ChatState>((rawSet, get) => ({
     };
   },
 
-  deleteContact: async (account, clearHistory = true) => {
+  deleteContact: async (account, clearHistory = false) => {
     const lease = captureChat(get);
     const expectedAccount = get().myAccountId;
     if (
@@ -2509,14 +2666,16 @@ export const useChat = create<ChatState>((rawSet, get) => ({
         if (outcome.kind === "not_admitted") throw outcome.error;
         if (outcome.kind === "capacity")
           throw new Error("Too many pending group actions.");
-        return;
+        return outcome;
       }
       await chat.reactAccount(c.id, target, emoji, remove ?? Boolean(mine));
       // Only reload if still on this conversation (matches send/sendFile).
       if (lease.current() && get().active && convKey(get().active!) === key)
         await get().reload();
     } catch (e) {
-      set({ error: `Couldn't update reaction: ${errorMessage(e)}` });
+      const detail = errorMessage(e);
+      set({ error: `Couldn't update reaction: ${detail}` });
+      return detail;
     }
   },
 
@@ -2543,9 +2702,9 @@ export const useChat = create<ChatState>((rawSet, get) => ({
   recallMessage: async (target) => {
     const lease = captureChat(get);
     const set = guardedSet(rawSet, lease.current);
-    if (!lease.current()) return;
+    if (!lease.current()) return false;
     const c = get().active;
-    if (!c) return;
+    if (!c) return false;
     const key = convKey(c);
     try {
       if (c.kind === "channel") {
@@ -2556,13 +2715,19 @@ export const useChat = create<ChatState>((rawSet, get) => ({
         if (outcome.kind === "not_admitted") throw outcome.error;
         if (outcome.kind === "capacity")
           throw new Error("Too many pending group actions.");
-        return;
+        return (
+          outcome.kind === "committed" ||
+          outcome.kind === "pending" ||
+          outcome.kind === "unconfirmed"
+        );
       }
       await chat.recallMessage(c.id, target, false);
       if (lease.current() && get().active && convKey(get().active!) === key)
         await get().reload();
+      return true;
     } catch (e) {
       set({ error: `Couldn't recall message: ${errorMessage(e)}` });
+      return false;
     }
   },
 
@@ -2678,6 +2843,22 @@ export const useChat = create<ChatState>((rawSet, get) => ({
       let transferred = false;
       try {
         const snapshot = snapshotSticker(installed, fallback);
+        const art = splitOrigin(snapshot.bytes, snapshot.mime).art;
+        snapshot.bytes = art;
+        if (!saved && expiresAtMs == null && packId && entry) {
+          const origin = usePacks.getState().marketplaceOrigin(packId);
+          if (origin) {
+            try {
+              snapshot.bytes = attachOrigin(art, snapshot.mime, {
+                ...origin,
+                version: entry.version,
+              });
+            } catch {
+              // Invalid local provenance must not prevent sending the artwork.
+              snapshot.bytes = art;
+            }
+          }
+        }
         stagedPath = await chat.writeTempFile(
           Array.from(snapshot.bytes),
           snapshot.ext,
@@ -2765,7 +2946,11 @@ export const useChat = create<ChatState>((rawSet, get) => ({
     open: (conversation) => get().open(conversation),
     reportError: (message) => rawSet({ error: message }),
   }),
-}));
+});
+
+export const useChat = create<ChatState>(
+  withConversationCacheBudget(createChatState),
+);
 
 /** UI recovery observations do not change the durable reception commit. */
 function durableReceptionChanged(state: ChatState, previous: ChatState) {
@@ -2955,6 +3140,10 @@ function get_handleDm(set: Set, get: Get, e: DmReceivedEvent) {
         receiveIdentity(state, key, {
           event_id: messageId,
           authored_at: e.authored_at,
+          // Direct-message host events do not carry an explicit receipt clock.
+          // Capture the first local callback boundary and let the ledger keep
+          // it across duplicate callbacks and history reconciliation.
+          received_at: Date.now(),
           received_via: e.received_via,
           arrival_kind: "live",
           own_device: accountId === state.myAccountId || e.from === state.myId,
@@ -2998,6 +3187,8 @@ function get_handleChannel(set: Set, get: Get, e: ChannelMessageEvent) {
         (peer) =>
           peer.user_id === e.from && peer.account_id === get().myAccountId,
       );
+    const user = useAuth.getState().user;
+    const name = user?.display_name || user?.username || "";
     set((state) =>
       receptionPatch(
         state,
@@ -3008,9 +3199,10 @@ function get_handleChannel(set: Set, get: Get, e: ChannelMessageEvent) {
           !e.protection &&
             mentionsName(
               e.text,
-              useAuth.getState().user?.display_name ||
-                useAuth.getState().user?.username ||
-                "",
+              name,
+              isActive && e.text?.includes("@")
+                ? mentionIndex([...state.members.map((m) => m.name), name])
+                : undefined,
             ),
         ),
       ),

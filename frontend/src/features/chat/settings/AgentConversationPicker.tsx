@@ -44,7 +44,7 @@ export function AgentConversationPicker({
       className="group min-w-0 rounded-md border"
       data-testid="agent-conversation-picker"
     >
-      <summary className="flex min-h-11 cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 rounded-md px-3 py-2 text-xs outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+      <summary className="flex min-h-11 cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 rounded-md px-3 py-2 text-[13px] outline-none hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
         <span className="flex-1 font-medium">
           {t("agentAccess.conversations")}
         </span>
@@ -96,7 +96,7 @@ export function AgentConversationPicker({
             {visibleOptions.map(({ destination, label }) => (
               <label
                 key={key(destination)}
-                className="flex min-h-10 min-w-0 cursor-pointer items-center gap-2 rounded-sm px-2 py-2 text-xs hover:bg-accent/50 focus-within:bg-accent/50 has-[:disabled]:cursor-default has-[:disabled]:opacity-50"
+                className="flex min-h-10 min-w-0 cursor-pointer items-center gap-2 rounded-sm px-2 py-2 text-[13px] hover:bg-accent/50 focus-within:bg-accent/50 has-[:disabled]:cursor-default has-[:disabled]:opacity-50"
               >
                 <input
                   type="checkbox"
@@ -114,7 +114,10 @@ export function AgentConversationPicker({
                     onChange(next);
                   }}
                 />
-                <span className="min-w-0 flex-1 truncate" title={label}>
+                <span
+                  className="min-w-0 flex-1 [overflow-wrap:anywhere]"
+                  title={label}
+                >
                   {label}
                 </span>
                 <span className="shrink-0 text-muted-foreground">
@@ -127,7 +130,7 @@ export function AgentConversationPicker({
               </label>
             ))}
             {visibleOptions.length === 0 && (
-              <p className="px-2 py-5 text-center text-xs text-muted-foreground">
+              <p className="px-2 py-5 text-center text-[13px] text-muted-foreground">
                 {t(
                   options.length === 0
                     ? "agentAccess.noConversations"
@@ -138,7 +141,10 @@ export function AgentConversationPicker({
           </div>
         </fieldset>
         {selected.size >= 16 && (
-          <p className="px-2 text-xs text-muted-foreground" aria-live="polite">
+          <p
+            className="px-2 text-[13px] text-muted-foreground"
+            aria-live="polite"
+          >
             {t("agentAccess.limitReached")}
           </p>
         )}

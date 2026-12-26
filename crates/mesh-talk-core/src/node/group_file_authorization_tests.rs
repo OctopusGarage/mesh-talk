@@ -2449,6 +2449,8 @@ async fn group_file_incoming_control_reuses_exact_retained_manifest_and_preserve
         .database()
         .read(|c| Ok(c.total_changes()))
         .unwrap();
+    use crate::node::filebook::indexed::MANIFEST_BODY_READS;
+    let manifest_reads = MANIFEST_BODY_READS.get();
     let (_, signatures) = crate::eventlog::event::signature_observations::observe(|| {
         for _ in 0..3 {
             let controls = node.file_consent_controls(&peer, &offers, true).unwrap();
@@ -2457,6 +2459,11 @@ async fn group_file_incoming_control_reuses_exact_retained_manifest_and_preserve
             assert_eq!(controls[0].sig, first[0].sig);
         }
     });
+    assert_eq!(
+        MANIFEST_BODY_READS.get() - manifest_reads,
+        3,
+        "each control checks its file binding once, including warm repeats"
+    );
     let after = node
         .log
         .lock()
@@ -2543,7 +2550,7 @@ async fn group_file_blocked_checkpoint_keeps_backoff_without_repeated_offer_read
     append_history(node, fixture.channel, 1);
     assert!(
         matches!(
-            node.group_file_custody_with_attempt(&job, Some(&AttemptOffer::new(None))),
+            node.group_file_custody_with_attempt(&job, Some(&AttemptOffer::default())),
             Err(LogError::StaleCursor)
         ),
         "the held dependency must actually reject current custody authorization"
@@ -2904,7 +2911,7 @@ async fn isolated_file_lane_group_pending_preserves_receive_backoff() {
         node.group_file_work_pending(),
         "fixture retains outgoing work"
     );
-    let (wait, _) = node.file_pull_schedule(std::time::Duration::from_secs(300));
+    let (wait, _) = node.file_pull_schedule(std::time::Duration::from_secs(300), false);
     assert!(
         wait >= std::time::Duration::from_secs(300),
         "outgoing group preparation must not force receive/download retries: {wait:?}"
@@ -3271,4 +3278,149 @@ async fn group_file_failed_authorization_receipt_cannot_hide_waiting_checkpoint(
     );
     assert!(node.group_file_work_pending());
     assert!(settle_contains(&node, channel, event, &peer.public()));
+}
+
+#[tokio::test]
+async fn group_file_attempt_rechecks_bytes_without_redecoding_unchanged_chunk_manifests() {
+    use crate::node::filebook::indexed::{MANIFEST_BODY_READS, MANIFEST_DECODES};
+    use crate::storage::database::observations::READ_GUARDS;
+
+    let fixture = queued_fixture().await;
+    let node = &fixture.node;
+    let job = node
+        .group_file_delivery
+        .jobs
+        .lock()
+        .unwrap()
+        .values()
+        .next()
+        .unwrap()
+        .clone();
+    assert!(settle_job(node, &job));
+    let attempt = AttemptOffer::default();
+    assert!(node.group_file_custody_current(&job, &attempt));
+    let reads = MANIFEST_BODY_READS.get();
+    let decodes = MANIFEST_DECODES.get();
+    let guards = READ_GUARDS.get();
+    for _ in 0..8 {
+        assert!(node.group_file_custody_current(&job, &attempt));
+    }
+    eprintln!(
+        "eight checks: guards={}, body_reads={}, decodes={}",
+        READ_GUARDS.get() - guards,
+        MANIFEST_BODY_READS.get() - reads,
+        MANIFEST_DECODES.get() - decodes
+    );
+    assert!(
+        READ_GUARDS.get() - guards <= 120,
+        "eight warm grants must share the two local mark checks"
+    );
+    assert_eq!(MANIFEST_BODY_READS.get() - reads, 8);
+    assert_eq!(MANIFEST_DECODES.get() - decodes, 0);
+    assert!(node.group_file_custody_current(&job, &AttemptOffer::default()));
+    assert_eq!(MANIFEST_DECODES.get() - decodes, 1);
+    let db = node.storage.database();
+    let binding: Vec<u8> = db
+        .transaction(|c| {
+            let file = [job.file.as_bytes().as_slice()];
+            let original: Vec<u8> = c.query_row(
+                "SELECT digest FROM file_book_bindings WHERE file=?1",
+                file,
+                |r| r.get(0),
+            )?;
+            assert_eq!(
+                c.execute(
+                    "UPDATE file_book_bindings SET digest=zeroblob(32) WHERE file=?1",
+                    file
+                )?,
+                1
+            );
+            Ok(original)
+        })
+        .unwrap();
+    assert!(
+        node.group_file_custody_with_attempt(&job, Some(&attempt))
+            .is_err()
+    );
+    db.transaction(|c| {
+        assert_eq!(
+            c.execute(
+                "UPDATE file_book_bindings SET digest=?1 WHERE file=?2",
+                rusqlite::params![binding, job.file.as_bytes().as_slice()]
+            )?,
+            1
+        );
+        Ok(())
+    })
+    .unwrap();
+    assert!(node.group_file_custody_current(&job, &attempt));
+    let before = READ_GUARDS.get();
+    assert!(
+        node.has_group_file_custody_source(job.file, Some(&attempt))
+            .unwrap()
+    );
+    let warm = READ_GUARDS.get() - before;
+    let before = READ_GUARDS.get();
+    assert!(node.has_group_file_custody_source(job.file, None).unwrap());
+    assert_eq!(READ_GUARDS.get() - before, warm + 1);
+    node.storage.database().transaction(|c| {
+        assert_eq!(c.execute("UPDATE transcript_bodies SET plaintext=zeroblob(length(plaintext)) WHERE ordinal IN (SELECT ordinal FROM file_book_offers WHERE file=?1)", [job.file.as_bytes().as_slice()])?,1);
+        Ok(())
+    }).unwrap();
+    assert!(
+        node.group_file_custody_with_attempt(&job, Some(&attempt))
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn group_file_warm_offer_rechecks_both_local_marks_in_one_read() {
+    use crate::storage::database::observations::READ_GUARDS;
+    for recall in [false, true] {
+        let fixture = queued_fixture().await;
+        let node = &fixture.node;
+        let job = node
+            .group_file_delivery
+            .jobs
+            .lock()
+            .unwrap()
+            .values()
+            .next()
+            .unwrap()
+            .clone();
+        assert!(settle_job(node, &job));
+        let attempt = AttemptOffer::default();
+        assert!(node.group_file_custody_current(&job, &attempt));
+        let other = ConversationId::new([0x91; 32]);
+        let mark = |host| {
+            if recall {
+                node.recalls
+                    .lock()
+                    .unwrap()
+                    .record(host, job.manifest, 42)
+                    .unwrap();
+            } else {
+                node.account_suppression
+                    .lock()
+                    .unwrap()
+                    .suppress(host, job.manifest)
+                    .unwrap();
+            }
+        };
+        mark(other);
+        let guards = READ_GUARDS.get();
+        assert!(
+            !node
+                .file_offer_withdrawn(job.channel, job.manifest)
+                .unwrap()
+        );
+        assert_eq!(READ_GUARDS.get() - guards, 1);
+        assert!(node.group_file_custody_current(&job, &attempt));
+        mark(job.channel);
+        assert!(
+            node.file_offer_withdrawn(job.channel, job.manifest)
+                .unwrap()
+        );
+        assert!(!node.group_file_custody_current(&job, &attempt));
+    }
 }

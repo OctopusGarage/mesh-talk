@@ -10,6 +10,7 @@ use crate::{
         transcript_repository::{FILE_CONSENT, publication::PublishedHistorySource},
     },
     storage::{
+        database::CommittedSource,
         profile::{
             context::ProfileStorage,
             manifest,
@@ -29,6 +30,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+const REMOTE_DECISION_SQL: &str = "SELECT decision,direct_override FROM file_consent_decisions
+                 WHERE account=CAST(?1 AS TEXT) AND manifest=CAST(?2 AS BLOB)
+                 AND NOT EXISTS (SELECT 1 FROM file_consent_received
+                     WHERE account=CAST(?1 AS TEXT) AND manifest=CAST(?2 AS BLOB) LIMIT 1 OFFSET 1)";
 const OFFER_SCAN_RUNTIME_LIMIT: usize = 512;
 const OFFER_SCAN_CHECKPOINT_INTERVAL: Duration = Duration::from_secs(30);
 
@@ -208,14 +213,32 @@ struct VerifiedControls {
     decisions: HashMap<[u8; 32], Decision>,
     order: VecDeque<[u8; 32]>,
 }
+pub(in crate::node) struct PublishedControl {
+    pub event: Event,
+    pub decision: Decision,
+    pub action_sequence: Option<u64>,
+}
+
+#[derive(Clone, Copy)]
+struct RemoteDecisionRead {
+    source: CommittedSource,
+    manifest: EventId,
+    decision: Option<ReceiveDecision>,
+}
+
 pub(crate) struct IndexedFileConsentStore {
     source: PublishedHistorySource,
     owner: Option<ParticipantEventOwner>,
     limit: usize,
     offer_scans: HashMap<[u8; 32], OfferScanProgress>,
     verified_controls: RefCell<VerifiedControls>,
+    last_remote: std::cell::Cell<Option<RemoteDecisionRead>>,
     #[cfg(test)]
     fail_writes: bool,
+    #[cfg(test)]
+    publication_reads: std::cell::Cell<usize>,
+    #[cfg(test)]
+    pub(in crate::node) remote_decision_reads: std::cell::Cell<usize>,
     #[cfg(test)]
     pub(in crate::node) decision_snapshot_reads: std::cell::Cell<usize>,
 }
@@ -439,8 +462,13 @@ impl IndexedFileConsentStore {
             limit,
             offer_scans: HashMap::new(),
             verified_controls: RefCell::default(),
+            last_remote: Default::default(),
             #[cfg(test)]
             fail_writes: false,
+            #[cfg(test)]
+            publication_reads: Default::default(),
+            #[cfg(test)]
+            remote_decision_reads: Default::default(),
             #[cfg(test)]
             decision_snapshot_reads: Default::default(),
         };
@@ -448,6 +476,7 @@ impl IndexedFileConsentStore {
         Ok(store)
     }
     fn capture(&mut self, migration: bool) -> Result<(), LogError> {
+        self.last_remote.set(None);
         self.owner = self.source.profile().database().transaction(|c| {
             let account = active_on(c)?;
             initialize_on(c, &account.account_id())?;
@@ -490,15 +519,65 @@ impl IndexedFileConsentStore {
             .published_control_with_decision(id)?
             .map(|(event, _)| event))
     }
+    #[cfg(test)]
     pub(crate) fn published_control_with_decision(
         &self,
         id: EventId,
     ) -> Result<Option<(Event, Decision)>, LogError> {
+        Ok(self
+            .published_control_snapshot(id)?
+            .map(|row| (row.event, row.decision)))
+    }
+
+    /// Match the signed decision and its action provenance from one selected row.
+    pub(in crate::node) fn published_control_snapshot(
+        &self,
+        id: EventId,
+    ) -> Result<Option<PublishedControl>, LogError> {
         self.source.check_barrier()?;
-        self.source.profile().database().read(|c|{
-            let owner=self.check_on(c)?;
-            let bytes:Option<Vec<u8>>=c.query_row("SELECT CASE WHEN length(body)<=2048 THEN body ELSE NULL END FROM file_consent_published WHERE account=?1 AND manifest=?2",params![owner.namespace(),id.as_bytes().as_slice()],|r|r.get(0)).optional()?;
-            bytes.map(|bytes|self.decode_control(&bytes,id,None)).transpose()
+        self.source.profile().database().read(|c| {
+            #[cfg(test)]
+            self.publication_reads.set(self.publication_reads.get() + 1);
+            let owner = self.check_on(c)?;
+            let mut statement = c.prepare_cached(
+                "SELECT CASE WHEN length(body)<=?3 THEN body END, session IS ?4,
+                        CASE WHEN length(generation)=8 THEN generation END
+                 FROM file_consent_published WHERE account=?1 AND manifest=?2",
+            )?;
+            let mut rows = statement.query(params![
+                owner.namespace(),
+                id.as_bytes().as_slice(),
+                CONTROL_BYTES as i64,
+                FILE_ACTION_MARKER.as_slice(),
+            ])?;
+            let Some(row) = rows.next()? else {
+                return Ok(None);
+            };
+            let body = row
+                .get_ref(0)?
+                .as_blob()
+                .map_err(|_| invalid("invalid published consent body"))?;
+            let (event, decision) = self.decode_control(body, id, None)?;
+            // A legacy generation cannot attest an action. A current marker
+            // with missing or invalid bytes must fail even for action zero.
+            let action_sequence = if row.get::<_, bool>(1)? {
+                let bytes = row
+                    .get_ref(2)?
+                    .as_blob()
+                    .map_err(|_| invalid("missing consent action sequence"))?;
+                Some(u64::from_be_bytes(
+                    bytes
+                        .try_into()
+                        .map_err(|_| invalid("invalid consent action sequence"))?,
+                ))
+            } else {
+                None
+            };
+            Ok(Some(PublishedControl {
+                event,
+                decision,
+                action_sequence,
+            }))
         })
     }
     #[cfg(test)]
@@ -507,16 +586,6 @@ impl IndexedFileConsentStore {
             let owner=self.check_on(c)?;
             let bytes:Option<Vec<u8>>=c.query_row("SELECT generation FROM file_consent_published WHERE account=?1 AND manifest=?2 AND session=?3",params![owner.namespace(),id.as_bytes().as_slice(),DURABLE_POLICY_MARKER.as_slice()],|r|r.get(0)).optional()?;
             bytes.map(|bytes|bytes.try_into().map(u64::from_be_bytes).map_err(|_|invalid("invalid consent generation"))).transpose()
-        })
-    }
-    pub(crate) fn published_action_sequence(&self, id: EventId) -> Result<Option<u64>, LogError> {
-        self.source.profile().database().read(|c| {
-            let owner = self.check_on(c)?;
-            let bytes: Option<Vec<u8>> = c.query_row(
-                "SELECT generation FROM file_consent_published WHERE account=?1 AND manifest=?2 AND session=?3",
-                params![owner.namespace(), id.as_bytes().as_slice(), FILE_ACTION_MARKER.as_slice()], |r| r.get(0),
-            ).optional()?;
-            bytes.map(|bytes| bytes.try_into().map(u64::from_be_bytes).map_err(|_| invalid("invalid consent action sequence"))).transpose()
         })
     }
     /// Action provenance qualifies reuse; the current policy generation separately
@@ -584,16 +653,42 @@ impl IndexedFileConsentStore {
             })
             .transpose()
     }
+    #[track_caller]
     pub(crate) fn remote_decision(&self, id: EventId) -> Result<Option<ReceiveDecision>, LogError> {
-        self.source.profile().database().read(|c| {
-            let account = self.check_on(c)?.namespace();
-            let decision: Option<(i64, Option<i64>)> = c.prepare_cached(
-                "SELECT decision,direct_override FROM file_consent_decisions
-                 WHERE account=CAST(?1 AS TEXT) AND manifest=CAST(?2 AS BLOB)
-                 AND NOT EXISTS (SELECT 1 FROM file_consent_received
-                     WHERE account=CAST(?1 AS TEXT) AND manifest=CAST(?2 AS BLOB) LIMIT 1 OFFSET 1)"
-            )?.query_row(params![account, id.as_bytes().as_slice()], |row| Ok((row.get(0)?, row.get(1)?))).optional()?;
-            decision.map(|(value, _)| decision_value(value)).transpose()
+        let database = self.source.profile().database();
+        // Never retain a decision through a failed read or owner transition.
+        let prior = self.last_remote.take();
+        database.read(|c| {
+            #[cfg(test)]
+            self.remote_decision_reads
+                .set(self.remote_decision_reads.get() + 1);
+            let owner = self.check_on(c)?;
+            let source = database.committed_source_on(c)?;
+            // The active transfer rechecks consent around each network exchange.
+            // Only the durable row can be shared. The caller still resolves
+            // any volatile fallback, live destination and route on every check.
+            if let Some(read) = prior
+                && read.manifest == id
+                && source == Some(read.source)
+            {
+                self.last_remote.set(Some(read));
+                return Ok(read.decision);
+            }
+            let row: Option<(i64, Option<i64>)> = c
+                .prepare_cached(REMOTE_DECISION_SQL)?
+                .query_row(
+                    params![owner.namespace(), id.as_bytes().as_slice()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            let decision = row.map(|(value, _)| decision_value(value)).transpose()?;
+            self.last_remote
+                .set(source.map(|source| RemoteDecisionRead {
+                    source,
+                    manifest: id,
+                    decision,
+                }));
+            Ok(decision)
         })
     }
     fn received_decoded_on(
@@ -603,7 +698,16 @@ impl IndexedFileConsentStore {
         id: EventId,
         recipient: &[u8; 32],
     ) -> Result<Option<(Event, Decision)>, LogError> {
-        let bytes:Option<Vec<u8>>=c.query_row("SELECT CASE WHEN length(body)<=2048 THEN body ELSE NULL END FROM file_consent_received WHERE account=?1 AND manifest=?2 AND recipient=?3",params![account,id.as_bytes().as_slice(),recipient.as_slice()],|r|r.get(0)).optional()?;
+        let bytes: Option<Vec<u8>> = c
+            .prepare_cached(
+                "SELECT CASE WHEN length(body)<=2048 THEN body ELSE NULL END
+             FROM file_consent_received WHERE account=?1 AND manifest=?2 AND recipient=?3",
+            )?
+            .query_row(
+                params![account, id.as_bytes().as_slice(), recipient.as_slice()],
+                |r| r.get(0),
+            )
+            .optional()?;
         bytes
             .map(|bytes| self.decode_control(&bytes, id, Some(recipient)))
             .transpose()
@@ -632,6 +736,7 @@ impl IndexedFileConsentStore {
             .received_decision_snapshot_for(id, recipient)?
             .map(|(_, decision)| decision))
     }
+    #[track_caller]
     pub(crate) fn received_decision_snapshot_for(
         &self,
         id: EventId,
@@ -1001,6 +1106,124 @@ mod tests {
     }
 
     #[test]
+    fn direct_offer_metadata_uses_one_guard_and_rechecks_membership() {
+        use crate::{eventlog::EventKind, storage::database::observations::READ_GUARDS};
+        let (_directory, node, sender) = consent_offer_fixture(8);
+        let (_foreign_directory, foreign, _) = consent_offer_fixture(1);
+        let scope = crate::node::conversation::dm_conversation_id(
+            &sender.public(),
+            &node.identity.public(),
+        );
+        let mut log = node.log.lock().unwrap();
+        let repo = log.repository().unwrap();
+        assert!(matches!(
+            foreign.channel_checkpoints.direct_offer_only(repo, scope),
+            Err(crate::eventlog::LogError::StaleCursor)
+        ));
+        let before = READ_GUARDS.get();
+        for _ in 0..8 {
+            assert!(!repo.has_kind(&scope, EventKind::MembershipChange).unwrap());
+            assert!(
+                !node
+                    .channel_checkpoints
+                    .has_local_channel_checkpoint(scope)
+                    .unwrap()
+            );
+        }
+        assert_eq!(READ_GUARDS.get() - before, 16);
+        let before = READ_GUARDS.get();
+        for _ in 0..8 {
+            assert!(
+                node.channel_checkpoints
+                    .direct_offer_only(repo, scope)
+                    .unwrap()
+            );
+        }
+        assert_eq!(READ_GUARDS.get() - before, 8);
+        log.append(crate::eventlog::Event::new(
+            &sender,
+            scope,
+            9,
+            vec![],
+            9,
+            9,
+            EventKind::MembershipChange,
+            vec![1],
+        ))
+        .unwrap();
+        let repo = log.repository().unwrap();
+        assert!(
+            !node
+                .channel_checkpoints
+                .direct_offer_only(repo, scope)
+                .unwrap()
+        );
+        repo.begin_retirement(&scope).unwrap();
+        assert!(matches!(
+            node.channel_checkpoints.direct_offer_only(repo, scope),
+            Err(crate::eventlog::LogError::ConversationRetiring)
+        ));
+    }
+
+    #[test]
+    fn consent_publication_reads_each_offer_once_and_rejects_missing_action() {
+        let (_directory, node, sender) = consent_offer_fixture(8);
+        let offers = node.file_consent_offers(&sender.public()).unwrap();
+        assert_eq!(offers.len(), 8);
+        let prepare = || node.file_consent_controls(&sender.public(), &offers, false);
+        let take_reads = || node.file_consent.lock().unwrap().publication_reads.take();
+        take_reads();
+        let first = prepare().unwrap();
+        assert_eq!(first.len(), offers.len());
+        assert_eq!(take_reads(), offers.len());
+        assert_eq!(prepare().unwrap(), first);
+        assert_eq!(take_reads(), offers.len());
+
+        // A current marker requires an actual action, even for sequence zero.
+        node.storage
+            .database()
+            .transaction(|c| {
+                assert_eq!(
+                    c.execute("UPDATE file_consent_published SET generation=NULL", [])?,
+                    8
+                );
+                Ok(())
+            })
+            .unwrap();
+        assert!(prepare().is_err());
+    }
+
+    #[test]
+    fn consent_publication_reads_current_policy_once_per_offer() {
+        use crate::storage::database::observations::READ_GUARDS;
+        let (_directory, node, sender) = consent_offer_fixture(8);
+        let offers = node.file_consent_offers(&sender.public()).unwrap();
+        assert_eq!(offers.len(), 8);
+        let mut policy = node.attachment_consent.lock().unwrap();
+        let before = READ_GUARDS.get();
+        for &(file, _) in &offers {
+            policy.generation().unwrap();
+            assert_eq!(policy.file_decision(file).unwrap(), None);
+        }
+        assert_eq!(READ_GUARDS.get() - before, 2 * offers.len());
+        let before = READ_GUARDS.get();
+        for &(file, _) in &offers {
+            assert_eq!(policy.publication_policy(file).unwrap().explicit, None);
+        }
+        assert_eq!(READ_GUARDS.get() - before, offers.len());
+        let (file, event) = offers[0];
+        for accept in [true, false] {
+            policy.decide(event, accept).unwrap();
+            let expected = policy.generation().unwrap();
+            let before = READ_GUARDS.get();
+            let snapshot = policy.publication_policy(file).unwrap();
+            assert_eq!(READ_GUARDS.get() - before, 1);
+            assert_eq!(snapshot.generation, expected);
+            assert_eq!(snapshot.explicit.unwrap().0, accept);
+        }
+    }
+
+    #[test]
     fn consent_action_publication_rejects_stale_policy_atomically() {
         let (_directory, node, sender) = consent_offer_fixture(1);
         let offers = node.file_consent_offers(&sender.public()).unwrap();
@@ -1027,7 +1250,11 @@ mod tests {
             Some(before[0].clone())
         );
         assert_eq!(
-            store.published_action_sequence(offers[0].1).unwrap(),
+            store
+                .published_control_snapshot(offers[0].1)
+                .unwrap()
+                .unwrap()
+                .action_sequence,
             Some(0)
         );
     }
@@ -1735,6 +1962,10 @@ mod tests {
         assert!(a.advance_offer_scan(&peer, 91, 92).is_err());
         a.fail_writes = false;
         assert_eq!(a.offer_scan_position(&peer).unwrap(), 91);
+        assert_eq!(
+            a.remote_decision(payload.manifest).unwrap(),
+            Some(ReceiveDecision::Accepted)
+        );
         let first = Account::from_secret_bytes([89; 32]);
         let second = Account::generate();
         participant::prepare_adoption(profile.database(), &first.public(), &second.public())
@@ -1867,6 +2098,57 @@ mod tests {
                 .eq(expected[16..].iter().cloned())
         );
         assert!(end.is_none());
+    }
+
+    #[test]
+    fn relay_decision_reuses_only_one_unchanged_manifest_and_follows_other_writers() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("controls");
+        let store = IndexedFileConsentStore::open(&path, "pw").unwrap();
+        let profile = store.source.profile().clone();
+        let mut writer =
+            IndexedFileConsentStore::from_profile(profile.clone(), &path, "pw").unwrap();
+        let recipient = DeviceIdentity::generate();
+        let mut decision = payload(&recipient, 5);
+        let manifest = decision.manifest;
+        let steps = || {
+            profile
+                .database()
+                .read(|c| {
+                    Ok(c.prepare_cached(REMOTE_DECISION_SQL)?
+                        .get_status(rusqlite::StatementStatus::VmStep))
+                })
+                .unwrap()
+        };
+        let check = |expected| {
+            assert_eq!(store.remote_decision(manifest).unwrap(), expected);
+            let before = steps();
+            assert!(before > 0);
+            for _ in 0..64 {
+                assert_eq!(store.remote_decision(manifest).unwrap(), expected);
+            }
+            assert_eq!(steps(), before, "unchanged manifest repeated decision SQL");
+        };
+        check(None);
+        assert!(
+            writer
+                .receive_control(decision.event(&recipient, 1).unwrap())
+                .unwrap()
+        );
+        check(Some(ReceiveDecision::Accepted));
+        let before = steps();
+        assert_eq!(store.remote_decision(EventId::new([99; 32])).unwrap(), None);
+        assert!(steps() > before);
+        let other = steps();
+        check(Some(ReceiveDecision::Accepted));
+        assert!(steps() > other);
+        decision.decision = ReceiveDecision::Declined;
+        assert!(
+            writer
+                .receive_direct_control(decision.event(&recipient, 1).unwrap())
+                .unwrap()
+        );
+        check(Some(ReceiveDecision::Declined));
     }
 
     #[test]

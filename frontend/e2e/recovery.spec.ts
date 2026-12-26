@@ -155,7 +155,7 @@ test("restore verifies the archive, shows its limits, and offers a fresh identit
     "Favorite files without retained bytes: 1",
   );
   await expect(page.getByTestId("restore-preview")).toContainText(
-    "File cards restored without contents: 1",
+    "File cards without contents: 1",
   );
   await expect(page.getByTestId("restore-preview")).toContainText(
     "Peer sync cannot restore channel messages that were not in the backup",

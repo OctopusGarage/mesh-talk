@@ -45,6 +45,15 @@ impl ScreenshotShortcuts {
         }
         Ok(())
     }
+    pub(crate) fn validate_local_binding(&self, text: &str) -> Result<(), CommandError> {
+        let key = parse(text)?;
+        if self.bindings()?.iter().any(|(other, _)| other == &key) {
+            return Err(CommandError::InvalidInput(
+                "shortcut already assigned".into(),
+            ));
+        }
+        Ok(())
+    }
     fn bindings(&self) -> Result<Vec<(Shortcut, bool)>, CommandError> {
         [(&self.capture, false), (&self.capture_hidden, true)]
             .into_iter()

@@ -421,10 +421,16 @@ mod tests {
             )
             .unwrap();
             source.set_profile_display_name("Source nickname").unwrap();
-            source
-                .set_avatar(Some(vec![7; super::super::profile::MAX_AVATAR_BYTES]))
-                .await
+            // Import a maximum-size historical card without going through
+            // today's narrower admission for a new local edit.
+            let mut legacy = source
+                .account_profile(&source.account_id())
+                .unwrap()
                 .unwrap();
+            legacy.revision += 1;
+            legacy.avatar = Some(vec![7; super::super::profile::MAX_AVATAR_BYTES]);
+            legacy.resign(&source.account);
+            assert!(source.receive_account_profile(&legacy).unwrap());
             let expected = source
                 .publish_account_access_if(b"opaque credential bytes".to_vec(), |commit| commit())
                 .unwrap();

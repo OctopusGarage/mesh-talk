@@ -1,3 +1,4 @@
+import { formatShortcut } from "@/lib/screenshotShortcuts";
 import { isFindShortcut, looksLikeMac } from "@/lib/platform";
 import { preserveNewerFocusOnClose } from "@/components/ui/focus-restoration";
 import { isTemporaryId } from "./temporaryLifetime";
@@ -166,7 +167,11 @@ export function SearchDialog() {
     setOpening(false);
     navigation.current++;
     const lease = captureRuntimeOwner();
-    if (!dialogOpen || !ready || !lease.current()) return;
+    if (!dialogOpen || !ready || !lease.current()) {
+      setSearching(false);
+      setSearchError(dialogOpen);
+      return;
+    }
     if (!query.trim()) {
       setHits([]);
       setSearching(false);
@@ -309,13 +314,17 @@ export function SearchDialog() {
           variant="ghost"
           data-testid="sidebar-action-search"
           aria-keyshortcuts={mac ? "Meta+f" : "Control+f"}
-          title={t("search.title") + (mac ? "  ⌘F" : "  Ctrl+F")}
           aria-label={t("search.title")}
           disabled={!ready}
-          className="h-9 w-full min-w-0 justify-start gap-2 rounded-md border border-input bg-background/45 px-2.5 text-[12px] font-normal text-muted-foreground hover:border-ring/40 hover:bg-background/70 hover:text-foreground"
+          className="sidebar-search h-9 w-full min-w-0 justify-start gap-2 rounded-md border border-input bg-background/45 px-2.5 text-[12px] font-normal text-muted-foreground hover:border-ring/40 hover:bg-background/70 hover:text-foreground"
         >
           <Search className="h-4 w-4 shrink-0" />
           <span className="truncate">{t("search.title")}</span>
+          <kbd
+            aria-hidden="true"
+            data-shortcut={formatShortcut("CommandOrControl+KeyF", mac)}
+            className="ms-auto shrink-0 rounded border border-border/80 bg-background/60 px-1.5 py-0.5 font-sans text-[11px] before:content-[attr(data-shortcut)] [@media(hover:none)]:hidden"
+          />
         </Button>
       </DialogTrigger>
       <DialogContent
@@ -348,9 +357,10 @@ export function SearchDialog() {
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
+              setSearching(ready && !!e.target.value.trim());
               setHits([]);
               setActiveIdx(0);
-              setSearchError(false);
+              setSearchError(!ready);
             }}
             onKeyDown={onKeyDown}
             className="pl-9"
@@ -400,6 +410,7 @@ export function SearchDialog() {
               <Button
                 variant="outline"
                 size="sm"
+                disabled={!ready}
                 onClick={() => setRetryTick((n) => n + 1)}
               >
                 {t("common.retry")}
@@ -414,7 +425,7 @@ export function SearchDialog() {
               </p>
             </div>
           )}
-          {!searching && !query.trim() && (
+          {!searching && !searchError && !query.trim() && (
             <div className="flex flex-col items-center gap-2 py-8 text-center">
               <Search className="h-7 w-7 text-muted-foreground/40" />
               <p className="text-sm text-muted-foreground">

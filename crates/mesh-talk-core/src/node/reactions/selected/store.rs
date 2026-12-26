@@ -108,7 +108,7 @@ impl Store {
         &self,
         f: impl FnOnce(&Connection) -> Result<T, LogError>,
     ) -> Result<T, LogError> {
-        self.profile.database().transaction(|c| {
+        self.profile.database().reaction_query_transaction(|c| {
             check_event_owner_on(c, &self.owner)?;
             f(c)
         })
@@ -134,31 +134,93 @@ impl Store {
         targets: &[EventId],
         cursor: Option<&str>,
     ) -> Result<(State, i64), LogError> {
-        self.transaction(|c|{
-        cleanup(c)?;
-        let (selected,after)=if let Some(cursor)=cursor{
-            if cursor.len()>64{return Err(LogError::StaleCursor);}
-            let (key,position)=cursor.split_once(':').ok_or(LogError::StaleCursor)?;
-            let key:[u8;16]=hex::decode(key).ok().and_then(|v|v.try_into().ok()).ok_or(LogError::StaleCursor)?;
-            let position:i64=position.parse().map_err(|_|LogError::StaleCursor)?;
-            if position<0{return Err(LogError::StaleCursor);}
-            (key,position)
-        }else{
-            let old:Option<Vec<u8>>=c.query_row("SELECT id FROM reaction_query_state WHERE account=?1 AND tag=?2 AND retired=0",params![self.owner.account().as_slice(),tag.as_slice()],|r|r.get(0)).optional()?;
-            if let Some(old)=old{(old.try_into().map_err(|_|invalid("invalid reaction query"))?,0)}else{
-                let active:i64=c.query_row("SELECT count(*) FROM (SELECT 1 FROM reaction_query_state WHERE retired=0 LIMIT 64)",[],|r|r.get(0))?;
-                if active>=64 {c.execute("UPDATE reaction_query_state SET retired=1 WHERE id=(SELECT id FROM reaction_query_state WHERE retired=0 ORDER BY id LIMIT 1)",[])?;}
-                let key=*uuid::Uuid::new_v4().as_bytes();
-                c.execute("INSERT INTO reaction_query_state(id,account,tag) VALUES(?1,?2,?3)",params![key.as_slice(),self.owner.account().as_slice(),tag.as_slice()])?;
-                for target in targets{c.execute("INSERT OR IGNORE INTO reaction_query_targets VALUES(?1,?2)",params![key.as_slice(),target.as_bytes().as_slice()])?;}
-                (key,0)
+        let (requested, after) = if let Some(cursor) = cursor {
+            if cursor.len() > 64 {
+                return Err(LogError::StaleCursor);
             }
+            let (key, position) = cursor.split_once(':').ok_or(LogError::StaleCursor)?;
+            let key: [u8; 16] = hex::decode(key)
+                .ok()
+                .and_then(|v| v.try_into().ok())
+                .ok_or(LogError::StaleCursor)?;
+            let position: i64 = position.parse().map_err(|_| LogError::StaleCursor)?;
+            if position < 0 {
+                return Err(LogError::StaleCursor);
+            }
+            (Some(key), position)
+        } else {
+            (None, 0)
         };
-        type QueryStateRow = (i64,i64,i64,Option<Vec<u8>>,i64);
-        let row:Option<QueryStateRow>=c.query_row("SELECT phase,after_row,target_position,document_cursor,revision FROM reaction_query_state WHERE id=?1 AND account=?2 AND tag=?3 AND retired=0",params![selected.as_slice(),self.owner.account().as_slice(),tag.as_slice()],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional()?;
-        let (phase,position,target,document_cursor,revision)=row.ok_or(LogError::StaleCursor)?;
-        Ok((State{id:selected,phase,after:position,target:usize::try_from(target).map_err(|_|invalid("invalid reaction target cursor"))?,document_cursor,revision},after))
-    })
+        let lookup = |c: &Connection| -> Result<Option<State>, LogError> {
+            let mut statement = c.prepare_cached(
+                "SELECT id,phase,after_row,target_position,document_cursor,revision
+                 FROM reaction_query_state WHERE account=CAST(?1 AS BLOB)
+                 AND tag=CAST(?2 AS BLOB) AND retired=0",
+            )?;
+            let mut rows =
+                statement.query(params![self.owner.account().as_slice(), tag.as_slice()])?;
+            let Some(row) = rows.next()? else {
+                return if requested.is_some() {
+                    Err(LogError::StaleCursor)
+                } else {
+                    Ok(None)
+                };
+            };
+            let id = row
+                .get::<_, Vec<u8>>(0)?
+                .try_into()
+                .map_err(|_| invalid("invalid reaction query"))?;
+            if requested.is_some_and(|key| key != id) {
+                return Err(LogError::StaleCursor);
+            }
+            Ok(Some(State {
+                id,
+                phase: row.get(1)?,
+                after: row.get(2)?,
+                target: usize::try_from(row.get::<_, i64>(3)?)
+                    .map_err(|_| invalid("invalid reaction target cursor"))?,
+                document_cursor: row.get(4)?,
+                revision: row.get(5)?,
+            }))
+        };
+        // Installing the write authorizer expires cached statements. Resume
+        // clean pages under the same owner check without changing it.
+        if let Some(state) = self.checked(|c| {
+            if retired_query(c)?.is_some() {
+                return Ok(None);
+            }
+            lookup(c)
+        })? {
+            return Ok((state, after));
+        }
+        self.transaction(|c| {
+            cleanup(c)?;
+            // The read guard was released. Recheck both identity and admission.
+            if let Some(state) = lookup(c)? {
+                return Ok((state, after));
+            }
+            let active: i64 = c.query_row(
+                "SELECT count(*) FROM (SELECT 1 FROM reaction_query_state WHERE retired=0 LIMIT 64)",
+                [], |r| r.get(0),
+            )?;
+            if active >= 64 {
+                c.execute(
+                    "UPDATE reaction_query_state SET retired=1 WHERE id=(
+                        SELECT id FROM reaction_query_state WHERE retired=0 ORDER BY id LIMIT 1
+                    )", [],
+                )?;
+            }
+            let key = *uuid::Uuid::new_v4().as_bytes();
+            c.execute(
+                "INSERT INTO reaction_query_state(id,account,tag) VALUES(?1,?2,?3)",
+                params![key.as_slice(), self.owner.account().as_slice(), tag.as_slice()],
+            )?;
+            let mut insert = c.prepare("INSERT OR IGNORE INTO reaction_query_targets VALUES(?1,?2)")?;
+            for target in targets {
+                insert.execute(params![key.as_slice(), target.as_bytes().as_slice()])?;
+            }
+            Ok((lookup(c)?.ok_or(LogError::StaleCursor)?, after))
+        })
     }
     pub fn cursor(query: [u8; 16], after: i64) -> String {
         format!("{}:{after}", hex::encode(query))
@@ -284,14 +346,15 @@ fn reduce(c: &Connection, query: [u8; 16], fact: &Fact, own: &[String; 2]) -> Re
     c.execute("INSERT INTO reaction_query_summary(query,target,emoji,emoji_bytes,count,mine) VALUES(?1,?2,?3,?8,?4,?5) ON CONFLICT(query,target,emoji) DO UPDATE SET count=count+?6,mine=mine+?7",params![query.as_slice(),fact.target.as_bytes().as_slice(),fact.emoji,active,mine_active,active-prior,mine_active-prior_mine,fact.emoji.len() as i64])?;
     Ok(())
 }
+fn retired_query(c: &Connection) -> Result<Option<Vec<u8>>, LogError> {
+    Ok(
+        c.prepare_cached("SELECT id FROM reaction_query_state WHERE retired=1 LIMIT 1")?
+            .query_row([], |r| r.get(0))
+            .optional()?,
+    )
+}
 fn cleanup(c: &Connection) -> Result<(), LogError> {
-    let query: Option<Vec<u8>> = c
-        .query_row(
-            "SELECT id FROM reaction_query_state WHERE retired=1 LIMIT 1",
-            [],
-            |r| r.get(0),
-        )
-        .optional()?;
+    let query = retired_query(c)?;
     let Some(query) = query else {
         return Ok(());
     };
@@ -321,7 +384,7 @@ pub(super) struct RawSelected {
 impl Store {
     pub fn own_page(
         &self,
-        state: &State,
+        after: i64,
         conversation: ConversationId,
         physical: EventId,
         logical: EventId,
@@ -329,7 +392,7 @@ impl Store {
     ) -> Result<(Vec<Fact>, Option<i64>), LogError> {
         self.checked(|c|{
         let mut statement=c.prepare("SELECT ordinal,body_bytes,1 FROM authored_reaction_keys INDEXED BY authored_reaction_target WHERE account=?1 AND conversation=?2 AND target=?3 AND ordinal>?4 ORDER BY ordinal LIMIT 64")?;
-        let mut rows=statement.query(params![self.owner.account().as_slice(),conversation.as_bytes().as_slice(),physical.as_bytes().as_slice(),state.after])?;
+        let mut rows=statement.query(params![self.owner.account().as_slice(),conversation.as_bytes().as_slice(),physical.as_bytes().as_slice(),after])?;
         let (selected,next)=admit_strings(&mut rows,8*1024*1024)?;drop(rows);drop(statement);
         let mut out=Vec::new();for ordinal in selected{
             let (emoji,wall,removed):(String,Vec<u8>,bool)=c.query_row("SELECT emoji,clock,removed FROM authored_reaction_keys WHERE ordinal=?1",[ordinal],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
@@ -366,7 +429,7 @@ impl Store {
     }
     pub fn raw_page(
         &self,
-        state: &State,
+        after: i64,
         conversation: ConversationId,
         peer: Option<&str>,
         physical: EventId,
@@ -379,7 +442,7 @@ impl Store {
         let route=if peer.is_some(){"((d.route_sender=?6 AND d.route_recipient=?5) OR (d.route_sender=?5 AND d.route_recipient=?6))"}else{"d.route_sender IS NULL AND ?5 IS NULL AND ?6 IS NOT NULL"};
         let sql=format!("SELECT d.ordinal,d.emoji_bytes,coalesce((s.lifecycle=0 AND {route}),0) FROM reaction_decoded d INDEXED BY reaction_decoded_scan JOIN event_conversations s ON s.domain=d.domain AND s.conversation=d.conversation WHERE d.account=?1 AND d.scope=?2 AND d.stamp=?3 AND d.ordinal>?4 AND d.ordinal<=?7 AND d.target=?8 ORDER BY d.ordinal LIMIT 64");
         let mut statement=c.prepare(&sql)?;
-        let mut rows=statement.query(params![self.owner.account().as_slice(),scope_key.as_slice(),stamp.as_slice(),state.after,peer,self.owner.namespace(),through,physical.as_bytes().as_slice()])?;
+        let mut rows=statement.query(params![self.owner.account().as_slice(),scope_key.as_slice(),stamp.as_slice(),after,peer,self.owner.namespace(),through,physical.as_bytes().as_slice()])?;
         let (selected,next)=admit_strings(&mut rows,8*1024*1024)?;drop(rows);drop(statement);
         let mut out=Vec::new();for ordinal in selected{
             type DecodedReactionRow = (Vec<u8>,String,Vec<u8>,Option<String>,Vec<u8>,bool,Option<String>);

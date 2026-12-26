@@ -357,9 +357,7 @@ pub(in crate::node) fn personal_file_proof_matches(
         && proof.wall_clock == row.wall_clock
         && proof.author.user_id() == row.from
         && proof.kind == EventKind::FileManifest
-        && proof.is_canonical()
-        && proof.verify_integrity()
-        && proof.verify_signature()
+        && proof.verify_signed_event()
 }
 
 /// A durable plaintext row is a local metadata cache, not authority without its
@@ -1681,9 +1679,10 @@ impl Node {
             .state(&channel)
             .map(|state| state.recipient_members());
         let automatic_inline = match self.files.lock().expect("files lock").manifest(file) {
-            Ok(manifest) => manifest
-                .as_ref()
-                .is_some_and(crate::node::media_store::automatic_inline_image),
+            Ok(manifest) => manifest.as_ref().is_some_and(|m| {
+                super::media_store::automatic_inline_image(m)
+                    || super::forwarding::inline_record(m, super::forwarding::IMAGE_RECORD)
+            }),
             Err(error) => {
                 log::warn!("channel file fanout deferred: {error}");
                 return;
@@ -2615,13 +2614,9 @@ impl Node {
             if store.completed_cache_available(&self.raw_receive_claims, file) {
                 total
             } else {
-                store
-                    .bitmap(file)
-                    .unwrap_or_default()
-                    .iter()
-                    .map(|byte| byte.count_ones())
-                    .sum::<u32>()
-                    .min(total.saturating_sub(1))
+                let bits = store.bitmap(file).unwrap_or_default();
+                // Only publication can expose terminal progress.
+                mesh_blob::bitmap::count(&bits, total).min(total.saturating_sub(1))
             }
         };
         Ok(FileProgress { done, total })
@@ -3257,6 +3252,12 @@ fn publish_attachment_export(
 /// fallback, but a correct manifest MIME lets a typed blob (and any future consumer) pick a
 /// decoder. Unknown extensions stay `application/octet-stream`.
 pub(in crate::node) fn mime_from_name(name: &str) -> String {
+    if matches!(
+        name,
+        super::forwarding::IMAGE_RECORD | super::forwarding::VIDEO_RECORD
+    ) {
+        return super::forwarding::RECORD_MIME.to_owned();
+    }
     if let Some(mime) = super::media_store::voice_mime(name) {
         return mime.to_owned();
     }
@@ -3839,6 +3840,27 @@ mod indexed_file_payload_tests {
         );
         drop(log);
         assert!(node.file_progress(file).unwrap().unwrap().done > 0);
+    }
+
+    #[test]
+    fn raw_progress_ignores_padding_and_waits_for_publication() {
+        use super::super::raw_receive_store::NodeRawReceiveStore;
+        use super::super::session::raw_file::RawReceiveStore as _;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (node, file) = retained_file(directory.path(), 10);
+        let manifest = AnyManifest::V6 {
+            inner: Box::new(node.active_attachment_manifest(file).unwrap().unwrap()),
+            mode: crate::file::TransferMode::PlainTcp,
+            range_author: Some(node.identity.public().ed25519_pub),
+            layout: None,
+        };
+        let store = NodeRawReceiveStore::new(node.storage.clone());
+        for (bits, expected) in [([0x01, 0xfc], 1), ([0xff, 0x03], 9)] {
+            store.save_bitmap(file, &bits).unwrap();
+            let progress = node.retained_attachment_progress(&manifest).unwrap();
+            assert_eq!((progress.done, progress.total), (expected, 10));
+        }
     }
 
     #[test]
@@ -4438,6 +4460,16 @@ mod indexed_file_payload_tests {
         });
         let first_id = hex::encode(first.as_bytes());
         let second_id = hex::encode(second.as_bytes());
+        assert!(
+            node.download_saved_time("alice", &first_id)
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            node.download_saved_time("bob", &first_id)
+                .unwrap()
+                .is_none()
+        );
         let mut legacy =
             std::collections::BTreeMap::from([(first_id.clone(), "old-destination".into())]);
         for i in 0..499 {

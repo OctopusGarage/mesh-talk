@@ -62,48 +62,55 @@ impl Node {
             let Ok(repository) = log.repository() else {
                 return Ok(None);
             };
-            (
-                repository.source_revision()?,
-                repository.destructive_policy_revision()?,
-            )
+            repository.projection_revisions()?
         };
-        let mut files = Vec::new();
-        for &(_, _, kind, primary, committed, _) in &selected {
-            if kind != AccountGroupOperationKind::File || !committed {
-                continue;
-            }
-            let Some(event) = primary else {
-                continue;
-            };
-            let (row, revision) = {
+        let events: Vec<_> = selected
+            .iter()
+            .filter_map(|&(_, _, kind, primary, committed, _)| {
+                primary.filter(|_| committed && kind == AccountGroupOperationKind::File)
+            })
+            .collect();
+        let mut files = Vec::with_capacity(events.len());
+        if !events.is_empty() {
+            // At most 16 exact keys in projection order. Each owner releases
+            // its lock and connection before the next one is consulted.
+            let (headers, revision) = {
                 let rows = self.received_files.lock().expect("received files mutex");
                 (
-                    rows.header_in(&group, event)?,
+                    rows.headers_in(&group, &events)?,
                     (rows.revision(), rows.rewrite_revision()),
                 )
             };
-            if row.as_ref().is_some_and(|row| row.deadline.is_some()) {
+            if headers.iter().flatten().any(|row| row.deadline.is_some()) {
                 return Ok(None);
             }
-            let row = row.map(|row| {
-                (
-                    row.ordinal,
-                    row.wall_clock,
-                    row.plaintext_sha256,
-                    row.file_conversation,
-                    row.body_bytes,
-                )
-            });
             let suppressed = self
                 .account_suppression
                 .lock()
                 .expect("suppression mutex")
-                .contains(group, event)?;
-            let recall = {
+                .contains_page(group, &events)?;
+            let (recalled, recall_revision) = {
                 let recalls = self.recalls.lock().expect("recalls mutex");
-                (recalls.revision(), recalls.contains(group, event)?)
+                (recalls.contains_page(group, &events)?, recalls.revision())
             };
-            files.push((event, row, revision, suppressed, recall));
+            for (index, row) in headers.into_iter().enumerate() {
+                let row = row.map(|row| {
+                    (
+                        row.ordinal,
+                        row.wall_clock,
+                        row.plaintext_sha256,
+                        row.file_conversation,
+                        row.body_bytes,
+                    )
+                });
+                files.push((
+                    events[index],
+                    row,
+                    revision,
+                    suppressed[index],
+                    (recall_revision, recalled[index]),
+                ));
+            }
         }
         let encoded = bincode::serialize(&(
             self.account_id(),

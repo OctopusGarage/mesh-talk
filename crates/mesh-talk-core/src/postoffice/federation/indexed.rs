@@ -154,6 +154,7 @@ pub struct IndexedRelayEndpoint {
     office: IndexedPostOffice,
     drive: Option<Arc<crate::postoffice::drive::Service>>,
     conference: Option<Arc<crate::postoffice::conference::Service>>,
+    lan_listener: Option<crate::lan_https::OfficeListener>,
     turn_issuer: Option<Arc<crate::postoffice::turn::Issuer>>,
     directory: Option<FederationDirectory>,
     trust: Option<IndexedRelayTrust>,
@@ -176,6 +177,15 @@ impl IndexedRelayEndpoint {
         Ok(self)
     }
 
+    pub fn with_lan_listener(mut self, listener: Option<crate::lan_https::OfficeListener>) -> Self {
+        self.lan_listener = listener;
+        self
+    }
+
+    pub fn turn_issuer(&self) -> Option<Arc<crate::postoffice::TurnIssuer>> {
+        self.turn_issuer.clone()
+    }
+
     pub fn with_turn_issuer(mut self, path: &std::path::Path) -> std::io::Result<Self> {
         self.turn_issuer = Some(Arc::new(crate::postoffice::turn::Issuer::load(path)?));
         Ok(self)
@@ -190,6 +200,7 @@ impl IndexedRelayEndpoint {
             office,
             drive: None,
             conference: None,
+            lan_listener: None,
             turn_issuer: None,
             directory,
             trust,
@@ -365,7 +376,7 @@ impl IndexedRelayEndpoint {
         let owner = self.begin_outbound(started)?;
         let mut channel = connect_outbound(addr, identity, expected, network).await?;
         send_frame(&mut channel, request).await?;
-        self.sync_inventory_on(&mut channel, expected, request, owner, None)
+        self.sync_inventory_on(&mut channel, expected, request, owner, None, None)
             .await
     }
     fn begin_outbound(&self, started: Instant) -> Result<SessionOwner, IndexedRelayError> {
@@ -385,6 +396,7 @@ impl IndexedRelayEndpoint {
         request: &[u8],
         owner: SessionOwner,
         conditional: Option<&ProofContext>,
+        mut budget: Option<&mut reusable::MailboxBudget>,
     ) -> Result<usize, IndexedRelayError> {
         let lease = owner.lease();
         let (limit, routed, origins) = inventory_presence_profile(request);
@@ -440,11 +452,31 @@ impl IndexedRelayEndpoint {
             tokio::task::yield_now().await;
         }
         let store = Mutex::new(IndexedFederationStore::new(&self.office, lease));
-        for id in &ids {
-            self.office.state.advance_federation_cursor(expected, *id);
+        let expedited = self
+            .office
+            .state
+            .prioritize_local_arrival(expected, &mut ids);
+        let mut completed = 0;
+        let mut slowest = Duration::ZERO;
+        for (index, id) in ids.iter().enumerate() {
+            let started = tokio::time::Instant::now();
+            // Always try one mailbox. Before moving the fair cursor again,
+            // allow one observed mailbox cost for work and one for END/ACK.
+            if let Some(batch) = budget.as_deref_mut()
+                && index != 0
+                && batch.deadline.saturating_duration_since(started) <= slowest * 2
+            {
+                batch.deferred = true;
+                break;
+            }
+            if index != 0 || !expedited {
+                self.office.state.advance_federation_cursor(expected, *id);
+            }
             request_round_budgeted(channel, &store, *id, &self.budget)
                 .await
                 .map_err(IndexedRelayError::from)?;
+            completed += 1;
+            slowest = slowest.max(started.elapsed());
         }
         if let Some(proof) = conditional {
             self.finish_conditional_client(channel, proof, ids.is_empty())
@@ -453,7 +485,7 @@ impl IndexedRelayEndpoint {
         // `owner` remains live through every round and transport await. A cloned
         // store/view/lease cannot extend this authority after return/cancellation.
         drop(owner);
-        Ok(ids.len())
+        Ok(completed)
     }
     async fn correct_origins(&self, lease: &SessionLease) -> Result<(), IndexedRelayError> {
         let mut after = None;
@@ -481,7 +513,7 @@ impl IndexedRelayEndpoint {
         if let Some(proof) = proof
             && let Some(ids) = &proof.subset
         {
-            if !self.stamp_matches(proof.local)? {
+            if !self.can_stage_subset(proof, ids)? {
                 return Err(LogError::StaleCursor.into());
             }
             let entries =
@@ -582,6 +614,16 @@ impl IndexedRelayEndpoint {
         let first = tokio::time::timeout(ROUND_TIMEOUT, channel.recv())
             .await
             .map_err(|_| "relay first-frame deadline exceeded".to_string())??;
+        if first == crate::lan_https::OFFICE_QUERY {
+            let local = channel.tcp_local_addr()?.ip().to_canonical();
+            let remote = channel.tcp_peer_addr()?.ip().to_canonical();
+            if let Some(listener) = &self.lan_listener
+                && crate::lan_https::lan_pair(local, remote)
+            {
+                send_frame(&mut channel, &listener.reply).await?;
+            }
+            return Ok(());
+        }
         if mesh_talk_protocol::plain_custody::is_custody_control(&first) {
             return super::super::plain_custody::serve(
                 &self.office,

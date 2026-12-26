@@ -534,6 +534,9 @@ async fn retirement_waits_for_authenticated_private_route_probe_persistence() {
     )
     .unwrap();
     *node.roster.lock().unwrap() = Roster::default();
+    // A directory observation authorizes probing the cached IP without
+    // supplying a fresh direct endpoint or the name only Bob can return.
+    node.observe_directory_for_test(&old_presence);
     let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
     let (release_tx, release_rx) = std::sync::mpsc::channel();
     let release_rx = Mutex::new(release_rx);
@@ -605,7 +608,7 @@ async fn connection_limit_releases_slots_and_retirement_closes_all_owned_connect
     let runtime = start(dir.path()).await;
     let address = (std::net::Ipv4Addr::LOCALHOST, runtime.listen_tcp_port());
     let mut streams = Vec::new();
-    for slot in 0..crate::node::serving::MAX_CONCURRENT_CONNS {
+    for slot in 0..crate::node::session_pool::INBOUND_CAPACITY {
         let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
         *runtime.node.accepted_hook.lock().unwrap() = Some(entered_tx);
         streams.push(tokio::net::TcpStream::connect(address).await.unwrap());

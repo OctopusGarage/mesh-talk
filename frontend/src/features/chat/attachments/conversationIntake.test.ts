@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, createElement, type ComponentProps } from "react";
+import { Activity, act, createElement, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import "@/lib/i18n";
@@ -24,7 +24,11 @@ const native = vi.hoisted(() => ({
   drop: null as
     | null
     | ((event: {
-        payload: { type: "over" | "leave" | "drop"; paths: string[] };
+        payload: {
+          type: "over" | "leave" | "drop";
+          position?: { x: number; y: number };
+          paths: string[];
+        };
       }) => void),
 }));
 let editor: ComponentProps<typeof ScreenshotEditor> | null;
@@ -143,13 +147,24 @@ beforeEach(async () => {
     sendFile: vi.fn().mockResolvedValue(undefined),
   });
   container = document.createElement("div");
+  document.body.append(container);
+  container.dataset.chatPane = "";
   root = createRoot(container);
   await act(async () => root.render(createElement(ConversationView)));
+  const target = document.createElement("div");
+  target.className = "conversation-canvas";
+  target.getBoundingClientRect = () => new DOMRect(0, 0, 500, 700);
+  container.prepend(target);
+  Object.defineProperty(document, "elementFromPoint", {
+    configurable: true,
+    value: () => target,
+  });
 });
 afterEach(async () => {
   await act(async () => root.unmount());
   useDrafts.getState().reset();
   container.remove();
+  Reflect.deleteProperty(document, "elementFromPoint");
   vi.unstubAllGlobals();
 });
 
@@ -237,7 +252,7 @@ it("deletes a pasted temp file when the conversation changes during staging", as
   );
   await act(async () => {
     path.resolve("/tmp/photo.png");
-    await sending;
+    await expect(sending).rejects.toMatchObject({ handedOffCount: 0 });
   });
   expect(native.invoke).toHaveBeenCalledWith("delete_temp_file", {
     path: "/tmp/photo.png",
@@ -285,7 +300,7 @@ it.each(["owner", "runtime", "identity", "unmount"])(
     });
     await act(async () => {
       path.resolve("/tmp/stale");
-      await sending;
+      await expect(sending).rejects.toMatchObject({ handedOffCount: 0 });
     });
     expect(native.invoke).toHaveBeenCalledWith("delete_temp_file", {
       path: "/tmp/stale",
@@ -293,6 +308,32 @@ it.each(["owner", "runtime", "identity", "unmount"])(
     expect(useChat.getState().sendFile).not.toHaveBeenCalled();
   },
 );
+it("retains the interrupted suffix for an explicit retry only in its original chat", async () => {
+  const original = useChat.getState().active;
+  const first = file("first.png"),
+    second = file("second.png");
+  const read = deferred<ArrayBuffer>();
+  vi.mocked(second.arrayBuffer).mockReturnValueOnce(read.promise);
+  native.invoke.mockResolvedValue("/tmp/photo.png");
+  let pending!: Promise<void>;
+  await act(async () => {
+    pending = composer.onPasteFiles!([first, second]);
+  });
+  expect(useChat.getState().sendFile).toHaveBeenCalledOnce();
+  await switchConversation();
+  await act(async () => {
+    read.resolve(new Uint8Array([1]).buffer);
+    await expect(pending).rejects.toMatchObject({ handedOffCount: 1 });
+    await expect(composer.onPasteFiles!([second])).rejects.toMatchObject({
+      handedOffCount: 0,
+    });
+  });
+  await act(async () => useChat.setState({ active: original }));
+  await act(async () => composer.onPasteFiles!([second]));
+  expect(useChat.getState().sendFile).toHaveBeenCalledTimes(2);
+  expect(first.arrayBuffer).toHaveBeenCalledOnce();
+  expect(second.arrayBuffer).toHaveBeenCalledTimes(2);
+});
 it("checks the lease after browser reads before materializing IPC bytes", async () => {
   const bytes = deferred<ArrayBuffer>();
   const value = file();
@@ -307,7 +348,7 @@ it("checks the lease after browser reads before materializing IPC bytes", async 
   await switchConversation();
   await act(async () => {
     bytes.resolve(new Uint8Array([1]).buffer);
-    await sending;
+    await expect(sending).rejects.toMatchObject({ handedOffCount: 0 });
   });
   expect(native.invoke).not.toHaveBeenCalledWith(
     "write_temp_file",
@@ -478,12 +519,12 @@ it("rejects files above the IPC limit before reading and reports the original me
   Object.defineProperty(value, "size", { value: 64 * 1024 * 1024 + 1 });
   await act(async () => {
     await expect(composer.onPasteFiles!([value])).rejects.toThrow(
-      "Copied file exceeds 64 MB; use Attach instead",
+      "Pasted files must be 64 MiB or smaller. Use Attach for larger files.",
     );
   });
   expect(value.arrayBuffer).not.toHaveBeenCalled();
   expect(useChat.getState().error).toContain(
-    "Copied file exceeds 64 MB; use Attach instead",
+    "Pasted files must be 64 MiB or smaller. Use Attach for larger files.",
   );
 });
 it("retries only the remaining batch after a later staging failure and allows a new completed batch", async () => {
@@ -556,6 +597,84 @@ it("discards screenshot confirmation after the owning account changes", async ()
   );
   expect(useChat.getState().sendFile).not.toHaveBeenCalled();
 });
+it("guides Mac screen access without recapturing or opening settings automatically", async () => {
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  const ua = vi
+    .spyOn(navigator, "userAgent", "get")
+    .mockReturnValue("Macintosh");
+  try {
+    native.invoke
+      .mockClear()
+      .mockRejectedValueOnce(Error("screen-recording-permission"))
+      .mockResolvedValue([]);
+    await act(async () => {
+      await composer.onScreenshot!(false);
+    });
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+      i18n.t("permissions.help"),
+    );
+    expect(
+      native.invoke.mock.calls
+        .map(([command]) => command)
+        .filter(
+          (command) =>
+            command === "capture_screen" || command.includes("permission"),
+        ),
+    ).toEqual(["capture_screen", "device_permissions"]);
+    native.invoke.mockResolvedValue({ screen: "granted" });
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+      i18n.t("notificationPermission.granted"),
+    );
+    expect(editor).toBeNull();
+    await act(async () =>
+      useAuth.setState({ generation: useAuth.getState().generation + 1 }),
+    );
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  } finally {
+    ua.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("retries hidden capture only on explicit confirmation after access returns", async () => {
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  const ua = vi
+    .spyOn(navigator, "userAgent", "get")
+    .mockReturnValue("Macintosh");
+  try {
+    native.invoke
+      .mockClear()
+      .mockRejectedValueOnce(Error("screen-recording-permission"))
+      .mockResolvedValue([]);
+    await act(async () => {
+      await composer.onScreenshot!(true);
+    });
+    native.invoke.mockResolvedValue({ screen: "granted" });
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    const captures = () =>
+      native.invoke.mock.calls.filter(
+        ([command]) => command === "capture_screen",
+      );
+    expect(captures()).toHaveLength(1);
+    const retry = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'),
+    ).find((button) => button.textContent === i18n.t("screenshot.now"));
+    native.invoke.mockResolvedValue([]);
+    await act(async () => retry!.click());
+    expect(captures()).toHaveLength(2);
+    expect(captures()[1][1]).toEqual({ hideWindow: true });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  } finally {
+    ua.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
 it("preserves capture cancellation and permission-specific errors", async () => {
   native.invoke.mockResolvedValue([]);
   await act(async () => {
@@ -583,6 +702,7 @@ it("classifies native drops and stops a pending batch at a conversation switch",
     native.drop!({
       payload: {
         type: "drop",
+        position: { x: 40, y: 50 },
         paths: ["/native/clip.mp4", "/native/notes.txt"],
       },
     });
@@ -707,7 +827,13 @@ it("rejects native drop acquisition for a read-only channel", async () => {
     }),
   );
   await act(async () =>
-    native.drop!({ payload: { type: "drop", paths: ["/native/file"] } }),
+    native.drop!({
+      payload: {
+        type: "drop",
+        position: { x: 40, y: 50 },
+        paths: ["/native/file"],
+      },
+    }),
   );
   expect(useChat.getState().sendFile).not.toHaveBeenCalled();
 });
@@ -753,8 +879,20 @@ it("ignores retired native callbacks while their registration is still pending",
   );
   const currentDrop = native.drop!;
   await act(async () => {
-    oldDrop({ payload: { type: "drop", paths: ["/native/file"] } });
-    currentDrop({ payload: { type: "drop", paths: ["/native/file"] } });
+    oldDrop({
+      payload: {
+        type: "drop",
+        position: { x: 40, y: 50 },
+        paths: ["/native/file"],
+      },
+    });
+    currentDrop({
+      payload: {
+        type: "drop",
+        position: { x: 40, y: 50 },
+        paths: ["/native/file"],
+      },
+    });
   });
   const stop = vi.fn();
   await act(async () => registered.resolve(stop));
@@ -1084,6 +1222,7 @@ it("rejects a protected mixed attachment batch before any handoff", async () => 
       new File(["video"], "clip.mp4", { type: "video/mp4" }),
     ]),
   ).rejects.toThrow("support text and images only");
+  expect(useChat.getState().error).toContain("support text and images only");
   expect(admitImage).not.toHaveBeenCalled();
   expect(useChat.getState().sendFile).not.toHaveBeenCalled();
 });
@@ -1129,7 +1268,13 @@ it("applies protected image policy to dropped images and rejects dropped videos 
   const admitImage = vi.fn().mockResolvedValue("accepted");
   useChat.setState({ admitImage });
   await act(async () =>
-    native.drop!({ payload: { type: "drop", paths: ["/tmp/photo.png"] } }),
+    native.drop!({
+      payload: {
+        type: "drop",
+        position: { x: 40, y: 50 },
+        paths: ["/tmp/photo.png"],
+      },
+    }),
   );
   expect(admitImage).toHaveBeenCalledWith(
     "/tmp/photo.png",
@@ -1139,7 +1284,13 @@ it("applies protected image policy to dropped images and rejects dropped videos 
   );
   await act(async () => composer.onProtectionChange!("authenticate"));
   await act(async () =>
-    native.drop!({ payload: { type: "drop", paths: ["/tmp/clip.mp4"] } }),
+    native.drop!({
+      payload: {
+        type: "drop",
+        position: { x: 40, y: 50 },
+        paths: ["/tmp/clip.mp4"],
+      },
+    }),
   );
   expect(admitImage).toHaveBeenCalledTimes(1);
   expect(useChat.getState().error).toContain("support text and images only");
@@ -1289,7 +1440,9 @@ it.each(["none", "mode", "attachment", "replacement"])(
       if (laterEdit === "replacement") {
         await act(async () =>
           container
-            .querySelector<HTMLButtonElement>('[aria-label="Dismiss new.png"]')!
+            .querySelector<HTMLButtonElement>(
+              '[aria-label="Dismiss new.png (1/1)"]',
+            )!
             .click(),
         );
         await paste("replacement.png");
@@ -1339,7 +1492,11 @@ it("does not retarget a refused remainder into a replacement conversation", asyn
     path: "/tmp/private.png",
   });
   await switchConversation();
-  await act(async () => composer.onPasteFiles!([image]));
+  await act(async () => {
+    await expect(composer.onPasteFiles!([image])).rejects.toMatchObject({
+      handedOffCount: 0,
+    });
+  });
   expect(admitImage).toHaveBeenCalledTimes(1);
   expect(useChat.getState().sendFile).not.toHaveBeenCalled();
 });
@@ -1429,7 +1586,11 @@ it.each(["drop", "picker"])(
     await act(async () => {
       if (source === "drop")
         native.drop!({
-          payload: { type: "drop", paths: ["/native/private.png"] },
+          payload: {
+            type: "drop",
+            position: { x: 40, y: 50 },
+            paths: ["/native/private.png"],
+          },
         });
       else await composer.onImage!();
     });
@@ -1551,10 +1712,20 @@ it("rejects native drop acquisition and overlay for a shared reference with no o
       ],
     }),
   );
-  await act(async () => native.drop!({ payload: { type: "over", paths: [] } }));
+  await act(async () =>
+    native.drop!({
+      payload: { type: "over", position: { x: 40, y: 50 }, paths: [] },
+    }),
+  );
   expect(intake.dragOver).toBe(false);
   await act(async () =>
-    native.drop!({ payload: { type: "drop", paths: ["/native/file"] } }),
+    native.drop!({
+      payload: {
+        type: "drop",
+        position: { x: 40, y: 50 },
+        paths: ["/native/file"],
+      },
+    }),
   );
   expect(useChat.getState().sendFile).not.toHaveBeenCalled();
 });
@@ -1595,7 +1766,7 @@ it("cleans up a staged attachment if the same group becomes a shared reference b
   );
   await act(async () => {
     staged.resolve("/tmp/reference-photo.png");
-    await sending;
+    await expect(sending).rejects.toMatchObject({ handedOffCount: 0 });
   });
   expect(native.invoke).toHaveBeenCalledWith("delete_temp_file", {
     path: "/tmp/reference-photo.png",
@@ -1640,7 +1811,8 @@ it.each(["picker", "staging"] as const)(
     await act(async () => useChat.setState({ channels: [channel] }));
     await act(async () => {
       prepared.resolve("/tmp/retired-reference.png");
-      await sending;
+      if (kind === "picker") await sending;
+      else await expect(sending).rejects.toMatchObject({ handedOffCount: 0 });
     });
     expect(useChat.getState().sendFile).not.toHaveBeenCalled();
     if (kind === "staging")
@@ -1682,7 +1854,9 @@ it.each([
     );
     await act(async () => intake.captureScreenshot(false));
     await act(async () =>
-      native.drop!({ payload: { type: "over", paths: [] } }),
+      native.drop!({
+        payload: { type: "over", position: { x: 40, y: 50 }, paths: [] },
+      }),
     );
     expect(intake.screenshotBytes).not.toBeNull();
     expect(intake.dragOver).toBe(true);
@@ -1726,11 +1900,19 @@ it.each(["member", "owner"] as const)(
       }),
     );
     await act(async () =>
-      native.drop!({ payload: { type: "over", paths: [] } }),
+      native.drop!({
+        payload: { type: "over", position: { x: 40, y: 50 }, paths: [] },
+      }),
     );
     expect(intake.dragOver).toBe(true);
     await act(async () =>
-      native.drop!({ payload: { type: "drop", paths: ["/native/file"] } }),
+      native.drop!({
+        payload: {
+          type: "drop",
+          position: { x: 40, y: 50 },
+          paths: ["/native/file"],
+        },
+      }),
     );
     expect(useChat.getState().sendFile).toHaveBeenCalledWith(
       "/native/file",
@@ -1928,7 +2110,13 @@ it("leaves native file drops to the open nearby board", async () => {
   document.body.append(modal);
   try {
     await act(async () =>
-      native.drop!({ payload: { type: "drop", paths: ["/native/forum.jpg"] } }),
+      native.drop!({
+        payload: {
+          type: "drop",
+          position: { x: 40, y: 50 },
+          paths: ["/native/forum.jpg"],
+        },
+      }),
     );
     expect(useChat.getState().sendFile).not.toHaveBeenCalled();
   } finally {
@@ -2098,6 +2286,103 @@ it("never opens a local picker for a retired Mac selection", async () => {
   expect(useChat.getState().sendFile).not.toHaveBeenCalled();
 });
 
+it("allows an unsupported paste to be resubmitted after explicitly choosing Normal", async () => {
+  let intake!: ReturnType<typeof useAttachmentIntake>;
+  function Probe({ protectedMode }: { protectedMode: boolean }) {
+    intake = useAttachmentIntake(i18n.t, {
+      protection: protectedMode ? "authenticate" : undefined,
+    });
+    return null;
+  }
+  const video = file("video.mp4", "video/mp4");
+  await act(async () =>
+    root.render(createElement(Probe, { protectedMode: true })),
+  );
+  await act(async () => {
+    await expect(intake.pasteFiles([video])).rejects.toMatchObject({
+      reason: "protectedMessage.unsupported",
+      handedOffCount: 0,
+    });
+  });
+  expect(intake.retainedPolicy(video)).toBeUndefined();
+  expect(video.arrayBuffer).not.toHaveBeenCalled();
+  await act(async () =>
+    root.render(createElement(Probe, { protectedMode: false })),
+  );
+  native.invoke.mockResolvedValue("/tmp/video.mp4");
+  await act(async () => intake.pasteFiles([video]));
+  expect(video.arrayBuffer).toHaveBeenCalledOnce();
+});
+it("resumes screenshot editing and retries a rejected attachment only in the original chat", async () => {
+  let intake!: ReturnType<typeof useAttachmentIntake>;
+  function Probe() {
+    intake = useAttachmentIntake(i18n.t);
+    return null;
+  }
+  const show = (mode: "visible" | "hidden") =>
+    act(async () =>
+      root.render(
+        createElement(Activity, { mode, children: createElement(Probe) }),
+      ),
+    );
+  await show("visible");
+  native.invoke.mockResolvedValue([1]);
+  await act(async () => intake.captureScreenshot(false));
+  expect(intake.screenshotBytes).toBeTruthy();
+  const image = file("retry.png", "image/png");
+  vi.mocked(image.arrayBuffer).mockRejectedValueOnce(new Error("read failed"));
+  native.invoke.mockResolvedValue("/tmp/retry.png");
+  await act(async () => {
+    await expect(intake.pasteFiles([image])).rejects.toThrow();
+  });
+  await show("hidden");
+  await show("visible");
+  expect(intake.screenshotBytes).toBeTruthy();
+  await act(async () => {
+    await intake.pasteFiles([image]);
+  });
+  expect(image.arrayBuffer).toHaveBeenCalledTimes(2);
+  const other = file("other.png");
+  vi.mocked(other.arrayBuffer).mockRejectedValueOnce(new Error("read failed"));
+  await act(async () => {
+    await expect(intake.pasteFiles([other])).rejects.toThrow();
+  });
+  await show("hidden");
+  await switchConversation();
+  await show("visible");
+  await act(async () => {
+    await expect(intake.pasteFiles([other])).rejects.toMatchObject({
+      handedOffCount: 0,
+    });
+  });
+  expect(other.arrayBuffer).toHaveBeenCalledTimes(1);
+});
+it("settles an encoder reservation while chat is hidden and restores the take on return", async () => {
+  let intake!: ReturnType<typeof useAttachmentIntake>;
+  function Probe() {
+    intake = useAttachmentIntake(i18n.t);
+    return null;
+  }
+  const show = (mode: "visible" | "hidden") =>
+    act(async () =>
+      root.render(
+        createElement(Activity, { mode, children: createElement(Probe) }),
+      ),
+    );
+  await show("visible");
+  await act(async () => intake.openVoice());
+  const settle = intake.reserveVoiceDraft()!;
+  const clip = file("voice-note-2s.m4a", "audio/mp4");
+  await show("hidden");
+  await act(async () => settle(clip));
+  await show("visible");
+  expect(intake.voiceTake?.clip).toBe(clip);
+  const retry = intake.reserveVoiceDraft()!;
+  await show("hidden");
+  await act(async () => retry(null));
+  await show("visible");
+  expect(intake.voiceTake?.clip).toBe(clip);
+});
 async function voiceIntake() {
   let intake!: ReturnType<typeof useAttachmentIntake>;
   function Probe() {
@@ -2197,4 +2482,111 @@ it("keeps one in-flight submission and restores an unsent take after returning t
   expect(current().voiceTake?.clip).toBe(clip);
   expect(useChat.getState().error).toBe(i18n.t("voiceCapture.sendFailed"));
   expect(useChat.getState().sendFile).not.toHaveBeenCalled();
+});
+
+it("stages a caption and audio as one encrypted media intent", async () => {
+  const { readVoiceCaption } = await import("@/lib/voiceCaption");
+  const current = await voiceIntake();
+  const audio = new Uint8Array(512).fill(42);
+  const clip = new File([audio], "voice-note-3s.m4a", { type: "audio/mp4" });
+  Object.defineProperty(clip, "arrayBuffer", {
+    value: async () => audio.buffer,
+  });
+  await act(async () => current().openVoice());
+  current().retainVoice(clip, null);
+  native.invoke.mockResolvedValue("/tmp/voice-note-3s.m4a");
+  await act(async () => {
+    expect(await current().sendVoice(clip, "晚点见")).toBe(true);
+  });
+  const writes = native.invoke.mock.calls.filter(
+    ([op]) => op === "write_temp_file",
+  );
+  expect(writes).toHaveLength(1);
+  const sent = new Uint8Array(writes[0][1].bytes);
+  expect(readVoiceCaption(sent.buffer, clip.type)).toBe("晚点见");
+  expect(sent.slice(0, audio.length)).toEqual(audio);
+  expect(useChat.getState().sendFile).toHaveBeenCalledExactlyOnceWith(
+    "/tmp/voice-note-3s.m4a",
+    true,
+  );
+});
+
+it("rejects a native drop without pointer coordinates even in single-pane Chat", async () => {
+  await act(async () =>
+    native.drop!({ payload: { type: "drop", paths: ["/native/file"] } }),
+  );
+  expect(useChat.getState().sendFile).not.toHaveBeenCalled();
+});
+it("accepts only unobstructed native drops when the conversation list overlays chat", async () => {
+  container.removeAttribute("data-chat-pane");
+  const pane = document.body.appendChild(document.createElement("div"));
+  pane.dataset.chatPane = "";
+  pane.dataset.list = "overlay";
+  const canvas = pane.appendChild(document.createElement("div"));
+  canvas.className = "conversation-canvas";
+  canvas.getBoundingClientRect = () => new DOMRect(0, 0, 500, 700);
+  const covered = pane.appendChild(document.createElement("aside"));
+  const original = Object.getOwnPropertyDescriptor(
+    document,
+    "elementFromPoint",
+  );
+  const hit = vi.fn().mockReturnValueOnce(covered).mockReturnValueOnce(canvas);
+  Object.defineProperty(document, "elementFromPoint", {
+    value: hit,
+    configurable: true,
+  });
+  const drop = () =>
+    native.drop!({
+      payload: {
+        type: "drop",
+        position: { x: 80, y: 150 },
+        paths: ["/native/file"],
+      },
+    });
+  try {
+    await act(async () => drop());
+    expect(useChat.getState().sendFile).not.toHaveBeenCalled();
+    await act(async () => drop());
+    expect(useChat.getState().sendFile).toHaveBeenCalledTimes(1);
+  } finally {
+    pane.remove();
+    if (original) Object.defineProperty(document, "elementFromPoint", original);
+    else Reflect.deleteProperty(document, "elementFromPoint");
+  }
+});
+
+it("allows one voice dialog per opening and reclaims a retained take on remount", async () => {
+  const current = await voiceIntake();
+  await act(async () => current().openVoice());
+  const first = current();
+  expect(first.voiceCurrent()).toBe(true);
+  expect(first.claimVoice?.()).toBe(true);
+  const clip = file("voice-note-1s.m4a", "audio/mp4");
+  first.retainVoice(clip, null);
+  await act(async () => {
+    expect(first.claimVoice?.()).toBe(false);
+  });
+  expect(first.voiceCurrent()).toBe(false);
+  expect(first.claimVoice?.()).toBe(false);
+  expect(current().voiceTake?.clip).toBe(clip);
+  expect(current().claimVoice?.()).toBe(true);
+  await switchConversation();
+  expect(current().voiceCurrent()).toBe(false);
+  expect(first.claimVoice?.()).toBe(false);
+});
+
+it("discards an encoder result when the runtime retires before completion", async () => {
+  const current = await voiceIntake();
+  await act(async () => current().openVoice());
+  const finish = current().reserveVoiceDraft()!;
+  await act(async () => {
+    useChat.setState({ runEpoch: useChat.getState().runEpoch + 1 });
+    finish(file("voice-note-1s.m4a", "audio/mp4"));
+  });
+  await switchConversation();
+  await visitVoiceChat("alice");
+  expect(current().voiceOpen).toBe(false);
+  await act(async () => current().openVoice());
+  expect(current().voiceOpen).toBe(true);
+  expect(current().voiceTake).toBeUndefined();
 });

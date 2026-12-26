@@ -181,8 +181,16 @@ test("failed credential saving does not block entry and can be retried", async (
   await expect(page.getByTestId("account-protection")).toContainText(
     "Your login could not be saved",
   );
-  await page.getByRole("button", { name: "Retry saving login" }).click();
+  const retry = page.getByRole("button", { name: "Retry saving login" });
+  await retry.focus();
+  await retry.press("Enter");
   await expect(page.getByTestId("account-protection")).toBeHidden();
+  await expect(page.getByTestId("chat-shell")).toBeFocused();
+  await expect(
+    page
+      .getByRole("status")
+      .filter({ hasText: "Your login is saved on this device." }),
+  ).toHaveCount(1);
 });
 
 test("new accounts can open the existing encrypted backup flow or defer it", async ({

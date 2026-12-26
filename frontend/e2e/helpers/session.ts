@@ -1,3 +1,4 @@
+import { ensureConversationList } from "./sidebar-actions";
 import type { Page } from "@playwright/test";
 import { expect } from "../tauri-mock";
 import type { Theme } from "@/lib/theme";
@@ -13,11 +14,16 @@ export const CHANNEL = { id: "chan_team_dddd4444" };
 export async function waitForChatShell(page: Page) {
   // Lazy chat loading includes cold transforms and coverage instrumentation.
   // Keep startup's platform budget separate from behavior assertions.
+  const parallelFirefox =
+    process.env.EVAL_FIREFOX_PARALLEL === "1" &&
+    page.context().browser()?.browserType().name() === "firefox";
   await expect(page.getByTestId("chat-shell")).toBeVisible({
     timeout:
       process.platform === "win32" || process.env.MESH_TALK_E2E_COVERAGE === "1"
         ? 90_000
-        : 15_000,
+        : parallelFirefox
+          ? 30_000
+          : 15_000,
   });
 }
 
@@ -32,6 +38,7 @@ export async function enterChatShell(page: Page, user = "tester", path = "/") {
 
 export async function enterChat(page: Page, user = "tester", path = "/") {
   await enterChatShell(page, user, path);
+  await ensureConversationList(page);
   await expect(
     page.getByTestId(`conversation-row-${BOB.account}`),
   ).toBeVisible();

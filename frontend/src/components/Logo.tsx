@@ -1,3 +1,5 @@
+import { ControlHint } from "@/components/ui/control-hint";
+import { isMacOverlay } from "@/lib/platform";
 import { useId } from "react";
 import { useAppBrand, useAppDisplayName } from "@/lib/appIconTheme";
 import { cn } from "@/lib/utils";
@@ -144,5 +146,31 @@ export function Logo({ size = 40, tile = false, className, title }: LogoProps) {
         <circle cx="256" cy="240" r="9" fill="#34D399" />
       </g>
     </svg>
+  );
+}
+
+export function AppBrand() {
+  const name = useAppDisplayName();
+  return (
+    <div
+      className="sidebar-brand contents font-display font-semibold tracking-tight"
+      data-tauri-drag-region
+    >
+      <Logo size={24} className="pointer-events-none" />
+      <ControlHint
+        content={<span className="break-all">{name}</span>}
+        side="bottom"
+      >
+        <span
+          tabIndex={isMacOverlay() ? 0 : undefined}
+          className="min-w-0 truncate rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+          data-tauri-drag-region
+          title={name}
+          dir="auto"
+        >
+          {name}
+        </span>
+      </ControlHint>
+    </div>
   );
 }

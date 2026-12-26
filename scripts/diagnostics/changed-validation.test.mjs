@@ -413,6 +413,27 @@ for (const name of ["ordinary test", "name # SKIP literal", "back\\slash", "nest
       }, log: () => {} });
 });
 
+test("custody validation rebuilds the protocol before tests and stops on build failure", async () => {
+  const file = "services/public-post-office/custody.test.mjs";
+  const build = ["packages/web-protocol/build-wasm.mjs"];
+  const plan = { blockers: [], rust: [], frontend: [], node: [file] };
+  const calls = [];
+  const validate = code => executePlan(plan, {
+    log: () => {},
+    run: async (program, args) => {
+      assert.equal(program, process.execPath);
+      calls.push(args);
+      const stdout = "# Subtest: custody\nok 1 - custody\n# pass 1\n";
+      return { code, stdout, output: stdout, outputTruncated: false };
+    },
+  });
+  await assert.rejects(validate(1), /failed/u);
+  assert.deepEqual(calls, [build]);
+  calls.length = 0;
+  await validate(0);
+  assert.deepEqual(calls, [build, ["--test", "--test-reporter=tap", file]]);
+});
+
 function configureCLI(f, body) {
   const manifests = [
     "scripts/validation/validation.json",

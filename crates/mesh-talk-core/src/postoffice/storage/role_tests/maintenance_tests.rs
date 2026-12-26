@@ -15,7 +15,8 @@ fn begin_gc_and_real_commit_faults_preserve_coupled_role_authority_on_reopen() {
         let root = tempfile::tempdir().unwrap();
         let identity = DeviceIdentity::generate();
         let profile = open(&root, &identity);
-        let state = relay(profile.clone());
+        let mut state = relay(profile.clone());
+        state.set_ingest_observation_for_test(true);
         let e = scoped(&identity, 1);
         state.record(&e, 0, None).unwrap();
         state.next_work_at(age).unwrap();
@@ -30,6 +31,10 @@ fn begin_gc_and_real_commit_faults_preserve_coupled_role_authority_on_reopen() {
         );
         CUT.with(|v| v.set(None));
         assert_eq!(*watch.borrow(), generation);
+        assert_eq!(
+            state.counters.as_ref().unwrap().snapshot(),
+            Default::default()
+        );
         if point == "commit" {
             assert!(state.physical_charge().is_err());
         }
@@ -54,7 +59,8 @@ fn finalization_and_arrival_removal_are_atomic_and_old_token_cannot_erase_recrea
         let root = tempfile::tempdir().unwrap();
         let identity = DeviceIdentity::generate();
         let profile = open(&root, &identity);
-        let state = relay(profile.clone());
+        let mut state = relay(profile.clone());
+        state.set_ingest_observation_for_test(true);
         let e = scoped(&identity, 1);
         state.record(&e, 0, None).unwrap();
         let mut ready = false;
@@ -71,6 +77,11 @@ fn finalization_and_arrival_removal_are_atomic_and_old_token_cannot_erase_recrea
             }
         }
         assert!(ready);
+        let observed = state.counters.as_ref().unwrap().snapshot();
+        assert_eq!(
+            (observed.expired, observed.pressure, observed.retired),
+            (1, 0, 0)
+        );
         assert_eq!(state.physical_charge().unwrap().event_count, 0);
         assert!(matches!(
             state.durable_have_at(&e.conversation_id, &e.id, age),
@@ -86,10 +97,12 @@ fn finalization_and_arrival_removal_are_atomic_and_old_token_cannot_erase_recrea
         );
         CUT.with(|v| v.set(None));
         assert_eq!(*watch.borrow(), generation);
+        assert_eq!(state.counters.as_ref().unwrap().snapshot(), observed);
         drop(state);
         drop(profile);
         let profile = open(&root, &identity);
-        let state = relay(profile.clone());
+        let mut state = relay(profile.clone());
+        state.set_ingest_observation_for_test(true);
         assert!(
             state
                 .mailbox_metadata(&e.conversation_id)
@@ -108,6 +121,11 @@ fn finalization_and_arrival_removal_are_atomic_and_old_token_cannot_erase_recrea
                 .reclaim
                 .unwrap()
                 .complete
+        );
+        let resumed = state.counters.as_ref().unwrap().snapshot();
+        assert_eq!(
+            (resumed.expired, resumed.pressure, resumed.retired),
+            (0, 0, 1)
         );
         assert!(
             state

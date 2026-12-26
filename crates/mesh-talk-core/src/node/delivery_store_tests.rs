@@ -564,10 +564,148 @@ fn account_dm_mailbox_retry_rebuilds_pending_backs_off_and_retires() {
     assert!(store.ready_destinations.is_empty());
     assert!(store.mailbox_retry_deadline().is_none());
     assert!(store.contains_destination(id, original));
-    store.mark_delivered_for(id, original).unwrap();
+    store
+        .confirm_destination(
+            id,
+            original,
+            Some(DeliveryTiming {
+                confirmed_at: 45,
+                receipt_received_at: 60,
+            }),
+        )
+        .unwrap();
     drop(store);
     let store = DeliveryStore::open(dir.path(), "pw").unwrap();
+    assert_eq!(
+        store.completed_delivery(id).unwrap().timing,
+        Some(DeliveryTiming {
+            confirmed_at: 45,
+            receipt_received_at: 60
+        })
+    );
     assert!(store.mailbox_retry_deadline().is_none());
+}
+
+#[test]
+fn account_dm_mailbox_retry_survives_sibling_confirmation() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut tx = outgoing_with_fanout_at(dir.path(), 7, super::super::node::now_millis());
+    let DeliveryTransaction::Outgoing { message, .. } = &mut tx else {
+        unreachable!()
+    };
+    message.destinations[1].account = message.recipient_account.clone();
+    message.destinations[1].receipt_eligible = true;
+    let id = message.logical_id;
+    let desktop = message.destinations[0].event.id;
+    let phone = message.destinations[1].event.id;
+    let mut store = DeliveryStore::open(dir.path(), "pw").unwrap();
+    store.install_record(metadata_for(&tx).unwrap()).unwrap();
+    let first = DeliveryTiming {
+        confirmed_at: 100,
+        receipt_received_at: 150,
+    };
+    store.confirm_destination(id, desktop, Some(first)).unwrap();
+    drop(store);
+    let mut store = DeliveryStore::open(dir.path(), "pw").unwrap();
+    store.admit_mailbox_retries(true, std::time::Instant::now());
+    assert!(store.claim_destination(phone, SendTrigger::RelayRecovery));
+    assert!(!store.claim_destination(desktop, SendTrigger::RelayRecovery));
+    store.outbox_records = store.limits.max_outbox_records();
+    store
+        .ensure_outbox_space(&OutboxRecord::Cancel(account_conv(), id))
+        .unwrap();
+    drop(store);
+    let mut store = DeliveryStore::open(dir.path(), "pw").unwrap();
+    store.admit_mailbox_retries(true, std::time::Instant::now());
+    assert!(store.claim_destination(phone, SendTrigger::RelayRecovery));
+    assert!(!store.claim_destination(desktop, SendTrigger::RelayRecovery));
+    let later = DeliveryTiming {
+        confirmed_at: 90,
+        receipt_received_at: 160,
+    };
+    store.confirm_destination(id, phone, Some(later)).unwrap();
+    store.confirm_destination(id, phone, Some(first)).unwrap();
+    drop(store);
+    let mut store = DeliveryStore::open(dir.path(), "pw").unwrap();
+    let completed = store.completed_delivery(id).unwrap();
+    assert_eq!(completed.timing, Some(first));
+    assert_eq!(completed.additional, vec![later]);
+    store.retire_destination(id, phone).unwrap();
+    assert!(store.mailbox_retry_deadline().is_none());
+}
+
+#[test]
+fn accepted_destination_precedes_repair_and_interruption_restores_exact_trigger() {
+    let dir = tempfile::tempdir().unwrap();
+    let now = super::super::node::now_millis();
+    let mut store = DeliveryStore::open(dir.path(), "pw").unwrap();
+    let tx = outgoing_at(dir.path(), 7, None, now);
+    store.install_record(metadata_for(&tx).unwrap()).unwrap();
+    let DeliveryTransaction::Outgoing { message, .. } = tx else {
+        unreachable!()
+    };
+    let event = message.destinations[0].event.id;
+    store.restore_interrupted_destination(event, SendTrigger::RelayRecovery);
+    store.restore_interrupted_destination(event, SendTrigger::Accepted);
+    assert_eq!(
+        store.next_ready_destination(None, now).unwrap().2,
+        SendTrigger::Accepted
+    );
+    assert!(!store.claim_destination(event, SendTrigger::RelayRecovery));
+    assert!(store.claim_destination(event, SendTrigger::Accepted));
+    assert!(store.first_attempts.is_empty());
+    store.restore_interrupted_destination(event, SendTrigger::RelayRecovery);
+    assert_eq!(
+        store.next_ready_destination(None, now).unwrap().2,
+        SendTrigger::RelayRecovery
+    );
+    store.restore_interrupted_destination(event, SendTrigger::RetryPayload);
+    assert!(store.claim_destination(event, SendTrigger::RetryPayload));
+    store.restore_interrupted_destination(event, SendTrigger::ContinueReceipt);
+    store.restore_interrupted_destination(event, SendTrigger::RetryPayload);
+    assert!(store.claim_destination(event, SendTrigger::ContinueReceipt));
+    assert!(store.first_attempts.is_empty());
+}
+
+#[test]
+fn online_retry_recent_repair_is_device_scoped_newest_first_and_bounded() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = DeliveryStore::open(dir.path(), "pw").unwrap();
+    let bob = DeviceIdentity::from_secret_bytes([3; 32], [4; 32]).public();
+    let now = RETRY_WINDOW_MS + 100;
+    for n in 1..=20 {
+        store.retry_by_device.insert((
+            bob.ed25519_pub,
+            bob.x25519_pub,
+            now - u64::from(n),
+            EventId::new([n; 32]),
+        ));
+    }
+    assert!(!store.queue_recent_repair(&DeviceIdentity::generate().public(), now));
+    assert!(!store.queue_recent_repair(&bob, now + RETRY_WINDOW_MS));
+    let first = EventId::new([1; 32]);
+    let relay = EventId::new([2; 32]);
+    store
+        .ready_destinations
+        .insert(first, SendTrigger::Accepted);
+    store
+        .ready_destinations
+        .insert(relay, SendTrigger::RelayRecovery);
+    assert!(store.queue_recent_repair(&bob, now));
+    store.mailbox_held(relay);
+    assert_eq!(store.ready_destinations[&relay], SendTrigger::PeerOnline);
+    assert_eq!(store.ready_destinations[&first], SendTrigger::Accepted);
+    assert_eq!(store.ready_destinations.len(), 16);
+    assert!(
+        store
+            .ready_destinations
+            .contains_key(&EventId::new([1; 32]))
+    );
+    assert!(
+        !store
+            .ready_destinations
+            .contains_key(&EventId::new([17; 32]))
+    );
 }
 
 #[test]
@@ -687,7 +825,11 @@ fn old_compact_receipt_keeps_dedup_but_only_new_bound_record_can_project_after_r
 }
 
 fn outgoing_with_own_fanout(dir: &std::path::Path, n: u8) -> DeliveryTransaction {
-    let mut tx = outgoing(dir, n);
+    outgoing_with_fanout_at(dir, n, 100)
+}
+
+fn outgoing_with_fanout_at(dir: &std::path::Path, n: u8, clock: u64) -> DeliveryTransaction {
+    let mut tx = outgoing_at(dir, n, None, clock);
     if let DeliveryTransaction::Outgoing {
         message,
         sent,
@@ -1015,13 +1157,21 @@ fn outbox_capacity_reserves_metadata_for_every_accepted_intent() {
     let first = outgoing(dir.path(), 7);
     let metadata_size =
         bincode::serialized_size(&metadata_for(&first).unwrap()).unwrap() + FRAME_OVERHEAD;
-    let marker_size = bincode::serialized_size(&OutboxRecord::Delivered(CompletedDelivery {
-        logical_id: EventId::new([7; 32]),
-        conversation: account_conv(),
-        wall_clock: 100,
-        recipient_account: None,
-        remaining: Vec::new(),
-    }))
+    let marker_size = bincode::serialized_size(&OutboxRecord::TimedDelivery(
+        CompletedDelivery {
+            timing: None,
+            additional: Vec::new(),
+            logical_id: EventId::new([7; 32]),
+            conversation: account_conv(),
+            wall_clock: 100,
+            recipient_account: None,
+            remaining: Vec::new(),
+        },
+        DeliveryTiming {
+            confirmed_at: 0,
+            receipt_received_at: 0,
+        },
+    ))
     .unwrap()
         + FRAME_OVERHEAD;
     let cancel_size =
@@ -1052,13 +1202,21 @@ fn tight_capacity_reserves_completion_and_cancel_and_reuses_freed_slot() {
     let first = outgoing(dir.path(), 7);
     let metadata_size =
         bincode::serialized_size(&metadata_for(&first).unwrap()).unwrap() + FRAME_OVERHEAD;
-    let marker_size = bincode::serialized_size(&OutboxRecord::Delivered(CompletedDelivery {
-        logical_id: EventId::new([7; 32]),
-        conversation: account_conv(),
-        wall_clock: 100,
-        recipient_account: None,
-        remaining: Vec::new(),
-    }))
+    let marker_size = bincode::serialized_size(&OutboxRecord::TimedDelivery(
+        CompletedDelivery {
+            timing: None,
+            additional: Vec::new(),
+            logical_id: EventId::new([7; 32]),
+            conversation: account_conv(),
+            wall_clock: 100,
+            recipient_account: None,
+            remaining: Vec::new(),
+        },
+        DeliveryTiming {
+            confirmed_at: 0,
+            receipt_received_at: 0,
+        },
+    ))
     .unwrap()
         + FRAME_OVERHEAD;
     let cancel_size =
@@ -2123,13 +2281,21 @@ fn pending_personal_message_does_not_reserve_remote_status_bytes() {
     let remote = outgoing(dir.path(), 8);
     let metadata_size =
         bincode::serialized_size(&metadata_for(&remote).unwrap()).unwrap() + FRAME_OVERHEAD;
-    let marker_size = bincode::serialized_size(&OutboxRecord::Delivered(CompletedDelivery {
-        logical_id: EventId::new([8; 32]),
-        conversation: account_conv(),
-        wall_clock: 100,
-        recipient_account: None,
-        remaining: Vec::new(),
-    }))
+    let marker_size = bincode::serialized_size(&OutboxRecord::TimedDelivery(
+        CompletedDelivery {
+            timing: None,
+            additional: Vec::new(),
+            logical_id: EventId::new([8; 32]),
+            conversation: account_conv(),
+            wall_clock: 100,
+            recipient_account: None,
+            remaining: Vec::new(),
+        },
+        DeliveryTiming {
+            confirmed_at: 0,
+            receipt_received_at: 0,
+        },
+    ))
     .unwrap()
         + FRAME_OVERHEAD;
     let cancel_size =

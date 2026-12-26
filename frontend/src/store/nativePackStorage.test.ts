@@ -49,6 +49,36 @@ function legacy(): PackStorage {
   };
 }
 
+it("recovers only native pending IDs and retires a late response", async () => {
+  const browser = legacy();
+  const request = vi.fn().mockResolvedValue({ ids: [], migrated: true });
+  const io = nativePackStorage(browser, metadata, request);
+  io.setScope!(scope);
+  expect(await io.pendingIds!(scope)).toEqual([]);
+  expect(request).toHaveBeenCalledExactlyOnceWith(scope, {
+    kind: "pending_ids",
+  });
+  expect(browser.catalog).not.toHaveBeenCalled();
+  const late = io.pendingIds!(scope);
+  io.setScope!(null);
+  await expect(late).rejects.toThrow("scope changed");
+});
+
+it("uses the completed import when the pending index is not authoritative yet", async () => {
+  const browser = legacy();
+  browser.catalog = vi.fn().mockResolvedValue([]);
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce({ ids: [], migrated: false })
+    .mockResolvedValueOnce({ rows: [], migrated: false })
+    .mockResolvedValueOnce(true)
+    .mockResolvedValueOnce({ rows: [metadata(old)], migrated: true });
+  const io = nativePackStorage(browser, metadata, request);
+  io.setScope!(scope);
+  expect(await io.pendingIds!(scope)).toEqual([old.id]);
+  expect(browser.catalog).toHaveBeenCalledOnce();
+});
+
 it("resumes a scoped import after a lost reply, then reads archives after WebView data is gone", async () => {
   const browser = legacy();
   const invoke = vi
@@ -82,7 +112,7 @@ it("resumes a scoped import after a lost reply, then reads archives after WebVie
   const reopened = nativePackStorage(cleared, metadata, invoke);
   reopened.setScope!(scope);
   invoke
-    .mockResolvedValueOnce({ rows: [write.catalog], migrated: true })
+    .mockResolvedValueOnce({ ids: [old.id], migrated: true })
     .mockResolvedValueOnce({ record });
   expect(await reopened.pending!(scope)).toEqual([old]);
   expect(cleared.get).not.toHaveBeenCalled();
@@ -226,7 +256,7 @@ it("rejects mismatched legacy and native archives without silently treating them
     record: { revision: 1, archive: null, catalog: metadata(old) },
   });
   await expect(io.get!(scope, old.id)).rejects.toThrow("does not match");
-  invoke.mockResolvedValueOnce({ rows: [], migrated: true });
+  invoke.mockResolvedValueOnce({ ids: [], migrated: true });
   expect(await io.pending!(scope)).toEqual([]);
 });
 

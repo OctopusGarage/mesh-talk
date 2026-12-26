@@ -11,6 +11,34 @@ dev: install-deps frontend-install
 	./scripts/setup-hooks.sh
 	./scripts/install-auto-clean-macos.sh
 
+# The Worker name is stable so installed development clients keep their keys.
+.PHONY: pwa-dev-deploy
+pwa-dev-deploy:
+	@set -eu; \
+	mkdir -p tmp; \
+	stage=$$(mktemp -d tmp/pwa-dev.XXXXXX); \
+	trap 'rm -rf "$$stage"' EXIT; \
+	npm run build:wasm --prefix packages/web-protocol; \
+	node tools/help/build-site.mjs --out "$$stage/site"; \
+	mkdir -p "$$stage/assets/mesh-talk"; \
+	mv "$$stage/site/pwa" "$$stage/assets/mesh-talk/pwa"; \
+	printf '%s\n' '{"name":"mesh-talk-pwa-uat-ebf2db82","compatibility_date":"2026-07-01","workers_dev":true,"preview_urls":false,"assets":{"directory":"./assets"}}' > "$$stage/wrangler.json"; \
+	CLOUDFLARE_ACCOUNT_ID=385089cff866fba69a3a1c8084deb3e7 npm exec --yes --package=wrangler@4.171.0 -- wrangler deploy --config "$$stage/wrangler.json"; \
+	url=https://mesh-talk-pwa-uat-ebf2db82.kingson4wu.workers.dev/mesh-talk/pwa/; \
+	for file in "$$stage/assets/mesh-talk/pwa/"*; do \
+		name=$${file##*/}; [ "$$name" != index.html ] || name=''; \
+		verified=no; \
+		for delay in 0 2 4 8; do \
+			if [ "$$delay" -gt 0 ]; then sleep "$$delay"; fi; \
+			if curl --retry 3 --max-time 30 -fsSL "$$url$$name" -o "$$stage/download" && cmp -s "$$file" "$$stage/download"; then \
+				verified=yes; break; \
+			fi; \
+		done; \
+		if [ "$$verified" != yes ]; then echo "Failed to verify $$url$$name" >&2; exit 1; fi; \
+	done; \
+	NODE_USE_ENV_PROXY=1 node services/public-post-office/live-check.mjs --check-origin "$$url" "$$stage/assets/mesh-talk/pwa/install.js"; \
+	echo "Verified deployed PWA assets at $$url"
+
 build:
 	python3 scripts/build-retention.py run --archive binary -- cargo build --release
 
@@ -136,7 +164,7 @@ tauri-dev:
 
 tauri-build:
 ifeq ($(shell uname -s),Darwin)
-	python3 scripts/build-retention.py run --archive bundle -- sh -ec 'node_bin=$$(command -v node); PATH="/usr/bin:$$PATH" "$$node_bin" frontend/node_modules/@tauri-apps/cli/tauri.js build; bash scripts/release/package-app.sh verify-macos-app target/release/bundle/macos/mesh-talk.app'
+	python3 scripts/build-retention.py run --archive bundle -- sh -ec 'node_bin=$$(command -v node); PATH="/usr/bin:$$PATH" "$$node_bin" frontend/node_modules/@tauri-apps/cli/tauri.js build --bundles app; bash scripts/release/package-app.sh verify-macos-app target/release/bundle/macos/mesh-talk.app'
 else
 	python3 scripts/build-retention.py run --archive bundle -- node frontend/node_modules/@tauri-apps/cli/tauri.js build
 endif

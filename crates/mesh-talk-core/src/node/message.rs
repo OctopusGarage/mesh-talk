@@ -16,6 +16,9 @@ const MSG_MAGIC: &[u8] = b"MTB1";
 /// when a field beyond the `MTB1` layout is set (today: an animated-sticker reference), so
 /// plain text/replies keep shipping as `MTB1` and old peers keep parsing those verbatim.
 const MSG_MAGIC_V2: &[u8] = b"MTB2";
+const MSG_MAGIC_V3: &[u8] = b"MTB3";
+const MTB3_V_FORWARDED_COLLECTION: u8 = 1;
+const FORWARDED_UPGRADE_NOTICE: &[u8] = b"This message requires a newer Mesh Talk version to view";
 /// `MTB2` body version that carries the optional `sticker` field (text + reply_to + sticker).
 const MTB2_V_STICKER: u8 = 1;
 
@@ -41,12 +44,80 @@ fn protected_wire(bytes: &[u8]) -> Option<ProtectedWire> {
 /// id (an emoji codepoint string like `1f602`) sent by reference — both peers bundle the
 /// same set, and `text` carries the emoji char so a peer without that sticker still shows
 /// something.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForwardedAttachmentSnapshot {
+    pub name: String,
+    pub mime: String,
+    pub bytes: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForwardedMessageSnapshot {
+    pub sender_id: String,
+    pub sender_name: String,
+    pub wall_clock: u64,
+    pub text: String,
+    pub sticker: Option<String>,
+    pub attachment: Option<ForwardedAttachmentSnapshot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForwardedCollection {
+    pub title: String,
+    #[serde(deserialize_with = "forwarded_messages")]
+    pub messages: Vec<ForwardedMessageSnapshot>,
+}
+
+fn forwarded_messages<'de, D: serde::Deserializer<'de>>(
+    decoder: D,
+) -> Result<Vec<ForwardedMessageSnapshot>, D::Error> {
+    use serde::de::{Error, SeqAccess, Visitor};
+    struct Messages;
+    impl<'de> Visitor<'de> for Messages {
+        type Value = Vec<ForwardedMessageSnapshot>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("1 to 100 forwarded messages")
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, mut rows: A) -> Result<Self::Value, A::Error> {
+            if rows
+                .size_hint()
+                .is_some_and(|count| !(1..=100).contains(&count))
+            {
+                return Err(A::Error::custom("Invalid forwarded message count"));
+            }
+            let mut messages = Vec::new();
+            while let Some(row) = rows.next_element::<ForwardedMessageSnapshot>()? {
+                if messages.len() == 100
+                    || row.sender_name.len() > 256
+                    || row.text.len() > 256 * 1024
+                    || row.wall_clock > 8_640_000_000_000_000
+                    || row.attachment.as_ref().is_some_and(|a| {
+                        a.name.len() > 255
+                            || a.mime.len() > 255
+                            || a.name.to_ascii_lowercase().ends_with(".mtchat")
+                            || a.mime == super::forwarding::RECORD_MIME
+                    })
+                {
+                    return Err(A::Error::custom("Invalid forwarded message"));
+                }
+                messages.push(row);
+            }
+            if messages.is_empty() {
+                return Err(A::Error::custom("Empty forwarded collection"));
+            }
+            Ok(messages)
+        }
+    }
+    decoder.deserialize_seq(Messages)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MessageBody {
     pub protection: Option<MessageProtection>,
     pub text: Vec<u8>,
     pub reply_to: Option<EventId>,
     pub sticker: Option<String>,
+    pub forwarded: Option<ForwardedCollection>,
 }
 
 /// `MTB1` wire body — the original 2-field layout. Kept BYTE-IDENTICAL (its own struct, in
@@ -76,6 +147,17 @@ impl MessageBody {
             reply_to,
             sticker: None,
             protection: None,
+            forwarded: None,
+        }
+    }
+
+    pub fn forwarded_collection(collection: ForwardedCollection) -> Self {
+        Self {
+            protection: None,
+            text: Vec::new(),
+            reply_to: None,
+            sticker: None,
+            forwarded: Some(collection),
         }
     }
 
@@ -87,6 +169,7 @@ impl MessageBody {
             reply_to: None,
             sticker: Some(sticker_id),
             protection: None,
+            forwarded: None,
         }
     }
 
@@ -101,6 +184,7 @@ impl MessageBody {
             reply_to,
             sticker: None,
             protection: Some(protection),
+            forwarded: None,
         }
     }
 
@@ -116,6 +200,17 @@ impl MessageBody {
     // peers that don't advertise sticker support) needs capability negotiation in the
     // announce — deferred; the steady state on this LAN app is all peers updated together.
     pub fn encode(&self) -> Vec<u8> {
+        if let Some(collection) = &self.forwarded {
+            let mut out = Vec::new();
+            out.extend_from_slice(MSG_MAGIC_V3);
+            out.push(MTB3_V_FORWARDED_COLLECTION);
+            out.extend(
+                opts()
+                    .serialize(collection)
+                    .expect("forwarded collection serializes"),
+            );
+            return out;
+        }
         if let Some(protection) = self.protection {
             let body = opts()
                 .serialize(&ProtectedWire {
@@ -191,6 +286,7 @@ impl MessageBody {
                     reply_to: b.reply_to,
                     sticker: None,
                     protection: None,
+                    forwarded: None,
                 };
             }
         } else if let Some(rest) = bytes.strip_prefix(MSG_MAGIC_V2)
@@ -203,13 +299,31 @@ impl MessageBody {
                 reply_to: b.reply_to,
                 sticker: b.sticker,
                 protection: None,
+                forwarded: None,
             };
+        } else if let Some(rest) = bytes.strip_prefix(MSG_MAGIC_V3)
+            && let Some((&version, body)) = rest.split_first()
+            && version == MTB3_V_FORWARDED_COLLECTION
+            && bytes.len() <= crate::transport::MAX_FRAME
+            && let Ok(collection) = opts()
+                .with_limit(body.len() as u64)
+                .reject_trailing_bytes()
+                .deserialize::<ForwardedCollection>(body)
+            && collection.title.len() <= 512
+        {
+            return MessageBody::forwarded_collection(collection);
+        }
+        // Never expose an unknown MTB3 frame as raw text. Older clients must show a
+        // readable upgrade notice instead of rendering binary framing as chat content.
+        if bytes.starts_with(MSG_MAGIC_V3) {
+            return MessageBody::new(FORWARDED_UPGRADE_NOTICE.to_vec(), None);
         }
         MessageBody {
             text: bytes.to_vec(),
             reply_to: None,
             sticker: None,
             protection: None,
+            forwarded: None,
         }
     }
 }
@@ -369,6 +483,66 @@ mod tests {
                 .encode()
                 .starts_with(b"MTB1")
         );
+    }
+
+    #[test]
+    fn forwarded_collection_round_trips_via_mtb3() {
+        let body = MessageBody::forwarded_collection(ForwardedCollection {
+            title: "聊天记录".into(),
+            messages: vec![ForwardedMessageSnapshot {
+                sender_id: "alice".into(),
+                sender_name: "Alice".into(),
+                wall_clock: 42,
+                text: "hello".into(),
+                sticker: None,
+                attachment: None,
+            }],
+        });
+        let encoded = body.encode();
+        assert!(encoded.starts_with(b"MTB3"));
+        assert_eq!(MessageBody::decode(&encoded), body);
+    }
+
+    #[test]
+    fn forwarded_collection_enforces_receive_limits() {
+        let row = ForwardedMessageSnapshot {
+            sender_id: "a".into(),
+            sender_name: "Alice".into(),
+            wall_clock: 42,
+            text: "hello".into(),
+            sticker: None,
+            attachment: None,
+        };
+        let decode = |messages| {
+            MessageBody::decode(
+                &MessageBody::forwarded_collection(ForwardedCollection {
+                    title: "History".into(),
+                    messages,
+                })
+                .encode(),
+            )
+            .forwarded
+        };
+        assert!(decode(vec![row.clone(); 100]).is_some());
+        assert!(decode(vec![row.clone(); 101]).is_none());
+        assert!(decode(Vec::new()).is_none());
+        let mut nested = row;
+        nested.attachment = Some(ForwardedAttachmentSnapshot {
+            name: "nested.MTCHAT".into(),
+            mime: "application/octet-stream".into(),
+            bytes: vec![1],
+        });
+        assert!(decode(vec![nested]).is_none());
+    }
+
+    #[test]
+    fn unknown_mtb3_shows_upgrade_notice_instead_of_binary_garbage() {
+        let mut encoded = MSG_MAGIC_V3.to_vec();
+        encoded.push(99);
+        encoded.extend_from_slice(b"future-forwarded-payload");
+        let decoded = MessageBody::decode(&encoded);
+        assert_eq!(decoded.text, FORWARDED_UPGRADE_NOTICE);
+        assert!(decoded.forwarded.is_none());
     }
 
     #[test]

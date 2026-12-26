@@ -68,7 +68,12 @@ test("forwarding confirms recipients, keeps drafts and retries the original oper
   const dialog = page.getByTestId("forward-dialog");
   await expect(dialog).toBeVisible();
   await dialog.getByRole("searchbox").fill("carol");
-  await dialog.getByRole("checkbox").first().check();
+  await dialog
+    .locator("label")
+    .filter({ has: page.getByRole("checkbox") })
+    .first()
+    .click();
+  await expect(dialog.getByRole("checkbox").first()).toBeChecked();
   await page.screenshot({
     path: test.info().outputPath("forward-picker-desktop.png"),
   });
@@ -119,9 +124,14 @@ test("forwarding confirms recipients, keeps drafts and retries the original oper
     .getByTestId("favorite-selection-toolbar")
     .getByRole("button", { name: "Forward…" })
     .click();
-  await dialog.getByRole("radio", { name: "Merge as chat record" }).check();
+  await expect(dialog.getByRole("radio")).toHaveCount(0);
   await dialog.getByRole("searchbox").fill("carol");
-  await dialog.getByRole("checkbox").first().check();
+  await dialog
+    .locator("label")
+    .filter({ has: page.getByRole("checkbox") })
+    .first()
+    .click();
+  await expect(dialog.getByRole("checkbox").first()).toBeChecked();
   await dialog.getByRole("button", { name: "Confirm and send" }).click();
   await expect(
     dialog.getByText("Accepted for delivery", { exact: true }),
@@ -167,9 +177,12 @@ test("received merged records render ordered content and media, export attachmen
       };
     };
     const canvas = document.createElement("canvas");
-    canvas.width = 32;
-    canvas.height = 16;
-    canvas.getContext("2d")!.fillRect(0, 0, 32, 16);
+    canvas.width = 2400;
+    canvas.height = 1350;
+    const ctx = canvas.getContext("2d")!;
+    ctx.font = "32px sans-serif";
+    for (let y = 32; y < 1350; y += 45)
+      ctx.fillText("Original image · 2400 × 1350 · " + y, 100, y);
     const png = canvas.toDataURL("image/png").split(",")[1];
     const record = {
       format: "MTCHAT1",
@@ -249,11 +262,11 @@ test("received merged records render ordered content and media, export attachmen
             wall_clock: Date.now(),
             reply_to: null,
             file: {
-              name: "discussion.mtchat",
+              name: "Chat images.mtchat",
               size: w.__recordProbe.bytes.byteLength,
               mime: "application/vnd.mesh-talk.chat+json",
               file_conv: "received-merged-record",
-              media: false,
+              media: true,
             },
           },
         ];
@@ -294,6 +307,30 @@ test("received merged records render ordered content and media, export attachmen
   await page.screenshot({
     path: test.info().outputPath("merged-viewer-desktop.png"),
   });
+  const preview = viewer.getByRole("img", { name: "reference.png" });
+  expect((await preview.boundingBox())!.width).toBeGreaterThan(700);
+  await preview.click();
+  const stage = page.getByTestId("forwarded-image-stage");
+  const photo = stage.locator("img");
+  await expect(photo).toHaveJSProperty("naturalWidth", 2400);
+  const width = async () => (await photo.boundingBox())!.width;
+  const fit = await width();
+  expect(fit).toBeGreaterThan(900);
+  await photo.dblclick();
+  await expect.poll(width).toBeGreaterThan(fit * 1.9);
+  await page.mouse.wheel(0, -200);
+  await expect.poll(width).toBeGreaterThan(fit * 2);
+  const before = (await photo.boundingBox())!.x;
+  await page.mouse.move(600, 320);
+  await page.mouse.down();
+  await page.mouse.move(680, 320, { steps: 4 });
+  await page.mouse.up();
+  await expect
+    .poll(async () => (await photo.boundingBox())!.x)
+    .toBeGreaterThan(before + 40);
+  await page.keyboard.press("Escape");
+  await expect(stage).toHaveCount(0);
+  await expect(viewer).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect
     .poll(async () => {

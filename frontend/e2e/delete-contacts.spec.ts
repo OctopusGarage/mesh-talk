@@ -1,4 +1,7 @@
-import { expandOfflineContacts } from "./helpers/sidebar-actions";
+import {
+  expandOfflineContacts,
+  showConversationList,
+} from "./helpers/sidebar-actions";
 import { waitForChatShell } from "./helpers/session";
 import { test, expect } from "./tauri-mock";
 import type { Page } from "@playwright/test";
@@ -12,10 +15,14 @@ async function login(page: Page) {
   await page.getByTestId("login-submit").click();
   await waitForChatShell(page);
 }
-async function confirmCarol(page: Page) {
-  await page
-    .getByTestId(`conversation-row-${carol}`)
-    .click({ button: "right" });
+async function confirmCarol(page: Page, trigger: "row" | "actions" = "row") {
+  if (trigger === "actions") {
+    await page.getByTestId(`conversation-actions-${carol}`).click();
+  } else {
+    await page
+      .getByTestId(`conversation-row-${carol}`)
+      .click({ button: "right" });
+  }
   await page.getByTestId(`delete-contact-menu-${carol}`).click();
   await expect(page.getByTestId("delete-contact-cancel")).toBeFocused();
 }
@@ -51,6 +58,12 @@ test("offline deletion requires confirmation and erases history across restart a
   await expect(
     page.getByRole("log").getByText("private history to erase"),
   ).toBeVisible();
+  // The message log can update before the roster moves Carol out of the
+  // never-chatted section. That move remounts the row and its context menu.
+  await expect(page.getByTestId("offline-contacts-toggle")).toHaveCount(0);
+  await expect(page.getByTestId(`conversation-row-${carol}`)).toContainText(
+    "private history to erase",
+  );
   await confirmCarol(page);
   await expect(page.getByTestId("delete-contact-dialog")).toContainText(
     "linked devices",
@@ -68,12 +81,14 @@ test("offline deletion requires confirmation and erases history across restart a
   await expect(
     page.getByRole("log").getByText("private history to erase"),
   ).toBeVisible();
-  await confirmCarol(page);
+  await showConversationList(page);
+  await confirmCarol(page, "actions");
   await page.getByTestId("delete-contact-history").check();
   await page.getByTestId("delete-contact-confirm").click();
   await expect(page.getByTestId(`conversation-row-${carol}`)).toHaveCount(0);
   await expect(page.getByRole("log")).toHaveCount(0);
   await login(page);
+  await showConversationList(page);
   await expect(page.getByTestId(`conversation-row-${bob}`)).toBeVisible();
   await expect(page.getByTestId(`conversation-row-${carol}`)).toHaveCount(0);
   await setCarolOnline(page);
@@ -155,7 +170,9 @@ test("failed deletion preserves the row and allows retry", async ({ page }) => {
     ).__mockFailNext("delete_contact"),
   );
   await page.getByTestId("delete-contact-confirm").click();
-  await expect(page.getByRole("alert")).toContainText("Try again");
+  await expect(page.getByRole("alert")).toContainText(
+    "Check your contacts and chat history before retrying",
+  );
   await expect(page.getByTestId(`conversation-row-${carol}`)).toBeVisible();
   await page.getByTestId("delete-contact-confirm").click();
   await expect(page.getByTestId(`conversation-row-${carol}`)).toHaveCount(0);

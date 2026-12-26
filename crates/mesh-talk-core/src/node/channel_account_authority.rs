@@ -1349,7 +1349,7 @@ fn descends(
 }
 
 fn valid_event(event: &Event) -> bool {
-    event.is_canonical() && event.verify_integrity() && event.verify_signature()
+    event.verify_signed_event()
 }
 
 #[cfg(test)]

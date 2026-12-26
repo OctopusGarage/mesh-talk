@@ -20,7 +20,10 @@ export function FavoriteMessageText({
       <StickerThumb src={item.url} alt={description} fallback={item.fallback} />
     );
   return (
-    <p className="max-h-64 overflow-y-auto whitespace-pre-wrap break-words text-sm [overflow-wrap:anywhere]">
+    <p
+      tabIndex={0}
+      className="focus-visible:outline-2 focus-visible:outline-signal max-h-64 overflow-y-auto whitespace-pre-wrap break-words text-sm [overflow-wrap:anywhere]"
+    >
       {sticker ? description : text || fallback}
     </p>
   );

@@ -68,6 +68,8 @@ test("ordinary contact profiles keep account recovery hidden without errors", as
 }) => {
   await enterChat(page);
   await openBobDm(page);
+  if (!(await page.getByTestId("verify-trigger").isVisible()))
+    await page.getByTestId("conversation-more").click();
   await page.getByTestId("verify-trigger").click();
   await expect(page.getByTestId("verify-dialog")).toBeVisible();
   await expect(page.getByTestId("account-profile-panel")).toBeVisible();
@@ -81,10 +83,14 @@ test("recipient reviews exact account changes and accepts one device without ver
   await enterChat(page);
   await openBobDm(page);
   await installChanges(page);
+  if (!(await page.getByTestId("verify-trigger").isVisible()))
+    await page.getByTestId("conversation-more").click();
   await expect(page.getByTestId("verify-trigger")).toHaveAttribute(
     "data-trust",
     "unverified",
   );
+  if (!(await page.getByTestId("verify-trigger").isVisible()))
+    await page.getByTestId("conversation-more").click();
   await page.getByTestId("verify-trigger").click();
   const recovery = page.getByTestId("account-binding-recovery");
   await expect(recovery).toContainText(
@@ -135,6 +141,9 @@ test("recipient reviews exact account changes and accepts one device without ver
       .soft(recovery)
       .toHaveScreenshot(reference, { animations: "disabled" });
   }
+  await expect(
+    recovery.getByTestId("accept-account-change").first(),
+  ).toHaveAccessibleDescription(/Safety-number verification/);
   await recovery.getByTestId("accept-account-change").first().click();
   await expect(recovery.getByTestId("accept-account-change")).toHaveCount(1);
   await expect(recovery).toContainText(second.device_id);
@@ -152,6 +161,8 @@ test("recipient reviews exact account changes and accepts one device without ver
   expect(state.accepted[0].change).toEqual(first);
   expect(state.verified).toBe(0);
   await page.keyboard.press("Escape");
+  if (!(await page.getByTestId("verify-trigger").isVisible()))
+    await page.getByTestId("conversation-more").click();
   await expect(page.getByTestId("verify-trigger")).toHaveAttribute(
     "data-trust",
     "unverified",
@@ -163,6 +174,8 @@ test("recipient reviews exact account changes and accepts one device without ver
   expect(originalHistory.length).toBeGreaterThan(0);
   // Reopen the old account: the accepted device no longer needs review, while
   // its second device still does. Opening the current account is another action.
+  if (!(await page.getByTestId("verify-trigger").isVisible()))
+    await page.getByTestId("conversation-more").click();
   await page.getByTestId("verify-trigger").click();
   await expect(
     page
@@ -188,6 +201,8 @@ test("recipient cannot accept a proposal that changed after opening the dialog",
   await enterChat(page);
   await openBobDm(page);
   await installChanges(page);
+  if (!(await page.getByTestId("verify-trigger").isVisible()))
+    await page.getByTestId("conversation-more").click();
   await page.getByTestId("verify-trigger").click();
   const recovery = page.getByTestId("account-binding-recovery");
   await expect(recovery.getByTestId("accept-account-change")).toHaveCount(2);
@@ -199,6 +214,7 @@ test("recipient cannot accept a proposal that changed after opening the dialog",
   await expect(recovery.getByRole("alert")).toContainText(
     "This account change is no longer current",
   );
+  await expect(recovery.getByTestId("accept-account-change")).toHaveCount(0);
   expect(
     await page.evaluate(
       () =>

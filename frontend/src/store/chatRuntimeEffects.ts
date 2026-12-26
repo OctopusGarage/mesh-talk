@@ -1,3 +1,10 @@
+import { prepareIncomingView, revokePreparedView } from "./preparedView";
+import { useSettings } from "./settings";
+import {
+  dispatchLinkedView,
+  stopLinkedView,
+  LINKED_PREFIX,
+} from "./linkedView";
 import { rosterProjection } from "@/lib/rosterProjection";
 import type {
   PeerInfo,
@@ -8,7 +15,11 @@ import type {
 import { useAccountProfiles } from "./accountProfiles";
 import { useAvatars } from "./avatars";
 import { useCalls } from "./calls";
-import { handleGroupVoiceSignal, stopGroupVoice } from "./groupVoice";
+import {
+  handleGroupVoiceSignal,
+  stopGroupVoice,
+  useGroupVoice,
+} from "./groupVoice";
 import { resetFileAvailability } from "./fileAvailability";
 import { useTransfers } from "./transfers";
 
@@ -19,7 +30,15 @@ export function resetChatFiles() {
   resetFileAvailability();
 }
 
+export function chatAudioBusy() {
+  return (
+    useCalls.getState().phase !== "idle" || !!useGroupVoice.getState().active
+  );
+}
+
 export function stopChatCalls() {
+  stopLinkedView();
+  revokePreparedView();
   useCalls.getState().teardown();
   stopGroupVoice();
 }
@@ -58,6 +77,13 @@ export function applyChatCallSignal(
   self: string,
   peers: readonly PeerInfo[],
 ) {
+  if (
+    event.payload.startsWith(LINKED_PREFIX) &&
+    !useSettings.getState().local.features.remoteControl
+  )
+    return;
+  prepareIncomingView(event);
+  if (dispatchLinkedView(event)) return;
   if (!handleGroupVoiceSignal(event, self))
     useCalls
       .getState()

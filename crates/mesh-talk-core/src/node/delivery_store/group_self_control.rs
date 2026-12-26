@@ -63,9 +63,7 @@ fn validate_common(
         || event.parents.is_empty()
         || event.seq == 0
         || event.lamport == 0
-        || !event.is_canonical()
-        || !event.verify_integrity()
-        || !event.verify_signature()
+        || !event.verify_signed_event()
         || !crate::node::session::event_fits_frame(event)
     {
         return Err(invalid("invalid account self-control envelope"));

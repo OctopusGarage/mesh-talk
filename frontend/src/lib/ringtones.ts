@@ -5,8 +5,12 @@
  * ringback while the other end rings.
  */
 
-export type RingtoneId = "classic" | "oldPhone" | "digital" | "marimba";
+import { meshSounds } from "./meshSounds";
+
+export type RingtoneId =
+  "mesh" | "classic" | "oldPhone" | "digital" | "marimba";
 export const RINGTONE_IDS: RingtoneId[] = [
+  "mesh",
   "classic",
   "oldPhone",
   "digital",
@@ -122,6 +126,7 @@ function pluck(
 // --- the ringtones ---
 
 const RINGTONES: Record<RingtoneId, Ring> = {
+  mesh: meshSounds.call,
   // UK-style "ring–ring": two short bursts then a gap.
   classic: {
     periodMs: 3000,
@@ -211,13 +216,13 @@ export function playCallTone(
   ringtone: RingtoneId,
 ): () => void {
   return phase === "incoming"
-    ? startTone(RINGTONES[ringtone], 0.18, true)
+    ? startTone(RINGTONES[ringtone], ringtone === "mesh" ? 1 : 0.18, true)
     : startTone(RINGBACK, 0.13, true);
 }
 
 /** Play one cycle in Settings and allow the view to cancel it early. */
 export function previewRingtone(ringtone: RingtoneId): () => void {
-  return startTone(RINGTONES[ringtone], 0.18, false);
+  return startTone(RINGTONES[ringtone], ringtone === "mesh" ? 1 : 0.18, false);
 }
 
 // A short one-shot alert. Reuse the call synthesizer's envelope and cleanup,
@@ -232,6 +237,9 @@ const CHIME: Ring = {
 
 // Empty is the original chime in existing account settings.
 export const MESSAGE_TONES = [
+  "relay",
+  "felt",
+  "prism",
   "",
   "drop",
   "wood",
@@ -245,6 +253,9 @@ export function isMessageTone(value: string): value is MessageTone {
 }
 
 const MESSAGE_RINGS: Record<MessageTone, Ring> = {
+  relay: meshSounds.relay,
+  felt: meshSounds.felt,
+  prism: meshSounds.prism,
   "": CHIME,
   drop: {
     periodMs: 300,
@@ -333,16 +344,23 @@ export function createMessageAlert() {
   };
   return {
     stop,
-    play(tone: string) {
+    play(tone: string, quiet = false) {
       const now = performance.now();
       if (now - last < 1200) return;
       last = now;
       cancel?.();
+      const scale = quiet ? 0.5 : 1;
       const fallback = () => {
-        cancel = startTone(CHIME, 0.16, false);
+        cancel = startTone(CHIME, 0.16 * scale, false);
       };
+      if (tone === "mention") {
+        cancel = startTone(meshSounds.mention, scale, false);
+        return;
+      }
       if (isMessageTone(tone)) {
-        cancel = startTone(MESSAGE_RINGS[tone], 0.16, false);
+        const level =
+          tone === "relay" || tone === "felt" || tone === "prism" ? 1 : 0.16;
+        cancel = startTone(MESSAGE_RINGS[tone], level * scale, false);
         return;
       }
       if (!tone.startsWith("data:audio/") || !window.AudioContext)
@@ -377,7 +395,7 @@ export function createMessageAlert() {
         cached = { tone, buffer };
         const source = ctx.createBufferSource();
         source.buffer = buffer;
-        source.connect(master(ctx, 0.55));
+        source.connect(master(ctx, 0.55 * scale));
         source.onended = close;
         source.start(0, 0, 3);
       };
@@ -389,4 +407,43 @@ export function createMessageAlert() {
       });
     },
   };
+}
+
+type ActionSound = "send" | "ready" | "retry" | "linked";
+let currentAction:
+  { play: (action: ActionSound) => void; stop: () => void } | undefined;
+
+/** Bind foreground feedback to the current chat runtime, never to a queued retry. */
+export function bindActionSounds(allowed: (action: ActionSound) => boolean) {
+  let cancel: (() => void) | undefined;
+  let last = -Infinity;
+  const stop = () => {
+    cancel?.();
+    cancel = undefined;
+  };
+  let previous: ActionSound | undefined;
+  const play = (action: ActionSound) => {
+    if (!allowed(action)) return;
+    const now = performance.now();
+    // Allow a failure to interrupt success, but never sound a whole failed batch.
+    if (now - last < 350 && (action !== "retry" || previous === "retry"))
+      return;
+    previous = action;
+    last = now;
+    stop();
+    cancel = startTone(meshSounds[action], 1, false);
+  };
+  currentAction?.stop();
+  currentAction = { play, stop };
+  return {
+    stop,
+    release() {
+      if (currentAction?.play === play) currentAction = undefined;
+      stop();
+    },
+  };
+}
+
+export function playActionSound(action: ActionSound) {
+  currentAction?.play(action);
 }

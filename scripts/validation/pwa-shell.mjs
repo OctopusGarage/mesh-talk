@@ -1,0 +1,438 @@
+import { capturePhone } from "./pwa-capture.mjs";
+import assert from "node:assert/strict";
+
+async function pinch(page) {
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    for (let i = 0; i < 12; i++) {
+      const touchPoints = [
+        { x: 160 - i * 10, y: 315, id: 1 },
+        { x: 230 + i * 10, y: 315, id: 2 },
+      ];
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: i ? "touchMove" : "touchStart",
+        touchPoints,
+      });
+    }
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [],
+    });
+    return await page.evaluate(async () => {
+      await new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      );
+      return visualViewport.scale;
+    });
+  } finally {
+    await cdp.detach();
+  }
+}
+
+// An emulated display mode is not evidence of an OS installation.
+export async function verifyShell(browser, options, origin, useWebKit) {
+  const home = origin + "/mesh-talk/pwa/";
+  for (const standalone of [true, false]) {
+    const context = await browser.newContext({
+      ...options,
+      isMobile: true,
+      hasTouch: true,
+      viewport: { width: 390, height: 844 },
+    });
+    try {
+      await context.addInitScript((value) => {
+        Object.defineProperty(navigator, "standalone", { value });
+        Object.defineProperty(navigator, "share", {
+          value: async (payload) => {
+            window.shared = payload.url;
+            throw new DOMException("cancel", "AbortError");
+          },
+        });
+        Object.defineProperty(navigator, "clipboard", {
+          value: {
+            writeText: async () => {
+              throw Error("denied");
+            },
+          },
+        });
+      }, standalone);
+      const page = await context.newPage();
+      page.setDefaultTimeout(8000);
+      await page.addInitScript(() => {
+        window.measurements = {};
+        for (const type of [
+          "largest-contentful-paint",
+          "event",
+          "layout-shift",
+          "longtask",
+        ]) {
+          if (!PerformanceObserver.supportedEntryTypes.includes(type)) continue;
+          window.measurements[type] = 0;
+          new PerformanceObserver((list) => {
+            for (const entry of list.getEntries()) {
+              const data = window.measurements;
+              if (type === "layout-shift") {
+                if (!entry.hadRecentInput) data[type] += entry.value;
+              } else if (type === "event") {
+                if (entry.interactionId && entry.duration > data.event) {
+                  data.event = entry.duration;
+                  data.slowestInteraction = {
+                    type: entry.name,
+                    element: entry.target?.tagName,
+                    startMs: Math.round(entry.startTime),
+                    inputMs: Math.round(entry.processingStart - entry.startTime),
+                    handlerMs: Math.round(
+                      entry.processingEnd - entry.processingStart,
+                    ),
+                  };
+                }
+              } else
+                data[type] = Math.max(
+                  data[type],
+                  type === "largest-contentful-paint"
+                    ? entry.startTime
+                    : entry.duration,
+                );
+            }
+          }).observe({
+            type,
+            buffered: true,
+            ...(type === "event" ? { durationThreshold: 16 } : {}),
+          });
+        }
+      });
+      await page.goto(home);
+      await page.locator("#scan").waitFor();
+      assert.equal(await page.locator("#install-tip").isHidden(), standalone);
+      const guards = await page.evaluate(() => {
+        const el = document.querySelector("#link");
+        const test = (event) => !el.dispatchEvent(event);
+        const init = { bubbles: true, cancelable: true };
+        const result = ["gesturestart", "gesturechange", "gestureend"].map(
+          (type) => test(new Event(type, init)),
+        );
+        result.push(test(new WheelEvent("wheel", { ...init, ctrlKey: true })));
+        for (const key of ["+", "-", "0", "="])
+          for (const modifier of ["metaKey", "ctrlKey"])
+            result.push(
+              test(
+                new KeyboardEvent("keydown", {
+                  ...init,
+                  key,
+                  [modifier]: true,
+                }),
+              ),
+            );
+        const move = (n) =>
+          test(
+            Object.assign(new Event("touchmove", init), { touches: Array(n) }),
+          );
+        result.push(move(2));
+        return {
+          zoom: result,
+          ordinary: [
+            move(1),
+            test(new WheelEvent("wheel", init)),
+            test(
+              new KeyboardEvent("keydown", {
+                ...init,
+                metaKey: true,
+                key: "c",
+              }),
+            ),
+          ],
+        };
+      });
+      assert.ok(guards.zoom.every((blocked) => blocked === standalone));
+      assert.ok(guards.ordinary.every((blocked) => !blocked));
+      const title = page.locator("#link h1:visible");
+      await capturePhone(page, standalone ? "installed-home" : "browser-home");
+      await title.dblclick();
+      if (!useWebKit) {
+        const cdp = await context.newCDPSession(page);
+        const box = await title.boundingBox();
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchStart",
+          touchPoints: [{ x: box.x + 18, y: box.y + 16 }],
+        });
+        await page.waitForTimeout(650); // Deliberate long press.
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchEnd",
+          touchPoints: [],
+        });
+        await cdp.detach();
+      }
+      assert.equal(await page.evaluate(() => getSelection().toString()), "");
+      assert.equal(
+        await page.locator("#brand").evaluate((img) => img.draggable),
+        false,
+      );
+      if (standalone) {
+        await title.tap();
+        await title.tap();
+        assert.equal(await page.evaluate(() => visualViewport.scale), 1);
+      } else {
+        await page.locator("#install-tip summary").click();
+        await page.evaluate(() => {
+          const event = new Event("beforeinstallprompt", { cancelable: true });
+          Object.assign(event, {
+            prompt: async () => {},
+            userChoice: Promise.resolve({ outcome: "dismissed" }),
+          });
+          window.dispatchEvent(event);
+        });
+        await page.locator("#install").click();
+        assert.ok(await page.locator("#install").isHidden());
+        for (const outcome of ["failed", "accepted"]) {
+          await page.evaluate((result) => {
+            const event = new Event("beforeinstallprompt", {
+              cancelable: true,
+            });
+            Object.assign(event, {
+              prompt: async () => {
+                if (result === "failed") throw Error("unavailable");
+              },
+              userChoice: Promise.resolve({ outcome: result }),
+            });
+            window.dispatchEvent(event);
+          }, outcome);
+          await page.locator("#install").click();
+          await page
+            .getByText(
+              outcome === "failed"
+                ? "Use the browser menu to install."
+                : "Open the installed app to link.",
+              { exact: true },
+            )
+            .waitFor();
+          assert.ok(await page.locator("#install").isHidden());
+        }
+        await page.evaluate(() => {
+          window.dispatchEvent(new Event("appinstalled"));
+          window.dispatchEvent(
+            new Event("beforeinstallprompt", { cancelable: true }),
+          );
+        });
+        assert.ok(await page.locator("#install").isHidden());
+        assert.ok(await page.locator("#scan").isVisible());
+      }
+      const hint = page.locator("#contact-hint");
+      assert.equal(
+        await hint.evaluate((el) => {
+          const style = getComputedStyle(el);
+          return style.userSelect || style.webkitUserSelect;
+        }),
+        "none",
+        "Saved contact status must not expose selection handles",
+      );
+      await page.locator("#settings").click();
+      assert.equal(await page.locator("#large-text, #text-switch").count(), 0);
+      const initialSize = await page.evaluate(() => {
+        localStorage.setItem("mesh-talk.large-text", "1");
+        return getComputedStyle(document.documentElement).fontSize;
+      });
+      await page.locator("#public-link summary").click();
+      await page.locator("#share-home").click();
+      assert.equal(await page.evaluate(() => window.shared), home);
+      assert.equal(await page.locator("#share-feedback").textContent(), "");
+      await page.locator("#copy-home").click();
+      assert.equal(
+        await page
+          .locator("#public-address")
+          .evaluate((el) => el.value.slice(el.selectionStart, el.selectionEnd)),
+        home,
+      );
+      if (standalone) await capturePhone(page, "public-sharing");
+      assert.ok(
+        await page.locator("#install-qr").isHidden(),
+        "Never show a different deployment's code",
+      );
+      if (!standalone) {
+        await page.addScriptTag({ url: home + "jsqr.js" });
+        for (const [asset, url] of [
+          [
+            "install-dev.svg",
+            "https://mesh-talk-pwa-uat-ebf2db82.kingson4wu.workers.dev/mesh-talk/pwa/",
+          ],
+          ["install.svg", "https://octopusgarage.github.io/mesh-talk/pwa/"],
+        ]) {
+          const decoded = await page.evaluate(async (file) => {
+            const image = new Image();
+            image.src = "./" + file;
+            await image.decode();
+            const canvas = document.createElement("canvas");
+            canvas.width = canvas.height = 270;
+            const ctx = canvas.getContext("2d");
+            ctx.drawImage(image, 0, 0);
+            const pixels = ctx.getImageData(0, 0, 270, 270);
+            const qr = window.jsQR(pixels.data, 270, 270);
+            const modules = 17 + 4 * qr.version;
+            const border = Math.floor((270 * 4) / (modules + 8));
+            for (let i = 0; i < 270; i++)
+              for (let j = 0; j < 270; j++) {
+                if (Math.min(i, j, 269 - i, 269 - j) >= border) continue;
+                const off = 4 * (i * 270 + j);
+                if (pixels.data[off] !== 255 || pixels.data[off + 3] !== 255)
+                  throw Error("Installation QR margin");
+              }
+            return qr.data;
+          }, asset);
+          assert.equal(decoded, url);
+        }
+        console.log("Passed both public install codes and margins.");
+      }
+      await page.locator("#close").click();
+      await page.waitForFunction(() => !history.state?.view);
+      assert.equal(
+        await page.evaluate(() => document.activeElement.id),
+        "settings",
+      );
+      const metrics = await page.evaluate(() => window.measurements);
+      console.log(
+        "Lab launch and controls",
+        standalone ? "installed simulation" : "browser",
+        JSON.stringify(metrics),
+      );
+      if ("layout-shift" in metrics) assert.ok(metrics["layout-shift"] <= 0.1);
+      if ("event" in metrics) assert.ok(metrics.event <= 200);
+      if (!useWebKit && standalone) {
+        await verifyPrivatePush(page, home);
+        await page.emulateMedia({
+          forcedColors: "active",
+          reducedMotion: "reduce",
+        });
+        await page.locator("#scan").focus();
+        await page.keyboard.press("Tab");
+        await page.keyboard.press("Shift+Tab");
+        assert.ok(
+          await page
+            .locator("#scan")
+            .evaluate((node) => document.activeElement === node),
+        );
+        await capturePhone(page, "high-contrast");
+        await page.emulateMedia({
+          forcedColors: "none",
+          reducedMotion: "no-preference",
+        });
+      }
+      await page.reload();
+      await page.locator("#scan").waitFor();
+      assert.equal(
+        await page.evaluate(
+          () => getComputedStyle(document.documentElement).fontSize,
+        ),
+        initialSize,
+      );
+      await page.addStyleTag({ content: ":root { font-size:120% }" });
+      await page.setViewportSize({ width: 667, height: 320 });
+      await page.locator("#manual summary").click();
+      const input = page.locator("#invitation");
+      await input.fill("one two");
+      await input.evaluate((el) => el.setSelectionRange(4, 7));
+      await page.keyboard.insertText("three");
+      assert.equal(await input.inputValue(), "one three");
+      await page.locator("#pair button").scrollIntoViewIfNeeded();
+      assert.ok(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      );
+      if (standalone) await capturePhone(page, "large-landscape");
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.reload();
+      await page.locator("#scan").waitFor();
+      if (!useWebKit) {
+        const scale = await pinch(page);
+        assert.ok(
+          standalone ? scale === 1 : scale > 1,
+          "unexpected pinch scale " + scale,
+        );
+        console.log(
+          "Chromium pinch scale",
+          standalone ? "installed simulation" : "browser",
+          scale,
+        );
+      }
+    } finally {
+      await context.close();
+    }
+  }
+  console.log(
+    "Passed display mode guards, input selection, installation dismissal, public sharing and legacy text preference removal.",
+    browser.version(),
+  );
+}
+
+// Dispatch to the installed worker. Keep OS notifications and new windows off
+// the developer's desktop and observe only the arguments at those boundaries.
+export async function verifyPrivatePush(page, home) {
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+  const url = await page.evaluate(
+    () => navigator.serviceWorker.controller.scriptURL,
+  );
+  const worker = page
+    .context()
+    .serviceWorkers()
+    .find((w) => w.url() === url);
+  assert.ok(worker);
+  const token = "ab".repeat(16);
+  const result = await worker.evaluate(async (token) => {
+    const shown = [],
+      opened = [];
+    let closed = 0;
+    async function dispatch(event) {
+      const pending = [];
+      event.waitUntil = (promise) => pending.push(promise);
+      self.dispatchEvent(event);
+      await Promise.all(pending);
+    }
+    self.registration.showNotification = async (title, options) => {
+      shown.push({ title, ...options });
+    };
+    self.clients.openWindow = async (url) => opened.push(url);
+    self.navigator.setAppBadge = async () => {
+      throw Error("badge unavailable");
+    };
+    try {
+      for (const data of [
+        "{",
+        '{"token":"bad"}',
+        JSON.stringify({
+          token,
+          body: "private text",
+          sender: "private sender",
+        }),
+      ]) {
+        await dispatch(new PushEvent("push", { data }));
+      }
+      for (const data of [{ token: "../other" }, shown[0]?.data]) {
+        const click = new ExtendableEvent("notificationclick");
+        Object.defineProperty(click, "notification", {
+          value: { data, close: () => closed++ },
+        });
+        await dispatch(click);
+      }
+      return { shown, opened, closed };
+    } finally {
+      delete self.registration.showNotification;
+      delete self.clients.openWindow;
+      delete self.navigator.setAppBadge;
+    }
+  }, token);
+  assert.deepEqual(result, {
+    shown: [
+      {
+        title: "Mesh Talk",
+        body: "New mailbox activity",
+        icon: home + "icon-192.png",
+        tag: token,
+        data: { token },
+      },
+    ],
+    opened: [home + "#alert=" + token],
+    closed: 2,
+  });
+  console.log(
+    "Installed worker rejected malformed pushes and opened only the opaque mailbox alert.",
+  );
+}

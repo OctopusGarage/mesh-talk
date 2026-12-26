@@ -202,6 +202,7 @@ jobs:
       - name: Run validated serial shard and export partial coverage
         if: ${{ steps.scope.outputs.full == 'true' && inputs.verified_source == '' }}
         env:
+          RUSTUP_TOOLCHAIN: ${{ needs.build.outputs.rust }}
           MESH_WINDOWS_PRODUCER_ATTEMPT: ${{ needs.build.outputs.producer_attempt }}
           CARGO_NET_OFFLINE: 'true'
           # Collect every selected case so one failure does not hide later defects.

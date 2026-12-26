@@ -16,11 +16,13 @@ use std::sync::{
 };
 
 mod author;
+mod carry;
 pub(super) mod favorites;
 mod media;
 pub(in crate::node) mod moments;
 mod reader;
 mod replica;
+mod workspace;
 pub use replica::NearbyConflict;
 mod signing;
 pub(super) use signing::{attest_account_original, verify_forum_body};
@@ -28,13 +30,7 @@ pub(super) use signing::{attest_account_original, verify_forum_body};
 mod tests;
 
 type Result<T> = std::result::Result<T, LogError>;
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ForumSharingScope {
-    Off,
-    Lan,
-    AllEligible,
-}
+pub use super::direct_service::DirectScope as ForumSharingScope;
 
 pub(crate) struct ForumStore {
     storage: Arc<ProfileStorage>,
@@ -45,6 +41,8 @@ pub(crate) struct ForumStore {
 
 #[derive(Debug, Clone)]
 pub struct ForumEntry {
+    pub carrier: Option<String>,
+    pub carry: Option<bool>,
     pub markdown: bool,
     pub summary: ForumSummary,
     pub owned: bool,
@@ -94,6 +92,7 @@ impl ForumStore {
             }
             reader::migrate_authors(tx)?;
             media::initialize(tx)?;
+            workspace::initialize(tx)?;
             Ok(())
         })?;
         self.ready.store(true, Ordering::Release);

@@ -50,6 +50,27 @@
     <script src="network-flow.js" defer></script>
   </head>
   <body>
+    <svg class="art-library" width="0" height="0" aria-hidden="true">
+      <symbol id="fox" viewBox="0 0 64 64">
+        <circle cx="32" cy="32" r="32" fill="#ffdbb1"/>
+        <path fill="#cb5629" d="M8 32 7 6l19 12h12L57 6l-1 26 5 10-29 16L3 42Z"/>
+        <path fill="#ff9249" d="M8 32Q32 0 56 32l-4 12-20 12L9 44Z"/>
+        <path fill="#fffae7" d="M4 39q16-3 28 10 12-13 28-10-27 39-56 0"/>
+        <path fill="#432b38" d="M28 46h8l-4 5Z"/><g fill="#432b38"><circle cx="21" cy="35" r="3"/><circle cx="43" cy="35" r="3"/></g>
+      </symbol>
+      <symbol id="owl" viewBox="0 0 64 64">
+        <circle cx="32" cy="32" r="32" fill="#a1e5df"/>
+        <path fill="#43528e" d="M8 43 6 9l17 8h18L58 9l-2 34Q32 80 8 43Z"/>
+        <g fill="#fffbe4"><circle cx="21" cy="33" r="13"/><circle cx="43" cy="33" r="13"/></g>
+        <g fill="#162341"><circle cx="22" cy="33" r="6"/><circle cx="42" cy="33" r="6"/></g>
+        <path fill="#ffc150" d="M26 42h12l-6 9Z"/>
+      </symbol>
+      <symbol id="sun" viewBox="0 0 64 64">
+        <path fill="#ffb524" d="m32 0 7 11 13-5-1 14 13 4-9 10 8 12-14 2v14l-17-7-15 7-2-14-14-2 8-12-9-10 13-4-1-14 13 5Z"/>
+        <circle cx="32" cy="33" r="21" fill="#ffe782"/>
+        <path d="M21 29v3m22-3v3M26 39q6 7 12 0" stroke="#75331a" fill="none" stroke-width="4" stroke-linecap="round"/>
+      </symbol>
+    </svg>
     <a class="skip" href="#top">Skip to content</a>
     <!-- ===== nav ===== -->
     <header class="nav">
@@ -96,18 +117,26 @@
         >
           <a href="#tour">Tour</a>
           <a href="#features">Features</a>
-          <a href="#download">Download</a>
           <a href="#marketplace">Marketplace</a>
-          <a href="#faq">FAQ</a>
-          <a href="help/index.html">User guide</a>
-          <a href="architecture/index.html">Architecture</a>
-          <a hreflang="en" href="blog/">Blog</a>
+          <details class="resources">
+            <summary>Resources</summary>
+            <div>
+              <a href="#faq">FAQ</a>
+              <a href="help/index.html">User guide</a>
+              <a href="architecture/index.html">Architecture</a>
+              <a hreflang="en" href="blog/">Blog</a>
+              <a href="reference/changelog.html">Releases</a>
+            </div>
+          </details>
           <a
             class="nav__github"
             href="https://github.com/OctopusGarage/mesh-talk"
             >GitHub <span aria-hidden="true">↗</span></a
           >
+          <a class="nav-download" href="#download">Download</a>
         </nav>
+        <button class="appearance" type="button" hidden aria-label="Appearance" title="Appearance">☾</button>
+        <a class="quick-download" href="#download" aria-label="Download">↓</a>
         <label class="language-control" hidden
           ><span class="sr-only">Language</span
           ><select id="site-language" aria-label="Language">
@@ -129,65 +158,309 @@
       <section class="hero" aria-label="Mesh-Talk">
         <div class="wrap hero__in">
           <div class="hero__copy">
+            <div class="hero-mark" aria-hidden="true"><svg viewBox="0 0 32 32" aria-hidden="true">
+            <g stroke="currentColor" stroke-width="1.4" fill="currentColor">
+              <line x1="9" y1="10" x2="23" y2="9" stroke-opacity=".5" />
+              <line x1="9" y1="10" x2="15" y2="23" stroke-opacity=".5" />
+              <line x1="23" y1="9" x2="15" y2="23" stroke-opacity=".5" />
+              <line x1="23" y1="9" x2="24" y2="22" stroke-opacity=".5" />
+              <circle cx="9" cy="10" r="2.6" />
+              <circle cx="23" cy="9" r="2.6" />
+              <circle cx="15" cy="23" r="2.6" />
+              <circle cx="24" cy="22" r="2.2" fill="currentColor" />
+            </g>
+          </svg>Mesh-Talk</div>
             <h1>Serverless LAN chat <br /><span>Decentralized. Encrypted.</span></h1>
             <p class="hero__sub">
-              Mesh-Talk is an open-source, decentralized LAN messenger for macOS, Windows and Linux. Send end-to-end encrypted direct messages, group chats and files on a reachable LAN without internet or a central server. Connect across subnets and offices through existing routes.
+              Mesh-Talk is an open-source, decentralized LAN messenger for macOS, Windows and Linux. Chat without a central server, even when the internet goes down.
             </p>
             <div class="hero__cta">
-              <a class="btn btn--primary" data-download-primary href="#download"
-                >Get Mesh-Talk <span aria-hidden="true">↗</span></a
-              >
+              <div class="package-action">
+                <a class="btn btn--primary" data-download-primary href="#download">Get Mesh-Talk</a>
+                <small class="package-summary" role="status" id="hero-package" hidden></small>
+              </div>
               <a class="btn btn--ghost" href="#tour"
                 >Explore the app <span aria-hidden="true">↓</span></a
               >
             </div>
+
             <a class="other-platforms" href="#download"
               >Other platforms and architectures</a
             >
           </div>
+          <div class="duet">
+            <div class="chat-window dawn"><span class="window-content" aria-hidden="true" lang="en">
+              <span class="chat-head"><svg class="portrait" viewBox="0 0 64 64"><use href="#fox"/></svg>Maya Chen<i></i></span>
+              <svg class="landscape" viewBox="0 0 260 330">
+                <circle cx="187" cy="83" r="32" fill="#ffefc0"/>
+                <path fill="#a3bec1" d="M0 114 60 71 116 122 148 102 226 149 260 131V330H0Z"/>
+                <path fill="#f9f5e7" d="m26 95 34-24 38 35-33-17-3 8-8-12Z"/>
+                <path fill="#77a4aa" d="M0 126 86 161 200 122 260 104V330H0Z"/>
+                <path fill="#568489" d="M0 140 143 191 260 178V330H0Z"/>
+                <path fill="#b7dcda" d="M0 188H260V330H0Z"/>
+                <path fill="#f9ead6" d="m115 203 133-5-32 7 22 5-89 6 43-9Z"/>
+              </svg>
+              <span class="chat-lines">
+                <span class="bubble outgoing">Found a new trail!</span>
+                <span class="typing">•••</span><span class="bubble">Send me the route?</span>
+                <span class="bubble outgoing file-card"><i>GPX</i><b>Alpine loop.gpx</b><small>84 KB</small><em class="transfer"></em></span>
+              </span>
+              <span class="chat-input">＋　Message Maya<i>➤</i></span>
+            </span>
+              <a href="screenshots/tour-messages.mp4" data-tour="messages" aria-label="Text, voice &amp; video messages"></a>
+            </div>
+            <div class="chat-window dusk"><span class="window-content" aria-hidden="true" lang="en">
+              <span class="chat-head"><svg class="portrait" viewBox="0 0 64 64"><use href="#owl"/></svg>June Lee<i></i></span>
+              <svg class="landscape" viewBox="0 0 260 330">
+                <path fill="#f9edda" d="M74 67a23 23 0 1 0 26 30A26 26 0 0 1 74 67"/>
+                <path stroke="#deefff" stroke-width="2.5" stroke-linecap="round" d="M34 84h0m117-12h0m-18 42h0m67-26h0m27 30h0M53 137h0"/>
+                <path fill="#47518b" d="M0 190 65 132 122 177 194 104 260 172V330H0Z"/>
+                <path fill="#888dcc" d="m158 140 36-36 33 34-30-15-7 10-4-9Z"/>
+                <path fill="#26355d" d="M0 145 154 206 260 159V330H0Z"/>
+                <path fill="#142b49" d="M0 185 89 220 260 193V330H0Z"/>
+              </svg>
+              <span class="chat-lines">
+                <span class="bubble file-card"><i>GPX</i><b>Alpine loop.gpx</b><small>84 KB　✓</small></span>
+                <span class="bubble outgoing audio-note">▶ <svg viewBox="0 0 76 20"><path d="M2 8v4m5-8v12m5-9v6m5-10v14m5-16v18m5-14v10m5-7v4m5-8v12m5-13v14m5-10v6m5-8v10m5-13v16m5-11v6m5-8v10m5-6v2"/></svg> 0:06</span>
+                <span class="bubble">Sunrise it is! ☀️</span>
+              </span>
+              <span class="chat-input">＋　Message June<i>➤</i></span>
+            </span>
+              <a href="screenshots/tour-files.mp4" data-tour="files" aria-label="Files &amp; folders in DMs and groups"></a>
+            </div>
+          </div>
         </div>
+        <p class="wrap hero__details">
+          <strong>Direct messages, group chats and file transfers are end-to-end encrypted by default.</strong>
+          <span>Devices must be able to reach each other on the LAN. Across subnets or offices, Mesh-Talk uses existing network routes.</span>
+        </p>
       </section>
       <section class="product-tour wrap" id="tour" aria-labelledby="tour-title">
         <h2 class="sr-only" id="tour-title">A closer look at Mesh-Talk</h2>
-        <figure class="product-preview">
-          <div id="preview-panel">
-            <a
-              href="screenshots/app-conversations@2x.webp"
-              class="preview-link"
-              aria-label="Enlarge app preview"
-              data-zoom
-            >
-              <img
-                id="preview-image"
-                src="screenshots/app-conversations.webp"
-                srcset="
-                  screenshots/app-conversations.webp    1280w,
-                  screenshots/app-conversations@2x.webp 2560w
-                "
-                sizes="(max-width: 400px) calc(100vw - 40px), (max-width: 960px) 90vw, (max-width: 1200px) calc(100vw - 96px), 1104px"
-                width="1280"
-                height="800"
-                fetchpriority="high"
-                alt="Mesh-Talk desktop app with encrypted group conversations and a device roster. Demo data."
-              />
-              <span class="preview-enlarge" aria-hidden="true"
-                >View full size ↗</span
-              >
-            </a>
+        <div class="reel">
+          <div class="reel-bar" hidden>
+            <button type="button" aria-label="Previous video">←</button>
+            <div aria-live="polite" aria-atomic="true">
+              <small></small>
+              <strong></strong>
+              <p class="clip-story"></p>
+            </div>
+            <button type="button" aria-label="Next video">→</button>
           </div>
-          <figcaption>
-            <p id="preview-caption">
-              Group chat and contacts
-              <span>Demo data</span>
-            </p>
-          </figcaption>
-        </figure>
+          <div class="panel-focus" hidden>
+            <button type="button" aria-pressed="true">All views</button>
+            <button type="button">1</button>
+            <button type="button">2</button>
+            <button type="button">3</button>
+          </div>
+          <div class="tour-clips">
+            <div class="reel-slide">
+              <a href="screenshots/tour-overview.mp4">
+                <img src="screenshots/tour-overview.webp" width="1280" height="800" alt="" draggable="false" />
+                <span id="reel-overview">Watch the tour</span>
+              </a>
+            </div>
+            <div class="reel-slide">
+              <a id="tour-messages" href="screenshots/tour-messages.mp4">
+                <img src="screenshots/tour-messages.webp" width="1280" height="800" alt="" draggable="false" />
+                <span id="reel-messages">Text, voice &amp; video messages</span>
+              </a>
+            </div>
+            <div class="reel-slide">
+              <a href="screenshots/tour-calls.mp4">
+                <img src="screenshots/tour-calls.webp" width="1280" height="800" alt="" draggable="false" />
+                <span id="reel-calls">Voice, video &amp; group calls</span>
+              </a>
+            </div>
+            <div class="reel-slide">
+              <a href="screenshots/tour-capture.mp4">
+                <img src="screenshots/tour-capture.webp" width="1280" height="800" alt="" draggable="false" />
+                <span id="reel-capture">Capture, annotate &amp; send</span>
+              </a>
+            </div>
+            <div class="reel-slide">
+              <a href="screenshots/tour-files.mp4">
+                <img src="screenshots/tour-files.webp" width="1280" height="800" alt="" draggable="false" />
+                <span id="reel-files">Files &amp; folders in DMs and groups</span>
+              </a>
+            </div>
+            <div class="reel-slide">
+              <a id="tour-devices" href="screenshots/tour-devices.mp4">
+                <img src="screenshots/tour-devices.webp" width="1280" height="800" alt="" draggable="false" />
+                <span id="reel-devices">Message yourself across devices</span>
+              </a>
+            </div>
+            <div class="reel-slide">
+              <a id="tour-offline" href="screenshots/tour-offline.mp4">
+                <img src="screenshots/tour-offline.webp" width="1280" height="800" alt="" draggable="false" />
+                <span id="reel-offline">Offline group delivery via a post office</span>
+              </a>
+            </div>
+            <div class="reel-slide">
+              <a href="screenshots/tour-privacy.mp4">
+                <img src="screenshots/tour-privacy.webp" width="1280" height="800" alt="" draggable="false" />
+                <span id="reel-privacy">Protected &amp; expiring messages</span>
+              </a>
+            </div>
+            <div class="reel-slide">
+              <a href="screenshots/tour-temporary.mp4">
+                <img src="screenshots/tour-temporary.webp" width="1280" height="800" alt="" draggable="false" />
+                <span id="reel-temporary">Temporary chats</span>
+              </a>
+            </div>
+            <div class="reel-slide">
+              <a href="screenshots/tour-agents.mp4">
+                <img src="screenshots/tour-agents.webp" width="1280" height="800" alt="" draggable="false" />
+                <span id="reel-agents">AI assistant updates</span>
+              </a>
+            </div>
+            <div class="reel-slide">
+              <a href="screenshots/tour-style.mp4">
+                <img src="screenshots/tour-style.webp" width="1280" height="800" alt="" draggable="false" />
+                <span id="reel-style">Themes, avatars &amp; stickers</span>
+              </a>
+            </div>
+          </div>
+          <div class="reel-strip" hidden></div>
+          <div class="reel-note">
+            <span>Demo data</span>
+            <div class="scenes"></div>
+            <div class="reel-tools" hidden>
+              <button type="button" class="motion-toggle">Play</button>
+              <button type="button" class="expand-clip">Full screen</button>
+            </div>
+          </div>
+        </div>
         <p class="product-principles">
-          No central server required
-          <span aria-hidden="true">/</span> End-to-end encrypted
-          <span aria-hidden="true">/</span> Open source
+          <a href="#intro-title"><b>No central server required</b></a>
+          <a href="#security"><b>End-to-end encrypted</b></a>
+          <a href="https://github.com/OctopusGarage/mesh-talk"><b>Open source</b><span translate="no"> · MIT</span></a>
+          <a href="architecture/index.html" translate="no">Rust + Tauri</a>
+          <a href="#download" translate="no">macOS · Windows · Linux</a>
         </p>
       </section>
+      <section class="section features-section" id="features">
+        <div class="wrap">
+          <div class="section__head">
+            <h2>Messaging and desktop features</h2>
+          </div>
+          <div class="workflows">
+            <a href="screenshots/tour-overview.mp4" data-tour="overview"><img loading="lazy" width="1280" height="800" alt="" src="screenshots/tour-overview.webp" /><span>Chat without internet</span><span aria-hidden="true">↗</span></a>
+            <a href="screenshots/tour-files.mp4" data-tour="files/group"><img loading="lazy" width="1280" height="800" alt="" src="screenshots/tour-files.webp" /><span>Share a folder with your team</span><span aria-hidden="true">↗</span></a>
+            <a href="screenshots/tour-devices.mp4" data-tour="devices/reconnect"><img loading="lazy" width="1280" height="800" alt="" src="screenshots/tour-devices.webp" /><span>Continue on another device</span><span aria-hidden="true">↗</span></a>
+            <a href="screenshots/tour-offline.mp4" data-tour="offline/reconnect"><img loading="lazy" width="1280" height="800" alt="" src="screenshots/tour-offline.webp" /><span>Catch up after reconnecting</span><span aria-hidden="true">↗</span></a>
+          </div>
+          <details class="feature-guides">
+            <summary>Desktop features</summary>
+            <div class="caps">
+              <div class="cap">
+                <div class="cap-art" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 4h18v12H9l-6 5ZM7 9h10M7 12h6"/></svg><i translate="no">#design · @Maya</i></div>
+                <b>DMs and channels</b>
+                <p>
+                  One-to-one and group conversations with replies, reactions,
+                  mentions, and search.
+                </p>
+                <a class="cap-guide" href="help/channels.html"
+                  >Explore conversations <span aria-hidden="true">↗</span></a
+                >
+              </div>
+              <div class="cap">
+                <div class="cap-art" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 3h10l6 6v12H4ZM14 3v6h6M8 15h8m-4-4v8"/></svg><i translate="no">Trail.pdf  ✓</i></div>
+                <b>Encrypted files</b>
+                <p>
+                  Send media and files in encrypted chunks. Interrupted transfers
+                  can resume when an authorized source retains the content and
+                  receiving is approved.
+                </p>
+                <a class="cap-guide" href="help/send-files.html"
+                  >Understand file sharing <span aria-hidden="true">↗</span></a
+                >
+              </div>
+              <div class="cap">
+                <div class="cap-art" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M11 18H2V4h17v4M5 21h6m4-10h7v10h-7Z"/></svg><i translate="no">Mac ⇄ PC</i></div>
+                <b>Linked devices</b>
+                <p>
+                  Link certified devices to one account. Choose which history,
+                  file cards and attachment contents synchronize over reachable
+                  device-to-device paths.
+                </p>
+                <a class="cap-guide" href="help/link-devices.html"
+                  >Link your devices <span aria-hidden="true">↗</span></a
+                >
+              </div>
+              <div class="cap">
+                <div class="cap-art" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 13a9 9 0 1 0 3-8L3 8m0-6v6h6m3-1v6l4 2"/></svg><i translate="no">Backup.zip + 🔑</i></div>
+                <b>Manual backup</b>
+                <p>
+                  Export an encrypted backup with a separate recovery key for
+                  restoring an account.
+                </p>
+                <a class="cap-guide" href="help/backup.html"
+                  >Back up your account <span aria-hidden="true">↗</span></a
+                >
+              </div>
+              <div class="cap">
+                <div class="cap-art" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2 3 6v6q1 7 9 10 8-3 9-10V6ZM8 12l3 3 5-6"/></svg><i translate="no">••••••   0:05</i></div>
+                <b>Privacy choices</b>
+                <p>
+                  Choose notification, app lock, visibility, and local retention
+                  settings.
+                </p>
+                <a class="cap-guide" href="help/privacy.html"
+                  >Review privacy choices <span aria-hidden="true">↗</span></a
+                >
+              </div>
+              <div class="cap">
+                <div class="cap-art" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16v13H4ZM12 3v4M8 12v2m8-2v2M1 11v4m22-4v4"/></svg><i translate="no">@bot → #design</i></div>
+                <b>Bots and AI assistants</b>
+                <p>
+                  Send text or replies to approved chats through a local MCP server or desktop HTTP API. The assistant runs separately and cannot read chat history.
+                </p>
+                <a class="cap-guide" href="help/local-agent-access.html"
+                  >Connect an assistant <span aria-hidden="true">↗</span></a
+                >
+              </div>
+            </div>
+            <div class="scene-links">
+              <a href="screenshots/tour-calls.mp4" data-tour="calls/group">Group voice meeting</a>
+              <a href="screenshots/tour-privacy.mp4" data-tour="privacy/protected">Protected messages</a>
+              <a href="screenshots/tour-privacy.mp4" data-tour="privacy/expiry">Disappearing messages</a>
+              <a href="screenshots/tour-temporary.mp4" data-tour="temporary/new-message">Temporary chats</a>
+            </div>
+          </details>
+          <p>
+            <a href="help/about-mesh-talk.html#what-can-a-team-do-inside-a-conversation">More ways to use Mesh-Talk</a>
+          </p>
+        </div>
+      </section>
+
+      <section class="wrap sandbox" id="try-chat" hidden>
+        <div class="section__head">
+          <small>Local simulation</small>
+          <h2>Try a private chat</h2>
+          <p>Send a note, then open it on the other side. Nothing leaves this page.</p>
+        </div>
+        <div class="pair">
+          <form autocomplete="off">
+            <strong><svg aria-hidden="true"><use href="#fox"/></svg>Maya</strong>
+            <div class="sent" hidden><bdi translate="no"></bdi><span></span></div>
+            <input aria-label="Message" maxlength="100" required value="Meet at sunrise? ☀️" />
+            <div class="note-options">
+              <label><input name="delivery" type="radio" value="normal" /> <span>Normal</span></label>
+              <label><input name="delivery" type="radio" value="protected" /> <span>Protected</span></label>
+              <label><input name="delivery" type="radio" value="once" checked /> <span>View once</span></label>
+            </div>
+            <button class="btn btn--primary">Send</button>
+          </form>
+          <div class="recipient">
+            <strong><svg aria-hidden="true"><use href="#owl"/></svg>June</strong>
+            <output aria-live="polite"><span>Waiting for a message</span><bdi translate="no"></bdi></output>
+            <button class="btn btn--ghost" hidden>Open message</button>
+            <button class="text-link" type="button">Reset</button>
+          </div>
+        </div>
+      </section>
+
       <section class="section introduction" aria-labelledby="intro-title">
         <div class="wrap intro-layout">
           <div class="section__head">
@@ -200,174 +473,271 @@
             <a class="text-link" href="#how"
               >See how it connects <span aria-hidden="true">↗</span></a
             >
-          </div>
-          <figure class="network-proof" id="network-demo">
-            <svg
-              viewBox="0 0 480 340"
-              role="img"
-              aria-labelledby="network-title network-description"
-            >
-              <title id="network-title">
-                Independent local networks, connected by choice
-              </title>
-              <desc id="network-description">
-                Peers connect directly within each LAN. Optional trusted post
-                offices exchange encrypted events across an existing routed link
-                between sites.
-              </desc>
-              <rect
-                class="network-region"
-                x="6"
-                y="25"
-                width="204"
-                height="215"
-                rx="14"
-              />
-              <rect
-                class="network-region"
-                x="270"
-                y="25"
-                width="204"
-                height="215"
-                rx="14"
-              />
-              <text x="25" y="57">Local network</text>
-              <text x="290" y="57">Another site</text>
-              <path
-                class="network-edge"
-                d="M60 112H155 M60 112L108 194L155 112 M320 112H415 M320 112L368 194L415 112"
-              />
-              <path
-                class="network-bridge"
-                d="M108 194H368"
-                fill="none"
-                stroke="var(--signal)"
-                stroke-width="1.5"
-                stroke-dasharray="4 6"
-              />
-              <g class="network-traffic" aria-hidden="true">
-                <path id="flow-local" class="flow-guide" d="M60 112H155" />
-                <path id="flow-send" class="flow-guide" d="M60 112L108 194" />
-                <path id="flow-bridge" class="flow-guide" d="M108 194H368" />
-                <path
-                  id="flow-receive"
-                  class="flow-guide"
-                  d="M368 194L415 112"
-                />
-                <circle class="flow-packet" data-flow-packet="local" r="3.5" />
-                <circle class="flow-packet" data-flow-packet="send" r="3.5" />
-                <circle
-                  class="flow-packet flow-packet--tail"
-                  data-flow-packet="bridge-tail-2"
-                  r="2"
-                />
-                <circle
-                  class="flow-packet flow-packet--tail"
-                  data-flow-packet="bridge-tail-1"
-                  r="2.7"
-                />
-                <circle class="flow-packet" data-flow-packet="bridge" r="3.8" />
-                <circle
-                  class="flow-packet"
-                  data-flow-packet="receive"
-                  r="3.5"
-                />
-                <circle
-                  class="flow-arrival"
-                  data-flow-arrival="local"
-                  cx="155"
-                  cy="112"
-                  r="11"
-                />
-                <circle
-                  class="flow-arrival"
-                  data-flow-arrival="destination"
-                  cx="415"
-                  cy="112"
-                  r="11"
-                />
-                <rect
-                  class="flow-custody"
-                  data-flow-arrival="custody"
-                  x="90"
-                  y="176"
-                  width="36"
-                  height="36"
-                  rx="9"
-                />
-                <rect
-                  class="flow-custody"
-                  data-flow-arrival="forward"
-                  x="350"
-                  y="176"
-                  width="36"
-                  height="36"
-                  rx="9"
-                />
-              </g>
-              <circle class="network-peer" cx="60" cy="112" r="7" />
-              <circle class="network-peer" cx="155" cy="112" r="7" />
-              <circle class="network-peer" cx="320" cy="112" r="7" />
-              <circle class="network-peer" cx="415" cy="112" r="7" />
-              <text class="network-label" x="40" y="96">Peer A</text>
-              <text class="network-label" x="135" y="96">Peer B</text>
-              <text class="network-label" x="300" y="96">Peer C</text>
-              <text class="network-label" x="395" y="96">Peer D</text>
-              <rect
-                class="network-relay"
-                x="93"
-                y="179"
-                width="30"
-                height="30"
-                rx="6"
-              />
-              <rect
-                class="network-relay"
-                x="353"
-                y="179"
-                width="30"
-                height="30"
-                rx="6"
-              />
-              <text class="network-label" x="63" y="226">Post office</text>
-              <text class="network-label" x="323" y="226">Post office</text>
-              <text x="240" y="275" text-anchor="middle">
-                Existing routed connection
-              </text>
-              <text class="network-label" x="240" y="299" text-anchor="middle">
-                Direct locally. Encrypted between sites.
-              </text>
-            </svg>
-            <div class="flow-controls" hidden>
-              <span class="flow-explanation">Illustrative data flow</span>
-              <div>
-                <button type="button" data-flow-toggle>Pause data flow</button
-                ><button
-                  type="button"
-                  data-flow-replay
-                  aria-label="Replay data flow"
+            <figure class="product-preview">
+              <div id="preview-panel">
+                <a
+                  href="screenshots/app-conversations@2x.webp"
+                  class="preview-link"
+                  aria-label="Enlarge app preview"
+                  data-zoom
                 >
-                  <svg
-                    viewBox="0 0 24 24"
-                    aria-hidden="true"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="1.5"
+                  <img
+                    id="preview-image"
+                    src="screenshots/app-conversations.webp"
+                    srcset="
+                      screenshots/app-conversations.webp    1280w,
+                      screenshots/app-conversations@2x.webp 2560w
+                    "
+                    sizes="(max-width: 400px) calc(100vw - 40px), (max-width: 960px) 90vw, (max-width: 1200px) calc(100vw - 96px), 1104px"
+                    width="1280"
+                    height="800"
+                    loading="lazy"
+                    alt="Mesh-Talk desktop app with encrypted group conversations and a device roster. Demo data."
+                  />
+                  <span class="preview-enlarge" aria-hidden="true"
+                    >View full size ↗</span
                   >
-                    <path d="M3 10a9 9 0 1 1 2 8M3 4v6h6" /></svg
-                  ><span>Replay data flow</span>
-                </button>
+                </a>
               </div>
+              <figcaption>
+                <p id="preview-caption">
+                  Group chat and contacts
+                  <span>Demo data</span>
+                </p>
+              </figcaption>
+            </figure>
+          </div>
+          <div class="route-story">
+            <div class="routes" role="tablist" aria-label="Discovery, delivery and sync" hidden>
+              <button role="tab" id="path-recovery" aria-controls="recovery">Offline delivery</button>
+              <button role="tab" id="path-how" aria-controls="how">Same network</button>
+              <button role="tab" id="path-networks" aria-controls="networks">Across networks</button>
+              <button role="tab" id="path-devices" aria-controls="devices">My devices</button>
             </div>
-            <figcaption>
-              Illustrative topology. Post offices are optional; cross-site
-              communication requires reachable routes and explicit trust.
-            </figcaption>
-          </figure>
+            <figure class="network-proof" id="network-demo">
+              <svg
+                viewBox="0 0 480 340"
+                role="img"
+                aria-labelledby="network-title network-description"
+              >
+                <title id="network-title">
+                  Independent local networks, connected by choice
+                </title>
+                <desc id="network-description">
+                  Peers connect directly within each LAN. Optional trusted post
+                  offices exchange encrypted events across an existing routed link
+                  between sites.
+                </desc>
+                <g data-scene="networks">
+                  <rect
+                    class="network-region"
+                    x="6"
+                    y="25"
+                    width="204"
+                    height="215"
+                    rx="14"
+                  />
+                  <rect
+                    class="network-region"
+                    x="270"
+                    y="25"
+                    width="204"
+                    height="215"
+                    rx="14"
+                  />
+                  <text x="25" y="57">Local network</text>
+                  <text x="290" y="57">Another site</text>
+                  <path
+                    class="network-edge"
+                    d="M60 112H155 M60 112L108 194L155 112 M320 112H415 M320 112L368 194L415 112"
+                  />
+                  <path
+                    class="network-bridge"
+                    d="M108 194H368"
+                    fill="none"
+                    stroke="var(--signal)"
+                    stroke-width="1.5"
+                    stroke-dasharray="4 6"
+                  />
+                  <circle class="network-peer" cx="60" cy="112" r="7" />
+                  <circle class="network-peer" cx="155" cy="112" r="7" />
+                  <circle class="network-peer" cx="320" cy="112" r="7" />
+                  <circle class="network-peer" cx="415" cy="112" r="7" />
+                  <text class="network-label" x="40" y="96">Peer A</text>
+                  <text class="network-label" x="135" y="96">Peer B</text>
+                  <text class="network-label" x="300" y="96">Peer C</text>
+                  <text class="network-label" x="395" y="96">Peer D</text>
+                  <rect
+                    class="network-relay"
+                    x="93"
+                    y="179"
+                    width="30"
+                    height="30"
+                    rx="6"
+                  />
+                  <rect
+                    class="network-relay"
+                    x="353"
+                    y="179"
+                    width="30"
+                    height="30"
+                    rx="6"
+                  />
+                  <text class="network-label" x="63" y="226">Post office</text>
+                  <text class="network-label" x="323" y="226">Post office</text>
+                  <text x="240" y="275" text-anchor="middle">
+                    Existing routed connection
+                  </text>
+                  <text class="network-label" x="240" y="299" text-anchor="middle">
+                    Direct locally. Encrypted between sites.
+                  </text>
+                </g>
+                <g class="route-scene" data-scene="recovery" display="none">
+                  <path class="network-edge" d="M68 160H222L400 78M222 160L400 242" />
+                  <circle class="network-peer" cx="68" cy="160" r="13"/>
+                  <rect class="network-relay" x="195" y="133" width="54" height="54" rx="15"/>
+                  <path class="mail-symbol" d="M208 150h28v20h-28ZM208 150l14 11 14-11"/>
+                  <circle class="network-peer" cx="400" cy="78" r="13"/>
+                  <circle class="network-peer" cx="400" cy="242" r="13"/>
+                  <text x="68" y="206">Alice</text>
+                  <text x="222" y="221">Post office</text>
+                  <text x="400" y="123">Bob</text>
+                  <text x="400" y="287">Carol</text>
+                </g>
+                <g class="route-scene" data-scene="how" display="none">
+                  <rect class="network-region" x="16" y="16" width="448" height="308" rx="24"/>
+                  <text x="240" y="56">Local network</text>
+                  <path class="network-edge" d="M100 108H380V244H100ZM100 108L380 244M100 244L380 108"/>
+                  <circle class="network-peer" cx="100" cy="108" r="12"/>
+                  <circle class="network-peer" cx="380" cy="108" r="12"/>
+                  <circle class="network-peer" cx="100" cy="244" r="12"/>
+                  <circle class="network-peer" cx="380" cy="244" r="12"/>
+                  <text x="100" y="84">Peer A</text><text x="380" y="84">Peer B</text>
+                  <text x="100" y="288">Peer C</text><text x="380" y="288">Peer D</text>
+                </g>
+                <g class="route-scene" data-scene="devices" display="none">
+                  <text x="240" y="62">Linked devices</text>
+                  <path class="network-edge" d="M150 151H330M330 181H150"/>
+                  <g class="mail-symbol">
+                    <rect x="38" y="115" width="112" height="80" rx="8"/>
+                    <path d="M25 205h138M321 207h119"/>
+                    <rect x="330" y="112" width="108" height="86" rx="12"/>
+                  </g>
+                  <circle class="network-peer" cx="94" cy="155" r="10"/>
+                  <circle class="network-peer" cx="384" cy="155" r="10"/>
+                  <text x="94" y="269">Maya · Mac</text><text x="384" y="269">Maya · PC</text>
+                </g>
+                <g class="network-traffic" aria-hidden="true">
+                  <path id="flow-local" class="flow-guide" d="M60 112H155" />
+                  <path id="flow-send" class="flow-guide" d="M60 112L108 194" />
+                  <path id="flow-bridge" class="flow-guide" d="M108 194H368" />
+                  <path
+                    id="flow-receive"
+                    class="flow-guide"
+                    d="M368 194L415 112"
+                  />
+                  <circle class="flow-packet" data-flow-packet="local" r="3.5" />
+                  <circle class="flow-packet" data-flow-packet="send" r="3.5" />
+                  <circle
+                    class="flow-packet flow-packet--tail"
+                    data-flow-packet="bridge-tail-2"
+                    r="2"
+                  />
+                  <circle
+                    class="flow-packet flow-packet--tail"
+                    data-flow-packet="bridge-tail-1"
+                    r="2.7"
+                  />
+                  <circle class="flow-packet" data-flow-packet="bridge" r="3.8" />
+                  <circle
+                    class="flow-packet"
+                    data-flow-packet="receive"
+                    r="3.5"
+                  />
+                  <circle
+                    class="flow-arrival"
+                    data-flow-arrival="local"
+                    cx="155"
+                    cy="112"
+                    r="11"
+                  />
+                  <circle
+                    class="flow-arrival"
+                    data-flow-arrival="destination"
+                    cx="415"
+                    cy="112"
+                    r="11"
+                  />
+                  <rect
+                    class="flow-custody"
+                    data-flow-arrival="custody"
+                    x="90"
+                    y="176"
+                    width="36"
+                    height="36"
+                    rx="9"
+                  />
+                  <rect
+                    class="flow-custody"
+                    data-flow-arrival="forward"
+                    x="350"
+                    y="176"
+                    width="36"
+                    height="36"
+                    rx="9"
+                  />
+                </g>
+              </svg>
+              <div class="flow-controls" hidden>
+                <span class="flow-explanation">Illustrative data flow</span>
+                <div>
+                  <button type="button" data-flow-toggle>Pause data flow</button
+                  ><button
+                    type="button"
+                    data-flow-replay
+                    aria-label="Replay data flow"
+                  >
+                    <svg
+                      viewBox="0 0 24 24"
+                      aria-hidden="true"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.5"
+                    >
+                      <path d="M3 10a9 9 0 1 1 2 8M3 4v6h6" /></svg
+                    ><span>Replay data flow</span>
+                  </button>
+                </div>
+              </div>
+              <figcaption>
+                Illustrative topology. Post offices are optional; cross-site
+                communication requires reachable routes and explicit trust.
+              </figcaption>
+            </figure>
+          </div>
         </div>
       </section>
 
       <!-- ===== communication paths ===== -->
+      <div class="wrap route-compare">
+        <details>
+          <summary>Direct connection or post office?</summary>
+          <table>
+            <thead><tr><th scope="col">Features</th><th scope="col">Direct connection</th><th scope="col">Post office</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Same network</th><td>Yes</td><td>Yes</td></tr>
+              <tr><th scope="row">Internet required on a LAN</th><td>No</td><td>No</td></tr>
+              <tr><th scope="row">Relay storage for offline recipients</th><td>No</td><td>Yes</td></tr>
+              <tr><th scope="row">Linked devices</th><td>Yes</td><td>Yes</td></tr>
+              <tr><th scope="row">Relay setup</th><td>No</td><td>Yes</td></tr>
+              <tr><th scope="row">Calls need a live connection</th><td>Yes</td><td>Yes</td></tr>
+            </tbody>
+          </table>
+          <p>Reachable devices exchange messages directly. Group members can share retained copies.</p>
+          <p>An optional relay can hold encrypted copies for offline recipients. Storage is not delivery.</p>
+          <a href="help/post-offices.html">User guide</a>
+        </details>
+      </div>
       <section class="section" id="how">
         <div class="wrap">
           <div class="section__head">
@@ -467,12 +837,12 @@
             encrypted; calls need their own live signaling and media paths.
             Relays do not join IP subnets.
             <a
-              href="https://github.com/OctopusGarage/mesh-talk/blob/main/docs/network-design-reference.md"
+              href="reference/network-design-reference.html"
               >Read the communication architecture</a
             >
             and
             <a
-              href="https://github.com/OctopusGarage/mesh-talk/blob/main/docs/post-office-federation.md"
+              href="reference/post-office-federation.html"
               >federation setup</a
             >.
           </p>
@@ -480,6 +850,37 @@
       </section>
 
       <section class="section" id="recovery">
+        <div class="wrap">
+          <div class="delivery" hidden>
+            <div class="delivery-top">
+              <strong>Offline delivery</strong>
+              <small>Local simulation</small>
+              <span class="receipt-count"><span>Received</span> <b>0 / 2</b></span>
+            </div>
+            <p>In this simulation, group members accept transfers and share retained copies.</p>
+            <div class="peers">
+              <svg aria-hidden="true" class="flight-layer">
+                <defs>
+                  <g id="file-glyph">
+                    <circle r="17" fill="#a5e7d0" stroke="#153837" />
+                    <path d="M-6-8H2L6-4V8H-6ZM2-8V-4H6M-3 0H3M-3 4H2" fill="none" stroke="#153837" stroke-width="1.5"/>
+                  </g>
+                </defs>
+                <g class="flights"></g>
+              </svg>
+              <button aria-pressed="true"><b>Alice</b><span></span></button>
+              <button aria-pressed="true"><b>Post office</b><span></span></button>
+              <button aria-pressed="false"><b>Bob</b><span></span></button>
+              <button aria-pressed="false"><b>Carol</b><span></span></button>
+            </div>
+            <div class="delivery-actions">
+              <button class="btn btn--primary">Send file</button>
+              <button class="btn btn--ghost">Reset</button>
+              <output aria-live="polite"></output>
+            </div>
+            <a href="screenshots/tour-offline.mp4" data-tour="offline">Offline group delivery via a post office</a>
+          </div>
+        </div>
         <div class="wrap recovery-layout">
           <div class="section__head">
             <h2>Recover missed group messages</h2>
@@ -488,35 +889,38 @@
               another authorized group member, not only from the original
               sender.
             </p>
-            <p><a href="help/channels.html">Understand group recovery</a></p>
           </div>
           <div>
-            <ol class="recovery-flow">
-              <li>
-                <h3>A member keeps a copy</h3>
-                <p>
-                  Participating members retain signed messages. With sharing
-                  enabled, a member can serve the retained history to other
-                  authorized members.
-                </p>
-              </li>
-              <li>
-                <h3>A peer comes back online</h3>
-                <p>
-                  Reachable peers reconcile missing events. The conversation
-                  catches up incrementally while preserving message identity and
-                  order.
-                </p>
-              </li>
-              <li>
-                <h3>Files follow their availability</h3>
-                <p>
-                  Approved transfers can resume from available retained chunks.
-                  A file card can arrive before its contents; another eligible
-                  member may supply retained file data.
-                </p>
-              </li>
-            </ol>
+            <details class="recovery-steps">
+              <summary>Understand group recovery</summary>
+              <ol class="recovery-flow">
+                <li>
+                  <h3>A member keeps a copy</h3>
+                  <p>
+                    Participating members retain signed messages. With sharing
+                    enabled, a member can serve the retained history to other
+                    authorized members.
+                  </p>
+                </li>
+                <li>
+                  <h3>A peer comes back online</h3>
+                  <p>
+                    Reachable peers reconcile missing events. The conversation
+                    catches up incrementally while preserving message identity and
+                    order.
+                  </p>
+                </li>
+                <li>
+                  <h3>Files follow their availability</h3>
+                  <p>
+                    Approved transfers can resume from available retained chunks.
+                    A file card can arrive before its contents; another eligible
+                    member may supply retained file data.
+                  </p>
+                </li>
+              </ol>
+              <a href="help/channels.html">User guide</a>
+            </details>
             <p class="recovery-note">
               Recovery depends on permission, connectivity and retained data.
               Copies are bounded; a completed peer check does not prove every
@@ -528,20 +932,32 @@
         </div>
       </section>
 
+      <section class="section" id="devices">
+        <div class="wrap intro-layout">
+          <div class="section__head">
+            <h2>Message yourself across devices</h2>
+            <p>Link certified devices to one account. Choose which history, file cards and attachment contents synchronize over reachable device-to-device paths.</p>
+          </div>
+          <a class="device-demo" data-tour="devices/reconnect" href="screenshots/tour-devices.mp4">
+            <img width="1280" height="800" loading="lazy" src="screenshots/tour-devices.webp" alt="" />
+            <span>Watch the tour</span> ↗
+          </a>
+        </div>
+      </section>
       <!-- ===== security: verification in the app ===== -->
       <section class="section" id="security">
         <div class="wrap secure">
           <div class="section__head" style="margin-bottom: 0">
             <h2>Verify who you’re talking to</h2>
-            <p>
-              Compare a contact's safety number over a trusted channel, then
-              mark them as verified. Mesh-Talk warns when a verified identity
-              changes. Message content is end-to-end encrypted; a relay still
-              sees routing metadata.
-            </p>
+            <ol class="verification-steps">
+              <li>Compare safety numbers over a trusted channel.</li>
+              <li>Mark the contact as verified only if the numbers match.</li>
+              <li>Check again if Mesh-Talk warns that their identity has changed.</li>
+            </ol>
+            <p>Messages are end-to-end encrypted. Relays can still see routing metadata.</p>
             <p>
               <a
-                href="https://github.com/OctopusGarage/mesh-talk/blob/main/docs/post-office-metadata-privacy.md"
+                href="reference/post-office-metadata-privacy.html"
                 >Read the relay privacy guide →</a
               >
             </p>
@@ -573,85 +989,6 @@
       </section>
 
       <!-- ===== capabilities ===== -->
-      <section class="section features-section" id="features">
-        <div class="wrap">
-          <div class="section__head">
-            <h2>Messaging and desktop features</h2>
-          </div>
-          <div class="caps">
-            <div class="cap">
-              <b>DMs and channels</b>
-              <p>
-                One-to-one and group conversations with replies, reactions,
-                mentions, and search.
-              </p>
-              <a class="cap-guide" href="help/channels.html"
-                >Explore conversations <span aria-hidden="true">↗</span></a
-              >
-            </div>
-            <div class="cap">
-              <b>Encrypted files</b>
-              <p>
-                Send media and files in encrypted chunks. Interrupted transfers
-                can resume when an authorized source retains the content and
-                receiving is approved.
-              </p>
-              <a class="cap-guide" href="help/send-files.html"
-                >Understand file sharing <span aria-hidden="true">↗</span></a
-              >
-            </div>
-            <div class="cap">
-              <b>Linked devices</b>
-              <p>
-                Link certified devices to one account. Choose which history,
-                file cards and attachment contents synchronize over reachable
-                device-to-device paths.
-              </p>
-              <a class="cap-guide" href="help/link-devices.html"
-                >Link your devices <span aria-hidden="true">↗</span></a
-              >
-            </div>
-            <div class="cap">
-              <b>Manual backup</b>
-              <p>
-                Export an encrypted backup with a separate recovery key for
-                restoring an account.
-              </p>
-              <a class="cap-guide" href="help/backup.html"
-                >Back up your account <span aria-hidden="true">↗</span></a
-              >
-            </div>
-            <div class="cap">
-              <b>Privacy choices</b>
-              <p>
-                Choose notification, app lock, visibility, and local retention
-                settings.
-              </p>
-              <a class="cap-guide" href="help/privacy.html"
-                >Review privacy choices <span aria-hidden="true">↗</span></a
-              >
-            </div>
-            <div class="cap">
-              <b>Bots and AI assistants</b>
-              <p>
-                Send text or replies to approved chats through a local MCP server or desktop HTTP API. The assistant runs separately and cannot read chat history.
-              </p>
-              <a class="cap-guide" href="help/local-agent-access.html"
-                >Connect an assistant <span aria-hidden="true">↗</span></a
-              >
-            </div>
-          </div>
-          <p>
-            <a href="help/favorites.html#save-one-message-or-a-discussion">Save searchable discussions</a>
-            · <a href="help/history.html#keep-an-unfinished-message">Continue a draft on another device</a>
-            · <a href="help/notifications.html#mute-a-group">Mute a group and keep mentions</a>
-            · <a href="help/calls.html#sketch-together-on-a-whiteboard">Sketch during voice and video calls</a>
-            ·
-            <a href="help/about-mesh-talk.html#what-can-a-team-do-inside-a-conversation">More ways to use Mesh-Talk</a>
-          </p>
-        </div>
-      </section>
-
       <!-- ===== showcase ===== -->
       <section
         class="section marketplace-section"
@@ -702,8 +1039,12 @@
                     height="800"
                     loading="lazy"
                     alt="An optional Messi theme installed in Mesh-Talk. Demo data."
-                /></a>
+                /></a><span class="seam" aria-hidden="true" hidden>↔</span><span class="before-label" hidden>Default</span><span class="after-label" hidden>Messi</span>
               </div>
+              <label class="comparison" hidden>
+                <span>Compare with default</span>
+                <input type="range" min="0" max="100" value="46" />
+              </label>
               <p class="preview-status" role="status"></p>
               <div
                 class="preview-tabs"
@@ -743,6 +1084,27 @@
                 >
                   Argentina
                 </button>
+              </div>
+              <div class="pack-lab" hidden>
+                <div class="pack-controls">
+                  <small>Demo data</small>
+                  <h3>Make it yours</h3>
+                  <fieldset><legend>Avatars</legend>
+                    <button data-face="fox" aria-pressed="true" aria-label="Fox"><svg aria-hidden="true"><use href="#fox"/></svg></button>
+                    <button data-face="owl" aria-pressed="false" aria-label="Owl"><svg aria-hidden="true"><use href="#owl"/></svg></button>
+                  </fieldset>
+                  <fieldset><legend>Stickers</legend>
+                    <button data-stamp="sun" aria-pressed="true" aria-label="Sun"><svg aria-hidden="true"><use href="#sun"/></svg></button>
+                    <button data-stamp="fox" aria-pressed="false" aria-label="Fox"><svg aria-hidden="true"><use href="#fox"/></svg></button>
+                    <button data-stamp="owl" aria-pressed="false" aria-label="Owl"><svg aria-hidden="true"><use href="#owl"/></svg></button>
+                  </fieldset>
+                  <button class="reset-pack">Reset</button>
+                </div>
+                <div class="pack-sample" data-look="messi">
+                  <strong><svg aria-hidden="true"><use href="#fox"/></svg>Maya Chen</strong>
+                  <span lang="en">Found a new trail!</span>
+                  <svg class="stamp" aria-hidden="true"><use href="#sun"/></svg>
+                </div>
               </div>
             </figure>
             <figure class="marketplace-avatars">
@@ -798,7 +1160,7 @@
             </p>
             <a
               class="text-link"
-              href="https://github.com/OctopusGarage/mesh-talk/blob/main/docs/CUSTOMIZATION_PACKS.md"
+              href="reference/customization-packs.html"
               >Create your own pack <span aria-hidden="true">↗</span></a
             >
           </div>
@@ -857,6 +1219,7 @@
             <p id="release-status" role="status">
               Find the latest Stable packages on GitHub Releases.
             </p>
+            <a href="reference/changelog.html">Releases</a>
             <button id="release-retry" type="button" hidden>Try again</button>
             <a
               id="release-notes"
@@ -956,15 +1319,18 @@
               </p>
             </section>
           </div>
-          <p class="note">
-            Stable is recommended for everyday use. Want to try recent changes?
-            <a href="https://github.com/OctopusGarage/mesh-talk/releases"
-              >Browse Nightly prereleases.</a
-            >
-            Nightly builds may contain bugs. You can also choose Nightly under
-            More → About → Update channel in the app. Back up your local data
-            before trying Nightly or returning to an older Stable installation.
-          </p>
+          <details class="source-install">
+            <summary>Nightly builds</summary>
+            <p class="note">
+              Stable is recommended for everyday use. Want to try recent changes?
+              <a href="https://github.com/OctopusGarage/mesh-talk/releases"
+                >Browse Nightly prereleases.</a
+              >
+              Nightly builds may contain bugs. You can also choose Nightly under
+              More → About → Update channel in the app. Back up your local data
+              before trying Nightly or returning to an older Stable installation.
+            </p>
+          </details>
           <p class="note">
             Releases start without optional packs or animated sticker assets.
             Install packs later from the marketplace or a local ZIP. Desktop
@@ -972,7 +1338,7 @@
             Windows certificate. Release notes explain first-run steps and
             signed archive verification. Prefer to build it yourself?
             <a
-              href="https://github.com/OctopusGarage/mesh-talk#build-from-source"
+              href="reference/deployment-guide.html#prerequisites"
               >Build from source.</a
             >
           </p>
@@ -981,7 +1347,7 @@
             <p>
               Install stable Rust, Node.js 22+, and the
               <a
-                href="https://github.com/OctopusGarage/mesh-talk/blob/main/specifications/deployment_guide.md"
+                href="reference/deployment-guide.html#platform-specific-dependencies"
                 >Tauri prerequisites for your platform</a
               >, then run:
             </p>
@@ -1005,7 +1371,7 @@ make tauri-dev</code></pre>
             <p>
               This starts a development build.
               <a
-                href="https://github.com/OctopusGarage/mesh-talk#build-from-source"
+                href="reference/deployment-guide.html#gui-version-deployment"
                 >Read the build guide</a
               >
               for packaging and setup.
@@ -1020,6 +1386,7 @@ make tauri-dev</code></pre>
             <a class="text-link" href="help/index.html"
               >Open the user guide <span aria-hidden="true">↗</span></a
             >
+            <button type="button" class="install-help" data-platform-guide hidden></button>
           </div>
           <div class="faq-list">
             <details id="faq-offline">
@@ -1122,6 +1489,18 @@ make tauri-dev</code></pre>
           </div>
         </div>
       </section>
+      <section class="wrap closing">
+        <h2>Ready to connect?</h2>
+        <p>No central server required</p>
+        <div class="package-action">
+          <a class="btn btn--primary" data-download-closing href="#download">Get Mesh-Talk</a>
+          <small class="package-summary" role="status" hidden></small>
+        </div>
+        <div class="closing-links">
+          <a href="#download">Other platforms and architectures</a>
+          <a href="https://github.com/OctopusGarage/mesh-talk">GitHub <span aria-hidden="true">↗</span></a>
+        </div>
+      </section>
     </main>
 
     <dialog class="install-dialog" aria-labelledby="install-title">
@@ -1198,10 +1577,11 @@ make tauri-dev</code></pre>
       </div>
       <div data-install-guide="windows" hidden>
         <ol class="install-steps">
-          <li>
+          <li data-archive-only>
             <p>Unzip the download. Quit Mesh-Talk if it is already running.</p>
           </li>
-          <li>
+          <li data-format="EXE" hidden>Quit Mesh-Talk, then run the downloaded EXE installer.</li>
+          <li data-archive-only>
             <p>
               Run the <strong>EXE installer</strong>. Use the MSI for a managed
               installation.
@@ -1223,14 +1603,16 @@ make tauri-dev</code></pre>
       </div>
       <div data-install-guide="linux" hidden>
         <ol class="install-steps">
-          <li>
+          <li data-archive-only>
             <p>
               Unzip the download. Choose the <strong>DEB</strong> or
               <strong>RPM</strong> for your distribution, or use the
               <strong>AppImage</strong>.
             </p>
           </li>
-          <li>
+          <li data-format="AppImage" hidden>Allow the AppImage to run as a program in file permissions, then open it.</li>
+          <li data-format="deb rpm" hidden>Open the package with your distribution’s package manager.</li>
+          <li data-archive-only>
             <p>
               For AppImage, mark the extracted file as executable in your file
               manager’s permissions, then open it. Install DEB or RPM files with
@@ -1305,10 +1687,10 @@ make tauri-dev</code></pre>
             >Report an issue</a
           >
           <a
-            href="https://github.com/OctopusGarage/mesh-talk/blob/main/docs/README.md"
+            href="reference/index.html"
             >Docs</a
           >
-          <a href="https://github.com/OctopusGarage/mesh-talk/releases/latest"
+          <a href="reference/changelog.html"
             >Releases</a
           >
         </nav>

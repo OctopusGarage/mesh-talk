@@ -31,6 +31,24 @@ it("offers retry after initial draft loading stalls and ignores late data after 
   }
 });
 
+it("retains a rejected copy separately when a linked draft replaces the text", async () => {
+  const { api, store } = fixture();
+  await store.getState().start("alice", 1, "account-one");
+  await store
+    .getState()
+    .admit("alice", 1, "account:a", "saved", async () => false);
+  expect(store.getState().recovery.get("account:a")?.sendFailed).toBe(true);
+  api.load.mockResolvedValueOnce({
+    session: "1",
+    drafts: { "account:a": "linked" },
+  });
+  await store.getState().refresh();
+  expect(store.getState().texts["account:a"]).toBe("linked");
+  expect(store.getState().recovery.get("account:a")).toMatchObject({
+    sendFailed: false,
+    rejected: [{ text: "saved" }],
+  });
+});
 it("a refreshed protected policy retires an older media admission capture", async () => {
   const { api, store } = fixture();
   api.load.mockResolvedValueOnce({
@@ -145,8 +163,16 @@ it("saves only dirty conversation patches and retains a concurrent conflict for 
     "account:a": "local dirty",
     "channel:b": "independent",
   });
-  expect(store.getState().error).toBe("save");
+  expect(store.getState().error).toBe("conflict");
   await store.getState().flush();
+  expect(api.save).toHaveBeenCalledTimes(1);
+  store.getState().edit("alice", 1, "channel:b", "other edit");
+  await vi.advanceTimersByTimeAsync(10000);
+  expect(api.save.mock.lastCall?.[5]).toEqual({
+    "channel:b": { text: "other edit", expected: null },
+  });
+  expect(store.getState().error).toBe("conflict");
+  await store.getState().flush("keep-local");
   expect(api.save.mock.lastCall?.[5]).toEqual({
     "account:a": { text: "local dirty", expected: two },
   });
@@ -163,6 +189,19 @@ function fixture() {
   const store = createDraftStore(api);
   return { api, store };
 }
+it("saves queued text even if a pasted file invalidates editor callbacks before the write starts", async () => {
+  const { store, api } = fixture();
+  await store.getState().start("alice", 1, "account-one");
+  const draft = store.getState();
+  draft.edit("alice", 1, "account:a", "pending text");
+  const valid = draft.captureRevision("alice", 1, "account:a");
+  const saving = draft.flush();
+  draft.touch("alice", 1, "account:a");
+  expect(valid()).toBe(false);
+  await saving;
+  expect(api.save).toHaveBeenCalledOnce();
+  expect(api.save.mock.calls[0][5]["account:a"].text).toBe("pending text");
+});
 it("coalesces typing until ten seconds idle and restores exact text", async () => {
   const { api, store } = fixture();
   await store.getState().start("alice", 1);
@@ -345,6 +384,53 @@ it("holds protected admission across navigation and persists accepted original c
     {},
   );
 });
+it("retains rejected edits only for their conversation and current admission", async () => {
+  const { store, api } = fixture();
+  await store.getState().start("alice", 1);
+  const key = "account:a";
+  const scope = ["alice", 1, key] as const;
+  const draft = store.getState();
+  let finish!: (ok: boolean) => void;
+  const submit = () =>
+    new Promise<boolean>((resolve) => {
+      finish = resolve;
+    });
+  draft.setProtection(...scope, "authenticate");
+  const first = draft.admit(...scope, "saved", submit)!;
+  draft.setProtection(...scope, undefined);
+  draft.edit(...scope, "replacement");
+  finish(false);
+  await first;
+  expect(store.getState().recovery.get(key)?.rejected).toEqual([
+    { text: "saved", protection: "authenticate" },
+  ]);
+  expect(store.getState().recovery.has("account:b")).toBe(false);
+  await store.getState().flush();
+  expect(JSON.stringify(api.save.mock.calls)).not.toContain("saved");
+  const old = draft.admit(...scope, "replacement", submit)!;
+  const settleOld = finish;
+  draft.discard(...scope);
+  expect(store.getState().recovery.size).toBe(0);
+  draft.edit(...scope, "new");
+  const next = draft.admit(...scope, "new", submit)!;
+  settleOld(false);
+  await old;
+  expect(store.getState().pending[key]).toBe(true);
+  expect(store.getState().recovery.size).toBe(0);
+  draft.edit(...scope, "newer");
+  finish(false);
+  await next;
+  expect(store.getState().recovery.get(key)?.rejected).toEqual([
+    { text: "new" },
+  ]);
+  draft.reset();
+  expect(store.getState().recovery.size).toBe(0);
+  draft.updateRecovery(...scope, (old) => ({
+    ...old,
+    rejected: [{ text: "retired" }],
+  }));
+  expect(store.getState().recovery.size).toBe(0);
+});
 it("preserves ABA replacement edits, rejected policy and retired session drafts", async () => {
   const { store } = fixture();
   await store.getState().start("alice", 1);
@@ -367,6 +453,8 @@ it("preserves ABA replacement edits, rejected policy and retired session drafts"
       .getState()
       .admit("alice", 1, "account:a", "saved", async () => false),
   ).toEqual({ accepted: false });
+  expect(store.getState().recovery.get("account:a")?.sendFailed).toBe(true);
+  expect(store.getState().recovery.has("account:b")).toBe(false);
   const retired = store
     .getState()
     .admit("alice", 1, "account:a", "saved", submit)!;
@@ -378,6 +466,23 @@ it("preserves ABA replacement edits, rejected policy and retired session drafts"
   expect(store.getState().protections["account:a"]).toBe("click");
 });
 
+it("clears accepted text but keeps protection for attachments added during admission", async () => {
+  const { store } = fixture();
+  const draft = store.getState();
+  await draft.start("alice", 1);
+  draft.setProtection("alice", 1, "account:a", "click");
+  const pending = draft.admit(
+    "alice",
+    1,
+    "account:a",
+    "saved",
+    async () => true,
+  )!;
+  draft.touch("alice", 1, "account:a");
+  expect((await pending).accepted).toBe(true);
+  expect(store.getState().texts["account:a"]).toBeUndefined();
+  expect(store.getState().protections["account:a"]).toBe("click");
+});
 it("retires captured image policy after attachment edits or session replacement", async () => {
   const { store } = fixture();
   await store.getState().start("alice", 1);
@@ -571,3 +676,44 @@ it.each(["sync_status", "read_receipts"] as const)(
     }
   },
 );
+
+it("keeps deferred voice restoration scoped to the exact conversation revision", async () => {
+  const { store } = fixture();
+  await store.getState().start("alice", 1);
+  const scope = ["alice", 1, "account:a"] as const;
+  const drafts = store.getState();
+  drafts.edit(...scope, "saved speech");
+  const unchanged = drafts.captureRevision(...scope);
+  drafts.edit("alice", 1, "account:b", "other");
+  expect(unchanged()).toBe(true);
+  drafts.edit(...scope, "independent");
+  drafts.edit(...scope, "saved speech");
+  expect(unchanged()).toBe(false);
+  const previous = drafts.captureRevision(...scope);
+  drafts.reset();
+  expect(previous()).toBe(false);
+});
+
+it("preserves a dirty draft flushed while an older refresh is pending", async () => {
+  const { api, store } = fixture();
+  await store.getState().start("alice", 1, "account-one");
+  store.getState().edit("alice", 1, "account:a", "local");
+  let finish!: (value: unknown) => void;
+  api.load.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finish = resolve;
+    }),
+  );
+  const pending = store.getState().refresh();
+  await store.getState().flush();
+  expect(api.save).toHaveBeenCalledOnce();
+  finish({
+    session: "1",
+    drafts: { "account:a": "old", "account:b": "other" },
+  });
+  await pending;
+  expect(store.getState().texts).toEqual({
+    "account:a": "local",
+    "account:b": "other",
+  });
+});

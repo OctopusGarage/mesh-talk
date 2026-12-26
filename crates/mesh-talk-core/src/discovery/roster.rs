@@ -196,6 +196,23 @@ impl PeerRecord {
     /// loss for two minutes; private traffic and repeated directory metadata
     /// cannot move the original observation deadline.
     pub fn reconnect_remaining(&self, now: Instant) -> Duration {
+        self.presentation_deadline()
+            .map(|deadline| deadline.saturating_duration_since(now))
+            .unwrap_or_default()
+    }
+
+    /// Coalesce participant work across brief observation gaps. Never use this
+    /// for admission, endpoint selection or authorization. Infrastructure needs
+    /// prompt mailbox recovery on every genuine service lease renewal after loss.
+    pub(crate) fn scheduling_deadline(&self, now: Instant) -> Option<Instant> {
+        if self.post_office {
+            return self.presence_deadline(now);
+        }
+        self.presentation_deadline()
+            .filter(|deadline| *deadline > now)
+    }
+
+    fn presentation_deadline(&self) -> Option<Instant> {
         self.routes
             .iter()
             .filter_map(|route| {
@@ -203,9 +220,7 @@ impl PeerRecord {
                     other.source == RouteSource::Lan && other.addr.ip() == route.addr.ip()
                 }))
             })
-            .map(|deadline| deadline.saturating_duration_since(now))
             .max()
-            .unwrap_or(Duration::ZERO)
     }
 
     /// Age of the newest original public observation, never a private route refresh.
@@ -290,10 +305,17 @@ pub struct Roster {
     conflicting_history: HashSet<UserId>,
     linked_bindings: HashMap<UserId, (PublicIdentity, crate::identity::account::DeviceCertificate)>,
     metadata_digest: Option<[u8; 32]>,
+    metadata_epoch: u64,
     #[cfg(test)]
     pub(crate) metadata_rebuilds: usize,
     changes: std::sync::Arc<Notify>,
+    channel_routes: HashSet<UserId>,
     online_notify: std::sync::Arc<Notify>,
+    direct_repairs: tokio::sync::watch::Sender<()>,
+    recovery: HashMap<UserId, Instant>,
+    pending_routes: std::collections::BTreeSet<UserId>,
+    opened: Option<PublicIdentity>,
+    opened_at: HashMap<UserId, Instant>,
     online_peers: HashMap<UserId, (PublicIdentity, std::time::SystemTime)>,
     observations: tokio::sync::watch::Sender<u64>,
 }
@@ -307,10 +329,17 @@ impl Default for Roster {
             conflicting_history: HashSet::new(),
             linked_bindings: HashMap::new(),
             metadata_digest: None,
+            metadata_epoch: 0,
             #[cfg(test)]
             metadata_rebuilds: 0,
             changes: std::sync::Arc::new(Notify::new()),
+            channel_routes: HashSet::new(),
             online_notify: Default::default(),
+            direct_repairs: tokio::sync::watch::channel(()).0,
+            recovery: Default::default(),
+            pending_routes: Default::default(),
+            opened: None,
+            opened_at: Default::default(),
             online_peers: HashMap::new(),
             observations: tokio::sync::watch::channel(0).0,
         }
@@ -318,6 +347,16 @@ impl Default for Roster {
 }
 
 impl Roster {
+    // A cheap scheduling hint. Never rebuild signed metadata on the async reactor.
+    pub(crate) fn metadata_epoch(&self) -> u64 {
+        self.metadata_epoch
+    }
+
+    fn invalidate_metadata(&mut self) {
+        self.metadata_epoch = self.metadata_epoch.wrapping_add(1);
+        self.metadata_digest = None;
+    }
+
     /// Content identity of exported signed metadata, never presence or authority.
     pub(crate) fn metadata_digest(&mut self) -> Result<[u8; 32], crate::eventlog::LogError> {
         use sha2::{Digest, Sha256};
@@ -345,22 +384,26 @@ impl Roster {
 
     fn store_live(&mut self, announce: &Announce) {
         if self.announcements.get(&announce.user_id) != Some(announce) {
-            self.metadata_digest = None;
+            self.invalidate_metadata();
             self.announcements
                 .insert(announce.user_id.clone(), announce.clone());
         }
     }
 
     fn remove_live(&mut self, id: &str) {
+        self.channel_routes.remove(id);
         self.online_peers.remove(id);
+        self.recovery.remove(id);
+        self.opened_at.remove(id);
+        self.pending_routes.remove(id);
         if self.announcements.remove(id).is_some() {
-            self.metadata_digest = None;
+            self.invalidate_metadata();
         }
     }
 
     fn store_history(&mut self, announce: &Announce) {
         if self.historical.get(&announce.user_id) != Some(announce) {
-            self.metadata_digest = None;
+            self.invalidate_metadata();
             self.historical
                 .insert(announce.user_id.clone(), announce.clone());
         }
@@ -374,22 +417,106 @@ impl Roster {
 
     pub(crate) fn take_online_peers(&mut self) -> Vec<(PublicIdentity, std::time::SystemTime)> {
         let now = Instant::now();
-        self.online_peers
-            .drain()
-            .filter_map(|(id, (public, observed))| {
-                self.peers
-                    .get(&id)
-                    .filter(|p| p.public == public && p.presence_deadline(now).is_some())
-                    .map(|_| (public, observed))
-            })
-            .collect()
+        let mut ready = Vec::new();
+        self.online_peers.retain(|id, (public, observed)| {
+            let Some(peer) = self.peers.get(id).filter(|peer| peer.public == *public) else {
+                return false;
+            };
+            if peer.presence_deadline(now).is_some() {
+                ready.push((public.clone(), *observed));
+                return false;
+            }
+            // A short directory lease may expire before the worker runs.
+            // Park this unconsumed edge until fresh evidence wakes it again.
+            peer.scheduling_deadline(now).is_some()
+        });
+        ready
     }
 
-    fn record_online_edge(&mut self, id: &str, was_online: bool, now: Instant) {
-        if !was_online
+    // Hints never publish presence or authorize a pull. Keep at most one
+    // foreground request and one recovery credit per live roster entry.
+    pub(crate) fn request_open_repair(&mut self, account: &str, id: &str) {
+        let now = Instant::now();
+        let Some(peer) = self.peers.get(id).filter(|p| {
+            !p.post_office
+                && p.account_id.as_deref() == Some(account)
+                && p.presence_deadline(now).is_some()
+        }) else {
+            return;
+        };
+        if self
+            .opened_at
+            .get(id)
+            .is_some_and(|t| now.duration_since(*t) < Duration::from_secs(60))
+        {
+            return;
+        }
+        self.opened_at.insert(id.to_owned(), now);
+        self.opened = Some(peer.public.clone());
+        self.online_notify.notify_one();
+    }
+
+    fn route_recovered(&mut self, id: &str, now: Instant) {
+        if self
+            .peers
+            .get(id)
+            .is_none_or(|p| p.post_office || p.presence_deadline(now).is_none())
+            || self
+                .recovery
+                .get(id)
+                .is_some_and(|t| now.duration_since(*t) < Duration::from_secs(60))
+        {
+            return;
+        }
+        self.recovery.insert(id.to_owned(), now);
+        self.pending_routes.insert(id.to_owned());
+        self.online_notify.notify_one();
+        self.direct_repairs.send_replace(());
+    }
+
+    /// Independent of the DM worker's consumable queue. This is a scheduling
+    /// hint only, subject to the same per-device cooldown as direct repair.
+    pub(crate) fn subscribe_direct_repairs(&self) -> tokio::sync::watch::Receiver<()> {
+        self.direct_repairs.subscribe()
+    }
+
+    pub(crate) fn take_repairs(&mut self) -> (Vec<PublicIdentity>, Option<Announce>) {
+        let now = Instant::now();
+        let opened = self
+            .opened
+            .take()
+            .filter(|p| {
+                self.get(&p.user_id())
+                    .is_some_and(|r| r.public == *p && r.presence_deadline(now).is_some())
+            })
+            .and_then(|p| self.announcement(&p).cloned());
+        // Limit indexed probes even when many devices change addresses at
+        // once. Leave the existing wake armed for a later delivery turn.
+        let mut routes = Vec::new();
+        for _ in 0..8 {
+            let Some(id) = self.pending_routes.pop_first() else {
+                break;
+            };
+            if let Some(peer) = self
+                .peers
+                .get(&id)
+                .filter(|p| p.presence_deadline(now).is_some())
+            {
+                routes.push(peer.public.clone());
+            }
+        }
+        if !self.pending_routes.is_empty() {
+            self.online_notify.notify_one();
+        }
+        (routes, opened)
+    }
+
+    fn record_online_edge(&mut self, id: &str, was_online: bool, was_fresh: bool, now: Instant) {
+        if (!was_online || (!was_fresh && self.online_peers.contains_key(id)))
             && let Some(peer) = self.peers.get(id)
             && peer.presence_deadline(now).is_some()
         {
+            self.pending_routes.remove(id);
             self.online_peers.insert(
                 id.to_owned(),
                 (peer.public.clone(), std::time::SystemTime::now()),
@@ -406,6 +533,15 @@ impl Roster {
     pub(crate) fn publish_observation(&self) {
         self.observations
             .send_modify(|generation| *generation = generation.wrapping_add(1));
+    }
+
+    /// One coalesced hint per retained device. The local channel owner drains
+    /// these independently of DM recovery and rechecks live routes at admission.
+    pub(crate) fn take_channel_routes(&mut self) -> Vec<PublicIdentity> {
+        self.channel_routes
+            .drain()
+            .filter_map(|id| self.peers.get(&id).map(|peer| peer.public.clone()))
+            .collect()
     }
 
     fn notify_changes(&self) {
@@ -432,7 +568,7 @@ impl Roster {
             || self.conflicting_history.contains(&id);
         if changed {
             self.forget(public);
-            self.metadata_digest = None;
+            self.invalidate_metadata();
             self.historical.remove(&id);
             self.conflicting_history.remove(&id);
         }
@@ -554,11 +690,9 @@ impl Roster {
         origin_secs: u64,
     ) {
         let now = Instant::now();
-        let was_online = self
-            .peers
-            .get(id)
-            .and_then(|p| p.presence_deadline(now))
-            .is_some();
+        let previous = self.peers.get(id);
+        let was_online = previous.and_then(|p| p.scheduling_deadline(now)).is_some();
+        let was_fresh = previous.and_then(|p| p.presence_deadline(now)).is_some();
         let mut changed = false;
         if let Some(peer) = self.peers.get_mut(id) {
             for route in &mut peer.routes {
@@ -582,7 +716,7 @@ impl Roster {
                 }
             }
         }
-        self.record_online_edge(id, was_online, now);
+        self.record_online_edge(id, was_online, was_fresh, now);
         if changed {
             self.publish_observation();
         }
@@ -592,18 +726,18 @@ impl Roster {
         &mut self,
         id: &str,
         relay: SocketAddr,
-        origin: Option<crate::node::RegistrationOrigin>,
+        origin: Option<&crate::node::discovery_origin::VerifiedRegistrationOrigin>,
     ) {
         let mut changed = false;
         if let Some(peer) = self.peers.get_mut(id) {
             let now = crate::node::discovery_origin::unix_now();
-            let origin = origin.filter(|proof| proof.valid_for(&peer.public, now));
+            let origin = origin.and_then(|proof| proof.current_for(&peer.public, now));
             for route in &mut peer.routes {
                 if route.addr == relay
                     && route.source == RouteSource::PostOffice
-                    && route.registration_origin != origin
+                    && route.registration_origin.as_ref() != origin
                 {
-                    route.registration_origin = origin.clone();
+                    route.registration_origin = origin.cloned();
                     changed = true;
                 }
             }
@@ -801,6 +935,9 @@ impl Roster {
                 last_seen: now,
             },
         );
+        if route_changed {
+            self.channel_routes.insert(announce.user_id.clone());
+        }
         if route_changed || name_changed {
             self.notify_changes();
         }
@@ -907,6 +1044,7 @@ impl Roster {
         if let Some(route) = preferred_route(&peer.routes) {
             peer.addr = route.addr;
             peer.last_seen = route.last_seen;
+            self.channel_routes.insert(undo.user_id.clone());
         } else {
             self.peers.remove(&undo.user_id);
             self.remove_live(&undo.user_id);
@@ -933,7 +1071,7 @@ impl Roster {
                 || (old.account_id().is_some() && old.account_id() != announce.account_id())
         }) {
             if self.conflicting_history.insert(announce.user_id.clone()) {
-                self.metadata_digest = None;
+                self.invalidate_metadata();
             }
         } else if self.historical.len() < MAX_PEERS
             || self.historical.contains_key(&announce.user_id)
@@ -947,7 +1085,25 @@ impl Roster {
             peer.public != announce.public() || !peer.routes.iter().any(|route| route.addr == addr)
         });
         let now = Instant::now();
-        let was_online = previous.and_then(|p| p.presence_deadline(now)).is_some();
+        let same_participant = previous.filter(|p| {
+            p.public == announce.public()
+                && p.account_id == announce.account_id()
+                && p.post_office == announce.post_office
+        });
+        let was_online = same_participant
+            .and_then(|p| p.scheduling_deadline(now))
+            .is_some();
+        let was_fresh = same_participant
+            .and_then(|p| p.presence_deadline(now))
+            .is_some();
+        // A fresh directory entry can coexist with an expired direct path.
+        let direct_was_fresh = same_participant.is_some_and(|peer| {
+            peer.routes.iter().any(|route| {
+                route.addr == addr
+                    && route.is_direct()
+                    && route.public_presence_deadline().is_some_and(|at| at > now)
+            })
+        });
         let mut routes = previous
             .filter(|peer| peer.public == announce.public())
             .map(|peer| peer.routes.clone())
@@ -1002,8 +1158,19 @@ impl Roster {
                 last_seen: now,
             },
         );
-        self.record_online_edge(&announce.user_id, was_online, now);
+        self.record_online_edge(&announce.user_id, was_online, was_fresh, now);
+        // A restored direct path may carry recent pending DMs even when
+        // the participant never went offline. Directory renewals alone must
+        // not consume the direct route's recovery credit.
+        if was_online
+            && !direct_was_fresh
+            && !matches!(source, RouteSource::PostOffice | RouteSource::Gateway)
+            && !self.online_peers.contains_key(&announce.user_id)
+        {
+            self.route_recovered(&announce.user_id, now);
+        }
         if route_changed {
+            self.channel_routes.insert(announce.user_id.clone());
             self.changes.notify_one();
         }
         self.publish_observation();
@@ -1028,8 +1195,12 @@ impl Roster {
             return;
         };
         let now = Instant::now();
+        let recovered;
         let mut new_route = false;
         if let Some(route) = peer.routes.iter_mut().find(|route| route.addr == addr) {
+            recovered = route
+                .last_authenticated
+                .is_none_or(|t| now.duration_since(t) >= PUBLIC_PRESENCE_TTL);
             route.last_authenticated = Some(now);
             if route.source == RouteSource::Authenticated {
                 route.last_seen = now;
@@ -1050,10 +1221,15 @@ impl Roster {
                 peer.routes.remove(0);
             }
             new_route = true;
+            recovered = true;
         }
         peer.addr = addr;
         peer.last_seen = now;
+        if recovered {
+            self.route_recovered(&public.user_id(), now);
+        }
         if new_route {
+            self.channel_routes.insert(public.user_id());
             self.notify_changes();
         }
     }
@@ -1110,7 +1286,8 @@ impl Roster {
     pub fn evict_stale(&mut self, ttl: Duration) {
         let before: usize = self.peers.values().map(|peer| peer.routes.len() + 1).sum();
         let now = Instant::now();
-        self.peers.retain(|_, r| {
+        self.peers.retain(|id, r| {
+            let old_len = r.routes.len();
             r.routes.retain(|route| {
                 let lifespan = match route.source {
                     RouteSource::Lan | RouteSource::Discovery => ttl,
@@ -1125,6 +1302,9 @@ impl Roster {
                             .public_presentation_deadline(false)
                             .is_some_and(|deadline| deadline > now))
             });
+            if r.routes.len() != old_len {
+                self.channel_routes.insert(id.clone());
+            }
             if let Some(last) = preferred_route(&r.routes) {
                 r.addr = last.addr;
                 r.last_seen = last.last_seen;
@@ -1133,13 +1313,17 @@ impl Roster {
                 now.saturating_duration_since(r.last_seen) < ttl
             }
         });
+        self.channel_routes.retain(|id| self.peers.contains_key(id));
+        self.recovery.retain(|id, _| self.peers.contains_key(id));
+        self.opened_at.retain(|id, _| self.peers.contains_key(id));
+        self.pending_routes.retain(|id| self.peers.contains_key(id));
         self.online_peers
             .retain(|id, _| self.peers.contains_key(id));
         let live_before = self.announcements.len();
         self.announcements
             .retain(|id, _| self.peers.contains_key(id));
         if live_before != self.announcements.len() {
-            self.metadata_digest = None;
+            self.invalidate_metadata();
         }
         let after: usize = self.peers.values().map(|peer| peer.routes.len() + 1).sum();
         if before != after {
@@ -1163,8 +1347,12 @@ impl Roster {
         let Some(peer) = self.peers.get_mut(user_id) else {
             return;
         };
+        let old_len = peer.routes.len();
         peer.routes
             .retain(|route| route.source != RouteSource::PostOffice);
+        if peer.routes.len() != old_len {
+            self.channel_routes.insert(user_id.to_owned());
+        }
         if let Some(route) = preferred_route(&peer.routes) {
             peer.addr = route.addr;
             peer.last_seen = route.last_seen;
@@ -1483,7 +1671,15 @@ mod routed_tests {
         let other_relay = "127.0.0.2:47479".parse().unwrap();
         roster.update_relayed(&proof, relay, "self");
         roster.update_relayed(&proof, other_relay, "self");
-        roster.set_registration_origin(&proof.user_id, relay, Some(origin.clone()));
+        let checks = &crate::node::discovery_origin::ORIGIN_SIGNATURE_CHECKS;
+        let before = checks.get();
+        let origin = origin.into_verified(&device.public(), now_secs).unwrap();
+        roster.set_registration_origin(&proof.user_id, relay, Some(&origin));
+        assert_eq!(
+            checks.get() - before,
+            2,
+            "verify each signature once across admission and roster publication"
+        );
         let peer = roster.get(&proof.user_id).unwrap();
         assert_eq!(
             peer.routes
@@ -1534,13 +1730,96 @@ mod routed_tests {
         let stranger = DeviceIdentity::generate();
         let other_proof = Announce::new_with_account(&stranger, &Account::generate(), "Other", 1);
         roster.update_relayed(&other_proof, relay, "self");
-        roster.set_registration_origin(&other_proof.user_id, relay, Some(origin));
+        roster.set_registration_origin(&other_proof.user_id, relay, Some(&origin));
         assert!(
             roster.get(&other_proof.user_id).unwrap().routes[0]
                 .registration_origin
                 .is_none(),
             "another participant cannot borrow consent"
         );
+    }
+
+    #[test]
+    fn online_retry_edges_wait_for_fresh_evidence_if_first_lease_was_missed() {
+        let proof = Announce::new_with_account(
+            &DeviceIdentity::generate(),
+            &Account::generate(),
+            "peer",
+            1,
+        );
+        let mut roster = Roster::default();
+        let relay = "127.0.0.1:47479".parse().unwrap();
+        let id = &proof.user_id;
+        roster.update_relayed(&proof, relay, "self");
+        roster.set_directory_expiry(id, relay, Instant::now() + PUBLIC_PRESENCE_TTL, 1);
+        roster.peers.get_mut(id).unwrap().routes[0].presence_expires_at =
+            Some(Instant::now() - Duration::from_secs(5));
+        assert!(roster.take_online_peers().is_empty());
+        roster.set_directory_expiry(id, relay, Instant::now() + PUBLIC_PRESENCE_TTL, 1);
+        assert!(roster.take_online_peers().is_empty());
+        roster.set_directory_expiry(id, relay, Instant::now() + PUBLIC_PRESENCE_TTL, 2);
+        assert_eq!(roster.take_online_peers().len(), 1);
+        assert!(roster.take_online_peers().is_empty());
+    }
+
+    #[test]
+    fn online_retry_edges_tolerate_cross_network_gaps_but_preserve_direct_repair() {
+        let device = DeviceIdentity::generate();
+        let proof = Announce::new_with_account(&device, &Account::generate(), "peer", 1);
+        let mut roster = Roster::default();
+        let relay: SocketAddr = "127.0.0.1:47479".parse().unwrap();
+        let id = &proof.user_id;
+        let mut repairs = roster.subscribe_direct_repairs();
+        for origin in 1..=31 {
+            roster.update_relayed(&proof, relay, "self");
+            roster.set_directory_expiry(id, relay, Instant::now() + PUBLIC_PRESENCE_TTL, origin);
+            assert_eq!(roster.take_online_peers().len(), usize::from(origin == 1));
+            assert!(roster.take_repairs().0.is_empty());
+            // Age the observation by 20 seconds, leaving only continuity.
+            roster.peers.get_mut(id).unwrap().routes[0].presence_expires_at =
+                Some(Instant::now() - Duration::from_secs(5));
+            assert!(
+                roster
+                    .get(id)
+                    .unwrap()
+                    .presence_evidence(Instant::now())
+                    .is_empty()
+            );
+        }
+        assert!(!repairs.has_changed().unwrap());
+        let ip = "100.64.0.1".parse().unwrap();
+        roster.update_routed(&proof, ip, "self");
+        assert!(roster.take_online_peers().is_empty());
+        assert_eq!(roster.take_repairs().0, vec![device.public()]);
+        assert!(repairs.has_changed().unwrap());
+        repairs.mark_unchanged();
+        roster.peers.get_mut(id).unwrap().routes[1].last_seen -= Duration::from_secs(20);
+        roster.update_routed(&proof, ip, "self");
+        assert!(roster.take_online_peers().is_empty());
+        assert!(roster.take_repairs().0.is_empty());
+        assert!(!repairs.has_changed().unwrap());
+        // A fresh office must not mask recovery at the same direct address.
+        roster.set_directory_expiry(id, relay, Instant::now() + PUBLIC_PRESENCE_TTL, 32);
+        *roster.recovery.get_mut(id).unwrap() -= Duration::from_secs(61);
+        roster.peers.get_mut(id).unwrap().routes[1].last_seen -= Duration::from_secs(20);
+        roster.update_routed(&proof, ip, "self");
+        assert!(roster.take_online_peers().is_empty());
+        assert_eq!(roster.take_repairs().0, vec![device.public()]);
+        assert!(repairs.has_changed().unwrap());
+        for route in &mut roster.peers.get_mut(id).unwrap().routes {
+            route.last_seen -= CROSS_NETWORK_PRESENCE_TTL;
+            route.presence_expires_at = Some(Instant::now() - CROSS_NETWORK_PRESENCE_TTL);
+        }
+        roster.update_routed(&proof, ip, "self");
+        assert_eq!(roster.take_online_peers().len(), 1);
+        assert!(roster.take_repairs().0.is_empty());
+
+        roster.forget(&device.public());
+        roster.update(&proof, ip, "self");
+        assert_eq!(roster.take_online_peers().len(), 1);
+        roster.peers.get_mut(id).unwrap().routes[0].last_seen -= PUBLIC_PRESENCE_TTL;
+        roster.update(&proof, ip, "self");
+        assert_eq!(roster.take_online_peers().len(), 1);
     }
 
     #[test]
@@ -1567,6 +1846,16 @@ mod routed_tests {
         );
         roster.update(&proof, relay.ip(), "self");
         assert!(roster.take_online_peers().is_empty());
+        assert_eq!(roster.take_repairs().0, vec![device.public()]);
+        roster.update(&proof, relay.ip(), "self");
+        assert!(roster.take_repairs().0.is_empty());
+        roster.request_open_repair("wrong", &proof.user_id);
+        assert!(roster.take_repairs().1.is_none());
+        let account = proof.account_id().unwrap();
+        roster.request_open_repair(&account, &proof.user_id);
+        assert!(roster.take_repairs().1.is_some());
+        roster.request_open_repair(&account, &proof.user_id);
+        assert!(roster.take_repairs().1.is_none());
         roster.forget(&device.public());
         roster.update(&proof, relay.ip(), "self");
         roster.update(&proof, relay.ip(), "self");
@@ -1689,8 +1978,10 @@ mod routed_tests {
         assert!(first.has_changed().unwrap());
         assert!(second.has_changed().unwrap());
         assert!(futures_util::FutureExt::now_or_never(roster.changes().notified()).is_some());
+        assert_eq!(roster.take_channel_routes(), vec![proof.public()]);
         first.borrow_and_update();
         roster.update(&proof, "127.0.0.1".parse().unwrap(), "self");
+        assert!(roster.take_channel_routes().is_empty());
         assert!(
             first.has_changed().unwrap(),
             "fresh public leases must reach presentation subscribers"
@@ -1700,7 +1991,13 @@ mod routed_tests {
             "lease renewals do not schedule expensive recovery"
         );
         first.borrow_and_update();
+        roster.update(&proof, "127.0.0.2".parse().unwrap(), "self");
+        roster.update(&proof, "127.0.0.3".parse().unwrap(), "self");
+        assert_eq!(roster.take_channel_routes(), vec![proof.public()]);
+        roster.update(&proof, "127.0.0.4".parse().unwrap(), "self");
+        first.borrow_and_update();
         roster.forget(&proof.public());
+        assert!(roster.take_channel_routes().is_empty());
         assert!(first.has_changed().unwrap());
     }
 

@@ -50,6 +50,21 @@ enum StartupPhase {
 }
 
 impl StartupIdentity {
+    // Preflight for staging only. Publication still requires the live runtime.
+    pub(crate) fn matches_reception(
+        &self,
+        owner: &str,
+        account: &str,
+        device: &str,
+        runtime: &str,
+    ) -> bool {
+        self.phase == StartupPhase::Ready
+            && self.owner == owner
+            && self.startup_id == runtime
+            && self.account_id.as_deref() == Some(account)
+            && self.device_id.as_deref() == Some(device)
+    }
+
     pub(crate) fn device_profile_session(&self, account: &str) -> Option<&str> {
         (self.account_id.as_deref() == Some(account)
             && matches!(self.phase, StartupPhase::Identity | StartupPhase::Ready))
@@ -69,6 +84,17 @@ impl NodeState {
     /// Serialize offline recovery with runtime startup and retirement.
     pub(crate) async fn lock_profile_lifecycle(&self) -> tokio::sync::OwnedMutexGuard<()> {
         self.1.clone().lock_owned().await
+    }
+
+    /// Hold installation closed until process exit, including concurrent profile opens.
+    pub(crate) async fn stop_for_exit(&self) -> tokio::sync::OwnedMutexGuard<()> {
+        self.next_lifecycle_ticket();
+        let lifecycle = self.lock_profile_lifecycle().await;
+        let runtime = self.0.write().await.take();
+        if let Some(runtime) = runtime {
+            runtime.stop().await;
+        }
+        lifecycle
     }
 
     #[cfg(test)]
@@ -531,6 +557,24 @@ impl StartupPermit {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reception_staging_requires_the_exact_ready_installation() {
+        let mut identity = StartupIdentity {
+            owner: "host".into(),
+            startup_id: "one".into(),
+            phase: StartupPhase::Identity,
+            account_id: Some("account".into()),
+            device_id: Some("device".into()),
+        };
+        assert!(!identity.matches_reception("host", "account", "device", "one"));
+        identity.phase = StartupPhase::Ready;
+        assert!(identity.matches_reception("host", "account", "device", "one"));
+        assert!(!identity.matches_reception("host", "account", "device", "two"));
+        assert!(!identity.matches_reception("host", "other", "device", "one"));
+        assert!(!identity.matches_reception("host", "account", "other", "one"));
+        assert!(!identity.matches_reception("other", "account", "device", "one"));
+    }
+
     #[tokio::test]
     async fn runtime_observation_deadline_releases_the_waiter_and_allows_recovery() {
         let node = NodeState::empty();
@@ -546,5 +590,28 @@ mod tests {
             node.node_handle().await,
             Err(CommandError::NotStarted(_))
         ));
+    }
+}
+
+#[cfg(test)]
+mod exit_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn exit_waits_for_profile_work_and_fences_subsequent_installation() {
+        let state = NodeState::empty();
+        let in_flight = state.lock_profile_lifecycle().await;
+        let ticket = state.next_lifecycle_ticket();
+        let retiring = state.clone();
+        let mut stopped = std::pin::pin!(retiring.stop_for_exit());
+        tokio::select! {
+            biased;
+            _ = &mut stopped => panic!("exit passed an active profile operation"),
+            _ = std::future::ready(()) => {}
+        }
+        assert!(!state.ticket_current(ticket));
+        drop(in_flight);
+        let _exit_guard = stopped.await;
+        assert!(state.test_startup_gate().try_lock().is_err());
     }
 }

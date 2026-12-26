@@ -5,6 +5,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { chromiumShardCount } from "../evals/chromium-evidence.mjs";
 import { developmentEvidence, platformEvidence, githubReader, requireJob } from "./verified-main-results.mjs";
 
 export const desktopReuseMode = mode => mode || "enabled";
@@ -83,8 +84,9 @@ export async function linuxEvidence({ jobs, run, pr, candidate, url }, read) {
   if (run.event !== "push") firstPass("Playwright UI E2E", `Verified core UI for PR ${pr.number} at ${candidate}`);
   for (const step of ["Frontend unit tests and coverage", "Seal browser unit line map from this run",
     "Upload browser unit line map", "Publish frontend coverage"]) firstPass("Frontend unit coverage", step);
-  for (let shard = 1; shard <= 4; shard++) {
-    const name = `ui-lane-a / Full UI regression (shard ${shard}/4)`;
+  const total = chromiumShardCount("linux");
+  for (let shard = 1; shard <= total; shard++) {
+    const name = `ui-lane-a / Full UI regression (shard ${shard}/${total})`;
     for (const step of ["Run UI E2E", "Validate portable evidence from this full-suite shard",
       "Upload portable shard evidence", "Upload Linux coverage parts", "Upload UI evidence"]) firstPass(name, step);
   }

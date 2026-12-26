@@ -74,6 +74,26 @@ impl PreparedAccountGroupMessage {
 }
 
 impl Node {
+    pub fn submit_account_group_forwarded_if(
+        &self,
+        expected_account: &str,
+        id: AccountGroupOperationId,
+        group: ConversationId,
+        body: Vec<u8>,
+        authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
+    ) -> Result<AccountGroupOperationStatus, NodeError> {
+        let message =
+            PreparedAccountGroupMessage::from_plaintext(AccountGroupOperationKind::Text, body)
+                .ok_or_else(|| NodeError::InvalidInput("invalid forwarded collection".into()))?;
+        self.submit_account_group_operation_if(
+            expected_account,
+            id,
+            group,
+            AccountGroupOperation::Send { message },
+            authorize,
+        )
+    }
+
     pub fn submit_account_group_text_if(
         &self,
         expected_account: &str,

@@ -1,3 +1,4 @@
+import { focusWithoutScroll } from "@/components/ui/focus-restoration";
 import { inlineImageFrame } from "@/lib/imageDimensions";
 import {
   useCallback,
@@ -52,7 +53,12 @@ import { isVideo } from "@/lib/mediaTypes";
 import { isMacOverlay } from "@/lib/platform";
 import { copySensitiveText } from "@/lib/sensitiveClipboard";
 import { ImageTextResult } from "./ImageTextResult";
-import { useImageText, selectedImageText, transcript } from "./useImageText";
+import {
+  imageMenuSelection,
+  useImageText,
+  selectedImageText,
+  transcript,
+} from "./useImageText";
 import { ImageQrResult } from "./ImageQrResult";
 import { captureVideoPoster, useVideoPoster } from "./mediaFile";
 import { ProgressiveMedia } from "./ProgressiveMedia";
@@ -101,7 +107,7 @@ function useInlineImageDecode(
         ? selectedDecoded.image
         : decodedImageFor(fileConv, selectedPreview.url),
     );
-  const imageReady = !!url && !!canonicalImage;
+  const imageDecoded = !!url && !!canonicalImage;
   const imageSource = useRef<{
     fileConv: string;
     url: string | null;
@@ -170,7 +176,7 @@ function useInlineImageDecode(
       setFailedSelected(selectedPreview.url);
   };
   return {
-    imageReady,
+    imageDecoded,
     previousFrame: previousImage?.presentation?.frame,
     decodedDimensions: canonicalImage?.dimensions ?? selectedImage?.dimensions,
     decodedImage: canonicalImage ?? selectedImage,
@@ -225,9 +231,15 @@ function wrapPreviewTab(
   const last = controls[controls.length - 1];
   const from = event.shiftKey ? first : last;
   const to = event.shiftKey ? last : first;
-  if (to && document.activeElement === from) {
+  if (
+    to &&
+    (document.activeElement === from ||
+      !Array.from(controls).some((control) =>
+        control.contains(document.activeElement),
+      ))
+  ) {
     event.preventDefault();
-    to.focus();
+    to.focus({ preventScroll: true });
   }
 }
 
@@ -273,6 +285,7 @@ function OutgoingMediaPlaceholder({
  * only when under the relevant size cap. */
 export function MediaPreview({
   requestThumbnail = false,
+  temporaryReveal = false,
   imageDimensions,
   fileConv,
   name,
@@ -289,6 +302,7 @@ export function MediaPreview({
   size: number;
   imageDimensions?: [number, number];
   requestThumbnail?: boolean;
+  temporaryReveal?: boolean;
   /** The manifest MIME; needed so the inline <video> blob is typed (else macOS won't play). */
   mime?: string;
   /** Non-interactive: render just the image / video poster — no click-to-enlarge, no play,
@@ -312,6 +326,7 @@ export function MediaPreview({
   const setError = useChat((s) => s.setError);
   const video = isVideo(name);
   const [earlyFile, setEarlyFile] = useState<string>();
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const surfaceRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLButtonElement>(null);
   const qrRef = useRef<HTMLButtonElement>(null);
@@ -335,11 +350,12 @@ export function MediaPreview({
     open,
     openOriginal,
     close,
-  } = useMediaPreviewSource(fileConv, name, size, mime, (error) =>
-    setError(t("files.couldntOpen", { error: errorMessage(error) })),
-  );
+  } = useMediaPreviewSource(fileConv, name, size, mime, (error) => {
+    setError(t("files.couldntOpen", { error: errorMessage(error) }));
+    triggerRef.current?.focus({ preventScroll: true });
+  });
   const {
-    imageReady,
+    imageDecoded,
     previousFrame,
     decodedDimensions,
     decodedImage,
@@ -383,16 +399,21 @@ export function MediaPreview({
   });
   const deferGeometry =
     !suppliedFrame && scrolling && settledGeometry.fileConv === fileConv;
+  const frameChanged =
+    settledGeometry.frame?.width !== resolvedFrame?.width ||
+    settledGeometry.frame?.height !== resolvedFrame?.height;
   if (
     !deferGeometry &&
-    (settledGeometry.fileConv !== fileConv ||
-      settledGeometry.frame?.width !== resolvedFrame?.width ||
-      settledGeometry.frame?.height !== resolvedFrame?.height)
+    (settledGeometry.fileConv !== fileConv || frameChanged)
   ) {
     setSettledGeometry({ fileConv, frame: resolvedFrame });
   }
   // The viewport publishes scrolling=false only after capturing its reading anchor.
   // Legacy decode can then settle without moving rows against the active gesture.
+  // Reveal pixels and enable opening in the same commit as their fitted frame.
+  // A cached image whose frame already fits stays visible throughout scrolling.
+  const waitingForFrame = deferGeometry && frameChanged;
+  const imageReady = imageDecoded && !waitingForFrame;
   const frame = deferGeometry ? settledGeometry.frame : resolvedFrame;
   useLayoutEffect(() => {
     // Decode readiness and displayed geometry have different commit points.
@@ -405,10 +426,10 @@ export function MediaPreview({
     padding: 0,
   };
   const frameProps = { "data-media-frame": "", style: frameStyle };
-  const triggerRef = useRef<HTMLButtonElement>(null);
   const imageRef = useRef<HTMLImageElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
-  const [selectedText, setSelectedText] = useState("");
+  const [menuSelection, setMenuSelection] =
+    useState<ReturnType<typeof imageMenuSelection>>();
   const shareFile = useImageShareFile(
     lightbox && !video ? fullUrl : null,
     displayName,
@@ -420,6 +441,19 @@ export function MediaPreview({
   const playbackFailed = !!url && failedSource === url;
   const [attempt, setAttempt] = useState(0);
   const playerRef = useRef<HTMLVideoElement>(null);
+  const retryRef = useRef<HTMLButtonElement>(null);
+  const videoFallback = playbackFailed || (previewFailed && !url);
+  useLayoutEffect(() => {
+    if (!lightbox || !video) return;
+    if (videoFallback && document.activeElement === document.body)
+      retryRef.current?.focus({ preventScroll: true });
+    else if (
+      !videoFallback &&
+      attempt &&
+      document.activeElement === document.body
+    )
+      playerRef.current?.focus({ preventScroll: true });
+  }, [videoFallback, lightbox, video, attempt]);
   // WebKitGTK can leave an autoplay element paused even at HAVE_ENOUGH_DATA.
   // Start only the dialog opened by the user. Keep native controls for gesture restrictions.
   useLayoutEffect(() => {
@@ -458,10 +492,9 @@ export function MediaPreview({
     current: textCurrent,
   } = useImageText(textSource, imageRef);
   const reviewSession = useChat((s) =>
-    lightbox && !video && nativeImageText
-      ? `${s.runEpoch}:${s.identityEpoch}`
-      : null,
+    lightbox && !video ? `${s.runEpoch}:${s.identityEpoch}` : null,
   );
+  const priorSession = useRef(reviewSession);
   const recognitionStatus = useId();
   const [copyFailed, setCopyFailed] = useState(false);
   const unsaved = useRef(false);
@@ -546,7 +579,7 @@ export function MediaPreview({
     if (!reviewLease) setReviewLease(captureChatOwnership());
     else if (!reviewLease.current()) return;
     window.getSelection()?.removeAllRanges();
-    panelFromMenu.current = fromMenu;
+    panelFromMenu.current = fromMenu && menuFocus.current !== reviewRef.current;
     panelTrigger.current = fromMenu ? menuFocus.current : null;
     const value = draft.current ?? transcript(regions ?? []);
     acknowledged.current ??= value;
@@ -559,14 +592,14 @@ export function MediaPreview({
     if (!target || review || qrImage) return;
     restorePanelFocus.current = null;
     if (lightbox && target === "menu" && panelTrigger.current?.isConnected)
-      panelTrigger.current.focus();
+      panelTrigger.current.focus({ preventScroll: true });
     else if (lightbox)
       (target === "qr"
         ? qrRef
         : target === "review"
           ? reviewRef
           : menuRef
-      ).current?.focus();
+      ).current?.focus({ preventScroll: true });
   }, [lightbox, review, qrImage]);
   const dismissPanel = useCallback(() => {
     restorePanelFocus.current = panelFromMenu.current
@@ -583,6 +616,12 @@ export function MediaPreview({
     draft.current = undefined;
     acknowledged.current = undefined;
     copySequence.current++;
+    const changedSession =
+      priorSession.current !== null && priorSession.current !== reviewSession;
+    priorSession.current = reviewSession;
+    setQrImage((current) =>
+      lightbox && !changedSession && current === fileConv ? current : null,
+    );
     setReviewLease(undefined);
     setReceipt(undefined);
     unsaved.current = false;
@@ -596,6 +635,143 @@ export function MediaPreview({
     setQrImage(null);
     toggle();
   };
+  // The stage owns the flight. The nested surface keeps its pan/zoom transform.
+  const flight = useRef<Animation | null>(null);
+  const flightOrigin = useRef("");
+  const returning = useRef(false);
+  const fly = useCallback(
+    (closing: boolean) => {
+      const stage =
+        surfaceRef.current?.closest<HTMLElement>("[data-image-stage]");
+      const trigger = triggerRef.current;
+      const previous = flight.current;
+      if (
+        !motionOK ||
+        video ||
+        !stage?.animate ||
+        !trigger?.isConnected ||
+        surfaceRef.current?.hasAttribute("data-zoomed")
+      ) {
+        previous?.cancel();
+        return;
+      }
+      const thumbnail = trigger.querySelector("img");
+      if (
+        !thumbnail?.complete ||
+        !thumbnail.naturalWidth ||
+        thumbnail.getAttribute("aria-hidden") === "true" ||
+        thumbnail.checkVisibility?.({
+          opacityProperty: true,
+          visibilityProperty: true,
+        }) === false
+      ) {
+        previous?.cancel();
+        return;
+      }
+      const source = thumbnail.getBoundingClientRect();
+      const x = source.left + source.width / 2;
+      const y = source.top + source.height / 2;
+      if (
+        !source.width ||
+        !source.height ||
+        x <= 0 ||
+        y <= 0 ||
+        x >= innerWidth ||
+        y >= innerHeight ||
+        trigger.checkVisibility?.() === false
+      ) {
+        previous?.cancel();
+        return;
+      }
+      for (
+        let container: HTMLElement | null = trigger;
+        container;
+        container = container.parentElement
+      ) {
+        const style = getComputedStyle(container);
+        if (style.overflowX === "visible" && style.overflowY === "visible")
+          continue;
+        const clip = container.getBoundingClientRect();
+        if (
+          (style.overflowX !== "visible" &&
+            (x < clip.left || x > clip.right)) ||
+          (style.overflowY !== "visible" && (y < clip.top || y > clip.bottom))
+        ) {
+          previous?.cancel();
+          return;
+        }
+      }
+      const locationKey = [
+        x,
+        y,
+        source.width,
+        source.height,
+        stage.clientWidth,
+        stage.clientHeight,
+      ].join("/");
+      if (
+        previous?.playState === "running" &&
+        (previous.effect as KeyframeEffect)?.target === stage
+      ) {
+        if (flightOrigin.current !== locationKey) {
+          previous.cancel();
+          return;
+        }
+        if (returning.current !== closing) {
+          returning.current = closing;
+          previous.updatePlaybackRate(closing ? -1.5 : 1);
+        }
+        return;
+      }
+      previous?.cancel();
+      const bounds = stage.getBoundingClientRect();
+      if (!bounds.width || !bounds.height) return;
+      const dx = x - bounds.left - bounds.width / 2;
+      const dy = y - bounds.top - bounds.height / 2;
+      // Small originals keep their natural size inside the stage.
+      const original = imageRef.current;
+      const placeholder =
+        stage.querySelector<HTMLElement>("[data-preview-fit]");
+      const ratio = Math.min(
+        (placeholder?.clientWidth || bounds.width) / thumbnail.naturalWidth,
+        (placeholder?.clientHeight || bounds.height) / thumbnail.naturalHeight,
+      );
+      const fittedWidth = placeholder
+        ? thumbnail.naturalWidth * ratio
+        : original?.clientWidth;
+      const fittedHeight = placeholder
+        ? thumbnail.naturalHeight * ratio
+        : original?.clientHeight;
+      if (!fittedWidth || !fittedHeight) return;
+      const scale = Math.min(
+        1,
+        Math.max(source.width / fittedWidth, source.height / fittedHeight),
+      );
+      const origin = {
+        transform: `translate(${dx}px, ${dy}px) scale(${scale})`,
+      };
+      const full = { transform: "none" };
+      const animation = stage.animate([origin, full], {
+        duration: 220,
+        easing: "cubic-bezier(0.22,1,0.36,1)",
+        fill: "backwards",
+      });
+      if (closing) {
+        animation.currentTime = 220;
+        animation.playbackRate = -1.5;
+      }
+      returning.current = closing;
+      flightOrigin.current = locationKey;
+      flight.current = animation;
+    },
+    [motionOK, video],
+  );
+  const wasOpen = useRef(false);
+  useLayoutEffect(() => {
+    if (!motionOK) flight.current?.cancel();
+    else if (lightbox && !wasOpen.current) fly(false);
+    wasOpen.current = lightbox;
+  }, [lightbox, fly, motionOK]);
   const closeLightbox = useCallback(() => {
     if (unsaved.current && !window.confirm(t("files.discardReview")))
       return false;
@@ -603,11 +779,19 @@ export function MediaPreview({
     playerRef.current?.pause();
     setFailedSource(null);
     setQrImage(null);
-    setSelectedText("");
+    setMenuSelection(undefined);
+    fly(true);
     close();
-    triggerRef.current?.focus();
+    const trigger = triggerRef.current;
+    const row = closeRef.current?.closest<HTMLElement>('[role="article"]');
+    const fallback = row?.querySelector<HTMLElement>(
+      '[data-context-menu][tabindex="0"]',
+    );
+    (trigger?.isConnected && !trigger.disabled ? trigger : fallback)?.focus({
+      preventScroll: true,
+    });
     return true;
-  }, [close, t]);
+  }, [close, fly, t]);
   const recognizeQr = (fromMenu: boolean) => {
     panelFromMenu.current = fromMenu;
     panelTrigger.current = fromMenu ? menuFocus.current : null;
@@ -629,21 +813,45 @@ export function MediaPreview({
       }
       if (!video && event.key === "Tab") {
         const dialog = closeRef.current?.closest('[role="dialog"]');
+        const scope = dialog?.querySelector("[data-preview-panel]") ?? dialog;
         const controls = Array.from(
-          dialog?.querySelectorAll<HTMLElement>(
+          scope?.querySelectorAll<HTMLElement>(
             'button:not(:disabled):not([tabindex="-1"]),textarea:not(:disabled),a[href],input:not(:disabled),select:not(:disabled),[tabindex="0"]:not(:disabled)',
           ) ?? [],
         );
+        const dismissError = dialog?.querySelector<HTMLButtonElement>(
+          "[data-copy-error] button",
+        );
+        if (dismissError && scope !== dialog) controls.push(dismissError);
         if (controls.length) {
           event.preventDefault();
           event.stopPropagation();
           const index = controls.indexOf(document.activeElement as HTMLElement);
-          controls[
-            (index === -1 && event.shiftKey
-              ? controls.length - 1
-              : index + (event.shiftKey ? -1 : 1) + controls.length) %
-              controls.length
-          ].focus();
+          const next =
+            controls[
+              (index === -1 && event.shiftKey
+                ? controls.length - 1
+                : index + (event.shiftKey ? -1 : 1) + controls.length) %
+                controls.length
+            ];
+          focusWithoutScroll(next);
+          const bar = next.closest<HTMLElement>("[data-preview-bar]");
+          if (bar) {
+            const bounds = bar.getBoundingClientRect();
+            const control = next.getBoundingClientRect();
+            if (control.left < bounds.left)
+              bar.scrollLeft += control.left - bounds.left;
+            else if (control.right > bounds.right)
+              bar.scrollLeft += control.right - bounds.right;
+          }
+          if (scope && scope !== dialog && scope.contains(next)) {
+            const panel = scope.getBoundingClientRect();
+            const control = next.getBoundingClientRect();
+            if (control.top < panel.top)
+              scope.scrollTop += control.top - panel.top;
+            else if (control.bottom > panel.bottom)
+              scope.scrollTop += control.bottom - panel.bottom;
+          }
         }
         return;
       }
@@ -724,7 +932,7 @@ export function MediaPreview({
         ?.closest('[role="dialog"]')
         ?.contains(document.activeElement)
     )
-      closeRef.current?.focus();
+      closeRef.current?.focus({ preventScroll: true });
     return () => {
       // WebKit's recognized text belongs to this preview, including during exit.
       window.getSelection()?.removeAllRanges();
@@ -739,7 +947,12 @@ export function MediaPreview({
     pan,
     stageInput,
     backdropInput,
-  } = useImageViewport(lightbox && !video, imageRef, closeLightbox);
+  } = useImageViewport(lightbox && !video, imageRef, closeLightbox, flight);
+
+  useLayoutEffect(() => {
+    if (lightbox && (view.scale !== 1 || view.x || view.y || dragging))
+      flight.current?.cancel();
+  }, [lightbox, view.scale, view.x, view.y, dragging]);
 
   const copyFullImage = async () => {
     const lease = captureChatOwnership();
@@ -812,6 +1025,7 @@ export function MediaPreview({
   const detailBar = (
     <div
       onClick={(e) => e.stopPropagation()}
+      data-preview-bar=""
       className="absolute inset-x-0 bottom-0 flex overflow-x-auto items-center gap-3 bg-gradient-to-t from-black/70 to-transparent px-5 pb-5 pt-12 text-white"
     >
       <span className="min-w-0 flex-1 truncate text-sm" title={displayName}>
@@ -867,56 +1081,77 @@ export function MediaPreview({
   const unpreviewable = (msgKey: string, testid?: string) => (
     <div
       {...frameProps}
-      className={`${frameClass} flex items-center gap-3 ${video ? "border px-3 py-2" : "flex-col justify-center p-5 text-center"}`}
+      style={
+        video
+          ? frameStyle
+          : {
+              width: frame?.width,
+              minWidth: "min(100%, 12rem)",
+              aspectRatio: "auto",
+            }
+      }
+      className={`${frameClass} grid grid-cols-1`}
       data-testid={testid}
     >
+      {/* The reserved space and the recovery actions independently size one grid row. */}
       {!video && (
-        <ImageOff
-          className="h-6 w-6 text-muted-foreground"
+        <div
           aria-hidden="true"
+          className="col-start-1 row-start-1 w-full self-start"
+          style={{ aspectRatio: frameStyle?.aspectRatio ?? "4 / 3" }}
         />
       )}
-      <p
-        role={!video ? "status" : undefined}
-        className={`min-w-0 text-xs text-muted-foreground ${video ? "flex-1" : "max-w-full [overflow-wrap:anywhere]"}`}
+      <div
+        className={`col-start-1 row-start-1 flex min-w-0 items-center gap-3 ${video ? "border px-3 py-2" : "flex-col justify-center p-3 text-center [overflow-wrap:anywhere] [&>button]:max-w-full [&>button]:whitespace-normal"}`}
       >
-        {t(msgKey)}
-      </p>
-      {!readOnly && boundedPreview && (
-        <button ref={triggerRef} type="button" onClick={openOriginal}>
-          {t("files.viewFullSize")}
-        </button>
-      )}
-      {!readOnly && (
-        <button
-          type="button"
-          data-testid="media-fallback-save"
-          disabled={saving || (!savedPath && !available)}
-          onClick={() => void (savedPath ? reveal() : saveAs())}
-          title={
-            savedPath
-              ? t("files.savedTo", { path: savedPath })
-              : available
-                ? t("common.save")
-                : t("files.originalUnavailable")
-          }
-          aria-label={savedPath ? t("files.reveal") : t("common.save")}
-          className="flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-medium hover:bg-accent"
+        {!video && (
+          <ImageOff
+            className="h-6 w-6 text-muted-foreground"
+            aria-hidden="true"
+          />
+        )}
+        <p
+          role={!video ? "status" : undefined}
+          className={`min-w-0 text-xs text-muted-foreground ${video ? "flex-1" : "max-w-full [overflow-wrap:anywhere]"}`}
         >
-          {savedPath ? (
-            <FolderOpen className="h-3.5 w-3.5" />
-          ) : (
-            <Download className="h-3.5 w-3.5" />
-          )}
-          {savedPath ? t("files.reveal") : t("common.save")}
-        </button>
-      )}
+          {t(msgKey)}
+        </p>
+        {!readOnly && boundedPreview && (
+          <button ref={triggerRef} type="button" onClick={openOriginal}>
+            {t("files.viewFullSize")}
+          </button>
+        )}
+        {!readOnly && (
+          <button
+            type="button"
+            data-testid="media-fallback-save"
+            disabled={saving || (!savedPath && !available)}
+            onClick={() => void (savedPath ? reveal() : saveAs())}
+            title={
+              savedPath
+                ? t("files.savedTo", { path: savedPath })
+                : available
+                  ? t("common.save")
+                  : t("files.originalUnavailable")
+            }
+            aria-label={savedPath ? t("files.reveal") : t("common.save")}
+            className="flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-medium hover:bg-accent"
+          >
+            {savedPath ? (
+              <FolderOpen className="h-3.5 w-3.5" />
+            ) : (
+              <Download className="h-3.5 w-3.5" />
+            )}
+            {savedPath ? t("files.reveal") : t("common.save")}
+          </button>
+        )}
+      </div>
     </div>
   );
 
   // This source is presentation-only: it never enables Save, lightbox or file readiness.
   const selectedArtwork =
-    selectedPreview && !imageReady ? (
+    selectedPreview && !imageDecoded ? (
       <img
         key={selectedPreview.url}
         src={selectedPreview.url}
@@ -925,6 +1160,9 @@ export function MediaPreview({
         alt={displayName}
         draggable={false}
         data-testid="outgoing-media-preview"
+        style={{
+          visibility: !decodedImage || waitingForFrame ? "hidden" : "visible",
+        }}
         className="absolute inset-0 h-full w-full select-none object-contain"
       />
     ) : null;
@@ -1017,7 +1255,10 @@ export function MediaPreview({
         className={`${frameClass} flex items-center justify-center px-3 text-center text-xs text-muted-foreground`}
         role="status"
       >
-        {t("common.loading")} {displayName}
+        <span className="shrink-0">{t("common.loading")}</span>{" "}
+        <span className="ml-1 min-w-0 truncate" title={displayName}>
+          {displayName}
+        </span>
       </div>
     );
   }
@@ -1064,6 +1305,7 @@ export function MediaPreview({
           ref={triggerRef}
           title={t("files.playVideo")}
           aria-label={t("files.playVideo")}
+          aria-description={displayName}
           {...frameProps}
           className={`${frameClass} block`}
         >
@@ -1096,9 +1338,9 @@ export function MediaPreview({
               </button>
               {/* Stop clicks on the player from closing the lightbox (so controls work). */}
               <motion.div className="pointer-events-none flex h-full w-full items-center justify-center pb-20">
-                {playbackFailed || (previewFailed && !url) ? (
+                {videoFallback ? (
                   <div
-                    className="pointer-events-auto max-w-md space-y-4 text-center text-white"
+                    className="pointer-events-auto max-h-full max-w-md overflow-y-auto overscroll-contain space-y-4 text-center text-white [overflow-wrap:anywhere]"
                     data-testid="file-video-unsupported"
                     onClick={(event) => event.stopPropagation()}
                   >
@@ -1110,6 +1352,7 @@ export function MediaPreview({
                       )}
                     </p>
                     <button
+                      ref={retryRef}
                       type="button"
                       className="rounded-md border px-3 py-2"
                       onClick={() => {
@@ -1222,6 +1465,8 @@ export function MediaPreview({
             video={false}
             inlineThumbnail={{
               request: requestThumbnail,
+              receiving:
+                !!status && status.done > 0 && status.done < status.total,
               onDisplay: () => setEarlyFile(fileConv),
             }}
           />
@@ -1247,7 +1492,7 @@ export function MediaPreview({
     if (!fullUrl || image !== imageRef.current || !dialogLease?.current())
       return;
     setOriginal({ url: fullUrl, failed });
-    if (!failed) reset();
+    if (!failed) pan(0, 0);
   };
   const originalFailed =
     originalUnavailable || (original?.url === fullUrl && original.failed);
@@ -1282,6 +1527,7 @@ export function MediaPreview({
                   onClick={open}
                   title={t("files.viewFullSize")}
                   aria-label={t("files.viewFullSize")}
+                  aria-description={displayName}
                   disabled={!imageReady}
                   className="block h-full w-full rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                 >
@@ -1291,7 +1537,12 @@ export function MediaPreview({
           {preparingImage}
         </div>
       )}
-      <AnimatePresence>
+      <AnimatePresence
+        onExitComplete={() => {
+          flight.current?.cancel();
+          flight.current = null;
+        }}
+      >
         {lightbox && (
           <motion.div
             role="dialog"
@@ -1310,7 +1561,12 @@ export function MediaPreview({
                 !event.currentTarget.contains(event.target as Node)
               )
                 return;
-              if (["+", "=", "-", "0"].includes(event.key)) {
+              if (
+                !event.ctrlKey &&
+                !event.metaKey &&
+                !event.altKey &&
+                ["+", "=", "-", "0"].includes(event.key)
+              ) {
                 event.preventDefault();
                 if (event.key === "0") reset();
                 else zoomBy(event.key === "-" ? 0.8 : 1.25);
@@ -1347,7 +1603,7 @@ export function MediaPreview({
             </button>
             {qrImage === fileConv && (
               <ImageQrResult
-                key={qrUrl}
+                key={fileConv}
                 url={qrUrl}
                 unavailable={!qrUrl && originalUnavailable}
                 onClose={dismissPanel}
@@ -1357,6 +1613,7 @@ export function MediaPreview({
             <div
               tabIndex={-1}
               ref={stageRef}
+              data-image-stage=""
               className="absolute outline-none inset-x-6 bottom-24 top-16 flex items-center justify-center overflow-hidden"
               style={{ touchAction: "none" }}
               {...stageInput}
@@ -1386,7 +1643,9 @@ export function MediaPreview({
               )}
               <ContextMenu
                 onOpenChange={(open) => {
-                  setSelectedText(open ? selectedImageText() : "");
+                  setMenuSelection(
+                    open ? imageMenuSelection(surfaceRef.current) : undefined,
+                  );
                 }}
               >
                 <ContextMenuTrigger
@@ -1396,6 +1655,9 @@ export function MediaPreview({
                   <div
                     ref={surfaceRef}
                     data-testid="image-transform"
+                    data-zoomed={
+                      view.scale !== 1 || view.x || view.y ? "" : undefined
+                    }
                     className="pointer-events-none flex h-full w-full items-center justify-center"
                     style={{
                       transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`,
@@ -1411,11 +1673,16 @@ export function MediaPreview({
                       <span
                         aria-hidden="true"
                         data-testid="image-preview-backdrop"
+                        data-preview-fit=""
                         className="absolute inset-0 m-auto bg-contain bg-center bg-no-repeat"
                         style={{
                           backgroundImage: `url("${url}")`,
-                          maxWidth: suppliedFrame && imageDimensions?.[0],
-                          maxHeight: suppliedFrame && imageDimensions?.[1],
+                          maxWidth:
+                            (suppliedFrame && imageDimensions?.[0]) ||
+                            decodedDimensions?.[0],
+                          maxHeight:
+                            (suppliedFrame && imageDimensions?.[1]) ||
+                            decodedDimensions?.[1],
                         }}
                       />
                     )}
@@ -1445,6 +1712,7 @@ export function MediaPreview({
                         regions={regions}
                         current={textCurrent}
                         highlight={highlight}
+                        menuMarks={menuSelection?.marks}
                         onError={copyError}
                         onCopied={copiedSelection}
                         onCopyStart={beginCopy}
@@ -1464,15 +1732,15 @@ export function MediaPreview({
                         ?.closest('[role="dialog"]')
                         ?.querySelector("textarea,section")
                     )
-                      target?.focus();
+                      target?.focus({ preventScroll: true });
                   }}
                   onClick={(event) => event.stopPropagation()}
                 >
                   {nativeImageText && !!regions?.length && (
                     <>
-                      {selectedText && (
+                      {menuSelection && (
                         <ContextMenuItem
-                          onSelect={() => copyRecognized(selectedText)}
+                          onSelect={() => copyRecognized(menuSelection.text)}
                         >
                           <Copy className="h-4 w-4" />
                           {t("files.copySelected")}
@@ -1548,7 +1816,8 @@ export function MediaPreview({
             </div>
             <div
               role="group"
-              aria-label={t("files.imageZoom")}
+              data-preview-bar=""
+              aria-label={t("files.imageActions")}
               className="absolute top-3 left-1/2 max-w-[calc(100vw-5rem)] overflow-x-auto [&>button]:shrink-0 flex -translate-x-1/2 items-center rounded-xl bg-black/75 p-1 text-white shadow-lg ring-1 ring-white/15 backdrop-blur-md max-[480px]:left-2 max-[480px]:translate-x-0"
               onClick={(event) => event.stopPropagation()}
             >
@@ -1582,11 +1851,19 @@ export function MediaPreview({
                 <button
                   type="button"
                   aria-label={
-                    regions !== undefined && !regions?.length
-                      ? t("files.extractText") + " · " + t("common.retry")
-                      : regions?.length
-                        ? t("files.highlightText")
-                        : t("files.recognizingText")
+                    !textSource
+                      ? t("files.extractText") +
+                        " · " +
+                        t(
+                          originalUnavailable || originalFailed
+                            ? "files.originalUnavailable"
+                            : "common.loading",
+                        )
+                      : regions !== undefined && !regions?.length
+                        ? t("files.extractText") + " · " + t("common.retry")
+                        : regions?.length
+                          ? t("files.highlightText")
+                          : t("files.recognizingText")
                   }
                   aria-describedby={
                     textSource && !review && !qrImage
@@ -1597,19 +1874,26 @@ export function MediaPreview({
                   aria-disabled={!textSource || regions === undefined}
                   disabled={!textSource || regions === undefined}
                   title={
-                    regions === null
-                      ? t("files.textRecognitionFailed") +
-                        " · " +
-                        t("common.retry")
-                      : regions === undefined
-                        ? t("files.recognizingText")
-                        : regions.length
-                          ? t("files.highlightText")
-                          : t("files.noTextFound") + " · " + t("common.retry")
+                    !textSource
+                      ? t(
+                          originalUnavailable || originalFailed
+                            ? "files.originalUnavailable"
+                            : "common.loading",
+                        )
+                      : regions === null
+                        ? t("files.textRecognitionFailed") +
+                          " · " +
+                          t("common.retry")
+                        : regions === undefined
+                          ? t("files.recognizingText")
+                          : regions.length
+                            ? t("files.highlightText")
+                            : t("files.noTextFound") + " · " + t("common.retry")
                   }
                   onClick={() => {
                     if (regions !== undefined) {
-                      if (!regions?.length) reviewRef.current?.focus();
+                      if (!regions?.length)
+                        reviewRef.current?.focus({ preventScroll: true });
                       extractText();
                     }
                   }}
@@ -1651,6 +1935,7 @@ export function MediaPreview({
             )}
             {copyFailed && (
               <div
+                data-copy-error=""
                 role="alert"
                 className="absolute z-20 top-16 max-w-[90vw] rounded-lg bg-popover px-3 py-2 text-sm text-popover-foreground shadow-lg"
               >
@@ -1658,7 +1943,21 @@ export function MediaPreview({
                 <button
                   type="button"
                   className="underline"
-                  onClick={() => setCopyFailed(false)}
+                  onClick={(event) => {
+                    const dialog =
+                      event.currentTarget.closest('[role="dialog"]');
+                    const target =
+                      dialog?.querySelector<HTMLElement>(
+                        "[data-preview-panel] textarea:not(:disabled)",
+                      ) ??
+                      dialog?.querySelector<HTMLElement>(
+                        "[data-preview-panel] button:not(:disabled)",
+                      );
+                    setCopyFailed(false);
+                    (target ?? closeRef.current)?.focus({
+                      preventScroll: true,
+                    });
+                  }}
                 >
                   {t("common.close")}
                 </button>
@@ -1673,25 +1972,26 @@ export function MediaPreview({
                   >
                     <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-sm">
                       <span className="flex-1 min-w-40">
-                        {t("files.reviewHint")}
+                        {t(
+                          temporaryReveal
+                            ? "files.temporaryReviewHint"
+                            : "files.reviewHint",
+                        )}
                       </span>
-                      {canCopyDraft && (
-                        <button
-                          type="button"
-                          className="font-medium underline"
-                          onClick={() =>
-                            copyRecognized(draft.current ?? "", true)
-                          }
-                        >
-                          {t("files.copyReview")}
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        className="font-medium underline disabled:opacity-45"
+                        disabled={!reviewValue.trim()}
+                        onClick={() => copyRecognized(reviewValue, true)}
+                      >
+                        {t("files.copyReview")}
+                      </button>
                       <button type="button" onClick={dismissPanel}>
                         {t("common.close")}
                       </button>
                     </div>
                     <textarea
-                      autoFocus
+                      ref={focusWithoutScroll}
                       autoComplete="off"
                       autoCorrect="off"
                       autoCapitalize="off"
@@ -1701,8 +2001,12 @@ export function MediaPreview({
                       spellCheck={false}
                       aria-label={t("files.reviewText")}
                       className="selectable h-32 max-h-[34vh] w-full resize-none rounded border bg-background p-2 text-sm"
+                      readOnly={temporaryReveal}
                       value={reviewValue}
                       onChange={(e) => {
+                        // A pending clipboard write belongs to the previous revision.
+                        copySequence.current++;
+                        setReceipt(undefined);
                         draft.current = e.currentTarget.value;
                         setReviewValue(draft.current);
                         unsaved.current =

@@ -301,6 +301,14 @@ async fn capture_screen_owned<R: tauri::Runtime>(
         .map_err(|e| CommandError::Internal(format!("cannot query screenshot display: {e}")))?
         .ok_or_else(|| CommandError::Internal("screenshot display unavailable".into()))?;
 
+    // A native permission prompt may activate Settings. Do not hide and then
+    // refocus the chat over it when no pixels can be acquired.
+    #[cfg(target_os = "macos")]
+    {
+        authority.ensure_current()?;
+        ensure_screen_access(authority.clone()).await?;
+    }
+
     let hide = set_capture_window_hidden(&app, &authority, window.clone(), true);
     let restore = set_capture_window_hidden(&app, &authority, window, false);
     #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -403,50 +411,40 @@ pub(super) async fn linux_screenshot_backend<R: tauri::Runtime>(
     .await
 }
 
-/// Platform-specific capture, returning PNG bytes (empty = user cancelled).
-/// macOS Screen Recording permission (TCC) check + request, via CoreGraphics. Without this
-/// permission, `screencapture` silently returns only the DESKTOP wallpaper (window content is
-/// blanked) — so we must verify it up front rather than hand back a confusing desktop shot.
 #[cfg(target_os = "macos")]
-mod screen_recording {
-    #[link(name = "CoreGraphics", kind = "framework")]
-    unsafe extern "C" {
-        fn CGPreflightScreenCaptureAccess() -> bool;
-        fn CGRequestScreenCaptureAccess() -> bool;
-    }
-    /// Whether this app currently holds the Screen Recording permission.
-    pub fn has_access() -> bool {
-        unsafe { CGPreflightScreenCaptureAccess() }
-    }
-    /// Register the app in (and prompt for) System Settings → Screen Recording. A fresh
-    /// grant only takes effect for capture after the app is restarted.
-    pub fn request_access() {
-        unsafe {
-            let _ = CGRequestScreenCaptureAccess();
-        }
-    }
-}
+use crate::permissions::screen_recording;
 
 /// Sentinel error message the frontend matches to show the "grant Screen Recording" hint.
 #[cfg(target_os = "macos")]
 const SCREEN_PERMISSION_ERR: &str = "screen-recording-permission";
 
 #[cfg(target_os = "macos")]
-async fn capture_png(monitor: tauri::Monitor) -> Result<Vec<u8>, CommandError> {
+async fn ensure_screen_access(
+    authority: crate::screenshot_shortcuts::CaptureAuthority,
+) -> Result<(), CommandError> {
     // Without the Screen Recording permission, screencapture would just grab the desktop
     // wallpaper. Verify first; if missing, prompt/register the app and bail with a clear
     // signal so the UI tells the user to grant it (and restart) — not a desktop screenshot.
-    let authorized = tokio::task::spawn_blocking(|| {
+    let probe = tokio::task::spawn_blocking(move || {
         if screen_recording::has_access() {
-            true
-        } else {
-            screen_recording::request_access();
-            false
+            return Ok(());
         }
-    })
-    .await
-    .map_err(|e| CommandError::Internal(format!("capture permission failed: {e}")))?;
-    if !authorized {
+        authority.with_current(|| crate::permissions::prepare_native_guide(false))?;
+        screen_recording::request_access();
+        Err(CommandError::Internal(SCREEN_PERMISSION_ERR.into()))
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(20), probe)
+        .await
+        .map_err(|_| CommandError::Internal(SCREEN_PERMISSION_ERR.into()))?
+        .map_err(|e| CommandError::Internal(format!("capture permission failed: {e}")))?
+}
+
+#[cfg(target_os = "macos")]
+async fn capture_png(monitor: tauri::Monitor) -> Result<Vec<u8>, CommandError> {
+    if !tokio::task::spawn_blocking(screen_recording::has_access)
+        .await
+        .map_err(|e| CommandError::Internal(format!("capture permission failed: {e}")))?
+    {
         return Err(CommandError::Internal(SCREEN_PERMISSION_ERR.into()));
     }
     // Tauri monitor positions and sizes are physical; screencapture regions use logical coordinates.

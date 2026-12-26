@@ -55,17 +55,17 @@ pub(super) async fn drive_only(
 #[derive(Default)]
 pub(super) struct BackgroundTasks {
     pub handles: FuturesUnordered<JoinHandle<()>>,
-    pub gateway: Option<(watch::Sender<bool>, JoinHandle<()>)>,
+    pub office_http: Option<(watch::Sender<bool>, JoinHandle<()>)>,
+    pub upstream_stop: Option<watch::Sender<bool>>,
+    pub office_upstreams: JoinSet<()>,
 }
 impl Drop for BackgroundTasks {
     fn drop(&mut self) {
-        for task in self.handles.iter() {
+        self.stop_admission();
+        if let Some((_, task)) = &self.office_http {
             task.abort();
         }
-        if let Some((stop, task)) = &self.gateway {
-            stop.send_replace(true);
-            task.abort();
-        }
+        // Dropping the JoinSet aborts any upstream still running.
     }
 }
 impl BackgroundTasks {
@@ -73,7 +73,10 @@ impl BackgroundTasks {
         for task in self.handles.iter() {
             task.abort();
         }
-        if let Some((stop, _)) = &self.gateway {
+        if let Some((stop, _)) = &self.office_http {
+            stop.send_replace(true);
+        }
+        if let Some(stop) = &self.upstream_stop {
             stop.send_replace(true);
         }
     }
@@ -85,9 +88,12 @@ impl BackgroundTasks {
                     _=>"discovery owner exited unexpectedly".into(),
                 })
             }
-            result=async {match self.gateway.as_mut(){Some((_,task))=>task.await,None=>std::future::pending().await}}=>{
-                self.gateway.take();
-                std::io::Error::other(match result {Ok(())=>"gateway owner exited unexpectedly".into(),Err(error)=>format!("gateway owner failed: {error}")})
+            result=async {match self.office_http.as_mut(){Some((_,task))=>task.await,None=>std::future::pending().await}}=>{
+                self.office_http.take();
+                std::io::Error::other(match result {Ok(())=>"mailbox HTTP owner exited unexpectedly".into(),Err(error)=>format!("mailbox HTTP owner failed: {error}")})
+            }
+            result=self.office_upstreams.join_next(), if !self.office_upstreams.is_empty()=>{
+                std::io::Error::other(match result {Some(Err(error))=>format!("office upstream owner failed: {error}"),_=>"office upstream owner exited unexpectedly".into()})
             }
         }
     }
@@ -109,11 +115,19 @@ impl BackgroundTasks {
                 }
             }
         }
-        if let Some((_, task)) = self.gateway.take()
+        if let Some((_, task)) = self.office_http.take()
             && let Err(error) = task.await
         {
-            failure
-                .get_or_insert_with(|| std::io::Error::other(format!("gateway shutdown: {error}")));
+            failure.get_or_insert_with(|| {
+                std::io::Error::other(format!("mailbox HTTP shutdown: {error}"))
+            });
+        }
+        while let Some(result) = self.office_upstreams.join_next().await {
+            if let Err(error) = result {
+                failure.get_or_insert_with(|| {
+                    std::io::Error::other(format!("office upstream shutdown: {error}"))
+                });
+            }
         }
         match failure {
             Some(error) => Err(error),
@@ -251,6 +265,75 @@ async fn drain_sessions(
     failure
 }
 
+// The existing work observer owns both modes. A managed request samples
+// only atomics after warmup and again one full hour after the first report.
+struct Observation {
+    interval: tokio::time::Interval,
+    remaining: Option<u8>,
+}
+
+impl Observation {
+    fn new(trace: bool) -> Self {
+        let period = Duration::from_secs(if trace { 30 } else { 300 });
+        let mut interval = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        Self {
+            interval,
+            remaining: (!trace).then_some(2),
+        }
+    }
+
+    fn finished(&mut self) -> bool {
+        let Some(remaining) = &mut self.remaining else {
+            return false;
+        };
+        *remaining = remaining.saturating_sub(1);
+        if *remaining == 0 {
+            return true;
+        }
+        self.interval.reset_after(Duration::from_secs(3600));
+        false
+    }
+}
+
+fn report_activity(office: &IndexedPostOffice, trace: bool) {
+    if trace {
+        match office.storage_observation() {
+            Ok(s) => super::emit(&format!(
+                "relay_storage retained_count={} retained_bytes={} drain_requested={} source_revision={} next_commit={} visibility={} database_changes={} page_size={} page_count={} free_pages={} write_observer_enabled={}",
+                s.retained_count,
+                s.retained_bytes,
+                s.drain_requested,
+                s.source_revision,
+                s.next_commit,
+                s.visibility,
+                s.database_changes,
+                s.page_size,
+                s.page_count,
+                s.free_pages,
+                s.write_observer_enabled
+            )),
+            Err(_) => super::emit("relay_storage unavailable=true"),
+        }
+    }
+    if let (Some([appended, duplicate, rejected, unavailable, failed]), Some(a)) =
+        (office.ingest_observation(), office.activity_observation())
+    {
+        if trace {
+            super::emit(&format!(
+                "relay_ingest cumulative=true approximate=true appended={appended} duplicate={duplicate} peer_classified_rejection={rejected} locally_unavailable={unavailable} authoritative_failure={failed}"
+            ));
+        }
+        super::emit(&super::service_output::health_line(
+            log::Level::Info,
+            format_args!(
+                "operation=relay_activity cumulative=true approximate=true appended={appended} duplicate={duplicate} rejected={rejected} unavailable={unavailable} failed={failed} fresh={} reused={} legacy={} expired={} pressure={} retired={}",
+                a.fresh, a.reused, a.legacy, a.expired, a.pressure, a.retired
+            ),
+        ));
+    }
+}
+
 pub(super) async fn run(
     office: IndexedPostOffice,
     endpoint: IndexedRelayEndpoint,
@@ -267,12 +350,8 @@ pub(super) async fn run(
     let result;
     let worker_status;
     let session_failure;
-    let mut ingest_observation = office.ingest_observation().map(|_| {
-        let period = Duration::from_secs(30);
-        let mut interval = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
-        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        interval
-    });
+    let trace = super::trace_work_enabled();
+    let mut observation = office.ingest_observation().map(|_| Observation::new(trace));
     {
         let worker = office.run_maintenance(rx);
         tokio::pin!(worker);
@@ -288,19 +367,13 @@ pub(super) async fn run(
                     signal=signals.wait()=>break signal.map_err(|e|Box::new(e) as Box<dyn std::error::Error>),
                     status=&mut worker=>{worker_finished=true; break status.map_err(|e|Box::new(e) as Box<dyn std::error::Error>);},
                     status=&mut outgoing=>break status.map_err(|e|Box::new(e) as Box<dyn std::error::Error>),
-                    _=async { match ingest_observation.as_mut() {
-                        Some(interval)=>{interval.tick().await;},
+                    _=async { match observation.as_mut() {
+                        Some(clock)=>{clock.interval.tick().await;},
                         None=>std::future::pending::<()>().await,
-                    } }, if ingest_observation.is_some()=>{
-                        // Sample fixed storage metadata and ingest atomics. The read
-                        // finishes before the CLI stdout sink is called; no
-                        // storage guard crosses its synchronous lifetime.
-                        match office.storage_observation() {
-                            Ok(s) => super::emit(&format!("relay_storage retained_count={} retained_bytes={} drain_requested={} source_revision={} next_commit={} visibility={} database_changes={} page_size={} page_count={} free_pages={} write_observer_enabled={}", s.retained_count,s.retained_bytes,s.drain_requested,s.source_revision,s.next_commit,s.visibility,s.database_changes,s.page_size,s.page_count,s.free_pages,s.write_observer_enabled)),
-                            Err(_) => super::emit("relay_storage unavailable=true"),
-                        }
-                        if let Some([appended,duplicate,rejected,unavailable,failed])=office.ingest_observation() {
-                            super::emit(&format!("relay_ingest cumulative=true approximate=true appended={appended} duplicate={duplicate} peer_classified_rejection={rejected} locally_unavailable={unavailable} authoritative_failure={failed}"));
+                    } }, if observation.is_some()=>{
+                        report_activity(&office, trace);
+                        if observation.as_mut().is_some_and(Observation::finished) {
+                            observation = None;
                         }
                     }
                     completed=sessions.join_next(), if !sessions.is_empty()=>{
@@ -355,6 +428,23 @@ pub(super) async fn run(
 mod tests {
     use super::*;
     use mesh_talk_core::storage::profile::ProfileStorageLease;
+    #[tokio::test(start_paused = true)]
+    async fn managed_activity_samples_twice_without_catching_up_after_delay() {
+        let start = tokio::time::Instant::now();
+        let mut clock = Observation::new(false);
+        clock.interval.tick().await;
+        assert_eq!(start.elapsed(), Duration::from_secs(300));
+        tokio::time::advance(Duration::from_secs(90)).await;
+        assert!(!clock.finished());
+        clock.interval.tick().await;
+        assert_eq!(start.elapsed(), Duration::from_secs(3990));
+        assert!(clock.finished());
+        let mut trace = Observation::new(true);
+        trace.interval.tick().await;
+        assert!(!trace.finished());
+        assert_eq!(start.elapsed(), Duration::from_secs(4020));
+    }
+
     #[tokio::test(start_paused = true)]
     async fn accept_retries_nonprogress_errors_then_returns_connection() {
         for kind in [

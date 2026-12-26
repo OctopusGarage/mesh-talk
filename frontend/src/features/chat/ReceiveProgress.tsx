@@ -192,9 +192,6 @@ export function ReceiveProgress({
     if (!terminalKey && !showRing)
       return (
         <>
-          <span role="status" aria-live="polite" className="sr-only">
-            {phase}
-          </span>
           <div
             role={transferring ? "progressbar" : undefined}
             aria-label={transferring ? phase : undefined}
@@ -204,6 +201,13 @@ export function ReceiveProgress({
           >
             <ImageWaitSurface />
           </div>
+          <span
+            role="status"
+            aria-live="polite"
+            className="absolute inset-x-2 bottom-2 truncate text-center text-xs text-muted-foreground"
+          >
+            {phase}
+          </span>
         </>
       );
     const PhotoIcon =

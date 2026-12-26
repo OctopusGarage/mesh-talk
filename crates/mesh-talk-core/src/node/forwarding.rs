@@ -6,7 +6,7 @@ use super::{
     AccountGroupOperationStatus, AccountGroupTextInput, FavoriteMessage, FavoriteMetadata,
     FavoriteSource, Node, NodeError,
 };
-use crate::{eventlog::LogError, storage::record_log::EncryptedRecordLog};
+use crate::{eventlog::LogError, storage::record_log::EncryptedRecordLog, transport::MAX_FRAME};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, path::Path, sync::Arc};
@@ -108,6 +108,48 @@ fn operation_fresh(id: &str, now: u64) -> bool {
             && now.saturating_sub(created) < FORWARD_RETRY_WINDOW_MS
     })
 }
+pub(super) const RECORD_MIME: &str = "application/vnd.mesh-talk.chat+json";
+pub(super) const VIDEO_RECORD: &str = "Chat videos.mtchat";
+pub(super) const IMAGE_RECORD: &str = "Chat images.mtchat";
+
+pub(super) fn inline_record(m: &crate::file::AnyManifest, name: &str) -> bool {
+    m.kind() == Some(crate::file::FileKind::Media)
+        && m.transfer_mode().is_encrypted()
+        && m.protection().is_none()
+        && m.name() == name
+        && m.mime() == RECORD_MIME
+        && (1..=super::media_store::MAX_INLINE_MEDIA_BYTES).contains(&m.size())
+}
+
+fn is_sensitive_forward_message(message: &FavoriteMessage) -> bool {
+    let Some(file) = &message.file else {
+        return false;
+    };
+    if super::media_store::voice_mime(&file.name).is_some() {
+        return true;
+    }
+    if !file.media
+        && file.size <= 2 * 1024 * 1024
+        && ["m4a", "webm", "ogg"]
+            .iter()
+            .any(|ext| file.name == format!("voice-note.{ext}"))
+    {
+        return true;
+    }
+    let Some(stem) = file.name.strip_prefix("voice-note-") else {
+        return false;
+    };
+    let Some((seconds, ext)) = stem.split_once('.') else {
+        return false;
+    };
+    file.media
+        && file.size <= 2 * 1024 * 1024
+        && seconds
+            .parse::<u8>()
+            .is_ok_and(|value| (1..=60).contains(&value))
+        && ["m4a", "webm", "ogg"].contains(&ext)
+}
+
 impl ForwardStore {
     pub(super) fn open(path: &Path, password: &str) -> Result<Self, LogError> {
         let (file, records) = EncryptedRecordLog::<ForwardRecord>::open(path, password, b"MTFWD1")?;
@@ -360,11 +402,9 @@ impl Node {
         }
         let snapshot = self.capture_favorite(source.clone(), FavoriteMetadata::default())?;
         for message in &snapshot.messages {
-            if message
-                .file
-                .as_ref()
-                .is_some_and(|f| f.name.to_ascii_lowercase().ends_with(".mtchat"))
-            {
+            if message.file.as_ref().is_some_and(|f| {
+                f.mime == RECORD_MIME || f.name.to_ascii_lowercase().ends_with(".mtchat")
+            }) {
                 return Err(invalid("Nested chat records cannot be forwarded"));
             }
         }
@@ -458,6 +498,9 @@ impl Node {
         if snapshot.messages.is_empty() || snapshot.messages.len() > 100 {
             return Err(invalid("Select between 1 and 100 messages"));
         }
+        if snapshot.messages.iter().any(is_sensitive_forward_message) {
+            return Err(invalid("Voice messages cannot be forwarded"));
+        }
         if request.mode == "merged" && snapshot.messages.iter().any(|m| m.expires_at_ms.is_some()) {
             return Err(invalid("Expiring messages cannot be merged"));
         }
@@ -495,17 +538,44 @@ impl Node {
             }
         }
         authorize(&mut || self.save_forward_progress(&batch))?;
-        let merged = if request.mode == "merged" {
-            Some(self.forward_bundle(&snapshot)?)
+        let merged = request.mode == "merged";
+        let archive = if merged && snapshot.messages.iter().any(|m| m.file.is_some()) {
+            let bytes = self.forward_bundle(&snapshot)?;
+            let mut name = IMAGE_RECORD;
+            for file in snapshot
+                .messages
+                .iter()
+                .filter_map(|message| message.file.as_ref())
+            {
+                if !file.media {
+                    name = "Chat records.mtchat";
+                    break;
+                }
+                match file.mime.as_str() {
+                    "image/png" | "image/jpeg" | "image/webp" | "image/gif" | "image/bmp"
+                    | "image/avif" | "image/heic" | "image/heif" => (),
+                    "video/mp4" | "video/quicktime" | "video/webm" | "video/x-m4v"
+                    | "video/ogg"
+                        if bytes.len() as u64 <= super::media_store::INLINE_VIDEO_LIMIT =>
+                    {
+                        name = VIDEO_RECORD
+                    }
+                    _ => {
+                        name = "Chat records.mtchat";
+                        break;
+                    }
+                }
+            }
+            Some((bytes, name))
         } else {
             None
         };
         for target in &request.destinations {
             for (index, message) in snapshot.messages.iter().enumerate() {
-                if merged.is_some() && index > 0 {
+                if merged && index > 0 {
                     break;
                 }
-                let source_id = if merged.is_some() {
+                let source_id = if merged {
                     None
                 } else {
                     Some(message.id.clone())
@@ -566,16 +636,44 @@ impl Node {
                     authorize_item(&mut || {
                         self.inspect_forward_messages(&request.source).map(|_| ())
                     })?;
-                    if let Some(bytes) = &merged {
+                    if let Some((bytes, name)) = &archive {
                         self.forward_bytes_once(
                             target,
                             bytes,
-                            "Chat records.mtchat",
-                            false,
+                            name,
+                            matches!(*name, IMAGE_RECORD | VIDEO_RECORD),
                             id,
                             &mut authorize_item,
                         )
                         .await
+                    } else if merged {
+                        if let MessageDestination::Channel(group) = destination(target)? {
+                            let status = self.submit_account_group_forwarded_if(
+                                &self.account_id(),
+                                self.forwarding_group_id(&id),
+                                group,
+                                self.forward_collection_body(&snapshot)?,
+                                &mut authorize_item,
+                            )?;
+                            Ok(ForwardAcceptance::Group(status))
+                        } else if let MessageDestination::Account(account) = destination(target)? {
+                            let accepted = self
+                                .enqueue_message_once_if(
+                                    &OutgoingMessageRequest {
+                                        request_id: id,
+                                        destination: MessageDestination::Account(account),
+                                        text: Vec::new(),
+                                        reply_to: None,
+                                        expires_at_ms: None,
+                                        body: Some(self.forward_collection_body(&snapshot)?),
+                                    },
+                                    &mut authorize_item,
+                                )
+                                .await?;
+                            Ok(ForwardAcceptance::Message(accepted.message_id.to_hex()))
+                        } else {
+                            Err(invalid("Invalid forwarding destination"))
+                        }
                     } else if let Some(file) = &message.file {
                         if message.expires_at_ms.is_some() {
                             return Err(invalid("Expiring attachments cannot be forwarded"));
@@ -653,6 +751,7 @@ impl Node {
                                     text: message.text.as_bytes().to_vec(),
                                     reply_to: None,
                                     expires_at_ms: message.expires_at_ms,
+                                    body: None,
                                 },
                                 &mut authorize_item,
                             )
@@ -834,6 +933,37 @@ impl Node {
         let result = accepted.ok_or_else(|| invalid("Forward acceptance was not executed"))?;
         Ok(ForwardAcceptance::Message(result.to_hex()))
     }
+    fn forward_collection_body(&self, snapshot: &ForwardInspection) -> Result<Vec<u8>, NodeError> {
+        use super::message::{ForwardedCollection, ForwardedMessageSnapshot, MessageBody};
+        let mut messages = Vec::with_capacity(snapshot.messages.len());
+        for message in &snapshot.messages {
+            if message.sender_name.len() > 256 || message.text.len() > 256 * 1024 {
+                return Err(invalid("Forwarded message exceeds budget"));
+            }
+            if message.file.is_some() {
+                return Err(invalid("Attachments require a chat archive"));
+            }
+            messages.push(ForwardedMessageSnapshot {
+                sender_id: message.who.clone(),
+                sender_name: message.sender_name.clone(),
+                wall_clock: message.wall_clock,
+                text: message.text.clone(),
+                sticker: message.sticker.clone(),
+                attachment: None,
+            });
+        }
+        let mut title = snapshot.source_label.clone();
+        while title.len() > 512 {
+            title.pop();
+        }
+        let encoded =
+            MessageBody::forwarded_collection(ForwardedCollection { title, messages }).encode();
+        if encoded.len() > MAX_FRAME.saturating_sub(8 * 1024) {
+            return Err(invalid("Forwarded chat record is too large"));
+        }
+        Ok(encoded)
+    }
+
     fn forward_bundle(&self, snapshot: &ForwardInspection) -> Result<Vec<u8>, NodeError> {
         use base64::Engine;
         let mut messages = Vec::new();
@@ -859,13 +989,39 @@ impl Node {
             } else {
                 None
             };
-            messages.push(serde_json::json!({"sender_name":message.sender_name,"wall_clock":message.wall_clock,"text":message.text,"file":file}));
+            let text = if message.text.is_empty() {
+                message.sticker.as_deref().unwrap_or_default()
+            } else {
+                &message.text
+            };
+            messages.push(serde_json::json!({
+                "sender_name":message.sender_name, "wall_clock":message.wall_clock, "text":text, "file":file
+            }));
         }
         let mut title = snapshot.source_label.clone();
         while title.len() > 512 {
             title.pop();
         }
-        let bytes=serde_json::to_vec(&serde_json::json!({"format":"MTCHAT1","title":title,"created_at_ms":snapshot.messages.iter().map(|m|m.wall_clock).max().unwrap_or(0),"messages":messages})).map_err(|e|invalid(&e.to_string()))?;
+        // Keep the format marker first for admission of the first encrypted chunk.
+        #[derive(Serialize)]
+        struct Archive {
+            format: &'static str,
+            title: String,
+            created_at_ms: u64,
+            messages: Vec<serde_json::Value>,
+        }
+        let bytes = serde_json::to_vec(&Archive {
+            format: "MTCHAT1",
+            title,
+            created_at_ms: snapshot
+                .messages
+                .iter()
+                .map(|m| m.wall_clock)
+                .max()
+                .unwrap_or(0),
+            messages,
+        })
+        .map_err(|e| invalid(&e.to_string()))?;
         if bytes.len() > 64 * 1024 * 1024 {
             return Err(invalid("Chat record exceeds 64 MiB"));
         }

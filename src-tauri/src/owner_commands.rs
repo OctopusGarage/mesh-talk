@@ -641,6 +641,29 @@ pub async fn owner_enqueue_file<R: tauri::Runtime>(
 }
 
 #[tauri::command]
+pub async fn owner_request_dm_repair<R: tauri::Runtime>(
+    handle: tauri::AppHandle<R>,
+    owner: String,
+    account: String,
+    device: String,
+    app: tauri::State<'_, AppState>,
+    node: tauri::State<'_, NodeState>,
+) -> Result<(), CommandError> {
+    crate::app_lock::reject_if_locked(&handle)?;
+    let admission = RuntimeAdmission::capture(&app, &node, &owner)?;
+    validate_account(&account)?;
+    if device.len() != 32 || hex::decode(&device).is_err() {
+        return Err(CommandError::InvalidInput("malformed device id".into()));
+    }
+    admission
+        .blocking(move |runtime, _| {
+            runtime.handle().request_dm_repair(&account, &device);
+            Ok(())
+        })
+        .await
+}
+
+#[tauri::command]
 pub async fn owner_account_history<R: tauri::Runtime>(
     handle: tauri::AppHandle<R>,
     owner: String,
@@ -665,6 +688,12 @@ pub async fn owner_account_history<R: tauri::Runtime>(
 pub struct MessageStatus {
     id: String,
     status: mesh_talk_core::node::DeliveryStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    custody_at: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    timing: Option<mesh_talk_core::node::DeliveryTiming>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    other_confirmations: Vec<mesh_talk_core::node::DeliveryTiming>,
     #[serde(skip_serializing_if = "Option::is_none")]
     observation: Option<mesh_talk_core::node::DeliveryObservation>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -703,7 +732,10 @@ pub async fn owner_delivery_statuses(
         .collect::<Result<Vec<_>, _>>()?;
     admission
         .with_runtime(|runtime| {
-            let custody = runtime.handle().account_delivery_custody(&account, &ids);
+            let timings = runtime.handle().account_delivery_timings(&account, &ids);
+            let custody = runtime
+                .handle()
+                .account_delivery_custody_details(&account, &ids);
             Ok(runtime
                 .handle()
                 .account_delivery_observations(&account, &ids)
@@ -711,9 +743,15 @@ pub async fn owner_delivery_statuses(
                 .map(|(id, status, observation)| MessageStatus {
                     id: hex::encode(id.as_bytes()),
                     status,
+                    custody_at: custody.get(&id).map(|(_, at)| *at),
+                    timing: timings.get(&id).and_then(|rows| rows.first().copied()),
+                    other_confirmations: timings
+                        .get(&id)
+                        .map(|rows| rows.iter().skip(1).copied().collect())
+                        .unwrap_or_default(),
                     observation,
                     custody: (status == mesh_talk_core::node::DeliveryStatus::Awaiting)
-                        .then(|| custody.get(&id).copied())
+                        .then(|| custody.get(&id).map(|(kind, _)| *kind))
                         .flatten(),
                     file_progress: runtime.handle().outgoing_file_progress(id).map(|progress| {
                         OutgoingFileStatus {
@@ -1254,11 +1292,21 @@ mod tests {
                 )
                 .unwrap()
         };
-        assert_eq!(read(true)["posts"], json!([]));
+        let initial = read(true);
+        assert_eq!(initial["posts"], json!([]));
+        assert_eq!(initial["recipients"], json!([]));
+        assert_eq!(initial["peers"], json!([]));
+        let local = fixture
+            .invoke(
+                "moment_feed",
+                json!({"owner":"alice","view":"moments","open":false,"offset":0,"includePeers":false}),
+            )
+            .unwrap();
+        assert_eq!(local["peers"], json!([]));
         let write = |owner: &str| {
             fixture.invoke(
                 "moment_write",
-                json!({"owner":owner,"view":"moments","body":{"text":"private","images":[]}}),
+                json!({"owner":owner,"view":"moments","request":"op","audience":initial["audience"],"body":{"text":"private","images":[]}}),
             )
         };
         assert!(write("bob").is_err());
@@ -1301,7 +1349,26 @@ mod tests {
         fixture
             .invoke("nearby_write", json!({"owner":"alice","body":"first post"}))
             .unwrap();
+        let draft = json!({"owner":"alice","view":"first","change":{"kind":"draft","draft":"{}"}});
+        fixture.invoke("nearby_personal", draft.clone()).unwrap();
+        let mut wrong = draft.clone();
+        wrong["owner"] = json!("bob");
+        assert!(fixture.invoke("nearby_personal", wrong).is_err());
+        assert_eq!(
+            fixture.invoke("nearby_board", open.clone()).unwrap()["workspace"]["draft"],
+            "{}"
+        );
         let post = board()["posts"][0].clone();
+        assert_eq!(post["carry"], false);
+        let carry = json!({"owner":"alice","view":"first","change":{
+            "kind":"carry", "device":post["device"], "id":post["id"], "revision":1, "enabled":true
+        }});
+        let mut stale = carry.clone();
+        stale["view"] = json!("retired");
+        assert!(fixture.invoke("nearby_personal", stale).is_err());
+        assert_eq!(board()["posts"][0]["carry"], false);
+        fixture.invoke("nearby_personal", carry).unwrap();
+        assert_eq!(board()["posts"][0]["carry"], true);
         let read = json!({"owner":"alice","view":"first","device":post["device"],"id":post["id"]});
         assert_eq!(
             fixture.invoke("nearby_read", read.clone()).unwrap()["body"],
@@ -1335,8 +1402,9 @@ mod tests {
         fixture.invoke("nearby_bookmark", read.clone()).unwrap();
         let saved = json!({"owner":"alice","author":post["author"],"id":post["id"]});
         let mut note = saved.clone();
+        note["expected"] = json!("");
         note["note"] = json!("read later");
-        fixture.invoke("nearby_set_saved_note", note).unwrap();
+        assert_eq!(fixture.invoke("nearby_set_saved_note", note).unwrap(), true);
         assert_eq!(board()["sharing"], true);
         fixture
             .invoke(
@@ -1351,7 +1419,13 @@ mod tests {
         assert_eq!(copy["withdrawn"], true);
         assert_eq!(copy["body"], "edited");
         assert_eq!(copy["note"], "read later");
-        fixture.invoke("nearby_remove_bookmark", saved).unwrap();
+        let mut remove = saved;
+        remove["expectedNote"] = copy["note"].clone();
+        remove["expectedCopy"] = json!([copy["saved_revision"], copy["saved_digest"]]);
+        assert_eq!(
+            fixture.invoke("nearby_remove_bookmark", remove).unwrap(),
+            true
+        );
         assert!(board()["posts"].as_array().unwrap().is_empty());
         assert!(fixture.invoke("nearby_read", read).is_err());
         fixture.invoke("nearby_close", open).unwrap();
@@ -1439,6 +1513,7 @@ mod tests {
                     crate::chat_commands::moment_write,
                     crate::chat_commands::moment_refresh,
                     crate::chat_commands::nearby_board,
+                    crate::chat_commands::nearby_personal,
                     crate::chat_commands::nearby_close,
                     crate::chat_commands::nearby_read,
                     crate::chat_commands::nearby_refresh,
@@ -1448,6 +1523,7 @@ mod tests {
                     crate::chat_commands::nearby_bookmark,
                     crate::chat_commands::nearby_favorite,
                     crate::chat_commands::nearby_favorites,
+                    crate::chat_commands::nearby_stop_saved_carry,
                     crate::chat_commands::nearby_remove_bookmark,
                     crate::chat_commands::nearby_cache_bytes,
                     crate::chat_commands::nearby_clear_cache,
@@ -1474,6 +1550,7 @@ mod tests {
                     crate::account_documents::get_account_documents,
                     crate::account_documents::get_account_document_meta,
                     crate::account_documents::read_account_document,
+                    crate::account_documents::reveal_private_note,
                     crate::account_documents::put_account_document,
                     crate::account_documents::remove_account_document,
                     crate::account_documents::mark_account_message_seen,
@@ -1590,6 +1667,7 @@ mod tests {
                     super::owner_enqueue_channel_file,
                     super::owner_enqueue_sticker,
                     super::owner_enqueue_file,
+                    super::owner_request_dm_repair,
                     super::owner_account_history,
                     super::owner_delivery_statuses,
                     crate::chat_commands::get_device_sync_policy,
@@ -1898,6 +1976,57 @@ mod tests {
                 serde_json::json!({"owner":owner,"id":"01".repeat(32),"expectedRevision":1,"expectedDeviceId":"01".repeat(16)}),
             ),
         ]
+    }
+
+    #[test]
+    fn private_note_index_requires_a_fresh_proof_for_exact_versions() {
+        use base64::Engine;
+        let fixture = Fixture::new();
+        let (account, device) = {
+            let guard = fixture.node.0.blocking_read();
+            let runtime = guard.as_ref().unwrap();
+            (
+                runtime.account_id().to_owned(),
+                runtime.user_id().to_owned(),
+            )
+        };
+        let id = "ac".repeat(16);
+        let key = serde_json::json!({"kind":"private_note","note_id":id,"source_device":device});
+        let payload = serde_json::json!({"title":"private","body":"only after verification","protected":true,"clock":{},"state":"active","updated":1,"pinned":false});
+        let meta=fixture.invoke("put_account_document",serde_json::json!({
+            "owner":"alice","expectedAccount":account,"key":key,
+            "payloadBase64":base64::engine::general_purpose::STANDARD.encode(payload.to_string()),"expected":null
+        })).unwrap();
+        let version = serde_json::json!({"writer_device":device,"revision":meta["revision"],"content_hash":meta["content_hash"]});
+        let args = serde_json::json!({"owner":"alice","expectedAccount":account,"noteId":id,"versions":[version],"family":[version],"password":null});
+        let reveal = |value| fixture.invoke("reveal_private_note", value);
+        fixture
+            .app_state
+            .app_lock()
+            .set_identity_verifier(|| Err(CommandError::Authentication("denied".into())));
+        assert!(reveal(args.clone()).is_err());
+        fixture
+            .app_state
+            .app_lock()
+            .set_identity_verifier(|| Ok(()));
+        assert_eq!(
+            reveal(args.clone()).unwrap()[0]["body"],
+            "only after verification"
+        );
+        let mut stale = args.clone();
+        stale["versions"][0]["revision"] = serde_json::json!(999);
+        fixture
+            .app_state
+            .app_lock()
+            .set_identity_verifier(|| Ok(()));
+        assert!(reveal(stale).is_err());
+        let session = fixture.app_state.session().clone();
+        fixture.app_state.app_lock().set_identity_verifier(move || {
+            let info = session.get().unwrap();
+            session.publish("replacement".into(), info.user, info.password);
+            Ok(())
+        });
+        assert!(reveal(args).is_err());
     }
 
     #[test]
@@ -3199,6 +3328,20 @@ mod tests {
         assert!(head.body().is_empty());
         assert_eq!(head.headers()["content-length"], "65536");
         assert_eq!(head.headers()["content-type"], "video/mp4");
+        // Consent starts the receiver's background download. HEAD checks
+        // authority and metadata only. Make this window/range test independent
+        // of a competing network pull. The core progressive test separately
+        // requires remote range reads with zero retained chunks.
+        tauri::async_runtime::block_on(async {
+            let mut changes = target.subscribe_file_changes();
+            tokio::time::timeout(std::time::Duration::from_secs(20), async {
+                while !target.file_ready_to_save(file).unwrap() {
+                    changes.changed().await.unwrap();
+                }
+            })
+            .await
+            .expect("accepted video bytes were not received");
+        });
         let read = request("main", "GET", "bytes=11-33").unwrap();
         assert_eq!(read.status(), 206);
         assert_eq!(read.headers()["content-range"], "bytes 11-33/65536");
@@ -4127,6 +4270,27 @@ mod tests {
             )
             .unwrap();
         assert_eq!(history[0]["text"], "useful original");
+    }
+
+    #[test]
+    fn registered_dm_repair_checks_owner_and_device_before_waking_delivery() {
+        let fixture = Fixture::new();
+        let account = fixture.offline_peer();
+        for (owner, device, ok) in [
+            ("alice", "invalid", false),
+            ("other", &"1".repeat(32), false),
+            ("alice", &"1".repeat(32), true),
+        ] {
+            assert_eq!(
+                fixture
+                    .invoke(
+                        "owner_request_dm_repair",
+                        serde_json::json!({"owner":owner,"account":account,"device":device})
+                    )
+                    .is_ok(),
+                ok
+            );
+        }
     }
 
     #[test]
@@ -5387,13 +5551,32 @@ mod tests {
             )
             .unwrap();
         tauri::async_runtime::block_on(async {
-            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            let ready_by = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+            tokio::time::timeout_at(ready_by, async {
                 while remote.peer_public(&device).is_none() {
                     tokio::task::yield_now().await;
                 }
             })
             .await
-            .unwrap();
+            .expect("sender discovers the receiving device");
+            crate::contact_policy::native_mesh_tests::establish_empty_dm(
+                &remote.handle(),
+                &device,
+                ready_by,
+            )
+            .await;
+            assert!(
+                fixture
+                    .node
+                    .0
+                    .read()
+                    .await
+                    .as_ref()
+                    .unwrap()
+                    .account_history(remote.account_id(), 10)
+                    .unwrap()
+                    .is_empty()
+            );
             remote
                 .handle()
                 .send_to_account(&account, b"real incoming account message", None)
@@ -5415,7 +5598,7 @@ mod tests {
                 }
             })
             .await
-            .unwrap();
+            .expect("receiver records the incoming message after a single send");
         });
         let history = fixture
             .invoke(
@@ -5423,6 +5606,8 @@ mod tests {
                 serde_json::json!({"owner":"alice", "account":remote.account_id(), "limit":10}),
             )
             .unwrap();
+        assert_eq!(history.as_array().unwrap().len(), 1);
+        assert_eq!(history[0]["text"], "real incoming account message");
         assert_eq!(history[0]["from_me"], false);
         let statuses = fixture.invoke("owner_delivery_statuses", serde_json::json!({"owner":"alice", "account":remote.account_id(), "ids":[history[0]["id"]]})).unwrap();
         assert_eq!(statuses, serde_json::json!([]));
@@ -7393,6 +7578,9 @@ mod tests {
         let base = super::MessageStatus {
             id: "message".into(),
             status: mesh_talk_core::node::DeliveryStatus::Awaiting,
+            custody_at: None,
+            timing: None,
+            other_confirmations: vec![],
             observation: None,
             custody: None,
             file_progress: None,

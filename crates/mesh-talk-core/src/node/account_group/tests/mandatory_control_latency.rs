@@ -156,10 +156,10 @@ async fn reference_owner_rename_overtakes_held_mandatory_inventory_over_noise() 
         }
     }));
     owner.publish_group_inventory_for(group);
-    // Bootstrap may already have published this exact Inventory head. Its
-    // unchanged publication correctly emits no wake; schedule the reference's
-    // next ordinary refresh only after the response hook is installed.
-    reference.account_sync_notify.notify_one();
+    // Bootstrap may already have published this Inventory head. A bare wake
+    // does not refresh the Directory lane for an unchanged sibling. Request
+    // the owner's pages through the receiver's scheduler after arming the hook.
+    reference.request_sibling_pull_for_test(&owner.identity.public());
     super::cold_account_setup(held)
         .await
         .expect("the reference must reach an authenticated Inventory response")

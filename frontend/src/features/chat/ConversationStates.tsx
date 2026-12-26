@@ -1,11 +1,12 @@
 import { useAppDisplayName } from "@/lib/appIconTheme";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { CircleAlert, Loader2, MessagesSquare } from "lucide-react";
+import { Logo } from "@/components/Logo";
+import { CircleAlert, MessagesSquare } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { obs } from "@/lib/api";
-import { errorMessage } from "@/lib/error";
+import { useAsyncFeedback } from "./useAsyncFeedback";
 import { useAuth } from "@/store/auth";
 import { useContactPolicy } from "@/store/contactPolicy";
 import { useChat } from "@/store/chat";
@@ -35,20 +36,49 @@ export function EmptyState() {
   const policyUnavailable = !policyLoaded && !hasConversations;
   const [guideOpen, setGuideOpen] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
+  const status = useRef<HTMLParagraphElement>(null);
+  const finishGuide = () => {
+    setGuideOpen(false);
+    setConnectOpen(false);
+  };
+  const restoreGuideFocus = (event: Event) => {
+    const target = status.current;
+    if (!target || !(hasConversations || hiddenOnly || policyUnavailable))
+      return;
+    if (
+      document.activeElement !== document.body &&
+      document.activeElement?.isConnected &&
+      !(
+        event.target instanceof Element &&
+        event.target.contains(document.activeElement)
+      )
+    )
+      return;
+    event.preventDefault();
+    target.focus({ preventScroll: true });
+  };
   return (
     <div className="conversation-welcome flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
       <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-muted text-signal">
         <MessagesSquare className="h-5 w-5" />
       </div>
       <div>
-        <p className="font-display text-base font-semibold tracking-tight">
+        <p
+          ref={status}
+          tabIndex={-1}
+          data-testid="conversation-welcome-status"
+          role={policyUnavailable && policyError && owner ? "alert" : "status"}
+          className="font-display text-base font-semibold tracking-tight"
+        >
           {t(
             hasConversations
               ? "conversation.noneSelectedTitle"
               : policyUnavailable
-                ? policyError
-                  ? "contactVisibility.loadError"
-                  : "redesign.loadingContacts"
+                ? !owner
+                  ? "contactVisibility.initializing"
+                  : policyError
+                    ? "contactVisibility.loadError"
+                    : "redesign.loadingContacts"
                 : hiddenOnly
                   ? "contactVisibility.allHidden"
                   : "redesign.noPeersTitle",
@@ -96,21 +126,25 @@ export function EmptyState() {
           >
             {t("redesign.connectionHelp")}
           </Button>
-          {guideOpen && (
-            <DiagnosticsDialog
-              open
-              cancelLoad={() => setGuideOpen(false)}
-              onOpenChange={setGuideOpen}
-              initialTab="help"
-            />
-          )}
-          <OfflineConnectDialog
-            open={connectOpen}
-            onOpenChange={setConnectOpen}
-            includeSharedNetwork
-          />
         </>
       )}
+      {/* A discovery result can change the welcome state while the user
+          still has a connection address or diagnostics open. */}
+      {guideOpen && (
+        <DiagnosticsDialog
+          open
+          cancelLoad={finishGuide}
+          onCloseAutoFocus={restoreGuideFocus}
+          onOpenChange={(next) => (next ? setGuideOpen(true) : finishGuide())}
+          initialTab="help"
+        />
+      )}
+      <OfflineConnectDialog
+        open={connectOpen}
+        onCloseAutoFocus={restoreGuideFocus}
+        onOpenChange={(next) => (next ? setConnectOpen(true) : finishGuide())}
+        includeSharedNetwork
+      />
     </div>
   );
 }
@@ -131,8 +165,11 @@ export function UnlockingState() {
       role="status"
       className="flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center"
     >
-      <div className="relative flex h-16 w-16 items-center justify-center">
-        <Loader2 className="h-7 w-7 animate-spin text-signal" />
+      <div
+        aria-hidden="true"
+        className="unlock-orbit relative grid size-16 place-items-center text-signal"
+      >
+        <Logo size={34} />
       </div>
       <div>
         <p className="font-display text-lg font-semibold tracking-tight">
@@ -176,15 +213,10 @@ export function UnlockingState() {
 export function StartupFailureState() {
   const appName = useAppDisplayName();
   const { t } = useTranslation();
-  const setError = useChat((s) => s.setError);
+  const logs = useAsyncFeedback();
   const [guideOpen, setGuideOpen] = useState(false);
-  const revealLogs = async () => {
-    try {
-      await revealItemInDir(await obs.logFile());
-    } catch (e) {
-      setError(t("diagnostics.actionFailed", { error: errorMessage(e) }));
-    }
-  };
+  const revealLogs = () =>
+    logs.run(async () => revealItemInDir(await obs.logFile()));
 
   return (
     <div
@@ -200,25 +232,33 @@ export function StartupFailureState() {
         </p>
         <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
           {t("conversation.startFailedDesc")}
+          {logs.error && (
+            <span className="block break-words text-destructive">
+              {t("diagnostics.actionFailed", { error: logs.error })}
+            </span>
+          )}
         </p>
       </div>
       <div className="flex flex-wrap items-center justify-center gap-2">
         <Button
           type="button"
+          disabled={logs.busy}
+          aria-busy={logs.busy}
+          onClick={() => void revealLogs()}
+          variant="default"
+          size="sm"
+          className="h-auto min-h-8 whitespace-normal text-signal"
+        >
+          {t(logs.busy ? "common.loading" : "diagnostics.revealLogs")}
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
           {...DiagnosticsDialog.intent}
           onClick={() => setGuideOpen(true)}
           className="h-auto min-h-9 whitespace-normal"
         >
           {t("redesign.openConnection")}
-        </Button>
-        <Button
-          type="button"
-          onClick={() => void revealLogs()}
-          variant="ghost"
-          size="sm"
-          className="h-auto min-h-8 whitespace-normal text-signal"
-        >
-          {t("diagnostics.revealLogs")}
         </Button>
       </div>
       {guideOpen && (

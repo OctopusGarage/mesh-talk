@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Monitor, Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -18,6 +18,15 @@ export function DeviceName({
   const { t } = useTranslation();
   const [value, set] = useState<DeviceLabel>();
   const [draft, edit] = useState<DeviceLabel>();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const editing = !!draft;
+  const wasEditing = useRef(false);
+  useLayoutEffect(() => {
+    if (editing) input.current?.focus();
+    else if (wasEditing.current) trigger.current?.focus();
+    wasEditing.current = editing;
+  }, [editing]);
   const [busy, work] = useState(false);
   const [failed, fail] = useState(false);
   const [attempt, retry] = useState(0);
@@ -61,6 +70,7 @@ export function DeviceName({
       {!draft ? (
         <button
           type="button"
+          ref={trigger}
           disabled={!value}
           className="flex w-full items-center gap-2 text-left hover:text-signal"
           onClick={() => edit(value)}
@@ -80,6 +90,7 @@ export function DeviceName({
             {t("deviceSettings.label")}
             <input
               className="mt-1 w-full rounded-md border bg-background px-2 py-1.5"
+              ref={input}
               maxLength={32}
               value={draft.label}
               onChange={(e) => edit({ ...draft, label: e.target.value })}

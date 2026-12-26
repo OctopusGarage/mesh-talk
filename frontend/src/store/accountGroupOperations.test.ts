@@ -659,8 +659,10 @@ it("reissues cancellation once a long submission admits and again during refresh
   await entered.promise;
   f.commands.cancel.mockRejectedValueOnce(new Error("not admitted yet"));
   expect((await f.coordinator.cancel(id)).kind).toBe("unconfirmed");
+  expect(f.tickets.get(id)?.cancelUnconfirmed).toBe(true);
   pending.resolve(status({ kind: "accepted" }));
   await submission;
+  expect(f.tickets.get(id)?.cancelUnconfirmed).toBe(false);
   expect(f.commands.cancel).toHaveBeenCalledTimes(2);
   expect(f.tickets.get(id)?.status?.phase.kind).toBe("cancellation_requested");
   await f.coordinator.refresh();
@@ -673,6 +675,29 @@ it("reissues cancellation once a long submission admits and again during refresh
   expect(f.terminal).not.toHaveBeenCalled();
 });
 
+it("reuses a pending recall for the same message across concurrent requests", async () => {
+  const f = fixture();
+  const invoke = vi.fn(async () => ({
+    ...status({ kind: "accepted" }),
+    kind: "recall" as const,
+  }));
+  const request = {
+    kind: "recall" as const,
+    group,
+    recallTarget: "target",
+    invoke,
+  };
+  await Promise.all([
+    f.coordinator.submit(request),
+    f.coordinator.submit(request),
+  ]);
+  expect(invoke).toHaveBeenCalledOnce();
+  expect(await f.coordinator.submit(request)).toMatchObject({
+    kind: "pending",
+    id,
+  });
+  expect(invoke).toHaveBeenCalledOnce();
+});
 it("keeps a committed leave pending until its exact private cleanup completes", async () => {
   const f = fixture();
   const pending = {

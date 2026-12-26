@@ -1,3 +1,4 @@
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { useState } from "react";
 import { hasReconnectingPresence, usePresence } from "@/store/presence";
 import {
@@ -137,6 +138,7 @@ export function DiagnosticsDialog({
     loadEnvironment,
     rescan,
     revealLogs,
+    logAction,
     copyLogTail,
     showLogTail,
     saveLogTail,
@@ -524,7 +526,11 @@ export function DiagnosticsDialog({
                     {t("diagnostics.noActivity")}
                   </p>
                 ) : (
-                  <ul className="max-h-40 space-y-0.5 overflow-y-auto text-xs">
+                  <ul
+                    tabIndex={0}
+                    aria-label={t("diagnostics.activityLog")}
+                    className="max-h-40 space-y-0.5 overflow-y-auto text-xs"
+                  >
                     {log.map((l, i) => (
                       <li key={i} className="flex gap-2">
                         <span className="shrink-0 font-mono text-muted-foreground">
@@ -556,6 +562,7 @@ export function DiagnosticsDialog({
                   <Button
                     variant="secondary"
                     size="sm"
+                    disabled={logAction === "copy" || logAction === "save"}
                     onClick={() => void copyLogTail()}
                   >
                     <Copy className="h-3.5 w-3.5" />
@@ -564,6 +571,7 @@ export function DiagnosticsDialog({
                   <Button
                     variant="secondary"
                     size="sm"
+                    disabled={logAction === "copy" || logAction === "save"}
                     onClick={() => void saveLogTail()}
                   >
                     {t("diagnostics.saveLogTail")}
@@ -575,9 +583,25 @@ export function DiagnosticsDialog({
                   >
                     {t("diagnostics.showLogTail")}
                   </Button>
+                  {logAction && (
+                    <p role="status" className="basis-full text-xs">
+                      {logAction === "copy"
+                        ? t("diagnostics.copyLogTail") + "…"
+                        : logAction === "save"
+                          ? t("diagnostics.saveLogTail") + "…"
+                          : logAction === "copied"
+                            ? t("common.copied")
+                            : t("diagnostics.summarySaved")}
+                    </p>
+                  )}
                 </div>
                 {logTail !== null && (
-                  <pre className="max-h-48 select-text overflow-auto overscroll-contain whitespace-pre-wrap break-words rounded-md border bg-muted/50 p-2 font-mono text-[11px]">
+                  <pre
+                    tabIndex={0}
+                    role="region"
+                    aria-label={t("diagnostics.logs")}
+                    className="max-h-48 select-text overflow-auto overscroll-contain whitespace-pre-wrap break-words rounded-md border bg-muted/50 p-2 font-mono text-[11px]"
+                  >
                     {logTail || t("diagnostics.logEmpty")}
                   </pre>
                 )}
@@ -586,7 +610,11 @@ export function DiagnosticsDialog({
 
             {/* Troubleshoot */}
             <TabsContent value="help">
-              <Troubleshoot info={info} />
+              <Troubleshoot
+                info={info}
+                loading={networkLoading}
+                retry={loadNetwork}
+              />
             </TabsContent>
           </div>
         </Tabs>
@@ -629,7 +657,15 @@ function CommandLine({ cmd }: { cmd: string }) {
 /** Per-OS, port-interpolated firewall allow-rules so peers can find each other on the LAN.
  * Static + copyable (no elevated auto-run): the discovery port is UDP multicast, the listen
  * port is the per-session TCP port. */
-function Troubleshoot({ info }: { info: DiagNetworkInfo | null }) {
+function Troubleshoot({
+  info,
+  loading,
+  retry,
+}: {
+  info: DiagNetworkInfo | null;
+  loading: boolean;
+  retry: () => void;
+}) {
   const { t } = useTranslation();
   const [offlineOpen, setOfflineOpen] = useState(false);
   const udp = info?.discovery_port;
@@ -642,6 +678,23 @@ function Troubleshoot({ info }: { info: DiagNetworkInfo | null }) {
       icon={<ShieldAlert className="h-4 w-4" />}
       title={t("diagnostics.troubleshoot")}
     >
+      {!hasPorts && (
+        <div role="status" className="space-y-2 text-sm">
+          <p>
+            {loading
+              ? t("diagnostics.loading")
+              : t("diagnostics.portsUnavailable")}
+          </p>
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={loading}
+            onClick={() => retry()}
+          >
+            {t("contactVisibility.retry")}
+          </Button>
+        </div>
+      )}
       {hasPorts && (
         <p className="text-xs leading-relaxed text-muted-foreground">
           {t("diagnostics.troubleshootHint", { udp, tcp })}
@@ -703,9 +756,9 @@ function RelayDetails({ relay }: { relay: RelayDiagnostics }) {
   const d = relay.directory;
   return (
     <details className="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">
-      <summary className="cursor-pointer text-foreground">
+      <DisclosureSummary className="cursor-pointer text-foreground">
         {t("diagnostics.paths.title")} ({relay.routes.length})
-      </summary>
+      </DisclosureSummary>
       <div className="mt-1.5 space-y-1.5 border-l pl-2">
         {relay.routes.map((r) => (
           <div key={r.endpoint + r.gateway} className="flex flex-wrap gap-x-2">

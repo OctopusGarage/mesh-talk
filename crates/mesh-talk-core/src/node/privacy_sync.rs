@@ -214,6 +214,7 @@ impl Node {
     ) -> Option<tokio::task::JoinHandle<()>> {
         let permit = self.runtime_work.admit();
         self.runtime_work.close();
+        self.retire_feature_leases();
         self.direct_files.stop();
         let views = self.take_prepared_sync_views();
         if views.is_empty() {
@@ -1800,6 +1801,16 @@ impl SyncStore for GuardedSyncStore<'_> {
         self.outgoing_projection(conversation, have, true)
     }
     fn ingest(&mut self, event: Event) -> Result<AppendOutcome, LogError> {
+        self.ingest_with_mailbox_peer(event, None)
+    }
+}
+
+impl GuardedSyncStore<'_> {
+    pub(in crate::node) fn ingest_with_mailbox_peer(
+        &mut self,
+        event: Event,
+        mailbox_peer: Option<&PublicIdentity>,
+    ) -> Result<AppendOutcome, LogError> {
         // A validated ordinary frame owns one conversation; reconstructed file
         // proof chunks can add one file conversation. Refuse excess scopes
         // before any insertion rather than dropping accepted recovery work.
@@ -1898,12 +1909,23 @@ impl SyncStore for GuardedSyncStore<'_> {
         // none until its verified manifest has been installed.
         if event.kind == EventKind::Message && !known_file {
             let own = self.node.identity.public();
-            let direct = personal_author.as_ref().is_some_and(|proof| {
-                super::conversation::dm_conversation_id(&own, &proof.public())
-                    == event.conversation_id
-                    || super::delivery_receipt::delivery_conversation_id(&own, &proof.public())
+            // Only the opened mailbox may supply a missing phone announcement.
+            // The durable append still verifies the event signature and ancestry.
+            let linked_copy = personal_author.is_none()
+                && mailbox_peer.is_some_and(|phone| {
+                    phone.ed25519_pub == *event.author.ed25519_pub()
+                        && super::conversation::dm_conversation_id(&own, phone)
+                            == event.conversation_id
+                        && self.node.certified_sibling(phone)
+                        && self.node.device_sync_policy().history
+                });
+            let direct = linked_copy
+                || personal_author.as_ref().is_some_and(|proof| {
+                    super::conversation::dm_conversation_id(&own, &proof.public())
                         == event.conversation_id
-            });
+                        || super::delivery_receipt::delivery_conversation_id(&own, &proof.public())
+                            == event.conversation_id
+                });
             let channel = !direct
                 && (self
                     .node

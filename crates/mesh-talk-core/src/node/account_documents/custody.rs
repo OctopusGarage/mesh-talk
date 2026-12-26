@@ -95,7 +95,8 @@ impl Node {
         } else {
             Vec::new()
         };
-        let changed = {
+        let mut recheck_scope = migration;
+        let changed = loop {
             let mut store = self.account_documents.lock().expect("documents mutex");
             let previous = store.meta(&key);
             let identical = previous.as_ref().is_some_and(|meta| {
@@ -110,6 +111,22 @@ impl Node {
             // Check the actual stored bytes so a lost blob still takes the repair path.
             if identical && held && store.has_readable_custody_payload(&key, &payload) {
                 return Ok(());
+            }
+            if recheck_scope {
+                // Selection is only a hint. Never nest documents -> log, and
+                // reconsider a concurrent replacement after reacquiring documents.
+                drop(store);
+                if self
+                    .log
+                    .lock()
+                    .expect("log mutex")
+                    .event_conversation(&event)?
+                    != Some(channel)
+                {
+                    return Err(crate::eventlog::LogError::StaleCursor.into());
+                }
+                recheck_scope = false;
+                continue;
             }
             let meta = if identical {
                 previous.expect("identical observation exists")
@@ -128,16 +145,16 @@ impl Node {
                     !held,
                 )
             };
-            store.merge(meta, &payload).map_err(|error| {
+            break store.merge(meta, &payload).map_err(|error| {
                 // The bounded custody retry/migration owners retry this write;
                 // no journal confirmation is fabricated after a failed commit.
                 log::debug!(target: "mesh_talk::channel", "custody observation persistence failed: {error}");
                 NodeError::Log(error)
-            })?
+            })?;
         };
         if changed {
             self.documents_changed_domain(Some(AccountDocumentDomain::ChannelCustody));
-            self.delivery_status_notify.notify_waiters();
+            self.note_delivery_change();
         }
         Ok(())
     }
@@ -148,6 +165,18 @@ impl Node {
         &self,
         after: &mut Option<(EventId, String)>,
     ) -> Result<bool, NodeError> {
+        let mut unresolved = false;
+        self.migrate_channel_custody_page(after, false, &mut unresolved)
+    }
+
+    /// On a projection-only change, revisit gaps without republishing signed
+    /// observations. Journal changes and the rotating repair still check bytes.
+    pub(in crate::node) fn migrate_channel_custody_page(
+        &self,
+        after: &mut Option<(EventId, String)>,
+        projection_only: bool,
+        unresolved: &mut bool,
+    ) -> Result<bool, NodeError> {
         let rows = self
             .channel_custody
             .lock()
@@ -157,15 +186,29 @@ impl Node {
             *after = None;
             return Ok(true);
         }
-        for ((event, holder), held) in rows {
-            // This existing scalar lookup retains owned read failures and the
-            // repository's exact visible/retirement fence without a body read.
-            let channel = self
-                .log
-                .lock()
-                .expect("log mutex")
-                .event_conversation(&event)?;
+        let ids: Vec<_> = rows.iter().map(|((event, _), _)| *event).collect();
+        let scopes = self
+            .log
+            .lock()
+            .expect("log mutex")
+            .event_conversation_page(&ids)?;
+        for (((event, holder), held), channel) in rows.into_iter().zip(scopes) {
             if let Some(channel) = channel {
+                let key = AccountDocumentKey::ChannelCustody {
+                    channel: hex::encode(channel.as_bytes()),
+                    event: hex::encode(event.as_bytes()),
+                    holder: holder.clone(),
+                };
+                let migrated = || {
+                    self.account_documents
+                        .lock()
+                        .expect("documents mutex")
+                        .custody_migrated(&key)
+                };
+                if projection_only && migrated() {
+                    *after = Some((event, holder));
+                    continue;
+                }
                 let current = self
                     .channels
                     .lock()
@@ -202,6 +245,11 @@ impl Node {
                         )?;
                     }
                 }
+                if !*unresolved && !migrated() {
+                    *unresolved = true;
+                }
+            } else {
+                *unresolved = true;
             }
             *after = Some((event, holder));
         }
@@ -276,6 +324,61 @@ impl Node {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custody_reopen_shares_verified_bytes_but_not_live_readability() {
+        let dir = tempfile::tempdir().unwrap();
+        let account = Account::generate();
+        let observer = DeviceIdentity::generate().public();
+        let holder = DeviceIdentity::generate().public();
+        let payload = serde_json::to_vec(&Observation {
+            observer: AccountDevice {
+                public: observer.clone(),
+                certificate: account.certify(&observer.ed25519_pub),
+            },
+            holder: holder.clone(),
+            holder_certificate: None,
+            post_office: false,
+        })
+        .unwrap();
+        let open = || {
+            store::AccountDocumentStore::open(dir.path(), "pw", &account.public().ed25519_pub)
+                .unwrap()
+        };
+        let mut store = open();
+        let rows: Vec<_> = (0..32)
+            .map(|event| {
+                let key = AccountDocumentKey::ChannelCustody {
+                    channel: "1".repeat(64),
+                    event: format!("{event:064x}"),
+                    holder: holder.user_id(),
+                };
+                let meta =
+                    AccountDocumentMeta::new(&account, observer.user_id(), key, 1, &payload, false);
+                assert!(store.merge(meta.clone(), &payload).unwrap());
+                meta
+            })
+            .collect();
+        let domain = AccountDocumentDomain::ChannelCustody;
+        let digest = store.digest(domain);
+        assert_ne!(digest, [0; 32]);
+        drop(store);
+        let store = open();
+        assert_eq!(store.digest(domain), digest);
+        assert_eq!(store.body_read_count(), 1);
+        store.remove_blob_for_test(rows[0].content_hash);
+        assert!(store.get(&rows[1].key).is_err());
+        drop(store);
+        let mut store = open();
+        assert_eq!(store.digest(domain), [0; 32]);
+        assert_eq!(store.body_read_count(), rows.len());
+        assert!(store.merge(rows[0].clone(), &payload).unwrap());
+        drop(store);
+        let store = open();
+        assert_eq!(store.body_read_count(), 1);
+        assert_eq!(store.digest(domain), digest);
+        assert!(store.get(&rows[1].key).unwrap().is_some());
+    }
 
     #[test]
     fn channel_custody_witness_binds_observer_holder_account_and_role() {

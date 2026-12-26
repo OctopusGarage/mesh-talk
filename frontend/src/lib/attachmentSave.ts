@@ -1,3 +1,4 @@
+import { playActionSound } from "./ringtones";
 import { messageFavorites } from "./api/messageFavorites";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { confirm, open, save } from "@tauri-apps/plugin-dialog";
@@ -137,7 +138,9 @@ export async function saveAttachment(
         destination);
   if (!lease.current()) return null;
   await rememberSavedDownload(file.fileConv, path);
-  return lease.current() ? path : null;
+  if (!lease.current()) return null;
+  if (!options.openVideo) playActionSound("ready");
+  return path;
 }
 
 /** Resolve the destination at activation, since the rendered path can outlive its owner. */

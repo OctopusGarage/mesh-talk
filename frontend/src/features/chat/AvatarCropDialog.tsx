@@ -35,10 +35,16 @@ interface Vec {
 export function AvatarCropDialog({
   file,
   onConfirm,
+  confirmBlocked = false,
+  confirmError,
+  saving = false,
   onCancel,
 }: {
   /** The picked image; when null the dialog is closed. */
   file: File | null;
+  confirmBlocked?: boolean;
+  confirmError?: string | null;
+  saving?: boolean;
   /** Called with the cropped 256×256 JPEG data-URL on Confirm. */
   onConfirm: (dataUrl: string) => void;
   /** Called when the user cancels (button, Esc, or backdrop). */
@@ -51,6 +57,7 @@ export function AvatarCropDialog({
   // once decoded — leaving `img.src` dead, so the viewport would render blank. Keep our own
   // URL alive for as long as the dialog is open, revoked on cleanup.
   const [srcUrl, setSrcUrl] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   // Cover-fit scale: the smallest scale that fully covers the viewport at zoom = 1.
   const baseScaleRef = useRef(1);
@@ -65,22 +72,27 @@ export function AvatarCropDialog({
   useEffect(() => {
     if (!file) return;
     let cancelled = false;
+    setFailed(false);
     setImg(null);
     setZoom(1);
     setOffset({ x: 0, y: 0 });
-    void loadImage(file).then((loaded) => {
-      if (cancelled) return;
-      const base = Math.max(
-        VIEWPORT / loaded.naturalWidth,
-        VIEWPORT / loaded.naturalHeight,
-      );
-      baseScaleRef.current = base;
-      // Center the cover-fit image inside the viewport.
-      const w = loaded.naturalWidth * base;
-      const h = loaded.naturalHeight * base;
-      setOffset({ x: (VIEWPORT - w) / 2, y: (VIEWPORT - h) / 2 });
-      setImg(loaded);
-    });
+    void loadImage(file)
+      .then((loaded) => {
+        if (cancelled) return;
+        const base = Math.max(
+          VIEWPORT / loaded.naturalWidth,
+          VIEWPORT / loaded.naturalHeight,
+        );
+        baseScaleRef.current = base;
+        // Center the cover-fit image inside the viewport.
+        const w = loaded.naturalWidth * base;
+        const h = loaded.naturalHeight * base;
+        setOffset({ x: (VIEWPORT - w) / 2, y: (VIEWPORT - h) / 2 });
+        setImg(loaded);
+      })
+      .catch(() => {
+        if (!cancelled) setFailed(true);
+      });
     return () => {
       cancelled = true;
     };
@@ -229,7 +241,7 @@ export function AvatarCropDialog({
   }, [img, zoom, offset]);
 
   const confirm = () => {
-    if (!img) return;
+    if (!img || confirmBlocked || saving || busy) return;
     setBusy(true);
     try {
       const scale = baseScaleRef.current * zoom;
@@ -240,6 +252,8 @@ export function AvatarCropDialog({
         size: VIEWPORT / scale,
       };
       onConfirm(extractAvatar(img, region));
+    } catch {
+      setFailed(true);
     } finally {
       setBusy(false);
     }
@@ -251,7 +265,7 @@ export function AvatarCropDialog({
     <Dialog
       open={file != null}
       onOpenChange={(o) => {
-        if (!o) onCancel();
+        if (!o && !saving) onCancel();
       }}
     >
       <DialogContent>
@@ -259,6 +273,11 @@ export function AvatarCropDialog({
           <DialogTitle>{t("avatar.crop.title")}</DialogTitle>
           <DialogDescription>{t("avatar.crop.description")}</DialogDescription>
         </DialogHeader>
+        {failed && (
+          <p role="alert" className="text-sm text-destructive">
+            {t(img ? "avatar.saveFailed" : "avatar.decodeFailed")}
+          </p>
+        )}
 
         <div className="flex flex-col items-center gap-4">
           {/* Crop viewport */}
@@ -291,9 +310,12 @@ export function AvatarCropDialog({
                   transform: `translate(${offset.x}px, ${offset.y}px)`,
                 }}
               />
-            ) : (
+            ) : failed ? null : (
               <div className="flex h-full w-full items-center justify-center">
-                <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+                <Loader2 className="h-6 w-6 motion-safe:animate-spin motion-reduce:hidden text-muted-foreground" />
+                <span role="status" className="motion-safe:sr-only">
+                  {t("common.loading")}
+                </span>
               </div>
             )}
             {/* Circular mask guide: dim everything outside the inscribed circle. */}
@@ -345,12 +367,18 @@ export function AvatarCropDialog({
           </div>
         </div>
 
-        <div className="flex justify-end gap-2">
-          <Button variant="ghost" onClick={onCancel}>
+        {confirmError && <p role="alert">{confirmError}</p>}
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button disabled={saving} variant="ghost" onClick={onCancel}>
             {t("common.cancel")}
           </Button>
-          <Button disabled={!img || busy} onClick={confirm}>
-            {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+          <Button
+            disabled={!img || busy || confirmBlocked || saving}
+            onClick={confirm}
+          >
+            {(busy || saving) && (
+              <Loader2 className="h-4 w-4 motion-safe:animate-spin" />
+            )}
             {t("avatar.crop.confirm")}
           </Button>
         </div>

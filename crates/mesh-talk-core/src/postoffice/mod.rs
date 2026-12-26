@@ -35,13 +35,18 @@ pub use indexed::{
 pub(crate) mod conference;
 pub(crate) mod drive;
 pub use drive::Service as DriveService;
+pub mod browser_mail_page;
 pub mod election;
 pub mod federation;
 pub mod gateway;
+pub mod mailbox_http;
 pub mod network;
+pub mod office_ingress;
 pub mod opaque;
 pub(crate) mod plain_custody;
+pub mod public_custody;
 pub(crate) mod turn;
+pub use turn::Issuer as TurnIssuer;
 
 pub use election::{elect, is_post_office};
 
@@ -54,6 +59,16 @@ const MAX_RELAY_EVENTS: usize = 100_000;
 const RETENTION_SLACK: usize = 5_000;
 /// Bound ciphertext storage even when every event is a large file chunk.
 const MAX_RELAY_BYTES: usize = 512 * 1024 * 1024;
+// Only opt-in indexed office builds enlarge ciphertext headroom. Keep the
+// compatibility store and plaintext sublimit at their existing defaults.
+const INDEXED_RELAY_BYTES: usize = match option_env!("MESH_TALK_INDEXED_RELAY_MIB") {
+    None => MAX_RELAY_BYTES,
+    Some(value) => match value.as_bytes() {
+        b"512" => MAX_RELAY_BYTES,
+        b"1024" => 1024 * 1024 * 1024,
+        _ => panic!("MESH_TALK_INDEXED_RELAY_MIB must be 512 or 1024"),
+    },
+};
 const RETENTION_BYTE_SLACK: usize = 16 * 1024 * 1024;
 pub(crate) const MAX_RELAY_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 pub(crate) const LARGE_ATTACHMENT_BYTES: u64 = 64 * 1024 * 1024;

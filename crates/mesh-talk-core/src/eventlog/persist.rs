@@ -125,12 +125,21 @@ impl PersistentEventLog {
         &self,
         key: &[u8; 32],
     ) -> Result<Option<Event>, LogError> {
+        self.profile_publication_id(key)?
+            .map(|id| self.get(&id))
+            .transpose()
+            .map(Option::flatten)
+    }
+
+    pub(crate) fn profile_publication_id(
+        &self,
+        key: &[u8; 32],
+    ) -> Result<Option<EventId>, LogError> {
         self.check_read(None)?;
-        let id = match &self.backend {
-            Backend::Legacy(_) => None,
-            Backend::Indexed(repository) => repository.profile_publication_id(key)?,
-        };
-        id.map(|id| self.get(&id)).transpose().map(Option::flatten)
+        match &self.backend {
+            Backend::Legacy(_) => Ok(None),
+            Backend::Indexed(repository) => repository.profile_publication_id(key),
+        }
     }
     pub(crate) fn append_profile_publication(
         &mut self,
@@ -199,16 +208,21 @@ impl PersistentEventLog {
             Backend::Indexed(repository) => repository.has(id),
         }
     }
-    pub(crate) fn retained_prefix_len(&self, ids: &[EventId]) -> Result<usize, LogError> {
+    pub(crate) fn retained_prefix_len(
+        &self,
+        ids: &[EventId],
+        scope_hint: &mut Option<ConversationId>,
+    ) -> Result<usize, LogError> {
         for id in ids {
             self.check_read(Some(id))?;
         }
         match &self.backend {
             Backend::Legacy(log) => Ok(ids.iter().take_while(|id| log.has(id)).count()),
-            Backend::Indexed(repository) => repository.retained_prefix_len(ids),
+            Backend::Indexed(repository) => repository.retained_prefix_len(ids, scope_hint),
         }
     }
 
+    #[track_caller]
     pub(crate) fn event_conversation(
         &self,
         id: &EventId,
@@ -219,6 +233,68 @@ impl PersistentEventLog {
             Backend::Indexed(repository) => repository.event_conversation(id),
         }
     }
+    /// Keep missing IDs and repeated holders in their original positions.
+    #[track_caller]
+    pub(crate) fn event_conversation_page(
+        &self,
+        ids: &[EventId],
+    ) -> Result<Vec<Option<ConversationId>>, LogError> {
+        if ids.len() > 32 {
+            return Err(LogError::AdmissionRejected(
+                "event scope page exceeds 32".into(),
+            ));
+        }
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        match &self.backend {
+            Backend::Legacy(_) => ids.iter().map(|id| self.event_conversation(id)).collect(),
+            Backend::Indexed(repository) => {
+                for id in ids {
+                    self.check_read(Some(id))?;
+                }
+                repository.event_conversation_page(ids)
+            }
+        }
+    }
+
+    /// Collect only a bounded page before locking the connection. Advancing
+    /// the caller's iterator under the database guard could reenter storage.
+    #[track_caller]
+    pub(crate) fn all_in_conversation(
+        &self,
+        group: ConversationId,
+        ids: impl IntoIterator<Item = EventId>,
+    ) -> Result<bool, LogError> {
+        let Backend::Indexed(repository) = &self.backend else {
+            for id in ids {
+                if self.event_conversation(&id)? != Some(group) {
+                    return Ok(false);
+                }
+            }
+            return Ok(true);
+        };
+        let mut ids = ids.into_iter();
+        while let Some(first) = ids.next() {
+            let mut page = [first; 32];
+            let mut len = 1;
+            for id in ids.by_ref().take(page.len() - 1) {
+                page[len] = id;
+                len += 1;
+            }
+            if !repository.page_in_conversation(
+                group,
+                &page[..len],
+                #[cfg(test)]
+                |id| self.check_read(Some(id)),
+            )? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    #[track_caller]
     pub fn get(&self, id: &EventId) -> Result<Option<Event>, LogError> {
         self.check_read(Some(id))?;
         match &self.backend {
@@ -454,9 +530,14 @@ impl PersistentEventLog {
             Backend::Legacy(log) => log.drain_one_profile_compaction(),
             Backend::Indexed(repository) => {
                 let token = repository.begin_profile_maintenance()?;
-                if repository
-                    .step_profile_maintenance(token, PageBudget::default())?
-                    .state
+                // The participant's mailbox shares this connection. Commit a
+                // small cursor step and let the maintenance owner re-admit
+                // unfinished work after releasing the log and database locks.
+                let scan = PageBudget {
+                    rows: 32,
+                    ..PageBudget::default()
+                };
+                if repository.step_profile_maintenance(token, scan)?.state
                     != MaintenanceState::Ready
                 {
                     return Ok(None);
@@ -495,12 +576,14 @@ impl PersistentEventLog {
     /// A small transfer fits in a single cleanup transaction. Large transfers
     /// use the durable retirement owner, including inline chunks from old profiles.
     pub(crate) fn start_file_cleanup(&mut self, file: ConversationId) -> Result<bool, LogError> {
-        if let Backend::Indexed(repo) = &self.backend
-            && repo.count(&file)? > 64
-        {
-            return repo.retire_attachment(file);
+        if let Backend::Indexed(repo) = &self.backend {
+            if repo.count(&file)? > 64 {
+                return repo.retire_attachment(file);
+            }
+            repo.drop_small_attachment(file)?;
+        } else {
+            self.drop_conversation(&file)?;
         }
-        self.drop_conversation(&file)?;
         Ok(false)
     }
     pub fn drop_conversation(&mut self, conversation: &ConversationId) -> Result<usize, LogError> {
@@ -585,6 +668,44 @@ mod tests {
     use crate::eventlog::{EventKind, repository::EventDomainId};
     use crate::identity::device::DeviceIdentity;
     use crate::storage::database::EncryptedDatabase;
+
+    #[test]
+    fn background_profile_compaction_releases_the_database_and_resumes_after_reopen() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("profile.db");
+        let open = || {
+            let db = Arc::new(EncryptedDatabase::open(&path, "password", b"profile").unwrap());
+            EventRepository::new(db, EventDomainId([1; 16])).unwrap()
+        };
+        let repository = open();
+        let author = DeviceIdentity::generate();
+        let conversation = ConversationId::new([1; 32]);
+        for sequence in 1..=40 {
+            repository
+                .append(&Event::new(
+                    &author,
+                    conversation,
+                    sequence,
+                    vec![],
+                    sequence,
+                    sequence,
+                    EventKind::Profile,
+                    vec![42; 128],
+                ))
+                .unwrap();
+        }
+        repository
+            .request_profile_maintenance(&conversation)
+            .unwrap();
+        let mut log = PersistentEventLog::from_backend(Backend::Indexed(Box::new(repository)));
+        assert_eq!(log.drain_one_profile_compaction().unwrap(), None);
+        assert_eq!(log.conversation_len(&conversation).unwrap(), 40);
+        drop(log);
+
+        let mut reopened = PersistentEventLog::from_backend(Backend::Indexed(Box::new(open())));
+        assert_eq!(reopened.drain_one_profile_compaction().unwrap(), Some(38));
+        assert_eq!(reopened.conversation_len(&conversation).unwrap(), 2);
+    }
 
     #[test]
     fn public_profile_compaction_finishes_multiple_legacy_request_migrations() {

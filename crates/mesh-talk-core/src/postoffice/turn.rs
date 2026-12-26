@@ -1,4 +1,4 @@
-//! Issue coturn REST credentials only to enrolled, Noise-authenticated devices.
+//! Issue coturn REST credentials only to enrolled, authenticated devices.
 use base64::{Engine, engine::general_purpose::STANDARD};
 use ring::hmac;
 use serde::Deserialize;
@@ -10,9 +10,10 @@ use zeroize::Zeroizing;
 pub(crate) const REQUEST: &[u8] = b"MTTURN1";
 pub(crate) const DENIED: &[u8] = b"MTTURN1-DENIED";
 
-pub(crate) struct Issuer {
+pub struct Issuer {
     key: hmac::Key,
     urls: Vec<String>,
+    stun_urls: Vec<String>,
     devices: HashSet<String>,
 }
 
@@ -20,6 +21,8 @@ pub(crate) struct Issuer {
 #[serde(deny_unknown_fields)]
 struct Config {
     urls: Vec<String>,
+    #[serde(default)]
+    stun_urls: Vec<String>,
     shared_secret: String,
     allowed_devices: HashSet<String>,
 }
@@ -68,6 +71,15 @@ impl Issuer {
                         })
                     })
             })
+            || config.stun_urls.len() > 4
+            || config.stun_urls.iter().any(|url| {
+                url.len() > 512
+                    || !url.strip_prefix("stun:").is_some_and(|address| {
+                        !address.is_empty()
+                            && !address.contains(['/', '@', '#', '?'])
+                            && !address.chars().any(char::is_whitespace)
+                    })
+            })
             || !(1..=1024).contains(&config.allowed_devices.len())
             || config.allowed_devices.iter().any(|id| {
                 id.len() != 32
@@ -81,8 +93,17 @@ impl Issuer {
         Some(Self {
             key: hmac::Key::new(hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY, secret.as_bytes()),
             urls: config.urls,
+            stun_urls: config.stun_urls,
             devices: config.allowed_devices,
         })
+    }
+
+    /// The caller verifies the device proof and live mailbox authority first.
+    pub fn issue_for_key(&self, key: &[u8; 32], now: u64) -> Option<Vec<u8>> {
+        self.issue(
+            &crate::identity::device::PublicIdentity::user_id_from(key),
+            now,
+        )
     }
 
     pub(crate) fn issue(&self, device: &str, now: u64) -> Option<Vec<u8>> {
@@ -95,10 +116,14 @@ impl Issuer {
         let expires = (now / WINDOW * WINDOW).checked_add(2 * WINDOW)?;
         let username = format!("{expires}:{device}");
         let credential = STANDARD.encode(hmac::sign(&self.key, username.as_bytes()).as_ref());
-        serde_json::to_vec(&[serde_json::json!({
+        let mut servers = vec![serde_json::json!({
             "urls": self.urls, "username": username, "credential": credential
-        })])
-        .ok()
+        })];
+        if !self.stun_urls.is_empty() {
+            servers.push(serde_json::json!({"urls": self.stun_urls}));
+        }
+        let encoded = serde_json::to_vec(&servers).ok()?;
+        (encoded.len() <= 8192).then_some(encoded)
     }
 }
 
@@ -115,6 +140,25 @@ mod tests {
         assert_eq!(issuer.issue(&device, 1799).unwrap(), response);
         assert_ne!(issuer.issue(&device, 1800).unwrap(), response);
         let parsed: serde_json::Value = serde_json::from_slice(&response).unwrap();
+        assert_eq!(parsed.as_array().unwrap().len(), 1);
+        let mut combined = config.clone();
+        combined["stun_urls"] = serde_json::json!(["stun:office:3478"]);
+        let response = Issuer::parse(&combined.to_string())
+            .unwrap()
+            .issue(&device, 120)
+            .unwrap();
+        let both: serde_json::Value = serde_json::from_slice(&response).unwrap();
+        assert_eq!(both[0], parsed[0]);
+        assert_eq!(both[1], serde_json::json!({"urls":["stun:office:3478"]}));
+        for bad in [
+            "turn:office",
+            "stun:",
+            "stun:user@office",
+            "stun:office?transport=tcp",
+        ] {
+            combined["stun_urls"] = serde_json::json!([bad]);
+            assert!(Issuer::parse(&combined.to_string()).is_none());
+        }
         assert_eq!(parsed[0]["username"], format!("3600:{device}"));
         assert_eq!(parsed[0]["credential"], "bzmALB032eyzdrnl4KS1dP4jimE=");
     }

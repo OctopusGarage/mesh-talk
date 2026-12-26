@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import {
+  useLayoutEffect,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   LogOut,
   UsersRound,
@@ -12,7 +19,7 @@ import {
   Sun,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { listen } from "@tauri-apps/api/event";
+import { acknowledgeWhenReady, TrayDestination } from "@/lib/trayNavigation";
 import { Button } from "@/components/ui/button";
 import {
   Popover,
@@ -26,15 +33,49 @@ import { LinkDeviceDialog } from "../LinkDeviceDialog";
 import { DiagnosticsDialog } from "../chatViews";
 import { settingsIntent } from "../settings/loadSettingsPage";
 import { SettingsDialog } from "../SettingsDialog";
+import { UpdateIndicator } from "../UpdateIndicator";
 import { AboutDialog } from "../AboutDialog";
 import { HelpDialog } from "@/features/help/HelpDialog";
 import { resolveHelpTarget } from "@/features/help/targets";
 import type { SettingsCategory } from "../settings/model";
 
 /** Secondary actions share one labeled utility menu beside connection status. */
-export function SidebarUtilities() {
+export function SidebarUtilities({ host }: { host?: HTMLElement | null } = {}) {
   const { t } = useTranslation();
   const menuTrigger = useRef<HTMLButtonElement>(null);
+  const previousFocus = useRef<HTMLElement | null>(null);
+  const dialogActive = useRef(false);
+  const fromMenu = useRef(false);
+  const returnToMenu = (event: Event) => {
+    if (dialogActive.current) {
+      event.preventDefault();
+      return;
+    }
+    if (!fromMenu.current) return;
+    fromMenu.current = false;
+    const previous = previousFocus.current;
+    previousFocus.current = null;
+    for (const trigger of [
+      previous,
+      menuTrigger.current,
+      document.querySelector<HTMLElement>('[data-active-workspace="true"]'),
+      document.querySelector<HTMLElement>('[data-testid="sidebar-overflow"]'),
+      document.querySelector<HTMLElement>('[data-testid="chat-shell"]'),
+    ]) {
+      if (
+        !trigger?.isConnected ||
+        !trigger.getClientRects().length ||
+        trigger.matches(":disabled,[aria-disabled=true]") ||
+        trigger.closest("[inert],[hidden],[role=dialog]")
+      )
+        continue;
+      trigger.focus({ preventScroll: true });
+      if (document.activeElement === trigger) {
+        event.preventDefault();
+        break;
+      }
+    }
+  };
   const [open, setOpen] = useState(false);
   const [connectionOpen, setConnectionOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -44,40 +85,61 @@ export function SidebarUtilities() {
     category: SettingsCategory;
     controlId?: string;
   }>();
+  useLayoutEffect(() => {
+    dialogActive.current =
+      settingsOpen || connectionOpen || aboutOpen || helpOpen;
+  }, [settingsOpen, connectionOpen, aboutOpen, helpOpen]);
+  const destination = useContext(TrayDestination);
   useEffect(() => {
-    let active = true;
-    let unlisten: (() => void) | undefined;
-    void listen<string>("tray-navigate", ({ payload }) => {
-      if (
-        !active ||
-        !["diagnostics", "settings", "about", "help"].includes(payload)
-      )
-        return;
+    if (!destination) return;
+    const payload = destination.target;
+    const focused = document.activeElement;
+    if (
+      focused instanceof HTMLElement &&
+      focused !== document.body &&
+      !focused.closest("[role=dialog]")
+    )
+      previousFocus.current = focused;
+    fromMenu.current = true;
+    setOpen(false);
+    setConnectionOpen(payload === "diagnostics");
+    setSettingsOpen(payload === "settings");
+    setAboutOpen(payload === "about");
+    setHelpOpen(payload === "help");
+    setSettingsTarget(undefined);
+  }, [destination]);
+  useEffect(() => {
+    const openAbout = () => {
+      fromMenu.current = false;
       setOpen(false);
-      setConnectionOpen(payload === "diagnostics");
-      setSettingsOpen(payload === "settings");
-      setAboutOpen(payload === "about");
-      setHelpOpen(payload === "help");
-      setSettingsTarget(undefined);
-    })
-      .then((stop) => {
-        if (active) unlisten = stop;
-        else stop();
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-      unlisten?.();
+      setAboutOpen(true);
     };
+    window.addEventListener("mesh-talk:open-about", openAbout);
+    return () => window.removeEventListener("mesh-talk:open-about", openAbout);
   }, []);
+  useEffect(() => {
+    if (!destination) return;
+    const shown = {
+      settings: settingsOpen,
+      diagnostics: connectionOpen,
+      help: helpOpen,
+      about: aboutOpen,
+    };
+    if (!shown[destination.target as keyof typeof shown]) return;
+    // Lazy destinations may still be loading after the open request.
+    const selector = `[data-testid="${destination.target}-dialog"]`;
+    return acknowledgeWhenReady(destination, selector);
+  }, [destination, settingsOpen, connectionOpen, helpOpen, aboutOpen]);
   const theme = useTheme((s) => s.theme);
   const toggleTheme = useTheme((s) => s.toggle);
   const logout = useAuth((s) => s.logout);
   const helpOwner = useAuth((s) => `${s.user?.id}:${s.generation}`);
   const lockApp = useAppLock((s) => s.lock);
 
-  return (
+  const menu = (
     <>
+      {" "}
+      <UpdateIndicator />
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <Button
@@ -94,7 +156,7 @@ export function SidebarUtilities() {
         <PopoverContent
           align="start"
           side="top"
-          className="w-56 p-1.5"
+          className="w-56 max-w-[calc(100vw-1rem)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto p-1.5 [overflow-wrap:anywhere] [&_button]:whitespace-normal"
           data-testid="sidebar-overflow-menu"
         >
           <div className="grid gap-0.5">
@@ -106,6 +168,7 @@ export function SidebarUtilities() {
               {...DiagnosticsDialog.intent}
               data-testid="sidebar-nav-connection"
               onClick={() => {
+                fromMenu.current = true;
                 setOpen(false);
                 setConnectionOpen(true);
               }}
@@ -120,6 +183,7 @@ export function SidebarUtilities() {
               {...settingsIntent("general")}
               data-testid="sidebar-nav-settings"
               onClick={() => {
+                fromMenu.current = true;
                 setOpen(false);
                 setSettingsTarget(undefined);
                 setSettingsOpen(true);
@@ -134,6 +198,7 @@ export function SidebarUtilities() {
               className="w-full justify-start gap-2.5 px-2"
               data-testid="sidebar-nav-help"
               onClick={() => {
+                fromMenu.current = true;
                 setOpen(false);
                 setHelpOpen(true);
               }}
@@ -148,6 +213,7 @@ export function SidebarUtilities() {
               data-testid="sidebar-action-about"
               title={t("about.title")}
               onClick={() => {
+                fromMenu.current = true;
                 setOpen(false);
                 setAboutOpen(true);
               }}
@@ -163,7 +229,7 @@ export function SidebarUtilities() {
                 setOpen(false);
                 void lockApp();
               }}
-              className="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-accent"
+              className="menu-action flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-accent"
             >
               <LockKeyhole className="h-4 w-4" />
               <span>{t("settings.lockNow")}</span>
@@ -172,7 +238,7 @@ export function SidebarUtilities() {
               type="button"
               data-testid="sidebar-theme-toggle"
               onClick={() => toggleTheme()}
-              className="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-accent"
+              className="menu-action flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-accent"
             >
               {theme === "light" ? (
                 <Moon className="h-4 w-4 text-muted-foreground" />
@@ -210,10 +276,16 @@ export function SidebarUtilities() {
           </div>
         </PopoverContent>
       </Popover>
+    </>
+  );
+  return (
+    <>
+      {host === undefined ? menu : host ? createPortal(menu, host) : null}
       {connectionOpen && (
         <DiagnosticsDialog
           open
           cancelLoad={() => setConnectionOpen(false)}
+          onCloseAutoFocus={returnToMenu}
           onOpenChange={setConnectionOpen}
         />
       )}
@@ -221,14 +293,11 @@ export function SidebarUtilities() {
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
         initialTarget={settingsTarget}
-        onCloseAutoFocus={(event) => {
-          if (!menuTrigger.current?.isConnected) return;
-          event.preventDefault();
-          menuTrigger.current.focus({ preventScroll: true });
-        }}
+        onCloseAutoFocus={returnToMenu}
       />
       <HelpDialog
         key={helpOwner}
+        onCloseAutoFocus={returnToMenu}
         open={helpOpen}
         onOpenChange={setHelpOpen}
         onNavigate={(id) => {
@@ -241,7 +310,12 @@ export function SidebarUtilities() {
           } else setConnectionOpen(true);
         }}
       />
-      <AboutDialog open={aboutOpen} onOpenChange={setAboutOpen} hideTrigger />
+      <AboutDialog
+        onCloseAutoFocus={returnToMenu}
+        open={aboutOpen}
+        onOpenChange={setAboutOpen}
+        hideTrigger
+      />
     </>
   );
 }

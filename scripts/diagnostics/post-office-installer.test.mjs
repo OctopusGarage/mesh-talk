@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
+  statSync,
   mkdtempSync,
   mkdirSync,
   writeFileSync,
@@ -348,6 +349,25 @@ test(
 );
 
 test(
+  "macOS rejects a legacy proxy installation before changing private state",
+  { skip: process.platform === "win32" },
+  (t) => {
+    const f = fixture(t);
+    const result = f.run(
+      "--bridge-peer",
+      "127.0.0.1:47478",
+      "--bridge-peer-id",
+      "a".repeat(32),
+      "--bridge-proxy-port",
+      "47476",
+    );
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /usage:/);
+    assert.ok(!existsSync(path.join(f.home, ".local")));
+  },
+);
+
+test(
   "macOS rejects nonstandard service discovery ports before changing private state",
   { skip: process.platform === "win32" },
   (t) => {
@@ -368,7 +388,7 @@ test(
 );
 
 test(
-  "Windows rejects nonstandard discovery ports before creating service state",
+  "Windows excludes proxy parameters and rejects nonstandard discovery ports before installation",
   { skip: process.platform !== "win32" },
   (t) => {
     const dir = mkdtempSync(path.join(tmpdir(), "relay-standard-ports-"));
@@ -381,6 +401,11 @@ test(
     const quote = (value) => "'" + value.replaceAll("'", "''") + "'";
     const command = `
 $ErrorActionPreference = 'Stop'
+$parameters = (Get-Command ${quote(installer)}).Parameters
+foreach ($name in @('BridgePeer','BridgePeerId','BridgeProxyPort')) {
+  if ($parameters.ContainsKey($name)) { throw "Unexpected proxy parameter $name" }
+}
+if (!$parameters.ContainsKey('FederationPeer')) { throw 'Missing federation pins' }
 foreach ($ports in @(@(47479,47474), @(47478,47480))) {
   try {
     & ${quote(installer)} -StagedBinary ${quote(process.execPath)} -Root ${quote(target)} -DiscoveryPort $ports[0] -LanAnnouncePort $ports[1]
@@ -452,71 +477,98 @@ elif args[0]=='bootstrap':
     if state['pending'] or not state['enabled']:
         print('Bootstrap failed: 37: Operation already in progress',file=sys.stderr)
         code=37
-    else: state['running']=True
+    else:
+        import time
+        state['running']=True
+        log=pathlib.Path(os.environ['MESH_TALK_INSTALLER_TEST_HOME'])/'.local/state/mesh-talk-post-office/service.log'
+        log.write_text(f'unix_seconds={int(time.time()) if not os.environ.get("STALE_LOG") else 1} level=INFO operation=service_start state=listening')
 path.write_text(json.dumps(state))
 sys.exit(code)
 `,
       { mode: 0o755 },
     );
-    const result = spawnSync("bash", [installer, "activate"], {
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        MESH_TALK_INSTALLER_TEST_HOME: f.home,
-        MESH_TALK_LAUNCHD_STATE: path.join(f.dir, "launchd.json"),
-        PATH: `${tools}:${process.env.PATH}`,
-      },
-    });
-    assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout, /state = running/);
-    assert.ok(existsSync(installed));
-  },
-);
-
-test(
-  "macOS activation rejects a legacy staged discovery port before requesting sudo",
-  { skip: process.platform === "win32" },
-  (t) => {
-    const f = fixture(t);
-    assert.equal(f.run().status, 0);
-    const plist = path.join(
-      f.home,
-      ".local/state/mesh-talk-post-office/LaunchDaemon.plist",
-    );
-    const edited = spawnSync("python3", [
-      "-c",
-      "import plistlib,sys; p=sys.argv[1]; d=plistlib.load(open(p,'rb')); a=d['ProgramArguments']; a[a.index('--discovery-port')+1]='47479'; plistlib.dump(d,open(p,'wb'))",
-      plist,
-    ]);
-    assert.equal(edited.status, 0);
-    const tools = path.join(f.dir, "tools");
-    const sudoLog = path.join(f.dir, "sudo-called");
-    writeFileSync(
-      path.join(tools, "sudo"),
-      '#!/bin/sh\ntouch "$MESH_TALK_SUDO_LOG"\nexit 97\n',
-      { mode: 0o755 },
-    );
-    const result = spawnSync(
-      "bash",
-      [path.join(f.dir, "installer.sh"), "activate"],
-      {
+    const activate = (stale) =>
+      spawnSync("bash", [installer, "activate"], {
         encoding: "utf8",
         env: {
           ...process.env,
+          STALE_LOG: stale ? "yes" : "",
           MESH_TALK_INSTALLER_TEST_HOME: f.home,
-          MESH_TALK_SUDO_LOG: sudoLog,
+          MESH_TALK_LAUNCHD_STATE: path.join(f.dir, "launchd.json"),
           PATH: `${tools}:${process.env.PATH}`,
         },
-      },
-    );
-    assert.notEqual(result.status, 0);
-    assert.match(
-      result.stderr,
-      /Managed post offices require UDP 47478 and LAN UDP 47474/,
-    );
-    assert.ok(!existsSync(sudoLog));
+      });
+    const result = activate(false);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /state = running/);
+    assert.ok(existsSync(installed));
+    writeFileSync(path.join(tools, "sleep"), "#!/bin/sh\nexit 0\n", {
+      mode: 0o755,
+    });
+    const stale = activate(true);
+    assert.notEqual(stale.status, 0);
+    assert.match(stale.stderr, /No fresh listening record/);
   },
 );
+
+for (const [name, mutation, expected] of [
+  [
+    "legacy discovery port",
+    "a=d['ProgramArguments']; a[a.index('--discovery-port')+1]='47479'",
+    /Managed post offices require UDP 47478 and LAN UDP 47474/,
+  ],
+  [
+    "missing log configuration",
+    "del d['EnvironmentVariables']",
+    /managed service log directory/,
+  ],
+  [
+    "overridden log directory",
+    "d['ProgramArguments'].append('--service-log-dir=elsewhere')",
+    /managed service log directory/,
+  ],
+])
+  test(
+    `macOS activation rejects ${name} before requesting sudo`,
+    { skip: process.platform === "win32" },
+    (t) => {
+      const f = fixture(t);
+      assert.equal(f.run().status, 0);
+      const plist = path.join(
+        f.home,
+        ".local/state/mesh-talk-post-office/LaunchDaemon.plist",
+      );
+      const edited = spawnSync("python3", [
+        "-c",
+        `import plistlib,sys; p=sys.argv[1]; d=plistlib.load(open(p,'rb')); ${mutation}; plistlib.dump(d,open(p,'wb'))`,
+        plist,
+      ]);
+      assert.equal(edited.status, 0);
+      const tools = path.join(f.dir, "tools");
+      const sudoLog = path.join(f.dir, "sudo-called");
+      writeFileSync(
+        path.join(tools, "sudo"),
+        '#!/bin/sh\ntouch "$MESH_TALK_SUDO_LOG"\nexit 97\n',
+        { mode: 0o755 },
+      );
+      const result = spawnSync(
+        "bash",
+        [path.join(f.dir, "installer.sh"), "activate"],
+        {
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            MESH_TALK_INSTALLER_TEST_HOME: f.home,
+            MESH_TALK_SUDO_LOG: sudoLog,
+            PATH: `${tools}:${process.env.PATH}`,
+          },
+        },
+      );
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, expected);
+      assert.ok(!existsSync(sudoLog));
+    },
+  );
 
 test(
   "macOS service defaults to TCP 47479 without a per-host port argument",
@@ -618,3 +670,203 @@ test("macOS rejects incomplete or conflicting network membership before changing
     assert.ok(!existsSync(path.join(f.home, ".local")), kind);
   }
 });
+
+test("TURN deployment isolates secrets and never overwrites a previous installation", (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "office-turn-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dest = path.join(dir, "deployment");
+  const image = "example.org/office@sha256:" + "a".repeat(64);
+  const prepare = (...args) => spawnSync("python3", [
+    path.join(root, "scripts/install-post-office-turn.py"),
+    "--prepare-only", "--directory", dest,
+    "--office-image", image, "--turn-image", image,
+    "--device", "a".repeat(32), "--device", "b".repeat(32),
+    "--ip", "8.8.8.8", ...args,
+  ], { encoding: "utf8" });
+  for (const args of [["--ip", "127.0.0.1"], ["--device", "invalid"], ["--turn-image", "turn:latest"]]) {
+    assert.notEqual(prepare(...args).status, 0);
+    assert.equal(existsSync(dest), false);
+  }
+  const result = prepare();
+  assert.equal(result.status, 0, result.stderr);
+  const read = (name) => readFileSync(path.join(dest, name), "utf8");
+  if (process.platform !== "win32") {
+    for (const name of ["issuer.json", "turn.conf", "data/password"]) {
+      assert.equal(statSync(path.join(dest, name)).mode & 0o777, 0o600);
+    }
+  }
+  const issuer = JSON.parse(read("issuer.json"));
+  assert.deepEqual(issuer.allowed_devices, ["a".repeat(32), "b".repeat(32)]);
+  assert.deepEqual(issuer.stun_urls, ["stun:8.8.8.8:3478"]);
+  assert.deepEqual(issuer.urls, ["turn:8.8.8.8:3478?transport=udp", "turn:8.8.8.8:3478?transport=tcp"]);
+  assert.match(issuer.shared_secret, /^[0-9a-f]{64}$/);
+  assert.ok(read("turn.conf").includes("static-auth-secret=" + issuer.shared_secret));
+  assert.match(read("turn.conf"), /denied-peer-ip=0.0.0.0-255.255.255.255/);
+  assert.match(read("turn.conf"), /allowed-peer-ip=8.8.8.8/);
+  const compose = read("compose.json");
+  const { office, turn } = JSON.parse(compose).services;
+  assert.ok(office.command.includes("--turn-issuer-config"));
+  assert.equal(turn.volumes.length, 1);
+  assert.ok(!compose.includes(issuer.shared_secret));
+  assert.ok(!result.stdout.includes(issuer.shared_secret));
+  const password = read("data/password");
+  assert.notEqual(password.trim(), issuer.shared_secret);
+  assert.notEqual(prepare().status, 0);
+  assert.equal(read("data/password"), password);
+  assert.equal(JSON.parse(read("issuer.json")).shared_secret, issuer.shared_secret);
+});
+
+test(
+  "LAN restart requires a matching system listener and a new daemon PID",
+  { skip: process.platform === "win32" },
+  () => {
+    const capture = spawnSync(
+      "python3",
+      [
+        "-c",
+        `import runpy
+from unittest.mock import patch
+with patch('subprocess.run') as ssh:
+    runpy.run_path('scripts/e2e-post-office-lan.py')['restart_relay']('fixture')
+    print(ssh.call_args.kwargs['input'])`,
+      ],
+      { cwd: root, encoding: "utf8" },
+    );
+    assert.equal(capture.status, 0, capture.stderr);
+    const script = capture.stdout.replace("/usr/libexec/PlistBuddy", "plist");
+    const fixture = `
+plist() { echo true; }
+daemon=123
+launchctl() { [[ $2 == system/com.octopusgarage.mesh-talk.post-office ]] && echo "pid = $daemon"; }
+ps() { echo "$HOME/.local/bin/mesh-talk-node"; }
+lsof() { if [[ $CASE == mismatch ]]; then echo 789; else echo "$daemon"; fi; }
+sleep() { :; }
+kill() {
+    [[ "$1 $2" == "-TERM 123" ]] || exit 2
+    echo signalled
+    if [[ $CASE == replaced ]]; then daemon=456; fi
+}
+`;
+    for (const scenario of ["mismatch", "stale", "replaced"]) {
+      const result = spawnSync("bash", ["-s"], {
+        input: fixture + script,
+        env: { ...process.env, CASE: scenario },
+        encoding: "utf8",
+      });
+      assert.equal(result.status, scenario === "replaced" ? 0 : 1, scenario);
+      assert.equal(
+        result.stdout.trim(),
+        scenario === "mismatch" ? "" : "signalled",
+      );
+    }
+  },
+);
+
+test(
+  "LAN fixture isolates participants and the second relay from shared discovery",
+  { skip: process.platform === "win32" },
+  () => {
+    const result = spawnSync(
+      "python3",
+      [
+        "-c",
+        `import runpy
+from types import SimpleNamespace
+from unittest.mock import patch
+lan = runpy.run_path('scripts/e2e-post-office-lan.py')
+with patch("socket.socket") as sock:
+    sock.return_value.__enter__.return_value.getsockname.side_effect = [
+        ("", port) for port in [47474, 47478, 52000, 52001]]
+    port = lan["fixture_port"](52000)
+    assert port == 52001
+args = SimpleNamespace(binary="node", discovery_port=52000, relay_id="a"*32, peer_port=port)
+with patch("subprocess.Popen") as launch, patch("threading.Thread"):
+    for relay in (False, True, False):
+        lan["Peer"](args, "key", "fixture", post_office=relay)
+        cmd = launch.call_args[0][0]
+        assert cmd[cmd.index("--discovery-port")+1] == "52001"
+        assert "--lan-announce-port" not in cmd
+        if relay:
+            assert "--post-office" in cmd and "--observe-lan-relay" not in cmd
+        else:
+            assert cmd[cmd.index("--observe-lan-relay")+1] == "a"*32 + "@52000"
+`,
+      ],
+      { encoding: "utf8" },
+    );
+    assert.equal(result.status, 0, result.stderr);
+  },
+);
+
+test(
+  "LAN fixture observes the indexed database and WAL independently of the legacy log",
+  { skip: process.platform === "win32" },
+  () => {
+    const result = spawnSync(
+      "python3",
+      [
+        "-c",
+        `import os, runpy, tempfile
+from pathlib import Path
+from unittest.mock import patch
+lan = runpy.run_path('scripts/e2e-post-office-lan.py')
+with tempfile.TemporaryDirectory() as root:
+    directory = Path(root)
+    def touch(name, stamp):
+        file = directory / name
+        file.touch()
+        os.utime(file, (stamp, stamp))
+    def read():
+        return lan['profile_write_stamp'](directory)
+    touch('profile.db', 100)
+    first = read()
+    touch('relay.log', 400)
+    try:
+        with patch('time.monotonic', side_effect=[0, 0, 61]), patch('time.sleep'):
+            lan['await_relay_write'](read, first)
+    except AssertionError as error:
+        assert 'no new write' in str(error)
+    else:
+        raise AssertionError('legacy log satisfied the indexed write check')
+    touch('profile.db-wal', 200)
+    lan['await_relay_write'](read, first)
+    second = read()
+    touch('profile.db', 300)
+    (directory / 'profile.db-wal').unlink()
+    lan['await_relay_write'](read, second)`,
+      ],
+      { cwd: root, encoding: "utf8", timeout: 5000 },
+    );
+    assert.equal(result.status, 0, result.stderr);
+  },
+);
+
+test(
+  "LAN fixture waits independently for DM and channel writes before stopping the sender",
+  { skip: process.platform === "win32" },
+  () => {
+    const result = spawnSync(
+      "python3",
+      [
+        "-c",
+        `import runpy
+from unittest.mock import Mock, patch
+queue_pair = runpy.run_path('scripts/e2e-post-office-lan.py')['queue_offline_pair']
+alice = Mock()
+alice.wait.return_value.group.return_value = 'a' * 64
+events = []
+alice.send.side_effect = lambda cmd: events.append(cmd.split()[0])
+stamps = iter([10, 10, 11, 12, 12, 13])
+def read():
+    stamp = next(stamps)
+    events.append(stamp)
+    return stamp
+with patch('time.sleep'):
+    assert queue_pair(alice, 'b' * 32, '1', 'dm', 'group', read) == 'a' * 64
+assert events == [10, '/msg', '/history', 10, 11, '/channel-new', 12, '/channel-msg', 12, 13], events`,
+      ],
+      { cwd: root, encoding: "utf8", timeout: 5000 },
+    );
+    assert.equal(result.status, 0, result.stderr);
+  },
+);

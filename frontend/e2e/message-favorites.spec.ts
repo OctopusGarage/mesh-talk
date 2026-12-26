@@ -88,6 +88,11 @@ test("collects related messages with searchable overall and individual notes", a
   await page
     .getByTestId("favorite-description")
     .fill("Updated deployment details");
+  const note = page.getByTestId("favorite-note-0");
+  await note.clear();
+  await expect(note).toBeFocused();
+  await expect(note).toBeVisible();
+  await note.fill("Check firewall first");
   await page.getByTestId("favorite-save").click();
   await page.getByTestId("favorites-search").fill("Updated deployment");
   await expect(page.getByTestId("favorite-item")).toHaveCount(1);
@@ -100,6 +105,8 @@ test("collects related messages with searchable overall and individual notes", a
     .last()
     .click();
   await expect(page.getByTestId("favorite-item")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("favorites-search")).toHaveValue("");
   await page.keyboard.press("Escape");
   await expect(first).toBeVisible();
 });
@@ -164,26 +171,27 @@ test("Favorites, Drive, Moments and Nearby posts open independently by keyboard 
   await page.screenshot({ path: testInfo.outputPath("favorites-narrow.png") });
   await page.keyboard.press("Escape");
   await expect(trigger).toBeFocused();
-  await page.keyboard.press("Tab");
-  const drive = page.getByRole("button", { name: "My drive", exact: true });
-  await expect(drive).toBeFocused();
-  await page.keyboard.press("Enter");
-  await expect(page.getByRole("dialog")).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(drive).toBeFocused();
-  await page.keyboard.press("Tab");
-  const moments = page.getByRole("button", { name: "Moments", exact: true });
-  await expect(moments).toBeFocused();
-  await page.keyboard.press("Enter");
-  await expect(page.getByRole("dialog", { name: /^Moments/ })).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(moments).toBeFocused();
-  await page.keyboard.press("Tab");
-  const nearby = page.getByRole("button", { name: "Nearby posts" });
+  for (const name of ["My drive", "Moments"]) {
+    await page.keyboard.press("Shift+Tab");
+    const target = page.getByRole("button", { name, exact: true });
+    await expect(target).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(
+      page
+        .getByRole("region", { name, exact: true })
+        .getByRole("heading")
+        .first(),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(target).toBeFocused();
+  }
+  await page.keyboard.press("Shift+Tab");
+  const nearby = page.getByRole("button", { name: "Forum", exact: true });
   await expect(nearby).toBeFocused();
   await page.keyboard.press("Enter");
+  await expect(page.getByRole("main", { name: "Forum" })).toBeVisible();
   await expect(
-    page.getByText("No nearby posts yet.", { exact: true }),
+    page.getByRole("button", { name: "Write a post" }),
   ).toBeVisible();
   await expect(page.getByTestId("message-favorites")).toBeHidden();
   await page.keyboard.press("Escape");
@@ -360,7 +368,9 @@ test("storage distinguishes a retained copy from backup evidence and finds its f
   await dialog.getByRole("button", { name: "Favorite storage" }).click();
   await expect(dialog).toContainText("Files retained 1 / 1");
   await expect(dialog).toContainText("Backup unconfirmed");
-  await dialog.getByRole("button", { name: "Manage", exact: true }).click();
+  await dialog
+    .getByRole("button", { name: "Search by filename", exact: true })
+    .click();
   await expect(page.getByTestId("favorites-search")).toHaveValue(
     "field-photo.png",
   );
@@ -509,8 +519,11 @@ test("retained attachment save rechecks authorization after the native dialog", 
   ).toBe(false);
   expect(state.saved).toEqual([]);
   await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
   await page.getByTestId("open-message-favorites").click();
-  await page.getByTestId("favorite-item").click();
+  await expect(
+    dialog.getByRole("button", { name: "Preview", exact: true }),
+  ).toBeVisible();
   await expect(
     dialog.getByRole("button", { name: "Save", exact: true }),
   ).toBeDisabled();
@@ -540,8 +553,11 @@ test("closing Favorites retires an in-flight retained attachment preview", async
     )
     .toBe("function");
   await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
   await page.getByTestId("open-message-favorites").click();
-  await page.getByTestId("favorite-item").click();
+  await expect(
+    dialog.getByRole("button", { name: "Preview", exact: true }),
+  ).toBeVisible();
   const urls = await page.evaluate(async () => {
     const created: string[] = [];
     const create = URL.createObjectURL;

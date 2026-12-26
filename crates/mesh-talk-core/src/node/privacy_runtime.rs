@@ -116,9 +116,63 @@ fn denied() -> io::Error {
 enum DialPurpose<'a> {
     DirectFile { account: &'a str, network: u64 },
     Ordinary,
+    ScheduledProbe,
+    ForcedProbe,
     Interactive,
     MailboxWatch,
     Forum { serving: bool },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ConnectBudget {
+    Adaptive,
+    HistoricalProbe,
+    SlowRetry,
+}
+
+impl DialPurpose<'_> {
+    fn connect_budget(
+        self,
+        historical: bool,
+        pacing: super::session_pool::HistoricalPacing,
+        short_retry: impl FnOnce() -> bool,
+    ) -> ConnectBudget {
+        if historical && self == Self::ScheduledProbe {
+            ConnectBudget::HistoricalProbe
+        } else if !historical
+            && pacing == super::session_pool::HistoricalPacing::Speculative
+            && matches!(self, Self::Ordinary | Self::ScheduledProbe)
+            && short_retry()
+        {
+            ConnectBudget::SlowRetry
+        } else {
+            ConnectBudget::Adaptive
+        }
+    }
+}
+
+impl ConnectBudget {
+    async fn connect<T>(
+        self,
+        connect: impl std::future::Future<Output = io::Result<T>>,
+    ) -> io::Result<T> {
+        // Only TCP establishment spends this budget. Queue and handshake
+        // ownership remain with the outer dial.
+        let limit = match self {
+            Self::Adaptive => return connect.await,
+            Self::HistoricalProbe => super::transport::HANDSHAKE_TIMEOUT * 4 / 5,
+            Self::SlowRetry => Duration::from_secs(4),
+        };
+        tokio::time::timeout(limit, connect).await.map_err(|_| {
+            use crate::storage::work_summary::{Activity, activity};
+            activity(if self == Self::HistoricalProbe {
+                Activity::HistoricalConnectExpired
+            } else {
+                Activity::SlowRetryExpired
+            });
+            io::Error::from(io::ErrorKind::TimedOut)
+        })?
+    }
 }
 
 impl Node {
@@ -170,6 +224,7 @@ impl Node {
             self.privacy.generation.fetch_add(1, Ordering::SeqCst);
             self.sessions.clear();
             self.clear_bridge_introductions();
+            self.public_mail_policy_changed();
             self.bridge_notify.notify_one();
             Ok(())
         };
@@ -345,6 +400,7 @@ impl Node {
         }
         if !invisible {
             visibility.set_public(true).await;
+            self.public_mail_policy_changed();
             self.bridge_notify.notify_one();
         }
         Ok(())
@@ -1043,6 +1099,7 @@ impl Node {
                 self.bridge_generation.fetch_add(1, Ordering::AcqRel);
                 drop(guard);
                 self.sessions.clear_directory();
+                self.public_mail_policy_changed();
                 self.bridge_notify.notify_one();
             }
         }
@@ -1109,18 +1166,26 @@ impl Node {
     // peers stay visible to their actual LAN neighbors while overlay contacts
     // receive private presence. Use the connected endpoint, including IPv6 scope.
     fn publicly_visible_at(&self, endpoint: std::net::SocketAddr) -> bool {
-        if self.privacy_snapshot().invisible {
-            return false;
-        }
-        if !self.physical_lan_only() {
-            return true;
-        }
-        self.privacy
-            .state
-            .read()
-            .expect("privacy lock not poisoned")
-            .as_ref()
-            .is_some_and(|state| state.visibility.accepts_source(endpoint))
+        // Dial and accept hold the disclosure gate. Never copy either account
+        // list or hold the state lock while enumerating host interfaces.
+        let visibility = {
+            let privacy = self
+                .privacy
+                .state
+                .read()
+                .expect("privacy lock not poisoned");
+            let Some(state) = privacy.as_ref() else {
+                return !self.physical_lan_only();
+            };
+            if state.policy.invisible() {
+                return false;
+            }
+            if !self.physical_lan_only() {
+                return true;
+            }
+            Arc::clone(&state.visibility)
+        };
+        visibility.accepts_source(endpoint)
     }
 
     fn own_presence(&self) -> Option<Announce> {
@@ -1382,11 +1447,29 @@ impl Node {
     ) {
         let control = self.privacy.clone();
         channel.set_host_generation(generation);
+        channel.enable_small_request_window();
         channel.set_io_admission(
             control.gate.clone(),
             Arc::new(move || control.generation.load(Ordering::SeqCst) == generation),
         );
     }
+    /// Directory identity, authentication history and presentation grace
+    /// cannot revive a contact. Infrastructure has independent recovery.
+    pub(super) fn has_live_presence(
+        &self,
+        expected: &PublicIdentity,
+        now: std::time::Instant,
+    ) -> bool {
+        self.roster
+            .lock()
+            .expect("roster lock")
+            .get(&expected.user_id())
+            .is_some_and(|peer| {
+                peer.public == *expected
+                    && (peer.post_office || peer.presence_deadline(now).is_some())
+            })
+    }
+
     pub(in crate::node) fn privacy_route_candidates(
         &self,
         addr: std::net::SocketAddr,
@@ -1490,44 +1573,6 @@ impl Node {
                 })
     }
 
-    // Hidden peers deliberately have no public roster entry. Reconnect only to
-    // their saved, account-bound endpoint under the historical dial budget.
-    fn pinned_return_endpoint(
-        &self,
-        address: std::net::SocketAddr,
-        expected: &PublicIdentity,
-    ) -> bool {
-        if self
-            .roster
-            .lock()
-            .expect("roster lock not poisoned")
-            .get(&expected.user_id())
-            .is_some()
-        {
-            return false;
-        }
-        self.privacy
-            .state
-            .read()
-            .expect("privacy lock not poisoned")
-            .as_ref()
-            .is_some_and(|state| {
-                state.routes.contains(
-                    expected,
-                    crate::transport::net::canonical_peer_ip(address.ip()),
-                ) && state
-                    .proofs
-                    .by_author(&expected.ed25519_pub)
-                    .is_some_and(|proof| {
-                        proof.public() == *expected
-                            && proof.tcp_port == address.port()
-                            && proof
-                                .account_id()
-                                .is_some_and(|account| state.policy.allows(&account))
-                    })
-            })
-    }
-
     fn current_recipient_endpoint(
         &self,
         address: std::net::SocketAddr,
@@ -1569,6 +1614,25 @@ impl Node {
         .await
     }
 
+    pub(super) async fn private_probe_dial(
+        &self,
+        addr: std::net::SocketAddr,
+        expected: &PublicIdentity,
+        forced: bool,
+    ) -> Result<SecureChannel<TcpStream>, TransportError> {
+        self.privacy_dial_budgeted(
+            addr,
+            expected,
+            super::session_pool::AuthenticationPriority::Ordinary,
+            if forced {
+                DialPurpose::ForcedProbe
+            } else {
+                DialPurpose::ScheduledProbe
+            },
+            super::session_pool::AuthenticationAdmission::Backpressure,
+        )
+        .await
+    }
     pub(in crate::node) async fn privacy_dial_priority(
         &self,
         addr: std::net::SocketAddr,
@@ -1699,6 +1763,16 @@ impl Node {
     ) -> Result<SecureChannel<TcpStream>, TransportError> {
         #[cfg(test)]
         let mut timing = super::delivery_runtime::TestTiming::new("dial-own-presence");
+        let live = super::session_pool::is_live_chat();
+        let priority = if live
+            || matches!(
+                admission,
+                super::session_pool::AuthenticationAdmission::Mailbox
+            ) {
+            super::session_pool::AuthenticationPriority::Control
+        } else {
+            priority
+        };
         let mut addr = addr;
         addr.set_ip(crate::transport::net::canonical_peer_ip(addr.ip()));
         #[cfg(test)]
@@ -1733,6 +1807,7 @@ impl Node {
             DialPurpose::Interactive | DialPurpose::DirectFile { .. }
         );
         let watch = purpose == DialPurpose::MailboxWatch;
+        let relay = announce.as_ref().is_some_and(|a| a.post_office);
         let mut candidates = if let DialPurpose::Forum { serving } = purpose {
             self.forum_dial_candidates(expected, serving)
         } else {
@@ -1740,11 +1815,35 @@ impl Node {
         };
         // The general dialer also knows historical addresses. A live file
         // needs fresh discovery for each candidate, including staggered dials.
-        let route_allowed = |candidate| match purpose {
-            DialPurpose::DirectFile { account, network } => {
-                self.direct_file_endpoint(expected, account, candidate, network)
+        let route_allowed = |candidate: std::net::SocketAddr| {
+            // Recheck after admission and stagger waits, including preferred
+            // routes and forced probes. Preserve explicitly supplied new targets.
+            if !self.has_live_presence(expected, std::time::Instant::now()) {
+                let guard = self.privacy.state.read().expect("privacy lock");
+                let cached = guard
+                    .as_ref()
+                    .is_some_and(|state| state.routes.contains(expected, candidate.ip()));
+                let probe = matches!(
+                    purpose,
+                    DialPurpose::ScheduledProbe | DialPurpose::ForcedProbe
+                );
+                if (cached || candidate != addr || probe)
+                    && !guard.as_ref().is_some_and(|state| {
+                        state
+                            .proofs
+                            .by_author(&expected.ed25519_pub)
+                            .is_some_and(|proof| proof.post_office && proof.public() == *expected)
+                    })
+                {
+                    return false;
+                }
             }
-            _ => true,
+            match purpose {
+                DialPurpose::DirectFile { account, network } => {
+                    self.direct_file_endpoint(expected, account, candidate, network)
+                }
+                _ => true,
+            }
         };
         candidates.retain(|candidate| route_allowed(*candidate));
         let recipient_delivery = matches!(
@@ -1753,10 +1852,8 @@ impl Node {
         );
         if recipient_delivery {
             let now = std::time::Instant::now();
-            candidates.retain(|candidate| {
-                self.current_recipient_endpoint(*candidate, expected, now)
-                    || self.pinned_return_endpoint(*candidate, expected)
-            });
+            candidates
+                .retain(|candidate| self.current_recipient_endpoint(*candidate, expected, now));
         }
         if candidates.is_empty() {
             return Err(TransportError::Noise("no peer route available".into()));
@@ -1767,19 +1864,46 @@ impl Node {
         // Futures are owned here: returning/cancellation drops every loser.
         use futures_util::{StreamExt, stream::FuturesUnordered};
         let peer_account = announce.as_ref().and_then(Announce::account_id);
+        use super::session_pool::{
+            AuthenticationAdmission, AuthenticationPriority, HistoricalPacing,
+        };
+        let pacing = if matches!(purpose, DialPurpose::Ordinary | DialPurpose::ScheduledProbe)
+            && priority == AuthenticationPriority::Ordinary
+            && matches!(admission, AuthenticationAdmission::Backpressure)
+        {
+            HistoricalPacing::Speculative
+        } else {
+            HistoricalPacing::Standard
+        };
+        let waiting_for_socket = super::session_pool::DialGauge::default();
         let attempt = |candidate| {
+            let waiting_for_socket = &waiting_for_socket;
             let peer_account = &peer_account;
             let own = own.as_ref();
             let transitions = transitions.as_slice();
             async move {
                 let result = async {
+                    let authentication_key = self.peer_endpoint_key(candidate, expected);
+                    // A cooled alternate must not queue behind a protected dial.
+                    // This hint can only decline work. Recheck after admission.
+                    if pacing == HistoricalPacing::Speculative {
+                        let now = std::time::Instant::now();
+                        let network = *self.network_changes.borrow();
+                        if self.sessions.slow_route_paused(&authentication_key, network, now) {
+                            return Err(super::session_pool::DialFailure::SlowRouteCooldown.transport());
+                        }
+                        if let Some(pause) = self.sessions.historical_probe_pause(&authentication_key, network, now)
+                            && self.historical_route_candidate(candidate, expected, now)
+                        {
+                            return Err(pause.transport());
+                        }
+                    }
                     #[cfg(test)]
                     self.trace_account_client(expected, || {
                         "dial_authentication_admission_wait".into()
                     });
-                    let authentication_key = self.peer_endpoint_key(candidate, expected);
                     let _authentication = match (admission, priority) {
-                        (super::session_pool::AuthenticationAdmission::RouteProgress | super::session_pool::AuthenticationAdmission::RecipientDelivery, _) => {
+                        (super::session_pool::AuthenticationAdmission::PhoneSubmit | super::session_pool::AuthenticationAdmission::RouteProgress | super::session_pool::AuthenticationAdmission::RecipientDelivery, _) => {
                             self.sessions.authentication_admission_with_policy(
                                 authentication_key.clone(), priority, admission,
                             ).await?
@@ -1801,17 +1925,21 @@ impl Node {
                     let historical = if recipient_delivery {
                         if self.current_recipient_endpoint(candidate, expected, now) {
                             false
-                        } else if self.pinned_return_endpoint(candidate, expected) {
-                            true
                         } else {
                             return Err(TransportError::AdmissionDenied);
                         }
                     } else {
                         !interactive && self.historical_route_candidate(candidate, expected, now)
                     };
+                    let probe_epoch = (self.privacy.generation.load(Ordering::Acquire), *self.network_changes.borrow());
+                    if pacing == HistoricalPacing::Speculative
+                        && self.sessions.slow_route_paused(&authentication_key, probe_epoch.1, now)
+                    {
+                        return Err(super::session_pool::DialFailure::SlowRouteCooldown.transport());
+                    }
                     let mut historical_attempt = if historical {
                         Some(self.sessions.historical_authentication(&authentication_key,
-                            *self.network_changes.borrow(), std::time::Instant::now())?)
+                            *self.network_changes.borrow(), pacing, std::time::Instant::now())?)
                     } else { None };
                     let _historical = historical
                         .then(|| self.sessions.historical_dial())
@@ -1820,25 +1948,70 @@ impl Node {
                     self.trace_account_client(expected, || {
                         "dial_authentication_admission_acquired_outbound_wait".into()
                     });
-                    let permits = if watch {
+                    let waiting = waiting_for_socket.enter();
+                    let mut permits = if watch {
                         self.sessions.watch_outbound().await?
+                    } else if live {
+                        self.sessions.live_outbound().await?
+                    } else if matches!(admission, super::session_pool::AuthenticationAdmission::Mailbox) {
+                        self.sessions.mail_outbound().await?
                     } else if matches!(admission, super::session_pool::AuthenticationAdmission::Receive) {
                         self.sessions.receive_outbound().await?
+                    } else if recipient_delivery {
+                        self.sessions.recipient_outbound().await?
+                    } else if matches!(admission, super::session_pool::AuthenticationAdmission::PhoneSubmit) {
+                        self.sessions.phone_outbound().await?
+                    } else if historical && matches!(priority, super::session_pool::AuthenticationPriority::Ordinary) {
+                        self.sessions.speculative_outbound().inspect_err(|_| {
+                            self.observe_mailbox_work(super::work_observation::reason::HISTORICAL_PRESSURE, None);
+                        })?
                     } else {
                         self.sessions.outbound().await?
                     };
                     #[cfg(test)]
                     self.trace_account_client(expected, || "dial_outbound_acquired".into());
+                    if !watch {
+                        permits.push(self.sessions.peer_socket(expected, relay)?);
+                    }
+                    drop(waiting);
                     let started = std::time::Instant::now();
-                    let result = tokio::time::timeout(
-                        self.sessions.authentication_timeout(expected, candidate),
+                    let mut tcp_ready = None;
+                    let budget = self.sessions.authentication_timeout(expected, candidate);
+                    let armed = started.elapsed();
+                    let outcome = tokio::time::timeout(
+                        budget,
                         async {
                             #[cfg(test)]
                             self.trace_account_client(expected, || "dial_tcp_connect_begin".into());
                             if !route_allowed(candidate) {
                                 return Err(TransportError::AdmissionDenied);
                             }
-                            let stream = TcpStream::connect(candidate).await?;
+                            let stream = {
+                                let _connecting = (!watch).then(|| self.sessions.connecting());
+                                let budget = purpose.connect_budget(historical, pacing, || {
+                                    self.sessions.short_connect_retry(&authentication_key, probe_epoch.1, std::time::Instant::now())
+                                });
+                                let connection = budget.connect(TcpStream::connect(candidate)).await;
+                                if historical && purpose == DialPurpose::ScheduledProbe
+                                    && connection.as_ref().is_err_and(|e| matches!(e.kind(), io::ErrorKind::ConnectionRefused | io::ErrorKind::TimedOut))
+                                    && self.historical_route_candidate(candidate, expected, std::time::Instant::now())
+                                    && let Some(state) = self.privacy.state.write().expect("privacy lock").as_mut()
+                                {
+                                    state.routes.failed_probe(expected, candidate.ip(), candidate.port(), probe_epoch);
+                                }
+                                connection?
+                            };
+                            tcp_ready = Some(started.elapsed());
+                            let recovering = self.privacy.state.read().expect("privacy lock").as_ref()
+                                .is_some_and(|state| state.routes.has_failure(expected, candidate.ip()));
+                            if recovering && let Some(state) = self.privacy.state.write().expect("privacy lock").as_mut() {
+                                state.routes.clear_failure(expected, candidate.ip());
+                            }
+                            let connected = std::time::Instant::now();
+                            if live {
+                                crate::transport::diagnostics::record_message(|m| m.chat_connect.observe(connected.duration_since(started)));
+                            }
+                            let _authenticating = (!watch).then(|| self.sessions.authenticating());
                             #[cfg(test)]
                             self.trace_account_client(expected, || "dial_tcp_connect_end".into());
                             #[cfg(test)]
@@ -1854,13 +2027,13 @@ impl Node {
                             stream.set_nodelay(true)?;
                             crate::transport::net::set_tcp_keepalive(&stream);
                             if let DialPurpose::Forum { serving } = purpose
-                                && (!self.forum_host_available() || !self.forum_socket_eligible(stream.local_addr()?, stream.peer_addr()?, expected, peer_account.as_deref(), self.forum_effective_scope(serving))) {
+                                && (!self.forum_host_available() || !self.direct_socket_eligible(stream.local_addr()?, stream.peer_addr()?, expected, peer_account.as_deref(), self.forum_effective_scope(serving))) {
                                 return Err(TransportError::AdmissionDenied);
                             }
                             let publicly_visible = self.publicly_visible_at(stream.peer_addr()?);
                             #[cfg(test)]
                             self.trace_account_client(expected, || "dial_noise_begin".into());
-                            SecureChannel::connect_with_transitions(
+                            let channel = SecureChannel::connect_with_transitions(
                                 stream,
                                 &self.identity,
                                 Some(expected),
@@ -1868,16 +2041,32 @@ impl Node {
                                 publicly_visible,
                                 transitions,
                             )
-                            .await
+                            .await;
+                            if live && channel.is_ok() {
+                                crate::transport::diagnostics::record_message(|m| m.chat_authentication.observe(connected.elapsed()));
+                            }
+                            channel
                         },
                     )
-                    .await
-                    .unwrap_or_else(|_| {
+                    .await;
+                    let returned = started.elapsed();
+                    let expired = outcome.is_err();
+                    let result = outcome.unwrap_or_else(|_| {
                         self.sessions.authentication_timed_out(expected, candidate);
-                        Err(TransportError::Noise("dial timed out".into()))
+                        Err(super::session_pool::DialFailure::RemoteTimeout.transport())
                     });
+
                     if let Some(attempt) = &mut historical_attempt {
                         attempt.complete(result.is_ok(), std::time::Instant::now());
+                        if result.is_err() {
+                            use crate::storage::work_summary::{Activity, activity};
+                            if purpose == DialPurpose::ScheduledProbe {
+                                activity(Activity::HistoricalScheduled);
+                            }
+                            if tcp_ready.is_none() {
+                                activity(Activity::HistoricalConnect);
+                            }
+                        }
                     }
                     #[cfg(test)]
                     self.trace_account_client(expected, || {
@@ -1889,13 +2078,31 @@ impl Node {
                     });
                     let elapsed = started.elapsed();
                     if elapsed >= Duration::from_secs(2) {
-                        log::debug!(target: "mesh_talk::delivery",
-                            "slow peer authentication endpoint={} elapsed_ms={} authenticated={} historical={} interactive={}",
-                            candidate, elapsed.as_millis(), result.is_ok(), historical, interactive);
-                        if let Some(summary) = self.sessions.observe_slow_authentication(elapsed, result.is_ok(), historical, interactive) {
+                        if result.is_err() {
+                            use crate::storage::work_summary::{Activity, activity};
+                            if !historical && pacing == HistoricalPacing::Speculative
+                                && (result.as_ref().is_err_and(super::session_pool::remote_dial_timed_out)
+                                    || matches!(&result, Err(TransportError::Io(e)) if matches!(e.kind(), io::ErrorKind::ConnectionRefused | io::ErrorKind::TimedOut | io::ErrorKind::ConnectionReset | io::ErrorKind::UnexpectedEof)))
+                            {
+                                self.sessions.note_slow_route(&authentication_key, probe_epoch.1, std::time::Instant::now());
+                            }
+                            activity(match (historical, tcp_ready.is_some()) {
+                                (true, true) => Activity::SlowCachedHandshake,
+                                (true, false) => Activity::SlowCachedConnect,
+                                (false, true) => Activity::SlowHandshake,
+                                (false, false) => Activity::SlowConnect,
+                            });
+                        }
+                        let timing = super::session_pool::AuthenticationTiming {
+                            elapsed, budget, armed, tcp_ready, returned, expired,
+                        };
+                        if let Some(summary) = self.sessions.observe_slow_authentication(timing, result.is_ok(), historical, interactive) {
+                            let peak = summary.longest;
                             log::warn!(target: "mesh_talk::delivery",
-                                "slow peer authentication summary attempts={} failures={} historical={} max_elapsed_ms={} last_endpoint={} interactive={}",
-                                summary.attempts, summary.failures, summary.historical, summary.longest.as_millis(), candidate, interactive);
+                                "slow peer authentication summary attempts={} failures={} historical={} max_elapsed_ms={} interactive={} peak_budget_ms={} peak_armed_ms={} peak_tcp_ready={} peak_tcp_ms={} peak_returned_ms={} peak_expired={}",
+                                summary.attempts, summary.failures, summary.historical, peak.elapsed.as_millis(), interactive,
+                                peak.budget.as_millis(), peak.armed.as_millis(), peak.tcp_ready.is_some(),
+                                peak.tcp_ready.unwrap_or_default().as_millis(), peak.returned.as_millis(), peak.expired);
                         }
                     }
                     result.map(|channel| (channel, permits, started.elapsed()))
@@ -1909,11 +2116,13 @@ impl Node {
         if let Some(candidate) = candidates.next() {
             attempts.push(attempt(candidate));
         }
-        let mut stagger = tokio::time::interval(Duration::from_millis(200));
-        stagger.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        stagger.tick().await;
+        // Poll the first route immediately. Arm a deadline only while a
+        // second route can race it, including after local admission waits.
+        const STAGGER: Duration = Duration::from_millis(200);
+        let mut next_race = tokio::time::Instant::now() + STAGGER;
         let mut last_error = TransportError::Noise("no peer route available".into());
         let mut successful = None;
+        let mut shared_pressure = None;
         while !attempts.is_empty() {
             tokio::select! {
                 result = attempts.next() => {
@@ -1924,21 +2133,35 @@ impl Node {
                             break;
                         }
                         Err(error) => {
+                            // Changing routes cannot bypass the same exhausted pool.
+                            // Let the other in-flight attempt finish, without starting
+                            // a new wave or losing local backpressure on a later error.
+                            if super::session_pool::DialFailure::shared_budget_exhausted(&error) {
+                                shared_pressure = Some(error);
+                                continue;
+                            }
                             last_error = error;
-                            if let Some(candidate) = candidates.next() {
+                            if shared_pressure.is_none() && waiting_for_socket.active() == 0 && let Some(candidate) = candidates.next() {
                                 attempts.push(attempt(candidate));
                             }
                         }
                     }
                 }
-                _ = stagger.tick(), if attempts.len() < 2 && candidates.peek().is_some() => {
-                    attempts.push(attempt(candidates.next().expect("candidate available")));
+                _ = async { tokio::time::sleep_until(next_race).await },
+                    if shared_pressure.is_none() && attempts.len() < 2 && candidates.peek().is_some() => {
+                    next_race = tokio::time::Instant::now() + STAGGER;
+                    // A route race helps with a slow endpoint, not a local FIFO.
+                    // Keep ticking so a newly admitted slow socket can still race.
+                    if waiting_for_socket.active() == 0 {
+                        attempts.push(attempt(candidates.next().expect("candidate available")));
+                    }
                 }
             }
         }
         drop(attempts);
         let requested_addr = addr;
-        let (addr, mut channel, permits, elapsed) = successful.ok_or(last_error)?;
+        let (addr, mut channel, permits, elapsed) =
+            successful.ok_or(shared_pressure.unwrap_or(last_error))?;
         channel.retain_connection_permits(permits);
         #[cfg(test)]
         timing.phase("dial-proof-validation");
@@ -1981,7 +2204,7 @@ impl Node {
     pub(in crate::node) async fn privacy_accept_with_permits(
         &self,
         stream: TcpStream,
-        permits: Vec<tokio::sync::OwnedSemaphorePermit>,
+        mut permits: Vec<tokio::sync::OwnedSemaphorePermit>,
     ) -> Result<SecureChannel<TcpStream>, TransportError> {
         #[cfg(test)]
         let mut timing = super::delivery_runtime::TestTiming::new("accept-tcp-ready");
@@ -2056,6 +2279,8 @@ impl Node {
         self.trace_account_client(&self.identity.public(), || {
             format!("responder_noise_end socket_ports={observer_socket_ports:?}")
         });
+        let relay = channel.peer_announcement().is_some_and(|a| a.post_office);
+        permits.push(self.sessions.peer_socket(channel.peer_identity(), relay)?);
         channel.retain_connection_permits(permits);
         if self.pairing_retry_allowed(channel.peer_identity(), channel.peer_announcement()) {
             channel.restrict_to_pairing();

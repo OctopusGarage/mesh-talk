@@ -12,7 +12,10 @@ export const SETTINGS_GROUPS = [
     id: "experience",
     categories: ["general", "appearance", "notifications", "shortcuts"],
   },
-  { id: "privacyData", categories: ["privacy", "files", "history"] },
+  {
+    id: "privacyData",
+    categories: ["privacy", "permissions", "files", "history"],
+  },
   {
     id: "connectionExtensions",
     categories: ["connection", "delivery", "assistance", "integrations"],
@@ -30,6 +33,8 @@ export const SETTINGS_CONTROLS: Record<
 > = {
   general: {
     "setting-launch-at-login": "settings.launchAtLogin",
+    "setting-speech-auto": "voiceCapture.auto",
+    "setting-speech-language": "voiceCapture.language",
     "setting-close-to-tray": "settings.closeToTray",
     "setting-early-access": "earlyAccess.title",
     ...Object.fromEntries(
@@ -38,6 +43,8 @@ export const SETTINGS_CONTROLS: Record<
   },
   appearance: {
     "setting-language": "settings.language",
+    "setting-navigation": "workspace.navigation",
+    "setting-chat-translation": "translation.title",
     "setting-theme": "settings.theme",
     "setting-wallpaper": "redesign.wallpaper",
     "setting-app-icon": "settings.appIcon",
@@ -52,9 +59,20 @@ export const SETTINGS_CONTROLS: Record<
     "setting-media-device-check": "mediaCheck.title",
   },
   shortcuts: {
+    "setting-draft-translation": "translation.draftAction",
     "setting-screenshot-capture": "screenshot.now",
     "setting-screenshot-hidden": "screenshot.hidden",
     "setting-screenshot-global": "screenshot.shortcuts.globalTitle",
+  },
+  permissions: {
+    "permission-screen": "permissions.screen",
+    "permission-accessibility": "permissions.input",
+    "permission-notifications": "settings.notifications",
+    "permission-network": "permissions.network",
+    "permission-camera": "permissions.camera",
+    "permission-microphone": "permissions.microphone",
+    "permission-speech": "permissions.speech",
+    "permission-photos": "permissions.photos",
   },
   privacy: {
     "setting-privacy-level": "settings.privacyLevel",
@@ -104,11 +122,14 @@ export const SETTINGS_CONTROLS: Record<
     "setting-voice-relay": "settings.assist.calls",
   },
   integrations: {
+    "setting-external-selection-tool": "smartAssistant.title",
     "setting-local-agent-access": "agentAccess.title",
   },
 };
 /** Additional labels lead to their owning editor, including nested choices. */
 export const SETTINGS_SUBITEMS: Record<string, string[]> = {
+  "permission-accessibility": ["permissions.remoteInput"],
+  "setting-speech-auto": ["voiceCapture.input"],
   ...Object.fromEntries(
     earlyAccessTargets.map(({ id, entry }) => [
       id,
@@ -119,6 +140,12 @@ export const SETTINGS_SUBITEMS: Record<string, string[]> = {
     ]),
   ),
   "setting-privacy-level": ["settings.sections.privacyPreset"],
+  "setting-chat-translation": [
+    "translation.relay",
+    "translation.relaySearch",
+    "translation.google",
+    "translation.apple",
+  ],
   "setting-chat-layout": [
     "settings.chatLayout.side",
     "settings.chatLayout.spacing",

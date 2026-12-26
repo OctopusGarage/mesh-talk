@@ -46,9 +46,9 @@ bridges have different reachability requirements.
    - Automatic multicast discovery is scoped to the local network segment;
      routers and access points may block it
    - For a peer on another reachable network, use
-     [routed discovery](../docs/routed-network-discovery.md). For opted-in
+     [routed discovery](../docs/network/routed-network-discovery.md). For opted-in
      cross-LAN introductions through post offices, see
-     [network topologies](../docs/network-topologies.md)
+     [network topologies](../docs/network/network-topologies.md)
    - Both paths still need reachable discovery UDP and peer or relay TCP ports
 
 3. **Multicast Disabled**
@@ -277,7 +277,7 @@ not needed.
 Read the first compiler or linker error and identify the missing tool or
 library. Check the [source build prerequisites](deployment_guide.md#prerequisites)
 for your platform, then retry the command that failed. For disk pressure, use
-`make clean-builds-dry-run` to preview the [build retention policy](../docs/build-retention.md).
+`make clean-builds-dry-run` to preview the [build retention policy](../docs/development/build-retention.md).
 
 ### Node.js/NPM Issues
 

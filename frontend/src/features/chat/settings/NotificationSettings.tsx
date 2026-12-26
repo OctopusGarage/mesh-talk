@@ -1,3 +1,5 @@
+import { AppSelect } from "@/components/ui/app-select";
+import { PreparedViewSettings } from "./PreparedViewSettings";
 import { MediaDeviceCheck } from "./MediaDeviceCheck";
 import { useState, useEffect, useLayoutEffect, useRef } from "react";
 import {
@@ -5,7 +7,7 @@ import {
   watchNotificationPermission,
 } from "@/lib/notify";
 import { NotificationPermissionHelp } from "../NotificationPermissionHelp";
-import { Bell, BellRing, Phone, Play } from "lucide-react";
+import { Bell, BellRing, Phone, Play, Square } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
@@ -32,6 +34,8 @@ export function NotificationSettings({
   useLayoutEffect(() => {
     const lifetime = { active: true };
     view.current = lifetime;
+    setToneError(false);
+    setImporting(false);
     return () => {
       lifetime.active = false;
     };
@@ -41,8 +45,16 @@ export function NotificationSettings({
   const [preview] = useState(createMessageAlert);
   useLayoutEffect(
     () => () => preview.stop(),
-    [preview, c.identity, s?.notifications, s?.message_sound, s?.message_tone],
+    [
+      preview,
+      c.identity,
+      s?.notifications,
+      s?.message_sound,
+      s?.message_tone,
+      s?.sound_profile,
+    ],
   );
+  const previewGeneration = useRef(0);
   const ringtoneView = useRef<{ stop?: () => void } | null>(null);
   useLayoutEffect(() => {
     if (!s?.calls_enabled) return;
@@ -55,8 +67,14 @@ export function NotificationSettings({
   }, [c.identity, s?.calls_enabled]);
   const playPreview = (id: RingtoneId, lifetime = ringtoneView.current) => {
     if (!lifetime || lifetime !== ringtoneView.current) return;
+    preview.stop();
     lifetime.stop?.();
     lifetime.stop = previewRingtone(id);
+  };
+  const playMessagePreview = (tone: string, quiet = profile === "quiet") => {
+    previewGeneration.current++;
+    preview.stop();
+    preview.play(tone, quiet);
   };
   const requesting = useNotificationPermission((state) => state.requesting);
   useEffect(() => {
@@ -65,6 +83,8 @@ export function NotificationSettings({
   if (!s) return null;
   const tone = s.message_tone ?? "";
   const builtIn = isMessageTone(tone);
+  const profile = s.sound_profile ?? "classic";
+  const defaults = { original: "relay", quiet: "felt", classic: "" } as const;
   return (
     <>
       <SettingsRow
@@ -103,7 +123,49 @@ export function NotificationSettings({
             <p>{t("settings.messageSoundDesc")}</p>
             {s.notifications && s.message_sound !== false && (
               <div className="flex flex-wrap gap-2 items-center">
-                <select
+                <label className="flex w-full flex-wrap items-center gap-2">
+                  {t("settings.soundProfile")}
+                  <AppSelect
+                    id="setting-sound-profile"
+                    className={SELECT_CLASS}
+                    disabled={importing || c.saving}
+                    value={profile}
+                    onChange={(event) => {
+                      const id = event.target.value;
+                      if (
+                        id !== "original" &&
+                        id !== "quiet" &&
+                        id !== "classic"
+                      )
+                        return;
+                      void c
+                        .update(
+                          {
+                            sound_profile: id,
+                            ...(builtIn ? { message_tone: defaults[id] } : {}),
+                          },
+                          "notifications",
+                        )
+                        .then((saved) => {
+                          if (saved)
+                            playMessagePreview(
+                              builtIn ? defaults[id] : tone,
+                              id === "quiet",
+                            );
+                        });
+                    }}
+                  >
+                    {(["original", "quiet", "classic"] as const).map((id) => (
+                      <option key={id} value={id}>
+                        {t(`settings.soundProfiles.${id}`)}
+                      </option>
+                    ))}
+                  </AppSelect>
+                </label>
+                <p className="w-full">
+                  {t(`settings.soundDescriptions.${profile}`)}
+                </p>
+                <AppSelect
                   id="setting-message-tone"
                   aria-label={t("settings.messageSound")}
                   className={SELECT_CLASS}
@@ -113,6 +175,7 @@ export function NotificationSettings({
                     const id = event.target.value;
                     if (!isMessageTone(id)) return;
                     setToneError(false);
+                    playMessagePreview(id);
                     void c.update({ message_tone: id }, "notifications");
                   }}
                 >
@@ -126,8 +189,8 @@ export function NotificationSettings({
                       {t("settings.messageTones.custom")}
                     </option>
                   )}
-                </select>
-                <label className="cursor-pointer underline focus-within:ring-2">
+                </AppSelect>
+                <label className="cursor-pointer underline has-[:focus-visible]:ring-2">
                   {t("settings.chooseTone")}
                   <input
                     className="sr-only"
@@ -143,11 +206,14 @@ export function NotificationSettings({
                       setToneError(false);
                       try {
                         const tone = await importMessageTone(file);
-                        if (lifetime.active)
-                          await c.update(
+                        if (lifetime.active) {
+                          const saved = await c.update(
                             { message_tone: tone },
                             "notifications",
                           );
+                          if (saved && lifetime.active)
+                            playMessagePreview(tone);
+                        }
                       } catch {
                         if (lifetime.active) setToneError(true);
                       } finally {
@@ -160,9 +226,18 @@ export function NotificationSettings({
                   size="sm"
                   variant="outline"
                   disabled={importing || c.saving}
-                  onClick={() => preview.play(tone)}
+                  onClick={() => {
+                    playMessagePreview(tone);
+                  }}
                 >
                   {t("settings.ringtonePreview")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => preview.stop()}
+                >
+                  {t("settings.stopPreview")}
                 </Button>
                 {!builtIn && (
                   <Button
@@ -170,7 +245,10 @@ export function NotificationSettings({
                     variant="ghost"
                     disabled={importing || c.saving}
                     onClick={() =>
-                      void c.update({ message_tone: "" }, "notifications")
+                      void c.update(
+                        { message_tone: defaults[profile] },
+                        "notifications",
+                      )
                     }
                   >
                     {t("settings.resetTone")}
@@ -196,6 +274,28 @@ export function NotificationSettings({
           />
         }
       />
+      {s.notifications &&
+        s.message_sound !== false &&
+        profile === "original" &&
+        (["send_sound", "save_sound"] as const).map((key) => (
+          <SettingsRow
+            key={key}
+            id={key}
+            icon={<Bell className="h-4 w-4" />}
+            title={t(`settings.${key}`)}
+            desc={null}
+            control={
+              <Switch
+                id={key}
+                checked={!!s[key]}
+                disabled={c.saving || importing}
+                onCheckedChange={(on) =>
+                  void c.update({ [key]: on }, "notifications")
+                }
+              />
+            }
+          />
+        ))}
       <SettingsRow
         id="setting-notification-preview"
         icon={<Bell className="h-4 w-4" />}
@@ -236,6 +336,13 @@ export function NotificationSettings({
               />
             }
           />
+          {s.optional_features?.remoteControl && s.calls_enabled && c.owner && (
+            <PreparedViewSettings
+              key={`remote-view:${c.identity}`}
+              owner={c.owner}
+              controller={c}
+            />
+          )}
           {s.calls_enabled && (
             <SettingsRow
               id="setting-ringtone"
@@ -248,11 +355,28 @@ export function NotificationSettings({
                     variant="ghost"
                     size="icon"
                     aria-label={t("settings.ringtonePreview")}
-                    onClick={() => playPreview(asRingtoneId(s.ringtone))}
+                    onClick={() => {
+                      previewGeneration.current++;
+                      playPreview(asRingtoneId(s.ringtone));
+                    }}
                   >
                     <Play className="h-3.5 w-3.5" />
                   </Button>
-                  <select
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label={t("settings.stopPreview")}
+                    title={t("settings.stopPreview")}
+                    onClick={() => {
+                      previewGeneration.current++;
+                      const current = ringtoneView.current;
+                      current?.stop?.();
+                      if (current) current.stop = undefined;
+                    }}
+                  >
+                    <Square className="h-3.5 w-3.5" />
+                  </Button>
+                  <AppSelect
                     id="setting-ringtone"
                     data-testid="settings-ringtone-select"
                     aria-label={t("settings.ringtone")}
@@ -261,7 +385,11 @@ export function NotificationSettings({
                     onChange={async (event) => {
                       const id = asRingtoneId(event.target.value);
                       const lifetime = ringtoneView.current;
-                      if (await c.update({ ringtone: id }, "notifications"))
+                      const ticket = ++previewGeneration.current;
+                      if (
+                        (await c.update({ ringtone: id }, "notifications")) &&
+                        ticket === previewGeneration.current
+                      )
                         playPreview(id, lifetime);
                     }}
                     className={SELECT_CLASS}
@@ -271,7 +399,7 @@ export function NotificationSettings({
                         {t(`call.ringtone.${id}`)}
                       </option>
                     ))}
-                  </select>
+                  </AppSelect>
                 </div>
               }
             />

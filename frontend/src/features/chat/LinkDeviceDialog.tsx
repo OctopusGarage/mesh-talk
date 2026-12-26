@@ -1,5 +1,15 @@
+import { playActionSound } from "@/lib/ringtones";
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
+import { AppSelect } from "@/components/ui/app-select";
 import { isDeviceSyncInvalidation } from "@/lib/syncInvalidation";
-import { useEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { Smartphone, KeyRound, Loader2, Copy, Check, X } from "lucide-react";
 import { QRCodeSVG } from "./chatViews";
@@ -24,6 +34,7 @@ import type {
   SyncCategory,
 } from "@/lib/api/chat";
 import { errorKind, errorMessage, isVerificationCanceled } from "@/lib/error";
+import { clientCompatibilityIssue } from "@/lib/clientCompatibility";
 import { copySensitiveText } from "@/lib/sensitiveClipboard";
 import { shortId } from "@/lib/format";
 import { isContactPeer } from "@/lib/contactVisibility";
@@ -34,6 +45,7 @@ import { useCopyFeedback } from "./useCopyFeedback";
 import { useSerialPoll } from "./useSerialPoll";
 import { useChat } from "@/store/chat";
 import { useAuth } from "@/store/auth";
+import { CompatibilityNotice } from "./CompatibilityNotice";
 
 const DEVICE_SYNC_REFRESH_MS = 5_000;
 
@@ -83,34 +95,39 @@ function linkFailureKey(error: unknown) {
   }
 }
 
-export function LinkDeviceDialog({ menuItem = false }: { menuItem?: boolean }) {
+const PairingFeedback = createContext<(() => void) | null>(null);
+
+// Account adoption replaces the device list and can close its popover. Keep
+// completion feedback with the authenticated session above both launchers.
+export function PairingFeedbackProvider({ children }: { children: ReactNode }) {
   const owner = useAuth((state) => state.user?.id);
   const generation = useAuth((state) => state.generation);
-  const runtime = useChat(
-    (state) => `${state.myAccountId}:${state.runEpoch}:${state.identityEpoch}`,
-  );
   const { t } = useTranslation();
   const scope = `${owner}:${generation}`;
-  const [linkedScope, setLinkedScope] = useState<string | null>(null);
+  const [linkedScope, setLinkedScope] = useState<{ scope: string } | null>(
+    null,
+  );
   useEffect(() => {
     if (!linkedScope) return;
     const timer = window.setTimeout(() => setLinkedScope(null), 8000);
     return () => window.clearTimeout(timer);
   }, [linkedScope]);
-  if (!owner) return null;
   return (
-    <>
-      <OwnedLinkDeviceDialog
-        key={`${owner}:${generation}:${runtime}`}
-        owner={owner}
-        menuItem={menuItem}
-        onLinked={() => {
-          const current = useAuth.getState();
-          if (current.user?.id === owner && current.generation === generation)
-            setLinkedScope(scope);
-        }}
-      />
-      {linkedScope === scope &&
+    <PairingFeedback.Provider
+      value={() => {
+        const current = useAuth.getState();
+        if (
+          owner &&
+          current.user?.id === owner &&
+          current.generation === generation
+        ) {
+          setLinkedScope({ scope });
+          playActionSound("linked");
+        }
+      }}
+    >
+      {children}
+      {linkedScope?.scope === scope &&
         createPortal(
           <div
             role="status"
@@ -119,7 +136,7 @@ export function LinkDeviceDialog({ menuItem = false }: { menuItem?: boolean }) {
           >
             <Check
               aria-hidden="true"
-              className="mt-0.5 h-5 w-5 shrink-0 text-verified"
+              className="action-success mt-0.5 h-5 w-5 shrink-0 text-verified"
             />
             <span className="min-w-0 flex-1">{t("linkDevice.linked")}</span>
             <button
@@ -133,7 +150,27 @@ export function LinkDeviceDialog({ menuItem = false }: { menuItem?: boolean }) {
           </div>,
           document.body,
         )}
-    </>
+    </PairingFeedback.Provider>
+  );
+}
+
+export function LinkDeviceDialog({ menuItem = false }: { menuItem?: boolean }) {
+  const owner = useAuth((state) => state.user?.id);
+  const generation = useAuth((state) => state.generation);
+  const runtime = useChat(
+    (state) => `${state.myAccountId}:${state.runEpoch}:${state.identityEpoch}`,
+  );
+  const onLinked = useContext(PairingFeedback);
+  if (!owner) return null;
+  if (!onLinked)
+    throw new Error("LinkDeviceDialog requires PairingFeedbackProvider");
+  return (
+    <OwnedLinkDeviceDialog
+      key={`${owner}:${generation}:${runtime}`}
+      owner={owner}
+      menuItem={menuItem}
+      onLinked={onLinked}
+    />
   );
 }
 
@@ -162,13 +199,33 @@ function OwnedLinkDeviceDialog({
   const setError = useChat((s) => s.setError);
 
   const [open, setOpen] = useState(false);
-  const [code, setCode] = useState<string | null>(null);
+  const [gatewayDraft, setGatewayDraft] = useState<GatewayDraft>({});
+  const [phoneTarget, setPhoneTarget] = useState("");
+  const [expiredRoot, setExpiredRoot] = useState<string>();
+  const [phoneUrl, setPhoneUrl] = useState<string | null>(null);
+  const [invitation, setInvitation] = useState<{
+    value: string;
+    until: number;
+  } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const code = invitation?.value;
+  const activeInvitation = useRef<HTMLDivElement>(null);
+  const [cancelFailed, setCancelFailed] = useState(false);
+  const returnToGenerate = useRef(false);
+  const generate = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!code && !busy && returnToGenerate.current) {
+      returnToGenerate.current = false;
+      generate.current?.focus();
+    }
+  }, [code, busy]);
+  const [codeExpired, setCodeExpired] = useState(false);
   const [joinPeer, setJoinPeer] = useState("");
   const [joinCode, setJoinCode] = useState("");
   const [accountChangeConfirmed, setAccountChangeConfirmed] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [msgIsError, setMsgIsError] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [rotating, setRotating] = useState(false);
   const [linkError, setLinkError] = useState<unknown>(null);
   const linkFeedback = useRef<HTMLDivElement>(null);
   const [refreshStatus, setRefreshStatus] = useState<
@@ -176,6 +233,13 @@ function OwnedLinkDeviceDialog({
   >("idle");
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const contactPeers = peers.filter(isContactPeer);
+  const phoneContacts = contactPeers.filter(
+    (p) => p.account_id !== myAccountId && /^[a-f0-9]{32}$/.test(p.user_id),
+  );
+  const eligibleTarget = phoneContacts.some((p) => p.user_id === phoneTarget)
+    ? phoneTarget
+    : "";
+  if (phoneTarget && !eligibleTarget) setPhoneTarget("");
   const pairingPeers = contactPeers.filter(
     (peer) => peer.directly_reachable !== false,
   );
@@ -187,6 +251,7 @@ function OwnedLinkDeviceDialog({
   useEffect(() => {
     setAccountChangeConfirmed(false);
   }, [open, joinPeer, selectedPeer?.user_id, selectedPeer?.account_id]);
+  const [creatingPhone, setCreatingPhone] = useState(false);
   const [creatingCode, setCreatingCode] = useState(false);
   const creatingCodeRef = useRef(false);
   const openRef = useRef(false);
@@ -196,6 +261,7 @@ function OwnedLinkDeviceDialog({
   const [syncAll, setSyncAll] = useState(true);
   const [syncPolicy, setSyncPolicy] = useState<DeviceSyncPolicy | null>(null);
   const [syncBusy, setSyncBusy] = useState(false);
+  const [policyRevision, refreshPolicy] = useState(0);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [syncStatus, setSyncStatus] = useState<DeviceSyncStatus[]>([]);
   const [syncStatusError, setSyncStatusError] = useState<string | null>(null);
@@ -203,6 +269,7 @@ function OwnedLinkDeviceDialog({
     null,
   );
   const [loginStatusFailed, setLoginStatusFailed] = useState(false);
+  const linkCompatibility = clientCompatibilityIssue(linkError);
 
   useEffect(() => {
     if (linkError !== null)
@@ -232,7 +299,7 @@ function OwnedLinkDeviceDialog({
     return () => {
       active = false;
     };
-  }, [open, owner]);
+  }, [open, owner, policyRevision]);
 
   useSerialPoll(
     open,
@@ -242,7 +309,10 @@ function OwnedLinkDeviceDialog({
       setSyncStatus(statuses);
       setSyncStatusError(null);
     },
-    (error) => setSyncStatusError(errorMessage(error)),
+    (error) => {
+      setSyncStatus([]);
+      setSyncStatusError(errorMessage(error));
+    },
     "state",
     (change) => isDeviceSyncInvalidation(change, owner),
     // Availability expiry is time-derived and does not always emit a status wake.
@@ -272,7 +342,14 @@ function OwnedLinkDeviceDialog({
   );
 
   const setSyncCategory = async (category: SyncCategory, enabled: boolean) => {
-    if (!syncPolicy || syncBusy) return;
+    if (
+      !syncPolicy ||
+      syncBusy ||
+      invitation ||
+      phoneUrl ||
+      creatingCodeRef.current
+    )
+      return;
     setSyncAll(false);
     const session = dialogSession.current;
     setSyncBusy(true);
@@ -287,6 +364,14 @@ function OwnedLinkDeviceDialog({
           t("linkDevice.syncSaveFailed", { error: errorMessage(error) }),
         );
     } finally {
+      if (
+        openRef.current &&
+        session !== dialogSession.current &&
+        ownsSession()
+      ) {
+        setSyncPolicy(null);
+        refreshPolicy((value) => value + 1);
+      }
       setSyncBusy(false);
     }
   };
@@ -294,7 +379,7 @@ function OwnedLinkDeviceDialog({
   const stopLinking = () => {
     if (!ownsSession()) return Promise.resolve();
     const pending = chat.stopLinking().catch((e) => {
-      if (ownsSession()) setError(errorMessage(e));
+      if (ownsSession()) setError(e);
     });
     stopRef.current = pending;
     void pending.finally(() => {
@@ -313,8 +398,12 @@ function OwnedLinkDeviceDialog({
       setLoginStatusFailed(false);
     }
     if (!v) {
-      if (code) void stopLinking();
-      setCode(null);
+      if (code || phoneUrl) void stopLinking();
+      setPhoneUrl(null);
+      setExpiredRoot(undefined);
+      setInvitation(null);
+      setCodeExpired(false);
+      setConfirmIdentity(false);
       setMsg(null);
       setMsgIsError(false);
       resetCopy();
@@ -333,28 +422,78 @@ function OwnedLinkDeviceDialog({
     [],
   );
 
-  const showCode = async () => {
-    if (creatingCodeRef.current) return;
+  const rootHash = phoneUrl?.match(/&ca=([a-f0-9]{64})\./)?.[1];
+  useEffect(() => {
+    if (!phoneUrl) return;
+    const timer = window.setTimeout(() => {
+      setExpiredRoot(rootHash ?? "");
+      setPhoneUrl(null);
+    }, 120000);
+    return () => window.clearTimeout(timer);
+  }, [phoneUrl, rootHash]);
+
+  useEffect(() => {
+    if (!invitation) return;
+    const timeout = window.setTimeout(
+      () => {
+        returnToGenerate.current = !!activeInvitation.current?.contains(
+          document.activeElement,
+        );
+        setInvitation(null);
+        setCodeExpired(true);
+      },
+      Math.max(0, invitation.until - Date.now()),
+    );
+    return () => window.clearTimeout(timeout);
+  }, [invitation]);
+
+  const showCode = async (phone = false) => {
+    if (creatingCodeRef.current || syncBusy || busy || invitation || phoneUrl)
+      return;
     const session = dialogSession.current;
     const sourceAccount = myAccountId;
     const ownsSourceAccount = () =>
       ownsSession() && useChat.getState().myAccountId === sourceAccount;
     creatingCodeRef.current = true;
+    setCreatingPhone(phone);
+    setExpiredRoot(undefined);
     setCreatingCode(true);
+    setCodeExpired(false);
     setMsg(null);
     setMsgIsError(false);
     let started = false;
     let displayed = false;
     try {
       if (stopRef.current) await stopRef.current;
+      // Keep the two-minute invitation lifetime available for scanning.
+      if (phone) await QRCodeSVG.warm();
       if (
         !ownsSourceAccount() ||
         !openRef.current ||
         session !== dialogSession.current
       )
         return;
+      if (phone) {
+        if (!QRCodeSVG.loaded()) throw new Error(t("common.loadFailed"));
+        const url = await chat.startPhoneLinking();
+        started = true;
+        if (
+          ownsSourceAccount() &&
+          openRef.current &&
+          session === dialogSession.current
+        ) {
+          setExpiredRoot(undefined);
+          setPhoneTarget("");
+          setPhoneUrl(url);
+          displayed = true;
+        }
+        return;
+      }
       // Native authentication precedes sync expansion. Keep the code concealed
       // until all source snapshots are ready, and revoke it if preparation fails.
+      // The host owns one-time use. Bound display from before the request
+      // so preparing snapshots cannot extend the two-minute window.
+      const until = Date.now() + 120000;
       const nextCode = await chat.startLinking(syncAll);
       started = true;
       if (
@@ -363,7 +502,8 @@ function OwnedLinkDeviceDialog({
         session !== dialogSession.current
       )
         return;
-      setCode(null);
+      setInvitation(null);
+      resetCopy();
       if (syncAll)
         setSyncPolicy(
           Object.fromEntries(
@@ -410,7 +550,12 @@ function OwnedLinkDeviceDialog({
         openRef.current &&
         session === dialogSession.current
       ) {
-        setCode(nextCode);
+        if (Date.now() >= until) {
+          setCodeExpired(true);
+          return;
+        }
+        setCancelFailed(false);
+        setInvitation({ value: nextCode, until });
         displayed = true;
       }
     } catch (e) {
@@ -427,17 +572,27 @@ function OwnedLinkDeviceDialog({
       if (started && !displayed && ownsSourceAccount()) await stopLinking();
       creatingCodeRef.current = false;
       setCreatingCode(false);
+      setCreatingPhone(false);
     }
   };
 
   const copyCode = async () => {
-    if (!code) return;
+    if (!code || !invitation || Date.now() >= invitation.until) return;
     await copy(() => copySensitiveText(code, t("settings.confirmCopyPrompt")));
   };
 
   const doLink = async () => {
     const pairingCode = joinCode.replace(/\s+/g, "");
-    if (!selectedPeer || !pairingCode || !accountChangeConfirmed || busy)
+    if (
+      !selectedPeer ||
+      !pairingCode ||
+      !accountChangeConfirmed ||
+      creatingCodeRef.current ||
+      !!invitation ||
+      !!phoneUrl ||
+      busy ||
+      syncBusy
+    )
       return;
     const session = dialogSession.current;
     setBusy(true);
@@ -463,12 +618,16 @@ function OwnedLinkDeviceDialog({
           kind: "peer-unknown",
           message: "Selected device changed during account setup",
         };
+      // The native commit changes this signed-in account even if its dialog
+      // closed meanwhile. Reconcile it, but never dismiss a newer dialog.
       await chat.linkDevice(joinPeer, pairingCode, syncAll);
       if (!ownsSession()) return;
       await auth.adoptLinkedAccount();
       if (!ownsSession()) return;
-      setJoinCode("");
-      setOpen(false);
+      if (current()) {
+        setJoinCode("");
+        setOpen(false);
+      }
       onLinked();
     } catch (e) {
       if (
@@ -476,6 +635,7 @@ function OwnedLinkDeviceDialog({
         openRef.current &&
         session === dialogSession.current
       ) {
+        if (ownsSession()) playActionSound("retry");
         setLinkError(() => e ?? new Error(errorMessage(e)));
       }
     } finally {
@@ -504,7 +664,11 @@ function OwnedLinkDeviceDialog({
     }
   };
 
+  const [confirmIdentity, setConfirmIdentity] = useState(false);
   const rekey = async () => {
+    if (!confirmIdentity || busy || !ownsSession()) return;
+    setConfirmIdentity(false);
+    setRotating(true);
     const session = dialogSession.current;
     setBusy(true);
     setMsg(null);
@@ -519,10 +683,92 @@ function OwnedLinkDeviceDialog({
         setMsg(t("linkDevice.rekeyFailed", { error: errorMessage(e) }));
       }
     } finally {
+      setRotating(false);
       setBusy(false);
     }
   };
 
+  const rootInfo = (hash: string) => (
+    <div className="w-full rounded-lg bg-muted p-3 text-left text-xs">
+      <p>{t("linkDevice.phoneRoot")} · SHA-256</p>
+      <code
+        className="mt-1 block select-text text-sm leading-5"
+        data-testid="phone-root"
+      >
+        {hash.toUpperCase().match(/.{8}/g)?.join(" ")}
+      </code>
+    </div>
+  );
+  const fingerprint = phoneUrl?.match(
+    /&tls=1\.[vu]\.\d+\.\d+\.([a-f0-9]{64})(?:&|$)/,
+  )?.[1];
+  if (phoneUrl)
+    return (
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent
+          data-testid="link-device-dialog"
+          className="phone-pairing transition-none"
+        >
+          <DialogHeader>
+            <DialogTitle>{t("linkDevice.phone")}</DialogTitle>
+            <DialogDescription>
+              {t("linkDevice.thisAccount")}{" "}
+              {myAccountId && shortId(myAccountId, 12)}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="phone-pairing-code flex min-w-0 flex-col items-center gap-3 text-center">
+            {phoneContacts.length > 0 && (
+              <AppSelect
+                aria-label={t("linkDevice.phoneTarget")}
+                className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                value={eligibleTarget}
+                onChange={(e) => setPhoneTarget(e.target.value)}
+              >
+                <option value="">{t("linkDevice.phoneTarget")}</option>
+                {phoneContacts.map((p) => (
+                  <option key={p.user_id} value={p.user_id}>
+                    {p.name || t("common.unnamed")} ({shortId(p.user_id)})
+                  </option>
+                ))}
+              </AppSelect>
+            )}
+            <QRCodeSVG
+              data-testid="phone-qr"
+              value={
+                eligibleTarget ? phoneUrl + "&to=" + eligibleTarget : phoneUrl
+              }
+              size={rootHash ? 387 : 340}
+              minVersion={rootHash ? 26 : 15}
+              marginSize={4}
+              className="max-w-full h-auto"
+            />
+          </div>
+          <section className="flex min-w-0 flex-col items-center gap-3 text-center [overflow-wrap:anywhere]">
+            <p className="text-sm">{t("linkDevice.scanPhone")}</p>
+            {rootHash && rootInfo(rootHash)}
+            {fingerprint && (
+              <details className="text-xs">
+                <DisclosureSummary className="cursor-pointer">
+                  {t("linkDevice.gatewayFingerprint")} (SHA-256)
+                </DisclosureSummary>
+                <code className="select-text">
+                  {fingerprint.toUpperCase().match(/.{4}/g)?.join(" ")}
+                </code>
+              </details>
+            )}
+            <Button
+              variant="outline"
+              onClick={() => {
+                void stopLinking();
+                setPhoneUrl(null);
+              }}
+            >
+              {t("common.back")}
+            </Button>
+          </section>
+        </DialogContent>
+      </Dialog>
+    );
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogTrigger asChild>
@@ -538,7 +784,17 @@ function OwnedLinkDeviceDialog({
           {menuItem && <span>{t("linkDevice.trigger")}</span>}
         </Button>
       </DialogTrigger>
-      <DialogContent data-testid="link-device-dialog">
+      <DialogContent
+        data-testid="link-device-dialog"
+        onEscapeKeyDown={(event) => {
+          if (
+            document.activeElement
+              ?.closest('[data-testid="phone-gateway"]')
+              ?.querySelector("[data-cancel-revoke]")
+          )
+            event.preventDefault();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{t("linkDevice.title")}</DialogTitle>
           <DialogDescription>
@@ -549,6 +805,47 @@ function OwnedLinkDeviceDialog({
           </DialogDescription>
         </DialogHeader>
 
+        {codeExpired && (
+          <p role="status" className="text-sm">
+            {t("linkDevice.codeExpired")}
+          </p>
+        )}
+        {!code && expiredRoot !== undefined && (
+          <>
+            <p role="status" className="text-sm">
+              {t("linkDevice.phoneExpired")}
+            </p>
+            {expiredRoot && rootInfo(expiredRoot)}
+          </>
+        )}
+        {!code && (
+          <Button
+            disabled={busy || creatingCode || syncBusy}
+            aria-busy={creatingPhone}
+            data-testid="link-phone"
+            onClick={() => void showCode(true)}
+          >
+            {creatingPhone ? (
+              <Loader2
+                aria-hidden="true"
+                className="h-4 w-4 animate-spin motion-reduce:animate-none"
+              />
+            ) : (
+              <Smartphone className="h-4 w-4" />
+            )}
+            {t("linkDevice.phone")}
+          </Button>
+        )}
+        {!code && (
+          <PhoneGateway
+            owner={owner}
+            draft={gatewayDraft}
+            setDraft={setGatewayDraft}
+            clearSaved={(saved) =>
+              setGatewayDraft((current) => (current === saved ? {} : current))
+            }
+          />
+        )}
         <label
           className="flex items-start gap-3 text-sm leading-relaxed"
           htmlFor="link-sync-all"
@@ -557,7 +854,9 @@ function OwnedLinkDeviceDialog({
             id="link-sync-all"
             type="checkbox"
             checked={syncAll}
-            disabled={busy || creatingCode || syncBusy}
+            disabled={
+              busy || creatingCode || syncBusy || !!invitation || !!phoneUrl
+            }
             onChange={(event) => setSyncAll(event.target.checked)}
             className="mt-1 h-4 w-4 shrink-0 accent-signal"
           />
@@ -600,12 +899,13 @@ function OwnedLinkDeviceDialog({
               <Button
                 variant="secondary"
                 size="sm"
+                ref={generate}
                 data-testid="link-show-code"
-                disabled={creatingCode || busy}
-                aria-busy={creatingCode}
+                disabled={creatingCode || busy || syncBusy}
+                aria-busy={creatingCode && !creatingPhone}
                 onClick={() => void showCode()}
               >
-                {creatingCode && (
+                {creatingCode && !creatingPhone && (
                   <Loader2
                     aria-hidden="true"
                     className="h-4 w-4 animate-spin motion-reduce:animate-none"
@@ -615,7 +915,7 @@ function OwnedLinkDeviceDialog({
               </Button>
             </>
           ) : (
-            <div className="flex items-center gap-4">
+            <div ref={activeInvitation} className="flex items-center gap-4">
               {/* Display-only QR: this is a desktop app with no scanner, so the QR is just
                   a convenience for transcribing the code via a phone camera / future mobile
                   client. The copyable text remains the primary (desktop) path. */}
@@ -639,7 +939,7 @@ function OwnedLinkDeviceDialog({
                     {code.replace(/(.{4})(?=.)/g, "$1 ")}
                   </span>
                   {copyStatus === "copied" ? (
-                    <Check className="mt-0.5 h-4 w-4 shrink-0 text-verified" />
+                    <Check className="action-success mt-0.5 h-4 w-4 shrink-0 text-verified" />
                   ) : (
                     <Copy className="mt-0.5 h-4 w-4 shrink-0 opacity-40 group-hover:opacity-100" />
                   )}
@@ -663,13 +963,44 @@ function OwnedLinkDeviceDialog({
                 <p className="text-xs leading-relaxed text-muted-foreground">
                   {t("linkDevice.qrHint")}
                 </p>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={busy}
+                  onClick={async () => {
+                    const session = dialogSession.current;
+                    setBusy(true);
+                    setCancelFailed(false);
+                    try {
+                      await chat.stopLinking();
+                      if (session !== dialogSession.current || !ownsSession())
+                        return;
+                      setInvitation(null);
+                      resetCopy();
+                      returnToGenerate.current = true;
+                    } catch {
+                      if (session === dialogSession.current && ownsSession())
+                        setCancelFailed(true);
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  {t("linkDevice.cancelCode")}
+                </Button>
+                {cancelFailed && (
+                  <p role="alert">{t("linkDevice.cancelFailed")}</p>
+                )}
               </div>
             </div>
           )}
         </section>
 
         {/* Enter a code FROM another device here. */}
-        <section className="space-y-2 rounded-lg border p-4">
+        <section
+          className="space-y-2 rounded-lg border p-4"
+          inert={!!invitation || !!phoneUrl}
+        >
           <p className="font-display text-sm font-semibold tracking-tight">
             {t("linkDevice.haveCode")}
           </p>
@@ -700,7 +1031,7 @@ function OwnedLinkDeviceDialog({
               )}
             </Button>
           </div>
-          <select
+          <AppSelect
             id="link-device-peer"
             value={selectedPeer?.user_id ?? ""}
             disabled={busy}
@@ -717,7 +1048,7 @@ function OwnedLinkDeviceDialog({
                 {p.name || t("common.unnamed")} ({shortId(p.user_id)})
               </option>
             ))}
-          </select>
+          </AppSelect>
           <p
             id="link-device-route-hint"
             className="text-xs leading-relaxed text-muted-foreground"
@@ -748,14 +1079,12 @@ function OwnedLinkDeviceDialog({
               </p>
               <p>
                 {t("linkDevice.accountChangeIds", {
-                  current: myAccountId ? shortId(myAccountId, 12) : "—",
-                  target: shortId(
-                    selectedPeer.account_id || selectedPeer.user_id,
-                    12,
-                  ),
+                  current: myAccountId || "—",
+                  target: selectedPeer.account_id || selectedPeer.user_id,
                 })}
               </p>
               <p className="text-xs text-muted-foreground">
+                <code className="block break-all">{selectedPeer.user_id}</code>
                 {t("linkDevice.localProfileHint")}
               </p>
             </div>
@@ -815,25 +1144,30 @@ function OwnedLinkDeviceDialog({
                 !selectedPeer ||
                 !joinCode.trim() ||
                 !accountChangeConfirmed ||
+                creatingCode ||
+                !!invitation ||
+                syncBusy ||
                 busy
               }
               onClick={doLink}
-              aria-busy={busy}
+              aria-busy={busy && !rotating}
               className="h-auto min-h-10 w-full whitespace-normal py-2"
             >
-              {busy && (
-                <Loader2
-                  aria-hidden="true"
-                  className="h-4 w-4 animate-spin motion-reduce:animate-none"
-                />
+              {busy && !rotating && (
+                <span aria-hidden="true" className="connection-pulse" />
               )}
               <span
                 aria-live="polite"
                 className="min-w-0 [overflow-wrap:anywhere]"
               >
-                {t(busy ? "linkDevice.connecting" : "linkDevice.adoptAccount", {
-                  device: targetLabel || t("linkDevice.selectedDevice"),
-                })}
+                {t(
+                  busy && !rotating
+                    ? "linkDevice.connecting"
+                    : "linkDevice.adoptAccount",
+                  {
+                    device: targetLabel || t("linkDevice.selectedDevice"),
+                  },
+                )}
               </span>
             </Button>
           </div>
@@ -857,19 +1191,30 @@ function OwnedLinkDeviceDialog({
                 {t("linkDevice.retryHint")}
               </p>
               <details className="text-xs text-muted-foreground">
-                <summary className="cursor-pointer py-1">
+                <DisclosureSummary className="cursor-pointer py-1">
                   {t("linkDevice.technicalDetails")}
-                </summary>
+                </DisclosureSummary>
                 <p className="mt-1 whitespace-pre-wrap break-words">
                   {errorMessage(linkError)}
                 </p>
               </details>
             </div>
           )}
+          {linkCompatibility && (
+            <CompatibilityNotice
+              message={t("linkDevice.credentialsUpgrade")}
+              refreshLabel={t("linkDevice.refreshDevices")}
+              onRefresh={() => void refreshDevices()}
+              chooseLabel={t("createChannel.checkForUpdate")}
+              onChoose={() =>
+                window.dispatchEvent(new Event("mesh-talk:open-about"))
+              }
+            />
+          )}
           <details className="text-xs text-muted-foreground">
-            <summary className="cursor-pointer py-1">
+            <DisclosureSummary className="cursor-pointer py-1">
               {t("linkDevice.connectionTips")}
-            </summary>
+            </DisclosureSummary>
             <ul className="mt-2 list-disc space-y-1 pl-4 leading-relaxed">
               <li>{t("linkDevice.networkTip")}</li>
               <li>{t("linkDevice.awakeTip")}</li>
@@ -943,7 +1288,14 @@ function OwnedLinkDeviceDialog({
               </div>
               <Switch
                 checked={syncPolicy?.[category] ?? false}
-                disabled={!syncPolicy || syncBusy || busy || creatingCode}
+                disabled={
+                  !syncPolicy ||
+                  syncBusy ||
+                  busy ||
+                  creatingCode ||
+                  !!invitation ||
+                  !!phoneUrl
+                }
                 aria-label={t(`linkDevice.${label}`)}
                 onCheckedChange={(enabled) =>
                   void setSyncCategory(category, enabled)
@@ -1016,18 +1368,52 @@ function OwnedLinkDeviceDialog({
               {t("linkDevice.rotateIdentity")}
             </p>
           </div>
-          <Button
-            variant="destructive"
-            size="sm"
-            disabled={busy}
-            onClick={rekey}
-            className="shrink-0"
-          >
-            <KeyRound className="h-4 w-4" />
-            {t("linkDevice.rekey")}
-          </Button>
+          <Dialog open={confirmIdentity} onOpenChange={setConfirmIdentity}>
+            <DialogTrigger asChild>
+              <Button
+                variant="destructive"
+                size="sm"
+                data-testid="review-rekey"
+                aria-busy={rotating}
+                aria-live="polite"
+                disabled={busy || creatingCode || !!code}
+                className="shrink-0"
+              >
+                <KeyRound className="h-4 w-4" />
+                {t(rotating ? "common.loading" : "linkDevice.rekey")}
+              </Button>
+            </DialogTrigger>
+            <DialogContent
+              onOpenAutoFocus={(event) => {
+                event.preventDefault();
+                document.getElementById("cancel-rekey")?.focus();
+              }}
+            >
+              <DialogHeader>
+                <DialogTitle>{t("linkDevice.rotateIdentity")}</DialogTitle>
+                <DialogDescription>
+                  {t("linkDevice.rekeyScope")}
+                </DialogDescription>
+              </DialogHeader>
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button
+                  variant="outline"
+                  id="cancel-rekey"
+                  onClick={() => setConfirmIdentity(false)}
+                >
+                  {t("common.cancel")}
+                </Button>
+                <Button
+                  variant="destructive"
+                  data-testid="confirm-rekey"
+                  onClick={rekey}
+                >
+                  {t("linkDevice.rekey")}
+                </Button>
+              </div>
+            </DialogContent>
+          </Dialog>
         </section>
-
         {msg && (
           <p
             role={msgIsError ? "alert" : "status"}
@@ -1045,5 +1431,207 @@ function OwnedLinkDeviceDialog({
         )}
       </DialogContent>
     </Dialog>
+  );
+}
+
+type GatewayDraft = { host?: string; origin?: string };
+function PhoneGateway({
+  owner,
+  draft,
+  setDraft,
+  clearSaved,
+}: {
+  owner: string;
+  clearSaved: (saved: GatewayDraft) => void;
+  draft: GatewayDraft;
+  setDraft: (next: GatewayDraft) => void;
+}) {
+  const { t } = useTranslation();
+  const expanded = useRef(false);
+  const [snapshot, setValue] =
+    useState<Awaited<ReturnType<typeof chat.phoneGatewaySettings>>>();
+  const value = snapshot && { ...snapshot, ...draft };
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [selected, select] = useState("");
+  const panel = useRef<HTMLDetailsElement>(null);
+  const previousDevice = useRef("");
+  useEffect(() => {
+    const root = panel.current;
+    if (!root?.open) return;
+    if (selected)
+      root.querySelector<HTMLButtonElement>("[data-cancel-revoke]")?.focus();
+    else if (previousDevice.current) {
+      const source = Array.from(
+        root.querySelectorAll<HTMLButtonElement>("[data-revoke-device]"),
+      ).find(
+        (button) => button.dataset.revokeDevice === previousDevice.current,
+      );
+      (source ?? root.querySelector("summary"))?.focus();
+    }
+    previousDevice.current = selected;
+  }, [selected]);
+  async function revoke(device: string) {
+    if (!value || busy) return;
+    setBusy(true);
+    setNotice("");
+    try {
+      await chat.revokePhoneAccess(owner, device);
+      select("");
+      setValue(undefined);
+      const current = await chat.phoneGatewaySettings(owner);
+      setValue(current);
+      setNotice(
+        t(
+          current.phones?.includes(device)
+            ? "linkDevice.gatewayStillActive"
+            : current.phones
+              ? "linkDevice.gatewayRemoved"
+              : "linkDevice.gatewayUnknown",
+        ),
+      );
+    } catch (error) {
+      if (!isVerificationCanceled(error)) setNotice(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function update(change?: [string, string]) {
+    if (busy) return;
+    setBusy(true);
+    setNotice("");
+    try {
+      const saved = await chat.phoneGatewaySettings(owner, change);
+      setValue(saved);
+      if (change) {
+        if (change[0]) clearSaved(draft);
+        setNotice(t("linkDevice.gatewayRestart"));
+      }
+    } catch (error) {
+      if (!isVerificationCanceled(error)) setNotice(errorMessage(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <details
+      ref={panel}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && selected && !busy) {
+          event.preventDefault();
+          event.stopPropagation();
+          select("");
+        }
+      }}
+      data-testid="phone-gateway"
+      className="text-sm"
+      onToggle={(event) => {
+        if (expanded.current === event.currentTarget.open) return;
+        expanded.current = event.currentTarget.open;
+        if (expanded.current && !busy) {
+          select("");
+          setValue(undefined);
+          void update();
+        }
+      }}
+    >
+      <DisclosureSummary className="cursor-pointer py-1">
+        {t("linkDevice.gateway")}
+      </DisclosureSummary>
+      {value?.managed ? (
+        <p>{t("linkDevice.gatewayManaged")}</p>
+      ) : (
+        value && (
+          <div className="grid gap-2 py-2">
+            <p>{t("linkDevice.gatewayHelp")}</p>
+            <label>
+              {t("linkDevice.gatewayHost")}
+              <Input
+                value={value.host}
+                disabled={busy}
+                placeholder="computer.local"
+                onChange={(e) => setDraft({ ...draft, host: e.target.value })}
+              />
+            </label>
+            <label>
+              {t("linkDevice.gatewayOrigin")}
+              <Input
+                value={value.origin}
+                disabled={busy}
+                placeholder="https://chat.example.org"
+                onChange={(e) => setDraft({ ...draft, origin: e.target.value })}
+              />
+            </label>
+            <div className="flex gap-2">
+              <Button
+                disabled={busy || !value.host.trim() || !value.origin.trim()}
+                onClick={() =>
+                  void update([
+                    value.host.trim().toLowerCase(),
+                    value.origin.trim(),
+                  ])
+                }
+              >
+                {t("common.save")}
+              </Button>
+              {value.enabled && (
+                <Button
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => void update(["", ""])}
+                >
+                  {t("linkDevice.gatewayOff")}
+                </Button>
+              )}
+            </div>
+          </div>
+        )
+      )}
+      {value?.phones?.map((device) => (
+        <div key={device} className="flex flex-wrap items-center gap-2 py-2">
+          <code className="break-all">{device}</code>
+          {selected === device ? (
+            <>
+              <Button
+                disabled={busy}
+                variant="destructive"
+                aria-label={t("linkDevice.gatewayRevoke") + " · " + device}
+                onClick={() => void revoke(device)}
+              >
+                {t("linkDevice.gatewayRevoke")}
+              </Button>
+              <Button
+                disabled={busy}
+                variant="outline"
+                data-cancel-revoke=""
+                onClick={() => select("")}
+              >
+                {t("common.cancel")}
+              </Button>
+            </>
+          ) : (
+            <Button
+              disabled={busy}
+              variant="outline"
+              aria-label={t("common.remove") + " · " + device}
+              data-revoke-device={device}
+              onClick={() => select(device)}
+            >
+              {t("common.remove")}
+            </Button>
+          )}
+        </div>
+      ))}
+      <p role="status">
+        {busy
+          ? t("common.loading")
+          : notice || (!value?.phones ? t("linkDevice.gatewayUnknown") : "")}
+      </p>
+      {!busy && !value?.phones && (
+        <Button variant="outline" onClick={() => void update()}>
+          {t("contactVisibility.retry")}
+        </Button>
+      )}
+    </details>
   );
 }

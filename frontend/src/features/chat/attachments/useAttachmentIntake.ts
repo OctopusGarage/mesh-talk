@@ -1,3 +1,4 @@
+import { withVoiceCaption } from "@/lib/voiceCaption";
 import { canPreviewStaticImage, imageDimensions } from "@/lib/imageDimensions";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
@@ -36,6 +37,7 @@ export interface VoiceTake {
 }
 interface AttachmentSendOptions extends ProtectionPolicy {
   captureProtection?: () => ProtectionPolicy;
+  expiryDurationMs?: number | null;
   expiresAtSend?: () => number | null;
   transferMode?: AttachmentTransferMode;
 }
@@ -59,6 +61,7 @@ export function useAttachmentIntake(
   }, [sendOptions]);
   const mounted = useRef(false);
   const conversationEpoch = useRef(0);
+  const viewEpoch = useRef(0);
   const picker = useRef<string | null>(null);
   function cancelPicker() {
     const id = picker.current;
@@ -68,6 +71,8 @@ export function useAttachmentIntake(
   const capturing = useRef(false);
   const captureGeneration = useRef(0);
   const [dragOver, setDragOver] = useState(false);
+  const retryHidden = useRef(false);
+  const [permissionNeeded, setPermissionNeeded] = useState(false);
   const [screenshotAvailable, setScreenshotAvailable] = useState(false);
   const [screenshot, setScreenshot] = useState<{
     bytes: Uint8Array;
@@ -94,8 +99,8 @@ export function useAttachmentIntake(
   const [voice, setVoice] = useState<{
     key: string;
     initial?: VoiceTake;
+    claim: () => boolean;
     current: Current;
-    policy: AttachmentSendOptions;
   } | null>(null);
 
   const screenshotPolicies = useRef(new WeakMap<File, AttachmentSendOptions>());
@@ -106,14 +111,18 @@ export function useAttachmentIntake(
     const current = options.current;
     return { ...current, ...current.captureProtection?.() };
   }
-  function capture(): Current {
+  function capture(retained: boolean | "retry" = false): Current {
     const lease = captureChatOwnership();
     const active = useChat.getState().active;
     const key = active ? convKey(active) : null;
     const epoch = conversationEpoch.current;
+    const view = viewEpoch.current;
     return () =>
       mounted.current &&
-      epoch === conversationEpoch.current &&
+      // Only an explicit retry may cross navigation. Its fresh capture()
+      // still fences every asynchronous read and native staging operation.
+      (retained === "retry" || epoch === conversationEpoch.current) &&
+      (retained || view === viewEpoch.current) &&
       lease.current() &&
       writable() &&
       key !== null &&
@@ -134,8 +143,38 @@ export function useAttachmentIntake(
       useChat.getState().setError(t("voiceCapture.limit"));
       return;
     }
-    setVoice({ key: conversation, current, policy, initial });
+    // One explicit opening authorizes a single dialog mount. A remount must
+    // re-read the retained take, including an encoder still settling.
+    let claimed = false;
+    let retired = false;
+    setVoice({
+      key: conversation,
+      current: () => !retired && current(),
+      initial,
+      claim() {
+        if (!current() || retired) return false;
+        if (!claimed) {
+          claimed = true;
+          return true;
+        }
+        retired = true;
+        refreshDrafts((n) => n + 1);
+        return false;
+      },
+    });
   }
+  useLayoutEffect(() => {
+    mounted.current = true;
+    viewEpoch.current++;
+    // Reconnect settled captures only for the same runtime and conversation.
+    setScreenshot((value) => (value?.current() ? value : null));
+    setCamera((value) => (value?.current() ? value : null));
+    setStagedScreenshot((value) => (value?.current() ? value : null));
+    refreshDrafts((n) => n + 1);
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   useLayoutEffect(() => {
     if (!voice?.current()) openVoice(true);
     // Revisit a draft after navigation or a delayed completion.
@@ -377,7 +416,12 @@ export function useAttachmentIntake(
   }
   async function pasteFiles(files: File[]) {
     const current = capture();
-    if (!current()) return;
+    const interrupted = (count: number) =>
+      new AttachmentBatchError(
+        new Error("Attachment intake interrupted"),
+        count,
+      );
+    if (!current()) throw interrupted(0);
     const policy = snapshot();
     // Capture at first submission. A refused remainder keeps its original policy
     // and conversation owner even if the composer mode changes before retry.
@@ -386,32 +430,37 @@ export function useAttachmentIntake(
       if (!submission) {
         submission = {
           policy: screenshotPolicies.current.get(file) ?? policy,
-          current,
+          current: capture("retry"),
         };
-        submittedPolicies.current.set(file, submission);
       }
       return { file, ...submission };
     });
-    if (
-      submissions.some(
-        ({ file, policy }) => policy.protection && !isProtectedImage(file.name),
-      )
-    )
-      throw new AttachmentBatchError(
-        new Error(t("protectedMessage.unsupported")),
-        0,
-      );
+    // Reject incompatible batches before binding a new paste to a policy.
+    // Previously attempted files and captures retain their original authority.
+    for (const [index, { file, policy }] of submissions.entries()) {
+      const reason =
+        policy.protection && !isProtectedImage(file.name)
+          ? "protectedMessage.unsupported"
+          : policy.protection && file.size > IMAGE_INLINE_CAP
+            ? "protectedMessage.imageTooLarge"
+            : file.size > BYTE_LIMIT
+              ? "composer.pasteTooLarge"
+              : null;
+      if (reason) {
+        const error = new Error(t(reason));
+        report(error, current);
+        throw new AttachmentBatchError(error, 0, reason, index);
+      }
+    }
+    for (const { file, policy, current } of submissions)
+      submittedPolicies.current.set(file, { policy, current });
     let handedOffCount = 0;
     let allAccepted = true;
     for (const { file, policy, current: sourceCurrent } of submissions) {
-      if (!current() || !sourceCurrent()) return;
+      if (!current() || !sourceCurrent()) throw interrupted(handedOffCount);
       try {
-        if (policy.protection && file.size > IMAGE_INLINE_CAP)
-          throw new Error(t("protectedMessage.imageTooLarge"));
-        if (file.size > BYTE_LIMIT)
-          throw new Error("Copied file exceeds 64 MB; use Attach instead");
         const bytes = new Uint8Array(await file.arrayBuffer());
-        if (!current() || !sourceCurrent()) return;
+        if (!current() || !sourceCurrent()) throw interrupted(handedOffCount);
         const ext =
           file.name.split(".").pop() || file.type.split("/")[1] || "bin";
         const accepted = await stage(
@@ -428,11 +477,12 @@ export function useAttachmentIntake(
             file.type.startsWith("video/"),
           file,
         );
-        if (accepted === undefined) return;
+        if (accepted === undefined) throw interrupted(handedOffCount);
         handedOffCount++;
         allAccepted &&= accepted;
         submittedPolicies.current.delete(file);
       } catch (error) {
+        if (error instanceof AttachmentBatchError) throw error;
         report(error, current);
         throw new AttachmentBatchError(error, handedOffCount);
       }
@@ -455,10 +505,15 @@ export function useAttachmentIntake(
         request === captureGeneration.current &&
         bytes.length > 0
       )
-        setScreenshot({ bytes, capturedAt, current, policy });
+        setScreenshot({ bytes, capturedAt, current: capture(true), policy });
     } catch (error) {
       if (!current() || request !== captureGeneration.current) return;
       const message = errorMessage(error);
+      if (message.includes("screen-recording-permission") && isMacOverlay()) {
+        retryHidden.current = hideWindow;
+        setPermissionNeeded(true);
+        return;
+      }
       useChat
         .getState()
         .setError(
@@ -472,7 +527,7 @@ export function useAttachmentIntake(
   }
   useScreenshotShortcuts({
     available: screenshotAvailable,
-    blocked: !!screenshot || !!camera || capturing.current,
+    blocked: permissionNeeded || !!screenshot || !!camera || capturing.current,
     writable: writable(),
     capture: captureScreenshot,
   });
@@ -493,8 +548,6 @@ export function useAttachmentIntake(
   }
 
   useEffect(() => {
-    mounted.current = true;
-    conversationEpoch.current++;
     const unsubscribe = useChat.subscribe((state, previous) => {
       const key = state.active ? convKey(state.active) : null;
       const previousKey = previous.active ? convKey(previous.active) : null;
@@ -506,6 +559,7 @@ export function useAttachmentIntake(
       ) {
         cancelPicker();
         conversationEpoch.current++;
+        setPermissionNeeded(false);
         setScreenshot(null);
         setCamera(null);
         if (
@@ -526,6 +580,7 @@ export function useAttachmentIntake(
       ) {
         cancelPicker();
         conversationEpoch.current++;
+        setPermissionNeeded(false);
         setScreenshot(null);
         setCamera(null);
         drafts.current.clear();
@@ -544,7 +599,6 @@ export function useAttachmentIntake(
     );
     return () => {
       cancelPicker();
-      mounted.current = false;
       available = false;
       unsubscribe();
       unsubscribeAuth();
@@ -554,8 +608,42 @@ export function useAttachmentIntake(
     let listening = true;
     const current = capture();
     const unlisten = getCurrentWebview().onDragDropEvent((event) => {
-      if (!listening || document.querySelector("[data-nearby-board]")) return;
+      if (!listening) return;
       const payload = event.payload;
+
+      if (
+        document.querySelector(
+          "[data-nearby-board]:not([data-workspace] [data-nearby-board])",
+        )
+      )
+        return;
+      if (payload.type === "over" || payload.type === "drop") {
+        if (
+          !payload.position ||
+          !Number.isFinite(payload.position.x) ||
+          !Number.isFinite(payload.position.y)
+        ) {
+          setDragOver(false);
+          return;
+        }
+        const canvas = document.querySelector(
+          "[data-chat-pane] .conversation-canvas",
+        );
+        const rect = canvas?.getBoundingClientRect();
+        const x = payload.position.x / window.devicePixelRatio;
+        const y = payload.position.y / window.devicePixelRatio;
+        if (
+          !rect ||
+          !canvas?.contains(document.elementFromPoint(x, y)) ||
+          x < rect.left ||
+          x >= rect.right ||
+          y < rect.top ||
+          y >= rect.bottom
+        ) {
+          setDragOver(false);
+          return;
+        }
+      }
       if (payload.type === "over") setDragOver(writable());
       else if (payload.type === "leave") setDragOver(false);
       else if (payload.type === "drop") {
@@ -604,6 +692,7 @@ export function useAttachmentIntake(
     );
     return () => {
       listening = false;
+      setDragOver(false);
       void registered.then((stop) => stop?.());
     };
     // The subscription reads runtime state at each event and captures its own lease.
@@ -612,6 +701,8 @@ export function useAttachmentIntake(
 
   return {
     voiceOpen: !!voice?.current(),
+    voiceCurrent: () => !!voice?.current(),
+    claimVoice: voice?.claim,
     voiceTake: voice?.initial,
     reserveVoiceDraft: () => {
       if (!voice?.current()) return;
@@ -621,9 +712,15 @@ export function useAttachmentIntake(
       // Reserve a slot from microphone start through encoder completion. Clearing the
       // slot on account or policy changes invalidates this completion.
       const ticket = Symbol();
+      const owner = captureChatOwnership();
       drafts.current.set(key, ticket);
       return (file: File | null) => {
-        if (!mounted.current || drafts.current.get(key) !== ticket) return;
+        // A hidden chat retains its draft map. Only the reserving runtime may settle it.
+        if (drafts.current.get(key) !== ticket) return;
+        if (!owner.current()) {
+          drafts.current.delete(key);
+          return;
+        }
         if (file)
           drafts.current.set(key, {
             clip: file,
@@ -644,7 +741,7 @@ export function useAttachmentIntake(
         setVoice(null);
       }
     },
-    sendVoice: async (file: File) => {
+    sendVoice: async (file: File, caption?: string) => {
       if (!voice?.current()) return false;
       const take = drafts.current.get(voice.key);
       if (typeof take === "symbol") return false;
@@ -653,9 +750,16 @@ export function useAttachmentIntake(
         (take.clip !== file || take.previous || submitting.current.has(take))
       )
         return false;
+      // Match the expiration shown at explicit send, before reading the file.
+      const policy = snapshot();
+      if (policy.protection) return false;
       if (take) submitting.current.add(take);
       try {
-        const bytes = new Uint8Array(await file.arrayBuffer());
+        const audio = new Uint8Array(await file.arrayBuffer());
+        const bytes =
+          caption === undefined
+            ? audio
+            : withVoiceCaption(file, audio, caption);
         const extension = file.name.split(".").pop()!;
         const accepted = await stage(
           bytes,
@@ -663,7 +767,7 @@ export function useAttachmentIntake(
           file.name,
           true,
           voice.current,
-          voice.policy,
+          policy,
         );
         if (!accepted) return false;
         if (take && drafts.current.get(voice.key) === take)
@@ -718,11 +822,28 @@ export function useAttachmentIntake(
       ? stagedScreenshot.file
       : null,
     screenshotAvailable,
+    permissionNeeded,
+    dismissPermission: () => setPermissionNeeded(false),
+    retryScreenshot: () => {
+      setPermissionNeeded(false);
+      void captureScreenshot(retryHidden.current);
+    },
     screenshotBytes: screenshot?.current() ? screenshot.bytes : null,
     attachFile: (mode?: AttachmentTransferMode) => pick("file", mode),
     attachDirectory: (mode?: AttachmentTransferMode) => pick("directory", mode),
     pickMedia: () => pick("media"),
     pickPhotoLibrary: () => pick("library"),
+    retainedPolicy(file: File) {
+      const policy =
+        submittedPolicies.current.get(file)?.policy ??
+        screenshotPolicies.current.get(file);
+      return (
+        policy && {
+          protection: policy.protection,
+          expiryDurationMs: policy.expiryDurationMs ?? null,
+        }
+      );
+    },
     pasteFiles,
     captureScreenshot,
     sendScreenshot,

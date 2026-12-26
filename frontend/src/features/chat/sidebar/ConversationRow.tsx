@@ -2,6 +2,7 @@ import { useContactPreview } from "./useContactPreview";
 import { useConcealed } from "@/store/messageConcealment";
 import { GroupVoiceInviteIndicator } from "../GroupVoiceControls";
 import { useSettings } from "@/store/settings";
+import { captureRuntimeOwner } from "@/store/ownership";
 import { useState } from "react";
 import {
   BellOff,
@@ -28,7 +29,8 @@ import {
   presenceLabel,
   groupPresenceLabel,
   presenceStatus,
-  usePresenceFor,
+  usePresence,
+  OFFLINE,
 } from "@/store/presence";
 import { ContactContextMenu } from "../HiddenContactsDialog";
 import { MemberProfileDialog } from "../MemberProfileDialog";
@@ -77,7 +79,6 @@ export function ConversationRow({
   const muted = useSettings(
     (s) => conv.kind === "channel" && s.mutedGroups.includes(conv.id),
   );
-  const [muteError, setMuteError] = useState(false);
   const newAnnouncement = useNewGroupAnnouncement(channel ? conv.id : "");
   const packs = usePacks((s) => s.packs);
   const [actionsOpen, setActionsOpen] = useState(false);
@@ -114,11 +115,15 @@ export function ConversationRow({
   const draftPreview = draftProtection
     ? t("protectedMessage.label")
     : draft.replace(/\s+/g, " ").trim();
-  // Presence is read from the isolated store and keyed by id, so a presence tick only
-  // re-renders the rows whose snapshot actually changed.
-  const presence = usePresenceFor(conv.id);
-  const status = presenceStatus(presence);
-  const statusLabel = presenceLabel(presence, t);
+  // Subscribe to the rendered dot and text. Device evidence and expiry
+  // countdowns change more often than these presentation values.
+  const contact = !channel && !personal;
+  const status = usePresence((s) =>
+    presenceStatus(contact ? (s.map[conv.id] ?? OFFLINE) : OFFLINE),
+  );
+  const statusLabel = usePresence((s) =>
+    contact ? presenceLabel(s.map[conv.id] ?? OFFLINE, t) : "",
+  );
   const { rowRef, preview } = useContactPreview(
     !channel &&
       !personal &&
@@ -134,14 +139,20 @@ export function ConversationRow({
   const latest = history ? history[history.length - 1] : preview;
   const { hidden } = useConcealed(convKey(conv), latest?.id);
   const lastTime = latest ? formatTime(latest.wallClock) : null;
+  const message =
+    !prioritizeSubtitle && latest
+      ? hidden
+        ? t("protectedMessage.localLabel")
+        : messageSummary(latest, t, packs)
+      : "";
+  const groupLabel = usePresence((s) =>
+    channel && !personal && !prioritizeSubtitle && !message
+      ? groupPresenceLabel(s.map[conv.id] ?? OFFLINE, t)
+      : "",
+  );
   const summary = prioritizeSubtitle
     ? subtitle
-    : (latest
-        ? hidden
-          ? t("protectedMessage.localLabel")
-          : messageSummary(latest, t, packs)
-        : "") ||
-      (personal ? subtitle : channel ? groupPresenceLabel(presence, t) : "");
+    : message || (personal ? subtitle : groupLabel);
 
   const actions = (
     <>
@@ -152,7 +163,7 @@ export function ConversationRow({
         }}
         data-testid={`conversation-rename-${conv.id}`}
         aria-label={`${t("sidebar.rename")} ${conv.name}`}
-        className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm hover:bg-accent"
       >
         <Pencil className="h-3.5 w-3.5" />
         {t("sidebar.rename")}
@@ -164,7 +175,7 @@ export function ConversationRow({
         }}
         data-testid={`conversation-pin-${conv.id}`}
         aria-label={`${t(pinned ? "sidebar.unpin" : "sidebar.pin")} ${conv.name}`}
-        className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm hover:bg-accent"
       >
         {pinned ? (
           <PinOff className="h-3.5 w-3.5" />
@@ -176,11 +187,16 @@ export function ConversationRow({
       {channel && (
         <ContextMenuItem
           onSelect={() => {
-            setMuteError(false);
+            const lease = captureRuntimeOwner();
             void useSettings
               .getState()
               .setGroupMuted(conv.id, !muted)
-              .catch(() => setMuteError(true));
+              .catch(() => {
+                if (lease.current())
+                  useChat.setState({
+                    error: `${conv.name} — ${t("sidebar.muteFailed")}`,
+                  });
+              });
           }}
         >
           {muted
@@ -194,7 +210,7 @@ export function ConversationRow({
             setActionsOpen(false);
             onHide();
           }}
-          className="flex w-full items-center rounded-md px-2 py-2 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex w-full items-center rounded-md px-2 py-2 text-left text-sm hover:bg-accent"
         >
           {t("sidebar.hideChannel")}
         </ContextMenuItem>
@@ -206,7 +222,7 @@ export function ConversationRow({
             onDelete();
           }}
           data-testid={`conversation-delete-${conv.id}`}
-          className="flex w-full items-center rounded-md px-2 py-2 text-left text-sm text-destructive hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex w-full items-center rounded-md px-2 py-2 text-left text-sm text-destructive hover:bg-accent"
         >
           {t("conversationDeletion.delete")}
         </ContextMenuItem>
@@ -222,6 +238,10 @@ export function ConversationRow({
       className={cn(
         "conversation-row group relative flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left",
         !channel && !personal && "isolate",
+        !personal &&
+          (unread > 0 || muted) &&
+          "pr-10 [@media(hover:none)]:pr-12",
+        isActive && "forced-colors:border-l-4 forced-colors:border-[Highlight]",
         isActive || actionsOpen ? "bg-signal/10" : "hover:bg-accent/45",
       )}
     >
@@ -280,7 +300,7 @@ export function ConversationRow({
             <span
               title={conv.name}
               className={cn(
-                "min-w-0 flex-1 truncate text-[13px] leading-5",
+                "min-w-0 flex-1 truncate text-sm leading-5",
                 unread || isActive ? "font-semibold" : "font-medium",
               )}
             >
@@ -296,32 +316,33 @@ export function ConversationRow({
             </span>
             {channel && <GroupVoiceInviteIndicator group={conv.id} />}
             {lastTime && (
-              <span className="sidebar-row-time shrink-0 text-[11px] tabular-nums text-muted-foreground group-hover:opacity-0 group-focus-within:opacity-0">
+              <span className="sidebar-row-time shrink-0 text-xs tabular-nums text-muted-foreground group-hover:opacity-0 group-focus-within:opacity-0">
                 {lastTime}
               </span>
             )}
           </div>
           {(showDraft || summary || mentioned || newAnnouncement) && (
             <div
-              className="flex min-w-0 items-baseline gap-1 text-[11px] leading-4 text-muted-foreground"
+              className="flex min-w-0 items-baseline gap-1 text-xs leading-4 text-muted-foreground"
               title={[
                 mentioned ? t("sidebar.mentionedYou") : null,
+                newAnnouncement ? t("groupMetadata.newAnnouncement") : null,
                 showDraft ? `${t("drafts.label")} ${draftPreview}` : summary,
               ]
                 .filter(Boolean)
                 .join(" ")}
             >
               {mentioned && (
-                <span className="shrink-0 font-medium text-destructive">
+                <span className="truncate font-medium text-destructive">
                   {t("sidebar.mentionedYou")}
                 </span>
               )}
               {newAnnouncement && (
-                <span className="shrink-0 font-medium text-signal">
+                <span className="truncate font-medium text-signal">
                   {t("groupMetadata.newAnnouncement")}
                 </span>
               )}
-              <span className="truncate">
+              <span className="min-w-0 flex-1 truncate">
                 {showDraft ? (
                   <>
                     <span className="text-destructive">
@@ -340,13 +361,8 @@ export function ConversationRow({
       {muted && (
         <BellOff
           className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
-          aria-label={t("sidebar.groupMuted")}
+          aria-label={t("sidebar.mutedIndicator")}
         />
-      )}
-      {muteError && (
-        <span role="alert">
-          {t("sidebar.muteFailed", "Could not save notification preference")}
-        </span>
       )}
       {unread > 0 && muted && !mentioned && (
         <span
@@ -355,7 +371,7 @@ export function ConversationRow({
         />
       )}
       {unread > 0 && (!muted || mentioned) && (
-        <Badge className="bg-signal font-mono text-[11px] text-primary-foreground group-hover:opacity-0 group-focus-within:opacity-0">
+        <Badge className="bg-signal font-mono text-[11px] text-primary-foreground">
           {muted ? Math.min(unread, mentionCount) : unread}
         </Badge>
       )}

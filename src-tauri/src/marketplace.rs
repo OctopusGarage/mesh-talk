@@ -72,6 +72,28 @@ mod tests {
     }
 
     #[test]
+    fn request_targets_bound_dns_answers_before_filtering() {
+        let public = "8.8.8.8:443".parse().unwrap();
+        let teredo = "[2001::1]:443".parse().unwrap();
+        let mut answers = vec![public; 31];
+        answers.push(teredo);
+        assert_eq!(
+            public_request_targets(answers.clone()).unwrap(),
+            vec![public; 31]
+        );
+        answers.push(public);
+        assert!(public_request_targets(answers).is_err());
+        assert!(public_request_targets(vec![teredo]).is_err());
+    }
+
+    #[test]
+    fn request_targets_preserve_special_purpose_ipv6_exclusions() {
+        for address in ["2001:2::1", "2001:1ff::1"] {
+            assert!(!public_address(address.parse().unwrap()), "{address}");
+        }
+    }
+
+    #[test]
     fn request_targets_exclude_non_public_networks() {
         for address in [
             "127.0.0.1",
@@ -87,6 +109,32 @@ mod tests {
         }
         assert!(public_address("8.8.8.8".parse().unwrap()));
         assert!(public_address("2606:4700::1111".parse().unwrap()));
+        assert!(public_address("2001:200::1".parse().unwrap()));
+    }
+
+    #[test]
+    fn request_targets_ignore_teredo_candidates_when_public_addresses_exist() {
+        let addresses = vec![
+            SocketAddr::new("199.59.149.207".parse().unwrap(), 443),
+            SocketAddr::new("2001::c73b:946a".parse().unwrap(), 443),
+        ];
+
+        let filtered = public_request_targets(addresses).unwrap();
+
+        assert_eq!(
+            filtered,
+            vec![SocketAddr::new("199.59.149.207".parse().unwrap(), 443)]
+        );
+    }
+
+    #[test]
+    fn request_targets_still_reject_private_addresses_mixed_with_public() {
+        let addresses = vec![
+            SocketAddr::new("199.59.149.207".parse().unwrap(), 443),
+            SocketAddr::new("192.168.1.10".parse().unwrap(), 443),
+        ];
+
+        assert!(public_request_targets(addresses).is_err());
     }
 }
 
@@ -114,6 +162,32 @@ fn public_address(ip: IpAddr) -> bool {
                 && !matches!((a, b), (0x2001, 0..=0x01ff | 0x0db8) | (0x2002 | 0x3fff, _))
         }
     }
+}
+
+fn public_request_targets(addresses: Vec<SocketAddr>) -> Result<Vec<SocketAddr>, &'static str> {
+    // The extra answer signals truncation. Filtering first could hide it.
+    if addresses.len() > 32 {
+        return Err("Marketplace domain must resolve to public addresses");
+    }
+    let addresses = addresses
+        .into_iter()
+        // macOS resolvers can synthesize a Teredo candidate alongside a valid
+        // public A record. It is not a routable endpoint, so discard it while
+        // retaining the existing rejection for private addresses.
+        .filter(|address| !is_teredo(address.ip()))
+        .collect::<Vec<_>>();
+    if addresses.is_empty()
+        || addresses
+            .iter()
+            .any(|address| !public_address(address.ip()))
+    {
+        return Err("Marketplace domain must resolve to public addresses");
+    }
+    Ok(addresses)
+}
+
+fn is_teredo(ip: IpAddr) -> bool {
+    matches!(ip, IpAddr::V6(ip) if ip.segments()[0] == 0x2001 && ip.segments()[1] == 0)
 }
 
 fn public_https_host(url: &Url) -> Result<&str, &'static str> {
@@ -155,17 +229,15 @@ async fn download(
     })
     .await
     .map_err(|_| "Marketplace domain lookup ended unexpectedly")??;
-    if addresses.is_empty()
-        || addresses.len() > 32
-        || addresses
-            .iter()
-            .any(|address| !public_address(address.ip()))
-    {
-        return Err("Marketplace domain must resolve to public addresses");
-    }
+    let addresses = public_request_targets(addresses)?;
 
+    // Keep reqwest's automatic system proxy resolver enabled. The client is
+    // configured with reqwest's `system-proxy` feature, which reads the
+    // platform proxy settings on macOS and Windows and falls back to the
+    // standard proxy environment variables. Calling `no_proxy()` here would
+    // force a direct connection and made Marketplace unreachable on machines
+    // whose network access depends on a local proxy.
     let client = reqwest::Client::builder()
-        .no_proxy()
         .redirect(Policy::none())
         .resolve_to_addrs(host, &addresses)
         .build()

@@ -10,7 +10,7 @@ use crate::{
         repository::{
             EventHeader,
             order::{CausalOrder, OrderGeneration, OrderReadiness, OrderWorkBudget},
-            selection::{AncestryProgress, Selection, SelectionRow},
+            selection::{AncestryProgress, MAX_MESSAGE_RUN, MAX_RANK_RUN, Selection, SelectionRow},
         },
         sync::network::{NetworkSyncStore, PreparationBudget, PreparationStep, SyncMetadata},
     },
@@ -80,6 +80,27 @@ struct Active {
     ancestry_ready: bool,
     member: usize,
     departure_after: Option<EventId>,
+}
+impl Active {
+    fn new(header: EventHeader) -> Self {
+        Self {
+            header,
+            parent_after: None,
+            parents_done: false,
+            rejected: false,
+            receipt: false,
+            receipt_checked: false,
+            receipt_candidate: false,
+            body: None,
+            meta: None,
+            original_members: 0,
+            ancestry: None,
+            ancestry_started: false,
+            ancestry_ready: false,
+            member: 0,
+            departure_after: None,
+        }
+    }
 }
 pub(super) struct Preparation {
     pub(super) selection: Option<Selection>,
@@ -1009,17 +1030,33 @@ impl GuardedSyncStore<'_> {
             })
         })
     }
-    fn principal_owner_allowed(&self, author: Author) -> bool {
-        let guard = self.node.privacy.state.read().expect("privacy lock");
-        guard.as_ref().is_none_or(|s| {
-            s.proofs.announcements().iter().any(|p| {
-                p.ed25519_pub == *author.ed25519_pub()
-                    && p.account_id()
-                        .is_some_and(|id| id == self.node.account_id() || s.policy.allows(&id))
-            })
+    fn principal_owner_allowed(&self, private: Option<&PrivacyState>, author: Author) -> bool {
+        private.is_none_or(|state| {
+            state
+                .proofs
+                .by_author(author.ed25519_pub())
+                .and_then(|proof| proof.account_id())
+                .is_some_and(|id| id == self.node.account_id() || state.policy.allows(&id))
         })
     }
 }
+fn legacy_needs_body(kind: EventKind) -> bool {
+    matches!(
+        kind,
+        EventKind::MembershipChange | EventKind::ChannelOwnerTransfer
+    )
+}
+
+fn skip_future_kind(kind: EventKind) -> bool {
+    !matches!(
+        kind,
+        EventKind::MembershipChange
+            | EventKind::ChannelOwnerTransfer
+            | EventKind::ChannelAccept
+            | EventKind::ChannelLeave
+    )
+}
+
 impl Preparation {
     fn advance(&mut self) -> PreparationStep {
         self.active = None;
@@ -1037,7 +1074,8 @@ impl Preparation {
         budget: PreparationBudget,
         pending: &mut Vec<SelectionRow>,
     ) -> Result<PreparationStep, LogError> {
-        budget.rows_for_bytes(std::mem::size_of::<SelectionRow>())?;
+        let row_bytes = std::mem::size_of::<SelectionRow>();
+        let allowance = budget.rows_for(row_bytes)?;
         let future = self.phase == Phase::Future;
         let count = self.generation.map_or(0, |g| g.count);
         if self.rank as u64 >= count {
@@ -1051,60 +1089,8 @@ impl Preparation {
             let permitted = !matches!(self.principal.as_ref(),Some(Principal::Legacy(legacy)) if !legacy.permitted());
             return Ok(self.stage(if permitted { Phase::Hash } else { Phase::Erase }));
         }
-        if self.active.is_none() {
-            let header = store
-                .node
-                .log
-                .lock()
-                .expect("log lock")
-                .repository()?
-                .selection_rank_header(
-                    &view.repository,
-                    self.generation.expect("ranked source").job,
-                    self.rank,
-                    self.history_only,
-                )?
-                .ok_or(LogError::StaleCursor)?;
-            self.active = Some(Active {
-                header,
-                parent_after: None,
-                parents_done: false,
-                rejected: false,
-                receipt: false,
-                receipt_checked: false,
-                receipt_candidate: false,
-                body: None,
-                meta: None,
-                original_members: 0,
-                ancestry: None,
-                ancestry_started: false,
-                ancestry_ready: false,
-                member: 0,
-                departure_after: None,
-            });
-        }
-        let active = self.active.as_mut().expect("active header");
-        if active.rejected {
-            return Ok(self.advance());
-        }
-        let header = active.header;
-        if future
-            && !matches!(
-                header.kind,
-                EventKind::MembershipChange
-                    | EventKind::ChannelOwnerTransfer
-                    | EventKind::ChannelAccept
-                    | EventKind::ChannelLeave
-            )
-        {
-            return Ok(self.advance());
-        }
-        if !future
-            && matches!(self.principal.as_ref(),Some(Principal::Legacy(legacy)) if legacy.skip(header.kind))
-        {
-            return Ok(self.advance());
-        }
-        let is_legacy = matches!(self.principal, Some(Principal::Legacy(_)));
+        // Release privacy before log -> database. The preparation owner
+        // rechecks the policy generation before publishing this step.
         let private = store
             .node
             .privacy
@@ -1115,11 +1101,134 @@ impl Preparation {
             .is_some_and(|s| s.policy.snapshot().invisible);
         let receipt_filter =
             !future && (private || matches!(self.principal, Some(Principal::Public)));
-        let legacy_body = is_legacy
-            && matches!(
-                header.kind,
-                EventKind::MembershipChange | EventKind::ChannelOwnerTransfer
-            );
+        let mut first_parents = None;
+        if self.active.is_none() {
+            let limit = allowance
+                .min(MAX_RANK_RUN)
+                .min((count - self.rank as u64) as usize);
+            let mut public_rows = Vec::new();
+            let mut batch = None;
+            let (skipped, header) = {
+                let log = store.node.log.lock().expect("log lock");
+                let repo = log.repository()?;
+                let job = self.generation.expect("ranked source").job;
+                if !future && !matches!(self.principal, Some(Principal::Public)) {
+                    // Reserve one edge per message so the entire run can be
+                    // classified after releasing log and database guards.
+                    let rows = allowance
+                        .min((budget.bytes / (row_bytes + 64)).max(1))
+                        .min(budget.edges)
+                        .min(MAX_MESSAGE_RUN)
+                        .min((count - self.rank as u64) as usize);
+                    let mut page = repo.selection_rank_and_parents(
+                        &view.repository,
+                        job,
+                        (self.rank, self.history_only, rows),
+                        self.selection.as_ref().expect("selection"),
+                        (pending, budget.edges.min(budget.rows_for_bytes(64)?)),
+                        |header| {
+                            // An early skip, body read or receipt check can leave
+                            // this step before it consumes the first parent page.
+                            (receipt_filter
+                                && super::super::delivery_receipt::possible_sealed_wire_length(
+                                    header.ciphertext_bytes,
+                                ))
+                                || matches!(self.principal.as_ref(), Some(Principal::Legacy(legacy))
+                                    if legacy.skip(header.kind) || legacy_needs_body(header.kind))
+                        },
+                    )?;
+                    if page.len() > 1 {
+                        batch = Some(page);
+                        (0, None)
+                    } else {
+                        let (header, parents) = page.pop().ok_or(LogError::StaleCursor)?;
+                        first_parents = parents;
+                        (0, Some(header))
+                    }
+                } else {
+                    repo.selection_rank_run(
+                        &view.repository,
+                        job,
+                        self.rank,
+                        limit,
+                        self.history_only,
+                        |header| {
+                            if future {
+                                return skip_future_kind(header.kind);
+                            }
+                            // Public rows need no parent closure unless they are
+                            // receipts. Leave controls and possible receipts to
+                            // the resumable path, including the first boundary.
+                            if !matches!(
+                                header.kind,
+                                EventKind::Message | EventKind::Profile | EventKind::FileManifest
+                            ) || super::super::delivery_receipt::possible_sealed_wire_length(
+                                header.ciphertext_bytes,
+                            ) {
+                                return false;
+                            }
+                            public_rows.push(header);
+                            true
+                        },
+                    )?
+                }
+            };
+            if let Some(batch) = batch {
+                let mut work = PreparationStep::default();
+                for (header, parents) in batch {
+                    let parents = parents.ok_or(LogError::StaleCursor)?;
+                    work.edges += parents.examined;
+                    work.bytes += parents.examined * 64;
+                    let accepted_parent = parents.closed
+                        || parents
+                            .after
+                            .is_some_and(|id| pending.iter().any(|row| row.header.id == id));
+                    let step = if accepted_parent {
+                        self.active = Some(Active::new(header));
+                        self.finish_row(store, pending, false)?
+                    } else {
+                        self.advance()
+                    };
+                    work.rows += step.rows;
+                    work.bytes += step.bytes;
+                }
+                return Ok(work);
+            }
+            if header.is_none() && skipped != limit {
+                return Err(LogError::StaleCursor);
+            }
+            if future {
+                self.rank += skipped as i64;
+            } else {
+                // Finish in rank order with live device policy and profile
+                // size checks, after releasing the log and connection guards.
+                debug_assert_eq!(public_rows.len(), skipped);
+                for row in public_rows {
+                    self.active = Some(Active::new(row));
+                    self.finish_row(store, pending, false)?;
+                }
+            }
+            self.active = header.map(Active::new);
+            if skipped > 0 {
+                return Ok(PreparationStep {
+                    rows: skipped,
+                    bytes: skipped * row_bytes,
+                    ..Default::default()
+                });
+            }
+        }
+        let active = self.active.as_mut().expect("active header");
+        if active.rejected {
+            return Ok(self.advance());
+        }
+        let header = active.header;
+        if !future
+            && matches!(self.principal.as_ref(),Some(Principal::Legacy(legacy)) if legacy.skip(header.kind))
+        {
+            return Ok(self.advance());
+        }
+        let is_legacy = matches!(self.principal, Some(Principal::Legacy(_)));
+        let legacy_body = is_legacy && legacy_needs_body(header.kind);
         if receipt_filter && !active.receipt_checked {
             let required = if super::super::delivery_receipt::possible_sealed_wire_length(
                 header.ciphertext_bytes,
@@ -1193,20 +1302,25 @@ impl Preparation {
         let closed_required =
             !future && (!matches!(self.principal, Some(Principal::Public)) || active.receipt);
         if closed_required && !active.parents_done {
-            let step = store
-                .node
-                .log
-                .lock()
-                .expect("log lock")
-                .repository()?
-                .selection_parents_step(
-                    self.selection.as_ref().expect("selection"),
-                    &view.repository,
-                    header.id,
-                    active.parent_after,
-                    (active.receipt, pending),
-                    budget.edges.min(budget.rows_for_bytes(64)?),
-                )?;
+            let step = if let Some(step) = first_parents {
+                debug_assert!(!active.receipt && active.parent_after.is_none());
+                step
+            } else {
+                store
+                    .node
+                    .log
+                    .lock()
+                    .expect("log lock")
+                    .repository()?
+                    .selection_parents_step(
+                        self.selection.as_ref().expect("selection"),
+                        &view.repository,
+                        header.id,
+                        active.parent_after,
+                        (active.receipt, pending),
+                        budget.edges.min(budget.rows_for_bytes(64)?),
+                    )?
+            };
             if !step.closed {
                 active.rejected = true;
                 return Ok(PreparationStep {
@@ -1314,6 +1428,17 @@ impl Preparation {
                 ..Default::default()
             });
         }
+        self.finish_row(store, pending, future)
+    }
+
+    fn finish_row(
+        &mut self,
+        store: &GuardedSyncStore<'_>,
+        pending: &mut Vec<SelectionRow>,
+        future: bool,
+    ) -> Result<PreparationStep, LogError> {
+        let active = self.active.as_mut().expect("active header");
+        let header = active.header;
         let accepted = match self.principal.as_mut().expect("principal") {
             Principal::Denied => false,
             Principal::Public => true,
@@ -1397,12 +1522,10 @@ impl Preparation {
                         legacy.future_step(&header, active.body.as_ref(), meta),
                     )
                 } else {
-                    legacy.step(
-                        &header,
-                        active.body.as_ref(),
-                        meta,
-                        store.principal_owner_allowed(header.author),
-                    )
+                    legacy.step(&header, active.body.as_ref(), meta, || {
+                        let guard = store.node.privacy.state.read().expect("privacy lock");
+                        store.principal_owner_allowed(guard.as_ref(), header.author)
+                    })
                 };
                 if let Some(member) = departure {
                     store
@@ -1421,6 +1544,14 @@ impl Preparation {
                 accepted
             }
         };
+        // Older clients retained signed avatars larger than a sync frame.
+        // Keep them locally, but never let one block a newer profile page.
+        if header.kind == EventKind::Profile
+            && header.encoded_bytes
+                > crate::transport::MAX_PLAINTEXT - crate::eventlog::sync::SYNC_MARGIN
+        {
+            return Ok(self.advance());
+        }
         if accepted {
             let own = header.author.ed25519_pub() == &store.node.identity.public().ed25519_pub;
             let device_policy = store.node.device_sync_policy();
@@ -1451,6 +1582,281 @@ mod parking_tests {
         eventlog::sync::range::RangeProgress,
         identity::{account::Account, device::DeviceIdentity},
     };
+
+    #[tokio::test]
+    async fn participant_network_future_run_obeys_bytes_rows_and_membership_boundary() {
+        let directory = tempfile::tempdir().unwrap();
+        let peer = DeviceIdentity::generate();
+        let proof = Announce::new_with_account(&peer, &Account::generate(), "Peer", 9);
+        let (node, _, _) = crate::node::test_support::node_with_files(
+            directory.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &proof,
+        );
+        let conversation = ConversationId::new([77; 32]);
+        let mut parent = None;
+        for seq in 1..=41 {
+            let kind = if seq == 41 {
+                EventKind::ChannelLeave
+            } else {
+                EventKind::Message
+            };
+            let event = Event::new(
+                &node.identity,
+                conversation,
+                seq,
+                parent.into_iter().collect(),
+                seq,
+                0,
+                kind,
+                vec![7; if (9..=38).contains(&seq) { 1100 } else { 128 }],
+            );
+            parent = Some(event.id);
+            node.log.lock().unwrap().append_durable(event).unwrap();
+        }
+        let generation = {
+            let log = node.log.lock().unwrap();
+            let repo = log.repository().unwrap();
+            repo.ensure_order(&conversation, CausalOrder::Logical)
+                .unwrap();
+            for _ in 0..128 {
+                if repo
+                    .order_generation(&conversation, CausalOrder::Logical)
+                    .unwrap()
+                    .is_some()
+                {
+                    break;
+                }
+                repo.order_step(&conversation, CausalOrder::Logical, Default::default())
+                    .unwrap();
+            }
+            repo.order_generation(&conversation, CausalOrder::Logical)
+                .unwrap()
+                .unwrap()
+        };
+        let owner = node.sync_store(&peer.public());
+        let store = owner.lock().unwrap();
+        let view = store.open_view(&conversation).unwrap();
+        let mut prep = Preparation {
+            generation: Some(generation),
+            phase: Phase::Future,
+            ..Default::default()
+        };
+        let mut pending = Vec::new();
+        let unit = std::mem::size_of::<SelectionRow>();
+        for (rows, units, expected) in [(64, 2, 2), (3, 64, 3), (64, 64, 32), (64, 64, 3)] {
+            let budget = PreparationBudget {
+                rows,
+                edges: 1,
+                bytes: units * unit,
+            };
+            let work = prep.row_step(&store, &view, budget, &mut pending).unwrap();
+            assert_eq!(
+                (work.rows, work.bytes, work.edges),
+                (expected, unit * expected, 0)
+            );
+            assert!(pending.is_empty());
+        }
+        assert_eq!(prep.rank, 40);
+        assert_eq!(Some(prep.active.unwrap().header.id), parent);
+        // The ordinary pass must use the combined read even when a 128-byte
+        // message could be a receipt on a different privacy path.
+        let selection = node
+            .log
+            .lock()
+            .unwrap()
+            .repository()
+            .unwrap()
+            .begin_selection(&view.repository, 4, 128)
+            .unwrap()
+            .unwrap();
+        let mut direct = Preparation {
+            generation: Some(generation),
+            selection: Some(selection),
+            phase: Phase::Rows,
+            principal: Some(Principal::Direct([
+                Author::from_ed25519(node.identity.public().ed25519_pub),
+                Author::from_ed25519(peer.public().ed25519_pub),
+            ])),
+            ..Default::default()
+        };
+        use crate::storage::database::observations::READ_GUARDS;
+        // Public selection can admit ordinary headers without reading parents,
+        // but the next possible receipt still needs its own prefix check.
+        let mut public = Preparation {
+            generation: Some(generation),
+            phase: Phase::Rows,
+            rank: 8,
+            principal: Some(Principal::Public),
+            ..Default::default()
+        };
+        let before = READ_GUARDS.get();
+        for (rows, units, expected) in [(32, 2, 2), (3, 32, 3), (32, 32, 25)] {
+            let budget = PreparationBudget {
+                rows,
+                edges: 1,
+                bytes: units * unit,
+            };
+            let step = public
+                .row_step(&store, &view, budget, &mut pending)
+                .unwrap();
+            assert_eq!(
+                (step.rows, step.bytes, step.edges),
+                (expected, unit * expected, 0)
+            );
+        }
+        assert_eq!(READ_GUARDS.get() - before, 3);
+        assert_eq!(
+            (public.rank, pending.len(), public.metadata.count),
+            (38, 30, 30)
+        );
+        assert!(
+            pending
+                .iter()
+                .enumerate()
+                .all(|(i, row)| row.rank == 8 + i as i64 && !row.receipt)
+        );
+        let prefix = public
+            .row_step(&store, &view, PreparationBudget::default(), &mut pending)
+            .unwrap();
+        assert_eq!((prefix.rows, prefix.bytes, pending.len()), (0, 72, 30));
+        assert_eq!(READ_GUARDS.get() - before, 4);
+        pending.clear();
+        let before = READ_GUARDS.get();
+        let charged = direct
+            .row_step(
+                &store,
+                &view,
+                PreparationBudget {
+                    rows: 8,
+                    edges: 8,
+                    bytes: 8 * (unit + 64),
+                },
+                &mut pending,
+            )
+            .unwrap();
+        assert_eq!(
+            (charged.rows, charged.edges, charged.bytes),
+            (8, 7, 8 * unit + 7 * 64)
+        );
+        assert_eq!(pending.len(), 8);
+        assert_eq!(
+            READ_GUARDS.get() - before,
+            1,
+            "one read for eight dependent ranks"
+        );
+        pending.clear();
+        // A missing first parent must reject the whole chain, even though
+        // subsequent parents were read in the same call. Charge every edge.
+        let before = READ_GUARDS.get();
+        let rejected = direct
+            .row_step(
+                &store,
+                &view,
+                PreparationBudget {
+                    rows: 64,
+                    edges: 4,
+                    bytes: 8 * (unit + 64),
+                },
+                &mut pending,
+            )
+            .unwrap();
+        assert_eq!(READ_GUARDS.get() - before, 1);
+        assert_eq!(
+            (rejected.rows, rejected.edges, rejected.bytes),
+            (4, 4, 4 * (unit + 64))
+        );
+        assert!(pending.is_empty());
+        assert_eq!(direct.metadata.count, 8);
+        direct.rank = 0;
+        direct.metadata.count = 0;
+        let short = direct
+            .row_step(
+                &store,
+                &view,
+                PreparationBudget {
+                    rows: 64,
+                    edges: 64,
+                    bytes: 2 * (unit + 64),
+                },
+                &mut pending,
+            )
+            .unwrap();
+        assert_eq!((short.rows, short.edges, pending.len()), (2, 1, 2));
+        direct.rank = 0;
+        direct.metadata.count = 0;
+        pending.clear();
+        // A full run can depend on an accepted row from the preceding
+        // run. Stop before the departure even if the budget admits more.
+        let before = READ_GUARDS.get();
+        for rows in [16, 16, 8] {
+            let step = direct
+                .row_step(&store, &view, PreparationBudget::default(), &mut pending)
+                .unwrap();
+            assert_eq!(step.rows, rows);
+        }
+        assert_eq!(READ_GUARDS.get() - before, 3);
+        assert_eq!((direct.rank, pending.len()), (40, 40));
+        assert!(direct.active.is_none());
+        // Excluding the author must suppress both root and dependent rows.
+        let allowed = direct.principal.take();
+        direct.principal = Some(Principal::Direct(
+            [Author::from_ed25519(peer.public().ed25519_pub); 2],
+        ));
+        direct.rank = 0;
+        direct.metadata.count = 0;
+        pending.clear();
+        let rejected = direct
+            .row_step(&store, &view, PreparationBudget::default(), &mut pending)
+            .unwrap();
+        assert_eq!((rejected.rows, rejected.edges), (16, 15));
+        assert!(pending.is_empty());
+        assert_eq!(direct.metadata.count, 0);
+        direct.principal = allowed;
+        direct.rank = 0;
+        let single = PreparationBudget {
+            rows: 1,
+            ..Default::default()
+        };
+        let before = READ_GUARDS.get();
+        let root = direct
+            .row_step(&store, &view, single, &mut pending)
+            .unwrap();
+        let next = direct
+            .row_step(&store, &view, single, &mut pending)
+            .unwrap();
+        assert_eq!(READ_GUARDS.get() - before, 2);
+        assert_eq!((root.rows, next.edges, pending.len()), (1, 1, 1));
+        let child = direct
+            .row_step(&store, &view, single, &mut pending)
+            .unwrap();
+        assert_eq!((child.rows, pending.len()), (1, 2));
+        // The same ordinary row in the legacy authorization pass must still
+        // charge the edge and see the parent staged in this turn.
+        direct.principal = Some(Principal::Legacy(Box::new(LegacyChannel::new(
+            &store,
+            conversation,
+            false,
+            false,
+        ))));
+        let before = READ_GUARDS.get();
+        let legacy = direct
+            .row_step(&store, &view, single, &mut pending)
+            .unwrap();
+        assert_eq!(READ_GUARDS.get() - before, 1);
+        assert_eq!((legacy.edges, legacy.bytes), (1, 64));
+        assert!(!direct.active.as_ref().unwrap().rejected);
+
+        for kind in [
+            EventKind::MembershipChange,
+            EventKind::ChannelOwnerTransfer,
+            EventKind::ChannelAccept,
+            EventKind::ChannelLeave,
+        ] {
+            assert!(!skip_future_kind(kind));
+        }
+    }
 
     #[tokio::test]
     async fn parked_complete_range_keeps_readiness_but_failed_save_does_not() {

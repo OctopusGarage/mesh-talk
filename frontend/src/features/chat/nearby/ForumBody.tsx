@@ -1,10 +1,37 @@
-import { Fragment, type ReactNode } from "react";
+import { useState, Fragment, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { unpackForumBody, type ForumImage } from "./forumContent";
 
 import { splitPostTitle } from "./postPresentation";
 
+function PostLink({ url, label }: { url: string; label: string }) {
+  const { t } = useTranslation();
+  const [failed, fail] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        className="max-w-full text-primary underline [overflow-wrap:anywhere]"
+        title={url}
+        onClick={() => {
+          fail(false);
+          void openUrl(url).catch(() => fail(true));
+        }}
+      >
+        {label}
+      </button>
+      {failed && (
+        <span
+          role="alert"
+          className="block select-text text-sm text-destructive"
+        >
+          {t("nearby.linkFailed")} {url}
+        </span>
+      )}
+    </>
+  );
+}
 function inline(
   text: string,
   images: ForumImage[],
@@ -47,15 +74,11 @@ function inline(
       }
       result.push(
         url && /^https?:$/.test(url.protocol) ? (
-          <button
-            type="button"
-            key={m.index}
-            className="text-primary underline"
-            title={url.href}
-            onClick={() => void openUrl(url.href).catch(() => {})}
-          >
-            {m[2]}
-          </button>
+          <PostLink
+            key={m.index + url.href}
+            url={url.href}
+            label={m[2] || url.href}
+          />
         ) : (
           m[0]
         ),

@@ -231,7 +231,6 @@ impl ReceiptPayload {
 pub(crate) struct AuthenticatedReceipt {
     logical_id: EventId,
     original_event_id: EventId,
-    #[cfg(test)]
     confirmed_at: u64,
 }
 
@@ -244,7 +243,6 @@ impl AuthenticatedReceipt {
         self.original_event_id
     }
 
-    #[cfg(test)]
     pub(crate) fn confirmed_at(&self) -> u64 {
         self.confirmed_at
     }
@@ -320,7 +318,6 @@ impl OpenedReceipt {
         Some(AuthenticatedReceipt {
             logical_id: message.logical_id,
             original_event_id: payload.original_event_id,
-            #[cfg(test)]
             confirmed_at: payload.confirmed_at,
         })
     }
@@ -342,9 +339,7 @@ impl<'a> ReceiptSource<'a> {
 
     fn authenticated_body(self) -> bool {
         match self {
-            Self::Incoming(event) => {
-                event.is_canonical() && event.verify_integrity() && event.verify_signature()
-            }
+            Self::Incoming(event) => event.verify_signed_event(),
             Self::Retained(_) => true,
         }
     }
@@ -449,9 +444,7 @@ fn valid_signed_message(event: &Event) -> bool {
     matches!(event.kind, EventKind::Message | EventKind::FileManifest)
         && event.ciphertext.len() <= MAX_DM_PLAINTEXT
         && event.parents.len() <= MAX_PARENTS
-        && event.is_canonical()
-        && event.verify_integrity()
-        && event.verify_signature()
+        && event.verify_signed_event()
 }
 
 #[cfg(test)]

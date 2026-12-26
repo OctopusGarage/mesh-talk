@@ -2287,18 +2287,23 @@ fn profile_publisher_semantic_input_retains_heartbeats_and_detects_actual_reviva
         scope,
         now + Duration::from_secs(11)
     ));
-    // Real expiry followed by new live evidence earns new work.
+    // A brief public evidence gap does not reset publication work.
     assert!(!input.observe(
         std::slice::from_ref(&peer),
         scope,
         now + Duration::from_secs(21)
     ));
+    peer.routes[0].last_seen = now + Duration::from_secs(22);
     peer.routes[0].presence_expires_at = Some(now + Duration::from_secs(40));
-    assert!(input.observe(
+    assert!(!input.observe(
         std::slice::from_ref(&peer),
         scope,
         now + Duration::from_secs(22)
     ));
+    let now = now + Duration::from_secs(143);
+    peer.routes[0].last_seen = now;
+    peer.routes[0].presence_expires_at = Some(now + Duration::from_secs(15));
+    assert!(input.observe(std::slice::from_ref(&peer), scope, now));
     peer.public.x25519_pub[0] ^= 1;
     assert!(input.observe(
         std::slice::from_ref(&peer),

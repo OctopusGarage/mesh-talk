@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, createElement } from "react";
+import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import i18n from "@/lib/i18n";
@@ -65,17 +65,21 @@ afterEach(async () => {
   host.remove();
   vi.unstubAllGlobals();
 });
+function Harness() {
+  const [presetDraft, onDraftChange] = useState<
+    import("@/lib/types").AppSettings["privacy_level"] | null
+  >(null);
+  return createElement(SecuritySettings, {
+    controller,
+    onNotifications: vi.fn(),
+    onVisibility: vi.fn(),
+    presetDraft,
+    onDraftChange,
+    onAgentSettings: mocks.manage,
+  });
+}
 async function render() {
-  await act(async () =>
-    root.render(
-      createElement(SecuritySettings, {
-        controller,
-        onNotifications: vi.fn(),
-        onDraftChange: vi.fn(),
-        onAgentSettings: mocks.manage,
-      }),
-    ),
-  );
+  await act(async () => root.render(createElement(Harness)));
 }
 function defer<T>() {
   let resolve!: (value: T) => void;
@@ -113,6 +117,23 @@ it("shows acknowledged saved login and protections while a preset is only a draf
     "privacy",
   );
   expect(host.textContent).toContain(i18n.t("settings.savedLoginEnabled"));
+  expect(host.textContent).toContain(i18n.t("settings.applyPreset"));
+  const copy = host.querySelector<HTMLButtonElement>("#setting-confirm-copy")!;
+  expect(copy.disabled).toBe(true);
+  const cancel = [...host.querySelectorAll("button")].find(
+    (b) => b.textContent === i18n.t("common.cancel"),
+  )!;
+  await act(async () => cancel.click());
+  expect(copy.disabled).toBe(false);
+  await act(async () => copy.click());
+  expect(host.textContent).not.toContain(i18n.t("settings.applyPreset"));
+  expect(mocks.update).toHaveBeenLastCalledWith(
+    {
+      privacy_level: "custom",
+      confirm_sensitive_copy: !controller.settings!.confirm_sensitive_copy,
+    },
+    "privacy",
+  );
   controller = {
     ...controller,
     settings: { ...controller.settings!, stay_signed_in: false },
@@ -376,4 +397,39 @@ it("disables startup verification without saved login or during a pending save",
 it("does not expose the macOS startup verification policy on other platforms", async () => {
   await render();
   expect(host.querySelector("#setting-startup-verification")).toBeNull();
+});
+
+it("marks independent lock and clipboard changes as custom after a preset is acknowledged", async () => {
+  await render();
+  const select = async (id: string, value: string) => {
+    const field = host.querySelector<HTMLSelectElement>("#setting-" + id)!;
+    await act(async () => {
+      field.value = value;
+      field.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  };
+  await select("privacy-level", "strict");
+  expect(
+    host.querySelector<HTMLSelectElement>("#setting-auto-lock")!.disabled,
+  ).toBe(true);
+  controller.settings!.privacy_level = "strict";
+  await render();
+  expect(host.textContent).not.toContain(i18n.t("settings.applyPreset"));
+  await select("auto-lock", "600");
+  expect(mocks.update).toHaveBeenLastCalledWith(
+    { auto_lock_seconds: 600, privacy_level: "custom" },
+    "privacy",
+  );
+  await select("clipboard-clear", "30");
+  expect(mocks.update).toHaveBeenLastCalledWith(
+    { clipboard_clear_seconds: 30, privacy_level: "custom" },
+    "privacy",
+  );
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>("#setting-lock-when-hidden")!.click(),
+  );
+  expect(mocks.update).toHaveBeenLastCalledWith(
+    { lock_when_hidden: true, privacy_level: "custom" },
+    "privacy",
+  );
 });

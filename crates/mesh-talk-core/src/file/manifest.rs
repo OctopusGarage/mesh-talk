@@ -455,12 +455,15 @@ impl AnyManifest {
         }
     }
     pub(crate) fn within_transfer_limit(&self) -> bool {
-        let limit = if self.uses_verified_ranges() {
+        self.size() <= self.transfer_limit()
+    }
+
+    pub(crate) fn transfer_limit(&self) -> u64 {
+        if self.uses_verified_ranges() {
             super::snapshot_layout::MAX_SNAPSHOT_BYTES
         } else {
             super::MAX_TRANSFER_BYTES
-        };
-        self.size() <= limit
+        }
     }
 
     pub fn original_size(&self) -> u64 {
@@ -648,13 +651,9 @@ pub fn open_chunk_for(
                 return Err(FileError::Malformed("chunk index exceeds manifest".into()));
             }
             let plaintext = open_chunk_indexed(&v2.key(), &v2.file_nonce, index, ciphertext)?;
-            let offset = u64::from(index) * u64::from(v2.chunk_size);
-            let expected = v2
-                .size
-                .checked_sub(offset)
-                .ok_or_else(|| FileError::Malformed("chunk index exceeds file size".into()))?
-                .min(u64::from(v2.chunk_size));
-            if plaintext.len() as u64 != expected {
+            let expected =
+                mesh_blob::BlobLayout::new(v2.size, v2.chunk_size, v2.size)?.chunk_len(index)?;
+            if plaintext.len() != expected as usize {
                 return Err(FileError::Malformed(
                     "chunk length differs from manifest".into(),
                 ));

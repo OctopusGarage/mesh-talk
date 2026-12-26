@@ -611,7 +611,7 @@ impl Node {
                 roster.set_registration_origin(
                     id,
                     relay.addr,
-                    expiries.get(id).and_then(|expiry| expiry.origin.clone()),
+                    expiries.get(id).and_then(|expiry| expiry.origin.as_ref()),
                 );
             }
         }
@@ -626,6 +626,11 @@ impl Node {
         drop(bridge_peers);
         if changed_route || newly_eligible {
             self.delivery_notify.notify_one();
+        }
+        // A parked watch covers only the mailbox IDs captured before its drain.
+        // Rebuild that set after publication, never on an unchanged lease renewal.
+        if newly_eligible {
+            self.post_office_receive_notify.notify_one();
         }
         Some(ids)
     }
@@ -718,20 +723,20 @@ impl Node {
             if !channel.io_admitted() || !self.bridge_directory_allowed() {
                 return Err(QueryFailure::Unavailable);
             }
-            let origin_office = {
+            let share_origin = self.origin_sharing_enabled() && {
                 let roster = self.roster.lock().expect("roster lock not poisoned");
                 let candidates = self.post_office_candidates(&roster);
                 candidates
                     .iter()
                     .find(|peer| peer.has_lan_route())
                     .or_else(|| candidates.first())
-                    .map(|peer| peer.public.clone())
+                    .is_some_and(|peer| peer.public == relay.public)
             };
             bridge_directory::registration_request(
                 request,
                 &self.identity,
                 &relay.public,
-                self.origin_sharing_enabled() && origin_office.as_ref() == Some(&relay.public),
+                share_origin,
             )
         } else {
             request.to_vec()
@@ -897,6 +902,15 @@ mod tests {
                 }
             }
         }
+        // Both registrations left a negotiated channel parked. One additional
+        // outbound request under pressure should reclaim only one of them.
+        let (_, _, available, parked) = node.sessions.test_capacity_snapshot();
+        assert_eq!(parked, Some(2));
+        let mut active = Vec::new();
+        for _ in 0..=available {
+            active.push(node.sessions.try_outbound().expect("outbound capacity"));
+        }
+        assert_eq!(node.sessions.test_capacity_snapshot().3, Some(1));
         for server in servers {
             server.abort();
         }
@@ -1599,19 +1613,28 @@ mod tests {
         };
         let policy = BridgePolicyStamp::capture(&node);
         let woke = || node.delivery_notify.notified().now_or_never().is_some();
+        let receive_woke = || {
+            node.post_office_receive_notify
+                .notified()
+                .now_or_never()
+                .is_some()
+        };
         woke();
+        receive_woke();
         *node.peer_snapshot_hook.lock().unwrap() =
             Some(Box::new(|| panic!("empty reply persisted peers")));
         node.publish_bridge_response(&relay, vec![], None, Instant::now(), &policy)
             .await
             .unwrap();
         assert!(!woke());
+        assert!(!receive_woke());
         assert!(node.peer_snapshot_hook.lock().unwrap().take().is_some());
         for (proofs, expected) in [(vec![proof.clone()], true), (vec![proof.clone()], false)] {
             node.publish_bridge_response(&relay, proofs, None, Instant::now(), &policy)
                 .await
                 .unwrap();
             assert_eq!(woke(), expected);
+            assert_eq!(receive_woke(), expected);
         }
         for (port, expected) in [(47003, true), (47003, false), (47004, true)] {
             node.publish_bridge_response(
@@ -1625,6 +1648,7 @@ mod tests {
             .unwrap();
             assert_eq!(woke(), expected);
         }
+        assert!(!receive_woke(), "gateway-only changes keep mailbox scopes");
         // A route that returns after recovery authorization expired is new work.
         node.bridge_dm_pull_peers
             .lock()
@@ -1634,6 +1658,7 @@ mod tests {
             .await
             .unwrap();
         assert!(woke());
+        assert!(receive_woke());
     }
 
     #[tokio::test]

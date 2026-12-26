@@ -7,11 +7,14 @@ import {
 import { stickerById } from "./stickerPacks";
 import { attachmentLabel } from "./directoryAttachment";
 import { voiceMessage, legacyVoice } from "./voiceMessage";
+import { isForwardedRecord } from "./forwardedRecord";
+import type { HistoryItem } from "./types";
 import { chatMediaKind } from "./mediaTypes";
 
 /** A presentation input shared by live messages, history and saved excerpts. */
 interface MessageContent {
   text?: string;
+  forwarded?: HistoryItem["forwarded"];
   call?: { video: boolean } | null;
   sticker?: string | null;
   protection?: unknown;
@@ -55,6 +58,11 @@ export function messageSummary(
   if (message.expiresAtMs != null && message.expiresAtMs <= now)
     return t("messageFavorites.contentUnavailable");
   if (message.protection) return t("protectedMessage.label");
+  if (
+    message.forwarded ||
+    (message.file && isForwardedRecord(message.file.name, message.file.mime))
+  )
+    return `[${t("messageForwarding.recordTitle")}]`;
   if (message.call) return t(message.call.video ? "call.video" : "call.voice");
   const sticker = messageSticker(message, packs, now);
   if (sticker) return stickerSummary(sticker, t("message.sticker"));

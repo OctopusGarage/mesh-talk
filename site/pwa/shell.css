@@ -1,0 +1,1383 @@
+/* The installed shell owns zoom. A browser tab keeps its normal viewport. */
+html[data-standalone],
+[data-standalone] body {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+[data-standalone]
+  :is(
+    main,
+    dialog,
+    .setup,
+    #history,
+    textarea,
+    input,
+    select,
+    button,
+    summary,
+    a
+  ),
+html[data-standalone] {
+  touch-action: pan-x pan-y;
+  overscroll-behavior: none;
+  scrollbar-width: none;
+}
+[data-standalone] ::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+/* UI copy, including live regions, stays inert. Only editable fields,
+   message selections and explicit diagnostic values need selection handles. */
+* {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+img,
+svg {
+  -webkit-user-drag: none;
+  -webkit-touch-callout: none;
+  pointer-events: none;
+}
+a,
+a * {
+  -webkit-touch-callout: default;
+}
+input,
+textarea,
+code,
+#peer-details,
+#linked,
+#nodes bdi {
+  -webkit-touch-callout: default;
+  -webkit-user-select: text;
+  user-select: text;
+}
+#details[open],
+#message-actions[open],
+#camera[open] {
+  padding-inline: max(16px, env(safe-area-inset-left))
+    max(16px, env(safe-area-inset-right));
+  max-height: min(
+    88dvh,
+    calc(var(--visible-height, 100dvh) - env(safe-area-inset-top))
+  );
+}
+@media (max-width: 600px) {
+  #details[open],
+  #message-actions[open] {
+    margin-bottom: var(--keyboard-gap, 0px);
+  }
+}
+@media (forced-colors: active) {
+  button:focus-visible,
+  summary:focus-visible,
+  textarea:focus-visible,
+  input:focus-visible,
+  select:focus-visible {
+    outline: 2px solid Highlight !important;
+  }
+  #reply-list li button,
+  button.primary {
+    border: 1px solid ButtonText;
+  }
+}
+#public-link {
+  border-top: 1px solid var(--line);
+}
+#install-tip p {
+  font-size: 0.94rem;
+}
+/* Float above the scroller so passing rows remain visible through the lens. */
+main[data-view="choose"] {
+  --dock-space: calc(104px + env(safe-area-inset-bottom));
+}
+main[data-view="choose"] header {
+  padding-inline: max(16px, 4%);
+}
+main[data-view="choose"] #brand {
+  display: none;
+}
+#choose,
+#preferences {
+  padding-bottom: var(--dock-space);
+  scroll-padding-bottom: var(--dock-space);
+}
+#dock {
+  position: absolute;
+  z-index: 3;
+  inset-inline: max(12px, env(safe-area-inset-left))
+    max(12px, env(safe-area-inset-right));
+  bottom: max(12px, env(safe-area-inset-bottom));
+  display: flex;
+  gap: 10px;
+  margin: auto;
+  max-width: 410px;
+  align-items: center;
+}
+#destinations,
+#new-chat {
+  border-radius: 100px;
+  background: var(--paper);
+  border: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+  box-shadow:
+    0 6px 24px #0829201a,
+    0 1px 4px #0829200c,
+    inset 0 1px 1px #ffffff70;
+}
+@supports (
+  (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))
+) {
+  @media not (prefers-reduced-transparency: reduce) {
+    #destinations,
+    #new-chat {
+      background: color-mix(in srgb, var(--paper) 80%, transparent);
+      -webkit-backdrop-filter: blur(22px) saturate(165%);
+      backdrop-filter: blur(22px) saturate(165%);
+    }
+  }
+}
+#destinations {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  position: relative;
+  padding: 5px;
+  isolation: isolate;
+}
+#destinations::before {
+  content: "";
+  position: absolute;
+  inset: 5px auto 5px 5px;
+  width: calc((100% - 10px) / 3);
+  background: color-mix(in srgb, var(--soft) 83%, transparent);
+  border-radius: 100px;
+  transform: translateX(calc(var(--tab, 0) * 100%));
+  z-index: -1;
+}
+#dock button {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  border-radius: 100px;
+  padding: 0;
+  min-height: 52px;
+  font-size: clamp(11px, 0.72rem, 14px);
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+  gap: 2px;
+}
+#destinations button {
+  color: var(--muted);
+}
+#destinations button[aria-current] {
+  color: var(--accent);
+  font-weight: 700;
+}
+#destinations button:active {
+  background: transparent;
+}
+#dock svg,
+.pref-group svg {
+  stroke-width: 1.8;
+}
+#destinations [aria-current] svg {
+  stroke-width: 2.25;
+}
+#new-chat {
+  width: 60px;
+  height: 60px;
+}
+#new-chat svg {
+  width: 25px;
+  height: 25px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #destinations::before {
+    transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+/* Reserve the compose slot when Settings hides the action. */
+#dock:has(#new-chat[hidden])::after {
+  content: "";
+  flex: 0 0 60px;
+}
+@media (max-width: 350px), (max-height: 420px) {
+  #dock:has(#new-chat[hidden])::after {
+    flex-basis: 52px;
+  }
+}
+#preferences {
+  max-width: none;
+  padding: 0 max(16px, 4%) var(--dock-space);
+}
+#preferences h2 {
+  color: var(--muted);
+  font-size: 0.88rem;
+  margin: 20px 12px 7px;
+}
+.pref-group {
+  border-radius: 20px;
+  background: var(--bg);
+}
+.pref-group button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: start;
+  color: inherit;
+  width: 100%;
+  min-height: 56px;
+  border-radius: 0;
+  padding: 14px;
+  font-weight: 500;
+}
+.pref-group button:first-child {
+  border-radius: 20px 20px 0 0;
+}
+.pref-group button:last-child {
+  border-radius: 0 0 20px 20px;
+}
+.pref-group button + button {
+  border-top: 1px solid var(--line);
+}
+.pref-group span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.pref-group small {
+  font-weight: 400;
+}
+.pref-group svg {
+  color: var(--accent);
+  flex: none;
+}
+.pref-group [data-detail]::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border: solid var(--muted);
+  border-width: 2px 2px 0 0;
+  transform: rotate(45deg);
+}
+#choose.directory :is(#recent small, #contacts div small) {
+  display: none;
+}
+#choose.directory #recent {
+  background: none;
+  margin: 0;
+  padding: 12px 2px;
+}
+#choose.directory #recent:not([hidden]) ~ #contacts {
+  border-top: 1px solid var(--line);
+}
+@media (max-width: 350px) {
+  #dock {
+    gap: 6px;
+    inset-inline: 8px;
+  }
+  #dock button {
+    font-size: 11px;
+  }
+  #new-chat {
+    width: 52px;
+    height: 52px;
+  }
+}
+
+/* Keep the keyboard and narrow landscape layouts from covering all results. */
+@media (max-height: 420px) {
+  #dock {
+    bottom: max(5px, env(safe-area-inset-bottom));
+  }
+  #dock button {
+    min-height: 44px;
+  }
+  #new-chat {
+    height: 52px;
+    width: 52px;
+  }
+}
+main:has(#chat-search:focus) #dock {
+  bottom: max(
+    6px,
+    calc(env(safe-area-inset-bottom) - var(--keyboard-gap, 0px))
+  );
+}
+#compose {
+  border: 0;
+  background: var(--bg);
+  gap: 9px;
+  padding-top: 8px;
+}
+#message-text {
+  background: var(--paper);
+  box-shadow:
+    0 2px 8px #08292008,
+    inset 0 1px 0 #ffffff21;
+}
+#send:not(:disabled) {
+  box-shadow: 0 3px 9px #05685429;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #send {
+    transition:
+      background-color 0.18s ease,
+      transform 0.16s ease;
+  }
+  #send:active:not(:disabled) {
+    transform: scale(0.92);
+  }
+}
+.language-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 14px;
+  border-block: 1px solid var(--line);
+}
+.language-row::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+.language-row select {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 48px;
+  min-width: 80px;
+  padding: 0 8px;
+  text-align: end;
+  min-height: 48px;
+  max-width: 65%;
+  margin-inline-start: auto;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: none;
+}
+#language-status:empty {
+  display: none;
+}
+[data-standalone]
+  :is(#details, #history, .setup, dialog, #selection, #contacts, #grant-data) {
+  overscroll-behavior: none;
+  scrollbar-width: none;
+}
+#install-qr {
+  margin: 12px auto;
+  text-align: center;
+}
+#install-qr img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 12px;
+}
+#install-qr figcaption {
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+[role="status"],
+#scan-host,
+#nodes bdi,
+.connection-guide p,
+.connection-guide li,
+#linked,
+#peer-details,
+code {
+  overflow-wrap: anywhere;
+}
+@media (forced-colors: active) {
+  [aria-current="page"],
+  [role="switch"][aria-checked="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -3px;
+  }
+  :disabled {
+    color: GrayText;
+  }
+  :focus-visible {
+    outline: 3px solid Highlight;
+    outline-offset: -3px;
+  }
+}
+
+html:lang(zh) #launch [lang="en"],
+html:lang(en) #launch [lang="zh-Hans"] {
+  display: none;
+}
+html.private body {
+  visibility: hidden;
+}
+#privacy-gate {
+  max-width: min(90vw, 25rem);
+  border: none;
+  border-radius: 1.5rem;
+  padding: 1.5rem;
+}
+#privacy-gate::backdrop {
+  background: Canvas;
+}
+#alerts button {
+  margin-block: 0.25rem;
+}
+
+#update-banner:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.4rem 0.75rem;
+  background: var(--paper);
+  border-bottom: 1px solid currentColor;
+  font-size: 0.9rem;
+  flex: none;
+}
+#update-note {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+#update-banner button {
+  min-height: 44px;
+  padding: 0.5rem 0.7rem;
+  width: auto;
+}
+#later {
+  background: transparent;
+  color: inherit;
+}
+
+#setup-result {
+  overflow-wrap: anywhere;
+}
+
+/* Inbox and directory share the same verified contacts, with distinct density. */
+main[data-view="choose"] header {
+  padding-inline: max(18px, 5%) 12px;
+}
+main[data-view="choose"] #title {
+  font-size: clamp(1.65rem, 7.8vw, 2.1rem);
+  font-weight: 780;
+  line-height: 1.18;
+}
+#choose .search-box {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+#choose #chat-search {
+  min-width: 0;
+  flex: 1;
+  border-radius: 16px;
+}
+#choose #chat-search::-webkit-search-cancel-button {
+  display: none;
+}
+#choose #clear-search {
+  padding: 0 5px;
+  background: none;
+  font-size: 0.86rem;
+  margin: 0;
+  max-width: 38%;
+}
+#choose :is(#recent, #contacts button):active {
+  background: var(--soft);
+}
+#choose:not(.directory) :is(#recent, #contacts button) .avatar {
+  width: 54px;
+  height: 54px;
+  font-size: 1.3rem;
+}
+#choose:not(.directory) :is(#recent, #contacts button) strong {
+  font-size: 1.08rem;
+  letter-spacing: -0.015em;
+}
+#choose:not(.directory) #contacts button.has-preview::after,
+#choose.directory time {
+  display: none;
+}
+#choose time {
+  flex-shrink: 0;
+  margin-inline-start: auto;
+  align-self: flex-start;
+  font-weight: 450;
+  font-size: 0.76rem;
+  color: var(--muted);
+  padding-block: 3px;
+  max-width: 34%;
+  font-variant-numeric: tabular-nums;
+}
+#choose :is(#preview, #contacts div small) {
+  font-size: 0.91rem;
+  line-height: 1.5;
+}
+#choose.directory #contacts button {
+  padding-block: 9px;
+}
+#choose.directory .avatar {
+  width: 42px;
+  height: 42px;
+}
+#choose.directory #recent::after {
+  content: "›";
+  margin-inline-end: 6px;
+  color: var(--muted);
+  font-size: 1.35rem;
+}
+#choose :is(#recent-heading, #contact-hint),
+#preferences h2 {
+  font-weight: 650;
+  letter-spacing: 0.015em;
+}
+#choose .avatar,
+#empty .avatar,
+#avatar {
+  background-image: linear-gradient(155deg, #ffffff38, transparent 70%);
+  box-shadow: inset 0 0 0 1px #08292009;
+}
+#dock #new-chat {
+  background: var(--accent);
+  color: var(--paper);
+  border-color: transparent;
+  box-shadow: 0 5px 14px #00685e30;
+}
+#destinations [aria-current] svg {
+  fill: color-mix(in srgb, var(--accent) 13%, transparent);
+}
+#preferences,
+main:has(#preferences:not([hidden])) header {
+  background: var(--bg);
+}
+#preferences .pref-group {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+}
+#preferences h2 {
+  margin-top: 14px;
+}
+#preferences .pref-group svg {
+  box-sizing: content-box;
+  width: 19px;
+  height: 19px;
+  background: var(--soft);
+  padding: 6px;
+  border-radius: 10px;
+}
+#preferences .pref-group button {
+  padding-block: 11px;
+}
+#preferences .pref-group [data-detail="device-settings"] svg {
+  padding: 10px;
+  width: 23px;
+  height: 23px;
+  border-radius: 14px;
+  background: var(--accent);
+  color: var(--paper);
+}
+#preferences .language-row {
+  margin: 0;
+  min-height: 54px;
+}
+#preferences #language-status:empty {
+  display: none;
+}
+
+#preferences .language-row span {
+  flex: none;
+  overflow-wrap: normal;
+}
+#preferences .language-row select {
+  min-width: 0;
+  width: auto;
+  flex: 1;
+  padding-inline: 0;
+}
+#preferences .language-row::after {
+  flex: none;
+}
+@media (max-width: 360px) {
+  #preferences .language-row svg {
+    display: none;
+  }
+}
+#choose .unread-count {
+  flex: none;
+  margin-left: auto;
+  background: var(--accent);
+  color: var(--paper);
+  border-radius: 20px;
+  padding: 3px 8px;
+  font-size: 0.76rem;
+}
+#choose.directory .unread-count,
+#choose .unread-count ~ time,
+#choose time:has(~ .unread-count) {
+  display: none;
+}
+#details #setup-offices {
+  width: 100%;
+  border-radius: 20px;
+  color: var(--accent);
+  margin-bottom: 8px;
+  padding: 9px 14px;
+  font-size: 0.86rem;
+  background: var(--soft);
+}
+
+#choose.directory #directory-heading {
+  display: block;
+  margin: 12px 0 4px;
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+#directory-heading,
+#choose.directory
+  #directory-heading:not(:has(+ #contacts button:not([hidden]))) {
+  display: none;
+}
+
+/* Shared surfaces for the inbox, conversation and sheets. */
+main[data-view="choose"],
+main[data-view="link"] {
+  background:
+    radial-gradient(ellipse at 5% 0%, var(--soft), transparent 52%), var(--bg);
+}
+main[data-view="choose"] header,
+main[data-view="link"] header,
+main[data-view="choose"] #preferences {
+  background: transparent;
+  border: 0;
+}
+main[data-view="choose"] header {
+  padding-top: 16px;
+  padding-bottom: 12px;
+}
+main[data-view="choose"] #title {
+  font-size: clamp(1.75rem, 8.75vw, 2.25rem);
+  letter-spacing: -0.055em;
+}
+main[data-view="choose"] header .icon,
+main[data-view="link"] #settings {
+  background: var(--paper);
+  box-shadow: 0 3px 10px #08292009;
+}
+#choose {
+  padding-inline: 14px;
+}
+#choose .search-box {
+  background: var(--bg);
+  padding: 0;
+  border-radius: 18px;
+  margin: 4px 0 12px;
+  box-shadow: 0 3px 16px #08292008;
+}
+#choose .search-box svg {
+  top: 13px;
+}
+#choose #chat-search {
+  background: var(--paper);
+  border-radius: 18px;
+  min-height: 48px;
+}
+#choose #clear-search {
+  padding-right: 12px;
+}
+#scopes {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+#scopes button {
+  min-width: 44px;
+  color: var(--muted);
+  padding: 6px 16px;
+  font-weight: 600;
+  font-size: 0.875rem;
+  border-radius: 24px;
+}
+#scopes [aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--paper);
+}
+#choose.directory #scopes,
+#choose:not(.directory) #recent-heading {
+  display: none;
+}
+#scope-empty:not([hidden]),
+#no-results:not([hidden]) {
+  text-align: center;
+  margin: 12vh auto 0;
+  color: var(--muted);
+  font-weight: 600;
+}
+#scope-empty:before,
+#no-results:before {
+  display: grid;
+  place-items: center;
+  content: "✓";
+  color: var(--accent);
+  background: var(--soft);
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  margin: 0 auto 14px;
+  font-size: 26px;
+}
+#no-results:before {
+  content: "?";
+}
+#choose #recent,
+#choose.directory #recent {
+  padding: 14px 12px;
+  background: var(--paper);
+  border-radius: 22px;
+  margin: 0 0 10px;
+}
+#choose #contacts {
+  border-radius: 22px;
+  border: 0;
+}
+#choose #contacts button {
+  padding-inline: 12px;
+}
+#choose #contacts button + button {
+  border: 0;
+  position: relative;
+}
+#choose #contacts button + button:before {
+  content: "";
+  position: absolute;
+  inset: 0 14px auto 76px;
+  height: 1px;
+  background: var(--line);
+}
+#choose .avatar,
+#empty .avatar,
+main header #avatar {
+  border-radius: 38%;
+  background-image:
+    linear-gradient(150deg, #ffffff60, transparent 65%),
+    linear-gradient(0deg, #12bf8a17, transparent);
+}
+#choose:not(.directory) :is(#contacts button, #recent) .avatar {
+  width: 49px;
+  height: 49px;
+}
+#choose.directory #contacts button {
+  padding-block: 11px;
+}
+#choose #contact-hint,
+#choose #directory-heading,
+#choose #recent-heading {
+  margin: 18px 10px 8px;
+}
+#choose #contacts strong,
+#recent strong {
+  line-height: 1.4;
+}
+#choose .unread-count {
+  max-width: 35%;
+  margin-left: auto;
+}
+#choose time {
+  font-size: 0.715rem;
+}
+#choose #contacts .draft small,
+#choose #recent.draft #preview {
+  color: var(--accent);
+  font-weight: 650;
+}
+#dock #new-chat {
+  box-shadow: 0 6px 18px #006b504a;
+}
+#dock #destinations:before {
+  background: var(--accent);
+}
+#dock #destinations [aria-current] {
+  color: var(--paper);
+}
+#dock #destinations [aria-current] svg {
+  fill: none;
+}
+#preferences h2 {
+  margin: 14px 6px 8px;
+}
+#preferences .pref-group {
+  border: 0;
+  box-shadow: 0 4px 20px #08292006;
+  overflow: hidden;
+  border-radius: 23px;
+}
+#preferences [data-detail="device-settings"] {
+  background: linear-gradient(125deg, #073d36, #087861);
+  color: white;
+  min-height: 110px;
+  padding: 18px;
+  gap: 14px;
+}
+#preferences [data-detail="device-settings"] small {
+  color: #e6fff5;
+}
+#preferences [data-detail="device-settings"]::after {
+  border-color: white;
+}
+#preferences .pref-group [data-detail="device-settings"] svg {
+  background: #ffffff24;
+  color: white;
+  width: 32px;
+  height: 32px;
+}
+#preferences #computer-name {
+  font-size: 1.22rem;
+  line-height: 1.25;
+  margin-bottom: 4px;
+}
+#preferences .pref-group button:not([data-detail="device-settings"]) {
+  padding-block: 14px;
+}
+#chat,
+#history {
+  background-color: var(--bg);
+}
+#history {
+  background:
+    radial-gradient(ellipse at 100% 0%, var(--soft), transparent 80%),
+    radial-gradient(
+      ellipse at 0 90%,
+      color-mix(in srgb, var(--soft) 70%, var(--paper)),
+      transparent 65%
+    ),
+    var(--bg);
+}
+#history #empty {
+  background: var(--paper);
+  border-radius: 30px;
+  padding: 24px 18px;
+  box-shadow: 0 10px 32px #0829200c;
+}
+#history #empty-avatar {
+  width: 68px;
+  height: 68px;
+  font-size: 1.8rem;
+}
+#history #greet {
+  background: var(--accent);
+  color: var(--paper);
+  padding-inline: 26px;
+}
+#history #reply-list li.day {
+  background: color-mix(in srgb, var(--paper) 75%, transparent);
+}
+#history #reply-list li button {
+  box-shadow:
+    0 2px 6px #08292009,
+    0 1px 1px #0829200a;
+}
+#history #reply-list li.own button:active {
+  background: #054c3c;
+}
+#chat #compose {
+  box-shadow: 0 5px 20px #08292012;
+  border-color: transparent;
+}
+#chat #compose:focus-within {
+  border-color: var(--accent);
+}
+#chat #send {
+  box-shadow: none;
+}
+#chat #quote {
+  background: var(--paper);
+  border-radius: 18px;
+  margin-inline: 12px;
+  padding: 10px;
+}
+#link:not(.confirming) #pair-intro {
+  background: none;
+  padding: 0;
+}
+#link .art {
+  width: 100%;
+  max-height: 22vh;
+}
+#link:not(.confirming) #scan-guide ol {
+  background: var(--paper);
+  padding: 18px;
+  border-radius: 24px;
+}
+#link #scan {
+  border-radius: 28px;
+  min-height: 54px;
+  box-shadow: 0 7px 20px #08695726;
+}
+#link .connection-guide {
+  background: var(--paper);
+  border-radius: 22px;
+  padding: 16px;
+}
+#details {
+  background: var(--bg);
+}
+#details .bar {
+  background: var(--bg);
+  border: 0;
+}
+#details #nodes li {
+  background: var(--paper);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 10px;
+  padding: 14px 16px;
+}
+#details #nodes li.current {
+  border: 1px solid var(--accent);
+}
+#details #nodes li > span {
+  grid-column: 1;
+}
+#details #nodes li > div {
+  grid-column: 1;
+}
+#details #nodes li > button {
+  grid-area: 1/2/3/3;
+  background: var(--soft);
+}
+#details > details,
+#details > #app-updates {
+  background: var(--paper);
+  border-radius: 18px;
+  padding: 6px 14px;
+  border: 0;
+  margin-block: 10px;
+}
+#details #office-settings {
+  border: 0;
+}
+#message-actions #selection {
+  background: var(--bg);
+  border-radius: 18px;
+}
+#message-actions button {
+  border-radius: 24px;
+}
+@media (max-width: 360px) {
+  #choose {
+    padding-inline: 10px;
+  }
+  #scopes button {
+    padding-inline: 11px;
+  }
+  #choose #contacts button,
+  #choose #recent {
+    gap: 8px;
+  }
+}
+
+/* Keep the OS picker on platforms without customizable select support. */
+@supports (appearance: base-select) {
+  .language-row select,
+  #offices,
+  select::picker(select) {
+    appearance: base-select;
+  }
+  select::picker-icon {
+    display: none;
+  }
+  select::picker(select) {
+    margin-block: 6px;
+    padding: 6px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    color: inherit;
+    background: var(--paper);
+    box-shadow: 0 6px 24px #102f2926;
+    max-height: min(22rem, 60dvh);
+    overscroll-behavior: contain;
+  }
+  select option {
+    min-height: 44px;
+    border-radius: 8px;
+    padding: 8px 12px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  select option:is(:hover, :focus-visible, :active) {
+    background: var(--soft);
+  }
+  select option::checkmark {
+    color: var(--accent);
+  }
+}
+
+/* Keep typing and clearing in the same field, without resizing the query. */
+#choose #chat-search {
+  padding-inline-end: 46px;
+}
+#choose #clear-search {
+  position: absolute;
+  inset-inline-end: 2px;
+  top: 2px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-indent: 110%;
+  color: var(--muted);
+}
+#choose #clear-search::before,
+#choose #clear-search::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+}
+#choose #clear-search::before {
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  background: currentColor;
+}
+#choose #clear-search::after {
+  width: 11px;
+  height: 11px;
+  background:
+    linear-gradient(var(--paper) 0 0) center / 2px 100% no-repeat,
+    linear-gradient(var(--paper) 0 0) center / 100% 2px no-repeat;
+  transform: rotate(45deg);
+}
+#choose #clear-search:active {
+  color: var(--accent);
+}
+@media (forced-colors: none) {
+  #choose #chat-search:focus-visible,
+  #message-actions button:focus-visible,
+  .language-row:has(select:focus-visible),
+  #offices:focus-visible,
+  summary:focus-visible {
+    outline: none;
+    background-color: var(--soft);
+  }
+  .language-row select:focus-visible,
+  select option:focus-visible {
+    outline: none;
+  }
+  #chat #compose:focus-within {
+    border-color: transparent;
+  }
+  #chat #compose:has(#message-text:focus) {
+    border-color: var(--accent);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  summary::after {
+    transition: transform 140ms ease-out;
+  }
+}
+@media (forced-colors: active) {
+  #choose #clear-search::before,
+  #choose #clear-search::after {
+    forced-color-adjust: none;
+    color: ButtonText;
+    --paper: ButtonFace;
+  }
+}
+
+#network-welcome {
+  display: flex;
+  align-items: center;
+  background: var(--soft);
+  padding-inline: 6px;
+  font-size: 0.875rem;
+}
+#review-network {
+  flex: 1;
+  text-align: start;
+}
+#welcome-counts {
+  display: block;
+  font-weight: 400;
+  color: var(--muted);
+}
+#network-summary h2 {
+  font-size: 1rem;
+  margin: 0;
+}
+#network-summary summary {
+  padding-block: 10px;
+  color: var(--accent);
+}
+#network-summary p,
+#network-addresses {
+  color: var(--muted);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+#network-addresses {
+  padding-inline-start: 1.25rem;
+  max-height: 25dvh;
+  overflow: auto;
+}
+#network-addresses span:not(:empty) {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 0.5rem;
+}
+
+#read-older {
+  margin: 0 auto 0.75rem;
+  background: transparent;
+  color: inherit;
+  font-size: 0.875rem;
+}
+#read-older:not([hidden]) {
+  display: block;
+}
+#archive-search {
+  display: flex;
+  gap: 0.5rem;
+}
+#archive-term {
+  min-width: 0;
+  flex: 1;
+  font-size: 1rem;
+}
+#older-history[open] {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  max-height: 80dvh;
+}
+#older-history :is(header, footer) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+#older-history h2 {
+  font-size: 1.1rem;
+  margin: 0;
+}
+#older-list {
+  overflow: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+  padding: 0;
+}
+#older-list li {
+  margin: 0 0 0.625rem;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  padding: 0.7rem;
+  border-radius: 1rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#older-list small {
+  display: block;
+  margin-bottom: 0.25rem;
+  opacity: 0.76;
+}
+#storage-status:not([hidden]) {
+  display: block;
+  padding: 0.75rem 1rem;
+}
+
+/* Keep placeholders outside the verified contact rows and their focus order. */
+#contacts[aria-busy="true"]:empty::before {
+  content: "";
+  display: block;
+  height: 204px;
+  --placeholder: color-mix(in srgb, var(--muted) 16%, transparent);
+  background-image:
+    radial-gradient(
+      circle at 32px 34px,
+      var(--placeholder) 18px,
+      transparent 19px
+    ),
+    linear-gradient(
+      transparent 20px,
+      var(--placeholder) 20px 31px,
+      transparent 31px
+    ),
+    linear-gradient(
+      transparent 38px,
+      var(--placeholder) 38px 46px,
+      transparent 46px
+    );
+  background-size:
+    100% 68px,
+    36% 68px,
+    55% 68px;
+  background-position:
+    0 0,
+    64px 0,
+    64px 0;
+  background-repeat: repeat-y;
+}
+#launch::before {
+  content: "";
+  display: block;
+  margin: 0 auto 16px;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px var(--line);
+  background:
+    radial-gradient(circle, var(--accent) 5px, transparent 6px),
+    radial-gradient(circle at 50% 3px, var(--accent) 3px, transparent 3.5px),
+    radial-gradient(circle at 50% 45px, var(--accent) 2px, transparent 2.5px);
+}
+#pair[aria-busy="true"] ~ #pair-status::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-inline: 5px 10px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+#review-network strong::before {
+  content: "";
+  display: inline-block;
+  width: 13px;
+  height: 7px;
+  border: solid var(--accent);
+  border-width: 0 0 2px 2px;
+  transform: translateY(-3px) rotate(-45deg);
+  margin-inline-end: 8px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #launch::before {
+    animation: launch-orbit 3s linear 4;
+  }
+  #contacts[aria-busy="true"]:empty::before {
+    animation:
+      contact-reveal 160ms ease-out 200ms backwards,
+      contact-breathe 1.6s ease-in-out 360ms 3;
+  }
+  #pair[aria-busy="true"] ~ #pair-status::before {
+    animation: pairing-pulse 1.6s ease-out 4;
+  }
+  #review-network strong::before {
+    animation: link-confirm 300ms ease-out;
+  }
+  @keyframes launch-orbit {
+    to {
+      transform: rotate(1turn);
+    }
+  }
+  @keyframes contact-reveal {
+    from {
+      opacity: 0;
+    }
+  }
+  @keyframes contact-breathe {
+    50% {
+      opacity: 0.55;
+    }
+  }
+  @keyframes pairing-pulse {
+    from {
+      box-shadow: 0 0 0 0 var(--accent);
+    }
+    to {
+      box-shadow: 0 0 0 6px transparent;
+    }
+  }
+  @keyframes link-confirm {
+    from {
+      clip-path: inset(0 100% 0 0);
+    }
+  }
+}
+
+#send[aria-busy="true"] svg {
+  display: none;
+}
+#send[aria-busy="true"]::before {
+  content: "";
+  width: 22px;
+  height: 6px;
+  background: radial-gradient(circle, currentColor 2px, transparent 2.5px)
+    center / 8px 6px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #send[aria-busy="true"]::before {
+    animation: contact-breathe 1.2s ease-in-out 200ms 3;
+  }
+}
+
+@media (max-width: 600px) {
+  #actions-title {
+    display: block;
+    padding-block: 6px 10px;
+    touch-action: none;
+    user-select: none;
+  }
+  #actions-title::before {
+    content: "";
+    display: block;
+    margin: 0 auto 10px;
+    width: 36px;
+    height: 4px;
+    background: currentColor;
+    opacity: 0.3;
+    border-radius: 4px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  #chat.tracking-edge {
+    translate: var(--edge-offset) 0;
+  }
+  #message-actions.tracking-sheet {
+    translate: 0 var(--sheet-offset);
+  }
+  #chat:not(.tracking-edge),
+  #message-actions:not(.tracking-sheet),
+  #reply-list li button:not(.tracking-quote) {
+    transition-property: translate, background-color, border-color;
+    transition-duration: 180ms, 100ms, 100ms;
+    transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  #reply-list li button.tracking-quote,
+  #chat.tracking-edge,
+  #message-actions.tracking-sheet {
+    transition: none;
+  }
+  #reply-list li button.tracking-quote:not(.quote-ready)::after {
+    content: "↩";
+    position: absolute;
+    left: calc(100% + 6px);
+    top: 50%;
+    transform: translateY(-50%) scale(0.78);
+    color: var(--accent);
+    opacity: 0.48;
+    font-size: 1.25rem;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  #chat #quote:not([hidden]),
+  #chat #latest:not([hidden]) {
+    animation: chat-context-in 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  #send svg {
+    transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  #send:disabled svg {
+    transform: scale(0.9) translateX(-1px);
+  }
+  #send:enabled:active svg {
+    transform: scale(0.94) translateX(2px);
+  }
+  @keyframes chat-context-in {
+    from {
+      opacity: 0.4;
+      translate: 0 5px;
+    }
+  }
+}

@@ -20,7 +20,7 @@ interface RecordSnapshot {
 type Result = { record: RecordSnapshot | null; migrated?: boolean };
 type Catalog = { rows: PackCatalogRow[]; migrated: boolean };
 type Request =
-  | { kind: "catalog" | "finish_migration" }
+  | { kind: "catalog" | "pending_ids" | "finish_migration" }
   | { kind: "get"; id: string; payload: boolean }
   | {
       kind: "replace";
@@ -148,6 +148,18 @@ export function nativePackStorage(
     current(scope);
     return committed.rows;
   }
+  async function pendingIds(scope: PackScope) {
+    current(scope);
+    const result = await request<{ ids: string[]; migrated: boolean }>(scope, {
+      kind: "pending_ids",
+    });
+    current(scope);
+    if (result.migrated) return result.ids;
+    // Only a complete import makes the native index authoritative.
+    return (await catalog(scope))
+      .filter((row) => row.pending)
+      .map((row) => row.id);
+  }
   async function get(scope: PackScope, id: string) {
     const record = await snapshot(scope, id, true);
     if (!record) return undefined;
@@ -162,6 +174,7 @@ export function nativePackStorage(
   return {
     ...legacy,
     catalog,
+    pendingIds,
     get,
     setScope(scope) {
       active = scope;
@@ -179,8 +192,8 @@ export function nativePackStorage(
       return rows;
     },
     async pending(scope) {
-      const entry = (await catalog(scope)).find((row) => row.pending);
-      const row = entry && (await get(scope, entry.id));
+      const [id] = await pendingIds(scope);
+      const row = id ? await get(scope, id) : undefined;
       return row?.pending ? [row] : [];
     },
     async update(scope, id, mutate) {

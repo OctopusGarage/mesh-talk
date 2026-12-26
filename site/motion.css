@@ -215,3 +215,136 @@
   stroke-linecap: round;
   opacity: 0;
 }
+
+@media (prefers-reduced-motion: no-preference) and (hover: hover) and (pointer: fine) {
+  .package-action .btn--primary {
+    position: relative;
+    overflow: hidden;
+  }
+  .package-action .btn--primary::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(110deg, transparent 20%, #fff8, transparent 80%);
+    transform: translateX(-110%);
+  }
+  .package-action .btn--primary:hover::after {
+    transform: translateX(110%);
+    transition: transform 520ms ease-out;
+  }
+  .hero .btn--ghost span {
+    transition: transform 180ms ease-out;
+  }
+  .hero .btn--ghost:hover span {
+    transform: translateY(3px);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .reel-strip { scroll-behavior: smooth; }
+  .window-caption:not([hidden]) { animation: caption-in 200ms cubic-bezier(.16,1,.3,1); }
+  @keyframes caption-in {
+    from { opacity:0; transform:translateY(4px); }
+  }
+  .reel-slide::before { transition:opacity 320ms ease-out; }
+  .reel-slide::after { transition:opacity 300ms ease-out; }
+  .focused-view [data-position="0"] img { transition:object-position 220ms ease-out; }
+  .scenes::before { transition:transform 240ms cubic-bezier(.16,1,.3,1); }
+  .is-ready .reel-slide {
+    transition: transform 420ms cubic-bezier(.16, 1, .3, 1), opacity 240ms ease-out;
+  }
+  .reel-strip button, .reel-bar button {
+    transition: transform 180ms ease-out, background-color 180ms ease-out, opacity 180ms ease-out;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .reel-strip button:hover {
+      opacity: 1;
+      transform: translateY(-4px);
+    }
+    .reel-slide:is([data-position="1"], [data-position="-1"]):hover {
+      opacity: .82;
+    }
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .reel.is-ready .tour-clips {
+    translate: var(--drag, 0) 0;
+    transition: translate 320ms cubic-bezier(.16, 1, .3, 1);
+  }
+  .reel.is-ready .tour-clips.dragging {
+    transition: none;
+    cursor: grabbing;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .reel::before, .reel-bar small { transition: color 420ms ease-out; }
+  .panel-focus button, .reel-tools button, .peers button { transition: background-color 220ms, border-color 220ms; }
+  .peers [data-copy] small, .resources[open] div, .section[role=tabpanel]:not([hidden]) {
+    animation: settle 260ms cubic-bezier(.16,1,.3,1);
+  }
+  @keyframes settle {
+    from { opacity: .65; transform: translateY(8px); }
+  }
+  .nav::after {
+    content: "";
+    position: absolute;
+    inset: auto 14px -1px;
+    height: 2px;
+    background: linear-gradient(90deg, var(--signal), #74bafa);
+    transform-origin: left;
+    transform: scaleX(var(--progress, 0));
+  }
+  @media (min-width: 960px) {
+    .duet .chat-window { translate: calc(-1 * var(--spread, 0%)) 0; transform: rotate(calc(-4deg * var(--tilt, 1))) rotateY(calc(9deg * var(--tilt, 1))); }
+    .duet .chat-window.dusk { translate: var(--spread, 0%) 0; transform: rotate(calc(4deg * var(--tilt, 1))) rotateY(calc(-9deg * var(--tilt, 1))); }
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .duet .chat-window { transition:transform 280ms ease-out,scale 280ms ease-out; }
+    .duet .chat-window:is(:hover,:focus-within) { transform:translateY(-5px) rotateY(0deg); z-index:2; scale:1.025; }
+    .duet:has(.chat-window:hover) .chat-window:not(:hover) { scale:.97; }
+    .chat-window:hover::after { content:""; position:absolute; inset:0; pointer-events:none; background:radial-gradient(circle at var(--x) var(--y),#fff3,transparent 50%); }
+    .package-action .btn:hover { transform:none; }
+    .package-action .btn:hover::before { transform:translateY(2px); }
+    .package-action .btn::before { transition:transform 180ms ease-out; }
+    .workflows a { transition:transform 200ms ease-out,border-color 200ms ease-out; }
+    .workflows a:hover { transform:translateY(-3px); border-color:var(--signal); }
+    .cap:hover {
+      background: radial-gradient(circle at var(--x,50%) var(--y,50%), #2960555c, transparent 180px), var(--ink-2);
+      border-color: var(--line-2);
+    }
+    .customization-link { transition: transform 200ms ease-out; }
+    .customization-link:hover { transform: scale(1.012); }
+    .hero .btn--ghost:hover { transform:translateY(-2px); }
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes connect-mark { from { opacity:.15; transform:translateY(5px); } }
+  @keyframes note-lifetime { to { transform:scaleX(0); } }
+  .hero-mark, .hero-mark circle, .hero__sub { animation: connect-mark 440ms ease-out backwards; }
+  .hero-mark circle:nth-of-type(even), .hero__sub { animation-delay:110ms; }
+  .recipient output.reading::after { animation:note-lifetime 5s linear forwards; }
+  .nav { transition:transform .24s ease-out; }
+  .nav__in { transition:min-height .24s ease-out; }
+  .nav__links > a, .pack-controls button, .appearance { transition:background-color .18s, color .18s, transform .18s; }
+
+  .btn:active,.pack-controls button:active { scale:.97; }
+  .reel-slide video:not(.awaiting-frame) {
+    transition: opacity 160ms ease-out, object-position 220ms ease-out;
+  }
+  .pack-sample strong svg { animation:connect-mark .24s ease-out; }
+  body { transition:background-color .24s, color .18s; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .workflows a, [role=tab], .faq-list summary, .package-link {
+    transition: background-color 180ms, color 180ms, border-color 180ms;
+  }
+  .workflows span:last-child, [data-stamp] svg, .appearance { transition: transform 180ms ease-out; }
+  .workflows a:is(:hover,:focus-visible) span:last-child { transform:translate(2px,-2px); }
+  [data-stamp]:is(:hover,:focus-visible) svg { transform:rotate(-9deg) translateY(-2px); }
+  .appearance:active { transform:rotate(20deg); }
+  [data-copied]::before, .copy-origin:not([hidden]) { animation:settle 180ms ease-out; }
+}

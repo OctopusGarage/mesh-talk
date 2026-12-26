@@ -22,4 +22,4 @@ The destination controls where received files are saved. It does not move earlie
 
 ## Further reference
 
-[Files and receiving](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/settings.md#receiving-and-saving-files)
+[Files and receiving](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/features/settings.md#receiving-and-saving-files)

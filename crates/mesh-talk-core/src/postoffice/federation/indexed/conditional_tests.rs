@@ -123,7 +123,7 @@ pub(super) struct PairFixture {
 pub(super) fn pair_fixture() -> PairFixture {
     pair_fixture_with_mailboxes(1)
 }
-fn pair_fixture_with_mailboxes(count: usize) -> PairFixture {
+pub(super) fn pair_fixture_with_mailboxes(count: usize) -> PairFixture {
     let (ar, a) = office(DeviceIdentity::generate());
     let (br, b) = office(DeviceIdentity::generate());
     let now = unix_now();
@@ -175,7 +175,7 @@ pub(super) async fn pair_round(pair: &PairFixture) -> Result<usize, IndexedRelay
     remote_result.unwrap()?;
     Ok(count)
 }
-fn changes(endpoint: &IndexedRelayEndpoint) -> u64 {
+pub(super) fn changes(endpoint: &IndexedRelayEndpoint) -> u64 {
     endpoint
         .office
         .state
@@ -480,4 +480,56 @@ async fn single_append_federation_reconciles_only_changed_mailboxes_after_popula
     eprintln!(
         "512 federated mailboxes (moved, changed rows, write commits) initial={initial:?} local_only={local_only:?} transfer={transfer:?} reprove={reprove:?} idle={idle:?}"
     );
+}
+
+#[tokio::test]
+async fn fresh_local_mail_gets_one_turn_without_skipping_a_blocked_fair_cursor() {
+    let pair = pair_fixture();
+    let peer = pair.server.public();
+    let office = &pair.local.office;
+    let mut events = (0..3)
+        .map(|_| opaque_event(1, &DeviceIdentity::generate(), &DeviceIdentity::generate()))
+        .collect::<Vec<_>>();
+    events.sort_by_key(|event| *event.conversation_id.as_bytes());
+    for event in &events[..2] {
+        office.state.record(event, unix_now(), None).unwrap();
+    }
+    prepare(office);
+    let mut permits: Vec<_> = (0..4)
+        .map(|_| pair.local.budget.try_admit().unwrap())
+        .collect();
+    assert!(pair_round(&pair).await.is_err());
+    // The expedited attempt failed before the normal scan could advance.
+    assert_eq!(office.state.federation_cursor(&peer), None);
+    office.state.record(&events[2], unix_now(), None).unwrap();
+    prepare(office);
+    assert!(pair_round(&pair).await.is_err());
+    assert_eq!(
+        office.state.federation_cursor(&peer),
+        Some(events[0].conversation_id)
+    );
+    drop(permits.pop());
+    assert_eq!(pair_round(&pair).await.unwrap(), 3);
+    for event in &events {
+        assert!(
+            pair.remote
+                .office
+                .durable_have(&event.conversation_id, &event.id)
+                .unwrap()
+        );
+    }
+    prepare(&pair.remote.office);
+    assert_eq!(pair_round(&pair).await.unwrap(), 0);
+    let mut ids = events
+        .iter()
+        .map(|event| event.conversation_id)
+        .collect::<Vec<_>>();
+    office.state.record(&events[2], unix_now(), None).unwrap();
+    assert!(!office.state.prioritize_local_arrival(&peer, &mut ids));
+    assert!(
+        office
+            .state
+            .prioritize_local_arrival(&DeviceIdentity::generate().public(), &mut ids)
+    );
+    assert_eq!(ids[0], events[2].conversation_id);
 }

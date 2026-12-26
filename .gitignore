@@ -118,6 +118,7 @@ docs/superpowers/
 !/docs/evals/README.md
 !/docs/evals/*-suite.json
 !/docs/evals/module-coverage.json
+!/docs/evals/mobile-pwa-evidence-coverage.json
 !/docs/evals/prompts/
 /docs/evals/prompts/*
 !/docs/evals/prompts/*.md
@@ -130,6 +131,9 @@ docs/superpowers/
 
 # Stable OS lease inodes next to managed SDK snapshots.
 .mesh-*.snapshot-lock
+
+# Local Workers runtime caches
+.wrangler/
 
 # Local Entire configuration and generated Pi extension.
 /.entire/

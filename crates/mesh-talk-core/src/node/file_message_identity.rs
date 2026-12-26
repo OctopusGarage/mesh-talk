@@ -114,11 +114,7 @@ fn decode(bundle: &Event) -> Option<Identity> {
     #[cfg(test)]
     VERIFICATION_COUNT.set(VERIFICATION_COUNT.get() + 1);
     let body = bundle.ciphertext.strip_prefix(PREFIX)?;
-    if body.len() > 8192
-        || !bundle.is_canonical()
-        || !bundle.verify_integrity()
-        || !bundle.verify_signature()
-    {
+    if body.len() > 8192 || !bundle.verify_signed_event() {
         return None;
     }
     let identity: Identity = bincode::DefaultOptions::new()
@@ -1308,6 +1304,24 @@ mod tests {
             )
             .unwrap();
         let host = account_conversation_id(&f.sender.account_id(), &f.receiver.account_id());
+        {
+            use crate::storage::database::observations::READ_GUARDS;
+            let identities = f.receiver.file_message_identities.lock().unwrap();
+            let aliases = identities.aliases(host, first).unwrap();
+            let sibling = aliases.iter().copied().find(|id| *id != first).unwrap();
+            let logical = identities.logical(host, sibling).unwrap();
+            let before = READ_GUARDS.get();
+            assert_eq!(
+                identities.recall_identity(host, sibling).unwrap(),
+                (logical, aliases)
+            );
+            assert_eq!(READ_GUARDS.get() - before, 1);
+            let foreign = ConversationId::new([99; 32]);
+            assert_eq!(
+                identities.recall_identity(foreign, sibling).unwrap(),
+                (sibling, vec![])
+            );
+        }
         f.receiver
             .received_files
             .lock()

@@ -1,6 +1,7 @@
 import { readWithDeadline } from "@/lib/readDeadline";
 import type {
   AccountGroupOperationKind,
+  ChannelHistoryPolicy,
   AccountGroupOperationStatus,
 } from "@/lib/types";
 
@@ -19,7 +20,10 @@ export interface GroupOperationTicket {
   observation: number;
   status?: AccountGroupOperationStatus;
   cancelRequested?: boolean;
+  cancelUnconfirmed?: boolean;
   deleteHistory?: boolean;
+  requestedHistory?: ChannelHistoryPolicy;
+  recallTarget?: string;
   /** A late native error proved no admission after the UI wait had ended. */
   admissionFailure?: { error: unknown };
 }
@@ -77,6 +81,8 @@ export interface GroupOperationRequest {
   kind: AccountGroupOperationKind;
   invoke: GroupOperationInvoke;
   deleteHistory?: boolean;
+  requestedHistory?: ChannelHistoryPolicy;
+  recallTarget?: string;
   /** Link payload ownership after reservation, before native mutation. */
   onReserved?: (id: string) => boolean;
   /** Complete payload presentation when definite refusal arrives after timeout. */
@@ -251,6 +257,10 @@ export function createGroupOperationCoordinator(
       return currentOutcome(ticket);
     context.update({
       ...ticket,
+      cancelUnconfirmed:
+        ticket.cancelUnconfirmed &&
+        status.phase.kind !== "cancellation_requested" &&
+        !isTerminal(status),
       status,
       stage: "observed",
       observation: token,
@@ -292,6 +302,11 @@ export function createGroupOperationCoordinator(
       if (!lease.current()) return { kind: "stale" };
       const current = ticketFor(lease, id);
       if (!current) return { kind: "stale" };
+      if (
+        !isTerminal(current.status) &&
+        current.status?.phase.kind !== "cancellation_requested"
+      )
+        context.update({ ...current, cancelUnconfirmed: true });
       return isTerminal(current.status)
         ? currentOutcome(current)
         : { kind: "unconfirmed", id, error };
@@ -424,15 +439,25 @@ export function createGroupOperationCoordinator(
     ): Promise<GroupOperationOutcome> {
       const lease = context.capture();
       if (!lease?.current()) return { kind: "stale" };
-      const existingLeave = () =>
-        request.kind === "leave_account"
-          ? unresolvedGroupLeave(
-              context.tickets(),
-              lease.accountId,
-              request.group,
+      const existingOperation = () =>
+        request.kind === "recall" && request.recallTarget
+          ? Array.from(context.tickets()).find(
+              (ticket) =>
+                ticket.account_id === lease.accountId &&
+                ticket.group === request.group &&
+                ticket.kind === "recall" &&
+                ticket.recallTarget === request.recallTarget &&
+                !ticket.admissionFailure &&
+                !isTerminal(ticket.status),
             )
-          : undefined;
-      const existing = existingLeave();
+          : request.kind === "leave_account"
+            ? unresolvedGroupLeave(
+                context.tickets(),
+                lease.accountId,
+                request.group,
+              )
+            : undefined;
+      const existing = existingOperation();
       if (existing) return currentOutcome(existing);
       let id: string;
       try {
@@ -446,8 +471,8 @@ export function createGroupOperationCoordinator(
       }
       if (!lease.current()) return { kind: "stale" };
       // Another submission or recovered native observation can reserve the same
-      // logical Leave while minting yields. Keep its original durable identity.
-      const recovered = existingLeave();
+      // logical leave or recall while minting yields. Keep its original durable identity.
+      const recovered = existingOperation();
       if (recovered) return currentOutcome(recovered);
       const ticket: GroupOperationTicket = {
         id,
@@ -457,6 +482,10 @@ export function createGroupOperationCoordinator(
         ...(request.deleteHistory === undefined
           ? {}
           : { deleteHistory: request.deleteHistory }),
+        ...(request.recallTarget ? { recallTarget: request.recallTarget } : {}),
+        ...(request.requestedHistory
+          ? { requestedHistory: request.requestedHistory }
+          : {}),
         stage: "submitting",
         observation: 0,
       };

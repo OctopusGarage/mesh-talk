@@ -59,3 +59,12 @@ it("rejects oversized input before decoding JSON", () => {
     decodeForwardedRecord(new Uint8Array(64 * 1024 * 1024 + 1)),
   ).toThrow();
 });
+it("decodes multi-megabyte originals without a recursive base64 expression", () => {
+  const value = valid();
+  const file = value.messages[0].file;
+  file.size = 9 * 1024 * 1024;
+  file.data_base64 = "AAAA".repeat(file.size / 3);
+  expect(
+    decodeForwardedRecord(bytes(value)).messages[0].file?.bytes.length,
+  ).toBe(file.size);
+});

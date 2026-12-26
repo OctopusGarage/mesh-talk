@@ -29,19 +29,37 @@ export function ClearHistoryButton({
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
   const clearConversation = useChat((s) => s.clearConversation);
 
   const confirm = async () => {
     setBusy(true);
-    const cleared = await clearConversation();
-    setBusy(false);
-    if (!cleared) return;
+    setFailed(false);
+    try {
+      if (!(await clearConversation())) {
+        setFailed(true);
+        return;
+      }
+    } catch {
+      setFailed(true);
+      return;
+    } finally {
+      setBusy(false);
+    }
     setOpen(false);
     onCleared?.();
   };
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!busy) {
+          setOpen(next);
+          setFailed(false);
+        }
+      }}
+    >
       <DialogTrigger asChild>
         {withLabel ? (
           <Button
@@ -65,15 +83,29 @@ export function ClearHistoryButton({
           </Button>
         )}
       </DialogTrigger>
-      <DialogContent className="max-w-sm" data-testid="clear-history-dialog">
+      <DialogContent
+        closeDisabled={busy}
+        aria-busy={busy}
+        className="max-w-sm max-h-[calc(100dvh-2rem)] overflow-y-auto"
+        data-testid="clear-history-dialog"
+      >
         <DialogHeader>
           <DialogTitle>{t("conversation.clearHistory")}</DialogTitle>
           <DialogDescription>
             {t("conversation.clearHistoryConfirm")}
           </DialogDescription>
         </DialogHeader>
-        <div className="flex justify-end gap-2">
-          <Button variant="ghost" onClick={() => setOpen(false)}>
+        {failed && (
+          <p role="alert" className="text-sm text-destructive">
+            {t("conversation.clearHistoryFailed")}
+          </p>
+        )}
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button
+            disabled={busy}
+            variant="ghost"
+            onClick={() => setOpen(false)}
+          >
             {t("common.cancel")}
           </Button>
           <Button

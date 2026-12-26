@@ -94,3 +94,6 @@ export const checkSavedPath = (
     owner,
     change: { kind: "check_saved", scope, id, expected, recover },
   });
+
+export const readSavedTime = (owner: string, scope: string, id: string) =>
+  run<number | null>(owner, { kind: "saved_time", scope, id });

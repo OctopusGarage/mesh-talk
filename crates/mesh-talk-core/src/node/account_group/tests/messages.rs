@@ -459,7 +459,37 @@ async fn reference_member_send_fixture(fail_receive: bool, held_cold_control: bo
                 );
             }
         }
+        // Finish the signed roster write before the first Control exchange.
+        // A concurrent first delivery turn can otherwise change its proof revision.
+        left.cached_peer_snapshot_async().await.unwrap();
     }
+    // Give all three hosts their own reactors before any scheduler starts.
+    // The test runtime owns only the cold hold and the operation assertions.
+    let [source_listener, reference_listener, external_listener]: [_; 3] =
+        listeners.try_into().unwrap();
+    use crate::node::test_support::IndependentPeerRuntime;
+    let mut source_host =
+        IndependentPeerRuntime::start_multithreaded(source.clone(), source_listener).await;
+    // Only the deliberately held cold read isolates bootstrap Wake traffic.
+    // Keep the real host, including history and inbound workers, running.
+    let (mut reference_host, wake_start) = if held_cold_control {
+        let (start, gate) = tokio::sync::oneshot::channel();
+        let host = IndependentPeerRuntime::start_multithreaded_with(
+            reference.clone(),
+            reference_listener,
+            move |node, listener| node.run_accept_loop_with_wake_gate(listener, gate),
+        )
+        .await;
+        (host, Some(start))
+    } else {
+        (
+            IndependentPeerRuntime::start_multithreaded(reference.clone(), reference_listener)
+                .await,
+            None,
+        )
+    };
+    let mut external_host =
+        IndependentPeerRuntime::start_multithreaded(external.clone(), external_listener).await;
     let cold_release = Arc::new(tokio::sync::Semaphore::new(0));
     struct ReleaseColdControl(Arc<tokio::sync::Semaphore>);
     impl Drop for ReleaseColdControl {
@@ -509,10 +539,12 @@ async fn reference_member_send_fixture(fail_receive: bool, held_cold_control: bo
             release.close();
         });
     }
-    for (target, listener) in [&source, &reference, &external].into_iter().zip(listeners) {
-        tasks.spawn(target.clone().run_accept_loop(listener));
-    }
     source.publish_account_group_access(&mut None);
+    let forward = super::message_action_reference::ColdReferenceTrace::install(&reference, &source);
+    let reverse = super::message_action_reference::ColdReferenceTrace::install(&source, &reference);
+    source_host.launch();
+    external_host.launch();
+    reference_host.launch();
     super::cold_account_control_setup(
         super::observe_account_fixture_condition(|| {
             super::has_account_group_operation_support(
@@ -524,6 +556,7 @@ async fn reference_member_send_fixture(fail_receive: bool, held_cold_control: bo
         pull_group_control(&reference, &source, addresses[0], group),
     )
     .await;
+    drop((forward, reverse));
     assert_eq!(
         reference.account_group_access(group).unwrap().role,
         AccountGroupRole::Member
@@ -535,6 +568,11 @@ async fn reference_member_send_fixture(fail_receive: bool, held_cold_control: bo
             "the actual cold response must remain held beyond the role-page budget before message admission"
         );
         *source.account_session_test_hook.lock().unwrap() = None;
+    }
+    if let Some(start) = wake_start {
+        start
+            .send(())
+            .expect("reference host must survive cold Control");
     }
     if fail_receive {
         reference
@@ -576,6 +614,10 @@ async fn reference_member_send_fixture(fail_receive: bool, held_cold_control: bo
                 )
             }
         };
+        use super::message_action_reference::OperationTrace;
+        let clock = std::time::Instant::now();
+        let reference_trace = OperationTrace::install(&reference, &source, clock);
+        let source_trace = OperationTrace::install(&source, &reference, clock);
         let admitted =
             submit().expect("a reference-only member must admit its own account message");
         assert!(admitted.committed_events.is_empty());
@@ -651,6 +693,8 @@ async fn reference_member_send_fixture(fail_receive: bool, held_cold_control: bo
         })
         .await
         .unwrap_or_else(|_| {
+            reference_trace.report("reference");
+            source_trace.report("source");
             panic_account_send_timeout(&source, &reference, &external, &account, id)
         });
         let event_id = status
@@ -704,6 +748,11 @@ async fn reference_member_send_fixture(fail_receive: bool, held_cold_control: bo
         2
     );
     tasks.shutdown().await;
+    tokio::join!(
+        reference_host.stop(),
+        source_host.stop(),
+        external_host.stop()
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

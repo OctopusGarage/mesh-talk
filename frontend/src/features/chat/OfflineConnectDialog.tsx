@@ -120,11 +120,13 @@ export function OfflineConnectDialog({
   onOpenChange,
   noNetwork = false,
   includeSharedNetwork = false,
+  onCloseAutoFocus,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   noNetwork?: boolean;
   includeSharedNetwork?: boolean;
+  onCloseAutoFocus?: (event: Event) => void;
 }) {
   const { t } = useTranslation();
   const announceFeedback = useAsyncFeedback();
@@ -143,7 +145,11 @@ export function OfflineConnectDialog({
   if (!open) return <Dialog open={open} onOpenChange={onOpenChange} />;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg" data-testid="offline-connect-dialog">
+      <DialogContent
+        onCloseAutoFocus={onCloseAutoFocus}
+        className="max-w-lg"
+        data-testid="offline-connect-dialog"
+      >
         <DialogHeader>
           <DialogTitle>
             {t(
@@ -175,6 +181,7 @@ export function OfflineConnectDialog({
               className="flex gap-2"
               onSubmit={(event) => {
                 event.preventDefault();
+                if (!endpoint.trim() || probeFeedback.busy) return;
                 void probeFeedback.run(() =>
                   diag.probeEndpoint(endpoint.trim()),
                 );
@@ -184,6 +191,7 @@ export function OfflineConnectDialog({
                 aria-label={t("offlineConnect.manualAddress")}
                 placeholder={t("offlineConnect.manualPlaceholder")}
                 value={endpoint}
+                readOnly={probeFeedback.busy}
                 onChange={(event) => {
                   setEndpoint(event.target.value);
                   probeFeedback.reset();
@@ -206,7 +214,19 @@ export function OfflineConnectDialog({
             )}
             {probeFeedback.error && (
               <p role="alert" className="break-words text-xs text-destructive">
-                {probeFeedback.error}
+                {t(
+                  /routed discovery is disabled|permission denied|not allowed|blocked/i.test(
+                    probeFeedback.error,
+                  )
+                    ? "offlineConnect.probeBlocked"
+                    : /invalid|without a port|nonzero/i.test(
+                          probeFeedback.error,
+                        )
+                      ? "offlineConnect.probeInvalid"
+                      : "offlineConnect.probeFailed",
+                )}{" "}
+                {!/invalid|without a port|nonzero/i.test(probeFeedback.error) &&
+                  probeFeedback.error}
               </p>
             )}
           </section>
@@ -282,7 +302,11 @@ export function OfflineConnectDialog({
                 icon={<Radar className="h-4 w-4" />}
                 title={t("offlineConnect.joinTitle")}
               >
-                <p>{t("offlineConnect.joinBody")}</p>
+                <p>
+                  {t("offlineConnect.joinBody", {
+                    action: t("diagnostics.rescan"),
+                  })}
+                </p>
               </Step>
               <p className="flex items-start gap-2 px-1 text-xs leading-relaxed text-muted-foreground">
                 <Cable className="mt-0.5 h-3.5 w-3.5 shrink-0 text-signal" />

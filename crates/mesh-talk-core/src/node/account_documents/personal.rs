@@ -167,6 +167,16 @@ impl super::store::AccountDocumentStore {
         meta: AccountDocumentMeta,
         control: PersonalControl,
     ) {
+        if self.restore_personal_control(meta, control) {
+            self.refresh_personal_archive_digest();
+        }
+    }
+
+    pub(super) fn restore_personal_control(
+        &mut self,
+        meta: AccountDocumentMeta,
+        control: PersonalControl,
+    ) -> bool {
         self.personal_pending.insert(control.conversation.clone());
         if let PersonalAction::Delete {
             clear_history: true,
@@ -190,21 +200,22 @@ impl super::store::AccountDocumentStore {
         }
         let affects = control.affects_archive();
         self.personal.insert(meta.key.clone(), (meta, control));
-        if affects {
-            let mut hash = Sha256::new();
-            hash.update(b"mesh-talk-personal-archive-cut-v1");
-            for (meta, control) in self
-                .personal
-                .values()
-                .filter(|(_, control)| control.affects_archive())
-            {
-                hash.update(meta.content_hash);
-                hash.update(meta.revision.to_be_bytes());
-                hash.update(meta.writer_device.as_bytes());
-                let _ = control;
-            }
-            self.personal_archive_digest = hash.finalize().into();
+        affects
+    }
+
+    pub(super) fn refresh_personal_archive_digest(&mut self) {
+        let mut hash = Sha256::new();
+        hash.update(b"mesh-talk-personal-archive-cut-v1");
+        for (meta, _) in self
+            .personal
+            .values()
+            .filter(|(_, control)| control.affects_archive())
+        {
+            hash.update(meta.content_hash);
+            hash.update(meta.revision.to_be_bytes());
+            hash.update(meta.writer_device.as_bytes());
         }
+        self.personal_archive_digest = hash.finalize().into();
     }
 }
 impl Node {

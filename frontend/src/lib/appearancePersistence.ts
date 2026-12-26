@@ -1,3 +1,4 @@
+import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
 
 type Choices = Record<string, string>;
@@ -103,3 +104,17 @@ export async function publicAppearanceReady() {
   await boot;
   await saving;
 }
+
+// Ephemeral feedback for the signed-in account only. Public startup defaults
+// and linked-device publication have separate acknowledgement boundaries.
+type AppearanceWrite =
+  | {
+      value: string;
+      state: "saving";
+    }
+  | { value: string; state: "saved" }
+  | { value: string; state: "failed"; error: string; retry: () => void };
+export const useAppearanceWrites = create<{
+  theme?: AppearanceWrite;
+  language?: AppearanceWrite;
+}>(() => ({}));

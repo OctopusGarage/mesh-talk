@@ -1,10 +1,19 @@
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { describe, it, expect, vi } from "vitest";
-import { messageSegments, mentionsName, renderWithMentions } from "./mentions";
+import {
+  mentionIndex,
+  messageSegments,
+  mentionsName,
+  renderWithMentions,
+} from "./mentions";
 
 vi.mock("@tauri-apps/plugin-opener", () => ({
   openUrl: vi.fn().mockResolvedValue(undefined),
 }));
+
+it("treats a history entry without text as a non-mention", () => {
+  expect(mentionsName(undefined, "Alice")).toBe(false);
+});
 
 describe("messageSegments", () => {
   it("splits a mention out of surrounding text", () => {
@@ -13,6 +22,16 @@ describe("messageSegments", () => {
       { text: "@alice", kind: "mention" },
       { text: " there", kind: "plain" },
     ]);
+  });
+  it("uses the longest complete roster name and leaves URLs and emails intact", () => {
+    const names = mentionIndex(["Alex", "Alex Chen", "Alex Chen Jr", "A.B"]);
+    const source = "mail@alex.org @Alex Chen Jr, @A.B https://x/@Alex";
+    const segments = messageSegments(source, names);
+    expect(
+      segments.filter((row) => row.kind === "mention").map((row) => row.text),
+    ).toEqual(["@Alex Chen Jr", "@A.B"]);
+    expect(segments.map((row) => row.text).join("")).toBe(source);
+    expect(segments[segments.length - 1]?.kind).toBe("link");
   });
   it("plain text is one plain segment", () => {
     expect(messageSegments("just text")).toEqual([
@@ -43,6 +62,16 @@ describe("messageSegments", () => {
 });
 
 describe("mentionsName", () => {
+  it("uses the longest available roster match for a shared prefix", () => {
+    const names = mentionIndex(["Alex", "Alex Chen"]);
+    expect(mentionsName("@Alex Chen!", "Alex", names)).toBe(false);
+    expect(mentionsName("@Alex Chen!", "Alex Chen", names)).toBe(true);
+    expect(mentionsName("@Alex Chen! @Alex", "Alex", names)).toBe(true);
+  });
+  it("ignores names embedded in links, preserving a separate mention", () => {
+    expect(mentionsName("https://example.com/@alice", "alice")).toBe(false);
+    expect(mentionsName("https://example.com/@bob @alice", "alice")).toBe(true);
+  });
   it("matches a whole-word mention", () => {
     expect(mentionsName("hey @alice!", "alice")).toBe(true);
   });

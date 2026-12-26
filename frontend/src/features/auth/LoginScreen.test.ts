@@ -12,6 +12,7 @@ const { authState, trayListen } = vi.hoisted(() => ({
     savedLoginPrompt: null as null | "retry" | "code",
     tryAutoLogin: vi.fn(),
     login: vi.fn(),
+    createdUsername: null as string | null,
     register: vi.fn(),
     clearError: vi.fn(),
     loading: false,
@@ -24,7 +25,9 @@ const { authState, trayListen } = vi.hoisted(() => ({
   },
 }));
 
-vi.mock("@/store/auth", () => ({ useAuth: () => authState }));
+vi.mock("@/store/auth", () => ({
+  useAuth: Object.assign(() => authState, { getState: () => authState }),
+}));
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(
     (event: string, handler: (event: { payload: string }) => void) => {
@@ -39,7 +42,29 @@ vi.mock("@/lib/api", () => ({
     update: vi.fn().mockResolvedValue(undefined),
   },
 }));
-vi.mock("./RestoreBackup", () => ({ RestoreBackup: () => null }));
+vi.mock("./RestoreBackup", () => ({
+  RestoreBackup: ({
+    onRestored,
+    onStartFresh,
+  }: {
+    onRestored: (user: string) => void;
+    onStartFresh: () => void;
+  }) =>
+    createElement(
+      "div",
+      null,
+      createElement(
+        "button",
+        { id: "fresh-test", onClick: onStartFresh },
+        "Start fresh",
+      ),
+      createElement(
+        "button",
+        { id: "restore-test", onClick: () => onRestored("restored") },
+        "Restore",
+      ),
+    ),
+}));
 vi.mock("@/features/help/HelpDialog", () => ({
   HelpDialog: ({ open }: { open?: boolean }) =>
     open ? createElement("div", { "data-testid": "login-help-dialog" }) : null,
@@ -47,10 +72,15 @@ vi.mock("@/features/help/HelpDialog", () => ({
 
 function alertText() {
   const html = renderToStaticMarkup(createElement(LoginScreen));
-  return html.match(/<p role="alert"[^>]*>(.*?)<\/p>/)?.[1] ?? null;
+  return (
+    new DOMParser()
+      .parseFromString(html, "text/html")
+      .querySelector('[role="alert"]')?.textContent ?? null
+  );
 }
 
 afterEach(async () => {
+  authState.createdUsername = null;
   authState.error = null;
   authState.savedLoginPrompt = null;
   trayListen.handlers = [];
@@ -192,6 +222,18 @@ it.each(["code", "retry"] as const)(
         " raw password ",
         undefined,
       );
+      await input("#totp", "123456");
+      await act(async () =>
+        host.querySelector<HTMLButtonElement>("#restore-test")!.click(),
+      );
+      expect(host.querySelector<HTMLInputElement>("#username")!.value).toBe(
+        "restored",
+      );
+      expect(host.querySelector<HTMLInputElement>("#password")!.value).toBe("");
+      expect(host.querySelector<HTMLInputElement>("#password")!.type).toBe(
+        "password",
+      );
+      expect(host.querySelector<HTMLInputElement>("#totp")!.value).toBe("");
     } finally {
       await act(async () => root.unmount());
       host.remove();
@@ -246,6 +288,186 @@ it("responds to tray help/about navigation, reflects brand text, and retires lat
     expect(lateStop).toHaveBeenCalledTimes(1);
   } finally {
     await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("ignores a stale device preference after a newer read and save", async () => {
+  const { settings } = await import("@/lib/api");
+  const read = vi.mocked(settings.get);
+  let settle!: (value: Awaited<ReturnType<typeof settings.get>>) => void;
+  read.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        settle = resolve;
+      }),
+  );
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  try {
+    await act(async () => root.render(createElement(LoginScreen)));
+    const stay = host.querySelector<HTMLInputElement>(
+      '[data-testid="login-stay-signed-in"]',
+    )!;
+    expect(stay.indeterminate).toBe(true);
+    await act(async () => {
+      await i18n.changeLanguage("es");
+    });
+    expect(stay.checked).toBe(true);
+    await act(async () => stay.click());
+    await act(async () =>
+      settle({ stay_signed_in: true } as Awaited<
+        ReturnType<typeof settings.get>
+      >),
+    );
+    expect(stay.checked).toBe(false);
+    expect(stay.disabled).toBe(false);
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("retries a preference load and keeps the saved preference after a rejected change", async () => {
+  const { settings } = await import("@/lib/api");
+  vi.mocked(settings.get).mockRejectedValueOnce(new Error("unreadable"));
+  vi.mocked(settings.update).mockRejectedValueOnce(new Error("unsaved"));
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  try {
+    await act(async () => root.render(createElement(LoginScreen)));
+    const alert = () =>
+      host.querySelector<HTMLButtonElement>("[role=alert] button")!;
+    const stay = host.querySelector<HTMLInputElement>(
+      "[data-testid=login-stay-signed-in]",
+    )!;
+    expect(host.textContent).toContain("unreadable");
+    await act(async () => alert().click());
+    expect(stay.checked).toBe(true);
+    await act(async () => stay.click());
+    expect(host.textContent).toContain("unsaved");
+    expect(stay.checked).toBe(true);
+    await act(async () => alert().click());
+    expect(host.textContent).not.toContain("unsaved");
+    expect(stay.disabled).toBe(false);
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("returns to manual sign-in instead of repeating a successful registration after entry failed", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  try {
+    await act(async () => root.render(createElement(LoginScreen)));
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>("#fresh-test")!.click(),
+    );
+    for (const [id, value] of [
+      ["username", "alice"],
+      ["password", "password-example"],
+    ]) {
+      const input = host.querySelector<HTMLInputElement>("#" + id)!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )!.set!.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    }
+    authState.createdUsername = "alice";
+    const submit = () =>
+      act(async () => {
+        host
+          .querySelector("form")!
+          .dispatchEvent(
+            new Event("submit", { bubbles: true, cancelable: true }),
+          );
+      });
+    await submit();
+    expect(host.textContent).toContain(i18n.t("login.createdEntryFailed"));
+    await submit();
+    expect(authState.register).toHaveBeenCalledOnce();
+    expect(authState.login).toHaveBeenCalledWith(
+      "alice",
+      "password-example",
+      undefined,
+    );
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("focuses only the rejected credential and ignores a stale preference error with managed tray navigation", async () => {
+  const { settings } = await import("@/lib/api");
+  let fail!: (e: Error) => void;
+  vi.mocked(settings.get).mockReturnValueOnce(
+    new Promise((_, reject) => {
+      fail = reject;
+    }),
+  );
+  const host = document.body.appendChild(document.createElement("div")),
+    root = createRoot(host);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const render = () =>
+    act(async () =>
+      root.render(
+        createElement<NonNullable<Parameters<typeof LoginScreen>[0]>>(
+          LoginScreen,
+          { trayManaged: true },
+        ),
+      ),
+    );
+  try {
+    authState.error = "Invalid username or password";
+    await render();
+    expect(document.activeElement?.id).toBe("password");
+    authState.error = "TOTP_REQUIRED";
+    await render();
+    expect(document.activeElement?.id).toBe("totp");
+    await act(async () => {
+      await i18n.changeLanguage("es");
+    });
+    await act(async () => fail(new Error("obsolete")));
+    expect(host.textContent).not.toContain("obsolete");
+    expect(trayListen.handlers).toHaveLength(0);
+  } finally {
+    act(() => root.unmount());
     host.remove();
     vi.unstubAllGlobals();
   }

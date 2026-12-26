@@ -51,6 +51,6 @@ Relay custody is not the same as recipient confirmation. Relays may observe rout
 
 ## Further reference
 
-[Post-office metadata privacy](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/post-office-metadata-privacy.md)
+[Post-office metadata privacy](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/network/post-office-metadata-privacy.md)
 
-[Network settings](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/settings.md)
+[Network settings](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/features/settings.md)

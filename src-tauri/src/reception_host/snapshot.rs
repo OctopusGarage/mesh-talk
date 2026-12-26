@@ -192,12 +192,21 @@ pub(crate) async fn save_reception_snapshot(
     let admission = RuntimeAdmission::capture(&app, &node, &scope.owner)?;
     let node = node.inner().clone();
     let state = state.inner().clone();
-    let path = admission
-        .with_runtime(|rt| {
-            require_scope(&node, &admission, rt, &scope)?;
-            path(&scope)
-        })
-        .await?;
+    // Staging needs only the published installation identity. Do not queue
+    // a second runtime read behind a writer just to derive a profile path.
+    // The single live admission below revalidates scope and range at commit.
+    let identity = node
+        .startup_identity(app.session(), admission.lease(), app.app_lock())?
+        .ok_or_else(stale)?;
+    if !identity.matches_reception(
+        &scope.owner,
+        &scope.account_id,
+        &scope.device_id,
+        &scope.runtime_id,
+    ) {
+        return Err(stale());
+    }
+    let path = path(&scope)?;
     let (cursor, prepared) = tokio::task::spawn_blocking(move || {
         let cursor = validated_cursor(&encoded)?;
         Ok::<_, CommandError>((

@@ -2,19 +2,6 @@
 [extend]
 useDefault = true
 
-[[allowlists]]
-description = "Paths that legitimately contain key-shaped strings (test fixtures, lockfiles, generated keys, design-doc prose/examples)."
-paths = [
-  '''Cargo\.lock''',
-  '''.*package-lock\.json''',
-  '''src-tauri/src/.*tests?\.rs''',
-  '''src-tauri/src/commands\.rs''',
-  # Design docs / specs / plans are prose with illustrative example values
-  # (hashes, ids, snippets) that trip the entropy heuristic — no real secrets.
-  '''docs/.*\.md''',
-  '''specifications/.*\.md''',
-]
-
 # These are public full-version test identities, not credentials. Keep the
 # exception tied to both exact values and the verifier example; scan other
 # values in the same file and these values in every other file normally.
@@ -22,9 +9,9 @@ paths = [
 description = "SDK signed-version fixture identities in the release verifier test"
 targetRules = ["generic-api-key"]
 condition = "AND"
-paths = ['''(^|/)src-tauri/examples/delta-artifact\.rs$''']
+paths = ['''^src-tauri/examples/delta-artifact\.rs$''']
 regexTarget = "secret"
-regexes = ['''^99\.0\.0-nightly\.42\.[12]$''']
+regexes = ['''^99\.0\.0-nightly\.42\.1$''', '''^99\.0\.0-nightly\.42\.2$''']
 
 # A Rust public-key field expression is not credential material. Keep other
 # expressions and credentials in this file, and this expression elsewhere, scanned.
@@ -32,19 +19,9 @@ regexes = ['''^99\.0\.0-nightly\.42\.[12]$''']
 description = "Public recipient key field in group-file dependency fixture"
 targetRules = ["generic-api-key"]
 condition = "AND"
-paths = ['''(^|/)crates/mesh-talk-core/src/node/group_file_authorization_tests\.rs$''']
+paths = ['''^crates/mesh-talk-core/src/node/group_file_authorization_tests\.rs$''']
 regexTarget = "secret"
 regexes = ['''^recipient\.x25519_pub$''']
-
-# Verified SHA-256 of the public SDK sender-key source, not key material.
-# Bind the exception to this exact digest, manifest path and scanner rule.
-[[allowlists]]
-description = "Public SDK source digest in the managed snapshot inventory"
-targetRules = ["generic-api-key"]
-condition = "AND"
-paths = ['''(^|/)vendor/mesh-foundation/SNAPSHOT\.json$''']
-regexTarget = "secret"
-regexes = ['''^4ec30300db3cc93d4ceffc144ccf857b9d92481848ac301f4fdc1fa18f3ea2c1$''']
 
 [[allowlists]]
 description = "RFC 5769 section 2.1 public STUN request test-vector password"
@@ -54,12 +31,34 @@ paths = ['''^crates/mesh-talk-core/src/node/call/member_media\.rs$''']
 regexTarget = "secret"
 regexes = ['''^VOkJxbRl1RmTxUk/WvJxBt$''']
 
-# Historical mocked ICE password from the member-relay lifecycle test.
 [[allowlists]]
-description = "Historical mocked ICE credential in the member-relay test"
+description = "Vitest spy on the linked input controller verification method"
+targetRules = ["linkedin-client-secret"]
+condition = "AND"
+paths = ['''^frontend/src/store/linkedView\.test\.ts$''', '''^frontend/src/features/chat/PersonalDevices\.test\.ts$''']
+regexTarget = "secret"
+regexes = ['''^verifyController$''']
+
+[[allowlists]]
+description = "Hosted post office public verification key distributed with the PWA"
 targetRules = ["generic-api-key"]
 condition = "AND"
-commits = ["15519fc7adff31e24f07081f946b88eeb2ea9762"]
-paths = ['''^frontend/src/store/groupVoice\.lifecycle\.test\.ts$''']
+paths = ['''^pwa/src/install\.ts$''']
 regexTarget = "secret"
-regexes = ['''^0123456789abcdefghijkl$''']
+regexes = ['''^0293d9ff1c4e136a03663ca823e69f4537eca368763bf1629a38c60368de29ae$''']
+
+[[allowlists]]
+description = "RFC 6455 sample WebSocket handshake nonce in the LAN HTTPS test"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^crates/mesh-talk-core/src/lan_https\.rs$''']
+regexTarget = "secret"
+regexes = ['''^dGhlIHNhbXBsZSBub25jZQ==$''']
+
+[[allowlists]]
+description = "Call acceptance matrix describes unreachable targets"
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''^docs/network-design-reference\.md$''']
+regexTarget = "secret"
+regexes = ['''^unknown/unreachable$''']

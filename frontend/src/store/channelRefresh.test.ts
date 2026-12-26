@@ -314,3 +314,43 @@ it("keeps the new conversation when an unread-free invitation disappears during 
   expect(s.read().unread).toBe(unread);
   expect(s.read().channels).toEqual([]);
 });
+
+it.each(["missing", "rejected"])(
+  "repairs one early %s group list without another event",
+  async (mode) => {
+    const s = session();
+    if (mode === "missing") s.commands.listChannels.mockResolvedValueOnce([]);
+    else s.commands.listChannels.mockRejectedValueOnce(new Error("pending"));
+    await Promise.all(
+      Array.from({ length: 20 }, () => s.refresh.request("team")),
+    );
+    expect(s.commands.listChannels).toHaveBeenCalledTimes(2);
+    expect(s.read().channels[0].channel_id).toBe("team");
+  },
+);
+
+it("stops after one missing-row repair and retires stale session work", async () => {
+  const s = session();
+  s.commands.listChannels.mockResolvedValue([]);
+  await s.refresh.request("team");
+  expect(s.commands.listChannels).toHaveBeenCalledTimes(2);
+  const next = s.refresh.request("team");
+  await vi.waitFor(() =>
+    expect(s.commands.listChannels).toHaveBeenCalledTimes(3),
+  );
+  s.relogin();
+  await next;
+  expect(s.commands.listChannels).toHaveBeenCalledTimes(3);
+});
+
+it("lets personal invalidation replace a pending missing-row repair", async () => {
+  const s = session();
+  s.commands.listChannels.mockResolvedValue([]);
+  const first = s.refresh.request("team");
+  await vi.waitFor(() =>
+    expect(s.commands.listChannels).toHaveBeenCalledOnce(),
+  );
+  await Promise.all([first, s.refresh.invalidate()]);
+  expect(s.commands.listChannels).toHaveBeenCalledTimes(2);
+  expect(s.read().channels).toEqual([]);
+});

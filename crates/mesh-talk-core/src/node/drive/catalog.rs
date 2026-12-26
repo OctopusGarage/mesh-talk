@@ -73,7 +73,7 @@ pub(super) fn list(
     trash: bool,
     shared_only: bool,
 ) -> Result<DrivePage, LogError> {
-    check_parent(c, owner, parent.clone(), "")?;
+    let trail = check_parent(c, owner, parent.clone(), "")?;
     let bytes = c.query_row(
         "SELECT (SELECT coalesce(sum(size),0) FROM drive_v1 WHERE owner=?1) +
         (SELECT coalesce(sum(size),0) FROM drive_version_v1 WHERE owner=?1)",
@@ -81,7 +81,7 @@ pub(super) fn list(
         |r| nonnegative(r, 0),
     )?;
     let mut stmt=c.prepare("SELECT id,parent,name,size,secret IS NULL,revision,modified,
-        EXISTS(SELECT 1 FROM drive_grant_v1 g WHERE g.owner=drive_v1.owner AND g.id=drive_v1.id AND g.expires>?) AS has_grant,
+        EXISTS(SELECT 1 FROM drive_grant_v1 g WHERE g.owner=drive_v1.owner AND g.id=drive_v1.id AND g.expires>? AND g.account NOT GLOB 'used:*') AS has_grant,
         (SELECT count(*) FROM drive_replica_v1 x WHERE x.owner=drive_v1.owner AND x.id=drive_v1.id)
         FROM drive_v1 WHERE owner=? AND trash=? AND (parent=? OR ? OR ?!='' OR ?7) AND (NOT ?7 OR has_grant)
         AND instr(lower(name),lower(?))>0 ORDER BY name,id LIMIT 101 OFFSET ?")?;
@@ -98,6 +98,8 @@ pub(super) fn list(
     ];
     let rows = stmt.query_map(args, |r| {
         Ok(DriveEntry {
+            sha256: None,
+            access_mask: 0,
             id: r.get(0)?,
             parent: r.get(1)?,
             name: r.get(2)?,
@@ -110,9 +112,27 @@ pub(super) fn list(
         })
     })?;
     let mut entries = rows.collect::<Result<Vec<_>, _>>()?;
-    let more = entries.len() > 100;
-    entries.truncate(100);
+    let more = crate::node::catalog::take_page(&mut entries, 100);
+    // Resolve distinct parent names for this local page only (at most 100).
+    let mut folders = std::collections::BTreeMap::new();
+    if trash || shared_only || !query.is_empty() {
+        let mut folder = c.prepare(
+            "SELECT name FROM drive_v1 WHERE owner=? AND id=? AND secret IS NULL AND trash=0",
+        )?;
+        for entry in &entries {
+            if !entry.parent.is_empty()
+                && !folders.contains_key(&entry.parent)
+                && let Some(name) = folder
+                    .query_row(params![owner, entry.parent], |r| r.get::<_, String>(0))
+                    .optional()?
+            {
+                folders.insert(entry.parent.clone(), name);
+            }
+        }
+    }
     Ok(DrivePage {
+        trail,
+        folders,
         entries,
         more,
         bytes,
@@ -138,16 +158,17 @@ pub(super) fn access(
         return Err(LogError::StaleCursor);
     }
     let mut stmt = c.prepare(
-        "SELECT account,expires FROM drive_grant_v1 WHERE owner=?1 AND id=?2 AND expires>?3
-        UNION ALL SELECT office,NULL FROM drive_replica_v1 WHERE owner=?1 AND id=?2
-        ORDER BY 1,2 LIMIT 51 OFFSET ?4",
+        "SELECT account,expires FROM (
+        SELECT account,expires FROM drive_grant_v1 WHERE owner=?1 AND id=?2 AND expires>?3
+        UNION ALL SELECT office,NULL FROM drive_replica_v1 WHERE owner=?1 AND id=?2)
+        ORDER BY account IN ('public:lan','public:reachable') DESC,
+                 (expires IS NOT NULL AND account NOT GLOB 'used:*') DESC, account,expires LIMIT 51 OFFSET ?4",
     )?;
     let args = params![owner, id, super::super::node::now_millis() as i64, offset];
     let mut access = stmt
         .query_map(args, |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<Result<Vec<_>, _>>()?;
-    let more = access.len() > 50;
-    access.truncate(50);
+    let more = crate::node::catalog::take_page(&mut access, 50);
     Ok(DrivePage {
         access,
         more,

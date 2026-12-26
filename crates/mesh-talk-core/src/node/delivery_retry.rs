@@ -1,242 +1,77 @@
-//! Runtime-local retry pacing. These hints never retire or confirm durable work.
-
-use std::{
-    collections::{HashMap, hash_map::DefaultHasher},
-    hash::{Hash, Hasher},
-    time::{Duration, Instant},
-};
+//! Local retry policy for transfers, authentication and delivery repair.
+//! Work ownership and durable completion remain with the calling node.
+use std::time::Duration;
 
 const CAPACITY: usize = 256;
 
-struct Entry<R> {
-    routes: R,
-    failures: u32,
-    next: Instant,
-    touched: Instant,
-    reservation: Option<u64>,
+pub(super) struct DeliveryPacing;
+
+impl mesh_connect::retry::RetryPolicy for DeliveryPacing {
+    const CAPACITY: usize = CAPACITY;
+    const FAILURE_CEILING: Duration = Duration::from_secs(15);
+    const PROGRESS_DELAY: Duration = Duration::from_millis(500);
+    const JITTER_MS: u32 = 250;
 }
 
-pub(super) struct RetrySchedule<K, R> {
-    entries: HashMap<K, Entry<R>>,
-    generation: u64,
-    failure_floor: Duration,
-    failure_ceiling: Duration,
-}
-
-impl<K, R> Default for RetrySchedule<K, R> {
-    fn default() -> Self {
-        Self {
-            entries: HashMap::new(),
-            generation: 0,
-            failure_floor: Duration::ZERO,
-            failure_ceiling: Duration::from_secs(15),
-        }
-    }
-}
-
-impl<K: Eq + Hash + Clone, R: Eq + Clone> RetrySchedule<K, R> {
-    pub(super) fn with_failure_ceiling(failure_ceiling: Duration) -> Self {
-        assert!(!failure_ceiling.is_zero());
-        Self {
-            failure_ceiling,
-            ..Self::default()
-        }
-    }
-    /// A recovery floor applies only after an observed remote failure, never
-    /// to a reservation or local admission/cancellation deferral.
-    pub(super) fn with_failure_bounds(floor: Duration, ceiling: Duration) -> Self {
-        assert!(!floor.is_zero() && floor <= ceiling);
-        Self {
-            failure_floor: floor,
-            ..Self::with_failure_ceiling(ceiling)
-        }
-    }
-    pub(super) fn ready(&mut self, key: &K, routes: &R, now: Instant) -> bool {
-        self.entries
-            .get(key)
-            .is_none_or(|e| e.routes != *routes || now >= e.next)
-    }
-    /// Remaining lifetime of a route-qualified hint; reading never renews it.
-    pub(super) fn remaining(&self, key: &K, routes: &R, now: Instant) -> Option<Duration> {
-        self.entries
-            .get(key)
-            .filter(|entry| entry.routes == *routes && entry.next > now)
-            .map(|entry| entry.next.duration_since(now))
-    }
-    pub(super) fn finished(&mut self, key: K, routes: R, progress: bool, now: Instant) {
-        if progress {
-            self.settled(key, routes, Duration::from_millis(500), now);
-        } else {
-            self.failed_with_ceiling(key, routes, self.failure_ceiling, now);
-        }
-    }
-
-    pub(super) fn failed_with_ceiling(
-        &mut self,
-        key: K,
-        routes: R,
-        ceiling: Duration,
-        now: Instant,
-    ) {
-        let failures = self
-            .entries
-            .get(&key)
-            .filter(|entry| entry.routes == routes)
-            .map_or(1, |entry| entry.failures.saturating_add(1));
-        let delay = Self::failure_delay(&key, failures, self.failure_floor, ceiling);
-        self.record_completion(key, routes, failures, delay, now);
-    }
-
-    /// Successful absence of work is neither progress nor a failed attempt.
-    /// Keep a finite repair deadline without turning a clean poll into a loop.
-    pub(super) fn settled(&mut self, key: K, routes: R, delay: Duration, now: Instant) {
-        self.record_completion(key, routes, 0, delay, now);
-    }
-
-    fn record_completion(
-        &mut self,
-        key: K,
-        routes: R,
-        failures: u32,
-        delay: Duration,
-        now: Instant,
-    ) {
-        if !self.entries.contains_key(&key)
-            && self.entries.len() >= CAPACITY
-            && let Some(oldest) = self
-                .entries
-                .iter()
-                .min_by_key(|(_, e)| e.touched)
-                .map(|(k, _)| k.clone())
-        {
-            self.entries.remove(&oldest);
-        }
-        self.entries.insert(
-            key,
-            Entry {
-                routes,
-                failures,
-                next: now + delay,
-                touched: now,
-                reservation: None,
-            },
-        );
-    }
-    /// Reserve before spawning cancellable work. Unexpired hints cannot be
-    /// displaced by inventory churn; callers defer admission when full.
-    pub(super) fn reserve(&mut self, key: K, routes: R, now: Instant) -> Option<(u64, Option<K>)> {
-        if !self.ready(&key, &routes, now) {
-            return None;
-        }
-        let mut evicted = None;
-        if !self.entries.contains_key(&key) && self.entries.len() >= CAPACITY {
-            let oldest = self
-                .entries
-                .iter()
-                .filter(|(_, entry)| entry.reservation.is_none() && entry.next <= now)
-                .min_by_key(|(_, entry)| entry.touched)
-                .map(|(key, _)| key.clone())?;
-            self.entries.remove(&oldest);
-            evicted = Some(oldest);
-        }
-        let failures = self
-            .entries
-            .get(&key)
-            .filter(|entry| entry.routes == routes)
-            .map_or(0, |entry| entry.failures);
-        // This counter intentionally survives clear/eviction: a late completion
-        // must never acquire a replacement reservation with the same key/routes.
-        self.generation = self.generation.checked_add(1)?;
-        let token = self.generation;
-        self.entries.insert(
-            key.clone(),
-            Entry {
-                routes,
-                failures,
-                next: now
-                    + Self::failure_delay(
-                        &key,
-                        failures.saturating_add(1),
-                        Duration::ZERO,
-                        self.failure_ceiling,
-                    ),
-                touched: now,
-                reservation: Some(token),
-            },
-        );
-        Some((token, evicted))
-    }
-
-    pub(super) fn owns(&self, key: &K, token: u64) -> bool {
-        self.entries
-            .get(key)
-            .is_some_and(|entry| entry.reservation == Some(token))
-    }
-
-    pub(super) fn forget(&mut self, key: &K) {
-        self.entries.remove(key);
-    }
-
-    /// Local admission pressure proves neither remote failure nor success.
-    /// Retain learned failures and release only this attempt's reservation.
-    pub(super) fn defer(&mut self, key: &K, token: u64, delay: Duration, now: Instant) {
-        let Some(entry) = self
-            .entries
-            .get_mut(key)
-            .filter(|entry| entry.reservation == Some(token))
-        else {
-            return;
-        };
-        entry.next = entry.next.max(now + delay);
-        entry.touched = now;
-        entry.reservation = None;
-    }
-
-    /// A clean protocol boundary clears pacing immediately, even if the phase
-    /// did not change. Failed work gets a full deadline from actual completion.
-    pub(super) fn complete(&mut self, key: &K, token: u64, clean: bool, now: Instant) {
-        let Some(entry) = self
-            .entries
-            .get_mut(key)
-            .filter(|entry| entry.reservation == Some(token))
-        else {
-            return;
-        };
-        if clean {
-            self.entries.remove(key);
-        } else {
-            entry.failures = entry.failures.saturating_add(1);
-            entry.next = now
-                + Self::failure_delay(
-                    key,
-                    entry.failures,
-                    self.failure_floor,
-                    self.failure_ceiling,
-                );
-            entry.touched = now;
-            entry.reservation = None;
-        }
-    }
-
-    fn failure_delay(key: &K, failures: u32, floor: Duration, ceiling: Duration) -> Duration {
-        let mut hasher = DefaultHasher::new();
-        key.hash(&mut hasher);
-        failures.hash(&mut hasher);
-        Duration::from_secs(1_u64 << failures.saturating_sub(1).min(63))
-            .max(floor)
-            .min(ceiling)
-            .saturating_add(Duration::from_millis(hasher.finish() % 251))
-            .min(ceiling)
-    }
-
-    pub(super) fn clear(&mut self) {
-        self.entries.clear();
-    }
-}
+pub(super) type RetrySchedule<K, R> = mesh_connect::retry::RetrySchedule<K, R, DeliveryPacing>;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
+    #[test]
+    fn retained_streaks_do_not_expand_active_admission_or_revive_old_tokens() {
+        let mut retries =
+            RetrySchedule::with_failure_bounds(Duration::from_secs(5), Duration::from_secs(5));
+        let start = Instant::now();
+        let reserve = |schedule: &mut RetrySchedule<usize, u8>, key, generation, at| {
+            schedule.reserve_preferring(key, generation, at, CAPACITY * 2, |_, _| false)
+        };
+        let (first, _) = reserve(&mut retries, 0, 1, start).unwrap();
+        retries.complete(&0, first, false, start);
+        let now = start + Duration::from_secs(6);
+        for key in 1..=CAPACITY {
+            let (token, _) = reserve(&mut retries, key, 1, now).unwrap();
+            retries.complete(&key, token, false, now);
+        }
+        assert!(reserve(&mut retries, 0, 1, now).is_none());
+        assert!(reserve(&mut retries, CAPACITY + 1, 1, now).is_none());
+        let (new, _) = reserve(&mut retries, 1, 2, now).unwrap();
+        retries.complete(&1, new, true, now);
+        let (resumed, _) = reserve(&mut retries, 0, 1, now).unwrap();
+        retries.complete(&0, first, true, now);
+        assert!(retries.owns(&0, resumed));
+        retries.complete(&0, resumed, false, now);
+        assert_eq!(retries.failure_history(&0, &1), Some((2, now)));
+        for key in CAPACITY + 1..=CAPACITY * 3 {
+            let at = now + Duration::from_secs(key as u64);
+            let (token, _) = reserve(&mut retries, key, 1, at).unwrap();
+            retries.complete(&key, token, false, at);
+        }
+        assert_eq!(retries.retained(), CAPACITY * 2);
+        assert!(!retries.previously_failed(&0, &1));
+    }
+
+    #[test]
+    fn capped_retry_spreads_keys_without_shortening_fixed_cooldowns() {
+        let cap = Duration::from_secs(60);
+        let delays = (0..32)
+            .map(|key| {
+                RetrySchedule::<u32, ()>::failure_delay(&key, 10, Duration::from_secs(3), cap)
+            })
+            .collect::<std::collections::HashSet<_>>();
+        assert!(delays.len() > 1);
+        assert!(
+            delays
+                .iter()
+                .all(|d| *d <= cap && *d >= cap - Duration::from_millis(250))
+        );
+        assert_eq!(
+            RetrySchedule::<u32, ()>::failure_delay(&7, 10, cap, cap),
+            cap
+        );
+    }
+
     #[test]
     fn hint_remaining_qualifies_routes_and_never_renews_its_original_expiry() {
         let mut hints = RetrySchedule::default();
@@ -257,7 +92,50 @@ mod tests {
             None
         );
         assert!(hints.ready(&"event", &1, now + Duration::from_secs(300)));
-        assert_eq!(hints.entries["event"].next, now + Duration::from_secs(300));
+        assert_eq!(
+            hints.status(&"event").unwrap().next,
+            now + Duration::from_secs(300)
+        );
+    }
+
+    #[test]
+    fn repeated_local_pressure_backs_off_until_progress_or_route_change() {
+        let mut retries = RetrySchedule::with_failure_ceiling(Duration::from_secs(60));
+        let mut now = Instant::now();
+        let base = Duration::from_secs(3);
+        for seconds in [3, 6, 12, 24, 48, 60, 60] {
+            retries.pause_ready("peer", 1, base, now);
+            assert_eq!(
+                retries.remaining(&"peer", &1, now),
+                Some(Duration::from_secs(seconds))
+            );
+            assert!(!retries.previously_failed(&"peer", &1));
+            now += Duration::from_secs(seconds);
+        }
+        retries.pause_ready("peer", 2, base, now);
+        assert_eq!(retries.remaining(&"peer", &2, now), Some(base));
+        retries.finished("peer", 2, true, now);
+        now += base;
+        retries.pause_ready("peer", 2, base, now);
+        assert_eq!(retries.remaining(&"peer", &2, now), Some(base));
+    }
+
+    #[test]
+    fn pressure_pause_does_not_slide_or_erase_route_failures() {
+        let mut retries = RetrySchedule::default();
+        let now = Instant::now();
+        let delay = Duration::from_secs(3);
+        retries.finished("peer", 1, false, now);
+        let ready = now + delay;
+        retries.pause_ready("peer", 1, delay, ready);
+        retries.pause_ready("peer", 1, delay, ready + Duration::from_secs(1));
+        assert_eq!(retries.status(&"peer").unwrap().failures, 1);
+        assert_eq!(retries.remaining(&"peer", &1, ready), Some(delay));
+        assert!(retries.ready(&"peer", &2, ready));
+        assert!(retries.ready(&"peer", &1, ready + delay));
+        let (token, _) = retries.reserve("other", 1, ready).unwrap();
+        retries.pause_ready("other", 1, delay, ready + delay);
+        assert!(retries.owns(&"other", token));
     }
 
     #[test]
@@ -269,18 +147,18 @@ mod tests {
             now += Duration::from_secs(20);
         }
         let token = retries.reserve("peer", 1, now).unwrap().0;
-        let deadline = retries.entries["peer"].next;
-        let failures = retries.entries["peer"].failures;
+        let deadline = retries.status(&"peer").unwrap().next;
+        let failures = retries.status(&"peer").unwrap().failures;
         retries.defer(&"peer", token, Duration::from_secs(5), now);
-        assert_eq!(retries.entries["peer"].failures, failures);
-        assert_eq!(retries.entries["peer"].next, deadline);
-        assert_eq!(retries.entries["peer"].reservation, None);
+        assert_eq!(retries.status(&"peer").unwrap().failures, failures);
+        assert_eq!(retries.status(&"peer").unwrap().next, deadline);
+        assert!(!retries.status(&"peer").unwrap().reserved);
         assert!(!retries.ready(&"peer", &1, now + Duration::from_secs(10)));
         assert!(retries.ready(&"peer", &2, now));
         let replacement = retries.reserve("peer", 2, now).unwrap().0;
         retries.defer(&"peer", token, Duration::from_secs(300), now);
-        assert_eq!(retries.entries["peer"].reservation, Some(replacement));
-        assert_eq!(retries.entries["peer"].failures, 0);
+        assert!(retries.owns(&"peer", replacement));
+        assert_eq!(retries.status(&"peer").unwrap().failures, 0);
         retries.clear();
         let fresh = retries.reserve("peer", 2, now).unwrap().0;
         retries.defer(&"peer", replacement, Duration::from_secs(300), now);
@@ -294,7 +172,7 @@ mod tests {
         let token = retries.reserve("peer", 1, now).unwrap().0;
         let completed = now + Duration::from_secs(2);
         retries.defer(&"peer", token, Duration::from_secs(5), completed);
-        assert_eq!(retries.entries["peer"].failures, 0);
+        assert_eq!(retries.status(&"peer").unwrap().failures, 0);
         assert!(!retries.ready(&"peer", &1, completed + Duration::from_secs(4)));
         assert!(retries.ready(&"peer", &1, completed + Duration::from_secs(5)));
         retries.defer(&"peer", token, Duration::from_secs(300), completed);
@@ -328,12 +206,12 @@ mod tests {
         let now = Instant::now();
         let token = retries.reserve("file", 1, now).unwrap().0;
         assert!(!retries.ready(&"file", &1, now + Duration::from_millis(900)));
-        assert_eq!(retries.entries["file"].failures, 0);
+        assert_eq!(retries.status(&"file").unwrap().failures, 0);
         let completed = now + Duration::from_secs(20);
         retries.complete(&"file", token, false, completed);
-        assert_eq!(retries.entries["file"].failures, 1);
+        assert_eq!(retries.status(&"file").unwrap().failures, 1);
         retries.complete(&"file", token, false, completed + Duration::from_secs(1));
-        assert_eq!(retries.entries["file"].failures, 1);
+        assert_eq!(retries.status(&"file").unwrap().failures, 1);
         assert!(!retries.ready(&"file", &1, completed + Duration::from_millis(900)));
         assert!(retries.ready(&"file", &1, completed + Duration::from_millis(1250)));
     }
@@ -346,7 +224,7 @@ mod tests {
             let token = retries.reserve("chunks", 1, now).unwrap().0;
             retries.complete(&"chunks", token, true, now);
             assert!(retries.ready(&"chunks", &1, now));
-            assert!(retries.entries.is_empty());
+            assert_eq!(retries.retained(), 0);
         }
     }
 
@@ -357,13 +235,13 @@ mod tests {
         let first = retries.reserve("file", 1, now).unwrap().0;
         let replacement = retries.reserve("file", 2, now).unwrap().0;
         retries.complete(&"file", first, false, now);
-        assert_eq!(retries.entries["file"].reservation, Some(replacement));
-        assert_eq!(retries.entries["file"].failures, 0);
+        assert!(retries.owns(&"file", replacement));
+        assert_eq!(retries.status(&"file").unwrap().failures, 0);
         retries.clear();
         let fresh = retries.reserve("file", 1, now).unwrap().0;
         assert_ne!(first, fresh);
         retries.complete(&"file", first, true, now);
-        assert_eq!(retries.entries["file"].reservation, Some(fresh));
+        assert!(retries.owns(&"file", fresh));
     }
 
     #[test]
@@ -378,7 +256,7 @@ mod tests {
                 .reserve(CAPACITY, 1, now + Duration::from_secs(20))
                 .is_none()
         );
-        assert_eq!(retries.entries.len(), CAPACITY);
+        assert_eq!(retries.retained(), CAPACITY);
     }
 
     #[test]
@@ -394,7 +272,7 @@ mod tests {
         for key in CAPACITY..CAPACITY * 2 {
             assert!(retries.reserve(key, 1, now).is_none());
         }
-        assert_eq!(retries.entries.len(), CAPACITY);
+        assert_eq!(retries.retained(), CAPACITY);
         for key in 0..CAPACITY {
             assert!(!retries.ready(&key, &1, now));
         }
@@ -403,7 +281,7 @@ mod tests {
                 .reserve(CAPACITY, 1, now + Duration::from_secs(2))
                 .is_some()
         );
-        assert_eq!(retries.entries.len(), CAPACITY);
+        assert_eq!(retries.retained(), CAPACITY);
     }
 
     #[test]
@@ -443,6 +321,6 @@ mod tests {
         for peer in 0..400 {
             retries.finished(peer, 1, false, now);
         }
-        assert_eq!(retries.entries.len(), CAPACITY);
+        assert_eq!(retries.retained(), CAPACITY);
     }
 }

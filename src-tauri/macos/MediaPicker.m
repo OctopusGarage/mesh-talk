@@ -5,6 +5,8 @@
 #import <Photos/Photos.h>
 #import <PhotosUI/PhotosUI.h>
 
+extern void mesh_prepare_permission_guide(int kind);
+
 typedef void (*Reply)(void *, const char *);
 static const unsigned long long budget = 2ULL << 30;
 
@@ -631,6 +633,20 @@ static MTMediaPicker *active API_AVAILABLE(macos(10.15));
   label.frame = NSMakeRect(20, size.height / 2 - 24, size.width - 40, 48);
   [self.scroll.documentView addSubview:label];
 }
+- (void)managePhotos:(id)sender {
+  NSURL *url = [NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Photos"];
+  if (![NSWorkspace.sharedWorkspace openURL:url]) return;
+  mesh_prepare_permission_guide(7);
+  NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+  [center removeObserver:self name:NSApplicationDidBecomeActiveNotification object:NSApp];
+  [center addObserver:self selector:@selector(returnFromPhotos:)
+                 name:NSApplicationDidBecomeActiveNotification object:NSApp];
+}
+- (void)returnFromPhotos:(NSNotification *)note {
+  [NSNotificationCenter.defaultCenter removeObserver:self name:note.name object:NSApp];
+  if (self.reply && self.scroll && self.sheet.isVisible && !self.filter.enabled)
+    [self reload:nil];
+}
 - (NSUInteger)resetGrid {
   NSUInteger generation = ++self.generation;
   [self.loader cancelAllOperations];
@@ -651,8 +667,17 @@ static MTMediaPicker *active API_AVAILABLE(macos(10.15));
         status != PHAuthorizationStatusLimited) {
       owner.filter.enabled = NO;
       [owner message:@"restricted"];
+      if (status == PHAuthorizationStatusDenied) {
+        NSSize size = owner.scroll.contentSize;
+        NSButton *button = [NSButton buttonWithTitle:[owner.labels[@"photos"] stringByAppendingString:@" ↗"]
+            target:owner action:@selector(managePhotos:)];
+        [button sizeToFit];
+        [button setFrameOrigin:NSMakePoint((size.width-button.frame.size.width)/2,size.height/2-60)];
+        [owner.scroll.documentView addSubview:button];
+      }
       return;
     }
+    owner.filter.enabled = YES;
     [owner message:@"loading"];
     [owner.loader addOperationWithBlock:^{
       PHFetchOptions *options = recentOptions(photos, segment);

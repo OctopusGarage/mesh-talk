@@ -138,9 +138,12 @@ export function AppIconMarketplace({ busy, onApply }: Props) {
       ref={panel}
       className="space-y-2 border-t bg-muted/25 px-4 py-3 text-xs"
     >
-      {!selected && (
-        <MarketplaceSourceControls browser={browser} disabled={busy} />
-      )}
+      <div hidden={!!selected}>
+        <MarketplaceSourceControls
+          browser={browser}
+          disabled={busy || !!selected}
+        />
+      </div>
       {!selected && <MarketplaceSourceStatus browser={browser} />}
       {failed ? (
         <div className="flex items-center gap-2">
@@ -149,6 +152,7 @@ export function AppIconMarketplace({ busy, onApply }: Props) {
             className={button}
             type="button"
             onClick={() => {
+              back.current?.focus({ preventScroll: true });
               setFailedSelection(undefined);
               setAttempt(attempt + 1);
             }}
@@ -261,7 +265,7 @@ export function AppIconMarketplace({ busy, onApply }: Props) {
                   alt=""
                 />
                 <span className="max-w-full break-words leading-4">
-                  {label}
+                  {t("settings.appIconMarketplaceApply", { name: label })}
                 </span>
               </button>
             ),

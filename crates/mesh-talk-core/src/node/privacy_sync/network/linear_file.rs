@@ -179,18 +179,7 @@ impl GuardedSyncStore<'_> {
             || self
                 .node
                 .recipient_expired(&row.plaintext, row_id, row.wall_clock)
-            || self
-                .node
-                .recalls
-                .lock()
-                .expect("recall lock")
-                .contains(row.conversation, row_id)?
-            || self
-                .node
-                .account_suppression
-                .lock()
-                .expect("suppression lock")
-                .contains(row.conversation, row_id)?
+            || self.node.file_offer_withdrawn(row.conversation, row_id)?
         {
             return Ok(Source::Fallback);
         }
@@ -271,18 +260,7 @@ impl GuardedSyncStore<'_> {
         self.validate_view(&g.file)?;
         if g.expires.is_some_and(|(deadline, wall)| {
             self.node.recipient_metadata_expired(deadline, g.row, wall)
-        }) || self
-            .node
-            .recalls
-            .lock()
-            .expect("recall lock")
-            .contains(g.host, g.row)?
-            || self
-                .node
-                .account_suppression
-                .lock()
-                .expect("suppression lock")
-                .contains(g.host, g.row)?
+        }) || self.node.file_offer_withdrawn(g.host, g.row)?
             || self
                 .node
                 .delivery

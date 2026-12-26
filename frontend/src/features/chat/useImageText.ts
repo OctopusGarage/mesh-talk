@@ -178,3 +178,26 @@ export function selectedImageText() {
     )
     .join("");
 }
+
+// Menu focus can hide the native selection in WebKit. Snapshot its geometry
+// once in image coordinates so the overlay follows the transformed preview.
+export function imageMenuSelection(surface: HTMLElement | null) {
+  const text = selectedImageText();
+  const layer = surface?.querySelector("[data-image-text]");
+  if (!text || !layer) return;
+  const range = window.getSelection()!.getRangeAt(0);
+  if (!layer.contains(range.commonAncestorContainer)) return;
+  const box = layer.getBoundingClientRect();
+  const marks =
+    box.width && box.height
+      ? Array.from(range.getClientRects())
+          .filter((r) => r.width && r.height)
+          .map((r) => ({
+            left: ((r.left - box.left) / box.width) * 100 + "%",
+            top: ((r.top - box.top) / box.height) * 100 + "%",
+            width: (r.width / box.width) * 100 + "%",
+            height: (r.height / box.height) * 100 + "%",
+          }))
+      : [];
+  return { text, marks };
+}

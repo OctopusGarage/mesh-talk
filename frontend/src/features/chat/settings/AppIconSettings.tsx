@@ -206,7 +206,7 @@ export function AppIconSettings({
               {t("settings.appIconMarketplaceOpen")}
             </button>
             <label
-              className={`${buttonClass} cursor-pointer focus-within:ring-2 focus-within:ring-ring`}
+              className={`${buttonClass} cursor-pointer has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring`}
             >
               <Upload aria-hidden="true" className="size-3.5" />
               {t("settings.appIconImport")}

@@ -69,7 +69,7 @@
       const current = details.animate(
         [{ height: `${from}px` }, { height: `${to}px` }],
         {
-          duration: intendedOpen ? 270 : 190,
+          duration: intendedOpen ? 280 : 240,
           easing: "cubic-bezier(0.2, 0.7, 0.2, 1)",
         },
       );

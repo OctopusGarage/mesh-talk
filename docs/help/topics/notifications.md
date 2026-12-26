@@ -17,11 +17,21 @@ Disabling notifications retains the saved preview preference while making it ina
 
 In **Notifications & calls**, turn **Message sound** on or off independently of
 previews and call ringtones. It plays when the app is in the background and
-a message qualifies for a notification. Choose Chime (the default), Droplet,
-Woodblock, Glass, Bloom or Pulse and press **Preview** to listen. Selecting
+a message qualifies for a notification. Press **Preview** to hear the selected sound.
+
+- **Mesh Original** starts with Relay. Group mentions, successful linking and
+  failed sends or pairing have distinct cues. Optional send and file save sounds
+  start off. The send cue confirms local acceptance only. Check delivery status
+  separately.
+- **Quiet** starts with Felt, halves message volume and silences action sounds.
+- **Classic** starts with Chime and uses the same tone for mentions and messages.
+  Existing accounts keep their saved sound and start with this profile.
+
+Choose Prism for a brighter alert or pick any other built-in tone. Switching
+profiles keeps an imported clip. Selecting
 a built-in tone replaces the local copy of any imported sound. Use **Choose sound** to import a local
 MP3 or WAV up to 512 KiB and 10 seconds long. **Preview** plays up to the first
-three seconds. **Use default** removes your custom sound. This device keeps
+three seconds. **Use default** restores the current profile’s tone. This device keeps
 your choice for the signed-in account even if you move the original file.
 
 ## Mute a group
@@ -45,4 +55,4 @@ See [Privacy controls](privacy.md) to separate local screen protection from netw
 
 ## Further reference
 
-[Device privacy and notifications](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/privacy-controls.md)
+[Device privacy and notifications](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/features/privacy-controls.md)

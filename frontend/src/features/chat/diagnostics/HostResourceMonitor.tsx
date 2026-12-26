@@ -1,3 +1,4 @@
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -19,18 +20,20 @@ const DISCLOSURE_CLASS =
 
 export function HostResourceMonitor() {
   const { t } = useTranslation();
-  const [enabled, setEnabled] = useState(false);
+  const [mode, setMode] = useState<"idle" | "active" | "unavailable">("idle");
+  const enabled = mode === "active";
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="min-w-0 flex-1 basis-52 text-xs leading-relaxed text-muted-foreground">
-          {t("diagnostics.resources.description")}
+          {t("diagnostics.resources.description")}{" "}
+          {t("diagnostics.samplingInterval")}
         </p>
         <Button
           size="sm"
           variant="outline"
           aria-pressed={enabled}
-          onClick={() => setEnabled((active) => !active)}
+          onClick={() => setMode(enabled ? "idle" : "active")}
         >
           {t(
             enabled
@@ -39,12 +42,21 @@ export function HostResourceMonitor() {
           )}
         </Button>
       </div>
-      {enabled && <HostResourceReadings />}
+      {mode === "unavailable" && (
+        <p role="status">{t("diagnostics.resources.unavailable")}</p>
+      )}
+      {enabled && (
+        <HostResourceReadings onUnavailable={() => setMode("unavailable")} />
+      )}
     </>
   );
 }
 
-function HostResourceReadings() {
+function HostResourceReadings({
+  onUnavailable,
+}: {
+  onUnavailable: () => void;
+}) {
   const { t, i18n } = useTranslation();
   const [processDetailsOpen, setProcessDetailsOpen] = useState(false);
   const [messageDetailsOpen, setMessageDetailsOpen] = useState(false);
@@ -71,7 +83,7 @@ function HostResourceReadings() {
   const [sample, setSample] = useState<HostResourceSample>();
   const [interval, setIntervalReading] = useState<IntervalReading>();
   const [memoryPeak, setMemoryPeak] = useState<number | null>(null);
-  const [unavailable, setUnavailable] = useState(false);
+
   const clear = () => {
     previous.current = null;
     setSample(undefined);
@@ -97,11 +109,10 @@ function HostResourceReadings() {
   const reset = () => {
     if (!lease.current) return;
     release(lease);
-    clear();
-    setUnavailable(true);
+    onUnavailable();
   };
   useSerialPoll(
-    !unavailable,
+    true,
     SAMPLE_INTERVAL_MS,
     async () => {
       const ticket: Promise<number | null> = (lease.current ??=
@@ -131,8 +142,7 @@ function HostResourceReadings() {
     },
     reset,
   );
-  if (unavailable)
-    return <p role="status">{t("diagnostics.resources.unavailable")}</p>;
+
   if (!sample) return <p role="status">{t("common.loading")}</p>;
   const size = (value: number | null) => {
     if (value === null) return "—";
@@ -195,11 +205,11 @@ function HostResourceReadings() {
         className="rounded-lg border border-border/65 text-xs"
         onToggle={(event) => setProcessDetailsOpen(event.currentTarget.open)}
       >
-        <summary className={DISCLOSURE_CLASS}>
+        <DisclosureSummary className={DISCLOSURE_CLASS}>
           {t("diagnostics.resources.processDetails", {
             count: sample.processes.length,
           })}
-        </summary>
+        </DisclosureSummary>
         {processDetailsOpen && (
           <ul className="grid gap-1.5 border-t border-border/65 px-3 py-2 tabular-nums">
             {sample.processes.map((process, index) => (
@@ -229,9 +239,9 @@ function HostResourceReadings() {
           className="rounded-lg border border-border/65 text-xs"
           onToggle={(event) => setMessageDetailsOpen(event.currentTarget.open)}
         >
-          <summary className={DISCLOSURE_CLASS}>
+          <DisclosureSummary className={DISCLOSURE_CLASS}>
             {t("diagnostics.resources.messages.title")}
-          </summary>
+          </DisclosureSummary>
           {messageDetailsOpen && (
             <MessageReadings
               metrics={sample.messages}
@@ -341,7 +351,12 @@ function MessageReadings({
   return (
     <div className="grid gap-2.5 border-t border-border/65 bg-muted/20 p-2.5">
       {group("delivery")}
-      <div className="overflow-x-auto rounded-lg border border-border/65 bg-background/50 px-3 py-2">
+      <div
+        tabIndex={0}
+        role="region"
+        aria-label={t("diagnostics.resources.messages.received")}
+        className="overflow-x-auto rounded-lg border border-border/65 bg-background/50 px-3 py-2"
+      >
         <table className="w-full text-left tabular-nums [&_td]:py-1 [&_th]:pr-2 [&_tbody_tr]:border-t [&_tbody_tr]:border-border/55">
           <caption className="mb-1.5 text-left font-medium">
             {t("diagnostics.resources.messages.received")}
@@ -406,6 +421,8 @@ function MetricGroup({
   );
 }
 
+// The host expires a ticket five seconds after its last sample. Retiring
+// the local ticket stops renewal even when the stop IPC cannot be delivered.
 function release(lease: { current: Promise<number | null> | null }) {
   const ticket = lease.current;
   lease.current = null;

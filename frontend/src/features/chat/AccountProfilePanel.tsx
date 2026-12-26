@@ -1,3 +1,4 @@
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { PersonalStatus } from "./PersonalStatus";
 import { useAccountProfiles } from "@/store/accountProfiles";
 import { useEffect, useId, useRef, useState } from "react";
@@ -271,9 +272,9 @@ export function AccountProfilePanel({
         </>
       )}
       <details className="text-sm">
-        <summary className="cursor-pointer py-1 font-medium">
+        <DisclosureSummary className="cursor-pointer py-1 font-medium">
           {t("accountProfile.accountId")}
-        </summary>
+        </DisclosureSummary>
         <div className="mt-2 space-y-2">
           <p className="select-text break-all font-mono text-xs">{accountId}</p>
           <div className="w-fit rounded-md bg-white p-3">

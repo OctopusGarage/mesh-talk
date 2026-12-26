@@ -74,6 +74,8 @@ fn inherited_service_directory_does_not_capture_participant_output() {
 #[test]
 fn managed_post_office_readiness_omits_identity_and_endpoints() {
     let dir = tempfile::tempdir().unwrap();
+    let request = dir.path().join("relay-activity.once");
+    std::fs::write(&request, []).unwrap();
     let child = command(dir.path(), &[])
         .env("MESH_TALK_SERVICE_LOG_DIR", dir.path())
         .env_remove("MESH_TALK_TRACE_WORK")
@@ -101,6 +103,8 @@ fn managed_post_office_readiness_omits_identity_and_endpoints() {
                     .is_ok()
             );
             assert_eq!(fields, "level=INFO operation=service_start state=listening");
+            assert!(!request.exists());
+            assert!(!text.contains("relay_activity") && !text.contains("relay_storage"));
             assert!(!text.contains("listening on tcp/"));
             break;
         }
@@ -247,7 +251,7 @@ async fn ordinary_exchange(root: &Path, relay: &DeviceIdentity, port: u16) {
 }
 #[tokio::test]
 async fn all_dedicated_modes_use_indexed_storage_and_join_shutdown_before_releasing_lease() {
-    for mode in ["plain", "bridge", "gateway", "pinned", "network"] {
+    for mode in ["plain", "bridge", "seed", "pinned", "network"] {
         let root = tempfile::tempdir().unwrap();
         let profile = root.path().join("relay");
         std::fs::create_dir(&profile).unwrap();
@@ -255,14 +259,10 @@ async fn all_dedicated_modes_use_indexed_storage_and_join_shutdown_before_releas
         let mut extras = Vec::new();
         match mode {
             "bridge" => extras.push("--bridge".into()),
-            "gateway" => extras.extend([
+            "seed" => extras.extend([
                 "--bridge".into(),
-                "--bridge-peer".into(),
-                "127.0.0.1:1".into(),
-                "--bridge-peer-id".into(),
-                DeviceIdentity::generate().user_id(),
-                "--bridge-proxy-port".into(),
-                "0".into(),
+                "--federation-peer".into(),
+                format!("{}@127.0.0.1:1", DeviceIdentity::generate().user_id()),
             ]),
             "pinned" => {
                 let config = root.path().join("federation.conf");

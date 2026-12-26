@@ -111,6 +111,20 @@ export function usePackMarketplaces(
   };
 }
 
+export interface SourceDraft {
+  link: string;
+  editing?: MarketplaceSource;
+  preview?: {
+    source: MarketplaceSource;
+    entries: CatalogEntry[];
+    current: () => boolean;
+    replacing?: MarketplaceSource;
+  };
+}
+export const MarketplaceDrafts = createContext<Map<string, SourceDraft> | null>(
+  null,
+);
+
 export const MarketplaceSourceFilter = createContext<
   readonly [string, (id: string) => void] | null
 >(null);

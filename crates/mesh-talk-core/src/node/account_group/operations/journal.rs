@@ -186,6 +186,8 @@ pub(in crate::node) struct OperationJournal {
     // Derived from retained source terminal records; never a second job journal.
     fanout_groups: BTreeMap<[u8; 32], u64>,
     fanout_order: BTreeMap<u64, [u8; 32]>,
+    // Scheduling hints only. Journal replay and remote lookups never create them.
+    live_requests: std::collections::VecDeque<(AccountGroupOperationId, std::time::Instant)>,
     // Latest exact source Text/Sticker effect per group; rebuilt on replay.
     fanout_messages: BTreeMap<[u8; 32], (u64, EventId)>,
     records: usize,
@@ -584,6 +586,7 @@ impl OperationJournal {
             legacy_publication_after: None,
             fanout_groups: BTreeMap::new(),
             fanout_order: BTreeMap::new(),
+            live_requests: Default::default(),
             fanout_messages: BTreeMap::new(),
             records: rows.len(),
             bytes: 22,
@@ -1188,6 +1191,45 @@ impl OperationJournal {
             entries: vec![entry],
         })
     }
+    pub(super) fn put_local_request(&mut self, entry: Entry) -> Result<(), LogError> {
+        let id = entry.reference.id;
+        let live = matches!(
+            entry.reference.kind,
+            AccountGroupOperationKind::Text | AccountGroupOperationKind::Sticker
+        ) && entry.reference.executor.device == self.device;
+        self.put(entry)?;
+        if live {
+            if self.live_requests.len() == MAX_PENDING {
+                self.live_requests.pop_front();
+            }
+            self.live_requests.push_back((
+                id,
+                std::time::Instant::now() + std::time::Duration::from_secs(15),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn take_live_fanout(
+        &mut self,
+        group: ConversationId,
+        event: EventId,
+    ) -> Option<std::time::Instant> {
+        let now = std::time::Instant::now();
+        self.live_requests.retain(|(_, deadline)| *deadline > now);
+        let index = self.live_requests.iter().position(|(id, _)| {
+            self.entries.get(id).is_some_and(|entry| {
+                entry.source
+                    && entry.reference.group == group
+                    && entry.status.phase == AccountGroupOperationPhase::Committed
+                    && entry.status.primary_event == Some(event)
+            })
+        })?;
+        self.live_requests
+            .remove(index)
+            .map(|(_, deadline)| deadline)
+    }
+
     pub(super) fn put(&mut self, mut entry: Entry) -> Result<(), LogError> {
         self.validate(&entry)?;
         let old = self.entries.get(&entry.reference.id);
@@ -2426,10 +2468,14 @@ mod tests {
                 .unwrap();
             {
                 let mut journal = node.group_operations.lock().unwrap();
-                journal.put(entry.clone()).unwrap();
+                journal.put_local_request(entry.clone()).unwrap();
+                assert!(journal.take_live_fanout(group, effect.id).is_none());
                 journal
                     .complete(&entry.reference, std::slice::from_ref(&effect))
                     .unwrap();
+                assert!(journal.take_live_fanout(group, parent).is_none());
+                assert!(journal.take_live_fanout(group, effect.id).is_some());
+                assert!(journal.take_live_fanout(group, effect.id).is_none());
             }
             parent = effect.id;
             latest = Some(effect.id);
@@ -2460,6 +2506,7 @@ mod tests {
         drop(node);
         let reopened =
             OperationJournal::open(dir.path(), "pw", account.public().ed25519_pub, public).unwrap();
+        assert!(reopened.live_requests.is_empty());
         assert_eq!(
             reopened
                 .fanout_messages

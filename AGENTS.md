@@ -15,8 +15,8 @@ future work.
   clearing the WebView. Use those answers when selecting implementation and tests.
 
 - For new events, subscriptions, timers and polling changes, consult the
-  [event-driven design guide](docs/event-driven-design.md) and
-  [scheduled work guide](docs/scheduled-work.md) before editing.
+  [event-driven design guide](docs/architecture/event-driven-design.md) and
+  [scheduled work guide](docs/architecture/scheduled-work.md) before editing.
 
 - For background work, synchronization, storage, caching or UI-state changes, read
   [performance requirements](docs/performance-requirements.md). Identify the work
@@ -27,7 +27,7 @@ future work.
   rules when a confirmed defect reveals a new pattern.
   Apply the [headless post-office checklist](docs/performance-requirements.md#headless-post-office-nodes)
   to relay changes and register background work with the
-  [existing event or scheduling owner](docs/event-driven-design.md#register-relay-work-with-its-owner).
+  [existing event or scheduling owner](docs/architecture/event-driven-design.md#register-relay-work-with-its-owner).
 
 - Before implementing, refactoring, fixing or reviewing code, read the
   [AI coding reliability guide](docs/ai-coding-reliability.md), select the rules
@@ -44,7 +44,7 @@ future work.
 - Before adding or changing a log statement, diagnostic event or support export,
   consult the [operational logging contract](docs/ARCHITECTURE.md#operational-logging-and-diagnostic-exports).
   Check which host receives the record and which fields it may retain or export.
-  For SDK instrumentation, also consult [Receiving SDK diagnostics](docs/sdk-business-boundary.md#receiving-sdk-diagnostics).
+  For SDK instrumentation, also consult [Receiving SDK diagnostics](docs/architecture/sdk-business-boundary.md#receiving-sdk-diagnostics).
 
 ## Project Structure & Module Organization
 
@@ -114,7 +114,7 @@ TEST_PACKAGE=mesh-talk-core TEST_FILTER=node::account_sync` selects Rust unit
 
 ## Domain Language
 
-- `CONTEXT.md` is the canonical domain glossary. `docs/domain-design.md` indexes
+- `GLOSSARY.md` is the canonical domain glossary. `docs/architecture/domain-design.md` indexes
   the modeling references and defines DDD vocabulary and naming translations.
 - Distinguish local users, accounts and devices; desktop, transport and ratchet
   sessions; discovery, presence, custody, recipient delivery and read state.
@@ -126,10 +126,10 @@ TEST_PACKAGE=mesh-talk-core TEST_FILTER=node::account_sync` selects Rust unit
 ## Architecture & Components
 
 - Before adding a send, sync or retrieval path, select its audience, entry point and
-  completion evidence in the [communication channel guide](docs/communication-channels.md).
+  completion evidence in the [communication channel guide](docs/architecture/communication-channels.md).
 - For changes to shared communication, crypto, replication or storage mechanisms, apply the
-  [SDK ownership decision](docs/sdk-business-boundary.md#choosing-an-owner-for-new-or-changed-mechanisms).
-- Before adding business logic, consult [module ownership and reuse](docs/module-boundaries.md),
+  [SDK ownership decision](docs/architecture/sdk-business-boundary.md#choosing-an-owner-for-new-or-changed-mechanisms).
+- Before adding business logic, consult [module ownership and reuse](docs/architecture/module-boundaries.md),
   inspect the owning module and its callers, and extend its existing implementation.
   Parallel tasks should name their owned paths and shared-interface dependencies;
   coordinate changes to shared interfaces through one integration owner. Keep
@@ -178,7 +178,7 @@ TEST_PACKAGE=mesh-talk-core TEST_FILTER=node::account_sync` selects Rust unit
 
 - Keep automated local tests off the developer’s foreground desktop. Use headless
   browser tests or background-only native checks. Follow the [desktop isolation
-  rule](docs/platform-validation.md#run-routine-checks-without-activating-the-desktop) before starting a GUI fixture.
+  rule](docs/development/platform-validation.md#run-routine-checks-without-activating-the-desktop) before starting a GUI fixture.
 
 - Integration coverage in `crates/mesh-talk-core/tests/` and `node/node_tests.rs`; embed
   unit tests near the code. Networking/crypto changes ship a loopback integration assertion.
@@ -198,6 +198,11 @@ When a user asks for the same macOS version as production, install the published
 Stable artifact for their architecture. A locally rebuilt app with the same
 bundle identifier can have a different executable signature and entitlements.
 Identify local development builds explicitly before replacing an installed release.
+For development installs, follow [Development cleanup](#development-cleanup).
+Verify the candidate before replacing the installed app. If the user explicitly
+requests a backup, follow [macOS rollback handling](docs/development/build-retention.md#macos-rollback-copies).
+After a swap or rollback, verify that macOS resolves the bundle identifier to
+the installed app. Hidden directories can still expose old apps to Launch Services.
 
 ## Commit & Pull Request Guidelines
 
@@ -264,6 +269,16 @@ Identify local development builds explicitly before replacing an installed relea
 
 ## Repository Hygiene
 
+### Development cleanup
+
+- Do not create backups during development unless the user explicitly requests
+  one. This includes file copies, rollback archives, backup branches and archive
+  tags. Use existing Git history for tracked files.
+- Keep staging files only as long as the operation needs them. On success,
+  failure or cancellation, remove temporary files and build directories created
+  for the task. Leave user data, unrelated files and shared caches untouched.
+  If cleanup would lose work, keep the original and report what remains and why.
+
 ### Worktree lifecycle
 
 - Create a worktree only when isolation is needed. Before creating one, inspect
@@ -274,25 +289,17 @@ Identify local development builds explicitly before replacing an installed relea
   including `.worktrees/` and `.claude/worktrees/agent-*`. Delegate completion does
   not transfer that responsibility. Before ending the task, stop task-owned
   processes and remove its worktrees, disposable branches and dedicated Cargo
-  target directories, subject to the preservation rules below. Never delete a
+  target directories, subject to the checks below. Never delete a
   shared target directory or a directory whose ownership is uncertain.
-- Before removal, preserve the work through either a verified merge into the
-  intended integration branch under the existing PR/merge gates, or a local
-  archive. For an archive, commit only task-owned outstanding changes (including
-  intended untracked files), run the required commit checks, and create a unique
-  `archive/<worktree-name>-<timestamp>` tag at the final branch tip. Verify the tag
-  resolves to that tip and the worktree is clean before deleting anything. Never
-  overwrite an existing archive tag, include secrets/ignored build output, or
-  discard unrelated edits to make cleanup succeed. Cleanup does not authorize
+- Before removing a worktree, verify it is clean and its final commit remains
+  reachable from a surviving branch. Keep the original branch for unmerged
+  work. Retain a detached worktree if removal would lose its commits.
+- From a surviving checkout, run `git worktree remove <path>` and use
+  `git branch -d <branch>` only for merged task branches. Never force removal,
+  reset or discard changes to complete cleanup. Cleanup does not authorize
   merging, pushing, bypassing review or running `entire clean`.
-- Run removal from a surviving checkout with `git worktree remove <path>`, then
-  `git branch -d <branch>` for a merged branch. Use `git branch -D <branch>` only
-  for a task-owned archived branch after verifying its archive tag. Never use
-  forced worktree removal, hard reset or bulk directory deletion to bypass a
-  dirty worktree. Detached worktrees require the same preservation of their final
-  commit before removal; there is no branch to delete.
 - A pending PR, unresolved conflict, user decision, active concurrent session or
-  failed preservation/cleanup step is an explicit retention exception. Preserve
+  failed cleanup step is an explicit retention exception. Preserve
   the required branch for an open PR; remove its clean worktree if no active work
   needs it. Recheck `git worktree list --porcelain` and task-owned branches/build
   paths before the final reply. Report cleanup performed and name every retained

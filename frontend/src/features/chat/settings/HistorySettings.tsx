@@ -1,3 +1,4 @@
+import { AppSelect } from "@/components/ui/app-select";
 import { useRef, useState } from "react";
 import { History } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -60,6 +61,10 @@ export function HistorySettings({
   };
   const [backupOpen, setBackupOpen] = useState(false);
   const [refresh, setRefresh] = useState(0);
+  const [cloud, setCloud] = useState<{
+    account_id: string;
+    created_at_ms: number;
+  }>();
   const cancelRef = useRef<HTMLButtonElement>(null);
   return (
     <>
@@ -85,7 +90,7 @@ export function HistorySettings({
                     onChange={(e) => setAmount(e.target.value)}
                     disabled={c.saving}
                   />
-                  <select
+                  <AppSelect
                     className={SELECT_CLASS}
                     aria-label={t("settings.durationUnit")}
                     value={unit}
@@ -97,7 +102,7 @@ export function HistorySettings({
                         {t(label)}
                       </option>
                     ))}
-                  </select>
+                  </AppSelect>
                   <Button
                     size="sm"
                     disabled={
@@ -123,7 +128,7 @@ export function HistorySettings({
             </>
           }
           control={
-            <select
+            <AppSelect
               id="setting-retention"
               data-testid="settings-retention-select"
               value={
@@ -161,7 +166,7 @@ export function HistorySettings({
                 </option>
               )}
               <option value="custom">{t("settings.level_custom")}…</option>
-            </select>
+            </AppSelect>
           }
         />
       )}
@@ -171,16 +176,20 @@ export function HistorySettings({
           desc={t("recovery.exportIntro")}
           control={
             <DataRecoverySettings
+              cloud={cloud}
               open={backupOpen}
               onOpenChange={setBackupOpen}
-              onBackupCreated={() => setRefresh((value) => value + 1)}
+              onBackupCreated={(receipt) => {
+                setCloud(receipt);
+                setRefresh((value) => value + 1);
+              }}
             />
           }
         />
-        <BackupStatusSummary refreshToken={refresh} />
+        <BackupStatusSummary cloud={cloud} refreshToken={refresh} />
       </div>
       <Dialog
-        open={pending !== null}
+        open={pending !== null && !backupOpen}
         onOpenChange={(open) => {
           if (!open && !c.saving) setPending(null);
         }}
@@ -218,7 +227,6 @@ export function HistorySettings({
               variant="outline"
               disabled={c.saving}
               onClick={() => {
-                setPending(null);
                 setBackupOpen(true);
               }}
             >

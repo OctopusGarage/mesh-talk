@@ -99,6 +99,10 @@ it("keeps unrelated devices awaiting separate explicit review", async () => {
   expect(
     host.querySelectorAll('[data-testid="accept-account-change"]'),
   ).toHaveLength(1);
+  api.acceptBindingChange.mockRejectedValueOnce(new Error("offline"));
+  await accept();
+  expect(host.querySelector('[role="status"]')).toBeNull();
+  expect(host.querySelector('[role="alert"]')).not.toBeNull();
 });
 
 it("discards inspection from a previous contact and owner generation", async () => {
@@ -112,6 +116,9 @@ it("discards inspection from a previous contact and owner generation", async () 
     )
     .mockResolvedValueOnce({ owner: "recipient-owner", changes: [] });
   await render();
+  expect(host.querySelector('[role="status"]')?.textContent).toContain(
+    "Checking device account bindings",
+  );
   await render("another-contact");
   await act(async () =>
     finish({ owner: "recipient-owner", changes: [change] }),
@@ -153,6 +160,13 @@ it("shows failed acceptance and lets the recipient refresh the proposal", async 
     "This account change is no longer current",
   );
   expect(
+    host.querySelector('[data-testid="accept-account-change"]'),
+  ).toBeNull();
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('[role="alert"] button')!.click(),
+  );
+  expect(api.bindingChanges).toHaveBeenCalledTimes(2);
+  expect(
     host.querySelector<HTMLButtonElement>(
       '[data-testid="accept-account-change"]',
     )?.disabled,
@@ -179,4 +193,31 @@ it("opens only the explicitly accepted current account as a separate conversatio
   expect(onOpenAccount).toHaveBeenCalledExactlyOnceWith(
     change.current_account_id,
   );
+});
+
+it("requires a matching owner on both inspection and approval and restores focus after successful review", async () => {
+  api.bindingChanges
+    .mockResolvedValueOnce({ owner: "other", changes: [change] })
+    .mockRejectedValueOnce(Error("offline"));
+  await render();
+  const retry = () =>
+    act(async () =>
+      host.querySelector<HTMLButtonElement>('[role="alert"] button')!.click(),
+    );
+  expect(host.textContent).not.toContain(change.device_id);
+  await retry();
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+    "offline",
+  );
+  await retry();
+  api.acceptBindingChange.mockResolvedValueOnce({ owner: "other" });
+  await accept();
+  expect(host.querySelector('[role="status"]')).toBeNull();
+  expect(host.textContent).not.toContain(change.device_id);
+  await retry();
+  host
+    .querySelector<HTMLButtonElement>('[data-testid="accept-account-change"]')!
+    .focus();
+  await accept();
+  expect(document.activeElement).toBe(host.querySelector('[role="status"]'));
 });

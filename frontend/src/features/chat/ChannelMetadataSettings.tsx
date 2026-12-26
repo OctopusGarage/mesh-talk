@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { focusWithoutScroll } from "@/components/ui/focus-restoration";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { chat } from "@/lib/api";
@@ -14,10 +22,15 @@ const ANNOUNCEMENT_LIMIT = 4096;
 const COVER_LIMIT = 32 * 1024;
 
 /** An editor lifetime belongs to one group, account, session and authority snapshot. */
-export function ChannelMetadataSettings(props: {
+type AnnouncementDraft = { text: string; revision: string | null };
+type MetadataProps = {
   channelId: string;
   canManage: boolean;
-}) {
+  initialDraft?: AnnouncementDraft;
+  onSaving?: (saving: boolean) => void;
+  onDraft?: (draft?: AnnouncementDraft) => void;
+};
+export function ChannelMetadataSettings(props: MetadataProps) {
   const owner = useAuth((s) => s.user?.id);
   const generation = useAuth((s) => s.generation);
   const account = useChat((s) => s.myAccountId);
@@ -32,10 +45,10 @@ export function ChannelMetadataSettings(props: {
 function MetadataEditor({
   channelId,
   canManage,
-}: {
-  channelId: string;
-  canManage: boolean;
-}) {
+  initialDraft,
+  onSaving,
+  onDraft,
+}: MetadataProps) {
   const { t } = useTranslation();
   const fieldId = useId();
   const account = useChat((s) => s.myAccountId);
@@ -61,11 +74,44 @@ function MetadataEditor({
     return `${!!current?.query_pending}:${!!current?.cover_pending}:${!!current?.announcement_pending}`;
   });
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const savingCallback = useRef(onSaving);
+  savingCallback.current = onSaving;
+  useLayoutEffect(() => () => savingCallback.current?.(false), []);
+  const [saving, setSaving] = useState<"cover" | "announcement" | null>(null);
+  const busy = saving !== null;
   const [editing, setEditing] = useState(false);
   const [preview, setPreview] = useState(false);
-  const [draft, setDraft] = useState("");
-  const [baseRevision, setBaseRevision] = useState<string | null>(null);
+  const baseline = useRef<string | undefined>(undefined);
+  const [draft, setDraft] = useState(initialDraft?.text ?? "");
+  const [baseRevision, setBaseRevision] = useState<string | null>(
+    initialDraft?.revision ?? null,
+  );
+  const [discardDraft, askDiscardDraft] = useState(false);
+  const [retained, retain] = useState(!!initialDraft);
+  const editButton = useRef<HTMLButtonElement>(null);
+  const restoreEditor = useRef(false);
+  useLayoutEffect(() => {
+    if (
+      !editing &&
+      restoreEditor.current &&
+      editButton.current &&
+      !editButton.current.disabled
+    ) {
+      restoreEditor.current = false;
+      editButton.current.focus({ preventScroll: true });
+    }
+  });
+  const latest = metadata?.announcement?.revision ?? null;
+  const [unverified, setUnverified] = useState(false);
+  const waiting =
+    unverified ||
+    busy ||
+    !metadata ||
+    metadata.query_pending ||
+    metadata.announcement_pending;
+  const changed = editing && baseRevision !== latest;
+  const [removeCover, confirmCover] = useState<string>();
+  const removeAnnouncement = useRef<HTMLButtonElement>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleteRevision, setDeleteRevision] = useState<string | null>(null);
   const [crop, setCrop] = useState<{
@@ -90,6 +136,7 @@ function MetadataEditor({
         return;
       }
       readBusy.current = true;
+      setUnverified(true);
       setError(null);
       try {
         const result = await chat.channelMetadata(
@@ -103,6 +150,7 @@ function MetadataEditor({
           readRequest.current === request
         ) {
           setMetadata(result);
+          setUnverified(false);
         }
       } catch {
         if (lifetime.live && lease.current() && readRequest.current === request)
@@ -133,6 +181,8 @@ function MetadataEditor({
     const lease = captureRuntimeOwner();
     if (
       !canManage ||
+      unverified ||
+      readBusy.current ||
       !lifetime.live ||
       busy ||
       !metadata ||
@@ -162,7 +212,8 @@ function MetadataEditor({
       );
       return;
     }
-    setBusy(true);
+    savingCallback.current?.(true);
+    setSaving(kind);
     setError(null);
     try {
       const command =
@@ -176,8 +227,16 @@ function MetadataEditor({
       );
       if (!lifetime.live || !lease.current()) return;
       readRequest.current++;
+      if (kind === "cover") {
+        confirmCover(undefined);
+        setCrop(null);
+      }
       setMetadata(result);
+      setUnverified(false);
       if (kind === "announcement") {
+        onDraft?.();
+        restoreEditor.current = true;
+        retain(false);
         setEditing(false);
         setPreview(false);
         setConfirmDelete(false);
@@ -187,7 +246,10 @@ function MetadataEditor({
       if (lifetime.live && lease.current())
         setError(t("groupMetadata.saveFailed"));
     } finally {
-      if (lifetime.live && lease.current()) setBusy(false);
+      if (lifetime.live && lease.current()) {
+        setSaving(null);
+        savingCallback.current?.(false);
+      }
     }
   };
   const chooseCover = async () => {
@@ -230,6 +292,7 @@ function MetadataEditor({
               size="sm"
               disabled={
                 !metadata ||
+                unverified ||
                 busy ||
                 metadata.query_pending ||
                 metadata.cover_pending
@@ -242,18 +305,52 @@ function MetadataEditor({
                   : "groupMetadata.setCover",
               )}
             </Button>
-            {metadata?.cover?.content && (
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={busy}
-                onClick={() =>
-                  void save("cover", null, metadata.cover!.revision)
-                }
-              >
-                {t("groupMetadata.removeCover")}
-              </Button>
-            )}
+            {metadata?.cover?.content &&
+              (removeCover === metadata.cover.revision ? (
+                <div
+                  role="group"
+                  aria-label={t("groupMetadata.removeCover")}
+                  className="flex flex-wrap gap-2"
+                >
+                  <p className="w-full">{t("groupMetadata.removePrompt")}</p>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    ref={focusWithoutScroll}
+                    disabled={busy}
+                    onClick={() => confirmCover(undefined)}
+                  >
+                    {t("common.cancel")}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="destructive"
+                    disabled={
+                      busy ||
+                      unverified ||
+                      metadata.query_pending ||
+                      metadata.cover_pending
+                    }
+                    onClick={() => void save("cover", null, removeCover)}
+                  >
+                    {t("common.remove")}
+                  </Button>
+                </div>
+              ) : (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={
+                    busy ||
+                    unverified ||
+                    metadata.query_pending ||
+                    metadata.cover_pending
+                  }
+                  onClick={() => confirmCover(metadata.cover!.revision)}
+                >
+                  {t("groupMetadata.removeCover")}
+                </Button>
+              ))}
           </div>
         )}
       </div>
@@ -261,6 +358,11 @@ function MetadataEditor({
         <h3 className="text-sm font-medium">
           {t("groupMetadata.announcement")}
         </h3>
+        {!canManage && (
+          <p className="text-xs text-muted-foreground">
+            {t("groupMetadata.readOnly")}
+          </p>
+        )}
         {(!metadata || metadata.query_pending) && !error && (
           <p role="status" className="text-sm text-muted-foreground">
             {t("common.loading")}
@@ -268,7 +370,7 @@ function MetadataEditor({
         )}
         {!editing && (
           <>
-            {metadata && !metadata.query_pending && (
+            {metadata && !unverified && !metadata.query_pending && (
               <p
                 data-testid="group-announcement-content"
                 className="max-h-64 overflow-y-auto whitespace-pre-wrap break-words text-sm leading-relaxed [overflow-wrap:anywhere]"
@@ -279,46 +381,59 @@ function MetadataEditor({
                     t("groupMetadata.empty"))}
               </p>
             )}
-            {metadata?.announcement?.content && (
-              <p className="break-all text-xs text-muted-foreground">
-                {t("groupMetadata.publishedBy", {
-                  author: publisherName,
-                  time: new Date(
-                    metadata.announcement.authored_at,
-                  ).toLocaleString(),
-                })}
-              </p>
-            )}
+            {metadata?.announcement?.content &&
+              !unverified &&
+              !metadata.query_pending &&
+              !metadata.announcement_pending && (
+                <p className="break-all text-xs text-muted-foreground">
+                  {t("groupMetadata.publishedBy", {
+                    author: publisherName,
+                    time: new Date(
+                      metadata.announcement.authored_at,
+                    ).toLocaleString(),
+                  })}
+                </p>
+              )}
             {canManage && (
               <div className="flex flex-wrap gap-2">
                 <Button
+                  ref={editButton}
                   variant="outline"
                   size="sm"
                   disabled={
                     !metadata ||
+                    unverified ||
                     busy ||
                     metadata.query_pending ||
                     metadata.announcement_pending
                   }
                   onClick={() => {
-                    setDraft(metadata?.announcement?.content ?? "");
-                    setBaseRevision(metadata?.announcement?.revision ?? null);
+                    setConfirmDelete(false);
+                    if (!retained) {
+                      baseline.current = metadata?.announcement?.content ?? "";
+                      setDraft(baseline.current);
+                      setBaseRevision(latest);
+                    }
+                    askDiscardDraft(false);
                     setEditing(true);
                     setPreview(false);
                     setError(null);
                   }}
                 >
                   {t(
-                    metadata?.announcement?.content
-                      ? "groupMetadata.edit"
-                      : "groupMetadata.write",
+                    retained
+                      ? "groupMetadata.resume"
+                      : metadata?.announcement?.content
+                        ? "groupMetadata.edit"
+                        : "groupMetadata.write",
                   )}
                 </Button>
-                {metadata?.announcement?.content && (
+                {metadata?.announcement?.content && !retained && (
                   <Button
                     variant="ghost"
                     size="sm"
-                    disabled={busy}
+                    disabled={waiting}
+                    ref={removeAnnouncement}
                     onClick={() => {
                       setDeleteRevision(metadata.announcement!.revision);
                       setConfirmDelete(true);
@@ -338,6 +453,8 @@ function MetadataEditor({
             </label>
             {preview ? (
               <div
+                ref={focusWithoutScroll}
+                tabIndex={-1}
                 data-testid="announcement-preview"
                 className="max-h-64 overflow-y-auto whitespace-pre-wrap break-words text-sm leading-relaxed [overflow-wrap:anywhere]"
               >
@@ -345,10 +462,19 @@ function MetadataEditor({
               </div>
             ) : (
               <textarea
+                ref={focusWithoutScroll}
                 id={fieldId}
                 value={draft}
                 disabled={busy}
-                onChange={(e) => setDraft(e.target.value)}
+                onChange={(e) => {
+                  const text = e.target.value;
+                  setDraft(text);
+                  onDraft?.(
+                    text === baseline.current
+                      ? undefined
+                      : { text, revision: baseRevision },
+                  );
+                }}
                 aria-describedby={`${fieldId}-limit`}
                 className="min-h-32 w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
               />
@@ -362,6 +488,28 @@ function MetadataEditor({
                 limit: ANNOUNCEMENT_LIMIT,
               })}
             </p>
+            {changed && (
+              <div role="alert" className="space-y-2">
+                <p>{t("groupMetadata.changed")}</p>
+                <p className="max-h-28 overflow-y-auto whitespace-pre-wrap break-words">
+                  {metadata?.announcement?.content || t("groupMetadata.empty")}
+                </p>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={waiting}
+                  onClick={() => {
+                    baseline.current = metadata?.announcement?.content ?? "";
+                    setBaseRevision(latest);
+                    onDraft?.({ text: draft, revision: latest });
+                    setPreview(false);
+                    setError(null);
+                  }}
+                >
+                  {t("groupMetadata.reviewDraft")}
+                </Button>
+              </div>
+            )}
             <p className="text-xs text-muted-foreground">
               {t("groupMetadata.publishHelp")}
             </p>
@@ -370,13 +518,15 @@ function MetadataEditor({
                 <>
                   <Button
                     size="sm"
-                    disabled={busy || !bytes || bytes > ANNOUNCEMENT_LIMIT}
+                    disabled={
+                      waiting || changed || !bytes || bytes > ANNOUNCEMENT_LIMIT
+                    }
                     onClick={() =>
                       void save("announcement", draft.trim(), baseRevision)
                     }
                   >
                     {t(
-                      busy
+                      saving === "announcement"
                         ? "groupMetadata.publishing"
                         : "groupMetadata.publish",
                     )}
@@ -393,7 +543,7 @@ function MetadataEditor({
               ) : (
                 <Button
                   size="sm"
-                  disabled={busy || !bytes || bytes > ANNOUNCEMENT_LIMIT}
+                  disabled={waiting || !bytes || bytes > ANNOUNCEMENT_LIMIT}
                   onClick={() => setPreview(true)}
                 >
                   {t("groupMetadata.preview")}
@@ -404,14 +554,66 @@ function MetadataEditor({
                 size="sm"
                 disabled={busy}
                 onClick={() => {
+                  restoreEditor.current = true;
+                  const dirty = draft !== baseline.current;
+                  retain(dirty);
+                  onDraft?.(
+                    dirty ? { text: draft, revision: baseRevision } : undefined,
+                  );
                   setEditing(false);
-                  setError(null);
+                  if (!unverified) setError(null);
                 }}
               >
                 {t("common.cancel")}
               </Button>
             </div>
           </>
+        )}
+        {retained && !editing && !discardDraft && (
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={busy}
+            onClick={() => askDiscardDraft(true)}
+          >
+            {t("notes.discard")}
+          </Button>
+        )}
+        {retained && !editing && discardDraft && (
+          <div
+            role="group"
+            aria-label={t("notes.discardPrompt")}
+            className="flex flex-wrap gap-2"
+          >
+            <p className="w-full">{t("notes.discardPrompt")}</p>
+            <Button
+              autoFocus
+              variant="outline"
+              onClick={() => {
+                restoreEditor.current = true;
+                askDiscardDraft(false);
+              }}
+            >
+              {t("common.cancel")}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={busy}
+              onClick={() => {
+                askDiscardDraft(false);
+                onDraft?.();
+                restoreEditor.current = true;
+                retain(false);
+                setDraft("");
+              }}
+            >
+              {t("notes.discard")}
+            </Button>
+          </div>
+        )}
+        {confirmDelete && deleteRevision !== latest && (
+          <p role="alert">{t("groupMetadata.changed")}</p>
         )}
         {confirmDelete && (
           <div
@@ -424,7 +626,7 @@ function MetadataEditor({
               <Button
                 variant="destructive"
                 size="sm"
-                disabled={busy}
+                disabled={waiting || deleteRevision !== latest}
                 onClick={() => void save("announcement", null, deleteRevision)}
               >
                 {t("groupMetadata.confirmDelete")}
@@ -433,7 +635,11 @@ function MetadataEditor({
                 variant="ghost"
                 size="sm"
                 disabled={busy}
-                onClick={() => setConfirmDelete(false)}
+                ref={focusWithoutScroll}
+                onClick={() => {
+                  setConfirmDelete(false);
+                  removeAnnouncement.current?.focus();
+                }}
               >
                 {t("common.cancel")}
               </Button>
@@ -451,8 +657,6 @@ function MetadataEditor({
             size="sm"
             disabled={busy}
             onClick={() => {
-              setEditing(false);
-              setPreview(false);
               setConfirmDelete(false);
               void refresh();
             }}
@@ -463,10 +667,27 @@ function MetadataEditor({
       )}
       <AvatarCropDialog
         file={crop?.file ?? null}
+        saving={saving === "cover"}
+        confirmBlocked={
+          !canManage ||
+          busy ||
+          unverified ||
+          !metadata ||
+          metadata.query_pending ||
+          metadata.cover_pending ||
+          crop?.revision !== (metadata.cover?.revision ?? null)
+        }
+        confirmError={
+          error ??
+          (crop && crop.revision !== (metadata?.cover?.revision ?? null)
+            ? t("groupMetadata.changed")
+            : unverified || metadata?.query_pending || metadata?.cover_pending
+              ? t("groupMetadata.waiting")
+              : null)
+        }
         onCancel={() => setCrop(null)}
         onConfirm={(content) => {
           const revision = crop?.revision ?? null;
-          setCrop(null);
           void save("cover", content, revision);
         }}
       />

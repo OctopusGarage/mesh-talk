@@ -1,11 +1,17 @@
+import type { AppSettings } from "@/lib/types";
 import type { ComponentType } from "react";
 import type { SettingsCategory } from "./model";
 import type { SettingsController } from "./useSettingsController";
 
 export type SettingsPageProps = {
   controller: SettingsController;
-  onDraftChange: (draft: boolean) => void;
+  limitDraft?: string;
+  onLimitSaving?: (saving: boolean) => void;
+  onLimitDraft?: (value: string | undefined) => void;
+  presetDraft: AppSettings["privacy_level"] | null;
+  onDraftChange: (draft: AppSettings["privacy_level"] | null) => void;
   onAgentSettings: () => void;
+  onVisibility: () => void;
   onNotifications: () => void;
 };
 type Page = ComponentType<SettingsPageProps>;
@@ -17,6 +23,8 @@ const loaders: Record<SettingsCategory, () => Promise<Page>> = {
     import("./ScreenshotShortcutSettings").then(
       (m) => m.ScreenshotShortcutSettings,
     ),
+  permissions: () =>
+    import("../DevicePermissions").then((m) => m.PermissionsPage),
   notifications: () =>
     import("./NotificationSettings").then((m) => m.NotificationSettings),
   connection: () =>

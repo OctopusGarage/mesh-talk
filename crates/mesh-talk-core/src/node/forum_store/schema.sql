@@ -157,3 +157,36 @@ CREATE TABLE IF NOT EXISTS personal_moment(
 CREATE TABLE IF NOT EXISTS moment_reader(
  owner TEXT NOT NULL, local TEXT NOT NULL, id TEXT NOT NULL, grant_id TEXT NOT NULL,
  PRIMARY KEY(owner,local,grant_id,id)) WITHOUT ROWID;
+
+-- Local-only UI state. Never included in account replicas or public pages.
+CREATE TABLE IF NOT EXISTS nearby_forum_draft (
+    account BLOB NOT NULL, device BLOB NOT NULL, draft TEXT NOT NULL,
+    PRIMARY KEY(account,device)
+);
+CREATE TABLE IF NOT EXISTS nearby_forum_seen (
+    seq INTEGER PRIMARY KEY, account BLOB NOT NULL, device BLOB NOT NULL,
+    author TEXT NOT NULL, id BLOB NOT NULL, revision INTEGER NOT NULL,
+    UNIQUE(account, device, author, id)
+);
+CREATE INDEX IF NOT EXISTS nearby_forum_seen_recent ON nearby_forum_seen(account,device,seq DESC);
+
+-- Device-local opt-in. Reader permissions are bound to the exact signed revision.
+CREATE TABLE IF NOT EXISTS nearby_forum_carry (
+ account BLOB NOT NULL, device BLOB NOT NULL, author BLOB NOT NULL, id BLOB NOT NULL,
+ enabled INTEGER NOT NULL DEFAULT 0, summary BLOB, proof BLOB, provider TEXT,
+ PRIMARY KEY(account,device,author,id)
+);
+CREATE INDEX IF NOT EXISTS nearby_forum_carry_enabled ON nearby_forum_carry(account,device,enabled);
+CREATE TRIGGER IF NOT EXISTS nearby_forum_forget_carry AFTER DELETE ON nearby_forum_favorite
+BEGIN DELETE FROM nearby_forum_carry WHERE account=OLD.account AND author=OLD.author
+ AND id=OLD.id AND author<>account; END;
+
+-- Local retry receipts live exactly as long as their published original.
+CREATE TABLE IF NOT EXISTS moment_submission(
+ owner TEXT NOT NULL, local TEXT NOT NULL, request TEXT NOT NULL, id TEXT NOT NULL,
+ PRIMARY KEY(owner,local,request)) WITHOUT ROWID;
+-- Only ordering keys, never a substitute for having the body.
+CREATE TABLE IF NOT EXISTS moment_eviction(
+ owner TEXT NOT NULL, local TEXT NOT NULL, author TEXT NOT NULL, device TEXT NOT NULL,
+ id TEXT NOT NULL, stamp INTEGER NOT NULL,
+ UNIQUE(owner,local,author,device,id));

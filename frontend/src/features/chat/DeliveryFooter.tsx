@@ -1,7 +1,8 @@
-import { DeliveryDetails } from "./DeliveryDetails";
+import { animateIndicator } from "@/lib/motion";
+import { useLayoutEffect, useRef } from "react";
+import { DeliveryDetails, MessageTimes } from "./DeliveryDetails";
 import { useAuth } from "@/store/auth";
 import {
-  Check,
   Clock,
   Copy,
   Inbox,
@@ -52,6 +53,17 @@ export function DeliveryFooter({
     seconds == null
       ? ""
       : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  const received = message.receivedAt;
+  const late =
+    !message.fromMe &&
+    !message.recalled &&
+    received != null &&
+    received <= 8640000000000000 &&
+    message.wallClock > 0 &&
+    received >= message.wallClock &&
+    (received - message.wallClock > 300000 ||
+      new Date(received).toDateString() !==
+        new Date(message.wallClock).toDateString());
   const delayed =
     !message.fromMe &&
     message.arrivalKind === "catch_up" &&
@@ -71,14 +83,25 @@ export function DeliveryFooter({
     !!message.id
       ? message.delivery
       : undefined;
-  const label = delivery
-    ? t(
-        `message.delivery.${message.file ? (delivery === "delivered" ? "fileDelivered" : "fileAwaiting") : delivery}`,
-      )
-    : "";
-  const detail = delivery
-    ? t(`message.delivery.${message.file ? "fileHelp" : "help"}`)
-    : "";
+  const receipt = useRef<SVGSVGElement>(null);
+  const prior = useRef({ detailsKey, delivery });
+  useLayoutEffect(() => {
+    const before = prior.current;
+    prior.current = { detailsKey, delivery };
+    const icon = receipt.current;
+    if (
+      before.detailsKey !== detailsKey ||
+      before.delivery !== "awaiting" ||
+      delivery !== "delivered" ||
+      !icon
+    )
+      return;
+    return animateIndicator(
+      icon,
+      [{ clipPath: "inset(0 100% 0 0)" }, { clipPath: "inset(0)" }],
+      { duration: 160 },
+    );
+  }, [detailsKey, delivery]);
   const custody =
     message.fromMe &&
     isChannel &&
@@ -134,7 +157,7 @@ export function DeliveryFooter({
     return null;
   return (
     <div
-      className={`mt-1 flex w-full min-w-0 max-w-full flex-wrap items-center gap-x-1 gap-y-0.5 px-1 text-[11px] tabular-nums text-muted-foreground ${onRight ? "justify-end" : ""}`}
+      className={`mt-1 flex w-full min-w-0 max-w-full flex-wrap items-center gap-x-1 gap-y-0.5 px-1 text-xs tabular-nums text-muted-foreground ${onRight ? "justify-end" : ""}`}
     >
       {seconds !== null && (
         <span
@@ -147,7 +170,21 @@ export function DeliveryFooter({
           <span>{remaining}</span>
         </span>
       )}
-      {delayed && (
+      {late && (
+        <span data-testid="delayed-message" title={receiptDetail}>
+          {delayed
+            ? t("conversation.delayedMessage")
+            : t("message.delivery.localTime")}{" "}
+          {new Date(received).toLocaleString(undefined, {
+            ...(new Date(received).toDateString() !==
+            new Date(message.wallClock).toDateString()
+              ? { dateStyle: "short" }
+              : {}),
+            timeStyle: "short",
+          })}
+        </span>
+      )}
+      {!late && delayed && (
         <span
           title={receiptDetail}
           aria-label={receiptDetail}
@@ -156,9 +193,32 @@ export function DeliveryFooter({
           {t("conversation.delayedMessage")}
         </span>
       )}
-      {showTime && (
-        <span data-testid="message-time">{formatTime(message.wallClock)}</span>
-      )}
+      {showTime &&
+        (!message.id ||
+        message.pending ||
+        message.failed ||
+        message.recalled ||
+        isPersonal ? (
+          <span data-testid="message-time">
+            {formatTime(message.wallClock)}
+          </span>
+        ) : (
+          <MessageStatus
+            key={detailsKey + ":time"}
+            label={
+              t("message.delivery.info") + " · " + formatTime(message.wallClock)
+            }
+            heading={t("message.delivery.info")}
+            testId="message-info"
+            icon={
+              <span data-testid="message-time">
+                {formatTime(message.wallClock)}
+              </span>
+            }
+          >
+            {() => <MessageTimes message={message} />}
+          </MessageStatus>
+        ))}
       {message.pending && (
         <span role="status" aria-label={t("message.sending")}>
           <Clock className="h-3 w-3" aria-hidden="true" />
@@ -166,19 +226,22 @@ export function DeliveryFooter({
       )}
       {showSource && (
         <MessageStatus
-          key={`${detailsKey}:source:${source}`}
+          key={`${detailsKey}:source`}
           testId="message-source"
           label={t(`message.source.${source}`)}
           icon={<SourceIcon className="h-3 w-3" aria-hidden="true" />}
         >
           {() => (
-            <p>
-              {t(
-                source === "unknown"
-                  ? "message.source.unknownHelp"
-                  : "message.source.help",
-              )}
-            </p>
+            <>
+              <MessageTimes message={message} />
+              <p>
+                {t(
+                  source === "unknown"
+                    ? "message.source.unknownHelp"
+                    : "message.source.help",
+                )}
+              </p>
+            </>
           )}
         </MessageStatus>
       )}
@@ -187,22 +250,12 @@ export function DeliveryFooter({
           {t(message.file ? "personal.fileCardSaved" : "personal.saved")}
         </span>
       )}
-      {delivery === "awaiting" && (
-        <DeliveryDetails key={detailsKey} message={message} />
-      )}
-      {delivery === "delivered" && (
-        <MessageStatus
-          key={`${detailsKey}:delivered`}
-          label={label}
-          delivery={delivery}
-          icon={<Check className="h-3 w-3" aria-hidden="true" />}
-        >
-          {() => <p>{detail}</p>}
-        </MessageStatus>
+      {(delivery === "awaiting" || delivery === "delivered") && (
+        <DeliveryDetails key={detailsKey} message={message} receipt={receipt} />
       )}
       {custody !== undefined && (
         <MessageStatus
-          key={`${detailsKey}:custody:${custody}:${postOfficeOnly}`}
+          key={`${detailsKey}:custody:${custody === "unknown" ? "unknown" : "known"}`}
           label={custodyLabel}
           custody={custody}
           icon={
@@ -214,16 +267,19 @@ export function DeliveryFooter({
           }
         >
           {() => (
-            <p>
-              {t(
-                custody === "unknown"
-                  ? "message.custody.unknownHelp"
-                  : postOfficeOnly
-                    ? "message.custody.postOfficeHelp"
-                    : "message.custody.help",
-              )}
-              {message.file && ` ${t("message.custody.fileRecordHelp")}`}
-            </p>
+            <>
+              <MessageTimes message={message} />
+              <p>
+                {t(
+                  custody === "unknown"
+                    ? "message.custody.unknownHelp"
+                    : postOfficeOnly
+                      ? "message.custody.postOfficeHelp"
+                      : "message.custody.help",
+                )}
+                {message.file && ` ${t("message.custody.fileRecordHelp")}`}
+              </p>
+            </>
           )}
         </MessageStatus>
       )}

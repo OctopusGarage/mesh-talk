@@ -978,6 +978,11 @@ async fn immediate_delivery_with_stalled_exchanges(live_relay: bool) {
             relay_release,
         ))
     };
+    // Both real paths must progress while all ordinary leases remain held.
+    let mut busy = Vec::new();
+    for _ in 0..super::session_pool::SHARED_TCP {
+        busy.push(sender.sessions.outbound().await.unwrap());
+    }
     let flushing = sender.clone();
     // Deliberately omit background recovery: the public immediate flush must
     // itself upload despite the held direct exchange, without resending.
@@ -1035,6 +1040,7 @@ async fn immediate_delivery_with_stalled_exchanges(live_relay: bool) {
     if let Err(error) = relay_result {
         assert!(error.is_cancelled());
     }
+    drop(busy);
     assert_eq!(
         sender.sessions.test_capacity_snapshot().0,
         super::session_pool::MAX_TCP_CONNECTIONS
@@ -3044,8 +3050,9 @@ async fn file_terminal_negative_custody_retries_on_cadence_without_empty_cache_s
             Arc::new(crate::discovery::DiscoveryVisibility::new(true)),
         )
         .unwrap();
-        node.set_invisible(true).await.unwrap();
     }
+    // Only the sender is hidden. Each cadence retry needs fresh recipient presence.
+    a.set_invisible(true).await.unwrap();
     b.initiate_contact_locally(&a.account_id()).await.unwrap();
     let path = ad.path().join("matching-chunks.bin");
     let bytes = [7; 32];
@@ -3381,6 +3388,34 @@ async fn grant_file_restart_permissions(a: &Node, b: &Node, al: &TcpListener, bl
     // channels before file creation or the separately driven card ACK rounds.
 }
 
+fn observe_delivery_peer(observer: &Node, peer: &Node, proof: &Announce) {
+    assert!(!peer.privacy_snapshot().invisible);
+    let fresh = peer.signed_announce(&proof.name, proof.tcp_port);
+    assert!(
+        observer
+            .roster
+            .lock()
+            .unwrap()
+            .update(&fresh, IpAddr::V4(Ipv4Addr::LOCALHOST), &observer.user_id())
+            .accepted()
+    );
+}
+
+async fn sync_private_card_ack(
+    receiver: &Arc<Node>,
+    sender: &Arc<Node>,
+    listener: &TcpListener,
+    proof: &Announce,
+    control: ConversationId,
+) {
+    // The manifest handshake removed the invisible sender from the roster.
+    // Give the receiver a signed discovery event before the reverse dial.
+    sender.set_invisible(false).await.unwrap();
+    observe_delivery_peer(receiver, sender, proof);
+    sender.set_invisible(true).await.unwrap();
+    sync_delivery_test_stage(receiver, sender, listener, control).await;
+}
+
 async fn private_file_restart_batch(delay: FilePeerDelay, count: usize) {
     let mut case = super::delivery_runtime::TestTiming::new("file-restart-case-setup");
     use crate::eventlog::sync::SyncStore;
@@ -3415,6 +3450,10 @@ async fn private_file_restart_batch(delay: FilePeerDelay, count: usize) {
     ))
     .await
     .expect("permission publication completes against live fixture listeners");
+    // Private handshakes withdraw public presence. Rediscover the receiver
+    // for repeated chunk requests while keeping the sender private on restart.
+    b.set_invisible(false).await.unwrap();
+    observe_delivery_peer(&a, &b, &bp);
     case.phase("file-restart-permissions-published");
     let bytes = vec![9; crate::file::CHUNK_SIZE * 2 + 1];
     let path = ad.path().join("断点续传.bin");
@@ -3451,7 +3490,7 @@ async fn private_file_restart_batch(delay: FilePeerDelay, count: usize) {
             &a.identity.public(),
             &b.identity.public(),
         );
-        sync_delivery_test_stage(&b, &a, &al, control).await;
+        sync_private_card_ack(&b, &a, &al, &ap, control).await;
     })
     .await;
     if count > 1 {
@@ -3488,7 +3527,7 @@ async fn private_file_restart_batch(delay: FilePeerDelay, count: usize) {
                     &a.identity.public(),
                     &b.identity.public(),
                 );
-                sync_delivery_test_stage(&b, &a, &al, control).await;
+                sync_private_card_ack(&b, &a, &al, &ap, control).await;
             })
             .await
             .expect("each independent card ACK precedes chunk-scope restoration");
@@ -3536,6 +3575,8 @@ async fn private_file_restart_batch(delay: FilePeerDelay, count: usize) {
         Arc::new(crate::discovery::DiscoveryVisibility::new(true)),
     )
     .unwrap();
+    assert!(a.privacy_snapshot().invisible);
+    observe_delivery_peer(&a, &b, &bp);
     if count == 1 {
         assert_eq!(a.account_history(&b.account_id(), 10).unwrap()[0].id, id);
     } else {
@@ -3628,7 +3669,17 @@ async fn private_file_restart_batch(delay: FilePeerDelay, count: usize) {
             if !first_progress {
                 return;
             }
+            // The interrupted exchange spans an entire discovery lease. This
+            // fixture runs no multicast worker, so model Bob's signed beacons
+            // without waking delivery or changing the retry deadline.
+            let mut last_beacon = std::time::Instant::now();
             loop {
+                if delay == FilePeerDelay::PartialChunk
+                    && last_beacon.elapsed() >= crate::discovery::roster::PUBLIC_PRESENCE_TTL / 2
+                {
+                    observe_delivery_peer(&a, &b, &bp);
+                    last_beacon = std::time::Instant::now();
+                }
                 let started = std::time::Instant::now();
                 let exact = originals.iter().all(|(_, file, _)| {
                     if count == 1 {
@@ -7134,7 +7185,10 @@ async fn real_post_office_acceptance_keeps_certified_account_delivery_awaiting()
             std::time::Instant::now() + std::time::Duration::from_secs(10),
             origin.expires_at_secs(),
         );
-        roster.set_registration_origin(&bp.user_id, endpoint, Some(origin));
+        let origin = origin
+            .into_verified(&bob.public(), super::discovery_origin::unix_now())
+            .unwrap();
+        roster.set_registration_origin(&bp.user_id, endpoint, Some(&origin));
     }
     assert_eq!(
         a.account_delivery_custody(&account, &[id]).get(&id),
@@ -7328,7 +7382,9 @@ async fn file_post_office_waits_for_recipient_consent_after_early_card_ack() {
     let bl = TcpListener::bind(("127.0.0.1", bp_port)).await.unwrap();
     let at = tokio::spawn(a.clone().run_accept_loop(al));
     let bt = tokio::spawn(b.clone().run_accept_loop(bl));
-    let resumed = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+    // The first offline dial can still be backing off when the recipient
+    // returns. Observe the exact bytes and queue retirement across recovery.
+    let resumed = tokio::time::timeout(super::route_timing::MAX_AUTHENTICATION_DEADLINE, async {
         while !b
             .read_file(file)
             .as_ref()
@@ -9728,7 +9784,8 @@ async fn private_receipts_remain_projectable_after_clear_restart_and_account_ado
     let bt = tokio::spawn(b.clone().run_accept_loop(bl));
     a.set_allowed(&b.account_id(), true).await.unwrap();
     b.set_allowed(&a.account_id(), true).await.unwrap();
-    a.set_invisible(true).await.unwrap();
+    // Keep Bob private, but let him rediscover Alice for return receipts.
+    observe_delivery_peer(&b, &a, &ap);
     b.set_invisible(true).await.unwrap();
     let first = a
         .enqueue_to_account(&b.account_id(), b"before clear", None)
@@ -9775,6 +9832,7 @@ async fn private_receipts_remain_projectable_after_clear_restart_and_account_ado
         .unwrap();
     // A restarted private node has no authenticated return route in memory.
     // Drive the production reconnection probe in this fixture without background workers.
+    observe_delivery_peer(&b, &a, &ap);
     b.probe_private_routes().await;
     b.flush_delivery_receipts(8).await;
     wait_for_durable_delivery(&a, second).await;
@@ -9860,6 +9918,7 @@ async fn private_receipts_remain_projectable_after_clear_restart_and_account_ado
         .await
         .unwrap()
         .unwrap();
+    observe_delivery_peer(&b, &a, &ap);
     b.probe_private_routes().await;
     b.flush_delivery_receipts(8).await;
     wait_for_durable_delivery(&a, third).await;
@@ -10483,6 +10542,7 @@ async fn outgoing_request_retries_are_durable_and_conflicts_are_rejected() {
         text: b"alert".to_vec(),
         reply_to: None,
         expires_at_ms: None,
+        body: None,
     };
     let (sender, _) = node(
         dir.path(),
@@ -10547,6 +10607,7 @@ async fn outgoing_channel_request_is_guarded_and_shared_with_ordinary_sends() {
         text: b"alert".to_vec(),
         reply_to: None,
         expires_at_ms: None,
+        body: None,
     };
     let before = sender
         .channels
@@ -10620,6 +10681,7 @@ async fn outgoing_request_concurrent_retry_and_revocation_do_not_advance_ratchet
         text: b"one alert".to_vec(),
         reply_to: None,
         expires_at_ms: None,
+        body: None,
     };
     let (one, two) = tokio::join!(
         sender.enqueue_message_once_if(&request, |accept| accept()),
@@ -10683,6 +10745,7 @@ async fn outgoing_channel_request_recovers_after_durable_acceptance_and_sidecar_
         text: b"accepted before crash".to_vec(),
         reply_to: None,
         expires_at_ms: None,
+        body: None,
     };
     let first = sender
         .enqueue_message_once_if(&request, |accept| accept())
@@ -10784,6 +10847,7 @@ async fn outgoing_reply_lookup_is_bounded_to_recent_borrowed_records() {
         text: b"reply".to_vec(),
         reply_to: Some(oldest),
         expires_at_ms: None,
+        body: None,
     };
     assert!(
         matches!(sender.enqueue_message_once_if(&request, |accept| accept()).await, Err(NodeError::InvalidInput(message)) if message.contains("500 records"))
@@ -11062,16 +11126,97 @@ fn expired_received_attachment_loses_readiness_after_cleanup() {
 }
 
 #[tokio::test]
+async fn account_reply_keeps_established_mailbox_after_office_presence_expires() {
+    let dir = tempfile::tempdir().unwrap();
+    let account = Account::generate();
+    let desktop = Announce::new_with_account(&DeviceIdentity::generate(), &account, "PC", 47475);
+    let (sender, _) = node(
+        dir.path(),
+        DeviceIdentity::generate(),
+        Account::generate(),
+        &desktop,
+    );
+    sender
+        .configure_privacy(
+            dir.path(),
+            "pw",
+            &sender.signed_announce("sender", 1),
+            Arc::new(crate::discovery::visibility::DiscoveryVisibility::new(
+                false,
+            )),
+        )
+        .unwrap();
+    let phone = DeviceIdentity::generate();
+    let other = DeviceIdentity::generate();
+    // An office introduction persists a certified identity but never a dialable IP.
+    {
+        let mut guard = sender.privacy.state.write().unwrap();
+        let proofs = &mut guard.as_mut().unwrap().proofs;
+        for device in [&phone, &other] {
+            proofs
+                .record(&Announce::new_with_account(device, &account, "mobile", 443))
+                .unwrap();
+        }
+    }
+    let mut receiver = super::dm_ratchet::DmRatchet::new(
+        super::ratchet_sessions::RatchetSessions::open(&dir.path().join("phone"), "pw").unwrap(),
+    );
+    let earlier = receiver
+        .encrypt(&phone, &sender.identity.public(), b"earlier")
+        .unwrap();
+    sender
+        .dm_ratchet
+        .lock()
+        .unwrap()
+        .decrypt(&sender.identity, &phone.public(), &earlier)
+        .unwrap();
+    assert!(sender.routing_peer(&phone.user_id()).is_none());
+    for text in [b"A", b"B", b"C"] {
+        let id = sender
+            .enqueue_to_account(&account.account_id(), text, None)
+            .await
+            .unwrap();
+        let store = sender.delivery.lock().unwrap();
+        let destinations = &store.message(id).unwrap().destinations;
+        assert_eq!(destinations.len(), 2);
+        let copy = destinations
+            .iter()
+            .find(|d| d.device == phone.public())
+            .unwrap();
+        let plain = receiver
+            .decrypt(&phone, &sender.identity.public(), &copy.event.ciphertext)
+            .unwrap();
+        let envelope = super::dm_envelope::DmEnvelope::decode(&plain).unwrap();
+        assert_eq!(
+            super::message::MessageBody::decode(&envelope.body).text,
+            text
+        );
+        for recipient in [desktop.public(), phone.public()] {
+            assert!(
+                destinations
+                    .iter()
+                    .any(|d| d.device == recipient && d.receipt_eligible)
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn online_retry_delivers_parked_dm_on_recipient_return() {
-    online_retry_fixture(false).await;
+    online_retry_fixture(false, false).await;
 }
 
 #[tokio::test]
 async fn online_retry_delivers_to_previously_unknown_device_of_recipient_account() {
-    online_retry_fixture(true).await;
+    online_retry_fixture(true, false).await;
 }
 
-async fn online_retry_fixture(new_device: bool) {
+#[tokio::test]
+async fn online_retry_direct_route_after_consumed_directory_edge() {
+    online_retry_fixture(false, true).await;
+}
+
+async fn online_retry_fixture(new_device: bool, directory_first: bool) {
     use std::time::Duration;
     let ad = tempfile::tempdir().unwrap();
     let bd = tempfile::tempdir().unwrap();
@@ -11164,6 +11309,21 @@ async fn online_retry_fixture(new_device: bool) {
     );
     if new_device {
         a.log.lock().unwrap().fail_reads(true);
+    }
+    if directory_first {
+        // Consume the directory edge before publishing a real dial endpoint.
+        // Nothing may require a second offline/online cycle.
+        let mut roster = a.roster.lock().unwrap();
+        let relay = "127.0.0.1:47479".parse().unwrap();
+        roster.update_relayed(&bp, relay, &a.user_id());
+        roster.set_directory_expiry(
+            &bp.user_id,
+            relay,
+            std::time::Instant::now() + Duration::from_secs(30),
+            100,
+        );
+        assert_eq!(roster.take_online_peers().len(), 1);
+        assert!(roster.take_repairs().0.is_empty());
     }
     a.roster
         .lock()
@@ -14599,7 +14759,21 @@ async fn modern_relay_receive_fixture(rearm_gap: bool) {
     let bp = Announce::new_with_account(&bob, &bob_account, "Bob", 9);
     let (a, _) = node(ad.path(), alice, aa, &bp);
     let (b, mut inbox) = node(bd.path(), bob, bob_account, &ap);
-    b.replace_verified_dm_pull_peers(vec![ap.user_id.clone()]);
+    let mut verified = vec![ap.user_id.clone()];
+    if !rearm_gap {
+        let idle = Announce::new_with_account(
+            &DeviceIdentity::generate(),
+            &Account::generate(),
+            "Idle",
+            9,
+        );
+        b.roster
+            .lock()
+            .unwrap()
+            .update(&idle, IpAddr::V4(Ipv4Addr::LOCALHOST), &b.user_id());
+        verified.push(idle.user_id);
+    }
+    b.replace_verified_dm_pull_peers(verified);
     let relay = DeviceIdentity::generate();
     let listener = TcpListener::bind("0.0.0.0:0").await.unwrap();
     let proof = Announce::new_post_office(&relay, "Modern", listener.local_addr().unwrap().port());
@@ -14668,10 +14842,15 @@ async fn modern_relay_receive_fixture(rearm_gap: bool) {
     };
     let gap_message = gap_event.as_ref().map(|(id, _)| *id);
     let prepared = Arc::new(AtomicUsize::new(0));
+    let deltas = Arc::new(AtomicUsize::new(0));
     *b.account_client_test_hook.lock().unwrap() = Some(Arc::new({
         let prepared = prepared.clone();
+        let deltas = deltas.clone();
         let injected = std::sync::atomic::AtomicBool::new(false);
         move |_, phase| {
+            if phase == "watch_delta selected=1 total=2" {
+                deltas.fetch_add(1, Ordering::SeqCst);
+            }
             if phase == "mailbox_watch_rearming"
                 && !injected.swap(true, Ordering::SeqCst)
                 && let Some((_, event)) = &gap_event
@@ -14788,6 +14967,7 @@ async fn modern_relay_receive_fixture(rearm_gap: bool) {
         after_churn,
         "modern receive must become quiet again after source commits stop"
     );
+    let before_arrival = deltas.load(Ordering::SeqCst);
     let id = a
         .enqueue_to_account(&b.account_id(), b"event-driven receive", None)
         .await
@@ -14813,6 +14993,10 @@ async fn modern_relay_receive_fixture(rearm_gap: bool) {
         .expect("watch must promptly wake receive")
         .unwrap();
     assert_eq!(message.text.as_slice(), b"event-driven receive");
+    assert!(
+        deltas.load(Ordering::SeqCst) > before_arrival,
+        "only the changed sender should need a new exchange"
+    );
     tokio::time::sleep(Duration::from_millis(500)).await;
     let before_policy = prepared.load(Ordering::SeqCst);
     b.set_attachment_global_auto(true).unwrap();

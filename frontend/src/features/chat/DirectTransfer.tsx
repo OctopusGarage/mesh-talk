@@ -1,3 +1,6 @@
+import { Radio } from "@/components/ui/radio";
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
+import { AppSelect } from "@/components/ui/app-select";
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
@@ -65,8 +68,7 @@ export function TransferPresets({
             }
             className="flex cursor-pointer items-center gap-2 rounded-md py-2 text-[13px] font-medium hover:bg-accent/50"
           >
-            <input
-              type="radio"
+            <Radio
               name={group}
               checked={secure === encrypted}
               onChange={() => change(secure)}
@@ -135,6 +137,18 @@ export function DirectSend({
     !!devices &&
     (!devices.length ||
       (device !== "*" && !devices.some((d) => d.id === device)));
+  const retryButton = useRef<HTMLButtonElement>(null);
+  const hadSelection = useRef(false);
+  useEffect(() => {
+    if (
+      unavailable &&
+      hadSelection.current &&
+      !checking &&
+      document.activeElement === document.body
+    )
+      retryButton.current?.focus();
+    if (!checking) hadSelection.current = !!devices?.length && !unavailable;
+  }, [devices, checking, unavailable]);
   const [encrypted, encrypt] = useState(true);
   const [checksum, verify] = useState(false);
   const [error, fail] = useState(false);
@@ -185,6 +199,45 @@ export function DirectSend({
       if (mounted.current) working(false);
     }
   }
+  const deviceSelector =
+    devices?.length && (devices.length > 1 || device === "*" || unavailable) ? (
+      <label className="block text-xs text-muted-foreground">
+        {t("direct.device")}
+        <AppSelect
+          className="mt-1 w-full rounded-md border bg-popover p-2 text-sm text-foreground"
+          value={unavailable ? "" : device}
+          disabled={busy || checking}
+          onChange={(e) => {
+            fail(false);
+            select(e.currentTarget.value);
+          }}
+        >
+          {unavailable && (
+            <option disabled value="">
+              {t("direct.chooseDevice")}
+            </option>
+          )}
+          <option value="*" disabled={devices.length > 8}>
+            {t("direct.auto")}
+          </option>
+          {devices.map((d) => (
+            <option key={d.id} value={d.id} title={d.id}>
+              {labels[d.id] ?? d.name}
+              {devices.some(
+                (other) =>
+                  other.id !== d.id &&
+                  (labels[other.id] ?? other.name) === (labels[d.id] ?? d.name),
+              )
+                ? " · " + d.id.slice(-8)
+                : ""}
+            </option>
+          ))}
+        </AppSelect>
+        {devices.length > 8 && device === "*" && (
+          <span role="status">{t("direct.chooseDevice")}</span>
+        )}
+      </label>
+    ) : null;
   return (
     <div className="space-y-3 px-3 py-2" aria-label={name} role="group">
       {!devices ? (
@@ -195,16 +248,17 @@ export function DirectSend({
             {t("direct.offline")}
           </p>
           <Button
+            ref={retryButton}
             variant="outline"
             disabled={checking}
             onClick={() => {
-              select("*");
               fail(false);
               refresh();
             }}
           >
             {t("common.retry")}
           </Button>
+          {deviceSelector}
         </div>
       ) : (
         <>
@@ -215,39 +269,12 @@ export function DirectSend({
             checksum={checksum}
             disabled={busy}
           />
-          {devices.length > 1 && (
-            <label className="block text-xs text-muted-foreground">
-              {t("direct.device")}
-              <select
-                className="mt-1 w-full rounded-md border bg-popover p-2 text-sm text-foreground"
-                value={device}
-                disabled={busy}
-                onChange={(e) => select(e.currentTarget.value)}
-              >
-                <option value="*" disabled={devices.length > 8}>
-                  {t("direct.auto")}
-                </option>
-                {devices.map((d, i) => (
-                  <option key={d.id} value={d.id} title={d.id}>
-                    {labels[d.id] ?? d.name}
-                    {devices.some(
-                      (other) =>
-                        other.id !== d.id &&
-                        (labels[other.id] ?? other.name) ===
-                          (labels[d.id] ?? d.name),
-                    )
-                      ? " · " + (i + 1)
-                      : ""}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
+          {deviceSelector}
           <details className="text-xs text-muted-foreground">
-            <summary className="cursor-pointer">
+            <DisclosureSummary className="cursor-pointer">
               {t("direct.advanced")}
               {checksum ? " · SHA-256" : ""}
-            </summary>
+            </DisclosureSummary>
             <label className="mt-2 flex cursor-pointer items-start gap-2">
               <input
                 type="checkbox"
@@ -290,8 +317,10 @@ export function DirectSend({
 export function DirectTransfers({ owner }: { owner: string }) {
   const { t } = useTranslation();
   const [rows, setRows] = useState<Transfer[]>([]);
+  const [unavailable, setUnavailable] = useState(false);
+  const [attempt, retry] = useState(0);
   const [busy, setBusy] = useState("");
-  const [error, fail] = useState("");
+  const [error, fail] = useState<Pick<Transfer, "id" | "phase">>();
   const mounted = useRef(false);
   useEffect(() => {
     mounted.current = true;
@@ -316,7 +345,16 @@ export function DirectTransfers({ owner }: { owner: string }) {
             kind: "list",
           });
           if (!active) return;
+          setUnavailable(false);
           const rows = Array.isArray(next) ? next : [];
+          fail((previous) =>
+            previous &&
+            rows.some(
+              (row) => row.id === previous.id && row.phase === previous.phase,
+            )
+              ? previous
+              : undefined,
+          );
           const now = performance.now();
           for (const id of samples.keys()) {
             if (!rows.some((r) => r.id === id && r.phase === "transferring"))
@@ -341,7 +379,7 @@ export function DirectTransfers({ owner }: { owner: string }) {
           );
         }
       } catch {
-        if (active) setRows([]);
+        if (active) setUnavailable(true);
       } finally {
         reading = false;
       }
@@ -349,16 +387,18 @@ export function DirectTransfers({ owner }: { owner: string }) {
     const subscription = Promise.resolve().then(() =>
       listen("direct-file-changed", () => void refresh()),
     );
-    void subscription.then(refresh).catch(() => {});
+    void subscription.then(refresh).catch(() => {
+      if (active) setUnavailable(true);
+    });
     return () => {
       active = false;
       mounted.current = false;
       void subscription.then((stop) => stop?.()).catch(() => {});
     };
-  }, [owner]);
+  }, [owner, attempt]);
   async function act(row: Transfer, action: "save" | "decline" | "cancel") {
     setBusy(row.id);
-    fail("");
+    fail(undefined);
     try {
       if (action === "cancel") {
         await directFileCommand(owner, { kind: "cancel", id: row.id });
@@ -369,17 +409,29 @@ export function DirectTransfers({ owner }: { owner: string }) {
       if (!mounted.current || (action === "save" && !path)) return;
       await directFileCommand(owner, { kind: "answer", id: row.id, path });
     } catch {
-      if (mounted.current) fail(row.id);
+      if (mounted.current) fail({ id: row.id, phase: row.phase });
     } finally {
       if (mounted.current) setBusy("");
     }
   }
-  if (!rows.length) return null;
+  if (!rows.length && !unavailable) return null;
   return (
     <aside
       className="absolute bottom-4 right-4 z-40 max-h-[60%] w-80 max-w-[90%] space-y-2 overflow-y-auto rounded-xl border bg-popover p-3 shadow-elevation"
       aria-label={t("direct.title")}
     >
+      {unavailable && (
+        <div role="alert" className="text-sm">
+          {t("direct.refreshFailed")}{" "}
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => retry((n) => n + 1)}
+          >
+            {t("common.retry")}
+          </Button>
+        </div>
+      )}
       {[...rows].reverse().map((row) => {
         const eta = row.bytesPerSecond
           ? Math.ceil((row.size - row.done) / row.bytesPerSecond)
@@ -409,7 +461,7 @@ export function DirectTransfers({ owner }: { owner: string }) {
                   size="icon"
                   variant="ghost"
                   className="size-6"
-                  disabled={!!busy}
+                  disabled={!!busy || unavailable}
                   title={t(active ? "common.cancel" : "common.dismiss")}
                   aria-label={t(active ? "common.cancel" : "common.dismiss")}
                   onClick={() => void act(row, "cancel")}
@@ -434,15 +486,20 @@ export function DirectTransfers({ owner }: { owner: string }) {
               · {row.checksum ? "SHA-256" : t("direct.noHash")}
             </p>
             <p className="text-xs" role="status">
-              {error === row.id
-                ? t("direct.failed")
-                : row.phase === "offer" && row.protection === "encrypted"
-                  ? t("direct.encryptedOffer")
-                  : t(`direct.${row.phase}`)}
+              <span className="sr-only">{row.name} </span>
+              {row.phase === "offer" && row.protection === "encrypted"
+                ? t("direct.encryptedOffer")
+                : t(`direct.${row.phase}`)}
             </p>
+            {error?.id === row.id && error.phase === row.phase && (
+              <p className="text-xs text-destructive" role="alert">
+                {t("direct.actionFailed")}
+              </p>
+            )}
             {row.phase === "transferring" && (
               <div className="flex items-center gap-2 text-xs">
                 <progress
+                  aria-label={row.name}
                   className="h-1.5 flex-1 accent-signal"
                   max={row.size || 1}
                   value={row.done}
@@ -474,7 +531,7 @@ export function DirectTransfers({ owner }: { owner: string }) {
               <div className="flex gap-2 pt-1">
                 <Button
                   size="sm"
-                  disabled={!!busy}
+                  disabled={!!busy || unavailable}
                   onClick={() => void act(row, "save")}
                 >
                   {t("files.saveAs")}
@@ -482,7 +539,7 @@ export function DirectTransfers({ owner }: { owner: string }) {
                 <Button
                   size="sm"
                   variant="ghost"
-                  disabled={!!busy}
+                  disabled={!!busy || unavailable}
                   onClick={() => void act(row, "decline")}
                 >
                   {t("files.decline")}

@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { errorMessage } from "@/lib/error";
 import { useTranslation } from "react-i18next";
 import { useChat } from "@/store/chat";
@@ -10,9 +12,13 @@ import { Button } from "@/components/ui/button";
 
 export function GroupControlStatus({
   outcome,
+  cancelUnconfirmed = false,
+  allowCancel = true,
   cancelRequested = false,
 }: {
   outcome?: GroupOperationOutcome;
+  allowCancel?: boolean;
+  cancelUnconfirmed?: boolean;
   cancelRequested?: boolean;
 }) {
   const { t } = useTranslation();
@@ -34,23 +40,25 @@ export function GroupControlStatus({
   const phase = status?.phase.kind;
   const key = cleaning
     ? "cleaningHistory"
-    : (cancelRequested && waiting) || phase === "cancellation_requested"
-      ? "cancelling"
-      : outcome.kind === "unconfirmed"
-        ? "unconfirmed"
-        : outcome.kind === "committed"
-          ? "committed"
-          : outcome.kind === "cancelled"
-            ? "cancelled"
-            : waiting && needsUpgrade
-              ? "upgrade"
-              : phase === "action_required"
-                ? "actionRequired"
-                : phase === "waiting_for_executor"
-                  ? "waiting"
-                  : waiting
-                    ? "pending"
-                    : "failed";
+    : cancelUnconfirmed && waiting
+      ? "cancelUnconfirmed"
+      : (cancelRequested && waiting) || phase === "cancellation_requested"
+        ? "cancelling"
+        : outcome.kind === "unconfirmed"
+          ? "unconfirmed"
+          : outcome.kind === "committed"
+            ? "committed"
+            : outcome.kind === "cancelled"
+              ? "cancelled"
+              : waiting && needsUpgrade
+                ? "upgrade"
+                : phase === "action_required"
+                  ? "actionRequired"
+                  : phase === "waiting_for_executor"
+                    ? "waiting"
+                    : waiting
+                      ? "pending"
+                      : "failed";
   return (
     <div
       role={
@@ -70,16 +78,16 @@ export function GroupControlStatus({
       {waiting && "id" in outcome && outcome.id && (
         <>
           <details className="text-xs">
-            <summary className="cursor-pointer">
+            <DisclosureSummary className="cursor-pointer">
               {t("groupOperation.details")}
-            </summary>
+            </DisclosureSummary>
             <code className="mt-2 block break-all">{outcome.id}</code>
           </details>
           <div className="flex flex-wrap gap-2">
             <Button variant="ghost" size="sm" onClick={() => void refresh()}>
               {t("groupOperation.refresh")}
             </Button>
-            {!cleaning && phase !== "committed" && (
+            {allowCancel && !cleaning && phase !== "committed" && (
               <Button
                 variant="ghost"
                 size="sm"
@@ -100,11 +108,13 @@ export function GroupControlStatus({
 export function PendingGroupControls({
   group,
   excludeId,
+  recallTime,
   hideMessageOperations = false,
 }: {
   group: string;
   excludeId?: string;
   /** Message interactions own routine feedback; management dialogs retain explicit controls. */
+  recallTime?: (id: string) => string | undefined;
   hideMessageOperations?: boolean;
 }) {
   const { t } = useTranslation();
@@ -128,11 +138,16 @@ export function PendingGroupControls({
   };
   const terminal = (ticket: NonNullable<typeof tickets>[string]) =>
     !!ticket.admissionFailure || isGroupOperationComplete(ticket.status);
+  const [limit, setLimit] = useState(8);
   const controls = Object.values(tickets ?? {})
     .filter(
       (ticket) =>
         (!hideMessageOperations ||
-          !["file", "reaction", "recall"].includes(ticket.kind)) &&
+          (!["file", "reaction"].includes(ticket.kind) &&
+            !(
+              ticket.kind === "recall" &&
+              ticket.status?.phase.kind === "committed"
+            ))) &&
         ticket.id !== excludeId &&
         ticket.account_id === account &&
         ticket.group === group &&
@@ -147,15 +162,14 @@ export function PendingGroupControls({
       (left, right) =>
         Number(!!terminal(left)) - Number(!!terminal(right)) ||
         right.observation - left.observation,
-    )
-    .slice(0, 8);
+    );
   if (!controls.length) return null;
   return (
     <div
       className="space-y-3 border-t pt-3"
       aria-label={t("groupOperation.title")}
     >
-      {controls.map((ticket) => {
+      {controls.slice(0, limit).map((ticket) => {
         const phase = ticket.status?.phase.kind;
         const kind = isGroupHistoryCleanupPending(ticket.status)
           ? "pending"
@@ -168,8 +182,26 @@ export function PendingGroupControls({
           <div key={ticket.id} className="space-y-1">
             <p className="text-xs font-medium">
               {t(labels[ticket.kind] ?? "groupOperation.title")}
+              {ticket.kind === "recall" && ticket.recallTarget && (
+                <span dir="auto">
+                  {" "}
+                  · {recallTime?.(ticket.recallTarget)} #
+                  {ticket.recallTarget.slice(-8)}
+                </span>
+              )}
+              {ticket.kind === "recall" && !ticket.recallTarget && (
+                <span>
+                  {" "}
+                  ·{" "}
+                  {t("groupOperation.unknownRecall", {
+                    id: ticket.id.slice(-8),
+                  })}
+                </span>
+              )}
             </p>
             <GroupControlStatus
+              allowCancel={ticket.kind !== "recall" || !!ticket.recallTarget}
+              cancelUnconfirmed={ticket.cancelUnconfirmed}
               cancelRequested={ticket.cancelRequested}
               outcome={
                 ticket.admissionFailure
@@ -186,6 +218,15 @@ export function PendingGroupControls({
           </div>
         );
       })}
+      {controls.length > limit && (
+        <button
+          type="button"
+          className="min-h-10 underline"
+          onClick={() => setLimit((n) => n + 8)}
+        >
+          {t("unread.showMore")}
+        </button>
+      )}
     </div>
   );
 }

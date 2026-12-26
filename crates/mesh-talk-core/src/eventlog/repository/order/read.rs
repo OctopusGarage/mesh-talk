@@ -6,30 +6,39 @@ impl EventRepository {
         conv: &ConversationId,
         kind: CausalOrder,
     ) -> Result<Option<OrderGeneration>, LogError> {
-        self.database.read(|c| {
-            let source = self.committed_source_on(c)?;
-            if let Some(source) = source
-                && let Ok(last) = self.published_order.try_lock()
-                && let Some(last) = last.as_ref()
-                && last.source == source
-                && last.conversation == *conv
-                && last.order == kind
-            {
-                return Ok(Some(last.generation));
-            }
-            let generation = self.order_generation_on(c, conv, kind)?;
-            if let (Some(source), Some(generation)) = (source, generation)
-                && let Ok(mut last) = self.published_order.try_lock()
-            {
-                *last = Some(PublishedOrder {
-                    source,
-                    conversation: *conv,
-                    order: kind,
-                    generation,
-                });
-            }
-            Ok(generation)
-        })
+        self.database
+            .read(|c| self.published_order_on(c, conv, kind, self.committed_source_on(c)?))
+    }
+
+    // The stamp must come from this same guarded connection.
+    pub(in crate::eventlog::repository) fn published_order_on(
+        &self,
+        c: &Connection,
+        conv: &ConversationId,
+        kind: CausalOrder,
+        source: Option<CommittedSource>,
+    ) -> Result<Option<OrderGeneration>, LogError> {
+        if let Some(source) = source
+            && let Ok(last) = self.published_order.try_lock()
+            && let Some(last) = last.as_ref()
+            && last.source == source
+            && last.conversation == *conv
+            && last.order == kind
+        {
+            return Ok(Some(last.generation));
+        }
+        let generation = self.order_generation_on(c, conv, kind)?;
+        if let (Some(source), Some(generation)) = (source, generation)
+            && let Ok(mut last) = self.published_order.try_lock()
+        {
+            *last = Some(PublishedOrder {
+                source,
+                conversation: *conv,
+                order: kind,
+                generation,
+            });
+        }
+        Ok(generation)
     }
     fn order_generation_on(
         &self,

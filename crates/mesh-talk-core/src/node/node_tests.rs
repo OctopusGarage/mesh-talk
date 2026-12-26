@@ -3153,6 +3153,111 @@ async fn two_nodes_exchange_a_call_signal_and_bind_from_to_the_authenticated_pee
     );
 }
 
+async fn occupy_shared_tcp(node: &Node) -> Vec<Vec<tokio::sync::OwnedSemaphorePermit>> {
+    node.sessions.clear();
+    let mut busy = Vec::new();
+    for _ in 0..crate::node::session_pool::SHARED_TCP {
+        busy.push(node.sessions.outbound().await.unwrap());
+    }
+    busy
+}
+
+#[tokio::test]
+async fn group_relay_progresses_while_a_direct_member_stalls_under_background_load() {
+    stalled_group_member_fixture(true).await;
+}
+
+#[tokio::test]
+async fn group_relay_progresses_during_all_member_confirmation() {
+    stalled_group_member_fixture(false).await;
+}
+
+async fn stalled_group_member_fixture(live: bool) {
+    use crate::identity::account::Account;
+    let dir = tempfile::tempdir().unwrap();
+    let source = personal_message_node(dir.path(), DeviceIdentity::generate(), Account::generate());
+    let member = DeviceIdentity::generate();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let proof = Announce::new_with_account(&member, &Account::generate(), "member", addr.port());
+    let group = source
+        .create_channel("group", vec![member.public()])
+        .await
+        .unwrap();
+    source
+        .roster
+        .lock()
+        .unwrap()
+        .update(&proof, addr.ip(), &source.user_id());
+    let (ready, authenticated) = tokio::sync::oneshot::channel();
+    let (release, stalled) = tokio::sync::oneshot::channel();
+    let target = proof.public();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut connection = crate::transport::SecureChannel::accept_with_presence(
+            stream,
+            &member,
+            Some(&proof),
+            |_| true,
+        )
+        .await
+        .unwrap();
+        connection.recv().await.unwrap();
+        ready.send(()).unwrap();
+        stalled.await.unwrap();
+        drop(connection);
+    });
+    let relay = DeviceIdentity::generate();
+    let (ed, x) = relay.secret_bytes();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    source.roster.lock().unwrap().update(
+        &Announce::new_post_office(&relay, "relay", addr.port()),
+        addr.ip(),
+        &source.user_id(),
+    );
+    let office = PostOffice::open(&dir.path().join("office.log"), "pw", relay).unwrap();
+    let relay_task = tokio::spawn(run_relay_accept_loop(
+        DeviceIdentity::from_secret_bytes(ed, x),
+        listener,
+        Arc::new(Mutex::new(office)),
+    ));
+    // The retained all-member owner must stay on ordinary capacity.
+    let _busy = if live {
+        occupy_shared_tcp(&source).await
+    } else {
+        Vec::new()
+    };
+    let id = source
+        .enqueue_channel_message_reply_expiring_if(group, b"live", None, None, |commit| commit())
+        .unwrap();
+    let sender = source.clone();
+    let flush = tokio::spawn(async move {
+        if live {
+            sender.flush_accepted_channel_message(group, id).await;
+        } else {
+            sender
+                .distribute_channel_confirming(group, &[target], Some(id))
+                .await;
+        }
+    });
+    tokio::time::timeout(Duration::from_secs(5), async {
+        authenticated.await.unwrap();
+        while source.channel_post_office_custody_count(group, id).unwrap() != Some(1) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("relay custody must not wait for the direct peer timeout");
+    assert!(!flush.is_finished());
+    assert_eq!(source.channel_custody_count(group, id).unwrap(), Some(0));
+    release.send(()).unwrap();
+    server.await.unwrap();
+    flush.await.unwrap();
+    relay_task.abort();
+    let _ = relay_task.await;
+}
+
 #[tokio::test]
 async fn offline_dm_delivered_via_post_office_over_loopback() {
     // Alice sends Bob a DM while Bob is offline; a post office holds it; Bob
@@ -3364,7 +3469,9 @@ async fn offline_dm_delivered_via_post_office_over_loopback() {
             .unwrap(),
         Some(1)
     );
+    let _busy = occupy_shared_tcp(&bob_node).await;
     bob_node.drain_from_post_office().await;
+    assert!(bob_node.log.lock().unwrap().get(&id).unwrap().is_some());
     assert!(
         bob_node
             .log
@@ -4884,7 +4991,16 @@ async fn two_nodes_exchange_a_channel_message_over_loopback_tcp() {
     )
     .unwrap();
 
-    tokio::spawn(Arc::clone(&bob_node).run_accept_loop(listener));
+    let receiver_busy = occupy_shared_tcp(&bob_node).await;
+    // Bob must keep accepting and processing traffic while the observer runs
+    // Alice's synchronous storage work. Keep the shared permits held on both hosts.
+    let mut receiver_runtime =
+        crate::node::test_support::IndependentPeerRuntime::start_multithreaded(
+            bob_node.clone(),
+            listener,
+        )
+        .await;
+    receiver_runtime.launch();
     // Ordinary wire acceptance requires the same retained outgoing owner as
     // the app. This fixture does not assert delivery from one bounded turn.
     let source_runtime = start_outgoing_wire_fixture(alice_node.clone()).await;
@@ -4893,6 +5009,38 @@ async fn two_nodes_exchange_a_channel_message_over_loopback_tcp() {
         .create_channel("general", vec![bob_pub])
         .await
         .unwrap();
+    // Creation returns after a bounded fanout. Wait for Bob's actual setup
+    // events and projection before clearing Alice's pool and saturating it.
+    let setup = alice_node.log.lock().unwrap().events(&channel).unwrap();
+    assert!(
+        setup
+            .iter()
+            .any(|event| event.kind == EventKind::MembershipChange)
+    );
+    assert!(
+        setup
+            .iter()
+            .any(|event| event.kind == EventKind::KeyRotation)
+    );
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let ready = {
+                let log = bob_node.log.lock().unwrap();
+                setup
+                    .iter()
+                    .all(|event| log.get(&event.id).unwrap().is_some())
+            };
+            if ready {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        bob_node.await_channel_metadata(channel).await.unwrap();
+    })
+    .await
+    .expect("Bob must retain and project the channel controls before live-send pressure");
+    assert_eq!(bob_node.channel_owner(channel), alice_node.user_id());
+    let sender_busy = occupy_shared_tcp(&alice_node).await;
     alice_node
         .send_channel_message(channel, b"hello channel")
         .await
@@ -4903,8 +5051,14 @@ async fn two_nodes_exchange_a_channel_message_over_loopback_tcp() {
         next_channel_content(&mut bob_ch_rx, channel),
     )
     .await
-    .expect("bob received a channel message within 5s")
+    .unwrap_or_else(|error| {
+        let sender_events = alice_node.log.lock().unwrap().conversation_len(&channel);
+        let receiver_events = bob_node.log.lock().unwrap().conversation_len(&channel);
+        let fanout = *alice_node.channel_last_send.lock().unwrap();
+        panic!("bob received a channel message within 5s: {error}; sender_events={sender_events:?}; receiver_events={receiver_events:?}; fanout={fanout:?}");
+    })
     .expect("channel stream open");
+    drop((sender_busy, receiver_busy));
     assert_eq!(got.text, b"hello channel");
     assert_eq!(got.from, alice_node.user_id());
     assert_eq!(got.channel_name, "general");
@@ -4930,6 +5084,7 @@ async fn two_nodes_exchange_a_channel_message_over_loopback_tcp() {
         text: b"bot alert".to_vec(),
         reply_to: None,
         expires_at_ms: None,
+        body: None,
     };
     let accepted = alice_node
         .enqueue_message_once_if(&request, |accept| accept())
@@ -4981,7 +5136,7 @@ async fn two_nodes_exchange_a_channel_message_over_loopback_tcp() {
         "a rejected transfer must not report success"
     );
     assert_eq!(alice_node.channel_owner(channel), owner);
-    source_runtime.stop().await;
+    tokio::join!(source_runtime.stop(), receiver_runtime.stop());
 }
 
 // Every spawned fixture task is cancelled on assertion failure as well as normal cleanup.
@@ -12435,7 +12590,7 @@ fn account_history_deduplicates_direct_and_linked_copies_by_message_id() {
 }
 
 #[test]
-fn first_account_history_open_batches_candidate_writes() {
+fn account_history_open_and_append_batch_candidate_writes() {
     use crate::identity::account::Account;
     use crate::node::conversation::account_conversation_id;
     use crate::node::dm_envelope::DmEnvelope;
@@ -12461,8 +12616,7 @@ fn first_account_history_open_batches_candidate_writes() {
     )
     .unwrap();
 
-    let mut expected = Vec::new();
-    for index in 1..=32u8 {
+    let record = |index: u8| {
         let text = format!("stored message {index}").into_bytes();
         let envelope = DmEnvelope::new(
             peer.clone(),
@@ -12482,8 +12636,9 @@ fn first_account_history_open_batches_candidate_writes() {
                 EventId::new([index + 64; 32]),
             )
             .unwrap();
-        expected.push(text);
-    }
+        text
+    };
+    let mut expected: Vec<_> = (1..=32).map(record).collect();
 
     let database = node.storage.database();
     let read = || {
@@ -12521,6 +12676,15 @@ fn first_account_history_open_batches_candidate_writes() {
         .map(|entry| entry.text)
         .collect();
     assert_eq!(recent, expected[30..]);
+
+    expected.extend((33..=64).map(record));
+    let before_append = database.successful_write_commits();
+    assert_eq!(read(), expected);
+    let append_commits = database.successful_write_commits() - before_append;
+    assert!(
+        (1..=10).contains(&append_commits),
+        "one appended page used {append_commits} write commits"
+    );
 }
 
 #[test]
@@ -13392,8 +13556,13 @@ async fn signed_avatar_reaches_a_peer_through_a_post_office_without_direct_tcp()
         bob_account,
         &alice_proof,
     );
-    sender.set_profile_display_name("Alice").unwrap();
-    let avatar = format!("data:image/jpeg;base64,{}", "A".repeat(32 * 1024)).into_bytes();
+    sender.set_profile_display_name(&"A".repeat(256)).unwrap();
+    let prefix = "data:image/jpeg;base64,";
+    let avatar = format!(
+        "{prefix}{}",
+        "A".repeat(crate::node::MAX_PUBLISHED_AVATAR_BYTES - prefix.len())
+    )
+    .into_bytes();
     // No relay is known yet: prepare the signed events without uploading them.
     sender.set_avatar(Some(avatar.clone())).await.unwrap();
     let conv = dm_conversation_id(&sender.identity.public(), &receiver.identity.public());
@@ -13763,7 +13932,21 @@ async fn setting_an_avatar_propagates_to_a_peer_account_over_loopback() {
 
     tokio::spawn(Arc::clone(&bob_node).run_accept_loop(bob_listener));
 
-    let avatar = b"data:image/jpeg;base64,QUJD".to_vec();
+    // A legacy avatar was valid in storage but could never fit the wire.
+    let oversized =
+        crate::node::profile::ProfilePayload::new(&alice_acct, Some(vec![1; 66_771]), 1).encode();
+    let peer = bob_node.identity.public();
+    assert!(
+        alice_node
+            .append_profile_publication(&peer, &oversized, None)
+            .is_err()
+    );
+    let conv = crate::node::conversation::dm_conversation_id(&alice_node.identity.public(), &peer);
+    let sealed = crate::dm::seal(&alice_node.identity, &peer.x25519_pub, &oversized).unwrap();
+    alice_node
+        .append_event(conv, crate::eventlog::event::EventKind::Profile, sealed)
+        .unwrap();
+    let avatar = vec![2; 48 * 1024];
     alice_node.set_avatar(Some(avatar.clone())).await.unwrap();
 
     // Bob ends up with Alice's avatar keyed by Alice's ACCOUNT id.
@@ -13775,7 +13958,7 @@ async fn setting_an_avatar_propagates_to_a_peer_account_over_loopback() {
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
-    assert_eq!(got, Some(avatar.clone()), "bob received alice's avatar");
+    assert!(got.as_ref() == Some(&avatar), "bob received alice's avatar");
 
     let profile_conv = crate::node::conversation::dm_conversation_id(
         &alice_node.identity.public(),
@@ -13839,6 +14022,29 @@ async fn setting_an_avatar_propagates_to_a_peer_account_over_loopback() {
         Some(newer),
         "the newer avatar is preserved"
     );
+
+    // Publishing a signed card must not need a history drain. The contact
+    // confirms both the current card and its linked compatibility projection.
+    alice_node.set_profile_display_name("Alice").unwrap();
+    let contact = alice_node.routing_peer(&bob_node.user_id()).unwrap();
+    alice_node
+        .prepare_current_profile_delivery(&contact)
+        .unwrap()
+        .unwrap();
+    let records = alice_node.contact_profile_records(&contact, conv).unwrap();
+    assert_eq!(records[1].parents, vec![records[0].id]);
+    assert!(alice_node.deliver_profile_to(&contact, conv).await);
+    for record in records {
+        assert!(
+            bob_node
+                .log
+                .lock()
+                .unwrap()
+                .get(&record.id)
+                .unwrap()
+                .is_some()
+        );
+    }
 }
 
 // An oversized avatar is rejected at the publish boundary (never sealed/appended).
@@ -13997,12 +14203,27 @@ async fn setting_an_oversized_avatar_is_rejected() {
         "pw",
     )
     .unwrap();
-    let too_big = vec![0u8; crate::node::profile::MAX_AVATAR_BYTES + 1];
-    let err = node.set_avatar(Some(too_big)).await.unwrap_err();
-    assert!(
-        matches!(err, NodeError::Channel(_)),
-        "oversize must be rejected"
-    );
+    // The native write must fail before changing either persistent projection,
+    // even with no peers to expose the error at delivery time.
+    let limit = 48 * 1024;
+    node.set_avatar(Some(vec![1; limit])).await.unwrap();
+    let before = node.public_profile_revision().unwrap();
+    assert!(node.set_avatar(Some(vec![2; limit + 1])).await.is_err());
+    assert_eq!(node.public_profile_revision().unwrap(), before);
+    node.set_profile_display_name("Alice").unwrap();
+    let card = node.account_profile(&node.account_id()).unwrap().unwrap();
+    for size in [
+        limit + 1,
+        66_771,
+        crate::node::profile::MAX_AVATAR_BYTES + 1,
+    ] {
+        assert!(node.set_avatar(Some(vec![2; size])).await.is_err());
+        let actual = node.account_profile(&node.account_id()).unwrap().unwrap();
+        assert!(actual == card && actual.avatar.as_ref().unwrap().len() == limit);
+        assert_eq!(node.public_profile_revision().unwrap(), Some(card.revision));
+    }
+    node.set_avatar(None).await.unwrap();
+    assert!(node.peer_avatar(&node.account_id()).unwrap().is_none());
 }
 
 #[tokio::test]
@@ -15575,14 +15796,29 @@ async fn account_profile_linked_device_pair_preserves_metadata_and_requires_card
         Some(b"new avatar".to_vec()),
     );
     alice_node.receive_account_profile(&latest).unwrap();
+    let mut changes = bob_node.subscribe_own_account_profile_changes();
     alice_node
         .save_account_profile_if("Alice".into(), "new bio".into(), |commit| commit())
         .await
         .unwrap();
-    let received = bob_node
-        .account_profile(&alice_acct.account_id())
-        .unwrap()
-        .unwrap();
+    // Sender completion does not fence the linked device's profile projection.
+    let received = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let card = bob_node
+                .account_profile(&alice_acct.account_id())
+                .unwrap()
+                .unwrap();
+            if card.revision >= latest.revision {
+                break card;
+            }
+            changes
+                .changed()
+                .await
+                .expect("linked profile store closed");
+        }
+    })
+    .await
+    .expect("linked device did not commit the published profile");
     assert_eq!(received.bio, "new bio");
     assert_eq!(received.avatar, Some(b"new avatar".to_vec()));
     assert_eq!(
@@ -15726,6 +15962,7 @@ async fn send_authorization_never_retains_the_delivery_journal_lock() {
         text: b"request".to_vec(),
         reply_to: None,
         expires_at_ms: None,
+        body: None,
     };
     node.enqueue_message_once_if(&request, authorize)
         .await

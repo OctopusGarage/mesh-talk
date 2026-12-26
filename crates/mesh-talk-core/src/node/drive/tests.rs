@@ -131,7 +131,7 @@ fn denies_stale_publication_and_directory_cycles() {
     run(&n, folder(String::new(), "Parent")).unwrap();
     let id = list(&n, false).remove(0).id;
     run(&n, folder(id.clone(), "Child")).unwrap();
-    let child = run(
+    let mut children = run(
         &n,
         List {
             parent: id.clone(),
@@ -140,10 +140,20 @@ fn denies_stale_publication_and_directory_cycles() {
             trash: false,
         },
     )
-    .unwrap()
-    .entries
-    .remove(0)
-    .id;
+    .unwrap();
+    assert_eq!(children.trail, vec![(id.clone(), "Parent".to_owned())]);
+    let child = children.entries.remove(0).id;
+    let results = run(
+        &n,
+        List {
+            parent: String::new(),
+            query: "Child".into(),
+            offset: 0,
+            trash: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(results.folders[&id], "Parent");
     assert!(
         run(
             &n,
@@ -184,7 +194,7 @@ async fn loopback_lists_only_granted_files_and_rechecks_on_download() {
     let other = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let unlocked = Arc::new(std::sync::atomic::AtomicBool::new(true));
     let guard = unlocked.clone();
-    alice.set_forum_host_guard(move || guard.load(std::sync::atomic::Ordering::Acquire));
+    alice.set_direct_host_guard(move || guard.load(std::sync::atomic::Ordering::Acquire));
     for (node, dir, socket) in [
         (&alice, &a, &listener),
         (&bob, &b, &other),
@@ -292,6 +302,37 @@ async fn loopback_lists_only_granted_files_and_rechecks_on_download() {
     };
     publish("public:lan");
     assert_eq!(shared().len(), 1);
+    use crate::node::OptionalFeature;
+    alice.set_optional_feature(OptionalFeature::DriveSharing, false);
+    let old = bob.drive_reader(&source, &device, None).unwrap();
+    bob.set_optional_feature(OptionalFeature::Drive, false);
+    assert!(bob.drive_reader(&source, &device, None).is_none());
+    bob.set_optional_feature(OptionalFeature::Drive, true);
+    assert!(old.page(0).await.is_err());
+    let disabled = bob.drive_browse(&source, &device, 0).await.unwrap();
+    assert!(disabled.sharing_disabled);
+    assert!(disabled.entries.is_empty() && !disabled.more);
+    assert_eq!(
+        serde_json::to_value(&disabled).unwrap()["sharing_disabled"],
+        true
+    );
+    let paused_target = b.path().join("paused-download");
+    assert!(
+        bob.drive_download(
+            &source,
+            &device,
+            public_id.clone(),
+            1,
+            &paused_target,
+            |f| f()
+        )
+        .await
+        .is_err()
+    );
+    assert!(!paused_target.exists());
+    assert_eq!(shared().len(), 1);
+    alice.set_optional_feature(OptionalFeature::Forum, false);
+    alice.set_optional_feature(OptionalFeature::DriveSharing, true);
     assert_eq!(
         bob.drive_browse(&source, &device, 0)
             .await
@@ -312,13 +353,83 @@ async fn loopback_lists_only_granted_files_and_rechecks_on_download() {
     let discovered = charlie.drive_browse(&source, &device, 0).await.unwrap();
     assert_eq!(discovered.entries.len(), 1);
     assert_eq!(discovered.entries[0].id, public_id);
+    assert_eq!(discovered.entries[0].access_mask, 4);
     let target = c.path().join("public-download");
+    let host = DriveSource {
+        source: source.clone(),
+        device: device.clone(),
+        id: public_id.clone(),
+        revision: 1,
+    };
+    assert!(
+        charlie
+            .drive_fetch(host.clone(), vec![], Some("00".repeat(32)), &target, |f| f(
+            ))
+            .await
+            .is_err()
+    );
+    assert!(!target.exists());
+    // A guard can return the same public message as an unavailable source.
+    // Never fall through to a second network request on that basis.
+    let mut calls = 0;
+    let result = charlie
+        .drive_fetch(
+            host.clone(),
+            vec![host.clone()],
+            discovered.entries[0].sha256.clone(),
+            &target,
+            |commit| {
+                calls += 1;
+                if calls == 2 {
+                    return Err(invalid("Drive source unavailable or access expired"));
+                }
+                commit()
+            },
+        )
+        .await;
+    assert!(result.is_err());
+    assert_eq!(calls, 2);
+    assert!(!target.exists());
     charlie
-        .drive_download(&source, &device, public_id.clone(), 1, &target, |f| f())
+        .drive_fetch(
+            DriveSource {
+                device: "unavailable".into(),
+                ..host.clone()
+            },
+            vec![host],
+            discovered.entries[0].sha256.clone(),
+            &target,
+            |f| f(),
+        )
         .await
         .unwrap();
     assert_eq!(std::fs::read(&target).unwrap(), bytes);
     std::fs::remove_file(&target).unwrap();
+    // Observe the publication guard without depending on the chunk size.
+    let mut checkpoints = 0;
+    charlie
+        .drive_download(&source, &device, public_id.clone(), 1, &target, |f| {
+            checkpoints += 1;
+            f()
+        })
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(&target).unwrap(), bytes);
+    std::fs::remove_file(&target).unwrap();
+    let mut observed = 0;
+    let stale = charlie
+        .drive_download(&source, &device, public_id.clone(), 1, &target, |commit| {
+            observed += 1;
+            if observed == checkpoints {
+                charlie.set_optional_feature(OptionalFeature::Drive, false);
+                charlie.set_optional_feature(OptionalFeature::Drive, true);
+            }
+            commit()
+        })
+        .await;
+    assert_eq!(observed, checkpoints);
+    assert!(stale.is_err());
+    assert!(!target.exists());
     unlocked.store(false, std::sync::atomic::Ordering::Release);
     assert!(
         charlie
@@ -386,6 +497,14 @@ async fn loopback_lists_only_granted_files_and_rechecks_on_download() {
             .await
             .is_err()
     );
+    bob.set_optional_feature(OptionalFeature::Drive, false);
+    assert!(
+        bob.drive_open_link(&once, &destination, |_| panic!("disabled link attempted"))
+            .await
+            .is_err()
+    );
+    assert!(!destination.exists());
+    bob.set_optional_feature(OptionalFeature::Drive, true);
     bob.drive_open_link(&once, &destination, |commit| commit())
         .await
         .unwrap();
@@ -420,6 +539,7 @@ async fn loopback_lists_only_granted_files_and_rechecks_on_download() {
     let entries = bob.drive_browse(&source, &device, 0).await.unwrap().entries;
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].id, id);
+    assert_eq!(entries[0].access_mask, 1);
     let target = b.path().join("received");
     bob.drive_download(&source, &device, id.clone(), 1, &target, |commit| commit())
         .await
@@ -520,7 +640,7 @@ async fn loopback_lists_only_granted_files_and_rechecks_on_download() {
         .drive_download(
             &charlie.account_id(),
             &charlie.user_id(),
-            contributor.id,
+            contributor.id.clone(),
             1,
             &stage,
             |commit| commit(),
@@ -559,9 +679,31 @@ async fn loopback_lists_only_granted_files_and_rechecks_on_download() {
             .iter()
             .any(|e| e.id == archived && e.parent == group_id)
     );
-    bob.drive_download(&source, &device, archived.clone(), 1, &target, |commit| {
-        commit()
-    })
+    let copy = shared
+        .entries
+        .iter()
+        .find(|entry| entry.id == archived)
+        .unwrap();
+    assert_eq!(copy.access_mask, 8);
+    // The contributor is offline. Only Alice's independently authorized group
+    // publication can satisfy this request, under its own object ID.
+    bob.drive_fetch(
+        DriveSource {
+            source: charlie.account_id(),
+            device: charlie.user_id(),
+            id: contributor.id,
+            revision: 1,
+        },
+        vec![DriveSource {
+            source: source.clone(),
+            device: device.clone(),
+            id: archived.clone(),
+            revision: 1,
+        }],
+        copy.sha256.clone(),
+        &target,
+        |commit| commit(),
+    )
     .await
     .unwrap();
     assert_eq!(std::fs::read(&target).unwrap(), b"offline contribution");
@@ -739,6 +881,83 @@ fn incoming_names_must_be_portable_single_components() {
 }
 
 #[test]
+fn public_grant_precedes_paginated_individual_access() {
+    let root = tempfile::tempdir().unwrap();
+    let node = open(root.path());
+    let path = root.path().join("doc");
+    std::fs::write(&path, b"text").unwrap();
+    run(
+        &node,
+        Import {
+            path,
+            parent: String::new(),
+        },
+    )
+    .unwrap();
+    let id = list(&node, false).remove(0).id;
+    let expires = super::super::node::now_millis() as i64 + 60_000;
+    let url = run(
+        &node,
+        CreateLink {
+            id: id.clone(),
+            revision: 1,
+            recipient: None,
+            once: true,
+            expires,
+        },
+    )
+    .unwrap()
+    .link
+    .unwrap();
+    assert!(list(&node, false)[0].shared);
+    let secret = url.split_once('#').unwrap().1;
+    node.claim_link(&id, &"b".repeat(32), secret).unwrap();
+    assert!(!list(&node, false)[0].shared);
+    assert!(
+        run(&node, SharedList { offset: 0 })
+            .unwrap()
+            .entries
+            .is_empty()
+    );
+    let history = run(
+        &node,
+        Access {
+            id: id.clone(),
+            revision: 1,
+            offset: 0,
+        },
+    )
+    .unwrap();
+    assert!(history.access[0].0.starts_with("used:"));
+    for account in (1..=50)
+        .map(|i| format!("{i:032x}"))
+        .chain(["public:lan".to_owned()])
+    {
+        run(
+            &node,
+            Grant {
+                id: id.clone(),
+                revision: 1,
+                account,
+                expires,
+            },
+        )
+        .unwrap();
+    }
+    let page = run(
+        &node,
+        Access {
+            id,
+            revision: 1,
+            offset: 0,
+        },
+    )
+    .unwrap();
+    assert!(page.more);
+    assert_eq!(page.access[0].0, "public:lan");
+}
+
+#[test]
 fn individual_revocation_requires_current_expiry_and_preserves_other_grants() {
     let root = tempfile::tempdir().unwrap();
     let node = open(root.path());
@@ -766,6 +985,10 @@ fn individual_revocation_requires_current_expiry_and_preserves_other_grants() {
         )
         .unwrap();
     }
+    node.set_optional_feature(crate::node::OptionalFeature::DriveSharing, false);
+    drop(node);
+    let node = open(root.path());
+    node.set_optional_feature(crate::node::OptionalFeature::DriveSharing, false);
     let remove = |expires| RemoveGrant {
         id: id.clone(),
         revision: 1,

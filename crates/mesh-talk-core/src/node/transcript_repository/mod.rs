@@ -377,17 +377,22 @@ impl TranscriptRepository {
             h.map(|h| self.load_on(c, h)).transpose()
         })
     }
-    /// A point observation never fetches plaintext; the existing revision and
-    /// digest still qualify later body materialization, not its authorization.
-    pub(super) fn lookup_header(
+    /// Preserve missing positions without fetching any plaintext. The caller
+    /// still needs live authority for subsequent body materialization.
+    pub(super) fn lookup_headers(
         &self,
         conversation: &ConversationId,
-        key: &[u8],
-    ) -> Result<Option<TranscriptHeader>, LogError> {
+        keys: &[EventId],
+    ) -> Result<Vec<Option<TranscriptHeader>>, LogError> {
+        if keys.len() > MAX_PAGE_ROWS {
+            return Err(LogError::InvalidPageBudget);
+        }
         self.check_read_publication()?;
-        self.profile
-            .database()
-            .read(|c| Self::find_header_on(c, self.kind, Some(conversation), key))
+        self.profile.database().read(|c| {
+            keys.iter()
+                .map(|key| Self::find_header_on(c, self.kind, Some(conversation), key.as_bytes()))
+                .collect()
+        })
     }
     fn find_header_on(
         c: &Connection,

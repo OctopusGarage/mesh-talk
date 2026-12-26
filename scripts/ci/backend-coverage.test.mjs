@@ -185,7 +185,7 @@ try { if(mode==='produce') writeFileSync(output,JSON.stringify(await produce(dir
  const binary=Object.values(prepared.binaries['rust-binaries']).find(row=>row['binary-name']==='two_node_cli');
  const result=await runCargo('loader-control',{command:[binary['binary-path'],'--ignored','--test-threads=1'],cwd:process.cwd()+'/core',env:{...process.env,DYLD_FALLBACK_LIBRARY_PATH:'',LD_LIBRARY_PATH:''}});
  assert.ok(result.code!==0,'actual dynamic fixture must fail without loader restoration'); assert.ok(!result.cleanupUnverified); assert.match(result.stderr,/Library not loaded|shared libraries|image not found|library not found/i);
- } else await runArchivedBackend(directory,output,{...JSON.parse(trust),fixtureRuntime}); } catch(error) { console.error(error.stack); process.exitCode=1; }
+ } else await runArchivedBackend(directory,output,{...JSON.parse(trust),fixtureRuntime,skipPwaScenarios:true}); } catch(error) { console.error(error.stack); process.exitCode=1; }
 `);
   // Only cancellation qualification parks after actual runtime materialization.
   mkdirSync(join(root,"controls"));

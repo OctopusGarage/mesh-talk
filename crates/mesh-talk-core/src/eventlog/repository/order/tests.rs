@@ -53,6 +53,29 @@ fn ids(repo: &EventRepository, conv: &ConversationId, kind: CausalOrder) -> Vec<
     }
 }
 #[test]
+fn elapsed_order_slice_commits_progress_and_resumes_without_partial_publication() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = EventRepository::new(database(&dir), EventDomainId([1; 16])).unwrap();
+    let identity = DeviceIdentity::generate();
+    let a = event(&identity, 1, vec![], 100, EventKind::Message);
+    let b = event(&identity, 2, vec![a.id], 1, EventKind::Message);
+    let conv = a.conversation_id;
+    for e in [&a, &b] {
+        repo.append(e).unwrap();
+    }
+    let kind = CausalOrder::Logical;
+    let step = repo
+        .database
+        .transaction(|c| repo.order_step_on(c, &conv, kind, OrderWorkBudget::default(), || true))
+        .unwrap();
+    assert_eq!(step.seeded, 1);
+    assert_eq!(step.readiness, OrderReadiness::Pending);
+    assert!(repo.order_generation(&conv, kind).unwrap().is_none());
+    finish(&repo, &conv, kind);
+    assert_eq!(ids(&repo, &conv, kind), vec![a.id, b.id]);
+}
+
+#[test]
 fn exact_causal_generations_match_kahn_with_inverted_clocks_and_safe_tail() {
     let dir = tempfile::tempdir().unwrap();
     let repo = EventRepository::new(database(&dir), EventDomainId([1; 16])).unwrap();
@@ -182,6 +205,185 @@ fn published_generation_observes_committed_source_and_retirement() {
 }
 
 #[test]
+fn rank_header_and_first_parent_page_share_one_guard_with_live_selection() {
+    use crate::eventlog::sync::network::NetworkSyncStore;
+    use crate::storage::database::observations::READ_GUARDS;
+    let dir = tempfile::tempdir().unwrap();
+    let repo = EventRepository::new(database(&dir), EventDomainId([1; 16])).unwrap();
+    repo.initialize_selections().unwrap();
+    let author = DeviceIdentity::generate();
+    let root = event(&author, 1, vec![], 1, EventKind::Message);
+    let child = event(&author, 2, vec![root.id], 2, EventKind::Message);
+    repo.append(&root).unwrap();
+    repo.append(&child).unwrap();
+    let conv = root.conversation_id;
+    repo.ensure_order(&conv, CausalOrder::Logical).unwrap();
+    finish(&repo, &conv, CausalOrder::Logical);
+    let job = repo
+        .order_generation(&conv, CausalOrder::Logical)
+        .unwrap()
+        .unwrap()
+        .job;
+    let view = repo.open_view(&conv).unwrap();
+    let selection = repo.begin_selection(&view, 4, 128).unwrap().unwrap();
+    let before = READ_GUARDS.get();
+    let header = repo
+        .selection_rank_header(&view, job, 1, true)
+        .unwrap()
+        .unwrap();
+    let old = repo
+        .selection_parents_step(&selection, &view, header.id, None, (false, &[]), 1)
+        .unwrap();
+    assert_eq!(READ_GUARDS.get() - before, 2);
+    assert!(!old.closed);
+    let before = READ_GUARDS.get();
+    let (header, parents) = repo
+        .selection_rank_and_parents(&view, job, (1, true, 1), &selection, (&[], 1), |_| false)
+        .unwrap()
+        .pop()
+        .unwrap();
+    assert_eq!(READ_GUARDS.get() - before, 1);
+    assert_eq!(header.id, child.id);
+    let page = parents.unwrap();
+    assert_eq!(
+        (page.closed, page.examined, page.after),
+        (old.closed, old.examined, old.after)
+    );
+    let accepted = super::super::selection::SelectionRow {
+        header: repo
+            .selection_rank_header(&view, job, 0, true)
+            .unwrap()
+            .unwrap(),
+        rank: 0,
+        candidate: true,
+        selected: true,
+        own: true,
+        receipt: false,
+    };
+    let (_, page) = repo
+        .selection_rank_and_parents(
+            &view,
+            job,
+            (1, true, 1),
+            &selection,
+            (&[accepted], 1),
+            |_| false,
+        )
+        .unwrap()
+        .pop()
+        .unwrap();
+    assert!(page.unwrap().closed);
+    let (_, page) = repo
+        .selection_rank_and_parents(&view, job, (1, true, 1), &selection, (&[], 1), |_| true)
+        .unwrap()
+        .pop()
+        .unwrap();
+    assert!(page.is_none());
+    let prefix = repo
+        .selection_rank_and_parents(&view, job, (0, true, 2), &selection, (&[], 2), |h| {
+            h.id == child.id
+        })
+        .unwrap();
+    assert_eq!(prefix.len(), 1);
+    assert_eq!(prefix[0].0.id, root.id);
+    assert!(prefix[0].1.as_ref().unwrap().closed);
+    repo.begin_retirement(&conv).unwrap();
+    assert!(matches!(
+        repo.selection_rank_and_parents(&view, job, (0, true, 2), &selection, (&[], 2), |_| false),
+        Err(LogError::StaleCursor | LogError::ConversationRetiring)
+    ));
+    assert!(matches!(
+        repo.selection_rank_and_parents(&view, job, (1, true, 1), &selection, (&[], 1), |_| false),
+        Err(LogError::StaleCursor | LogError::ConversationRetiring)
+    ));
+}
+
+#[test]
+fn rank_header_run_charges_one_guard_and_stops_before_control_work() {
+    use crate::eventlog::sync::network::NetworkSyncStore;
+    use std::sync::atomic::Ordering;
+    let dir = tempfile::tempdir().unwrap();
+    let repo = EventRepository::new(database(&dir), EventDomainId([1; 16])).unwrap();
+    let author = DeviceIdentity::generate();
+    let mut ids = Vec::new();
+    for seq in 1..=35 {
+        let kind = if seq == 34 {
+            EventKind::ChannelLeave
+        } else {
+            EventKind::Message
+        };
+        let item = event(
+            &author,
+            seq,
+            ids.last().copied().into_iter().collect(),
+            seq,
+            kind,
+        );
+        repo.append(&item).unwrap();
+        ids.push(item.id);
+    }
+    let conv = ConversationId::new([1; 32]);
+    repo.ensure_order(&conv, CausalOrder::Logical).unwrap();
+    finish(&repo, &conv, CausalOrder::Logical);
+    let job = repo
+        .order_generation(&conv, CausalOrder::Logical)
+        .unwrap()
+        .unwrap()
+        .job;
+    let view = repo.open_view(&conv).unwrap();
+    let run = |start, limit| {
+        repo.selection_rank_run(&view, job, start, limit, true, |header| {
+            header.kind == EventKind::Message
+        })
+    };
+    let reads = || repo.rank_header_reads.swap(0, Ordering::Relaxed);
+    reads();
+    assert_eq!(run(0, 32).unwrap(), (32, None));
+    assert_eq!(reads(), 1);
+    let fetched = repo.network_header_fetches.load(Ordering::Relaxed);
+    for rank in 0..32 {
+        assert_eq!(
+            repo.selection_rank_header(&view, job, rank, true)
+                .unwrap()
+                .unwrap()
+                .id,
+            ids[rank as usize]
+        );
+    }
+    assert_eq!(reads(), 32);
+    assert_eq!(repo.network_header_fetches.load(Ordering::Relaxed), fetched);
+    // Begin warm, then cross into a cold range. Do not read past a control.
+    let (skipped, control) = run(31, 4).unwrap();
+    assert_eq!(skipped, 2);
+    assert_eq!(control.unwrap().id, ids[33]);
+    assert_eq!(
+        repo.network_header_fetches.load(Ordering::Relaxed) - fetched,
+        2
+    );
+    assert_eq!(reads(), 1);
+    assert_eq!(run(34, 1).unwrap(), (1, None));
+    assert!(run(0, 0).is_err());
+    assert!(run(0, 33).is_err());
+    assert!(run(i64::MAX, 2).is_err());
+    assert!(run(-1, 1).is_err());
+    repo.database
+        .transaction(|c| {
+            assert_eq!(
+                c.execute(
+                    "DELETE FROM event_order_rows WHERE job=?1 AND rank=4",
+                    [job.as_slice()]
+                )?,
+                1
+            );
+            Ok(())
+        })
+        .unwrap();
+    assert!(matches!(run(0, 8), Err(LogError::StaleCursor)));
+    repo.begin_retirement(&conv).unwrap();
+    assert!(run(0, 32).is_err());
+}
+
+#[test]
 fn rank_header_reuse_rechecks_finite_cutoff_and_current_order() {
     use crate::eventlog::sync::network::NetworkSyncStore;
     use std::sync::atomic::Ordering;
@@ -202,6 +404,13 @@ fn rank_header_reuse_rechecks_finite_cutoff_and_current_order() {
         .unwrap()
         .job;
     let current = repo.open_view(&conv).unwrap();
+    repo.validate_view(&current).unwrap();
+    // Plain view validation cannot attest to a particular logical order.
+    assert!(matches!(
+        repo.selection_rank_header(&current, [0; 16], 1, true),
+        Err(LogError::StaleCursor)
+    ));
+    repo.scope_queries.store(0, Ordering::Relaxed);
     let before = repo.network_header_fetches.load(Ordering::Relaxed);
     for _ in 0..5 {
         let header = repo
@@ -210,6 +419,8 @@ fn rank_header_reuse_rechecks_finite_cutoff_and_current_order() {
             .unwrap();
         assert_eq!(header.id, second.id);
     }
+    repo.validate_view(&current).unwrap();
+    assert_eq!(repo.scope_queries.load(Ordering::Relaxed), 1);
     assert_eq!(
         repo.network_header_fetches.load(Ordering::Relaxed) - before,
         1,
@@ -235,6 +446,13 @@ fn rank_header_reuse_rechecks_finite_cutoff_and_current_order() {
             .unwrap()
             .is_none()
     );
+    // A safe append can share the job but cannot expand the earlier finite view.
+    for _ in 0..2 {
+        assert!(matches!(
+            repo.selection_rank_run(&old_view, job, 0, 2, true, |_| true),
+            Err(LogError::StaleCursor)
+        ));
+    }
     let other = Event::new(
         &author,
         ConversationId::new([9; 32]),
@@ -259,6 +477,19 @@ fn rank_header_reuse_rechecks_finite_cutoff_and_current_order() {
         1,
         "a durable source change must force a new header read"
     );
+    repo.database
+        .transaction(|c| {
+            c.execute(
+                "DELETE FROM event_order_current WHERE job=?1",
+                [job.as_slice()],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    assert!(matches!(
+        repo.selection_rank_header(&current, job, 1, true),
+        Err(LogError::StaleCursor)
+    ));
 }
 
 #[test]
@@ -604,6 +835,90 @@ fn obsolete_cleanup_is_paced_and_repeated_unsafe_writes_do_not_spawn_jobs() {
         crate::eventlog::order::ordered_ids(&all.iter().collect::<Vec<_>>(), &[], true)
     );
 }
+#[test]
+fn sparse_order_seeks_skip_unrelated_commits_before_and_after_analyze() {
+    use rusqlite::StatementStatus::{RePrepare, Sort, VmStep};
+    let dir = tempfile::tempdir().unwrap();
+    let db = database(&dir);
+    let domain = EventDomainId([1; 16]);
+    let repo = EventRepository::new(db.clone(), domain).unwrap();
+    let identity = DeviceIdentity::generate();
+    let sparse = ConversationId::new([2; 32]);
+    let make = |seq| {
+        Event::new(
+            &identity,
+            sparse,
+            seq,
+            vec![],
+            seq,
+            seq,
+            EventKind::Message,
+            vec![],
+        )
+    };
+    let first = make(1);
+    let last = make(2);
+    let (start, end) = db
+        .transaction(|c| {
+            repo.append_on(c, &first)?;
+            for seq in 1..=128 {
+                repo.append_on(c, &event(&identity, seq, vec![], seq, EventKind::Message))?;
+            }
+            repo.append_on(c, &last)?;
+            Ok(c.query_row(
+                "SELECT min(commit_ordinal),max(commit_ordinal) FROM retained_events
+             WHERE domain=?1 AND conversation=?2",
+                params![domain.0.as_slice(), sparse.as_bytes().as_slice()],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(end - start, 129);
+    for analyzed in [false, true] {
+        if analyzed {
+            db.transaction(|c| {
+                c.execute_batch("ANALYZE retained_events")?;
+                Ok(())
+            })
+            .unwrap();
+        }
+        db.read(|c| {
+            let logical = engine::seed_sql(CausalOrder::Logical);
+            let wall = engine::seed_sql(CausalOrder::WallClock);
+            for sql in [logical.as_str(), wall.as_str(), engine::TAIL_SQL] {
+                let mut stmt = c.prepare(sql)?;
+                let n = stmt.parameter_count();
+                for (after, cutoff, expected) in [
+                    (start, end, Some(last.id)),
+                    (start, end - 1, None),
+                    (end, end, None),
+                    (-1, end, Some(first.id)),
+                ] {
+                    if n == 3 && cutoff != end {
+                        continue;
+                    }
+                    let args = params![
+                        domain.0.as_slice(),
+                        sparse.as_bytes().as_slice(),
+                        after,
+                        cutoff
+                    ];
+                    let got = stmt
+                        .query_row(&args[..n], |row| row.get::<_, [u8; 32]>(0))
+                        .optional()?;
+                    assert_eq!(got, expected.map(|id| *id.as_bytes()));
+                    let steps = stmt.reset_status(VmStep);
+                    assert!(steps < 64, "{sql}: {steps} steps, analyzed={analyzed}");
+                    assert_eq!(stmt.get_status(Sort), 0);
+                    assert_eq!(stmt.get_status(RePrepare), 0);
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
+    }
+}
+
 #[test]
 fn ready_selection_and_cutoff_edges_use_indexes_without_temp_sort() {
     let dir = tempfile::tempdir().unwrap();
@@ -1538,6 +1853,13 @@ fn runtime_metadata_combined_history_append_failure_and_expiry_never_publish_par
     repo.history_finish_inputs(&conv, first.job, stable_history_inputs(), [1, 0, 0], 0)
         .unwrap();
 
+    let commits = db.successful_write_commits();
+    let epoch = db.source_epoch();
+    repo.history_finish_inputs(&conv, first.job, stable_history_inputs(), [1, 0, 0], 0)
+        .unwrap();
+    assert_eq!(db.successful_write_commits(), commits);
+    assert_eq!(db.source_epoch(), epoch);
+
     let (append, prefix) = repo
         .history_append_generation(&conv, b"two", stable_history_inputs(), 0, None, None)
         .unwrap()
@@ -1545,13 +1867,28 @@ fn runtime_metadata_combined_history_append_failure_and_expiry_never_publish_par
     assert_eq!(append.job, first.job);
     assert!(!append.ready);
     db.transaction(|c| {
-        c.execute_batch("CREATE TEMP TRIGGER reject_history_append BEFORE INSERT ON history_order_candidates BEGIN SELECT RAISE(ABORT,'append interrupted'); END;")?;
+        c.execute_batch("CREATE TEMP TRIGGER reject_history_append BEFORE INSERT ON history_order_candidates WHEN NEW.ordinal=3 BEGIN SELECT RAISE(ABORT,'append interrupted'); END;")?;
         Ok(())
     }).unwrap();
     assert!(
-        repo.history_append_candidate(&conv, append.job, prefix, row(2, 30), None)
-            .is_err()
+        repo.history_add_page(
+            &conv,
+            append.job,
+            Some(prefix),
+            &[(row(2, 30), None), (row(3, 40), None)]
+        )
+        .is_err()
     );
+    db.read(|c| {
+        let count: i64 = c.query_row(
+            "SELECT count(*) FROM history_order_candidates WHERE job=?1 AND ordinal>1",
+            [append.job.as_slice()],
+            |r| r.get(0),
+        )?;
+        assert_eq!(count, 0, "a failed page must roll back earlier candidates");
+        Ok(())
+    })
+    .unwrap();
     assert!(
         repo.history_append_generation(
             &conv,
@@ -1595,6 +1932,7 @@ fn runtime_metadata_combined_history_append_failure_and_expiry_never_publish_par
     repo.history_add_page(
         &conv,
         rebuilt.job,
+        None,
         &[
             (row(1, 10), Some(40)),
             (row(2, 11), Some(20)),
@@ -1681,13 +2019,23 @@ fn runtime_metadata_combined_history_prefix_reuses_signed_tail_and_rejects_retar
         .unwrap();
     assert_eq!(append.job, first.job);
     assert!(
-        repo.history_append_candidate(&conv, append.job, prefix, candidate(tail.id, 101, 2), None)
-            .unwrap()
+        repo.history_add_page(
+            &conv,
+            append.job,
+            Some(prefix),
+            &[(candidate(tail.id, 101, 2), None)]
+        )
+        .unwrap()
     );
     let archive = EventId::new([9; 32]);
     assert!(
-        repo.history_append_candidate(&conv, append.job, prefix, candidate(archive, 102, 3), None)
-            .unwrap()
+        repo.history_add_page(
+            &conv,
+            append.job,
+            Some(prefix),
+            &[(candidate(archive, 102, 3), None)]
+        )
+        .unwrap()
     );
     while !repo.history_order_step(append.job).unwrap().ready {}
     assert_eq!(
@@ -1708,7 +2056,7 @@ fn runtime_metadata_combined_history_prefix_reuses_signed_tail_and_rejects_retar
     replacement.priority = 1;
     assert!(
         !repo
-            .history_append_candidate(&conv, retarget.job, prefix, replacement, None)
+            .history_add_page(&conv, retarget.job, Some(prefix), &[(replacement, None)])
             .unwrap(),
         "an earlier winning archive selector must rebuild its rank"
     );

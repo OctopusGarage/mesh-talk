@@ -56,6 +56,15 @@ const initial: AppSettings = {
   last_user: null,
   retention_days: 0,
   calls_enabled: false,
+  keep_awake_remote_access: true,
+  remote_access_wake_enabled: false,
+  remote_access_wake_lead_minutes: 5,
+  remote_access_schedule: {
+    enabled: false,
+    workday_start_minutes: 540,
+    workday_end_minutes: 1080,
+    active_weekdays: [false, true, true, true, true, true, false],
+  },
   post_office_enabled: false,
   post_office_send_enabled: true,
   post_office_receive_enabled: true,
@@ -412,4 +421,142 @@ it("applies saved forwarding permissions immediately even when refresh fails", a
     assistance,
   );
   expect(controller.loadError?.kind).toBe("refresh");
+});
+it("retires settings reads on identity replacement even if the next read fails", async () => {
+  const pending = deferred<AppSettings>();
+  mocks.get.mockReturnValueOnce(pending.promise);
+  await render();
+  Object.assign(mocks.runtime, { identityEpoch: 2 });
+  mocks.get.mockRejectedValueOnce(new Error("offline"));
+  await render();
+  await act(async () =>
+    pending.resolve({ ...initial, download_dir: "/previous" }),
+  );
+  expect(controller.settings).toBeNull();
+  expect(mocks.installLocal).not.toHaveBeenCalled();
+});
+
+it("discards superseded layout failures but preserves an unrelated field error", async () => {
+  await render();
+  mocks.update.mockRejectedValueOnce(new Error("spacing failed"));
+  await act(async () => {
+    await controller.update({ chat_message_spacing: "compact" }, "appearance");
+  });
+  expect(controller.layoutErrors.spacing?.detail).toContain("spacing failed");
+  const first = deferred<void>();
+  mocks.update.mockReturnValueOnce(first.promise);
+  await act(async () => {
+    const old = controller.update({ chat_message_side: "left" }, "appearance");
+    const latest = controller.update(
+      { chat_message_side: "right" },
+      "appearance",
+    );
+    first.reject(new Error("obsolete"));
+    await Promise.all([old, latest]);
+  });
+  expect(controller.layoutErrors.side).toBeUndefined();
+  expect(controller.layoutErrors.spacing?.detail).toContain("spacing failed");
+  expect(controller.errors.appearance).toBeUndefined();
+});
+
+it("shows the acknowledged layout while canonical readback is pending", async () => {
+  await render();
+  const readback = deferred<AppSettings>();
+  mocks.get.mockReturnValueOnce(readback.promise);
+  let saved!: Promise<boolean>;
+  await act(async () => {
+    const edit = {
+      field: "chat_message_side",
+      patch: { chat_message_side: "left" },
+    } as const;
+    controller.latestLayout.current[edit.field] = edit;
+    controller.layoutEdits[1]([edit]);
+    saved = controller.update(edit.patch, "appearance");
+  });
+  expect(controller.layoutEdits[0]).toEqual([]);
+  expect(controller.confirmedLayout[0].chat_message_side.patch).toEqual({
+    chat_message_side: "left",
+  });
+  expect(controller.settings?.chat_message_side).toBe("left");
+  await act(async () => {
+    readback.resolve({ ...initial, chat_message_side: "left" });
+    await saved;
+  });
+  expect(controller.settings?.chat_message_side).toBe("left");
+});
+
+it("serializes the native folder picker, handles cancellation and rejects stale selections", async () => {
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const pending = deferred<string>();
+  vi.mocked(open)
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValueOnce(null)
+    .mockRejectedValueOnce(new Error("permission denied"))
+    .mockResolvedValueOnce("/new");
+  await render();
+  let first!: Promise<void>;
+  await act(async () => {
+    first = controller.chooseDownloadDir();
+    await controller.chooseDownloadDir();
+  });
+  expect(controller.choosingFolder).toBe(true);
+  expect(open).toHaveBeenCalledOnce();
+  await render(false);
+  await act(async () => {
+    pending.resolve("/old");
+    await first;
+  });
+  await render();
+  await act(async () => controller.chooseDownloadDir());
+  expect(mocks.update).not.toHaveBeenCalled();
+  await act(async () => controller.chooseDownloadDir());
+  expect(controller.errors.files?.detail).toContain("permission denied");
+  expect(controller.choosingFolder).toBe(false);
+  mocks.get.mockResolvedValueOnce({ ...initial, download_dir: "/new" });
+  await act(async () => controller.chooseDownloadDir());
+  expect(controller.settings?.download_dir).toBe("/new");
+  expect(controller.errors.files).toBeUndefined();
+});
+it("reports a mismatched login item and confirms a successful re-read", async () => {
+  await render();
+  await act(async () => {
+    expect(await controller.setAutostartEnabled(true)).toBe(false);
+  });
+  expect(controller.autostart.loaded).toBe(false);
+  expect(controller.autostartError).toBeTruthy();
+  await act(async () => controller.reload());
+  mocks.autostartEnabled.mockResolvedValueOnce(true);
+  await act(async () => {
+    expect(await controller.setAutostartEnabled(true)).toBe(true);
+  });
+  expect(controller.autostart).toEqual({ on: true, loaded: true });
+});
+it("installs default weekdays for legacy and truncated schedules", async () => {
+  mocks.get.mockResolvedValueOnce({
+    ...initial,
+    remote_access_schedule: undefined,
+  });
+  mocks.autostartEnabled.mockRejectedValueOnce(new Error("login read failed"));
+  await render();
+  expect(controller.autostartError).toContain("login read failed");
+  expect(controller.settings?.remote_access_schedule).toEqual(
+    initial.remote_access_schedule,
+  );
+  for (const days of [undefined, [true, false]]) {
+    mocks.get.mockResolvedValueOnce({
+      ...initial,
+      remote_access_schedule: {
+        ...initial.remote_access_schedule,
+        active_weekdays: days,
+      },
+    });
+    await act(async () => controller.reload());
+    expect(
+      controller.settings?.remote_access_schedule?.active_weekdays,
+    ).toEqual(
+      days
+        ? [true, false, true, true, true, true, false]
+        : initial.remote_access_schedule?.active_weekdays,
+    );
+  }
 });

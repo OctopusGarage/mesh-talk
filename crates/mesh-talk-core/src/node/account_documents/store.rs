@@ -2,13 +2,40 @@ use super::*;
 use crate::{
     eventlog::{EventId, LogError, event::ConversationId},
     identity::device::PublicIdentity,
-    node::media_store::MediaStore,
+    node::media_store::{LocatorPage, MediaStore, PRESENCE_BATCH},
     storage::record_log::EncryptedRecordLog,
 };
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
     path::Path,
 };
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NotePayload {
+    #[serde(default, rename = "protected")]
+    _protected: bool,
+    title: String,
+    body: String,
+    updated: u64,
+    pinned: bool,
+    state: String,
+    clock: BTreeMap<String, u64>,
+}
+fn valid_note(payload: &[u8], writer: &str) -> bool {
+    serde_json::from_slice::<NotePayload>(payload).is_ok_and(|n| {
+        n.title.chars().count() <= 200
+            && n.updated <= 9_007_199_254_740_991
+            && (matches!(n.state.as_str(), "active" | "trash")
+                || (n.state == "deleted" && n.body.is_empty() && n.title.is_empty() && !n.pinned))
+            && n.clock.len() <= 128
+            && !n.clock.contains_key(writer)
+            && n.clock
+                .iter()
+                .all(|(id, v)| hex(id, 32) && (1..=9_007_199_254_740_991).contains(v))
+    })
+}
+
+const MAX_NOTE_KEYS: usize = 256;
 const MAX_ORDINARY_KEYS: usize = 4096;
 const MAX_MESSAGE_KEYS: usize = 65536;
 const MAX_REFERENCE_KEYS: usize = 4096;
@@ -22,6 +49,7 @@ const MAX_OWNED_BLOBS: usize = MAX_ORDINARY_KEYS
     + MAX_REFERENCE_KEYS
     + MAX_GROUP_CONTROL_KEYS
     + MAX_GROUP_OPERATION_KEYS
+    + MAX_NOTE_KEYS
     + 3 * MAX_PRESENTATION_KEYS;
 // Include key.salt and one replacement/partial blob interrupted before cleanup.
 const MAX_MEDIA_ENTRIES: usize = MAX_OWNED_BLOBS + 2;
@@ -415,24 +443,7 @@ impl AccountDocumentStore {
                 store.install_record(row.meta, receipt, row.source_authenticated);
             }
         }
-        for key in store.current.keys() {
-            if store.get(key).is_err() {
-                store.incomplete.insert(key.clone());
-            }
-        }
-        let personal_keys: Vec<_> = store
-            .current
-            .keys()
-            .filter(|key| matches!(key, AccountDocumentKey::ConversationPersonal { .. }))
-            .cloned()
-            .collect();
-        for key in personal_keys {
-            if let Some(doc) = store.get(&key)?
-                && let Some(control) = super::personal::decode(&doc.meta, doc.payload())
-            {
-                store.index_personal_control(doc.meta.clone(), control);
-            }
-        }
+        store.verify_open_documents()?;
         if indexed {
             store.media.schedule_gc().map_err(LogError::Io)?;
         } else {
@@ -560,9 +571,39 @@ impl AccountDocumentStore {
             entry.repair_at = std::time::Instant::now();
         }
     }
+    pub(super) fn note_versions(&self, note_id: &str) -> Vec<DocumentVersion> {
+        let start = AccountDocumentKey::PrivateNote {
+            note_id: note_id.to_owned(),
+            source_device: String::new(),
+        };
+        self.current
+            .range(start..)
+            .take_while(|(key, _)| {
+                matches!(key, AccountDocumentKey::PrivateNote { note_id: id, .. } if id == note_id)
+            })
+            .map(|(_, meta)| meta.version())
+            .collect()
+    }
     pub(super) fn meta(&self, key: &AccountDocumentKey) -> Option<AccountDocumentMeta> {
         self.current.get(key).cloned()
     }
+    // Grant payloads are certified at merge. Listing needs only current signed
+    // heads, including phones enrolled on another desktop.
+    pub(in crate::node) fn granted_phone_ids(&self) -> Vec<String> {
+        let first = AccountDocumentKey::PhoneGrant {
+            device_id: String::new(),
+        };
+        self.current
+            .range(first..)
+            .map_while(|(key, meta)| match key {
+                AccountDocumentKey::PhoneGrant { device_id } => Some((device_id, meta)),
+                _ => None,
+            })
+            .filter(|(_, meta)| !meta.tombstone)
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
     pub(super) fn reaction_metadata_page(
         &self,
         peer: &str,
@@ -725,6 +766,9 @@ impl AccountDocumentStore {
         .take(limit.min(64))
         .cloned()
         .collect()
+    }
+    pub(super) fn has_private_notes(&self) -> bool {
+        self.counts[AccountDocumentDomain::PrivateNote as usize] != 0
     }
     pub(super) fn has_recall_agreements(&self) -> bool {
         self.counts[AccountDocumentDomain::RecallAgreement as usize] != 0
@@ -1081,13 +1125,80 @@ impl AccountDocumentStore {
         INVENTORY_BODY_READS.with(|reads| reads.get())
     }
 
+    // The journal already authenticated the keys. The map stays private
+    // until all derived indexes have been restored and no page is retained.
+    fn verify_open_documents(&mut self) -> Result<(), LogError> {
+        let current = std::mem::take(&mut self.current);
+        let mut pending = current.values().filter(|meta| !meta.tombstone);
+        let mut verified = HashSet::new();
+        let mut archive_changed = false;
+        let mut batch = Vec::with_capacity(PRESENCE_BATCH);
+        let mut files = Vec::with_capacity(PRESENCE_BATCH);
+        loop {
+            batch.clear();
+            files.clear();
+            for meta in pending.by_ref() {
+                let custody = matches!(meta.key, AccountDocumentKey::ChannelCustody { .. })
+                    && meta.content_len != 0;
+                let blob = (meta.content_hash, meta.content_len);
+                if custody && verified.contains(&blob) {
+                    continue;
+                }
+                if meta.content_len != 0 {
+                    files.push(ConversationId::new(meta.content_hash));
+                }
+                batch.push((meta, custody, blob));
+                if batch.len() == PRESENCE_BATCH {
+                    break;
+                }
+            }
+            if batch.is_empty() {
+                break;
+            }
+            let page = self.media.unique_locators(&files);
+            for &(meta, custody, blob) in &batch {
+                // A prior row in this page may have verified the same custody bytes.
+                if custody && verified.contains(&blob) {
+                    continue;
+                }
+                let result = self.read_document(meta, page.as_ref());
+                if matches!(meta.key, AccountDocumentKey::ConversationPersonal { .. }) {
+                    // Personal history floors must fail closed on unreadable bytes.
+                    let doc = result?;
+                    if let Some(control) = super::personal::decode(meta, doc.payload()) {
+                        archive_changed |= self.restore_personal_control(meta.clone(), control);
+                    }
+                } else if result.is_err() {
+                    self.incomplete.insert(meta.key.clone());
+                } else if custody && verified.len() < 256 {
+                    verified.insert(blob);
+                }
+            }
+        }
+        self.current = current;
+        if archive_changed {
+            self.refresh_personal_archive_digest();
+        }
+        Ok(())
+    }
+
+    #[track_caller]
     pub(super) fn get(
         &self,
         key: &AccountDocumentKey,
     ) -> Result<Option<AccountDocument>, LogError> {
-        let Some(meta) = self.current.get(key).filter(|m| !m.tombstone).cloned() else {
+        let Some(meta) = self.current.get(key).filter(|m| !m.tombstone) else {
             return Ok(None);
         };
+        self.read_document(meta, None).map(Some)
+    }
+
+    #[track_caller]
+    fn read_document(
+        &self,
+        meta: &AccountDocumentMeta,
+        page: Option<&LocatorPage>,
+    ) -> Result<AccountDocument, LogError> {
         let payload = if meta.content_len == 0 {
             Vec::new()
         } else {
@@ -1118,11 +1229,11 @@ impl AccountDocumentStore {
             self.body_reads
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             #[cfg(feature = "fast-test-kdf")]
-            if matches!(key, AccountDocumentKey::GroupInventory { .. }) {
+            if matches!(meta.key, AccountDocumentKey::GroupInventory { .. }) {
                 INVENTORY_BODY_READS.with(|reads| reads.set(reads.get() + 1));
             }
             self.media
-                .copy_decrypted(ConversationId::new(meta.content_hash), &mut output)
+                .copy_from_page(ConversationId::new(meta.content_hash), &mut output, page)
                 .map_err(LogError::Io)?;
             std::mem::take(&mut *output.bytes)
         };
@@ -1130,7 +1241,10 @@ impl AccountDocumentStore {
         {
             return Err(corrupt());
         }
-        Ok(Some(AccountDocument { meta, payload }))
+        Ok(AccountDocument {
+            meta: meta.clone(),
+            payload,
+        })
     }
     pub(super) fn put(
         &mut self,
@@ -1281,6 +1395,14 @@ impl AccountDocumentStore {
     ) -> Result<bool, LogError> {
         self.merge_record(meta, payload, None)
     }
+    /// A signed head (including a revocation) supersedes the legacy row.
+    /// This scheduling check says nothing about live holder authority or bytes.
+    pub(super) fn custody_migrated(&self, key: &AccountDocumentKey) -> bool {
+        matches!(key, AccountDocumentKey::ChannelCustody { .. })
+            && self.current.contains_key(key)
+            && !self.incomplete.contains(key)
+    }
+
     pub(super) fn has_readable_custody_payload(
         &self,
         key: &AccountDocumentKey,
@@ -1372,6 +1494,11 @@ impl AccountDocumentStore {
         receipt: Option<LocalPublicationReceipt>,
     ) -> Result<bool, LogError> {
         self.validate(&meta)?;
+        if matches!(meta.key, AccountDocumentKey::PrivateNote { .. })
+            && !valid_note(payload, &meta.writer_device)
+        {
+            return Err(corrupt());
+        }
         if matches!(meta.key, AccountDocumentKey::CallHistory { .. })
             && !meta.tombstone
             && !CallSummary::valid_payload(payload)
@@ -1404,6 +1531,9 @@ impl AccountDocumentStore {
                 }
                 AccountDocumentKey::GroupControl { .. } => {
                     super::group_control::valid_payload(&meta, payload)
+                }
+                AccountDocumentKey::PhoneGateway { .. } | AccountDocumentKey::PhoneGrant { .. } => {
+                    super::phone_gateways::valid_payload(&meta, payload)
                 }
                 AccountDocumentKey::DeviceHostname { .. } => {
                     super::device_hostname::valid_payload(&meta, payload)
@@ -1628,7 +1758,8 @@ impl AccountDocumentStore {
                 | AccountDocumentKey::ConversationPersonal { .. }
         );
         let call = matches!(meta.key, AccountDocumentKey::CallHistory { .. });
-        let count = if presentation || call {
+        let note = matches!(meta.key, AccountDocumentKey::PrivateNote { .. });
+        let count = if note || presentation || call {
             self.counts[meta.key.domain() as usize]
         } else if operation {
             self.operation_keys
@@ -1649,11 +1780,14 @@ impl AccountDocumentStore {
                 - self.counts[AccountDocumentDomain::GroupControl as usize]
                 - self.counts[AccountDocumentDomain::PublicProfile as usize]
                 - self.counts[AccountDocumentDomain::GroupActivity as usize]
+                - self.counts[AccountDocumentDomain::PrivateNote as usize]
                 - self.counts[AccountDocumentDomain::CallHistory as usize]
         };
         if !self.current.contains_key(&meta.key)
             && count
-                >= if presentation || call {
+                >= if note {
+                    MAX_NOTE_KEYS
+                } else if presentation || call {
                     MAX_PRESENTATION_KEYS
                 } else if operation {
                     MAX_GROUP_OPERATION_KEYS
@@ -2302,6 +2436,116 @@ mod tests {
     }
 
     #[test]
+    fn indexed_document_open_batches_locators_and_rechecks_live_bytes() {
+        use crate::identity::device::DeviceIdentity;
+        use crate::node::media_store::PRESENCE_READS;
+        use crate::storage::profile::{ProfileStorageLease, context::ProfileStorage};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let account = Account::generate();
+        let profile = ProfileStorage::open_participant(
+            ProfileStorageLease::acquire(root).unwrap(),
+            &DeviceIdentity::generate().public(),
+            &account.public(),
+            &root.join("events.log"),
+            &root.join("sent.log"),
+            "pw",
+        )
+        .unwrap();
+        profile.complete_participant("pw", None).unwrap();
+        let open = || {
+            AccountDocumentStore::open_profile(
+                profile.clone(),
+                root,
+                "pw",
+                &account.public().ed25519_pub,
+            )
+            .unwrap()
+        };
+        let mut store = open();
+        let mut rows = Vec::new();
+        for i in 0..65 {
+            let payload = format!("draft {i}");
+            let meta = AccountDocumentMeta::new(
+                &account,
+                "a".repeat(32),
+                AccountDocumentKey::Draft {
+                    conversation: DocumentConversation::Account(format!("{i:032x}")),
+                },
+                1,
+                payload.as_bytes(),
+                false,
+            );
+            assert!(store.merge(meta.clone(), payload.as_bytes()).unwrap());
+            rows.push(meta);
+        }
+        drop(store);
+        PRESENCE_READS.set(0);
+        let store = open();
+        assert_eq!(PRESENCE_READS.get(), 3);
+        assert_eq!(store.body_read_count(), 65);
+        assert!(store.incomplete.is_empty());
+        let meta = &rows[1];
+        let path = store
+            .media
+            .path(ConversationId::new(meta.content_hash))
+            .unwrap();
+        std::fs::write(&path, b"damaged").unwrap();
+        assert!(store.get(&meta.key).is_err());
+        drop(store);
+        let mut store = open();
+        assert_eq!(store.incomplete.len(), 1);
+        assert!(store.incomplete.contains(&meta.key));
+        store.merge(meta.clone(), b"draft 1").unwrap();
+        drop(store);
+        let store = open();
+        assert!(store.incomplete.is_empty());
+        assert_eq!(store.get(&meta.key).unwrap().unwrap().payload(), b"draft 1");
+    }
+
+    #[test]
+    fn personal_reopen_reads_once_and_preserves_the_archive_cut() {
+        let dir = tempfile::tempdir().unwrap();
+        let account = Account::generate();
+        let node = super::super::tests::node(dir.path(), &account);
+        for peer in ["a", "b", "c"] {
+            node.delete_account_contact_if(
+                &account.account_id(),
+                &peer.repeat(32),
+                true,
+                |commit| commit(),
+            )
+            .unwrap();
+        }
+        let store = node.account_documents.lock().unwrap();
+        let digest = store.personal_archive_digest;
+        let count = store
+            .current
+            .values()
+            .filter(|meta| !meta.tombstone && meta.content_len > 0)
+            .count();
+        assert_ne!(digest, [0; 32]);
+        let personal = store.personal.len();
+        assert!(personal >= 3);
+        let path = store
+            .media
+            .path(ConversationId::new(
+                store.personal.values().next().unwrap().0.content_hash,
+            ))
+            .unwrap();
+        drop(store);
+        drop(node);
+        let open = || AccountDocumentStore::open(dir.path(), "pw", &account.public().ed25519_pub);
+        let store = open().unwrap();
+        assert_eq!(store.body_read_count(), count);
+        assert_eq!(store.personal.len(), personal);
+        assert_eq!(store.personal_archive_digest, digest);
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+        assert!(open().is_err());
+    }
+
+    #[test]
     fn account_document_index_reopen_counts_physical_encrypted_bytes() {
         let dir = tempfile::tempdir().unwrap();
         let account = Account::generate();
@@ -2586,6 +2830,7 @@ mod tests {
                 + MAX_REFERENCE_KEYS
                 + MAX_GROUP_CONTROL_KEYS
                 + MAX_GROUP_OPERATION_KEYS
+                + MAX_NOTE_KEYS
                 + 3 * MAX_PRESENTATION_KEYS
         );
     }

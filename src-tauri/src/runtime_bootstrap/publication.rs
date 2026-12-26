@@ -51,6 +51,36 @@ pub(super) async fn install<R: tauri::Runtime>(
     // Subscribe before installing/launching the host producer so no
     // invalidation can fall between capturing the receiver and spawn.
     let (installed, installation) = tokio::sync::watch::channel(false);
+    // Direct LAN TLS must be explicitly selected. Never fall back to cleartext on a bad bind.
+    if let Some((gateway, origin)) = super::phone_tls::endpoints(
+        base_dir,
+        &reception_scope.owner,
+        &reception_scope.account_id,
+        &reception_scope.device_id,
+    )
+    .await
+        && let Ok(url) = mesh_talk_core::browser_gateway::https_origin(&gateway)
+    {
+        if url.domain().is_some_and(|host| host.ends_with(".local")) && url.port().is_some() {
+            super::phone_tls::attach(
+                &mut runtime,
+                base_dir,
+                &gateway,
+                &origin,
+                installation.clone(),
+            );
+        } else {
+            let port = std::env::var("MESH_TALK_PWA_PORT")
+                .map_or(8877, |value| value.parse().unwrap_or(0));
+            let _ = runtime.attach_phone_gateway(
+                base_dir,
+                &gateway,
+                &origin,
+                port,
+                installation.clone(),
+            );
+        }
+    }
     if let Ok(cursor) = receipt_head {
         runtime.register_host_task(tokio::spawn(after_install(
             installation.clone(),
@@ -159,32 +189,6 @@ pub(super) async fn install<R: tauri::Runtime>(
             ),
         )));
     }
-    let app = app_handle.clone();
-    let status_authority = authority.clone();
-    let account = runtime.account_id().to_owned();
-    let device = runtime.user_id().to_owned();
-    runtime.register_host_task(tokio::spawn(after_install(installation, async move {
-        loop {
-            handle.delivery_status_notified().await;
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-            if status_authority
-                .current(|_| {
-                    crate::events::emit_node_state_changed(
-                        &app,
-                        crate::events::NodeStateChangedEvent {
-                            owner: status_authority.lease.owner().to_owned(),
-                            account_id: account.clone(),
-                            device_id: device.clone(),
-                            kind: "delivery",
-                        },
-                    )
-                })
-                .is_err()
-            {
-                return;
-            }
-        }
-    })));
     if !permit
         .install_with(runtime, || reception.install(reception_scope.clone()))
         .await

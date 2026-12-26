@@ -82,14 +82,30 @@ impl IndexedFileBook {
         Ok(owner)
     }
 
+    #[cfg(test)]
     pub(crate) fn receive_after(&self) -> Result<Option<i64>, LogError> {
+        self.receive_scan().map(|(after, _)| after)
+    }
+
+    /// Observe the account cursor and participant commit index together.
+    /// A missing cursor or stale owner must never look like an empty tail.
+    pub(crate) fn receive_scan(&self) -> Result<(Option<i64>, bool), LogError> {
         self.profile.database().read(|c| {
             self.check_receive_owner(c)?;
-            Ok(c.query_row(
-                "SELECT after_commit FROM file_receive_scan WHERE account=?1",
-                [self.account.as_slice()],
-                |r| r.get(0),
-            )?)
+            let mut scan = c.prepare_cached(
+                "SELECT s.after_commit, EXISTS(
+                    SELECT 1 FROM retained_events e
+                    WHERE e.domain=?2 AND e.commit_ordinal>COALESCE(s.after_commit,-1)
+                 ) FROM file_receive_scan s WHERE s.account=?1",
+            )?;
+            let (after, pending): (Option<i64>, bool) = scan.query_row(
+                params![self.account.as_slice(), event_ownership::DOMAIN.as_slice()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            if after.is_some_and(|n| n < 0) {
+                return Err(LogError::InvalidPageBudget);
+            }
+            Ok((after, pending))
         })
     }
     pub(crate) fn discover_receives(
@@ -112,7 +128,15 @@ impl IndexedFileBook {
         self.profile.database().transaction(|c| {
             self.check_receive_owner(c)?;
             let (current,mut ticket):(Option<i64>,i64)=c.query_row("SELECT after_commit,next_ticket FROM file_receive_scan WHERE account=?1",[self.account.as_slice()],|r|Ok((r.get(0)?,r.get(1)?)))?;
-            if current!=after {return Err(LogError::StaleCursor);}
+            // Concurrent live and catch-up readers may have fetched the same
+            // page. Only the current owner can acknowledge an already committed
+            // prefix. A rewind or a partially covered page still needs a retry.
+            if current != after {
+                if current > after && rows.last().is_none_or(|last| Some(last.ordinal) <= current) {
+                    return Ok(());
+                }
+                return Err(LogError::StaleCursor);
+            }
             for row in rows {
                 if !row.active || row.header.kind!=EventKind::FileManifest || row.header.author==own {continue;}
                 if !event_ownership::participant_event_owned_on(c, self.check_receive_owner(c)?, row.ordinal)? { continue; }

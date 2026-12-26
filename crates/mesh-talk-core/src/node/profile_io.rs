@@ -14,6 +14,13 @@ use crate::node::profile::ProfilePayload;
 use std::sync::Arc;
 use std::time::Duration;
 
+pub(super) enum ProfilePublicationLookup {
+    Retained(u64, EventId),
+    NoHint,
+    OriginalMissing,
+    Mismatch,
+}
+
 /// Each pass reclaims at most one conversation; the persistent log also applies a cooldown.
 const PROFILE_COMPACTION_INTERVAL: Duration = Duration::from_secs(3);
 
@@ -119,9 +126,12 @@ impl Node {
         conversation: ConversationId,
         required_parent: Option<EventId>,
         independent: bool,
-    ) -> Result<Option<(u64, EventId)>, NodeError> {
-        let Some(event) = log.retained_profile_publication(key)? else {
-            return Ok(None);
+    ) -> Result<ProfilePublicationLookup, NodeError> {
+        let Some(id) = log.profile_publication_id(key)? else {
+            return Ok(ProfilePublicationLookup::NoHint);
+        };
+        let Some(event) = log.get(&id)? else {
+            return Ok(ProfilePublicationLookup::OriginalMissing);
         };
         if event.kind != EventKind::Profile
             || event.conversation_id != conversation
@@ -133,14 +143,14 @@ impl Node {
                     .iter()
                     .any(|parent| Some(*parent) != required_parent))
         {
-            return Ok(None);
+            return Ok(ProfilePublicationLookup::Mismatch);
         }
-        Ok(Some((event.seq, event.id)))
+        Ok(ProfilePublicationLookup::Retained(event.seq, event.id))
     }
 
     /// Set (or clear) this user's OWN avatar and PROPAGATE it to peers. `avatar` is the
     /// small data-URL bytes the UI produces (or `None` to clear). A SET larger than
-    /// [`crate::node::MAX_AVATAR_BYTES`] is rejected. Builds a signed [`ProfilePayload`] (authenticated
+    /// [`crate::node::MAX_PUBLISHED_AVATAR_BYTES`] is rejected. Builds a signed [`ProfilePayload`] (authenticated
     /// by the account key), records it as our current profile (so a freshly-discovered
     /// peer gets re-published the same version), then seals + appends + delivers one copy
     /// to every known peer device + our own other devices (the account fan-out set), so
@@ -161,6 +171,16 @@ impl Node {
     ) -> Result<(), NodeError> {
         let mut delivery = Vec::new();
         super::message_actions::commit_control_if(authorize, || {
+            // Validate before signing or recording either representation, even
+            // offline when no peer will exercise the later frame-size check.
+            if avatar
+                .as_ref()
+                .is_some_and(|bytes| bytes.len() > MAX_PUBLISHED_AVATAR_BYTES)
+            {
+                return Err(NodeError::InvalidInput(
+                    "avatar exceeds publication limit".into(),
+                ));
+            }
             let mut store = self.profiles.lock().expect("profiles mutex not poisoned");
             if let Some(mut profile) = store.get(&self.account_id())? {
                 if profile.avatar == avatar {
@@ -212,7 +232,11 @@ impl Node {
     pub(in crate::node) fn public_profile_revision(&self) -> Result<Option<u64>, LogError> {
         let store = self.profiles.lock().expect("profiles mutex not poisoned");
         let card = store.version(&self.account_id())?;
-        let status = store.status(&self.account_id())?;
+        let status = if self.feature_enabled(super::OptionalFeature::Status) {
+            store.status(&self.account_id())?
+        } else {
+            None
+        };
         let revision = card
             .into_iter()
             .chain(self.account_profiles.current_revision())
@@ -235,17 +259,91 @@ impl Node {
             == ProfilePublicationOutcome::Complete
     }
 
+    // A contact may have more missing history than a single compatibility
+    // turn can drain. Send the current signed card and its avatar projection
+    // in order, using only records already sealed for this particular peer.
+    pub(super) fn contact_profile_records(
+        &self,
+        peer: &PeerRecord,
+        conv: ConversationId,
+    ) -> Option<[Event; 2]> {
+        if peer.post_office
+            || peer.account_id.as_deref()? == self.account_id()
+            || conv != dm_conversation_id(&self.identity.public(), &peer.public)
+            || !self.known_account_allowed(&peer.public)
+        {
+            return None;
+        }
+        let card = self.account_profile(&self.account_id()).ok()??;
+        let avatar = self.account_profiles.current()?;
+        if avatar.updated_at != card.revision {
+            return None;
+        }
+        let load = |wire: &[u8], parent: Option<EventId>| {
+            let key = self.profile_publication_key(&peer.public, wire, parent);
+            self.log
+                .lock()
+                .expect("log lock not poisoned")
+                .retained_profile_publication(&key)
+                .ok()
+                .flatten()
+                .filter(|event| {
+                    event.kind == EventKind::Profile
+                        && event.conversation_id == conv
+                        && event.author.ed25519_pub() == &self.identity.public().ed25519_pub
+                        && event.parents.as_slice() == parent.as_slice()
+                })
+        };
+        let primary = load(&card.encode(), None)?;
+        let projection = load(&avatar.encode(), Some(primary.id))?;
+        Some([primary, projection])
+    }
+
+    async fn deliver_current_profile(
+        self: &Arc<Self>,
+        peer: &PeerRecord,
+        conv: ConversationId,
+    ) -> Result<(), super::session::SessionError> {
+        if peer.post_office {
+            return Err(super::session::SessionError::UnexpectedMessage);
+        }
+        // Failed routes need neither the card nor its sealed projection. Resolve
+        // the current pair after dialing, before sending anything on this channel.
+        let mut exchange = super::session_pool::SyncExchange::default();
+        let (mut channel, origin) = exchange.dial(self, peer).await?;
+        if let Some(records) = self.contact_profile_records(peer, conv) {
+            for event in &records {
+                if !self.known_account_allowed(&peer.public) {
+                    return Err(super::session::SessionError::ResourceUnavailable);
+                }
+                if !matches!(
+                    super::session::push_signed_record(&mut channel, event).await,
+                    Ok(true)
+                ) {
+                    drop(channel);
+                    return self.deliver_direct(peer, conv).await;
+                }
+            }
+            self.recycle_sync_channel(channel);
+            return Ok(());
+        }
+        self.reconcile_direct(peer, conv, exchange, channel, origin)
+            .await
+    }
+
     pub(in crate::node) async fn deliver_profile_observing(
         self: &std::sync::Arc<Self>,
         peer: &PeerRecord,
         conv: ConversationId,
     ) -> ProfilePublicationOutcome {
         let direct = async {
-            let delivered = Box::pin(
-                self.adaptive_control_timeout(&peer.public, self.deliver_direct(peer, conv)),
-            )
-            .await
-            .is_some_and(|result| result.is_ok());
+            let delivered =
+                Box::pin(self.adaptive_control_timeout(
+                    &peer.public,
+                    self.deliver_current_profile(peer, conv),
+                ))
+                .await
+                .is_some_and(|result| result.is_ok());
             if delivered {
                 // Reconciliation can pull a newer sibling profile while pushing
                 // ours. Apply it before recording this publication as complete.
@@ -501,6 +599,9 @@ impl Node {
         };
         use super::account_profile_data::indexed::status;
         if plaintext.starts_with(status::PREFIX) {
+            if !self.feature_enabled(super::OptionalFeature::Status) {
+                return Ok(true);
+            }
             let Some(s) = status::SignedStatus::decode(&plaintext) else {
                 return Ok(true);
             };
@@ -922,6 +1023,38 @@ mod compaction_lease_tests {
         );
         node
     }
+    #[tokio::test]
+    async fn unavailable_profile_route_skips_retained_bodies() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = owner_node(dir.path());
+        node.set_profile_display_name("Alice").unwrap();
+        let mut peer = node.roster.lock().unwrap().peers().pop().unwrap();
+        // Keep the loopback port reserved without accepting connections.
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind(([127, 0, 0, 1], 0).into()).unwrap();
+        peer.addr = socket.local_addr().unwrap();
+        let conv = node
+            .prepare_current_profile_delivery(&peer)
+            .unwrap()
+            .unwrap();
+        let reads = || {
+            node.log
+                .lock()
+                .unwrap()
+                .repository()
+                .unwrap()
+                .body_read_counts()
+        };
+        let cold = reads();
+        assert!(node.contact_profile_records(&peer, conv).is_some());
+        let warm = reads();
+        assert_eq!(warm.0, cold.0 + 2);
+        for _ in 0..3 {
+            assert!(node.deliver_current_profile(&peer, conv).await.is_err());
+        }
+        assert_eq!(reads(), warm, "failed dials must not fetch retained bodies");
+    }
+
     #[tokio::test]
     async fn profile_publication_requires_host_commit() {
         let dir = tempfile::tempdir().unwrap();

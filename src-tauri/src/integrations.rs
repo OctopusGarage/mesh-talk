@@ -609,6 +609,7 @@ mod tests {
             text: b"private alert text".to_vec(),
             reply_to: None,
             expires_at_ms: None,
+            body: None,
         };
         let first = host.send(request.clone(), Arc::new(Allow)).await.unwrap();
         assert!(!first.duplicate);

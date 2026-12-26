@@ -179,26 +179,55 @@ impl Chain {
             node.set_post_office_enabled(false);
             nodes.push(node);
         }
-        for i in 0..5 {
-            for (from, to) in [(i, i + 1), (i + 1, i)] {
-                nodes[from].roster.lock().unwrap().update(
-                    &Announce::new(&nodes[to].identity, "adjacent member", addresses[to].port()),
-                    IpAddr::V4(Ipv4Addr::LOCALHOST),
-                    &nodes[from].user_id(),
-                );
-            }
-        }
         let servers = listeners
             .into_iter()
             .zip(&nodes)
             .map(|(listener, node)| Some(Self::serve(Arc::clone(node), listener)))
             .collect();
-        Self {
+        let chain = Self {
             _dir: dir,
             nodes,
             addresses,
             servers,
             recovery_trace: Arc::default(),
+        };
+        for index in 0..6 {
+            chain.refresh_adjacent_presence(index);
+        }
+        chain
+    }
+
+    // No discovery worker runs here. Long invitation and ancestry exchanges
+    // can outlive a presence lease. Renew only the two original live edges
+    // before a bounded pull, never the outsider or a stopped bridge.
+    fn refresh_adjacent_presence(&self, index: usize) {
+        self.refresh_live_neighbors(index, |peer| {
+            self.servers[peer]
+                .as_ref()
+                .is_some_and(|task| !task.is_finished())
+        });
+    }
+
+    fn refresh_live_neighbors(&self, index: usize, live: impl Fn(usize) -> bool) {
+        assert!(index < 6);
+        let node = &self.nodes[index];
+        for adjacent in [index.checked_sub(1), Some(index + 1)]
+            .into_iter()
+            .flatten()
+        {
+            if adjacent >= 6 || !live(adjacent) {
+                continue;
+            }
+            let proof = Announce::new(
+                &self.nodes[adjacent].identity,
+                "adjacent member",
+                self.addresses[adjacent].port(),
+            );
+            node.roster.lock().unwrap().update(
+                &proof,
+                IpAddr::V4(Ipv4Addr::LOCALHOST),
+                &node.user_id(),
+            );
         }
     }
 
@@ -353,6 +382,7 @@ impl Chain {
     async fn attempt_blocked_recovery(&self, index: usize, channel: ConversationId) {
         let phase = std::cell::Cell::new("adjacent network pull");
         tokio::time::timeout(Duration::from_secs(5), async {
+            self.refresh_adjacent_presence(index);
             let node = &self.nodes[index];
             node.channel_recovery_pending
                 .lock()
@@ -385,10 +415,28 @@ impl Chain {
         // No worker or additional network route is introduced by this barrier.
         let phase = std::cell::Cell::new("admission");
         let iteration = std::cell::Cell::new(0usize);
+        let retry_waits = std::cell::Cell::new(0usize);
+        let last_delay = std::cell::Cell::new(Duration::ZERO);
         tokio::time::timeout(Duration::from_secs(5), async {
+            self.refresh_adjacent_presence(index);
             let node = &self.nodes[index];
             for turn in 0..128 {
                 iteration.set(turn + 1);
+                // This fixture drives recovery without the periodic worker.
+                // The restored upstream listener can have the same address,
+                // so the failed dial's cooldown remains valid. Wait inside
+                // the original deadline before spending another pull turn.
+                if messages.is_some()
+                    && let Some(upstream) = index.checked_sub(1)
+                    && let Some(delay) = node.member_retry_remaining(
+                        channel, &self.nodes[upstream].user_id(),
+                    )
+                {
+                    phase.set("upstream retry deadline");
+                    retry_waits.set(retry_waits.get() + 1);
+                    last_delay.set(delay);
+                    tokio::time::sleep(delay).await;
+                }
                 node.channel_recovery_pending
                     .lock()
                     .unwrap()
@@ -428,7 +476,7 @@ impl Chain {
                 }
                 tokio::task::yield_now().await;
             }
-            panic!("the admitted adjacent recovery must settle its bounded continuations");
+            panic!("adjacent recovery did not settle in 128 turns: node_index={index} phase={} expected_messages={}", phase.get(), messages.is_some());
         })
         .await
         .unwrap_or_else(|_| {
@@ -438,9 +486,11 @@ impl Chain {
                 }).map_err(|error| error.to_string())
             });
             panic!(
-                "bounded adjacent recovery and retained projection: node_index={index} iteration={} phase={} expected_present={expected_present:?} trace={:?}",
+                "bounded adjacent recovery and retained projection: node_index={index} iteration={} phase={} retry_waits={} last_delay={:?} expected_present={expected_present:?} trace={:?}",
                 iteration.get(),
                 phase.get(),
+                retry_waits.get(),
+                last_delay.get(),
                 self.recovery_trace.lock().unwrap()
             )
         });
@@ -746,7 +796,8 @@ async fn assert_metered_group_file_replica(kind: crate::file::FileKind) {
     );
 }
 
-#[tokio::test]
+// Keep the restored listener runnable while adjacent peers prepare local history.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn group_chain_waits_for_sharing_and_recovers_after_bridge_partition() {
     let mut chain = Chain::new().await;
     let group = chain.accepted_group().await;
@@ -758,8 +809,11 @@ async fn group_chain_waits_for_sharing_and_recovers_after_bridge_partition() {
         .send_channel_message(group, b"held behind C")
         .await
         .unwrap();
-    chain.recover_retained(1, group).await;
-    chain.recover_retained(2, group).await;
+    for index in 1..=2 {
+        chain
+            .recover_until(index, group, Some(&[b"held behind C"]))
+            .await;
+    }
     assert!(
         chain.has_text(2, group, b"held behind C"),
         "share off still receives its own copy"
@@ -795,17 +849,35 @@ async fn group_chain_waits_for_sharing_and_recovers_after_bridge_partition() {
     // D recovery sweep also contacts E and can legitimately forward the seed
     // before the test installs its partition.
     chain.round(3, 2, group).await;
-    assert!(chain.has_text(3, group, b"held behind C"));
+    let messages: &[&[u8]] = &[b"held behind C", b"C while not sharing"];
+    for text in messages {
+        assert!(
+            chain.has_text(3, group, text),
+            "D must hold both messages before the cut"
+        );
+    }
     // D stops serving before E copies the event. No other cross-site edge exists.
     let server = chain.servers[3].take().unwrap();
     server.abort();
     let _ = server.await;
     chain.attempt_blocked_recovery(4, group).await;
     chain.attempt_blocked_recovery(5, group).await;
-    assert!(!chain.has_text(5, group, b"held behind C"));
+    for index in [4, 5] {
+        for text in messages {
+            assert!(
+                !chain.has_text(index, group, text),
+                "the cut must isolate E and F"
+            );
+        }
+    }
     let listener = TcpListener::bind(chain.addresses[3]).await.unwrap();
+    // Retire pre-cut idle transports on both ends of the restored edge.
+    // The channel retry owner retains its same-route failure and deadline.
+    chain.nodes[3].sessions.clear();
+    chain.nodes[4].sessions.clear();
+    chain.enable_recovery_trace();
     chain.servers[3] = Some(Chain::serve(Arc::clone(&chain.nodes[3]), listener));
-    let messages: &[&[u8]] = &[b"held behind C", b"C while not sharing"];
+    chain.refresh_adjacent_presence(3);
     chain.recover_until(4, group, Some(messages)).await;
     chain.recover_until(5, group, Some(messages)).await;
     assert!(chain.has_text(5, group, b"held behind C"));
@@ -1770,6 +1842,29 @@ async fn exercise_bounded_peer_round_owner(cancel_parent: bool, borrowed_parent:
     assert!(owner_failure.is_none(), "{owner_failure:?}");
 }
 
+// A clean group round can cover only a subset while another route is cooling.
+fn gossip_neighbors_ready(index: usize, completed: &[bool; 6]) -> bool {
+    completed
+        .iter()
+        .enumerate()
+        .all(|(peer, ready)| index.abs_diff(peer) != 1 || *ready)
+}
+
+#[test]
+fn gossip_setup_requires_both_directions_at_each_bridge() {
+    let mut completed = [false; 6];
+    completed[2] = true;
+    assert!(!gossip_neighbors_ready(3, &completed));
+    completed[4] = true;
+    assert!(gossip_neighbors_ready(3, &completed));
+    completed[2] = false;
+    assert!(!gossip_neighbors_ready(3, &completed));
+    assert!(gossip_neighbors_ready(5, &completed));
+    assert!(!gossip_neighbors_ready(0, &completed));
+    completed[1] = true;
+    assert!(gossip_neighbors_ready(0, &completed));
+}
+
 // These independent hosts use synchronous durable storage on separate reactors.
 // Match the production host boundary. Excluding periodic repair proves
 // notification causality directly; elapsed propagation remains observable under a functional watchdog.
@@ -1821,6 +1916,9 @@ async fn background_group_gossip_reaches_end_of_chain_without_sender_or_roster_c
             let node = Arc::downgrade(node);
             let trace = initial_trace.clone();
             let fixture_peers = fixture_peers.clone();
+            let neighbors = Mutex::new([false; 6]);
+            let begin = format!("channel_recovery_peer_begin channel={group:?}");
+            let success = format!("channel_recovery_peer_end channel={group:?} outcome=complete");
             let completed =
                 format!("channel_recovery_group_done channel={group:?} checked=true clean=true");
             move |peer, phase| {
@@ -1828,7 +1926,12 @@ async fn background_group_gossip_reaches_end_of_chain_without_sender_or_roster_c
                 if let Some(previous) = &previous {
                     previous(peer, phase.clone());
                 }
-                if phase == completed {
+                if let Some(adjacent) = peer_index
+                    && (phase == begin || phase == success)
+                {
+                    neighbors.lock().unwrap()[adjacent] = phase == success;
+                }
+                if phase == completed && gossip_neighbors_ready(index, &neighbors.lock().unwrap()) {
                     let mut initialized = initialized.lock().unwrap();
                     if !initialized[index] {
                         node.upgrade()
@@ -1874,7 +1977,7 @@ async fn background_group_gossip_reaches_end_of_chain_without_sender_or_roster_c
             }
         }));
         // Cold setup retains ordinary bounded retry after a failed first exchange.
-        // The exact first clean completion disables this node's periodic work.
+        // Disable periodic work only after both live edges have completed.
         node.schedule_channel_recovery(group);
         listeners.push(TcpListener::bind(chain.addresses[index]).await.unwrap());
     }
@@ -1889,11 +1992,25 @@ async fn background_group_gossip_reaches_end_of_chain_without_sender_or_roster_c
     for host in hosts.iter_mut().flatten() {
         host.launch();
     }
+    let refresh_hosts = || {
+        for index in 0..6 {
+            chain.refresh_live_neighbors(index, |peer| hosts[peer].is_some());
+        }
+    };
+    refresh_hosts();
     // Cold setup uses normal recovery, then drains already-started maintenance,
     // custody and fallback work before installing measurement hooks.
     // The unchanged post-send window starts with periodic work disabled on all nodes.
     let prepared = tokio::time::timeout(Duration::from_secs(30), async {
         while !initialized.lock().unwrap().iter().all(|ready| *ready)
+            || chain.nodes[..6].iter().enumerate().any(|(index, node)| {
+                chain.nodes[..6].iter().enumerate().any(|(peer, neighbor)| {
+                    index.abs_diff(peer) == 1
+                        && node
+                            .member_retry_remaining(group, &neighbor.user_id())
+                            .is_some()
+                })
+            })
             || maintenance_active
                 .lock()
                 .unwrap()
@@ -1927,6 +2044,10 @@ async fn background_group_gossip_reaches_end_of_chain_without_sender_or_roster_c
         node.channel_recovery_periodic_disabled
             .load(std::sync::atomic::Ordering::Relaxed)
     }));
+    // Cold invitation and preparation can outlast the original LAN lease.
+    // Establish the live baseline before observation. No discovery, roster
+    // update or periodic rescue is driven during the measured propagation.
+    refresh_hosts();
     let periodic_work = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let route_trace = Arc::new(Mutex::new(std::collections::VecDeque::new()));
     let route_started = std::time::Instant::now();

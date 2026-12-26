@@ -6,10 +6,12 @@ import { saveAttachment } from "@/lib/attachmentSave";
 import type { FileStatus } from "@/lib/types";
 
 const state = vi.hoisted(() => ({
+  motion: false,
   mac: true,
   current: true,
   session: 0,
   scrolling: false,
+  onExit: undefined as undefined | (() => void),
   confirm: false,
   url: "blob:ordinary-image" as string | null,
   originalUrl: undefined as string | null | undefined,
@@ -54,14 +56,23 @@ vi.mock("framer-motion", () => {
       ),
     );
   return {
-    AnimatePresence: ({ children }: { children: ReactNode }) => children,
+    AnimatePresence: ({
+      children,
+      onExitComplete,
+    }: {
+      children: ReactNode;
+      onExitComplete?: () => void;
+    }) => {
+      if (onExitComplete) state.onExit = onExitComplete;
+      return children;
+    },
     motion: { div: element("div"), img: element("img") },
   };
 });
 vi.mock("@/lib/platform", () => ({ isMacOverlay: () => state.mac }));
 vi.mock("@/lib/motion", () => ({
   ease: [0, 0, 1, 1],
-  useMotionOK: () => false,
+  useMotionOK: () => state.motion,
 }));
 vi.mock("@/lib/attachmentSave", async (original) => ({
   ...(await original<typeof import("@/lib/attachmentSave")>()),
@@ -173,6 +184,8 @@ beforeEach(() => {
   state.videoFailed = false;
   state.savedPath = undefined;
   state.reveal.mockReset().mockResolvedValue(undefined);
+  state.onExit = undefined;
+  state.motion = false;
   state.mac = true;
   state.current = true;
   state.scrolling = false;
@@ -207,6 +220,7 @@ async function renderImage(
   readOnly = false,
   localPreview?: { url: string; current: () => boolean; release: () => void },
   fileConv = "ordinary-image",
+  temporaryReveal = false,
 ) {
   await act(async () =>
     root.render(
@@ -219,6 +233,7 @@ async function renderImage(
           size: 100,
           mime: "image/png",
           readOnly,
+          temporaryReveal,
           localPreview,
         }),
       ),
@@ -232,8 +247,8 @@ async function loadImage(image: HTMLImageElement, width = 800, height = 600) {
   });
   await act(async () => image.dispatchEvent(new Event("load")));
 }
-async function openImage() {
-  await renderImage();
+async function openImage(temporaryReveal = false) {
+  await renderImage(false, undefined, "ordinary-image", temporaryReveal);
   await loadImage(
     host.querySelector<HTMLImageElement>('[data-testid="file-image"]')!,
   );
@@ -501,7 +516,7 @@ it("keeps history images noninteractive through preparation and display", async 
   expect(image.style.opacity).toBe("1");
   expect(host.querySelector("button")).toBeNull();
 });
-async function openSelectableImage() {
+async function openSelectableImage(temporaryReveal = false) {
   const { chat } = await import("@/lib/api");
   vi.spyOn(chat, "imageTextRegions").mockResolvedValue([
     { text: "图片里的文字", bounds: [0, 0, 0.5, 0.1] },
@@ -522,7 +537,7 @@ async function openSelectableImage() {
       }
     },
   );
-  const image = await openImage();
+  const image = await openImage(temporaryReveal);
   vi.useFakeTimers();
   try {
     await loadImage(image);
@@ -565,6 +580,38 @@ it("keeps native text selection while replacing the browser image menu", async (
   image.dispatchEvent(context);
   expect(context.defaultPrevented).toBe(true);
   expect(ancestorMenu).not.toHaveBeenCalled();
+});
+
+it("keeps the partial OCR highlight and copy target while the menu owns focus", async () => {
+  await openSelectableImage();
+  const span = host.querySelector("[data-image-text] span")!;
+  const selection = window.getSelection()!;
+  selection.setBaseAndExtent(span.firstChild!, 1, span.firstChild!, 4);
+  vi.spyOn(span.parentElement!, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(100, 50, 400, 200),
+  );
+  Object.defineProperty(selection.getRangeAt(0), "getClientRects", {
+    value: () => [new DOMRect(140, 70, 120, 40)],
+  });
+  await act(async () => {
+    span.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+    );
+  });
+  selection.collapse(span.firstChild!, 0);
+  const mark = host.querySelector<HTMLElement>("[data-image-text] i")!;
+  expect([
+    mark.style.left,
+    mark.style.top,
+    mark.style.width,
+    mark.style.height,
+  ]).toEqual(["10%", "10%", "30%", "20%"]);
+  const copy = [
+    ...document.querySelectorAll<HTMLElement>('[role="menuitem"]'),
+  ].find((item) => item.textContent?.includes("files.copySelected"))!;
+  await act(async () => copy.click());
+  expect(state.writeText).toHaveBeenCalledWith("片里的");
+  expect(mark.isConnected).toBe(false);
 });
 
 it("selects only recognized lines and dismisses the selection before the preview", async () => {
@@ -984,6 +1031,7 @@ it("releases a failed explicit original read so the user can retry", async () =>
   );
   expect(state.setError).toHaveBeenCalledWith("files.couldntOpen");
   expect(state.originalError).toBeNull();
+  expect(document.activeElement?.textContent).toBe("files.viewFullSize");
 
   state.url = "blob:recovered-original";
   await act(async () => openOriginal());
@@ -1099,8 +1147,9 @@ it("keeps selected image geometry and pixels until the durable source decodes", 
   const selected = host.querySelector<HTMLImageElement>(
     '[data-testid="outgoing-media-preview"]',
   )!;
-  expect(selected).not.toBeNull();
+  expect(selected.style.visibility).toBe("hidden");
   await loadImage(selected, 400, 800);
+  expect(selected.style.visibility).toBe("visible");
   expect(
     selected.closest<HTMLElement>("[data-media-frame]")!.style.aspectRatio,
   ).toBe("160 / 320");
@@ -1335,11 +1384,14 @@ it("keeps play available without a poster and retries a real playback failure", 
   expect(player.play).toHaveBeenCalled();
   await act(async () => player.dispatchEvent(new Event("playing")));
   expect(state.capturePoster).toHaveBeenCalledWith(player, "ordinary-image");
+  player.tabIndex = 0;
+  player.focus();
   await act(async () => player.dispatchEvent(new Event("error")));
   const fallback = host.querySelector(
     '[data-testid="file-video-unsupported"]',
   )!;
   expect(fallback.textContent).toContain("files.videoUnsupported");
+  expect(document.activeElement).toBe(fallback.querySelector("button"));
   expect(fallback.textContent).toContain("files.openVideo");
   expect(
     host.querySelector('[data-testid="media-detail-save"]'),
@@ -1527,6 +1579,42 @@ it("retains selected geometry on remount without retiring the local preview", as
   expect(preview.release).not.toHaveBeenCalled();
 });
 
+it("reveals a cold outgoing photo only at its final size after scrolling", async () => {
+  state.scrolling = true;
+  const render = () =>
+    act(async () =>
+      root.render(
+        createElement(
+          InlineMediaScrollingContext.Provider,
+          { value: state.scrolling },
+          createElement(MediaPreview, {
+            fileConv: "outgoing-photo",
+            name: "photo.png",
+            size: 100,
+            outgoing: true,
+          }),
+        ),
+      ),
+    );
+  await render();
+  const image = host.querySelector<HTMLImageElement>(
+    '[data-testid="file-image"]',
+  )!;
+  const frame = host.querySelector<HTMLElement>("[data-media-frame]")!;
+  expect(frame.classList.contains("w-48")).toBe(true);
+  await loadImage(image, 800, 450);
+  expect(frame.style.aspectRatio).toBe("");
+  expect(image.style.opacity).toBe("0");
+  expect(image.getAttribute("aria-hidden")).toBe("true");
+  expect(image.closest("button")!.disabled).toBe(true);
+  state.scrolling = false;
+  await render();
+  expect(frame.style.width).toBe("320px");
+  expect(frame.style.aspectRatio).toBe("320 / 180");
+  expect(image.style.opacity).toBe("1");
+  expect(image.closest("button")!.disabled).toBe(false);
+});
+
 it("defers legacy geometry changes until the active scroll gesture settles", async () => {
   await renderImage();
   state.scrolling = true;
@@ -1575,9 +1663,13 @@ it.each([false, true])(
     await act(async () => root.render(null));
     await renderImage();
     expect(frameRatio()).toBe(before);
+    const image = () =>
+      host.querySelector<HTMLImageElement>('[data-testid="file-image"]')!;
+    expect(image().style.opacity).toBe(settled ? "1" : "0");
     state.scrolling = false;
     await renderImage();
     expect(frameRatio()).toBe("320 / 40");
+    expect(image().style.opacity).toBe("1");
   },
 );
 
@@ -1742,6 +1834,60 @@ it("plays a selected local clip only for the outgoing owner before availability"
   expect(host.querySelector("video")).toBeNull();
 });
 
+it("lets a timed reveal copy recognized text without creating a disposable edit", async () => {
+  await openSelectableImage(true);
+  const review = [...host.querySelectorAll("button")].find((node) =>
+    node.textContent?.startsWith("files.reviewText"),
+  )!;
+  await act(async () => review.click());
+  const panel = host.querySelector<HTMLElement>("[data-preview-panel]")!;
+  expect(panel.querySelector("textarea")!.readOnly).toBe(true);
+  expect(panel.textContent).toContain("files.temporaryReviewHint");
+  await act(async () => panel.querySelector("button")!.click());
+  expect(state.writeText).toHaveBeenCalledWith("图片里的文字");
+});
+it("copies unchanged OCR text and keeps keyboard traversal inside review", async () => {
+  await openSelectableImage();
+  const review = [...host.querySelectorAll("button")].find((node) =>
+    node.textContent?.startsWith("files.reviewText"),
+  );
+  await act(async () => review!.click());
+  const panel = host.querySelector<HTMLElement>("[data-preview-panel]")!;
+  const area = panel.querySelector("textarea")!;
+  const copy = panel.querySelector("button")!;
+  expect(copy.disabled).toBe(false);
+  await act(async () => copy.click());
+  expect(state.writeText).toHaveBeenCalledWith(area.value);
+  vi.spyOn(panel, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 40, 300, 120),
+  );
+  vi.spyOn(area, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 15, 100, 80),
+  );
+  vi.spyOn(copy, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 160, 100, 30),
+  );
+  area.focus();
+  await previewKey(area, "Tab");
+  expect(document.activeElement).toBe(copy);
+  expect(panel.scrollTop).toBe(30);
+  await previewKey(copy, "Tab", { shiftKey: true });
+  expect(document.activeElement).toBe(area);
+  expect(panel.scrollTop).toBe(5);
+  vi.mocked(copy.getBoundingClientRect).mockReturnValue(
+    new DOMRect(0, 60, 100, 30),
+  );
+  await previewKey(area, "Tab");
+  expect(panel.scrollTop).toBe(5);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      "value",
+    )!.set!.call(area, "");
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(copy.disabled).toBe(true);
+});
 it("copies only the reviewed range, retains corrections in the preview and restores focus on Escape", async () => {
   const image = await openSelectableImage();
   const review = () =>
@@ -1820,13 +1966,46 @@ async function editTranscript() {
   });
   return area;
 }
+it("does not acknowledge a newer edit when a previous clipboard write finishes", async () => {
+  const image = await openSelectableImage();
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  await previewKey(image, "E", { metaKey: true, shiftKey: true });
+  const area = await editTranscript();
+  let finish!: () => void;
+  state.writeText.mockReturnValueOnce(
+    new Promise<void>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>("[data-preview-panel] button")!
+      .click(),
+  );
+  Object.getOwnPropertyDescriptor(
+    HTMLTextAreaElement.prototype,
+    "value",
+  )!.set!.call(area, "New correction");
+  await act(async () => {
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => finish());
+  expect(host.textContent).not.toContain("common.copied");
+  await previewKey(area, "Escape");
+  await previewKey(image, "Escape");
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(image.isConnected).toBe(true);
+});
 it("protects review edits until a successful full copy and keeps editing keys inside the panel", async () => {
   const image = await openSelectableImage();
+  const focus = vi.spyOn(HTMLTextAreaElement.prototype, "focus");
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
   expect(await previewKey(image, "E", { metaKey: true, shiftKey: true })).toBe(
     true,
   );
   const area = await editTranscript();
+  expect(document.activeElement).toBe(area);
+  expect(focus).toHaveBeenCalledExactlyOnceWith({ preventScroll: true });
   for (const type of ["cut", "drop", "dragstart", "contextmenu"]) {
     expect(
       area.dispatchEvent(new Event(type, { bubbles: true, cancelable: true })),
@@ -1980,6 +2159,13 @@ it("reports a failed full-image copy and allows retry without copying recognized
   expect(host.querySelector('[role="alert"]')?.textContent).toContain(
     "common.copyFailed",
   );
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>("[data-copy-error] button")!.click(),
+  );
+  expect(
+    document.activeElement ===
+      host.querySelector('button[aria-label="common.close"]'),
+  ).toBe(true);
   await choose();
   expect(copy).toHaveBeenLastCalledWith(
     image,
@@ -2031,4 +2217,135 @@ it("allows OCR retry after an empty scan and rejects dragging or copying without
   } finally {
     vi.useRealTimers();
   }
+});
+
+it.each(["reverse", "moved", "finished", "clipped", "hidden", "cropped"])(
+  "animates only a visible unchanged thumbnail on return (%s)",
+  async (mode) => {
+    state.motion = true;
+    const cancel = vi.fn(),
+      updatePlaybackRate = vi.fn();
+    const animate = vi.fn(function (this: HTMLElement, _frames: Keyframe[]) {
+      return {
+        playState: "running",
+        effect: { target: this },
+        cancel,
+        updatePlaybackRate,
+        currentTime: 0,
+        playbackRate: 1,
+      };
+    });
+    const previous = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "animate",
+    );
+    Object.defineProperty(HTMLElement.prototype, "animate", {
+      configurable: true,
+      value: animate,
+    });
+    try {
+      let left = 40;
+      vi.spyOn(
+        HTMLElement.prototype,
+        "getBoundingClientRect",
+      ).mockImplementation(function (this: HTMLElement) {
+        return this.matches('[data-testid="file-image"]')
+          ? new DOMRect(left, 40, 80, 60)
+          : new DOMRect(0, 0, 800, 600);
+      });
+      vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(
+        800,
+      );
+      vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(
+        600,
+      );
+      await renderImage();
+      const image = host.querySelector<HTMLImageElement>(
+        '[data-testid="file-image"]',
+      )!;
+      Object.defineProperty(image, "complete", { value: true });
+      await loadImage(image);
+      const trigger = host.querySelector<HTMLButtonElement>(
+        'button[aria-label="files.viewFullSize"]',
+      )!;
+      await act(async () => trigger.click());
+      expect(animate.mock.calls[0]?.[0]).toEqual([
+        { transform: "translate(-320px, -230px) scale(0.1)" },
+        { transform: "none" },
+      ]);
+      const opening = animate.mock.results[0].value;
+      if (mode === "moved") left = 60;
+      if (mode === "finished") opening.playState = "finished";
+      if (mode === "clipped") left = innerWidth + 20;
+      if (mode === "hidden") image.setAttribute("aria-hidden", "true");
+      if (mode === "cropped") {
+        trigger.style.overflowX = "hidden";
+        Object.defineProperty(trigger, "getBoundingClientRect", {
+          value: () => new DOMRect(0, 0, 20, 20),
+        });
+      }
+      await act(async () =>
+        host
+          .querySelector<HTMLButtonElement>(
+            'button[aria-label="common.close"]',
+          )!
+          .click(),
+      );
+      if (mode === "reverse") {
+        expect(updatePlaybackRate).toHaveBeenCalledWith(-1.5);
+        expect(animate).toHaveBeenCalledOnce();
+        state.onExit!();
+        expect(cancel).toHaveBeenCalledOnce();
+        state.onExit!();
+        expect(cancel).toHaveBeenCalledOnce();
+      } else if (mode === "finished") {
+        expect(animate).toHaveBeenCalledTimes(2);
+        expect(animate.mock.results[1].value).toMatchObject({
+          currentTime: 220,
+          playbackRate: -1.5,
+        });
+      } else {
+        expect(cancel).toHaveBeenCalled();
+        expect(updatePlaybackRate).not.toHaveBeenCalled();
+      }
+    } finally {
+      if (previous)
+        Object.defineProperty(HTMLElement.prototype, "animate", previous);
+      else Reflect.deleteProperty(HTMLElement.prototype, "animate");
+    }
+  },
+);
+
+it("scrolls clipped toolbar buttons into view as keyboard focus moves both ways", async () => {
+  await openSelectableImage();
+  const bar = host.querySelector<HTMLElement>("[data-preview-bar]")!;
+  const buttons = bar.querySelectorAll<HTMLButtonElement>(
+    'button:not(:disabled):not([tabindex="-1"])',
+  );
+  vi.spyOn(bar, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(80, 0, 200, 40),
+  );
+  vi.spyOn(buttons[0], "getBoundingClientRect").mockReturnValue(
+    new DOMRect(60, 0, 30, 30),
+  );
+  vi.spyOn(buttons[1], "getBoundingClientRect").mockReturnValue(
+    new DOMRect(290, 0, 30, 30),
+  );
+  buttons[0].focus();
+  await previewKey(buttons[0], "Tab");
+  expect(document.activeElement === buttons[1]).toBe(true);
+  expect(bar.scrollLeft).toBe(40);
+  await previewKey(buttons[1], "Tab", { shiftKey: true });
+  expect(bar.scrollLeft).toBe(20);
+});
+
+it("reveals a previously saved oversize video without trying to download it again", async () => {
+  state.savedPath = "/tmp/saved-video.mp4";
+  await renderClip(51 * 1024 * 1024);
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[data-testid="media-fallback-save"]')!
+      .click(),
+  );
+  expect(state.reveal).toHaveBeenCalledWith(state.savedPath);
 });

@@ -3,42 +3,146 @@ use crate::identity::{account::Account, device::DeviceIdentity};
 use crate::postoffice::{IndexedPostOffice, federation::IndexedRelayEndpoint};
 use crate::storage::profile::ProfileStorageLease;
 
+use crate::transport::SecureChannel;
+async fn connect(
+    node: &Node,
+    relay: &DeviceIdentity,
+    office: IndexedPostOffice,
+) -> (
+    SecureChannel<tokio::net::TcpStream>,
+    tokio::task::JoinHandle<()>,
+) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let keys = relay.secret_bytes();
+    let endpoint = IndexedRelayEndpoint::new(office, None, None);
+    let task = tokio::spawn(async move {
+        let identity = DeviceIdentity::from_secret_bytes(keys.0, keys.1);
+        let (socket, _) = listener.accept().await.unwrap();
+        let channel = SecureChannel::accept(socket, &identity).await.unwrap();
+        endpoint
+            .serve_connection_checked(channel, None)
+            .await
+            .unwrap();
+    });
+    let socket = tokio::net::TcpStream::connect(address).await.unwrap();
+    let channel = SecureChannel::connect(socket, &node.identity, Some(&relay.public()))
+        .await
+        .unwrap();
+    (channel, task)
+}
+async fn join(task: tokio::task::JoinHandle<()>) {
+    tokio::time::timeout(std::time::Duration::from_secs(10), task)
+        .await
+        .expect("relay owner did not close")
+        .unwrap();
+}
+
+#[tokio::test]
+async fn phone_mailbox_without_presence_imports_once_after_restart() {
+    use crate::eventlog::sync::network::NetworkSyncStore;
+    use crate::node::{
+        AccountDevice, SyncCategory, conversation::dm_conversation_id, dm_envelope::DmEnvelope,
+        message::MessageBody,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let relay_dir = tempfile::tempdir().unwrap();
+    let account = Account::generate();
+    let secret = account.secret_bytes();
+    let identity = DeviceIdentity::generate();
+    let keys = identity.secret_bytes();
+    let phone = DeviceIdentity::generate();
+    let proof = crate::discovery::Announce::new_with_account(
+        &DeviceIdentity::generate(),
+        &Account::generate(),
+        "Peer",
+        47475,
+    );
+    let open = || {
+        let (node, _, _) = super::super::test_support::node_with_files(
+            dir.path(),
+            DeviceIdentity::from_secret_bytes(keys.0, keys.1),
+            Account::from_secret_bytes(secret),
+            &proof,
+        );
+        node.set_post_office_enabled(true);
+        node.set_post_office_permissions(false, true);
+        node.set_bridge_discovery_enabled(true);
+        node
+    };
+    let pc = open();
+    pc.account_devices
+        .lock()
+        .unwrap()
+        .insert(AccountDevice {
+            public: phone.public(),
+            certificate: account.certify(&phone.public().ed25519_pub),
+        })
+        .unwrap();
+    let pc_public = pc.identity.public();
+    drop(pc);
+    let contact = "d".repeat(32);
+    let body = DmEnvelope::new(
+        account.account_id(),
+        contact.clone(),
+        [7; 32],
+        MessageBody::new(b"sent on phone".to_vec(), None).encode(),
+    )
+    .encode();
+    let phone_dir = tempfile::tempdir().unwrap();
+    let (sender, _, _) = super::super::test_support::node_with_files(
+        phone_dir.path(),
+        phone,
+        Account::from_secret_bytes(secret),
+        &proof,
+    );
+    let wire = sender
+        .dm_ratchet
+        .lock()
+        .unwrap()
+        .encrypt(&sender.identity, &pc_public, &body)
+        .unwrap();
+    let event = Event::new(
+        &sender.identity,
+        dm_conversation_id(&pc_public, &sender.identity.public()),
+        1,
+        vec![],
+        1,
+        100,
+        EventKind::Message,
+        wire,
+    );
+    let mailbox = RelayMailbox::federated(&sender.identity, &pc_public).unwrap();
+    let mut office = IndexedPostOffice::open_with_lease(
+        ProfileStorageLease::acquire(relay_dir.path()).unwrap(),
+        &relay_dir.path().join("relay.log"),
+        "pw",
+        DeviceIdentity::generate(),
+    )
+    .unwrap();
+    office.ingest(mailbox.wrap(&event).unwrap()).unwrap();
+    let other = sender.identity.public();
+    drop(sender);
+    let relay = DeviceIdentity::generate();
+    let pc = open();
+    assert!(pc.historical_author(&other.ed25519_pub).is_none());
+    assert!(pc.certified_sibling(&other));
+    let (mut client, server) = connect(&pc, &relay, office).await;
+    for enabled in [false, true, true] {
+        pc.set_device_sync_category(SyncCategory::History, enabled)
+            .unwrap();
+        pc.receive_sibling_history(&mut client, &other)
+            .await
+            .unwrap();
+        let history = pc.account_history(&contact, 10).unwrap();
+        assert_eq!(history.len(), usize::from(enabled));
+    }
+    drop(client);
+    join(server).await;
+}
+
 #[tokio::test]
 async fn incremental_unfinished_upload_survives_fifth_scope_pressure() {
-    use crate::transport::SecureChannel;
-    async fn connect(
-        node: &Node,
-        relay: &DeviceIdentity,
-        office: IndexedPostOffice,
-    ) -> (
-        SecureChannel<tokio::net::TcpStream>,
-        tokio::task::JoinHandle<()>,
-    ) {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let keys = relay.secret_bytes();
-        let endpoint = IndexedRelayEndpoint::new(office, None, None);
-        let task = tokio::spawn(async move {
-            let identity = DeviceIdentity::from_secret_bytes(keys.0, keys.1);
-            let (socket, _) = listener.accept().await.unwrap();
-            let channel = SecureChannel::accept(socket, &identity).await.unwrap();
-            endpoint
-                .serve_connection_checked(channel, None)
-                .await
-                .unwrap();
-        });
-        let socket = tokio::net::TcpStream::connect(address).await.unwrap();
-        let channel = SecureChannel::connect(socket, &node.identity, Some(&relay.public()))
-            .await
-            .unwrap();
-        (channel, task)
-    }
-    async fn join(task: tokio::task::JoinHandle<()>) {
-        tokio::time::timeout(std::time::Duration::from_secs(10), task)
-            .await
-            .expect("relay owner did not close")
-            .unwrap();
-    }
     Box::pin(tokio::time::timeout(std::time::Duration::from_secs(90), async {
         let directory = tempfile::tempdir().unwrap();
         let remote = DeviceIdentity::generate();
@@ -641,6 +745,43 @@ async fn assert_consent_mapping_survives_reopen(own: bool, unknown: bool, cache_
             .body_read_counts(),
         reads
     );
+    let before_cleanup = office.state.body_read_counts();
+    // Attachment reclamation invalidates traversal, but does not erase
+    // authenticated consent or Profile processing facts.
+    for (byte, chunks) in [(185, 1), (186, 65)] {
+        let file = ConversationId::new([byte; 32]);
+        for _ in 0..chunks {
+            node.append_event(file, EventKind::Message, vec![0; 64])
+                .unwrap();
+        }
+        let mut log = node.log.lock().unwrap();
+        let before = log.repository().unwrap().receive_repair_revision().unwrap();
+        let queued = log.start_file_cleanup(file).unwrap();
+        assert_eq!(queued, chunks > 64);
+        drop(log);
+        if queued {
+            node.finish_file_cleanup(file).unwrap();
+        }
+        assert!(
+            node.log
+                .lock()
+                .unwrap()
+                .repository()
+                .unwrap()
+                .receive_repair_revision()
+                .unwrap()
+                > before
+        );
+        assert!(node.consent_transport_seen(mailbox.id(), outer_id).unwrap());
+    }
+    if !unknown {
+        exchange_receive_only(&node, office.clone(), &relay, &remote.public()).await;
+        assert_eq!(
+            office.state.body_read_counts(),
+            before_cleanup,
+            "cleanup must not cause another control GET"
+        );
+    }
     let mut hint_key = b"consent-v1".to_vec();
     hint_key.extend_from_slice(&node.account.public().ed25519_pub);
     hint_key.extend_from_slice(mailbox.id().as_bytes());
@@ -1955,6 +2096,17 @@ async fn assert_semantic_transport_mapping_reuse(own: bool) {
         "reopened semantic mapping must remain outside retained HAVE/custody"
     );
 
+    let cleanup = || {
+        let file = ConversationId::new([187; 32]);
+        node.append_event(file, EventKind::Message, vec![0; 64])
+            .unwrap();
+        assert!(!node.log.lock().unwrap().start_file_cleanup(file).unwrap());
+    };
+    cleanup();
+    assert!(node.semantic_profile_seen(mailbox.id(), outer_id).unwrap());
+    exchange_receive_only(&node, office.clone(), &relay, &remote.public()).await;
+    assert_eq!(office.state.body_read_counts(), classified_reads);
+
     // Real retained-history deletion must revoke the new semantic shortcut,
     // even when the exact presentation fact itself remains durable.
     let ordinary = ConversationId::new([196; 32]);
@@ -1997,6 +2149,8 @@ async fn assert_semantic_transport_mapping_reuse(own: bool) {
             .unwrap()
             > before_delete
     );
+    // A second cleanup must not bridge the unrelated deletion.
+    cleanup();
     assert!(!node.semantic_profile_seen(mailbox.id(), outer_id).unwrap());
     let reads_before_repair = office.state.body_read_counts();
     exchange_receive_only(&node, office.clone(), &relay, &remote.public()).await;
@@ -2636,8 +2790,50 @@ async fn incremental_receive_skips_only_exact_recent_direct_wrappers() {
     assert!(node.log.lock().unwrap().has(&direct.id).unwrap());
 }
 
+async fn assert_expired_get(
+    node: &Node,
+    relay: &DeviceIdentity,
+    office: &IndexedPostOffice,
+    remote: &PublicIdentity,
+    expected: DrainPhase,
+) {
+    let before = office.state.body_read_counts();
+    // Exhaust the idle budget after local checks, before the first body GET.
+    let (mut channel, task) = connect(node, relay, office.clone()).await;
+    let budget = DrainBudget::new(std::time::Duration::from_secs(5));
+    incremental::EXPIRE_BODY_PREPARATION.with(|flag| flag.set(true));
+    let result = node
+        .opaque_mailbox_round_confirmed_observing(
+            &mut channel,
+            remote,
+            None,
+            RelayMailbox::federated(&node.identity, remote).unwrap(),
+            None,
+            MailboxIntent::Duplex,
+            RoundObservation::Drain(&budget),
+        )
+        .await;
+    drop(channel);
+    join(task).await;
+    assert_eq!(
+        office.state.body_read_counts(),
+        before,
+        "expired local preparation sent a GET"
+    );
+    assert!(matches!(
+        result,
+        Err(crate::node::session::SessionError::ResourceUnavailable)
+    ));
+    assert_eq!(budget.phase(), expected);
+}
+
 #[tokio::test]
 async fn incremental_receive_batches_retained_prefix_and_fetches_new_tail() {
+    retained_prefix_exchange(true).await;
+    retained_prefix_exchange(false).await;
+}
+
+async fn retained_prefix_exchange(new_tail: bool) {
     use crate::eventlog::sync::network::NetworkSyncStore;
     let directory = tempfile::tempdir().unwrap();
     let relay_directory = tempfile::tempdir().unwrap();
@@ -2669,7 +2865,7 @@ async fn incremental_receive_batches_retained_prefix_and_fetches_new_tail() {
     let mailbox = RelayMailbox::federated(&node.identity, &remote.public()).unwrap();
     let mut previous = None;
     let mut hints = Vec::new();
-    for sequence in 1..=33 {
+    for sequence in 1..=if new_tail { 33 } else { 2 } {
         let event = Event::new(
             &remote,
             conversation,
@@ -2695,6 +2891,47 @@ async fn incremental_receive_batches_retained_prefix_and_fetches_new_tail() {
         .remember(mailbox.id(), &hints);
     let before = office.state.body_read_counts();
     incremental::RECEIVE_ENTRY_CALLS.with(|calls| calls.set(0));
+    if !new_tail {
+        // A whole page can advance through retained hints, without a body GET.
+        // Repeating the same drain with an empty delta must not renew it.
+        for (changed, send) in [(true, false), (false, false), (false, true)] {
+            if send {
+                node.set_post_office_permissions(true, true);
+            }
+            let (mut channel, task) = connect(&node, &relay, office.clone()).await;
+            let budget = DrainBudget::new(std::time::Duration::from_secs(30));
+            let initial = *budget.idle.lock().unwrap();
+            node.opaque_mailbox_round_confirmed_observing(
+                &mut channel,
+                &remote.public(),
+                None,
+                RelayMailbox::federated(&node.identity, &remote.public()).unwrap(),
+                None,
+                MailboxIntent::Duplex,
+                RoundObservation::Drain(&budget),
+            )
+            .await
+            .unwrap();
+            let expected = if send {
+                DrainPhase::Receipt
+            } else {
+                DrainPhase::Control
+            };
+            assert_eq!(budget.phase(), expected);
+            drop(channel);
+            join(task).await;
+            assert_eq!(
+                *budget.idle.lock().unwrap() > initial,
+                changed,
+                "only a verified nonempty retained prefix renews the idle deadline"
+            );
+        }
+        assert_eq!(office.state.body_read_counts(), before);
+        return;
+    }
+    assert_expired_get(&node, &relay, &office, &remote.public(), DrainPhase::Entry).await;
+    assert!(!node.log.lock().unwrap().has(&previous.unwrap()).unwrap());
+    incremental::RECEIVE_ENTRY_CALLS.with(|calls| calls.set(0));
     exchange_receive_only(&node, office.clone(), &relay, &remote.public()).await;
     assert!(node.log.lock().unwrap().has(&previous.unwrap()).unwrap());
     let after = office.state.body_read_counts();
@@ -2709,6 +2946,119 @@ async fn incremental_receive_batches_retained_prefix_and_fetches_new_tail() {
     );
     exchange_receive_only(&node, office.clone(), &relay, &remote.public()).await;
     assert_eq!(office.state.body_read_counts(), after);
+}
+
+#[tokio::test]
+async fn incremental_receive_paces_unchanged_rejection_without_consuming_pending() {
+    use crate::eventlog::sync::network::NetworkSyncStore;
+    let directory = tempfile::tempdir().unwrap();
+    let relay_directory = tempfile::tempdir().unwrap();
+    let identity = DeviceIdentity::generate();
+    let account = Account::generate();
+    let remote = DeviceIdentity::generate();
+    let proof = crate::discovery::Announce::new_with_account(
+        &remote,
+        &Account::generate(),
+        "Remote",
+        47475,
+    );
+    let (node, _, _) =
+        super::super::test_support::node_with_files(directory.path(), identity, account, &proof);
+    node.cached_peer_snapshot_async().await.unwrap();
+    node.set_post_office_permissions(false, true);
+    let relay = DeviceIdentity::generate();
+    let mut office = IndexedPostOffice::open_with_lease(
+        ProfileStorageLease::acquire(relay_directory.path()).unwrap(),
+        &relay_directory.path().join("relay.log"),
+        "pw",
+        DeviceIdentity::generate(),
+    )
+    .unwrap();
+    let mailbox = RelayMailbox::federated(&node.identity, &remote.public()).unwrap();
+    let rejected = Event::new(
+        &remote,
+        ConversationId::new([42; 32]),
+        1,
+        vec![],
+        1,
+        0,
+        EventKind::Message,
+        vec![1; 128],
+    );
+    let wrapper = mailbox.wrap(&rejected).unwrap();
+    let outer = wrapper.id;
+    office.ingest(wrapper).unwrap();
+    let proof_public = remote.public();
+    let drain = || exchange_receive_only(&node, office.clone(), &relay, &proof_public);
+    drain().await;
+    let first = office.state.body_read_counts().0;
+    assert!(
+        first >= 2,
+        "initial GET and first pending retry must both run"
+    );
+    drain().await;
+    assert_eq!(office.state.body_read_counts().0, first);
+    assert!(!node.log.lock().unwrap().has(&rejected.id).unwrap());
+    node.set_post_office_permissions(false, false);
+    node.set_post_office_permissions(false, true);
+    assert_expired_get(&node, &relay, &office, &proof_public, DrainPhase::Retry).await;
+    drain().await;
+    assert!(
+        office.state.body_read_counts().0 > first,
+        "policy change must retry the pending ID"
+    );
+    let next = office.state.body_read_counts().0;
+    // Age only the scheduling hints. The real relay derives its first-frame
+    // deadline from std::time and must stay on the same clock as the socket.
+    let age = |seconds| {
+        node.opaque_upload_cache
+            .lock()
+            .unwrap()
+            .age_rejections(std::time::Duration::from_secs(seconds));
+    };
+    age(31);
+    let owner = node.opaque_body_requests.hold_body(mailbox.id(), outer);
+    drain().await;
+    assert_eq!(
+        office.state.body_read_counts().0,
+        next,
+        "a competing retry must not refetch the rejected body"
+    );
+    drop(owner);
+    drain().await;
+    assert!(
+        office.state.body_read_counts().0 > next,
+        "the deferred retry must remain due after cancellation"
+    );
+    for delay in [60, 120, 240, 300, 300] {
+        let before = office.state.body_read_counts().0;
+        age(delay - 15);
+        drain().await;
+        assert_eq!(office.state.body_read_counts().0, before, "delay={delay}");
+        age(16);
+        drain().await;
+        assert!(office.state.body_read_counts().0 > before, "delay={delay}");
+    }
+    // A sparse wake runs immediately without resetting an unchanged streak.
+    let before = office.state.body_read_counts().0;
+    age(601);
+    drain().await;
+    let sparse = office.state.body_read_counts().0;
+    assert!(sparse > before);
+    age(31);
+    drain().await;
+    assert_eq!(office.state.body_read_counts().0, sparse);
+    // A new policy must interrupt even the longest wait, then start at 30 s.
+    let before = office.state.body_read_counts().0;
+    node.set_post_office_permissions(false, false);
+    node.set_post_office_permissions(false, true);
+    drain().await;
+    let fresh = office.state.body_read_counts().0;
+    assert!(fresh > before);
+    age(31);
+    drain().await;
+    assert!(office.state.body_read_counts().0 > fresh);
+    assert!(!node.log.lock().unwrap().has(&rejected.id).unwrap());
 }
 
 #[tokio::test]
@@ -3137,4 +3487,125 @@ async fn incremental_receive_multi_child_keeps_original_local_repair_baseline() 
         "a later blocked child cannot absorb an earlier child's arriving parent into quiet work"
     );
     assert!(!node.log.lock().unwrap().has(&other_child.id).unwrap());
+}
+
+#[tokio::test]
+async fn incremental_receive_completed_media_replay_keeps_repair_epoch_and_restores_missing_bytes()
+{
+    for size in [1024, crate::file::CHUNK_SIZE + 1024] {
+        check_completed_media_replay(size).await;
+    }
+}
+
+async fn check_completed_media_replay(size: usize) {
+    use super::super::test_support::node_with_files;
+    use crate::discovery::Announce;
+    use crate::eventlog::sync::network::NetworkSyncStore;
+
+    let ad = tempfile::tempdir().unwrap();
+    let bd = tempfile::tempdir().unwrap();
+    let rd = tempfile::tempdir().unwrap();
+    let alice = DeviceIdentity::generate();
+    let bob = DeviceIdentity::generate();
+    let aa = Account::generate();
+    let bob_account = Account::generate();
+    let ap = Announce::new_with_account(&alice, &aa, "Alice", 47475);
+    let bp = Announce::new_with_account(&bob, &bob_account, "Bob", 47476);
+    let (a, _, _) = node_with_files(ad.path(), alice, aa, &bp);
+    let (b, _, _) = node_with_files(bd.path(), bob, bob_account, &ap);
+    a.cached_peer_snapshot_async().await.unwrap();
+    b.cached_peer_snapshot_async().await.unwrap();
+    b.set_post_office_permissions(false, true);
+    let relay = DeviceIdentity::generate();
+    let mut office = IndexedPostOffice::open_with_lease(
+        ProfileStorageLease::acquire(rd.path()).unwrap(),
+        &rd.path().join("relay.log"),
+        "pw",
+        DeviceIdentity::generate(),
+    )
+    .unwrap();
+    let peer = a.identity.public();
+    let mailbox = RelayMailbox::federated(&b.identity, &peer).unwrap();
+    let path = ad.path().join("preview.png");
+    let mut bytes = vec![6; size];
+    bytes[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
+    std::fs::write(&path, &bytes).unwrap();
+    let (id, file) = a
+        .enqueue_file_to_account(&b.account_id(), &path, crate::file::FileKind::Media)
+        .await
+        .unwrap();
+    let manifest = a.delivery.lock().unwrap().message(id).unwrap().destinations[0]
+        .event
+        .clone();
+    b.log
+        .lock()
+        .unwrap()
+        .append_durable(manifest.clone())
+        .unwrap();
+    b.process_file_events(manifest.conversation_id);
+    let chunks = a.log.lock().unwrap().events(&file).unwrap();
+    assert_eq!(chunks.len(), size.div_ceil(crate::file::CHUNK_SIZE));
+    for chunk in &chunks {
+        office.ingest(mailbox.wrap(chunk).unwrap()).unwrap();
+    }
+    let epoch = || {
+        b.log
+            .lock()
+            .unwrap()
+            .repository()
+            .unwrap()
+            .receive_repair_revision()
+            .unwrap()
+    };
+    // The first admission may invalidate its own page when completion retires the chunks.
+    let first = exchange_receive_result(&b, office.clone(), &relay, &peer).await;
+    assert!(
+        matches!(
+            first,
+            Ok(_)
+                | Err(super::super::session::SessionError::Store(
+                    LogError::StaleCursor
+                ))
+        ),
+        "{first:?}"
+    );
+    assert_eq!(b.read_media(file).unwrap(), bytes);
+    assert!(b.has_verified_file_completion(file));
+    assert!(b.log.lock().unwrap().events(&file).unwrap().is_empty());
+    let completed = epoch();
+    let (mut channel, task) = connect(&b, &relay, office.clone()).await;
+    let replay = b
+        .opaque_mailbox_round(&mut channel, &peer, None, mailbox)
+        .await;
+    drop(channel);
+    join(task).await;
+    assert_eq!(
+        epoch(),
+        completed,
+        "replayed media must not be inserted and pruned again"
+    );
+    replay.unwrap();
+    let reads = office.state.body_read_counts();
+    exchange_receive_only(&b, office.clone(), &relay, &peer).await;
+    assert_eq!(office.state.body_read_counts(), reads);
+    assert!(b.log.lock().unwrap().events(&file).unwrap().is_empty());
+
+    b.media.remove(file).unwrap();
+    let other = ConversationId::new([172; 32]);
+    b.append_event(other, EventKind::Message, vec![0; 64])
+        .unwrap();
+    b.log.lock().unwrap().drop_conversation(&other).unwrap();
+    let restored = exchange_receive_result(&b, office.clone(), &relay, &peer).await;
+    assert!(
+        matches!(
+            restored,
+            Ok(_)
+                | Err(super::super::session::SessionError::Store(
+                    LogError::StaleCursor
+                ))
+        ),
+        "{restored:?}"
+    );
+    assert_eq!(b.read_media(file).unwrap(), bytes);
+    exchange_receive_only(&b, office, &relay, &peer).await;
 }

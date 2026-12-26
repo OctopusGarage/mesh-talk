@@ -13,6 +13,7 @@ mod group_legacy_operations;
 mod group_operations;
 mod inventory;
 pub(in crate::node) mod personal;
+mod phone_gateways;
 pub use personal::ConversationPersonalState;
 mod public_profile;
 pub use inventory::{GroupInventoryMember, GroupInventoryReference};
@@ -67,8 +68,9 @@ pub enum AccountDocumentDomain {
     GroupActivity,
     CallHistory,
     RecallAgreement,
+    PrivateNote,
 }
-const DOMAIN_COUNT: usize = AccountDocumentDomain::RecallAgreement as usize + 1;
+const DOMAIN_COUNT: usize = AccountDocumentDomain::PrivateNote as usize + 1;
 impl AccountDocumentDomain {
     /// Hostname and group-control domains independently shipped digest byte8.
     /// Preserve those opaque, explicitly domain-scoped hints independently of
@@ -159,6 +161,16 @@ pub enum AccountDocumentKey {
     RecallAgreement {
         fact: String,
     },
+    PrivateNote {
+        note_id: String,
+        source_device: String,
+    },
+    PhoneGrant {
+        device_id: String,
+    },
+    PhoneGateway {
+        device_id: String,
+    },
 }
 impl DocumentConversation {
     fn valid(&self) -> bool {
@@ -177,12 +189,16 @@ fn hex(value: &str, len: usize) -> bool {
 impl AccountDocumentKey {
     pub fn domain(&self) -> AccountDocumentDomain {
         match self {
+            Self::PrivateNote { .. } => AccountDocumentDomain::PrivateNote,
             Self::CallHistory { .. } => AccountDocumentDomain::CallHistory,
             Self::RecallAgreement { .. } => AccountDocumentDomain::RecallAgreement,
             Self::ConversationPersonal { .. } => AccountDocumentDomain::GroupControl,
             Self::PublicProfile { .. } => AccountDocumentDomain::PublicProfile,
             Self::GroupActivity { .. } => AccountDocumentDomain::GroupActivity,
-            Self::DeviceHostname { .. } => AccountDocumentDomain::DeviceHostname,
+            // Mandatory, private per-device directory. Independent of history settings.
+            Self::PhoneGrant { .. } | Self::PhoneGateway { .. } | Self::DeviceHostname { .. } => {
+                AccountDocumentDomain::DeviceHostname
+            }
             Self::Draft { .. } => AccountDocumentDomain::Draft,
             Self::ReadReceipt { .. } => AccountDocumentDomain::ReadReceipt,
             Self::CustomizationPack { .. } => AccountDocumentDomain::CustomizationPack,
@@ -198,6 +214,10 @@ impl AccountDocumentKey {
     }
     fn valid(&self) -> bool {
         match self {
+            Self::PrivateNote {
+                note_id,
+                source_device,
+            } => hex(note_id, 32) && hex(source_device, 32),
             Self::RecallAgreement { fact } => hex(fact, 64),
             Self::CallHistory {
                 peer_account,
@@ -226,7 +246,9 @@ impl AccountDocumentKey {
                 channel,
                 source_device,
             } => hex(channel, 64) && hex(source_device, 32),
-            Self::DeviceHostname { device_id } => hex(device_id, 32),
+            Self::PhoneGrant { device_id }
+            | Self::PhoneGateway { device_id }
+            | Self::DeviceHostname { device_id } => hex(device_id, 32),
             Self::GroupInventory {
                 channel,
                 source_device,
@@ -291,11 +313,14 @@ impl AccountDocumentKey {
     }
     fn limit(&self) -> usize {
         match self {
+            Self::PrivateNote { .. } => 64 * 1024,
             Self::CallHistory { .. } => 512,
             Self::RecallAgreement { .. } => 2048,
             Self::ConversationPersonal { .. } => 64 * 1024,
             Self::PublicProfile { .. } => 1024 * 1024,
             Self::GroupActivity { .. } => 8 * 1024,
+            Self::PhoneGrant { .. } => 2048,
+            Self::PhoneGateway { .. } => 16 * 1024,
             Self::DeviceHostname { .. } => 255,
             Self::GroupInventory { .. } => 128 * 1024,
             Self::GroupControl { .. } => super::account_group::wire::MAX_HEAD_BYTES,
@@ -323,14 +348,17 @@ impl AccountDocumentKey {
                 | Self::GroupOperation { .. }
                 | Self::GroupLegacyOperation { .. }
                 | Self::DeviceHostname { .. }
+                | Self::PhoneGrant { .. }
+                | Self::PhoneGateway { .. }
         )
     }
     fn protocol_version(&self) -> u8 {
         match self {
+            Self::PrivateNote { .. } => 9,
             Self::RecallAgreement { .. } => 8,
             Self::ConversationPersonal { .. } => 7,
             Self::PublicProfile { .. } | Self::GroupActivity { .. } => 6,
-            Self::DeviceHostname { .. } => 5,
+            Self::DeviceHostname { .. } | Self::PhoneGrant { .. } | Self::PhoneGateway { .. } => 5,
             Self::GroupInventory { .. } => 4,
             Self::GroupControl { .. }
             | Self::GroupOperation { .. }
@@ -388,6 +416,7 @@ impl AccountDocumentMeta {
         self.version == self.key.protocol_version()
             && self.account_public == *account
             && self.key.valid()
+            && !matches!(&self.key, AccountDocumentKey::PrivateNote {source_device,..} if self.tombstone || source_device != &self.writer_device)
             && self.revision > 0
             && self.revision <= 9_007_199_254_740_991
             && hex(&self.writer_device, 32)
@@ -395,7 +424,7 @@ impl AccountDocumentMeta {
             && (!matches!(&self.key, AccountDocumentKey::GroupInventory { source_device, .. } if source_device != &self.writer_device))
             && (!matches!(&self.key, AccountDocumentKey::GroupControl { source_device, .. } if source_device != &self.writer_device))
             && (!matches!(&self.key, AccountDocumentKey::GroupLegacyOperation { source_device, .. } if source_device != &self.writer_device))
-            && (!matches!(&self.key, AccountDocumentKey::DeviceHostname { device_id } if device_id != &self.writer_device))
+            && (!matches!(&self.key, AccountDocumentKey::DeviceHostname { device_id } | AccountDocumentKey::PhoneGateway { device_id } if device_id != &self.writer_device))
             && self.content_len as usize <= self.key.limit()
             && (self.content_len != 0
                 || self.content_hash
@@ -493,6 +522,14 @@ impl Node {
             .expect("documents mutex")
             .recent_calls(peer, limit.min(500), since)?)
     }
+    /// The desktop index depends on every writer of this note, including
+    /// protection changes that do not replace the requested writer's row.
+    pub fn private_note_versions(&self, note_id: &str) -> Vec<DocumentVersion> {
+        self.account_documents
+            .lock()
+            .expect("documents mutex")
+            .note_versions(note_id)
+    }
     pub fn account_document_meta(&self, key: &AccountDocumentKey) -> Option<AccountDocumentMeta> {
         self.account_documents
             .lock()
@@ -560,12 +597,17 @@ impl Node {
                 status_changed = true;
             }
         }
+        if matches!(domain, None | Some(AccountDocumentDomain::PublicProfile)) {
+            self.public_profile_document_revision
+                .fetch_add(1, std::sync::atomic::Ordering::Release);
+        }
         // Both custody owners depend on membership and unknown documents.
         // Only message custody consumes holder reports.
         if !matches!(
             domain,
             Some(
                 AccountDocumentDomain::Draft
+                    | AccountDocumentDomain::PrivateNote
                     | AccountDocumentDomain::CallHistory
                     | AccountDocumentDomain::RecallAgreement
                     | AccountDocumentDomain::ReadReceipt
@@ -588,9 +630,11 @@ impl Node {
         use super::ui_state::DocumentUiScope;
         let scope = match domain {
             Some(AccountDocumentDomain::ReadReceipt) => DocumentUiScope::ReadReceipts,
-            Some(AccountDocumentDomain::Draft | AccountDocumentDomain::CustomizationPack) => {
-                DocumentUiScope::Documents
-            }
+            Some(
+                AccountDocumentDomain::Draft
+                | AccountDocumentDomain::PrivateNote
+                | AccountDocumentDomain::CustomizationPack,
+            ) => DocumentUiScope::Documents,
             _ => DocumentUiScope::State,
         };
         // One legacy wake and one cumulative desktop update; an actual phase

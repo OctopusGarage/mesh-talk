@@ -44,6 +44,14 @@ test("a failed channel creation keeps the form and allows retry", async ({
     "true",
   );
   await expect(page.getByTestId("create-channel-error")).toContainText(failure);
+  await page.keyboard.press("Escape");
+  const discard = page.getByRole("dialog", {
+    name: "Discard unsaved changes?",
+  });
+  await expect(discard).toBeVisible();
+  await discard.getByRole("button", { name: "Cancel" }).click();
+  await expect(name).toHaveValue("Field notes");
+  await expect(page.getByTestId("create-channel-error")).toContainText(failure);
   expect(
     await dialog.evaluate(
       (element) => element.scrollWidth - element.clientWidth,

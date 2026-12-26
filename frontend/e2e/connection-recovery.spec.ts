@@ -13,7 +13,17 @@ test("no network uses the attention state in connection details", async ({
         __mockSetNetworkInterfaces: (interfaces: string[]) => void;
       }
     ).__mockSetNetworkInterfaces([]);
+    window.dispatchEvent(new Event("offline"));
   });
+  const profile = page.getByTestId("open-profile");
+  await expect(page.getByTestId("connection-status")).toHaveText("No network");
+  await expect(profile).toHaveAttribute(
+    "aria-description",
+    "No network connection",
+  );
+  await profile.focus();
+  await expect(page.getByRole("tooltip")).toHaveText("No network connection");
+  await page.keyboard.press("Escape");
   await openSidebarMenuAction(page, "sidebar-nav-connection");
   const status = page.getByTestId("diagnostics-status");
   await expect(status).toContainText("No network connection");
@@ -122,19 +132,19 @@ test("manual endpoint discovery retries after failure and submits a trimmed addr
   await findDevice.click();
   await expect(dialog.getByRole("alert")).toHaveCount(0);
   await expect(dialog.getByRole("status")).toContainText(
-    "Discovery query sent",
+    "Discovery query queued",
   );
   await address.fill("2001:db8::1");
   await expect(dialog.getByRole("status")).toHaveCount(0);
   await findDevice.click();
   await expect(dialog.getByRole("status")).toContainText(
-    "Discovery query sent",
+    "Discovery query queued",
   );
 
   await address.fill("[2001:db8::2]:47500");
   await findDevice.click();
   await expect(dialog.getByRole("status")).toContainText(
-    "Discovery query sent",
+    "Discovery query queued",
   );
 
   const probedEndpoints = await page.evaluate(

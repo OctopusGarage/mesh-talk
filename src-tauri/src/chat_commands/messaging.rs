@@ -50,20 +50,26 @@ pub async fn call_ice_servers(
     let revision = app.app_lock().authorization_revision()?;
     let path = std::env::var_os("MESH_TALK_CALL_ICE_CONFIG");
     let office = std::env::var_os("MESH_TALK_CALL_TURN_OFFICE");
-    if path.is_none() && office.is_none() {
-        return Ok(Vec::new());
-    }
+    let use_preference = path.is_none() && office.is_none();
     let node = admission
         .with_runtime(|runtime| {
             let config = settings.get_for_owner(admission.lease().owner())?;
             if !config.calls_enabled || config.physical_lan_only {
                 return Ok(None);
             }
-            Ok(Some(runtime.handle()))
+            Ok(Some((runtime.handle(), preferred_call_office(&config))))
         })
         .await?;
-    let Some(node) = node else {
+    let Some((node, preferred)) = node else {
         return Ok(Vec::new());
+    };
+    let office = if use_preference {
+        let Some((id, _)) = &preferred else {
+            return Ok(Vec::new());
+        };
+        Some(std::ffi::OsString::from(id))
+    } else {
+        office
     };
     let servers = match (path, office) {
         (Some(path), None) => {
@@ -127,9 +133,32 @@ pub async fn call_ice_servers(
                     })
                     .await?;
             }
-            match node.call_turn_credentials(office).await {
-                Some(raw) => parse_call_ice_servers(&raw)?,
-                None => Vec::new(),
+            if let Some((_, alternate)) = preferred.as_ref().filter(|_| use_preference) {
+                // One setup budget, no polling. ICE checks the actual candidate
+                // pairs, so a responsive issuer with a blocked relay cannot win by itself.
+                let fetch = |id: String| {
+                    let node = node.clone();
+                    async move {
+                        if id.is_empty() {
+                            return None;
+                        }
+                        tokio::time::timeout(
+                            std::time::Duration::from_secs(3),
+                            node.call_turn_credentials(&id),
+                        )
+                        .await
+                        .ok()
+                        .flatten()
+                    }
+                };
+                let (primary, secondary) =
+                    tokio::join!(fetch(office.to_owned()), fetch(alternate.clone()));
+                available_ice_servers([primary, secondary])
+            } else {
+                match node.call_turn_credentials(office).await {
+                    Some(raw) => parse_call_ice_servers(&raw)?,
+                    None => Vec::new(),
+                }
             }
         }
         _ => return Err(invalid_ice_config()),
@@ -140,6 +169,7 @@ pub async fn call_ice_servers(
             if !std::sync::Arc::ptr_eq(&node, &runtime.handle())
                 || !config.calls_enabled
                 || config.physical_lan_only
+                || (use_preference && preferred_call_office(&config) != preferred)
             {
                 return Err(CommandError::Authorization(
                     "Call configuration is unavailable".into(),
@@ -149,6 +179,29 @@ pub async fn call_ice_servers(
                 .with_unchanged_revision(revision, || Ok(servers))
         })
         .await
+}
+
+fn available_ice_servers(replies: [Option<String>; 2]) -> Vec<CallIceServer> {
+    replies
+        .into_iter()
+        .flatten()
+        .filter_map(|raw| parse_call_ice_servers(&raw).ok())
+        .flat_map(|servers| servers.into_iter().take(2))
+        .collect()
+}
+
+fn preferred_call_office(config: &crate::settings::AppSettings) -> Option<(String, String)> {
+    (config.calls_enabled
+        && !config.physical_lan_only
+        && config.post_office_enabled
+        && config.post_office_send_enabled
+        && !config.call_turn_office.is_empty())
+    .then(|| {
+        (
+            config.call_turn_office.clone(),
+            config.alternate_turn_office.clone(),
+        )
+    })
 }
 
 #[derive(serde::Deserialize, Serialize)]
@@ -721,6 +774,44 @@ pub async fn search<R: tauri::Runtime>(
 #[cfg(test)]
 mod call_ice_tests {
     use super::*;
+
+    #[test]
+    fn call_ice_config_scopes_dual_issuers_to_independent_replies() {
+        let valid = |id| {
+            Some(format!(
+                r#"[{{"urls":["turn:{id}"],"username":"u","credential":"p"}},{{"urls":["stun:{id}"]}}]"#
+            ))
+        };
+        let both = available_ice_servers([valid("a"), valid("b")]);
+        assert_eq!(both.len(), 4);
+        assert_eq!(both[2].urls, ["turn:b"]);
+        for unavailable in [None, Some("invalid".into())] {
+            assert_eq!(
+                available_ice_servers([unavailable, valid("b")])[0].urls,
+                ["turn:b"]
+            );
+        }
+        assert!(available_ice_servers([None, None]).is_empty());
+    }
+
+    #[test]
+    fn call_ice_config_scopes_explicit_local_consent() {
+        let mut config = crate::settings::AppSettings {
+            bridge_hub_id: "a".repeat(32),
+            ..Default::default()
+        };
+        assert_eq!(preferred_call_office(&config), None);
+        config.call_turn_office = "b".repeat(32);
+        assert_eq!(
+            preferred_call_office(&config),
+            Some(("b".repeat(32), String::new()))
+        );
+        config.physical_lan_only = true;
+        assert_eq!(preferred_call_office(&config), None);
+        config.physical_lan_only = false;
+        config.post_office_send_enabled = false;
+        assert_eq!(preferred_call_office(&config), None);
+    }
 
     #[test]
     fn call_ice_config_scopes_discovery_hint_to_an_explicit_office_pin() {

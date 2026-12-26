@@ -274,10 +274,9 @@ impl Node {
             let mut output = tokio::fs::File::create(dir.path().join("incoming")).await?;
             auth(&mut || Ok(()))?;
             channel.send(b"ready").await.map_err(io::Error::other)?;
-            let mut left = manifest.size();
-            let mut hash = Sha256::new();
+            let mut verifier = mesh_blob::BlobStreamVerifier::new(manifest.size());
             let mut block = vec![0; BLOCK];
-            while left > 0 {
+            while verifier.remaining() > 0 {
                 auth(&mut || Ok(()))?;
                 self.check_direct(&channel, &account)?;
                 if self.device_sync_policy_snapshot().1 != revision
@@ -286,26 +285,27 @@ impl Node {
                 {
                     return Err(denied());
                 }
-                let part = &mut block[..left.min(BLOCK as u64) as usize];
+                let part = &mut block[..verifier.remaining().min(BLOCK as u64) as usize];
                 if mode == Protection::Encrypted {
+                    use crate::node::content::{FrameReader, ReadError};
+                    let mut frames = FrameReader::fixed(part.len() as u64, FRAME as u64);
                     for frame in part.chunks_mut(FRAME) {
-                        let data = timeout(IDLE, channel.recv())
+                        let data = timeout(IDLE, frames.next(&mut channel))
                             .await?
-                            .map_err(io::Error::other)?;
-                        if data.len() != frame.len() {
-                            return Err(denied());
-                        }
+                            .map_err(|err| match err {
+                                ReadError::Transport(err) => io::Error::other(err),
+                                ReadError::Framing => denied(),
+                            })?
+                            .ok_or_else(denied)?;
                         frame.copy_from_slice(&data);
                     }
                 } else {
                     timeout(IDLE, channel.direct_file_block(part, false)).await??;
                 }
-                hash.update(&*part);
+                verifier.push(part).map_err(|_| denied())?;
                 output.write_all(part).await?;
-                left -= part.len() as u64;
             }
-            let actual: [u8; 32] = hash.finalize().into();
-            if actual != manifest.checksum()
+            if verifier.finish(&manifest.checksum()).is_err()
                 || timeout(IDLE, channel.recv())
                     .await?
                     .map_err(io::Error::other)?

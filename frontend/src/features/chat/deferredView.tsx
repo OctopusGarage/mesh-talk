@@ -1,4 +1,4 @@
-import { useEffect, useState, type ComponentType } from "react";
+import { useEffect, useRef, useState, type ComponentType } from "react";
 import { useTranslation } from "react-i18next";
 import { scheduleRefreshDeadline } from "@/lib/recoveryRefresh";
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,7 @@ import {
 export function deferredView<P extends object>(
   load: () => Promise<ComponentType<P>>,
   frame?: DialogFrame,
+  dialogOwner: "fallback" | "trigger" | "page" = "fallback",
 ) {
   type View = ComponentType<P>;
   let ready: View | undefined;
@@ -36,7 +37,9 @@ export function deferredView<P extends object>(
       () => {},
       () => {},
     );
-  function Deferred(props: P & { cancelLoad?: () => void }) {
+  function Deferred(
+    props: P & { cancelLoad?: () => void; onLoadCancelFocus?: () => void },
+  ) {
     const { t } = useTranslation();
     const [View, setView] = useState<View | undefined>(() => ready);
     const [failed, setFailed] = useState(false);
@@ -58,41 +61,127 @@ export function deferredView<P extends object>(
         cancel();
       };
     }, [View, failed]);
-    const { cancelLoad, ...rest } = props;
+    const { cancelLoad, onLoadCancelFocus, ...rest } = props;
+    const cancelled = useRef(false);
+    const [returnTarget] = useState(() => document.activeElement);
+    useEffect(() => {
+      if (!cancelLoad || View || failed || slow || dialogOwner === "page")
+        return;
+      // During the short import grace period there is no dialog to own Escape.
+      const escape = (event: KeyboardEvent) => {
+        if (
+          event.key !== "Escape" ||
+          event.defaultPrevented ||
+          event.isComposing ||
+          event.keyCode === 229
+        )
+          return;
+        const active = document.activeElement;
+        if (
+          active !== returnTarget &&
+          active !== document.body &&
+          active?.closest('[role="dialog"],[role="menu"]')
+        )
+          return;
+        event.preventDefault();
+        event.stopPropagation();
+        cancelLoad();
+        if (active === document.body || active === returnTarget)
+          onLoadCancelFocus?.();
+      };
+      window.addEventListener("keydown", escape, true);
+      return () => window.removeEventListener("keydown", escape, true);
+    }, [View, cancelLoad, failed, slow, returnTarget, onLoadCancelFocus]);
     if (View) return <View {...(rest as P)} />;
     if (!failed && !slow) return null;
     const label = t(failed ? "common.loadFailed" : "common.loading");
     const retry = failed && (
-      <Button variant="outline" onClick={() => setFailed(false)}>
+      <Button
+        variant="outline"
+        onClick={(event) => {
+          if (dialogOwner === "page") {
+            setSlow(true);
+            event.currentTarget
+              .closest<HTMLElement>('[data-active-workspace="true"]')
+              ?.focus({ preventScroll: true });
+          }
+          if (dialogOwner !== "page") setSlow(false);
+          setFailed(false);
+        }}
+      >
         {t("common.retry")}
       </Button>
     );
-    if (!cancelLoad)
+    if (!cancelLoad || dialogOwner === "page")
       return (
-        <div role={failed ? "alert" : "status"}>
+        <div
+          role={failed ? "alert" : "status"}
+          onKeyDown={(e) => {
+            if (
+              cancelLoad &&
+              e.key === "Escape" &&
+              !e.defaultPrevented &&
+              !e.nativeEvent.isComposing
+            ) {
+              e.preventDefault();
+              cancelLoad();
+            }
+          }}
+        >
           {label} {retry}
+          {cancelLoad && (
+            <Button onClick={cancelLoad}>{t("common.back")}</Button>
+          )}
         </div>
       );
+    // Shortcut dialogs already own a trigger. Reuse that root so cancelling
+    // loading restores focus, while the shared guard protects a newer view.
+    const cancelDialog = () => {
+      cancelled.current = true;
+      cancelLoad();
+    };
+    const fallback = (
+      <DialogContent
+        frame={frame}
+        aria-describedby={undefined}
+        onCloseAutoFocus={
+          dialogOwner === "trigger"
+            ? undefined
+            : (event) => {
+                event.preventDefault();
+                // A successful import also unmounts this surface. Never take
+                // focus from the loaded dialog or a newer interaction.
+                if (document.activeElement !== document.body) return;
+                if (onLoadCancelFocus) {
+                  if (cancelled.current) onLoadCancelFocus();
+                  return;
+                }
+                if (
+                  returnTarget instanceof HTMLElement &&
+                  returnTarget.isConnected
+                )
+                  returnTarget.focus({ preventScroll: true });
+              }
+        }
+      >
+        <DialogHeader>
+          <DialogTitle>{label}</DialogTitle>
+        </DialogHeader>
+        {retry}
+        <Button variant="ghost" onClick={cancelDialog}>
+          {t("common.cancel")}
+        </Button>
+      </DialogContent>
+    );
+    if (dialogOwner === "trigger") return fallback;
     return (
       <Dialog
         open
         onOpenChange={(open) => {
-          if (!open) cancelLoad();
+          if (!open) cancelDialog();
         }}
       >
-        <DialogContent
-          frame={frame}
-          aria-describedby={undefined}
-          onCloseAutoFocus={(event) => event.preventDefault()}
-        >
-          <DialogHeader>
-            <DialogTitle>{label}</DialogTitle>
-          </DialogHeader>
-          {retry}
-          <Button variant="ghost" onClick={cancelLoad}>
-            {t("common.cancel")}
-          </Button>
-        </DialogContent>
+        {fallback}
       </Dialog>
     );
   }

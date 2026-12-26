@@ -1,3 +1,5 @@
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
+import { AppSelect } from "@/components/ui/app-select";
 import { BackupContents } from "@/features/recovery/BackupContents";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
@@ -27,14 +29,20 @@ import type {
   BackupDestination,
 } from "@/lib/api/recovery";
 
+type CloudReceipt = Pick<
+  BackupCreated["preview"],
+  "account_id" | "created_at_ms"
+>;
 export function DataRecoverySettings({
   enabled = true,
+  cloud,
   onBackupCreated,
   open,
   onOpenChange,
 }: {
   enabled?: boolean;
-  onBackupCreated?: () => void;
+  cloud?: CloudReceipt;
+  onBackupCreated?: (cloud?: CloudReceipt) => void;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
 }) {
@@ -44,6 +52,7 @@ export function DataRecoverySettings({
   return enabled ? (
     <BackupDialog
       key={`${owner}:${run}:${identity}`}
+      cloud={cloud}
       onBackupCreated={onBackupCreated}
       controlledOpen={open}
       onOpenChange={onOpenChange}
@@ -54,16 +63,19 @@ export function DataRecoverySettings({
 export function BackupStatusSummary({
   enabled = true,
   refreshToken = 0,
+  cloud,
   showRestoreHint = true,
 }: {
   enabled?: boolean;
   refreshToken?: number;
+  cloud?: CloudReceipt;
   showRestoreHint?: boolean;
 }) {
   const { t } = useTranslation();
   const owner = useAuth((state) => state.generation);
   const run = useChat((state) => state.runEpoch);
   const identity = useChat((state) => state.identityEpoch);
+  const account = useChat((state) => state.myAccountId);
   const [status, setStatus] = useState<BackupStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState<string | null>(null);
@@ -93,24 +105,37 @@ export function BackupStatusSummary({
       current = false;
     };
   }, [enabled, owner, run, identity, retry, refreshToken]);
+  const missingRecord =
+    !!cloud &&
+    cloud.account_id === account &&
+    (!status ||
+      status.preview.account_id !== account ||
+      status.preview.created_at_ms < cloud.created_at_ms);
   return (
     <div
       className="space-y-2 text-xs text-muted-foreground"
       data-testid="backup-status-summary"
     >
-      <p className="break-all" role={failed ? "alert" : "status"}>
+      <p
+        className="break-all"
+        role={failed || (!loading && missingRecord) ? "alert" : "status"}
+      >
         {loading
           ? t("common.loading")
-          : failed
-            ? t("recovery.statusUnavailable", { error: failed })
-            : status
-              ? t("recovery.lastBackup", {
-                  date: new Date(status.preview.created_at_ms).toLocaleString(),
-                  path: status.destination,
-                })
-              : t("recovery.noBackup")}
+          : missingRecord
+            ? t("drive.recordUnavailable")
+            : failed
+              ? t("recovery.statusUnavailable", { error: failed })
+              : status
+                ? t("recovery.lastBackup", {
+                    date: new Date(
+                      status.preview.created_at_ms,
+                    ).toLocaleString(),
+                    path: status.destination,
+                  })
+                : t("recovery.noBackup")}
       </p>
-      {failed && (
+      {(failed || (!loading && missingRecord)) && (
         <Button
           variant="secondary"
           size="sm"
@@ -125,11 +150,13 @@ export function BackupStatusSummary({
 }
 
 function BackupDialog({
+  cloud,
   onBackupCreated,
   controlledOpen,
   onOpenChange,
 }: {
-  onBackupCreated?: () => void;
+  onBackupCreated?: (cloud?: CloudReceipt) => void;
+  cloud?: CloudReceipt;
   controlledOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
 }) {
@@ -151,7 +178,43 @@ function BackupDialog({
   const [created, setCreated] = useState<BackupCreated | null>(null);
   const pending = useRef(false);
   const cancelling = useRef(false);
+  const [transferring, setTransferring] = useState(false);
+  const [cancelPending, setCancelPending] = useState(false);
+  const [cancelSettled, setCancelSettled] = useState(false);
+  const [cancelFailed, setCancelFailed] = useState(false);
   const preparation = useRef(0);
+  const confirmKey = useRef<HTMLInputElement>(null);
+  const exportAction = useRef<HTMLButtonElement>(null);
+  const result = useRef<HTMLDivElement>(null);
+  const failure = useRef<HTMLParagraphElement>(null);
+  const cancelled = useRef<HTMLParagraphElement>(null);
+  const retiringConnection = useRef<string | null>(null);
+  const focusAfterConnect = useRef(false);
+  const focusAfterTransfer = useRef(false);
+  useEffect(() => {
+    if (!open) return;
+    if (focusAfterConnect.current && driveConnected && !savingDestination) {
+      focusAfterConnect.current = false;
+      (confirmKey.current ?? exportAction.current)?.focus();
+    }
+    if (focusAfterTransfer.current && !busy) {
+      focusAfterTransfer.current = false;
+      (
+        result.current ??
+        cancelled.current ??
+        failure.current ??
+        exportAction.current
+      )?.focus();
+    }
+  }, [
+    open,
+    driveConnected,
+    savingDestination,
+    busy,
+    created,
+    cancelSettled,
+    error,
+  ]);
   useEffect(
     () => () => {
       preparation.current++;
@@ -185,7 +248,12 @@ function BackupDialog({
   useEffect(() => {
     preparation.current++;
     pending.current = false;
+    focusAfterConnect.current = false;
+    focusAfterTransfer.current = false;
     setBusy(false);
+    setTransferring(false);
+    setCancelPending(false);
+    setCancelSettled(false);
     setSavingDestination(false);
     setSetup(null);
     setSavedKey(false);
@@ -213,6 +281,7 @@ function BackupDialog({
     try {
       await recovery.setDestination(next);
       if (!current()) return;
+      setCancelSettled(false);
       setDestinationKind(next);
       setMigration(false);
       setSplit(false);
@@ -231,7 +300,11 @@ function BackupDialog({
   const create = async () => {
     if (pending.current || created || !setup || (!setup.confirmed && !savedKey))
       return;
-    if (destinationKind === "drive" && !driveConnected) return;
+    if (
+      destinationKind === "drive" &&
+      (!driveConnected || retiringConnection.current === connectionId)
+    )
+      return;
     if (!captureChatOwnership().current()) return;
     // Snapshot creation pauses messaging; completion belongs to the runtime owner,
     // independent of temporary node readiness during the restart.
@@ -240,18 +313,22 @@ function BackupDialog({
     const current = () => generation === preparation.current && lease.current();
     pending.current = true;
     cancelling.current = false;
+    setCancelSettled(false);
+    setCancelFailed(false);
     setBusy(true);
     setError("");
     try {
       await recovery.setDestination(destinationKind);
-      if (!current()) return;
+      if (!current() || cancelling.current) return;
       if (!setup.confirmed) {
         await recovery.confirmKey(setup.recovery_key);
         if (!current()) return;
         setSetup({ ...setup, confirmed: true });
       }
+      if (cancelling.current) return;
       let backup: BackupCreated;
       if (destinationKind === "drive") {
+        setTransferring(true);
         backup = await googleDrive.create(connectionId);
       } else {
         const destination = await save({
@@ -268,17 +345,33 @@ function BackupDialog({
           : await recovery.create(destination);
       }
       if (current()) {
+        setError("");
         setCreated(backup);
-        onBackupCreated?.();
+        const { account_id, created_at_ms } = backup.preview;
+        onBackupCreated?.(
+          destinationKind === "drive"
+            ? { account_id, created_at_ms }
+            : undefined,
+        );
       }
     } catch (cause) {
-      if (current() && !isVerificationCanceled(cause))
-        setError(errorMessage(cause));
+      if (current() && !(cancelling.current && isVerificationCanceled(cause))) {
+        setError(
+          isVerificationCanceled(cause)
+            ? t("recovery.verificationCanceled")
+            : errorMessage(cause),
+        );
+        focusAfterTransfer.current = true;
+      }
     } finally {
       if (current()) {
         pending.current = false;
+        focusAfterTransfer.current ||= destinationKind === "drive";
         setBusy(false);
+        setTransferring(false);
         if (cancelling.current) {
+          setCancelSettled(true);
+          setCancelPending(false);
           setDriveConnected(false);
           setConnectionId(crypto.randomUUID());
         }
@@ -294,6 +387,7 @@ function BackupDialog({
         </Button>
       </DialogTrigger>
       <DialogContent
+        closeDisabled={busy || savingDestination}
         frame="form"
         className="flex flex-col gap-0 overflow-clip p-0"
       >
@@ -311,7 +405,7 @@ function BackupDialog({
                 >
                   {t("drive.destination")}
                 </label>
-                <select
+                <AppSelect
                   id="backup-destination"
                   className="w-full rounded-md border bg-background p-2"
                   value={destinationKind}
@@ -324,15 +418,25 @@ function BackupDialog({
                 >
                   <option value="local">{t("drive.local")}</option>
                   <option value="drive">{t("drive.cloud")}</option>
-                </select>
+                </AppSelect>
                 {open && setup && destinationKind === "drive" && (
-                  <GoogleDriveConnection
-                    key={connectionId}
-                    connectionId={connectionId}
-                    disabled={busy || savingDestination}
-                    onConnected={() => setDriveConnected(true)}
-                    onDisconnected={() => setDriveConnected(false)}
-                  />
+                  <div hidden={cancelPending}>
+                    <GoogleDriveConnection
+                      key={connectionId}
+                      connectionId={connectionId}
+                      disabled={busy || savingDestination}
+                      onConnected={(source) => {
+                        retiringConnection.current = null;
+                        focusAfterConnect.current = source === "connect";
+                        setDriveConnected(true);
+                      }}
+                      onDisconnecting={() => {
+                        retiringConnection.current = connectionId;
+                        setDriveConnected(false);
+                      }}
+                      onDisconnected={() => setDriveConnected(false)}
+                    />
+                  </div>
                 )}
               </div>
               {destinationKind === "local" && setup && (
@@ -379,9 +483,9 @@ function BackupDialog({
                 />
               )}
               <details className="text-xs text-muted-foreground">
-                <summary className="cursor-pointer py-1 font-medium text-foreground">
+                <DisclosureSummary className="cursor-pointer py-1 font-medium text-foreground">
                   {t("recovery.backupDetails")}
-                </summary>
+                </DisclosureSummary>
                 <div className="mt-2 space-y-2 leading-relaxed">
                   <p>{t("recovery.included")}</p>
                   {(!migration || destinationKind !== "local") && (
@@ -394,33 +498,57 @@ function BackupDialog({
               </details>
             </>
           )}
-          {busy && destinationKind === "drive" && (
+          {transferring && destinationKind === "drive" && (
             <div className="space-y-2">
-              <GoogleDriveProgress
-                operation="backup"
-                connectionId={connectionId}
-              />
+              {(!cancelPending || cancelFailed) && (
+                <GoogleDriveProgress
+                  operation="backup"
+                  connectionId={connectionId}
+                />
+              )}
               <Button
                 variant="outline"
                 size="sm"
+                aria-live="polite"
+                disabled={cancelPending && !cancelFailed}
                 onClick={() => {
+                  if (cancelling.current && !cancelFailed) return;
                   const lease = captureRuntimeOwner();
                   const generation = preparation.current;
                   cancelling.current = true;
+                  setCancelPending(true);
+                  setCancelFailed(false);
+                  setError("");
                   void googleDrive.disconnect(connectionId).catch((cause) => {
-                    if (generation === preparation.current && lease.current())
+                    if (
+                      generation === preparation.current &&
+                      lease.current() &&
+                      pending.current &&
+                      cancelling.current
+                    ) {
+                      setCancelFailed(true);
                       setError(errorMessage(cause));
+                    }
                   });
                   setDriveConnected(false);
                   // Keep the operation owned until the snapshot safely restarts messaging.
                 }}
               >
-                {t("drive.cancel")}
+                {t(
+                  cancelPending && !cancelFailed
+                    ? "workspace.canceling"
+                    : "drive.cancel",
+                )}
               </Button>
             </div>
           )}
           {error && (
-            <p role="alert" className="break-words text-destructive">
+            <p
+              ref={failure}
+              tabIndex={-1}
+              role="alert"
+              className="break-words text-destructive"
+            >
               {error}
             </p>
           )}
@@ -433,11 +561,21 @@ function BackupDialog({
               {t("contactVisibility.retry")}
             </Button>
           )}
+          {cancelSettled && !created && (
+            <p ref={cancelled} tabIndex={-1} role="status">
+              {t("drive.cancelOutcome")}
+            </p>
+          )}
           {created && (
-            <div role="status" className="space-y-2 py-2">
+            <div
+              ref={result}
+              tabIndex={-1}
+              role="status"
+              className="space-y-2 py-2"
+            >
               <p className="font-medium">
                 {destinationKind === "drive"
-                  ? t("drive.complete")
+                  ? t(cancelSettled ? "drive.lateComplete" : "drive.complete")
                   : t("recovery.backupComplete")}
               </p>
               {(created.parts ?? 0) > 1 && (
@@ -456,11 +594,13 @@ function BackupDialog({
               </p>
             </div>
           )}
-          <BackupStatusSummary
-            key={created ? "created" : "initial"}
-            enabled={open}
-            showRestoreHint={false}
-          />
+          {!created && (
+            <BackupStatusSummary
+              cloud={cloud}
+              enabled={open}
+              showRestoreHint={false}
+            />
+          )}
         </div>
         <div className="shrink-0 space-y-3 border-t bg-background px-6 py-4">
           {setup &&
@@ -469,6 +609,7 @@ function BackupDialog({
             (destinationKind === "local" || driveConnected) && (
               <label className="flex items-start gap-2 text-sm leading-relaxed">
                 <input
+                  ref={confirmKey}
                   data-testid="recovery-key-saved"
                   type="checkbox"
                   checked={savedKey}
@@ -486,6 +627,7 @@ function BackupDialog({
               </Button>
             ) : (
               <Button
+                ref={exportAction}
                 data-testid="recovery-export"
                 disabled={
                   busy ||

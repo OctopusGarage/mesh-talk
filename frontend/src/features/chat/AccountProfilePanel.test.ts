@@ -2,8 +2,9 @@
 import "@/lib/i18n";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { AccountProfilePanel } from "./AccountProfilePanel";
+import { useSettings } from "@/store/settings";
 import { useAuth } from "@/store/auth";
 import type { AccountProfileView } from "@/lib/api/accountProfile";
 const mocks = vi.hoisted(() => ({
@@ -337,6 +338,14 @@ it("restarts a pending profile load after recovered identity invalidates the cac
   ).not.toBeNull();
 });
 
+function enablePersonalStatus() {
+  const { local } = useSettings.getState();
+  useSettings.setState({
+    local: { ...local, features: { ...local.features, status: true } },
+  });
+  return () => useSettings.setState({ local });
+}
+
 const activeStatus = () => ({
   emoji: "😊",
   preset: "happy",
@@ -352,6 +361,7 @@ async function clickStatusButton(text: string) {
   await act(async () => button!.click());
 }
 it("keeps a failed status draft and allows retry, renewal and ending without changing About", async () => {
+  onTestFinished(enablePersonalStatus());
   mocks.get.mockResolvedValue(card("self"));
   mocks.setStatus
     .mockRejectedValueOnce(new Error("failed"))
@@ -400,6 +410,7 @@ it("keeps a failed status draft and allows retry, renewal and ending without cha
   expect(mocks.saveBio).not.toHaveBeenCalled();
 });
 it("expires a read-only contact status on resume without refetching", async () => {
+  onTestFinished(enablePersonalStatus());
   const status = activeStatus();
   mocks.get.mockResolvedValue({ ...card("bob"), status });
   await act(async () =>
@@ -421,6 +432,7 @@ it("expires a read-only contact status on resume without refetching", async () =
 });
 
 it("accepts a single compound emoji and limits custom text by Unicode code point", async () => {
+  onTestFinished(enablePersonalStatus());
   mocks.get.mockResolvedValue(card("self"));
   await act(async () =>
     root.render(
@@ -524,6 +536,7 @@ it("retains profile retry after copying the account ID", async () => {
 });
 
 it("can resume or discard an edited status without changing the saved profile", async () => {
+  onTestFinished(enablePersonalStatus());
   mocks.get.mockResolvedValue({ ...card("self"), status: activeStatus() });
   await act(async () =>
     root.render(
@@ -568,6 +581,7 @@ it("can resume or discard an edited status without changing the saved profile", 
 it.each(["save", "failure", "refresh"])(
   "ignores a status %s completed after the owner generation changes",
   async (phase) => {
+    onTestFinished(enablePersonalStatus());
     let finish!: () => void;
     const pending = new Promise((resolve, reject) => {
       finish = () =>

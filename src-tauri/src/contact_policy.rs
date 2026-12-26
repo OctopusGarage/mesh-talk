@@ -8,7 +8,7 @@ pub(crate) use expiry::ContactExpiryInputs;
 pub use deletion::*;
 
 #[cfg(test)]
-mod native_mesh_tests;
+pub(crate) mod native_mesh_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1129,7 +1129,7 @@ impl Default for HiddenContactsState {
     }
 }
 
-fn valid_account(account: &str) -> bool {
+pub(crate) fn valid_account(account: &str) -> bool {
     account.len() == 32
         && account
             .bytes()

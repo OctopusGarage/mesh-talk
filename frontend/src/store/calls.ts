@@ -46,6 +46,7 @@ type Signal =
       callId: string;
       kind: "bye";
       reason: ByeReason;
+      callsDisabled?: boolean;
       answeredElsewhere?: boolean;
     };
 
@@ -116,6 +117,7 @@ interface CallState {
   localStream: MediaStream | null;
   remoteStream: MediaStream | null;
   sharedWindow: MediaStream | null;
+  reconnecting: boolean;
   windowShareAvailable: boolean;
   windowShareBusy: boolean;
   windowShareError:
@@ -319,6 +321,7 @@ export function gatherComplete(
 }
 
 export const useCalls = create<CallState>((set, get) => {
+  let failedCameraSender: RTCRtpSender | null = null;
   let share: {
     sender: RTCRtpSender;
     camera: MediaStreamTrack;
@@ -372,9 +375,12 @@ export const useCalls = create<CallState>((set, get) => {
         connectTimer = null;
         set({
           phase: "connected",
+          reconnecting: false,
           windowShareAvailable:
             !lacksSystemWindowPicker() && !!windowSender(conn),
         });
+      } else if (s === "disconnected" && get().phase === "connected") {
+        set({ reconnecting: true, windowShareAvailable: false });
       } else if (s === "failed") {
         end("failed", "failed");
       }
@@ -523,18 +529,16 @@ export const useCalls = create<CallState>((set, get) => {
       });
   }
 
-  let branchOutcome: ByeReason | null = null;
-  function finishBranch(device: string, reason: ByeReason) {
+  const priority = { hangup: 0, failed: 1, disabled: 2, busy: 3, decline: 4 };
+  type BranchOutcome = ByeReason | "disabled";
+  let branchOutcome: BranchOutcome | null = null;
+  function finishBranch(device: string, reason: BranchOutcome) {
     if (!ringingPeers.includes(device)) return;
     ringingPeers = ringingPeers.filter((id) => id !== device);
     acknowledged.delete(device);
     // Prefer an explicit user decision over busy or unreachable siblings,
     // regardless of the order in which the transport reports their outcomes.
-    if (
-      reason === "decline" ||
-      !branchOutcome ||
-      (reason === "busy" && branchOutcome !== "decline")
-    )
+    if (!branchOutcome || priority[reason] > priority[branchOutcome])
       branchOutcome = reason;
     set({ remoteRinging: acknowledged.size > 0 });
     if (!ringingPeers.length)
@@ -558,6 +562,7 @@ export const useCalls = create<CallState>((set, get) => {
       stopBoardOwnerWatch?.();
       stopBoardOwnerWatch = null;
     }
+    failedCameraSender = null;
     releaseWindow();
     if (connectTimer) clearTimeout(connectTimer);
     connectTimer = null;
@@ -608,10 +613,11 @@ export const useCalls = create<CallState>((set, get) => {
       peerAccountId: null,
       peerName: "",
       callId: null,
-      video: true,
+      video: reason === "failed" ? get().video : true,
       localStream: null,
       remoteStream: null,
       sharedWindow: null,
+      reconnecting: false,
       windowShareAvailable: false,
       windowShareBusy: false,
       windowShareError: null,
@@ -662,6 +668,7 @@ export const useCalls = create<CallState>((set, get) => {
     windowShareBusy: false,
     windowShareError: null,
     micOn: true,
+    reconnecting: false,
     camOn: true,
     hasVideo: false,
     endedReason: null,
@@ -711,6 +718,8 @@ export const useCalls = create<CallState>((set, get) => {
           if (!signal.aborted) end("failed", "failed");
           return;
         }
+        if (!get().micOn)
+          for (const track of stream.getAudioTracks()) track.enabled = false;
         set({ localStream: stream, hasVideo, camOn: hasVideo });
         // Preparation has the same bounded owner as ringing. Its retirement
         // aborts an unfinished native ICE wait and releases captured media.
@@ -858,8 +867,8 @@ export const useCalls = create<CallState>((set, get) => {
       pendingOffer = null;
       if (!canPrepareMedia()) return;
       const signal = beginPreparation();
+      set({ phase: "connecting" });
       if (offer.selectBeforeMedia) {
-        set({ phase: "connecting" });
         if (!(await requestPickup(peerId, callId)) || signal.aborted) return;
         armConnectTimeout("answer preparation");
       }
@@ -875,6 +884,8 @@ export const useCalls = create<CallState>((set, get) => {
           stopStream(stream);
           return;
         }
+        if (!get().micOn)
+          for (const track of stream.getAudioTracks()) track.enabled = false;
         set({
           localStream: stream,
           hasVideo,
@@ -950,9 +961,14 @@ export const useCalls = create<CallState>((set, get) => {
 
     toggleMic: () => {
       const { localStream, micOn } = get();
-      if (!localStream) return;
+      if (
+        !localStream &&
+        get().phase !== "connecting" &&
+        get().phase !== "outgoing"
+      )
+        return;
       const next = !micOn;
-      for (const t of localStream.getAudioTracks()) t.enabled = next;
+      for (const t of localStream?.getAudioTracks() ?? []) t.enabled = next;
       set({ micOn: next });
     },
 
@@ -963,6 +979,7 @@ export const useCalls = create<CallState>((set, get) => {
       if (
         !conn ||
         !currentConnection(conn) ||
+        get().reconnecting ||
         !hasVideo ||
         windowShareBusy ||
         share ||
@@ -980,8 +997,10 @@ export const useCalls = create<CallState>((set, get) => {
           video: { displaySurface: "window", frameRate: { max: 15 } },
           audio: false,
         });
-        if (!currentConnection(conn)) {
+        if (!currentConnection(conn) || get().reconnecting) {
           stopStream(stream);
+          if (currentConnection(conn))
+            set({ windowShareError: "shareNotStarted" });
           return;
         }
         const track = stream.getVideoTracks()[0];
@@ -1038,8 +1057,13 @@ export const useCalls = create<CallState>((set, get) => {
       });
       try {
         await previous.sender.replaceTrack(previous.camera);
+        if (currentConnection(conn)) failedCameraSender = null;
       } catch {
-        if (currentConnection(conn)) set({ windowShareError: "restoreFailed" });
+        if (currentConnection(conn)) {
+          previous.camera.enabled = false;
+          failedCameraSender = previous.sender;
+          set({ windowShareError: "restoreFailed", camOn: false });
+        }
       } finally {
         if (currentConnection(conn)) set({ windowShareBusy: false });
       }
@@ -1049,6 +1073,38 @@ export const useCalls = create<CallState>((set, get) => {
       const { localStream, camOn, hasVideo } = get();
       if (!localStream || !hasVideo) return;
       const next = !camOn;
+      if (failedCameraSender) {
+        const sender = failedCameraSender;
+        const camera = localStream.getVideoTracks()[0];
+        const conn = pc;
+        if (
+          !conn ||
+          !currentConnection(conn) ||
+          !camera ||
+          get().reconnecting ||
+          get().windowShareBusy ||
+          share
+        )
+          return;
+        set({ windowShareBusy: true });
+        void sender
+          .replaceTrack(camera)
+          .then(() => {
+            if (!currentConnection(conn) || sender !== failedCameraSender)
+              return;
+            failedCameraSender = null;
+            camera.enabled = true;
+            set({ camOn: true, windowShareError: null });
+          })
+          .catch(() => {
+            if (currentConnection(conn))
+              set({ windowShareError: "restoreFailed" });
+          })
+          .finally(() => {
+            if (currentConnection(conn)) set({ windowShareBusy: false });
+          });
+        return;
+      }
       for (const t of localStream.getVideoTracks()) t.enabled = next;
       set({ camOn: next });
     },
@@ -1066,13 +1122,13 @@ export const useCalls = create<CallState>((set, get) => {
         )
           return;
         if (msg.callId === callId && peerId === e.from) return;
-        // Opt-out: if calling is disabled, don't ring at all —
-        // decline so the caller gets immediate feedback instead of a 20s timeout.
+        // Older callers recognize "failed" and stop ringing immediately.
         if (!useSettings.getState().callsEnabled) {
           void send(e.from, {
             callId: msg.callId,
             kind: "bye",
-            reason: "decline",
+            reason: "failed",
+            callsDisabled: true,
           });
           return;
         }
@@ -1186,7 +1242,12 @@ export const useCalls = create<CallState>((set, get) => {
         // A still-ringing device declined / was busy / unreachable: drop just that device,
         // and only end the call once NONE remain (the others may still pick up).
         if (phase === "outgoing") {
-          finishBranch(e.from, msg.reason);
+          finishBranch(
+            e.from,
+            msg.reason === "failed" && msg.callsDisabled === true
+              ? "disabled"
+              : msg.reason,
+          );
           return;
         }
         // Otherwise it's the connected / locked peer (or the caller, for an incoming call)

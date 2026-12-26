@@ -80,6 +80,17 @@ export interface HistoryItem {
   recalled: boolean; // true when recalled → render a placeholder, no content
   recalled_text: string | null; // our own recalled text, for "re-edit" (null otherwise)
   sticker: string | null; // animated-sticker id when this message is a sticker
+  forwarded?: {
+    title: string;
+    messages: Array<{
+      sender_id: string;
+      sender_name: string;
+      wall_clock: number;
+      text: string;
+      sticker: string | null;
+      attachment?: { name: string; mime: string; bytes: number[] } | null;
+    }>;
+  } | null;
 }
 
 export interface ReactionInfo {
@@ -437,7 +448,7 @@ export type PresenceMap = Record<string, PresenceInfo>;
 
 // --- Background-presence settings (src-tauri/src/settings.rs) ---
 
-import type { ChatLayout } from "./chatLayout";
+import type { ChatLayout, NavigationMode, WorkspaceTool } from "./chatLayout";
 
 export type VoiceRelay = "off" | "auto" | "always";
 
@@ -451,9 +462,58 @@ export interface NetworkAssistance {
   receive_files: boolean;
   receive_calls: boolean;
 }
+export const defaultFeatures = {
+  forum: true,
+  moments: true,
+  status: true,
+  drive: true,
+  driveSharing: true,
+  remoteControl: false,
+};
+export type OptionalFeatures = typeof defaultFeatures;
+export const disabledFeatures: OptionalFeatures = {
+  forum: false,
+  moments: false,
+  drive: false,
+  driveSharing: false,
+  status: false,
+  remoteControl: false,
+};
+export function readFeatures(
+  value?: Partial<OptionalFeatures>,
+): OptionalFeatures {
+  const features = { ...defaultFeatures, ...value };
+  if (!features.drive) features.driveSharing = false;
+  return features;
+}
+
+export interface RemoteAccessSchedule {
+  enabled: boolean;
+  workday_start_minutes: number;
+  workday_end_minutes: number;
+  active_weekdays: [
+    boolean,
+    boolean,
+    boolean,
+    boolean,
+    boolean,
+    boolean,
+    boolean,
+  ];
+}
+
 export interface AppSettings extends Partial<ChatLayout> {
+  optional_features?: OptionalFeatures;
   /** Account-owned device preferences; never synchronized to linked devices. */
   personal_chat_collapsed?: boolean;
+  workspace_navigation?: NavigationMode;
+  compact_split_navigation?: boolean;
+  workspace_order?: WorkspaceTool[];
+  conversation_list_collapsed?: boolean;
+  speech_auto_transcribe?: boolean | null;
+  speech_language?: string | null;
+  speech_shortcut?: string | null;
+  draft_translation_shortcut?: string | null;
   screenshot_shortcuts?: import("./screenshotShortcuts").ScreenshotShortcuts;
   /** Closing the window hides it to the tray instead of quitting. */
   minimize_to_tray: boolean;
@@ -473,9 +533,20 @@ export interface AppSettings extends Partial<ChatLayout> {
   hidden_through_ms?: number;
   conversation_expiry?: Record<string, number>;
   message_sound?: boolean;
+  sound_profile?: "original" | "quiet" | "classic";
+  send_sound?: boolean;
+  save_sound?: boolean;
   message_tone?: string;
   /** Direct voice/video and group voice. Defaults to true in native settings. */
   calls_enabled: boolean;
+  /** Keep the host awake while a remote-access grant is active. */
+  keep_awake_remote_access?: boolean;
+  /** Restrict remote access to local scheduled hours. */
+  remote_access_schedule?: RemoteAccessSchedule;
+  /** Best-effort system wake before the next allowed remote-access window. */
+  remote_access_wake_enabled?: boolean;
+  /** Minutes before the allowed window to request wake. */
+  remote_access_wake_lead_minutes?: number;
   voice_relay?: VoiceRelay;
   assistance?: NetworkAssistance;
   peer_mailbox?: {
@@ -498,6 +569,8 @@ export interface AppSettings extends Partial<ChatLayout> {
   origin_sharing_enabled: boolean;
   /** Preferred directly reachable post-office fingerprint; empty selects automatically with eligible alternatives. */
   bridge_hub_id: string;
+  call_turn_office?: string;
+  alternate_turn_office?: string;
   /** Incoming-call ringtone id (see lib/ringtones.ts). Defaults to "classic". */
   ringtone: string;
   /** Preset name; custom means individual privacy controls differ from a preset. */
@@ -538,6 +611,7 @@ export interface UpdateCheck {
   notes: string;
   package_name: string | null;
   package_size: number | null;
+  estimated_patch_size?: number | null;
   edition: "default";
 }
 
@@ -756,6 +830,7 @@ export interface NodeStateChangedEvent {
     | "state"
     | "roster"
     | "delivery"
+    | "private_delivery"
     | "files"
     | "documents"
     | "sync_status"

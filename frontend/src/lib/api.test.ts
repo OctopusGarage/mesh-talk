@@ -32,6 +32,20 @@ it.each([
   },
 );
 
+it.each([
+  "example:65536",
+  "example:0",
+  "example:123456",
+  "http://host/path",
+  "host:port",
+  "a b",
+])("rejects invalid discovery address %s before IPC", async (input) => {
+  await expect(diag.probeEndpoint(input)).rejects.toThrow(
+    "Invalid discovery address",
+  );
+  expect(invoke).not.toHaveBeenCalled();
+});
+
 describe("media read IPC bytes", () => {
   it.each([
     "readMedia",
@@ -411,16 +425,16 @@ it("deletes a contact under the expected owner and full account", async () => {
     owner: "owner",
     expectedAccount: "own-account",
     account: "account",
-    clearHistory: true,
+    clearHistory: false,
   });
 });
-it("keeps contact history when explicitly requested", async () => {
-  await contactPolicy.delete("owner", "own-account", "account", false);
+it("clears contact history only when explicitly requested", async () => {
+  await contactPolicy.delete("owner", "own-account", "account", true);
   expect(invoke).toHaveBeenCalledWith("delete_contact", {
     owner: "owner",
     expectedAccount: "own-account",
     account: "account",
-    clearHistory: false,
+    clearHistory: true,
   });
 });
 it("deletes an exited group chat under its exact account and owner", async () => {

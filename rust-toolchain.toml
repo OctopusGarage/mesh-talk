@@ -1,0 +1,6 @@
+# Follow the same stable channel as the desktop and release jobs.
+# Fuzz and sanitizer commands select their own nightly explicitly.
+[toolchain]
+channel = "stable"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

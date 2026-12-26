@@ -11,6 +11,7 @@ type MediaScrollProbe = {
 };
 type ProbeWindow = Window & {
   __mediaScroll: MediaScrollProbe;
+  __flights: Animation[];
   __TAURI_INTERNALS__: {
     invoke: (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
   };
@@ -143,8 +144,142 @@ test("image rows reserve their final geometry before bytes load", async ({
       { message: "Loading must not resize a media row" },
     )
     .toBeLessThanOrEqual(1);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.evaluate(() => {
+    const flights = ((window as unknown as ProbeWindow).__flights =
+      [] as Animation[]);
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (...args) {
+      const animation = animate.apply(this, args);
+      if (this.hasAttribute("data-image-stage")) flights.push(animation);
+      return animation;
+    };
+  });
+  const countFlights = () =>
+    page.evaluate(() => (window as unknown as ProbeWindow).__flights.length);
+  const stage = page.locator("[data-image-stage]");
   await image.click();
-  await expect(page.getByTestId("file-image-lightbox")).toBeVisible();
+  await expect(stage).toBeVisible();
+  const bounds = await stage.evaluate(async (el) => {
+    await (window as unknown as ProbeWindow).__flights[0].finished;
+    return el.getBoundingClientRect().toJSON();
+  });
+  const thumb = (await image.boundingBox())!;
+  const scroll = () =>
+    page
+      .getByRole("log", { includeHidden: true })
+      .evaluate((el) => el.scrollTop);
+  const initialScroll = await scroll();
+  const toolbar = page.locator('[data-preview-bar][role="group"]');
+  await toolbar.evaluate((el) => {
+    el.style.maxWidth = "144px";
+  });
+  const steps =
+    (await page
+      .getByTestId("file-image-lightbox")
+      .locator("button:enabled")
+      .count()) + 2;
+  for (const key of [
+    ...Array(steps).fill("Tab"),
+    ...Array(steps).fill("Shift+Tab"),
+  ]) {
+    await page.keyboard.press(key);
+    expect(await scroll()).toBe(initialScroll);
+    expect(
+      await page.evaluate(() => {
+        const el = document.activeElement!;
+        const bar = el.closest("[data-preview-bar]");
+        if (!bar) return true;
+        const rect = el.getBoundingClientRect(),
+          bounds = bar.getBoundingClientRect();
+        return rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1;
+      }),
+    ).toBe(true);
+  }
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("file-image-lightbox")).toHaveCount(0);
+  await expect(image.locator("xpath=ancestor::button[1]")).toBeFocused();
+  expect(await countFlights()).toBe(2);
+  const exit = await page.evaluate(() => {
+    const [entry, animation] = (window as unknown as ProbeWindow).__flights;
+    const entryOrigin = (entry.effect as KeyframeEffect).getKeyframes()[0];
+    const origin = (animation.effect as KeyframeEffect).getKeyframes()[0];
+    const matrix = new DOMMatrix(String(origin.transform));
+    return {
+      entry: entryOrigin.transform,
+      exit: origin.transform,
+      rate: animation.playbackRate,
+      dx: matrix.e,
+      dy: matrix.f,
+    };
+  });
+  expect(exit.entry).toEqual(exit.exit);
+  expect(await scroll()).toBe(initialScroll);
+  expect(exit.rate).toBeLessThan(0);
+  expect(bounds.x + bounds.width / 2 + exit.dx).toBeCloseTo(
+    thumb.x + thumb.width / 2,
+    0,
+  );
+  expect(bounds.y + bounds.height / 2 + exit.dy).toBeCloseTo(
+    thumb.y + thumb.height / 2,
+    0,
+  );
+
+  // Stretch only this entry to keep dismissal inside the running animation.
+  const slowEntry = () =>
+    image.evaluate((el) => {
+      const animate = Element.prototype.animate;
+      Element.prototype.animate = function (...args) {
+        const animation = animate.apply(this, args);
+        if (this.hasAttribute("data-image-stage")) {
+          Element.prototype.animate = animate;
+          animation.playbackRate = 0.001;
+          animation.currentTime = 100;
+        }
+        return animation;
+      };
+      (el as HTMLImageElement).click();
+    });
+  await slowEntry();
+  await expect(stage).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(stage).toHaveCount(0);
+  expect(await countFlights()).toBe(3);
+  expect(
+    await page.evaluate(
+      () => (window as unknown as ProbeWindow).__flights[2].playbackRate,
+    ),
+  ).toBeLessThan(0);
+
+  await image.click();
+  await stage.evaluate(async () => {
+    await (window as unknown as ProbeWindow).__flights[3].finished;
+  });
+  await image.evaluate((el) => {
+    el.style.transform = "translateY(-200vh)";
+  });
+  await page.keyboard.press("Escape");
+  await expect(stage).toHaveCount(0);
+  expect(await countFlights()).toBe(4);
+  await image.evaluate((el) => {
+    el.style.transform = "";
+  });
+  await slowEntry();
+  await expect(stage).toBeVisible();
+  await page.keyboard.press("Equal");
+  await expect(stage.locator("[data-zoomed]")).toHaveCount(1);
+  expect(
+    await page.evaluate(
+      () => (window as unknown as ProbeWindow).__flights[4].playState,
+    ),
+  ).toBe("idle");
+  await page.keyboard.press("Escape");
+  await expect(stage).toHaveCount(0);
+  expect(await countFlights()).toBe(5);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await image.click();
+  await expect(stage).toBeVisible();
+  expect(await countFlights()).toBe(5);
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("file-image-lightbox")).toHaveCount(0);
 });
@@ -363,6 +498,28 @@ for (const withDimensions of [true, false]) {
     });
   }
 }
+test("panoramic image failure keeps recovery controls inside the card", async ({
+  page,
+}) => {
+  await seedImages(
+    page,
+    1,
+    { width: 1600, height: 200, video: false, invalid: true },
+    true,
+  );
+  await releaseImages(page);
+  const card = page.getByTestId("file-image-unsupported");
+  await expect(card.getByTestId("media-fallback-save")).toBeEnabled();
+  expect(
+    await card.evaluate(
+      (el) =>
+        el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth,
+    ),
+  ).toBe(true);
+  for (const action of await card.getByRole("button").all())
+    await action.click({ trial: true });
+});
+
 for (const video of [false, true]) {
   test(`unsupported ${video ? "video" : "image"} retains its loading geometry`, async ({
     page,

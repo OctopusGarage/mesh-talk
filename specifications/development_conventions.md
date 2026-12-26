@@ -4,8 +4,8 @@ This document outlines the development conventions, coding standards, and best p
 
 ## Domain language and modeling
 
-Use [CONTEXT.md](../CONTEXT.md) for canonical domain definitions and the
-[DDD guide](../docs/domain-design.md) for modeling terms, identifier meanings and
+Use [GLOSSARY.md](../GLOSSARY.md) for canonical domain definitions and the
+[DDD guide](../docs/architecture/domain-design.md) for modeling terms, identifier meanings and
 translation conventions. Do not equate a local user UUID with an account or device
 ID, or a UI projection with authorization. New names should make identity kind
 and lifecycle explicit; existing public/wire/storage names require compatibility
@@ -111,7 +111,7 @@ to qualifying changes.
   compatibility and page large histories at the storage and API boundaries.
 - Preserve the framing of each wire format, including legacy untagged payloads.
   Budget synchronization rounds against the transport frame limit. See the
-  [SDK ownership and compatibility guide](../docs/sdk-business-boundary.md).
+  [SDK ownership and compatibility guide](../docs/architecture/sdk-business-boundary.md).
 - Bound network waits and release resources when the owning operation ends.
   Apply the [performance requirements](../docs/performance-requirements.md)
   when changing startup, background work or active operations.

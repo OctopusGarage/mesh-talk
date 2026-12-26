@@ -19,6 +19,7 @@ export type CommandErrorKind =
   | "link-rejected"
   | "link-upgrade-required"
   | "link-protocol"
+  | "compatibility"
   | "peer-unknown"
   | "relay-unreachable"
   | "crypto"

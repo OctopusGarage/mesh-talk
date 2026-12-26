@@ -41,3 +41,10 @@ export function unavailableAuthor(message: string) {
     message,
   );
 }
+
+export function unavailablePost(message: string) {
+  return (
+    unavailableAuthor(message) ||
+    /^(?:invalid input:\s*)?Post body unavailable[.]?$/i.test(message.trim())
+  );
+}

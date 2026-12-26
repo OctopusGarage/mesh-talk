@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <title>Mesh Talk · Repair</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        font:
+          100%/1.5 system-ui,
+          sans-serif;
+        --accent: #086957;
+        --muted: #536963;
+        background: #f6f9f8;
+        color: #162c2a;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --accent: #87e5ca;
+          --muted: #abc1bb;
+          background: #10211e;
+          color: #f6f9f8;
+        }
+      }
+      main {
+        max-width: 26rem;
+        margin: auto;
+        padding: max(12vh, env(safe-area-inset-top)) 1rem
+          max(2rem, env(safe-area-inset-bottom));
+      }
+      strong,
+      a {
+        color: var(--accent);
+      }
+      h1 {
+        font-size: 1.8rem;
+        line-height: 1.15;
+        text-wrap: balance;
+      }
+      p {
+        color: var(--muted);
+      }
+      * {
+        -webkit-touch-callout: none;
+        -webkit-user-select: none;
+        user-select: none;
+      }
+      a {
+        -webkit-touch-callout: default;
+      }
+      button,
+      a {
+        display: block;
+        border: 0;
+        font: inherit;
+        font-weight: 600;
+        text-align: center;
+        padding: 0.8rem;
+        min-height: 48px;
+        box-sizing: border-box;
+        border-radius: 2rem;
+      }
+      button {
+        background: #086957;
+        color: white;
+        width: 100%;
+        margin-top: 1.6rem;
+      }
+      button:disabled {
+        opacity: 0.65;
+      }
+      html[data-installed] {
+        touch-action: pan-x pan-y;
+        overscroll-behavior: none;
+        scrollbar-width: none;
+      }
+      html[data-installed]::-webkit-scrollbar {
+        display: none;
+      }
+      main {
+        padding-inline: max(1rem, env(safe-area-inset-left))
+          max(1rem, env(safe-area-inset-right));
+      }
+      button:focus-visible,
+      a:focus-visible {
+        outline: 3px solid var(--accent);
+        outline-offset: 3px;
+      }
+      button:active {
+        filter: brightness(0.88);
+      }
+      @media (forced-colors: active) {
+        button {
+          border: 1px solid ButtonText;
+        }
+      }
+      [hidden] {
+        display: none;
+      }
+    </style>
+    <script defer src="./recover.js"></script>
+  </head>
+  <body>
+    <main>
+      <strong>Mesh Talk</strong>
+      <h1 data-zh="修复应用启动">Repair app launch</h1>
+      <p
+        data-zh="请保持联网。只检查应用文件并重新下载损坏或缺失的文件。配对、消息和草稿会保留在本机。"
+      >
+        Stay online. Only missing or damaged app files will be downloaded. Your
+        linked device, messages and drafts stay on this device.
+      </p>
+      <p id="status" role="status"></p>
+      <button id="restore" disabled data-zh="检查并修复">
+        Check and repair
+      </button>
+      <a href="./" data-zh="返回 Mesh Talk">Back to Mesh Talk</a>
+    </main>
+  </body>
+</html>

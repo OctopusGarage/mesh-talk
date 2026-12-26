@@ -2,6 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi, afterEach } from "vitest";
+import { notifySyncInvalidation } from "@/lib/syncInvalidation";
 import { ProgressiveMedia } from "./ProgressiveMedia";
 const mocks = vi.hoisted(() => ({
   openVideoReader: vi.fn(),
@@ -12,7 +13,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/api", () => ({ chat: mocks }));
 vi.mock("@/store/chat", () => ({
-  captureChatOwnership: () => ({ current: mocks.current }),
+  captureChatOwnership: () => ({ owner: "alice", current: mocks.current }),
 }));
 vi.mock("@tauri-apps/api/core", () => ({
   convertFileSrc: (s: string) => "meshvideo://localhost/" + s,
@@ -21,6 +22,7 @@ vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (k: string) => k }),
 }));
 afterEach(() => {
+  vi.useRealTimers();
   vi.clearAllMocks();
   vi.unstubAllGlobals();
 });
@@ -197,4 +199,99 @@ it("ignores a late activation failure after retry replaced the reader", async ()
   expect(host.querySelector("video")?.src).toContain("new");
   expect(mocks.closeVideoReader).toHaveBeenCalledExactlyOnceWith("old");
   await close();
+});
+
+it("coalesces route recovery during a failed read and displays the retry", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("URL", {
+    createObjectURL: () => "blob:recovered",
+    revokeObjectURL: vi.fn(),
+  });
+  let reject!: (error: Error) => void;
+  mocks.earlyThumbnail
+    .mockReturnValueOnce(
+      new Promise((_, fail) => {
+        reject = fail;
+      }),
+    )
+    .mockResolvedValueOnce(new ArrayBuffer(8));
+  const view = await mount(false);
+  const roster = () =>
+    notifySyncInvalidation({ kind: "roster", owner: "alice" });
+  roster();
+  roster();
+  await act(async () => reject(new Error("no route")));
+  roster();
+  await act(async () => vi.advanceTimersByTimeAsync(249).then(() => {}));
+  expect(mocks.earlyThumbnail).toHaveBeenCalledTimes(1);
+  await act(async () => vi.advanceTimersByTimeAsync(1).then(() => {}));
+  expect(view.host.querySelector("img")?.src).toBe("blob:recovered");
+  roster();
+  expect(vi.getTimerCount()).toBe(0);
+  await view.close();
+});
+
+it("ignores unrelated owners, bounds recovery and cancels pending work", async () => {
+  vi.useFakeTimers();
+  mocks.earlyThumbnail.mockRejectedValue(new Error("unsupported"));
+  const view = await mount(false);
+  notifySyncInvalidation({ kind: "roster", owner: "bob" });
+  notifySyncInvalidation({ kind: "files", owner: "alice" });
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(mocks.earlyThumbnail).toHaveBeenCalledTimes(1);
+  for (let i = 0; i < 5; i++) {
+    window.dispatchEvent(new Event("online"));
+    await vi.advanceTimersByTimeAsync(1000);
+  }
+  expect(mocks.earlyThumbnail).toHaveBeenCalledTimes(3);
+  await view.close();
+  const next = await mount(false);
+  window.dispatchEvent(new Event("online"));
+  await next.close();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(mocks.earlyThumbnail).toHaveBeenCalledTimes(4);
+});
+
+it("keeps disposed IPC charged and skips withdrawn queued thumbnails", async () => {
+  const finish: (() => void)[] = [];
+  mocks.earlyThumbnail.mockImplementation(
+    () =>
+      new Promise((_, fail) => finish.push(() => fail(new Error("offline")))),
+  );
+  const views = [];
+  for (let i = 0; i < 5; i++) views.push(await mount(false));
+  expect(finish).toHaveLength(3);
+  await views[0].close();
+  await views[3].close();
+  expect(finish).toHaveLength(3);
+  await act(async () => finish[0]());
+  expect(finish).toHaveLength(4);
+  for (const i of [1, 2, 4]) await views[i].close();
+  await act(async () => {
+    finish.slice(1).forEach((done) => done());
+  });
+  expect(finish).toHaveLength(4);
+});
+
+it("recovers on the first partial chunk without polling on subsequent renders", async () => {
+  vi.useFakeTimers();
+  mocks.earlyThumbnail.mockRejectedValue(new Error("offline"));
+  const root = createRoot(document.createElement("div"));
+  const render = (receiving: boolean) =>
+    act(async () => {
+      root.render(
+        createElement(ProgressiveMedia, {
+          fileConv: "picture",
+          video: false,
+          inlineThumbnail: { request: true, receiving, onDisplay: vi.fn() },
+        }),
+      );
+    });
+  await render(false);
+  await render(true);
+  await vi.advanceTimersByTimeAsync(250);
+  await render(true);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(mocks.earlyThumbnail).toHaveBeenCalledTimes(2);
+  await act(async () => root.unmount());
 });

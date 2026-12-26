@@ -1,0 +1,4210 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join as pathJoin } from "node:path";
+import { officeModules } from "../../scripts/validation/pwa-office-fixture.mjs";
+import { once } from "node:events";
+import test from "node:test";
+import {
+  bridge as runBridge,
+  transfer,
+  bridgeWork,
+  watchSocket,
+} from "../../scripts/validation/pwa-bridge-fixture.mjs";
+import { build } from "esbuild";
+import { isoCBOR } from "@simplewebauthn/server/helpers";
+import { Miniflare } from "miniflare";
+import { sendNodeOfficeFrame } from "./node-socket-output.mjs";
+import { openOfficeStorage } from "./node-office-storage.mjs";
+import { accountClass, office } from "./office-core.mjs";
+import { checkBrowserOrigin } from "./live-check.mjs";
+import { checks } from "./node-office-verifier.mjs";
+import {
+  bytes,
+  digest,
+  hex,
+  join,
+  text,
+} from "../../packages/web-protocol/envelope.js";
+
+test("WASM checks the current writer and admits a new alert only for a fresh scoped bridge deposit", () => {
+  const expiry = 1_800_000_000_000;
+  const full = { n: 256, bytes: 256 };
+  const room = { n: 0, bytes: 0 };
+  for (const [account, bridge, phone, role] of [
+    [true, true, true, "AccountBridge"],
+    [false, true, true, "ScopedBridge"],
+    [false, false, true, "AccountPhone"],
+    [false, false, false, "Scoped"],
+  ]) {
+    const writer = checks.publicWriter(account, bridge, phone);
+    assert.equal(writer, role);
+    assert.equal(checks.publicPhoneWriter(writer), role === "AccountPhone" || role === "Scoped");
+    assert.equal(checks.publicPhoneWriter("unknown"), false);
+    const decide = (now, usage) => checks.publicDeposit(now, expiry, usage, 1, writer);
+    assert.equal(decide(expiry - 1), "Reuse");
+    assert.equal(decide(expiry - 1, full), "Reuse");
+    assert.equal(decide(expiry), "CheckUsage");
+    assert.equal(decide(expiry, full), "Full");
+    assert.equal(decide(expiry, { n: 2 ** 32, bytes: 0 }), "Full");
+    assert.equal(decide(expiry + 1, room), role === "ScopedBridge" ? "AppendAndNotify" : "Append");
+  }
+});
+
+test("WASM visits use milliseconds and leases use seconds even at capacity", () => {
+  const now = 10999;
+  assert.equal(checks.presenceUpdate(now, 10, undefined, 0), "Reject");
+  assert.equal(checks.presenceUpdate(now, 26, undefined, 0), "Reject");
+  assert.equal(checks.presenceUpdate(now, 25, undefined, 256), "Full");
+  assert.equal(checks.presenceUpdate(now, 24, 25, 256), "Keep");
+  assert.equal(checks.presenceUpdate(now, 25, 25, 256), "Replace");
+  const device = "a".repeat(64);
+  const frame = { peer: "b".repeat(64), visit: "c".repeat(64), expires: now + 20000 };
+  assert.ok(checks.liveVisitAllowed(device, frame, now));
+  assert.ok(!checks.liveVisitAllowed(device, { ...frame, expires: now + 20001 }, now));
+  assert.ok(!checks.liveVisitAllowed(device, { ...frame, peer: device }, now));
+  assert.ok(!checks.liveVisitAllowed(device, { ...frame, visit: 42 }, now));
+  assert.ok(!checks.liveSealedAllowed("fF"));
+});
+
+test("WASM phone route decisions preserve exact millisecond boundaries", () => {
+  const start = 1_800_000_000_000;
+  const expiry = start + 7 * 86_400_000;
+  assert.equal(checks.retentionMs, expiry - start);
+  assert.equal(checks.phoneRoute(start), "CheckCapacity");
+  assert.equal(checks.phoneRoute(start, undefined, 0), "Add");
+  assert.equal(checks.phoneRoute(expiry, expiry, 256), "Full");
+  assert.equal(checks.phoneRoute(expiry, expiry, 2 ** 32), "Full");
+  assert.equal(checks.phoneRoute(start + 3_600_000, expiry), "Keep");
+  assert.equal(checks.phoneRoute(start + 3_600_001, expiry), "Renew");
+  assert.equal(checks.phoneRoute(expiry, expiry, 255), "Add");
+});
+
+test("office entry points build without the PWA source tree", async () => {
+  const { metafile } = await build({
+    absWorkingDir: import.meta.dirname,
+    entryPoints: [
+      "worker.mjs",
+      "server.mjs",
+      "office-cli.mjs",
+      "office-snapshot-cli.mjs",
+      "live-check.mjs",
+    ],
+    bundle: true,
+    packages: "external",
+    external: ["*.wasm"],
+    platform: "node",
+    format: "esm",
+    outdir: "unused",
+    write: false,
+    metafile: true,
+  });
+  for (const file of Object.keys(metafile.inputs))
+    assert.doesNotMatch(file.replaceAll("\\", "/"), /(?:^|\/)site\/pwa\//);
+});
+
+test("operator CLI only provisions keys and cannot launch a second writer", async (t) => {
+  const dir = await mkdtemp(pathJoin(tmpdir(), "office-key-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = pathJoin(dir, "key.json");
+  const run = (action) => promisify(execFile)(process.execPath,
+    [pathJoin(import.meta.dirname, "office-cli.mjs"), action, file]);
+  for (const action of ["watch", "bridge"])
+    await assert.rejects(run(action), /Usage: node office-cli.mjs keygen KEY_FILE/);
+  const { stdout } = await run("keygen");
+  const original = await readFile(file, "utf8");
+  assert.match(stdout.trim(), /^[0-9a-f]{64}$/);
+  assert.equal(JSON.parse(original).publicKey, stdout.trim());
+  await assert.rejects(run("keygen"), /EEXIST/);
+  assert.ok((await readFile(file, "utf8")) === original);
+});
+
+test("ordinary office HTTPS requires only a timeout signal", async (t) => {
+  const { checkOffice } = await import("../../packages/web-protocol/office-request.js");
+  const issuer = await crypto.subtle.generateKey("Ed25519", true, [
+    "sign",
+    "verify",
+  ]);
+  const key = hex(
+    new Uint8Array(await crypto.subtle.exportKey("raw", issuer.publicKey)),
+  );
+  t.mock.method(AbortSignal, "any", () => {
+    assert.fail("An ordinary HTTPS request has no parent signal to combine");
+  });
+  t.mock.method(globalThis, "fetch", async (_url, request) => {
+    const { client } = JSON.parse(request.body);
+    const signature = await crypto.subtle.sign(
+      "Ed25519",
+      issuer.privateKey,
+      text("mesh-talk-public-office-identity-v1\n" + client),
+    );
+    return Response.json({
+      accountAccess: true,
+      signature: hex(new Uint8Array(signature)),
+    });
+  });
+  assert.equal(await checkOffice({ url: "https://office.test", key }), true);
+});
+
+test("phone metadata cannot cross socket scope or use a bridge", async () => {
+  const { webSocketMessage } = accountClass(class {}, checks).prototype;
+  const account = "ab".repeat(32), device = "cd".repeat(32), mailbox = "de".repeat(32);
+  const base = ["account/" + account, "device/" + device];
+  for (const action of ["directory", "presence"]) {
+    for (const tags of [
+      [...base, "mail/" + mailbox],
+      [...base, "inventory"],
+      [...base, "phone", "mail/" + "ff".repeat(32)],
+    ]) {
+      let closed, dispatched = false;
+      await webSocketMessage.call({
+        config: { ACCOUNT_KEYS: account },
+        busy: new Set(),
+        ctx: { getTags: () => tags },
+        handle() { dispatched = true; },
+      }, { close(code) { closed = code; } }, JSON.stringify({
+        id: 1, action, body: { account, device, mailbox },
+      }));
+      assert.equal(closed, 1008);
+      assert.equal(dispatched, false);
+    }
+  }
+});
+
+test("phone socket capability preserves HTTPS fallback and the caller deadline", async (t) => {
+  const { attachOfficeSession, mailRequest } =
+    await import("../../packages/web-protocol/office-request.js");
+  const signing = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+  const key = hex(new Uint8Array(await crypto.subtle.exportKey("raw", signing.publicKey)));
+  const route = { url: "https://office.test", key };
+  const account = "ab".repeat(32), mailbox = "cd".repeat(32);
+  const session = new AbortController();
+  t.after(() => session.abort());
+  let advertised = 0, http = 0, frames = 0;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (url.pathname === "/v1/identity") {
+      const { client } = JSON.parse(init.body);
+      const signature = await crypto.subtle.sign("Ed25519", signing.privateKey,
+        text("mesh-talk-public-office-identity-v1\n" + client));
+      return Response.json({ signature: hex(new Uint8Array(signature)) });
+    }
+    if (url.pathname === "/v1/challenge")
+      return Response.json({ directory: 1, phoneSocket: advertised, nonce: "cc".repeat(32) });
+    assert.equal(url.pathname, "/v1/directory");
+    http++;
+    return Response.json({ revision: 1 });
+  });
+  const sent = Promise.withResolvers();
+  const handle = attachOfficeSession(route, { account, mailbox, device: key }, {
+    readyState: 1,
+    send(frame) {
+      const { action, id } = JSON.parse(frame);
+      assert.equal(action, "directory");
+      if (++frames === 1)
+        handle(JSON.stringify({ id, status: 200, value: { revision: 2 } }));
+      else sent.resolve();
+    },
+  }, session.signal, () => session.abort());
+  const read = (signal, box = mailbox) => mailRequest({ ...route, signal }, { signing },
+    account, box, "directory", '{"revision":0}');
+  const first = new AbortController();
+  assert.equal((await read(first.signal)).revision, 1);
+  advertised = 1;
+  assert.equal((await read(first.signal, "de".repeat(32))).revision, 1);
+  assert.equal((await read(first.signal)).revision, 2);
+  first.abort();
+  assert.equal(session.signal.aborted, false);
+  const deadline = new AbortController();
+  const pending = read(deadline.signal);
+  await sent.promise;
+  assert.equal((await read()).revision, 1);
+  deadline.abort();
+  await assert.rejects(pending, /Cannot verify HTTPS/);
+  assert.equal(session.signal.aborted, true);
+  assert.equal(frames, 2);
+  assert.equal(http, 3);
+});
+
+async function liveSocketFixture(t) {
+  const api = await import("../../packages/web-protocol/office-request.js");
+  const signing = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+  const key = hex(new Uint8Array(await crypto.subtle.exportKey("raw", signing.publicKey)));
+  const route = { url: "https://office.test", key };
+  const account = "ab".repeat(32), mailbox = "cd".repeat(32);
+  const sender = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+  const peer = hex(new Uint8Array(await crypto.subtle.exportKey("raw", sender.publicKey)));
+  const visit = "12".repeat(32);
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (url.pathname === "/v1/identity") {
+      const { client } = JSON.parse(init.body);
+      const signature = await crypto.subtle.sign("Ed25519", signing.privateKey,
+        text("mesh-talk-public-office-identity-v1\n" + client));
+      return Response.json({ signature: hex(new Uint8Array(signature)) });
+    }
+    assert.equal(url.pathname, "/v1/challenge");
+    return Response.json({ live: 1, nonce: "cc".repeat(32) });
+  });
+  function connect() {
+    const socket = new AbortController();
+    t.after(() => socket.abort());
+    let sent = Promise.withResolvers();
+    const receive = t.mock.fn();
+    const frame = api.attachOfficeSession(route, { account, mailbox, device: key }, {
+      readyState: 1,
+      send(data) {
+        const { id, body } = JSON.parse(data);
+        const frame = JSON.parse(body.packet);
+        // A receiver one second behind must accept the signed visit.
+        assert.ok(checks.liveVisitAllowed(key, frame, Date.now() - 1000));
+        sent.resolve(id);
+      },
+    }, socket.signal, () => socket.abort());
+    return {
+      socket, frame, receive,
+      get sent() { return sent.promise; },
+      acknowledge(id) {
+        sent = Promise.withResolvers();
+        frame(JSON.stringify({ id, status: 200, value: { listening: true } }));
+      },
+      requestRelay(signal) {
+        return api.liveRequest(route, { signing }, account, mailbox, peer, visit, "turn", signal);
+      },
+      async grantRelay({ expires, urls, id, token = visit } = {}) {
+        const fingerprint = hex((await digest(join(text("mesh-talk-id-v1"), bytes(key, 32)))).slice(0, 16));
+        const servers = JSON.stringify([{
+          username: (expires ?? Math.floor(Date.now() / 1000) + 300) + ":" + (id ?? fingerprint),
+          credential: "A".repeat(27) + "=",
+          urls: urls ?? ["turn:relay.test:3478?transport=udp"],
+        }]);
+        const signature = await crypto.subtle.sign("Ed25519", signing.privateKey,
+          text(["mesh-talk-live-turn-v1", "cc".repeat(32), token, servers].join("\n")));
+        const idValue = await sent.promise;
+        sent = Promise.withResolvers();
+        await frame(JSON.stringify({ id: idValue, status: 200,
+          value: { servers, signature: hex(new Uint8Array(signature)) } }));
+      },
+      listen(signal, token = visit) {
+        return api.liveRequest(route, { signing }, account, mailbox, peer, token,
+          receive, signal);
+      },
+      async signedFrame(token = visit) {
+        const packet = JSON.stringify({
+          peer: key, visit: token, expires: Date.now() + 20000, sealed: "42",
+        });
+        const live = await api.mailProof(route, { signing: sender }, account, mailbox,
+          "live", packet);
+        return JSON.stringify({ live });
+      },
+    };
+  }
+  return connect;
+}
+
+test("TURN grants bind the office, device, setup visit and deadline", async (t) => {
+  const connect = await liveSocketFixture(t);
+  const link = connect();
+  for (const invalid of [
+    { token: "55".repeat(32) },
+    { expires: Math.floor(Date.now() / 1000) - 1 },
+    { expires: Math.floor(Date.now() / 1000) + 86400 },
+    { id: "00".repeat(16) },
+    { urls: ["https://relay.test"] },
+    { urls: ["turn:relay.test", "turn:user@relay.test"] },
+  ]) {
+    const rejected = assert.rejects(link.requestRelay(), /Invalid relay/);
+    await link.grantRelay(invalid);
+    await rejected;
+  }
+  const approved = link.requestRelay();
+  await link.grantRelay();
+  assert.deepEqual(JSON.parse(await approved).urls, ["turn:relay.test:3478?transport=udp"]);
+  const controller = new AbortController();
+  const cancelled = assert.rejects(link.requestRelay(controller.signal));
+  await link.sent;
+  controller.abort();
+  await cancelled;
+  assert.ok(link.socket.signal.aborted);
+  assert.equal(link.receive.mock.callCount(), 0);
+});
+
+test("live visit cancellation retires an unacknowledged request immediately", async (t) => {
+  const connect = await liveSocketFixture(t);
+  const link = connect();
+  const call = new AbortController();
+  const waiting = link.listen(call.signal);
+  const id = await link.sent;
+  call.abort();
+  const retired = link.socket.signal.aborted;
+  link.acknowledge(id);
+  await assert.rejects(waiting);
+  assert.ok(retired, "stop must not wait for a late acknowledgement");
+});
+
+test("live visit cancellation discards late frames without failing the shared socket", async (t) => {
+  const connect = await liveSocketFixture(t);
+  const link = connect();
+  const call = new AbortController();
+  const waiting = link.listen(call.signal);
+  link.acknowledge(await link.sent);
+  await waiting;
+  call.abort();
+  await link.frame(JSON.stringify({ live: {} }));
+  assert.equal(link.socket.signal.aborted, false);
+});
+
+test("live visit cancellation during verification cannot retire the next call", async (t) => {
+  const connect = await liveSocketFixture(t);
+  const link = connect();
+  const call = new AbortController();
+  const waiting = link.listen(call.signal);
+  link.acknowledge(await link.sent);
+  await waiting;
+  // The signed frame has consumed its permit, but verification is asynchronous.
+  const verifying = link.frame(await link.signedFrame());
+  call.abort();
+  await verifying;
+  assert.equal(link.receive.mock.callCount(), 0);
+  assert.equal(link.socket.signal.aborted, false);
+  const next = "23".repeat(32);
+  const listening = link.listen(undefined, next);
+  link.acknowledge(await link.sent);
+  await listening;
+  const frame = await link.signedFrame(next);
+  await link.frame(frame);
+  await link.frame(frame);
+  assert.equal(link.receive.mock.callCount(), 1);
+  assert.deepEqual(link.receive.mock.calls[0].arguments[0], Uint8Array.of(0x42));
+});
+
+test("a new live visit fences an earlier signature still being checked", async (t) => {
+  const connect = await liveSocketFixture(t);
+  const link = connect();
+  const waiting = link.listen();
+  link.acknowledge(await link.sent);
+  await waiting;
+  const old = await link.signedFrame();
+  const entered = Promise.withResolvers(), release = Promise.withResolvers();
+  const verify = crypto.subtle.verify.bind(crypto.subtle);
+  t.mock.method(crypto.subtle, "verify", async (...args) => {
+    entered.resolve();
+    await release.promise;
+    return verify(...args);
+  }, { times: 1 });
+  const checking = link.frame(old);
+  await entered.promise;
+  const next = "34".repeat(32);
+  const listening = link.listen(undefined, next);
+  link.acknowledge(await link.sent);
+  await listening;
+  release.resolve();
+  await checking;
+  assert.equal(link.receive.mock.callCount(), 0);
+  await link.frame(await link.signedFrame(next));
+  assert.equal(link.receive.mock.callCount(), 1);
+  assert.equal(link.socket.signal.aborted, false);
+});
+
+test("superseded office sessions release pending requests before a late reply", async (t) => {
+  const connect = await liveSocketFixture(t);
+  const old = connect();
+  const waiting = old.listen();
+  const id = await old.sent;
+  const current = connect();
+  const retired = old.socket.signal.aborted;
+  old.acknowledge(id);
+  await assert.rejects(waiting);
+  assert.ok(retired);
+  const listening = current.listen();
+  current.acknowledge(await current.sent);
+  await listening;
+  assert.equal(current.socket.signal.aborted, false);
+});
+
+// Exercise the real Node entry on an ephemeral loopback port. Each run must
+// finish before the next process opens the same private SQLite directory.
+async function withNodeOffice(dir, run) {
+  const { spawn } = await import("node:child_process");
+  const child = spawn(
+    process.execPath,
+    [
+      "--input-type=module",
+      "--eval",
+      `import { server } from "./server.mjs";
+    server.once("listening", () => process.send(server.address().port));`,
+      "server.mjs",
+      pathJoin(dir, "settings.json"),
+      pathJoin(dir, "host"),
+      "0",
+    ],
+    {
+      cwd: import.meta.dirname,
+      stdio: ["ignore", "ignore", "inherit", "ipc"],
+    },
+  );
+  const exited = once(child, "exit");
+  async function stop(signal) {
+    child.kill(signal);
+    await exited;
+  }
+  try {
+    const [port] = await Promise.race([
+      once(child, "message", { signal: AbortSignal.timeout(10000) }),
+      exited.then(() => {
+        throw Error("Node office exited before listening");
+      }),
+    ]);
+    assert.ok(Number.isInteger(port) && port > 0);
+    await run({
+      socketOrigin: "ws://127.0.0.1:" + port,
+      stop,
+      dispatchFetch(url, init) {
+        return fetch("http://127.0.0.1:" + port + new URL(url).pathname, init);
+      },
+    });
+  } finally {
+    await stop();
+  }
+}
+
+test("office migration pauses expiry only for the selected account", async () => {
+  const directory = await mkdtemp(pathJoin(tmpdir(), "mesh-office-alarm-"));
+  const Account = accountClass(
+    class {
+      constructor(ctx) {
+        this.ctx = ctx;
+      }
+    },
+    checks,
+  );
+  try {
+    for (const id of ["moving", "other"]) {
+      const storage = openOfficeStorage(pathJoin(directory, id + ".sqlite"));
+      try {
+        const office = new Account(
+          { storage, id: { equals: (selected) => selected === id } },
+          {
+            OFFICE_MIGRATION_ACCOUNT: "moving",
+            MAIL: { idFromName: (name) => name },
+          },
+        );
+        storage.sql.exec(
+          "INSERT INTO mail(mailbox,id,wire,expires) VALUES('','',X'01',1)",
+        );
+        await office.alarm();
+        assert.equal(
+          storage.sql.exec("SELECT COUNT(*) AS n FROM mail").one().n,
+          id === "moving" ? 1 : 0,
+        );
+      } finally {
+        storage.close();
+      }
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("development PWA requires its exact origin on the production office", async () => {
+  const origin = "https://dev.example.org";
+  const host = "https://office.example.org";
+  const probe = (trusted) => (url, init) =>
+    office.fetch(new Request(url, init), { PWA_ORIGIN: trusted }, checks);
+  await checkBrowserOrigin(origin + "/mesh-talk/pwa/", host, probe(origin));
+  const release = "https://app.example.org";
+  const pair = origin + "," + release;
+  for (const site of [origin, release]) {
+    await checkBrowserOrigin(site, host, probe(pair));
+    const denied = await probe(pair)(host + "/v1/grant", {
+      method: "POST", headers: { Origin: site },
+    });
+    assert.equal(denied.status, 403);
+    assert.equal(denied.headers.get("Access-Control-Allow-Origin"), site);
+  }
+  for (const bad of ["*", "null", "", origin, release + "/", "http://app.example.org",
+    "https://*.example.org", "https://name@app.example.org", "https://x.example.org/path"]) {
+    const r = await probe(origin + "," + bad)(host + "/v1/identity", {
+      method: "OPTIONS", headers: { Origin: origin },
+    });
+    assert.equal(r.status, 403, bad);
+  }
+  const account = "55".repeat(32);
+  const headers = {
+    Upgrade: "websocket",
+    "Sec-WebSocket-Protocol": "mt-mail-v2, " + Buffer.from(JSON.stringify({
+      account, packet: '{"subscribe":true}',
+    })).toString("base64url"),
+  };
+  for (const site of [origin, release, origin + ".invalid", "null", ""]) {
+    const result = await office.fetch(new Request(host + "/v1/events", {
+      headers: { ...headers, Origin: site },
+    }), {
+      PWA_ORIGIN: pair, ACCOUNT_KEYS: account,
+      MAIL: { getByName: () => ({ fetch: () => new Response(null, { status: 204 }) }) },
+    }, checks);
+    assert.equal(result.status, [origin, release].includes(site) ? 204 : 403);
+  }
+  await assert.rejects(
+    checkBrowserOrigin(origin, host, probe("https://other.example.org")),
+    assert.AssertionError,
+  );
+  await assert.rejects(
+    checkBrowserOrigin(origin, host, (url, init) =>
+      probe(origin)(url, { ...init, headers: { ...init.headers, Origin: origin } }),
+    ),
+    assert.AssertionError,
+  );
+});
+
+test("custody survives process replacement, retries and account revocation", async () => {
+  const publicProfile = process.env.PWA_TEST_NATIVE_PUBLIC === "1";
+  if (publicProfile)
+    assert.ok(process.env.MESH_TALK_NODE, "Public custody needs MESH_TALK_NODE");
+  const dir = await mkdtemp(pathJoin(tmpdir(), "mesh-office-"));
+  let device = await crypto.subtle.generateKey("Ed25519", false, [
+    "sign",
+    "verify",
+  ]);
+  const nodeKeys = await crypto.subtle.generateKey("Ed25519", true, [
+    "sign",
+    "verify",
+  ]);
+  const nodePkcs8 = hex(
+    new Uint8Array(await crypto.subtle.exportKey("pkcs8", nodeKeys.privateKey)),
+  );
+  let pub = hex(
+    new Uint8Array(await crypto.subtle.exportKey("raw", device.publicKey)),
+  );
+  const roots = [1, 2, 3, 4, 5].map((n) => n.toString().padStart(64, "0"));
+  const quotaKeys = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+  roots[2] = hex(new Uint8Array(await crypto.subtle.exportKey("raw", quotaKeys.publicKey)));
+  const owner = hex(
+    new Uint8Array(await crypto.subtle.exportKey("raw", nodeKeys.publicKey)),
+  );
+  let mailbox = "4d544633" + "ab".repeat(28);
+  const admin = crypto.randomUUID();
+  const hash = hex(await digest(text("Bearer " + admin)));
+  const push = process.env.PWA_TEST_AUTHENTICATOR === "1";
+  const keys = await crypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" },
+    true,
+    ["sign", "verify"],
+  );
+  const pubKey = Buffer.from(
+    await crypto.subtle.exportKey("raw", keys.publicKey),
+  ).toString("base64url");
+  const source = await officeModules();
+  function start(origins = "https://example.org") {
+    return new Miniflare({
+      ...source,
+      compatibilityDate: "2026-07-01",
+      durableObjects: { MAIL: { className: "AccountMail", useSQLite: true } },
+      durableObjectsPersist: dir,
+      bindings: {
+        ADMIN_TOKEN_HASH: hash,
+        NODE_SIGNING_PKCS8: nodePkcs8,
+        ACCOUNT_KEYS: [...roots, owner].join(","),
+        PWA_ORIGIN: origins,
+        ...(push
+          ? {
+              VAPID_PUBLIC_KEY: pubKey,
+              VAPID_PRIVATE_KEY: "disabled-for-test",
+              VAPID_SUBJECT: "https://example.org",
+            }
+          : {}),
+      },
+    });
+  }
+  let runtime = start();
+  async function call(
+    action,
+    account,
+    params = {},
+    manage = false,
+    token = admin,
+    origin,
+  ) {
+    return runtime.dispatchFetch("https://office.test/v1/" + action, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(origin ? { Origin: origin } : {}),
+        ...(manage ? { Authorization: "Bearer " + token } : {}),
+      },
+      body: JSON.stringify({ account, device: pub, mailbox, ...params }),
+    });
+  }
+  async function signed(
+    action,
+    account,
+    params,
+    challengeMailbox = params.mailbox ?? mailbox,
+    actor = { pub, device },
+  ) {
+    const challenge = await call("challenge", account, {
+      certificate: params.certificate,
+      device: actor.pub,
+      mailbox: challengeMailbox,
+    });
+    assert.equal(challenge.status, 200);
+    const { nonce } = await challenge.json();
+    return signChallenge(action, account, params, actor, nonce);
+  }
+  async function signChallenge(action, account, params, actor, nonce) {
+    const payload =
+      action === "read"
+        ? "page-v1:" + params.after
+        : params.packet
+          ? hex(await digest(text(params.packet)))
+          : hex(await digest(bytes(params.event, params.event.length / 2)));
+    const signature = hex(
+      new Uint8Array(
+        await crypto.subtle.sign(
+          "Ed25519",
+          actor.device.privateKey,
+          text(
+            [
+              "mesh-talk-public-office-v1",
+              action,
+              account,
+              actor.pub,
+              params.mailbox ?? mailbox,
+              nonce,
+              payload,
+            ].join("\n"),
+          ),
+        ),
+      ),
+    );
+    return { ...params, nonce, signature };
+  }
+  async function makeEnvelope(size = 540) {
+    const body = crypto.getRandomValues(new Uint8Array(size));
+    const fields = new Uint8Array(108 + body.length);
+    fields.set(bytes(mailbox, 32));
+    fields.set(bytes(pub, 32), 32);
+    fields.set(body.subarray(0, 8), 64);
+    new DataView(fields.buffer).setBigUint64(100, BigInt(body.length), true);
+    fields.set(body, 108);
+    const domain = text("mesh-talk-event-v1"),
+      id = await digest(join(domain, fields));
+    const sig = new Uint8Array(
+      await crypto.subtle.sign("Ed25519", device.privateKey, join(domain, id)),
+    );
+    return hex(join(id, fields, Uint8Array.of(64, 0, 0, 0, 0, 0, 0, 0), sig));
+  }
+  const event = await makeEnvelope();
+
+  async function deposit(account, event, status) {
+    const response = await call(
+      "deposit",
+      account,
+      await signed("deposit", account, { event }),
+    );
+    assert.equal(response.status, status);
+    return response.json();
+  }
+
+  async function checkQuota(account, size, count) {
+    let firstEvent, firstReceipt, lastReceipt;
+    for (let i = 0; i < count; i++) {
+      // Keep each device below the normal per-minute challenge limit while
+      // filling the account with real authenticated submissions.
+      if (i % 50 === 0) {
+        device = await crypto.subtle.generateKey("Ed25519", false, [
+          "sign",
+          "verify",
+        ]);
+        pub = hex(
+          new Uint8Array(await crypto.subtle.exportKey("raw", device.publicKey)),
+        );
+        assert.equal(
+          (await call("grant", account, { role: "bridge" }, true)).status,
+          200,
+        );
+      }
+      const event = await makeEnvelope(size);
+      lastReceipt = await deposit(account, event, 201);
+      if (i === 0) {
+        firstEvent = event;
+        firstReceipt = lastReceipt;
+      }
+    }
+    const rejected = await makeEnvelope(size);
+    assert.deepEqual(await deposit(account, rejected, 507), {});
+    assert.deepEqual(await deposit(account, firstEvent, 200), firstReceipt);
+    const after = lastReceipt.cursor;
+    const read = await call(
+      "read",
+      account,
+      await signed("read", account, { after }),
+    );
+    assert.equal(read.status, 200);
+    assert.deepEqual(await read.json(), { items: [], more: false });
+    if (account === roots[2]) {
+      // The bridge filled the account without registering any phone route.
+      const control = "4d544633" + "00".repeat(28);
+      const inventory = { pub, device };
+      const grant = { role: "account", device: undefined, mailbox: undefined };
+      assert.equal((await call("grant", account, grant, true)).status, 200);
+      const bridge = { role: "account-bridge", mailbox: undefined };
+      assert.equal((await call("grant", account, bridge, true)).status, 200);
+      device = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+      pub = hex(new Uint8Array(await crypto.subtle.exportKey("raw", device.publicKey)));
+      const certificate = hex(new Uint8Array(await crypto.subtle.sign(
+        "Ed25519", quotaKeys.privateKey,
+        join(text("mesh-talk-device-cert-v1"), bytes(account, 32), bytes(pub, 32)),
+      )));
+      const proof = await signed("deposit", account, { certificate, event: await makeEnvelope() });
+      assert.equal((await call("deposit", account, proof)).status, 507);
+      const query = await signed("presence-bridge", account, {
+        device: inventory.pub, mailbox: control, packet: '{"discover":true}',
+      }, control, inventory);
+      const result = await call("presence-bridge", account, query);
+      assert.equal(result.status, 200);
+      assert.deepEqual((await result.json()).mailboxes, [], "rejected deposit published a route");
+    }
+    return { firstReceipt, lastReceipt, rejected };
+  }
+
+  const certificate = hex(
+    new Uint8Array(
+      await crypto.subtle.sign(
+        "Ed25519",
+        nodeKeys.privateKey,
+        join(
+          text("mesh-talk-device-cert-v1"),
+          bytes(owner, 32),
+          bytes(pub, 32),
+        ),
+      ),
+    ),
+  );
+
+  async function leasePacket(account, expires, signatureOverride, box = mailbox) {
+    const lease = JSON.stringify({
+      account,
+      device: pub,
+      mailbox: box,
+      expires,
+    });
+    const signature =
+      signatureOverride ??
+      hex(
+        new Uint8Array(
+          await crypto.subtle.sign(
+            "Ed25519",
+            device.privateKey,
+            text("mesh-talk-office-presence-v1\n" + lease),
+          ),
+        ),
+      );
+    return JSON.stringify({ lease, signature });
+  }
+  async function announce(account, expires, signatureOverride, certificate) {
+    return signed("presence", account, {
+      certificate,
+      packet: await leasePacket(account, expires, signatureOverride),
+    });
+  }
+
+  async function checkProviderMigration() {
+    const original = runtime;
+    const from = await mkdtemp(pathJoin(dir, "from-"));
+    const to = await mkdtemp(pathJoin(dir, "to-"));
+    const rotated = crypto.randomUUID();
+    const settings = {
+      ADMIN_TOKEN_HASH: hex(await digest(text("Bearer " + rotated))),
+      NODE_SIGNING_PKCS8: nodePkcs8,
+      ACCOUNT_KEYS: [owner, roots[1]].join(","),
+      PWA_ORIGIN: "https://example.org",
+    };
+    await writeFile(
+      pathJoin(from, "settings.json"),
+      JSON.stringify({
+        ...settings,
+        ADMIN_TOKEN_HASH: hash,
+      }),
+      { mode: 0o600 },
+    );
+    await writeFile(pathJoin(to, "settings.json"), JSON.stringify(settings), {
+      mode: 0o600,
+    });
+    const account = owner;
+    const contacts = "4d544633" + "4b".repeat(28);
+    const inventoryKey = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+    const inventoryId = hex(new Uint8Array(await crypto.subtle.exportKey("raw", inventoryKey.publicKey)));
+    const checkInventory = async () => {
+      const control = "4d544633" + "00".repeat(28);
+      const proof = await signed("presence-bridge", account, {
+        device: inventoryId, mailbox: control, packet: '{"discover":true}',
+      }, control, { device: inventoryKey, pub: inventoryId });
+      const result = await call("presence-bridge", account, proof);
+      assert.equal(result.status, 200);
+      assert.deepEqual((await result.json()).mailboxes, [contacts]);
+    };
+    const delegates = ["32".repeat(32), "33".repeat(32)];
+    const delegated = "4d544633" + "4c".repeat(28);
+    const directory = async (body, box = contacts) =>
+      call("directory", account, await signed("directory", account, {
+        mailbox: box, packet: JSON.stringify(body),
+      }));
+    const initial = { revision: 1, data: "fixture 🌐" };
+    const updated = { revision: 3, data: "sealed update 🌐" };
+    const checkDirectory = async (expected) => {
+      assert.equal((await directory({ revision: 0 }, mailbox)).status, 403);
+      assert.deepEqual(await (await directory({ revision: 0 })).json(), expected);
+      assert.equal((await directory({ revision: 0, data: "bad" })).status, 400);
+      assert.equal((await directory({ revision: 2, data: null })).status, 400);
+      assert.equal((await directory({ revision: 2 ** 53 })).status, 400);
+      assert.equal((await directory({ revision: 4, data: "x".repeat(120 * 1024 + 1) })).status, 400);
+      assert.deepEqual(await (await directory({ revision: expected.revision, data: "conflict" })).json(),
+        { revision: expected.revision, data: null });
+      assert.deepEqual(await (await directory({ revision: 0 })).json(), expected);
+    };
+    const archived = pathJoin(from, "snapshot.json");
+    const rollback = pathJoin(to, "snapshot.json");
+    const nodeSnapshot = (action, directory, file, identity = owner) =>
+      promisify(execFile)(
+        process.execPath,
+        [
+          "office-snapshot-cli.mjs",
+          action,
+          pathJoin(directory, "settings.json"),
+          pathJoin(directory, "host"),
+          account,
+          identity,
+          file,
+        ],
+        { cwd: import.meta.dirname, timeout: 10000 },
+      );
+    const mobileProof = (data) => signed("mobile", account, {
+      mailbox: contacts, packet: JSON.stringify(data),
+    });
+    const mobile = async (data, expected = 200) => {
+      const reply = await call("mobile", account, await mobileProof(data));
+      assert.equal(reply.status, expected, "migration " + data.op);
+      if (expected === 200) return reply.json();
+    };
+    async function checkBoundResponse(data, expected) {
+      if (!data.response) return mobile(data, expected);
+      await mobile({ op: "remove", response: data.response }, 403);
+      const result = await mobile(data, expected);
+      await mobile(data, 403);
+      return result;
+    }
+    async function signSnapshot(value) {
+      const payload = JSON.stringify(value).replace(
+        /[^\x00-\x7f]/g,
+        (ch) => "\\u" + ch.charCodeAt(0).toString(16).padStart(4, "0"),
+      );
+      const signature = hex(new Uint8Array(await crypto.subtle.sign(
+        "Ed25519", nodeKeys.privateKey,
+        text("mesh-talk-public-office-snapshot-v1\n" + payload),
+      )));
+      return { payload, signature };
+    }
+    let authenticator, sourceId;
+    async function checkNativeRestore(file, withAlert, deniedAlerts) {
+      const { spawn } = await import("node:child_process");
+      const { createServer } = await import("node:net");
+      const binary = process.env.MESH_TALK_NODE;
+      const key = pathJoin(from, "signing-key");
+      const password = pathJoin(from, "password");
+      const keystore = pathJoin(from, "native", "device");
+      const grants = pathJoin(from, "rules.json");
+      await writeFile(key, nodePkcs8, { mode: 0o600 });
+      await writeFile(password, "test-password", { mode: 0o600 });
+      await writeFile(grants, JSON.stringify([
+        { role: "revocation-source", account, key: owner },
+      ]));
+      const restore = (input, provision, target = account, pushKey) =>
+        promisify(execFile)(binary, [
+          "office-snapshot", input, "--account", target, "--office-key", owner,
+          "--origin", settings.PWA_ORIGIN, "--restore-keystore", keystore,
+          "--password-file", password,
+          ...(provision ? ["--provision-signing-key-file", key] : []),
+          ...(pushKey ? ["--push-key", pushKey] : []),
+        ], { timeout: 15000 });
+      const badAlert = pathJoin(from, "invalid-alert.snapshot");
+      const noProvider = await signSnapshot({ ...withAlert, pushKey: null });
+      await writeFile(badAlert, JSON.stringify(noProvider), { mode: 0o600 });
+      await assert.rejects(restore(badAlert, true), /unsupported native account state/);
+      for (const invalid of deniedAlerts) {
+        await writeFile(badAlert, JSON.stringify(invalid));
+        const refused = /invalid or incompatible public office snapshot|unsupported native account state/;
+        await assert.rejects(promisify(execFile)(binary, [
+          "office-snapshot", badAlert, "--account", account, "--office-key", owner,
+          "--origin", settings.PWA_ORIGIN, "--push-key", pubKey,
+        ], { timeout: 15000 }), refused);
+        await assert.rejects(restore(badAlert, true, account, pubKey), refused);
+        await assert.rejects(stat(pathJoin(from, "native")), { code: "ENOENT" });
+      }
+      if (authenticator) {
+        const rejectCredential = async (change) => {
+          const source = JSON.parse(JSON.parse(await readFile(file, "utf8")).payload);
+          change(source.state);
+          const { payload, signature } = await signSnapshot(source);
+          const bad = pathJoin(from, "invalid-credential.snapshot");
+          await writeFile(bad, JSON.stringify({ payload, signature }), { mode: 0o600 });
+          await assert.rejects(restore(bad, true), /invalid or incompatible public office snapshot/);
+        };
+        await rejectCredential(({ passkey }) => passkey.push(passkey[0]));
+        await rejectCredential(({ revoked }) => revoked.push([pub]));
+        for (const patch of [
+          { publicKey: [0] },
+          { userVerified: false },
+          { backupEligible: false, backupState: true },
+          { counter: -1 },
+        ]) {
+          await rejectCredential(({ passkey }) => {
+            passkey[0][1] = JSON.stringify({ ...JSON.parse(passkey[0][1]), ...patch });
+          });
+        }
+      }
+      const { stdout } = await restore(file, true);
+      assert.equal(JSON.parse(stdout).restored, true);
+      await assert.rejects(restore(file, true));
+      await assert.rejects(restore(file, false));
+      const disabledAccount = roots[1];
+      const disabledFile = pathJoin(from, "disabled.snapshot");
+      const disabled = JSON.parse(JSON.parse(await readFile(file, "utf8")).payload);
+      disabled.account = disabledAccount;
+      for (const table of Object.keys(disabled.state)) {
+        if (table !== "mail") disabled.state[table] = [];
+      }
+      disabled.state.settings = [[1]];
+      const importDisabled = async () => {
+        const { payload, signature } = await signSnapshot(disabled);
+        await writeFile(disabledFile, JSON.stringify({ payload, signature }), { mode: 0o600 });
+        return restore(disabledFile, false, disabledAccount);
+      };
+      disabled.state.account_access = [[1]];
+      await assert.rejects(importDisabled());
+      disabled.state.account_access = [];
+      assert.equal(JSON.parse((await importDisabled()).stdout).restored, true);
+      await assert.rejects(importDisabled());
+      const pushFile = pathJoin(from, "vapid.json");
+      if (push) await writeFile(pushFile, JSON.stringify({
+        VAPID_SUBJECT: "mailto:operator@example.org",
+        VAPID_PUBLIC_KEY: pubKey,
+        VAPID_PRIVATE_KEY: (await crypto.subtle.exportKey("jwk", keys.privateKey)).d,
+      }), { mode: 0o600 });
+      async function withNative(check, notifications = false) {
+        const port = createServer().listen(0, "127.0.0.1");
+        await once(port, "listening");
+        const http = port.address().port;
+        await new Promise((done) => port.close(done));
+        const child = spawn(binary, [
+          "--name", "Imported", "--keystore", keystore, "--password-file", password,
+          "--post-office", "--port", "0", "--discovery-port", "0",
+          "--office-http-public", "--office-http-port", String(http),
+          "--office-http-grants", grants, "--pwa-origin", settings.PWA_ORIGIN,
+          ...(notifications ? ["--office-push-file", pushFile] : []),
+        ], { stdio: ["ignore", "ignore", "inherit"] });
+        const exited = once(child, "exit");
+        const previous = runtime;
+        try {
+          runtime = {
+            dispatchFetch(url, init) {
+              return fetch("http://127.0.0.1:" + http + new URL(url).pathname, {
+                ...init, signal: AbortSignal.timeout(5000),
+              });
+            },
+          };
+          let identity;
+          for (let i = 0; i < 100 && child.exitCode === null; i++) {
+            try {
+              identity = await call("identity", account, { client: "11".repeat(32) });
+              break;
+            } catch {
+              await new Promise((done) => setTimeout(done, 100));
+            }
+          }
+          assert.equal((await identity?.json())?.publicKey, owner);
+          assert.equal((await call("challenge", account, { device: revoked })).status, 403);
+          assert.equal((await call("challenge", disabledAccount, { mailbox: contacts })).status, 403);
+          await checkInventory();
+          await check();
+        } finally {
+          runtime = previous;
+          if (child.exitCode === null) child.kill();
+          await exited;
+        }
+      }
+      const deny = async (device) => {
+        const signature = hex(new Uint8Array(await crypto.subtle.sign(
+          "Ed25519", nodeKeys.privateKey,
+          text(["mesh-talk-office-deny-v1", account, device].join("\n")),
+        )));
+        assert.equal((await call("deny", account, { device, signature })).status, 200);
+      };
+      const delegatedAccess = () =>
+        call("challenge", account, { mailbox: delegated, certificate });
+      const output = pathJoin(from, "native-return.json");
+      const exportNative = (destination, target = account, origin = settings.PWA_ORIGIN, pushKey, source = keystore) =>
+        promisify(execFile)(binary, [
+          "office-snapshot", destination, "--account", target, "--office-key", owner,
+          "--origin", origin, "--export-keystore", source, "--password-file", password,
+          ...(pushKey ? ["--push-key", pushKey] : []),
+          "--grants", grants,
+        ], { timeout: 15000 });
+      let credential, beforeRestart, newest, nativeId;
+      await withNative(async () => {
+        await checkDirectory(initial);
+        await assert.rejects(exportNative(output));
+        await assert.rejects(stat(output), { code: "ENOENT" });
+        if (push) {
+          assert.equal((await mobile({ op: "status" })).id, sourceId);
+          assert.equal(await authenticator.submit(mobile, "remove", 403), sourceId);
+          assert.equal((await mobile({ op: "status" })).id, sourceId);
+          assert.equal(await authenticator.submit(mobile, "remove"), sourceId);
+          assert.equal((await mobile({ op: "status" })).id, null);
+          console.log("Original authenticator verified across Node, Worker and native. Repeated counter rejected");
+          nativeId = await authenticator.submit(mobile, "register");
+        }
+        await deny(delegates[0]);
+        assert.equal((await delegatedAccess()).status, 200);
+        const request = await signed("directory", account, {
+          mailbox: delegated, certificate, packet: JSON.stringify(initial),
+        });
+        await deny(delegates[1]);
+        assert.equal((await call("directory", account, request)).status, 403);
+        assert.equal((await delegatedAccess()).status, 403);
+        assert.equal((await directory(updated)).status, 200);
+        assert.deepEqual(await (await directory(initial)).json(), updated);
+        assert.equal((await call("read", account, pending)).status, 403);
+        const read = await call("read", account, await signed("read", account, { after: 0 }));
+        const { items } = await read.json();
+        assert.deepEqual(items.map((item) => item.event), [event]);
+        assert.deepEqual(await deposit(account, event, 200), receipt);
+        newest = await makeEnvelope();
+        assert.equal((await deposit(account, newest, 200)).cursor, retired.cursor + 1);
+        console.log("Native restore preserved the source receipt, deleted tail and denial");
+      });
+      const rules = await readFile(grants, "utf8");
+      await writeFile(grants, JSON.stringify([
+        ...JSON.parse(rules), { role: "revoked", account, device: pub, mailbox: contacts },
+      ]));
+      await assert.rejects(exportNative(output), /unrepresentable or unknown account policy/);
+      await writeFile(grants, rules);
+      await assert.rejects(exportNative(output, account, "https://foreign.example.org"));
+      await assert.rejects(exportNative(output, roots[3]));
+      const summary = JSON.parse((await exportNative(output)).stdout);
+      assert.equal(summary.cursor, retired.cursor + 1);
+      assert.equal(summary.retainedEnvelopes, 2);
+      if (process.platform !== "win32") assert.equal((await stat(output)).mode & 0o777, 0o600);
+      const handoff = await readFile(output, "utf8");
+      await assert.rejects(exportNative(output));
+      assert.equal(await readFile(output, "utf8"), handoff);
+      const disabledOutput = pathJoin(from, "disabled-return.json");
+      await exportNative(disabledOutput, disabledAccount);
+      const disabledState = JSON.parse(JSON.parse(await readFile(disabledOutput, "utf8")).payload).state;
+      assert.deepEqual(disabledState.settings, [[1]]);
+      assert.deepEqual(disabledState.grants, []);
+      const folder = "rollback-from-native";
+      await startProvider(true, folder);
+      assert.equal((await rpc("import", JSON.parse(handoff))).status, 200);
+      await startProvider(false, folder);
+      await checkInventory();
+      await checkDirectory(updated);
+      assert.equal((await delegatedAccess()).status, 403);
+      for (const device of [revoked, ...delegates])
+        assert.equal((await call("challenge", account, { device })).status, 403);
+      assert.deepEqual(await deposit(account, event, 200), receipt);
+      const restored = await call("read", account, await signed("read", account, { after: 0 }));
+      assert.deepEqual((await restored.json()).items.map((item) => item.event), [event, newest]);
+      if (push) {
+        assert.equal((await mobile({ op: "status" })).id, nativeId);
+        assert.equal(await authenticator.submit(mobile, "remove"), nativeId);
+      }
+      await startProvider(true, folder);
+      console.log("Native rollback preserved latest custody, device denials, directory and credentials");
+      if (push) {
+        const params = {
+          token: "ab".repeat(16),
+          subscription: {
+            endpoint: "https://web.push.apple.com/fake",
+            keys: { auth: Buffer.alloc(16).toString("base64url"), p256dh: pubKey },
+          },
+        };
+        await withNative(async () => {
+          assert.equal((await mobile({ op: "status" })).pushKey, pubKey);
+          await mobile({ op: "subscribe", ...params, subscription: {
+            ...params.subscription, endpoint: "https://127.0.0.1/fake",
+          } }, 400);
+          const swapped = (data, expected) => mobile(
+            data.response ? { ...data, token: "cd".repeat(16) } : data, expected,
+          );
+          await authenticator.submit(swapped, "subscribe", 403, params);
+          assert.equal((await mobile({ op: "status" })).enabled, false);
+          await authenticator.submit(checkBoundResponse, "subscribe", 200, params);
+          assert.equal((await mobile({ op: "status" })).enabled, true);
+        }, true);
+        const alertFile = pathJoin(from, "native-alert.json");
+        await assert.rejects(exportNative(alertFile));
+        await exportNative(alertFile, account, settings.PWA_ORIGIN, pubKey);
+        const snapshot = JSON.parse(await readFile(alertFile, "utf8"));
+        const alertState = JSON.parse(snapshot.payload);
+        assert.equal(alertState.pushKey, pubKey);
+        assert.equal(alertState.state.alerts.length, 1);
+        const [alert] = alertState.state.alerts;
+        assert.deepEqual(JSON.parse(alert[2]), { ...params.subscription, origin: settings.PWA_ORIGIN });
+        assert.equal(alert[3], params.token);
+        // Keep the simulated queue offline. No provider receives a network request.
+        alert[4] = Date.now() + 60000;
+        alert[5] = 2;
+        const folder = "push-return";
+        await startProvider(true, folder, true);
+        assert.equal((await rpc("import", await signSnapshot(alertState))).status, 200);
+        const returned = await (await rpc("export")).json();
+        const inbound = pathJoin(from, "worker-alert.json");
+        const fresh = pathJoin(from, "alert-profile", "device");
+        const transfer = (pushKey) => promisify(execFile)(binary, [
+          "office-snapshot", inbound, "--account", account, "--office-key", owner,
+          "--origin", settings.PWA_ORIGIN, "--restore-keystore", fresh,
+          "--password-file", password, "--provision-signing-key-file", key,
+          "--push-key", pushKey,
+        ], { timeout: 15000 });
+        await writeFile(inbound, JSON.stringify(returned), { mode: 0o600 });
+        await assert.rejects(transfer("wrong-key"));
+        const invalid = JSON.parse(returned.payload);
+        invalid.state.alerts[0][2] = JSON.stringify({
+          ...params.subscription, origin: settings.PWA_ORIGIN, endpoint: "https://localhost/fake",
+        });
+        await writeFile(inbound, JSON.stringify(await signSnapshot(invalid)));
+        await assert.rejects(transfer(pubKey));
+        await writeFile(inbound, JSON.stringify(returned));
+        await transfer(pubKey);
+        const check = pathJoin(from, "roundtrip-alert.json");
+        await exportNative(check, account, settings.PWA_ORIGIN, pubKey, fresh);
+        const final = JSON.parse(JSON.parse(await readFile(check, "utf8")).payload);
+        assert.deepEqual(final.state.alerts, alertState.state.alerts);
+        await withNative(async () => {
+          assert.equal((await mobile({ op: "status" })).enabled, true);
+          await mobile({ op: "unsubscribe" });
+          assert.equal((await mobile({ op: "status" })).enabled, false);
+        }, true);
+        console.log("Native VAPID subscription, bound assertion, restart and mute passed");
+      }
+      if (push) await withNative(async () => {
+        const { checkMobile } = await import("../../scripts/validation/pwa-mobile.mjs");
+        assert.equal(await authenticator.submit(mobile, "remove"), nativeId);
+        beforeRestart = await checkMobile(mobile, { push: false });
+        credential = (await mobile({ op: "status" })).id;
+        assert.ok(credential);
+      });
+      await withNative(async () => {
+        await checkDirectory(updated);
+        if (push) {
+          await mobile(beforeRestart, 403);
+          assert.equal((await mobile({ op: "status" })).id, credential);
+        }
+        const staleMobile = await mobileProof({ op: "status" });
+        const stale = await signed("directory", account, {
+          mailbox: contacts, packet: JSON.stringify({ revision: 0 }),
+        });
+        assert.equal((await delegatedAccess()).status, 403);
+        await deny(pub);
+        assert.equal((await call("mobile", account, staleMobile)).status, 403);
+        assert.equal((await call("directory", account, stale)).status, 403);
+      });
+      await withNative(async () => {
+        assert.equal((await call("challenge", account, { mailbox: contacts })).status, 403);
+      });
+      const withdrawn = pathJoin(from, "after-denial.json");
+      await exportNative(withdrawn);
+      const deniedSnapshot = JSON.parse(await readFile(withdrawn, "utf8"));
+      const state = JSON.parse(deniedSnapshot.payload).state;
+      assert.ok(state.revoked.some(([id]) => id === pub));
+      for (const table of ["passkey", "directory", "grants", "bridges", "paired_access"])
+        assert.ok(state[table].every(([id]) => id !== pub));
+      await startProvider(true, "after-native-denial");
+      assert.equal((await rpc("import", deniedSnapshot)).status, 200);
+      await startProvider(false, "after-native-denial");
+      assert.equal((await call("challenge", account, { mailbox: contacts })).status, 403);
+    }
+    let provider;
+    async function startProvider(maintenance, folder = "migration-worker", alerts = false, origins = settings.PWA_ORIGIN) {
+      await provider?.dispose();
+      provider = new Miniflare({
+        durableObjectsPersist: pathJoin(dir, folder),
+        workers: [
+          {
+            ...source,
+            name: "office",
+            routes: ["office.test/*"],
+            compatibilityDate: "2026-07-01",
+            durableObjects: {
+              MAIL: { className: "AccountMail", useSQLite: true },
+            },
+            bindings: {
+              ...settings,
+              PWA_ORIGIN: origins,
+              ...(alerts ? {
+                VAPID_PUBLIC_KEY: pubKey, VAPID_PRIVATE_KEY: "disabled-for-test",
+                VAPID_SUBJECT: "https://example.org",
+              } : {}),
+              OFFICE_MIGRATION_ACCOUNT: maintenance ? account : "",
+            },
+          },
+          {
+            name: "test-operator",
+            routes: ["operator.test/*"],
+            compatibilityDate: "2026-07-01",
+            modules: true,
+            durableObjects: {
+              MAIL: { className: "AccountMail", scriptName: "office" },
+            },
+            script: `export default {
+            async fetch(request, env) {
+              const { name, account, identity, snapshot, operation } = await request.json();
+              const stub = env.MAIL.getByName(name);
+              try {
+                if (operation === "export") return Response.json(await stub.exportSnapshot(account, identity));
+                if (operation === "import") await stub.importSnapshot(account, identity, snapshot);
+                if (operation === "rearm") await stub.rearmMigratedAccount(account);
+                return Response.json({});
+              } catch { return Response.json({}, { status: 409 }); }
+            },
+          }`,
+          },
+        ],
+      });
+      runtime = provider;
+    }
+    const rpc = (operation, snapshot, name = account, identity = owner) =>
+      provider.dispatchFetch("https://operator.test/", {
+        method: "POST",
+        body: JSON.stringify({ operation, account, identity, snapshot, name }),
+      });
+    const revoked = "3a".repeat(32);
+    let receipt, retired, pending, page;
+    try {
+      await withNodeOffice(from, async (node) => {
+        runtime = node;
+        assert.equal(
+          (await call("grant", account, { role: "bridge" }, true)).status,
+          200,
+        );
+        assert.equal(
+          (
+            await call(
+              "grant",
+              account,
+              { role: "bridge", device: revoked },
+              true,
+            )
+          ).status,
+          200,
+        );
+        assert.equal(
+          (await call("revoke", account, { device: revoked }, true)).status,
+          200,
+        );
+        assert.equal((await call("grant", account,
+          { role: "device", certificate, mailbox: contacts }, true)).status, 200);
+        for (const device of delegates) {
+          assert.equal((await call("grant", account, {
+            role: "bridge", device, mailbox: delegated, acceptPaired: true,
+          }, true)).status, 200);
+        }
+        assert.equal((await directory(initial)).status, 200);
+        await checkDirectory(initial);
+        const accountGrant = { role: "account", device: undefined, mailbox: undefined };
+        assert.equal((await call("grant", account, accountGrant, true)).status, 200);
+        assert.equal((await call("grant", account, {
+          role: "account-bridge", device: inventoryId, mailbox: undefined,
+        }, true)).status, 200);
+        const savedMailbox = mailbox;
+        mailbox = contacts;
+        const lease = await announce(account, Math.floor(Date.now() / 1000) + 14, undefined, certificate);
+        assert.equal((await call("presence", account, lease)).status, 200);
+        mailbox = savedMailbox;
+        assert.equal((await call("revoke", account, accountGrant, true)).status, 200);
+        await checkInventory();
+        receipt = await deposit(account, event, 201);
+        retired = await deposit(account, await makeEnvelope(), 201);
+        if (push && process.env.PWA_TEST_NATIVE_SNAPSHOT === "1") {
+          const { startOfficeAuthenticator } = await import("../../scripts/validation/pwa-mobile.mjs");
+          authenticator = await startOfficeAuthenticator();
+          sourceId = await authenticator.submit(mobile, "register");
+          assert.equal((await mobile({ op: "status" })).id, sourceId);
+        }
+        pending = await signed("read", account, { after: 0 });
+        await assert.rejects(
+          nodeSnapshot("export", from, archived),
+          /post-office directory writer lock/,
+        );
+      });
+      // Model an expired tail already reclaimed by the stopped source.
+      const { DatabaseSync } = await import("node:sqlite");
+      const nativeArchive = pathJoin(from, "native-snapshot.json");
+      const hostFile = pathJoin(from, "host", account + ".sqlite");
+      const stopped = new DatabaseSync(hostFile);
+      try {
+        assert.equal(
+          stopped.prepare("DELETE FROM mail WHERE cursor=?").run(retired.cursor).changes,
+          1,
+        );
+      } finally {
+        stopped.close();
+      }
+      if (process.env.PWA_TEST_NATIVE_SNAPSHOT === "1")
+        await nodeSnapshot("export", from, nativeArchive);
+      const db = new DatabaseSync(hostFile);
+      try {
+        const point = Uint8Array.from(Buffer.from(pubKey, "base64url"));
+        const publicKey = isoCBOR.encode(new Map([
+          [1, 2], [3, -7], [-1, 1], [-2, point.slice(1, 33)], [-3, point.slice(33)],
+        ]));
+        db.prepare("INSERT OR IGNORE INTO passkey(device,credential) VALUES(?,?)").run(
+          pub,
+          JSON.stringify({
+            origin: settings.PWA_ORIGIN, id: "AQID", counter: 3, publicKey: Array.from(publicKey),
+            userVerified: true, backupEligible: false, backupState: false,
+          }),
+        );
+      } finally {
+        db.close();
+      }
+      await nodeSnapshot("export", from, archived);
+      if (process.platform !== "win32")
+        assert.equal((await stat(archived)).mode & 0o777, 0o600);
+      await assert.rejects(
+        nodeSnapshot("export", from, archived),
+        /Office snapshot operation failed/,
+      );
+      const snapshot = JSON.parse(await readFile(archived, "utf8"));
+      const exported = JSON.parse(snapshot.payload);
+      assert.equal(exported.cursor, retired.cursor);
+      assert.equal(exported.state.mail.length, 1);
+      assert.deepEqual(exported.state.revoked, [[revoked]]);
+      assert.equal(exported.state.directory[0][3], "fixture 🌐");
+      assert.equal(exported.state.passkey[0][0], pub);
+      assert.deepEqual(exported.state.alerts, []);
+      // Exercise a real phone grant, separate from the bridge on mailbox.
+      const withAlert = structuredClone(exported);
+      withAlert.pushKey = pubKey;
+      const subscription = JSON.stringify({
+        origin: settings.PWA_ORIGIN,
+        endpoint: "https://web.push.apple.com/fixture",
+        keys: { auth: Buffer.alloc(16).toString("base64url"), p256dh: pubKey },
+      });
+      withAlert.state.alerts.push([
+        pub, contacts, subscription, "ab".repeat(16), Date.now() + 86400000, 1, "fixture-revision",
+      ]);
+      // A signed multi-site export must preserve the second site's ownership.
+      const dual = structuredClone(withAlert);
+      dual.origin = "https://preview.example.org," + settings.PWA_ORIGIN;
+      await startProvider(true, "multi-site", true, dual.origin);
+      for (const [table, column] of [["passkey", 1], ["alerts", 2]]) {
+        const row = dual.state[table][0];
+        const value = JSON.parse(row[column]);
+        assert.equal(value.origin, settings.PWA_ORIGIN);
+        delete value.origin;
+        row[column] = JSON.stringify(value);
+        assert.equal((await rpc("import", await signSnapshot(dual))).status, 409);
+        row[column] = JSON.stringify({ ...value, origin: "https://unknown.example.org" });
+        assert.equal((await rpc("import", await signSnapshot(dual))).status, 409);
+        row[column] = JSON.stringify({ ...value, origin: settings.PWA_ORIGIN });
+      }
+      assert.equal((await rpc("import", await signSnapshot(dual))).status, 200);
+      const transferred = await (await rpc("export")).json();
+      assert.deepEqual(JSON.parse(transferred.payload), dual);
+      if (process.env.PWA_TEST_NATIVE_SNAPSHOT === "1") {
+        const input = pathJoin(from, "multi-site.snapshot");
+        await writeFile(input, JSON.stringify(transferred), { mode: 0o600 });
+        const verify = (origins) => promisify(execFile)(process.env.MESH_TALK_NODE, [
+          "office-snapshot", input, "--account", account, "--office-key", owner,
+          "--origin", origins, "--push-key", pubKey,
+        ], { timeout: 10000 });
+        await assert.rejects(verify(dual.origin.split(",").reverse().join(",")));
+        assert.equal(JSON.parse((await verify(dual.origin)).stdout).cursor, dual.cursor);
+      }
+      await startProvider(true, "alert-policy", true);
+      const deniedAlerts = [];
+      const omitOrigin = (row, column) => {
+        const value = JSON.parse(row[column]);
+        delete value.origin;
+        row[column] = JSON.stringify(value);
+      };
+      for (const change of [
+        (s) => omitOrigin(s.passkey[0], 1),
+        (s) => omitOrigin(s.alerts[0], 2),
+        (s) => { s.alerts[0][1] = mailbox; },
+        (s) => { s.alerts[0][0] = revoked; },
+        (s) => { s.alerts[0][2] = "{}"; },
+        (s) => { s.alerts[0][4] = 0; },
+        (s) => { s.alerts[0][5] = 5; },
+        (s) => { s.alerts[0][6] = ""; },
+        (s) => { s.grants = s.bridges; },
+        (s) => { s.account_access = [[1]]; s.alerts[0][0] = inventoryId; },
+        (s) => {
+          s.account_access = [[1]];
+          s.alerts = Array.from({ length: 257 }, (_, i) =>
+            [i.toString(16).padStart(64, "0"), ...s.alerts[0].slice(1)]);
+        },
+      ]) {
+        const invalid = structuredClone(withAlert);
+        change(invalid.state);
+        const signedInvalid = await signSnapshot(invalid);
+        deniedAlerts.push(signedInvalid);
+        assert.equal((await rpc("import", signedInvalid)).status, 409);
+      }
+      const signedAlert = await signSnapshot(withAlert);
+      assert.equal((await rpc("import", signedAlert)).status, 200);
+      assert.deepEqual(JSON.parse((await (await rpc("export")).json()).payload).state.alerts,
+        withAlert.state.alerts);
+
+      if (process.env.PWA_TEST_NATIVE_SNAPSHOT === "1") {
+        assert.ok(process.env.MESH_TALK_NODE, "Native snapshot check needs MESH_TALK_NODE");
+        const { stdout } = await promisify(execFile)(
+          process.env.MESH_TALK_NODE,
+          [
+            "office-snapshot", archived, "--account", account, "--office-key", owner,
+            "--origin", settings.PWA_ORIGIN,
+          ],
+          { timeout: 10000 },
+        );
+        assert.deepEqual(JSON.parse(stdout), {
+          cursor: retired.cursor,
+          retainedEnvelopes: 1,
+          ciphertextBytes: event.length / 2,
+        });
+        let sourceFile = nativeArchive;
+        if (authenticator) {
+          const folder = "migration-credential-worker";
+          await startProvider(true, folder);
+          const input = JSON.parse(await readFile(nativeArchive, "utf8"));
+          assert.equal((await rpc("import", input)).status, 200);
+          // Enable the provider so the test reaches the passkey challenge.
+          await startProvider(false, folder, true);
+          await authenticator.saveCounter();
+          // The Worker verifies and advances the counter before reporting
+          // that this mailbox has no alert subscription.
+          assert.equal(await authenticator.submit(checkBoundResponse, "test", 404), sourceId);
+          await startProvider(true, folder);
+          const result = await rpc("export");
+          assert.equal(result.status, 200);
+          const output = await result.json();
+          const counter = (snapshot) =>
+            JSON.parse(JSON.parse(snapshot.payload).state.passkey[0][1]).counter;
+          assert.ok(counter(output) > counter(input));
+          sourceFile = pathJoin(from, "worker-credential.snapshot");
+          await writeFile(sourceFile, JSON.stringify(output), { mode: 0o600 });
+        }
+        await checkNativeRestore(sourceFile, withAlert, deniedAlerts);
+      }
+
+      await startProvider(true);
+      assert.equal((await call("challenge", account)).status, 503);
+      assert.equal((await rpc("import", snapshot, roots[1])).status, 409);
+      assert.equal(
+        (await rpc("import", snapshot, account, "0f".repeat(32))).status,
+        409,
+      );
+      assert.equal(
+        (await rpc("import", { ...snapshot, payload: snapshot.payload + " " }))
+          .status,
+        409,
+      );
+      // Sign valid ASCII payloads so rejection exercises row validation.
+      async function rejectRows(change) {
+        const invalid = JSON.parse(snapshot.payload);
+        change(invalid.state);
+        const { payload, signature } = await signSnapshot(invalid);
+        assert.equal((await rpc("import", { payload, signature })).status, 409);
+      }
+      await rejectRows((state) => { state.alerts = withAlert.state.alerts; });
+      await rejectRows(({ passkey }) => { passkey[0][1] = "{}"; });
+      await rejectRows(({ passkey }) => passkey.push(["34".repeat(32), passkey[0][1]]));
+      await rejectRows(({ revoked }) => revoked.push([pub]));
+      await rejectRows(({ routes }) => { routes[0][1] = 0; });
+      await rejectRows(({ routes }) => { routes[0][0] = "4d544633" + "00".repeat(28); });
+      await rejectRows(({ account_bridges }) => { account_bridges[0][0] = "invalid"; });
+      await rejectRows(({ revoked }) => revoked.push(...revoked));
+      await rejectRows(({ directory }) => { directory[0][2] = 0; });
+      await rejectRows(({ directory }) => { directory[0][3] = "x".repeat(120 * 1024 + 1); });
+      await rejectRows(({ directory }) => {
+        for (let i = 1; i <= 64; i++)
+          directory.push([i.toString(16).padStart(64, "0"), contacts, 1, "sealed"]);
+      });
+      const [winner, loser] = await Promise.all([
+        rpc("import", snapshot),
+        rpc("import", snapshot),
+      ]);
+      assert.deepEqual([winner.status, loser.status].sort(), [200, 409]);
+      assert.deepEqual(await (await rpc("export")).json(), snapshot);
+
+      await startProvider(false);
+      assert.equal((await rpc("export")).status, 409);
+      assert.equal((await rpc("rearm")).status, 200);
+      await checkDirectory(initial);
+      await checkInventory();
+      assert.equal((await call("read", account, pending)).status, 403);
+      assert.equal(
+        (await call("challenge", account, { device: revoked })).status,
+        403,
+      );
+      assert.deepEqual(await deposit(account, event, 200), receipt);
+      const next = await deposit(account, await makeEnvelope(), 201);
+      assert.equal(next.cursor, retired.cursor + 1);
+      page = await (
+        await call(
+          "read",
+          account,
+          await signed("read", account, { after: 0 }),
+        )
+      ).json();
+      assert.equal(page.items.length, 2);
+      assert.equal((await call("revoke", account, {}, true)).status, 403);
+
+      // Rollback is another handoff from the now-current writer, including
+      // revocations applied since the first export.
+      assert.equal(
+        (await call("revoke", account, {}, true, rotated)).status,
+        200,
+      );
+      await startProvider(true);
+      const current = await rpc("export");
+      assert.equal(current.status, 200);
+      const currentSnapshot = await current.text();
+      await writeFile(rollback, currentSnapshot, { mode: 0o600 });
+      await assert.rejects(
+        nodeSnapshot("import", to, rollback, "0f".repeat(32)),
+        /identity mismatch/,
+      );
+      await nodeSnapshot("import", to, rollback);
+      await assert.rejects(
+        nodeSnapshot("import", to, archived),
+        /already contains account state/,
+      );
+      await withNodeOffice(to, async (node) => {
+        runtime = node;
+        assert.equal((await call("challenge", account)).status, 403);
+        assert.equal(
+          (await call("challenge", account, { device: revoked })).status,
+          403,
+        );
+        assert.equal(
+          (await call("grant", account, { role: "bridge" }, true, rotated))
+            .status,
+          200,
+        );
+        const read = await signed("read", account, { after: 0 });
+        assert.deepEqual(
+          await (await call("read", account, read)).json(),
+          page,
+        );
+        assert.deepEqual(await deposit(account, event, 200), receipt);
+        assert.equal(
+          (await deposit(account, await makeEnvelope(), 201)).cursor,
+          next.cursor + 1,
+        );
+      });
+    } finally {
+      await provider?.dispose();
+      await authenticator?.close();
+      runtime = original;
+    }
+  }
+
+  try {
+    await checkProviderMigration();
+    for (const origin of ["https://example.org", "https://untrusted.invalid"]) {
+      const denied = await runtime.dispatchFetch(
+        "https://office.test/v1/challenge",
+        {
+          method: "POST",
+          headers: { Origin: origin, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            account: "ff".repeat(32),
+            device: pub,
+            mailbox,
+          }),
+        },
+      );
+      assert.equal(denied.status, 403);
+      assert.equal(
+        denied.headers.get("Access-Control-Allow-Origin"),
+        origin === "https://example.org" ? origin : null,
+      );
+      assert.equal(denied.headers.get("Cache-Control"), "no-store");
+    }
+    assert.equal((await call("grant", roots[0])).status, 403);
+    for (const account of roots.slice(0, 2))
+      assert.equal(
+        (await call("grant", account, { role: "bridge" }, true)).status,
+        200,
+      );
+    // Fill a single scope without spending any of its proofs. Another
+    // account remains independent and an authenticated read frees one slot.
+    const limited = roots[4];
+    assert.equal(
+      (await call("grant", limited, { role: "bridge" }, true)).status,
+      200,
+    );
+    const retained = await signed("read", limited, { after: 0 });
+    for (let i = 1; i < 16; i++)
+      assert.equal((await call("challenge", limited)).status, 200);
+    assert.equal((await call("challenge", limited)).status, 429);
+    assert.equal((await call("challenge", roots[1])).status, 200);
+    assert.equal((await call("read", limited, retained)).status, 200);
+    assert.equal((await call("challenge", limited)).status, 200);
+    assert.equal((await call("challenge", limited)).status, 429);
+    async function rejectInvalidCertificates() {
+      for (const invalid of [
+        { certificate: "00".repeat(64) },
+        { certificate: certificate.slice(2) },
+        { certificate, device: "53".repeat(32) },
+      ]) {
+        const denied = await call(
+          "grant",
+          owner,
+          { role: "device", ...invalid },
+          true,
+        );
+        assert.equal(denied.status, 403);
+      }
+    }
+    await rejectInvalidCertificates();
+    const accountRule = {
+      role: "account",
+      device: undefined,
+      mailbox: undefined,
+    };
+    assert.equal((await call("grant", owner, accountRule)).status, 403);
+    assert.equal(
+      (await call("grant", owner, { role: "account" }, true)).status,
+      400,
+    );
+    assert.equal((await call("grant", owner, accountRule, true)).status, 200);
+    // Fill only the route table. Mail capacity and rate limits are independent.
+    const storage = openOfficeStorage(":memory:");
+    try {
+      const Account = accountClass(class {
+        constructor(ctx) { this.ctx = ctx; }
+      }, checks);
+      const office = new Account({ storage, getWebSockets: () => [] }, {});
+      await office.handle("grant", accountRule);
+      for (let i = 0; i < checks.accountRouteLimit; i++) {
+        storage.sql.exec(
+          "INSERT INTO routes VALUES(?,?)",
+          "4d544633" + (i + 1).toString(16).padStart(56, "0"),
+          Date.now() + checks.retentionMs,
+        );
+      }
+      const scope = { account: owner, device: pub, mailbox, certificate };
+      const submit = async () => {
+        const [status, challenge] = await office.handle("challenge", scope);
+        assert.equal(status, 200);
+        const proof = await signChallenge("deposit", owner, { event }, { pub, device }, challenge.nonce);
+        return office.handle("deposit", { ...scope, ...proof });
+      };
+      assert.deepEqual(await submit(), [507, {}]);
+      assert.equal(storage.sql.exec("SELECT COUNT(*) AS n FROM mail").one().n, 0);
+      storage.sql.exec("UPDATE routes SET expires=1 WHERE mailbox=(SELECT MIN(mailbox) FROM routes)");
+      assert.equal((await submit())[0], 201);
+      assert.equal((await submit())[0], 200);
+    } finally {
+      storage.close();
+    }
+    const damaged =
+      event.slice(0, -2) + (event.endsWith("00") ? "01" : "00");
+    const invalid = await signed("deposit", owner, { event: damaged, certificate });
+    assert.equal((await call("deposit", owner, invalid)).status, 400);
+    const secondBox = "4d544633" + "17".repeat(28);
+    // Both mailboxes admit this certified device. A challenge still belongs
+    // only to the mailbox for which it was issued.
+    const scopeRead = { certificate, mailbox: secondBox, after: 0 };
+    const mismatch = await signed("read", owner, scopeRead, mailbox);
+    assert.equal((await call("read", owner, mismatch)).status, 403);
+    const scoped = await signed("read", owner, scopeRead);
+    assert.equal((await call("read", owner, scoped)).status, 200);
+    assert.equal((await call("read", owner, scoped)).status, 403);
+    // Neither endpoint has an explicit mailbox grant for this bridge.
+    const transport = await crypto.subtle.generateKey("Ed25519", true, [
+      "sign",
+      "verify",
+    ]);
+    const raw = async (format, key) =>
+      hex(new Uint8Array(await crypto.subtle.exportKey(format, key)));
+    const transportKey = await raw("raw", transport.publicKey);
+    const policy = {
+      role: "account-bridge",
+      device: transportKey,
+      mailbox: undefined,
+    };
+    assert.equal((await call("grant", owner, policy, true)).status, 200);
+    const { mailRequest, mailProof, attachOfficeSession } =
+      await import("../../packages/web-protocol/office-request.js");
+    const remote = { url: "https://office.test", key: owner },
+      control = "4d544633" + "00".repeat(28);
+    const query = (office = remote) =>
+      mailRequest(
+        office,
+        { signing: transport },
+        owner,
+        control,
+        "presence-bridge",
+        '{"discover":true}',
+      );
+    const originalFetch = globalThis.fetch;
+    let localUrl;
+    const calls = [];
+    globalThis.fetch = async (url, init) => {
+      const u = new URL(url);
+      calls.push(u.hostname + u.pathname);
+      if (u.hostname === "office.test")
+        return runtime.dispatchFetch(u.href, init);
+      if (u.hostname === "native.test" && localUrl)
+        return originalFetch(localUrl + u.pathname, init);
+      return originalFetch(url, init);
+    };
+    try {
+      assert.deepEqual((await query()).mailboxes, []);
+      const proof = await mailProof(
+        remote,
+        { signing: transport },
+        owner,
+        control,
+        "presence-bridge",
+        '{"subscribe":true}',
+      );
+      proof.directional = true;
+      const subscription = await runtime.dispatchFetch(
+        "https://office.test/v1/wake",
+        {
+          headers: {
+            Upgrade: "websocket",
+            "Sec-WebSocket-Protocol":
+              "mt-mail-v2, " +
+              Buffer.from(JSON.stringify(proof)).toString("base64url"),
+          },
+        },
+      );
+      assert.equal(subscription.status, 101);
+      const wake = subscription.webSocket;
+      const message = () =>
+        once(wake, "message", { signal: AbortSignal.timeout(5000) });
+      const greeting = message();
+      wake.accept();
+      assert.equal((await greeting)[0].data, "heartbeat-v1");
+      // A certified sibling receives an opaque hint for an unopened mailbox.
+      const sibling = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+      const siblingKey = await raw("raw", sibling.publicKey);
+      const signature = new Uint8Array(await crypto.subtle.sign(
+        "Ed25519", nodeKeys.privateKey,
+        join(text("mesh-talk-device-cert-v1"), bytes(owner,32), bytes(siblingKey,32)),
+      ));
+      const inboxProof = await mailProof(
+        { ...remote, inbox: true }, { signing: sibling, certificate: { signature } },
+        owner, mailbox, "events", '{"subscribe":true}',
+      );
+      assert.equal(inboxProof.packet, '{"subscribe":true,"inbox":1}');
+      const inboxUpgrade = await runtime.dispatchFetch("https://office.test/v1/events", {
+        headers: { Origin: "https://example.org", Upgrade: "websocket",
+          "Sec-WebSocket-Protocol": "mt-mail-v2, " + Buffer.from(JSON.stringify(inboxProof)).toString("base64url") },
+      });
+      assert.equal(inboxUpgrade.status, 101);
+      const inboxSocket = inboxUpgrade.webSocket;
+      const nextHint = () => once(inboxSocket, "message", {signal: AbortSignal.timeout(5000)});
+      const inboxGreeting = nextHint();
+      inboxSocket.accept();
+      assert.equal((await inboxGreeting)[0].data, "heartbeat-v1");
+      const discovered = message();
+      const old = mailbox;
+      mailbox = secondBox;
+      const phoneLease = async () => {
+        const packet = await announce(
+          owner,
+          Math.floor(Date.now() / 1000) + 14,
+          undefined,
+          certificate,
+        );
+        assert.equal((await call("presence", owner, packet)).status, 200);
+      };
+      await phoneLease();
+      assert.equal((await discovered)[0].data, "changed/" + secondBox);
+      const renewal = message();
+      await phoneLease();
+      assert.equal((await renewal)[0].data, "presence/" + secondBox);
+      const incoming = message();
+      const hinted = nextHint();
+      const wire = await makeEnvelope();
+      const envelope = await signed("deposit", owner, {
+        certificate,
+        event: wire,
+      });
+      assert.equal((await call("deposit", owner, envelope)).status, 201);
+      assert.equal((await incoming)[0].data, "mail/" + secondBox);
+      assert.equal((await hinted)[0].data, "inbox/" + secondBox);
+      inboxSocket.close();
+      assert.deepEqual((await query()).mailboxes, [secondBox]);
+      const revoked = message();
+      mailbox = old;
+      const victim = "44".repeat(32);
+      assert.equal(
+        (await call("revoke", owner, { device: victim }, true)).status,
+        200,
+      );
+      assert.equal((await revoked)[0].data, "changed");
+      wake.close();
+      // A reconnected inventory socket must agree with HTTPS and return
+      // verifiable denial notices.
+      const snapshot = await query();
+      const ticket = await mailProof(
+        remote,
+        { signing: transport },
+        owner,
+        control,
+        "presence-bridge",
+        '{"subscribe":true}',
+      );
+      ticket.directional = true;
+      const upgrade = await runtime.dispatchFetch(
+        "https://office.test/v1/wake",
+        {
+          headers: {
+            Upgrade: "websocket",
+            "Sec-WebSocket-Protocol":
+              "mt-mail-v2, " +
+              Buffer.from(JSON.stringify(ticket)).toString("base64url"),
+          },
+        },
+      );
+      assert.equal(upgrade.status, 101);
+      const inventory = upgrade.webSocket;
+      const controller = new AbortController();
+      const sessionOffice = { ...remote, lifetimeSignal: controller.signal };
+      const receive = attachOfficeSession(
+        sessionOffice,
+        ticket,
+        inventory,
+        controller.signal,
+        () => controller.abort(),
+      );
+      function receiveInventory(event) {
+        if (event.data.startsWith("{")) receive(event.data);
+      }
+      inventory.addEventListener("message", receiveInventory);
+      inventory.accept();
+      const before = calls.length;
+      let listing;
+      try {
+        listing = await query(sessionOffice);
+        assert.deepEqual(listing, snapshot);
+        assert.ok(
+          !calls.slice(before).includes("office.test/v1/presence-bridge"),
+        );
+        inventory.removeEventListener("message", receiveInventory);
+        let id = 1;
+        async function socketRequest(action, body, status) {
+          id++;
+          const frame = once(inventory, "message", {
+            signal: AbortSignal.timeout(5000),
+          });
+          inventory.send(JSON.stringify({ id, action, body }));
+          const answer = JSON.parse((await frame)[0].data);
+          assert.equal(answer.id, id);
+          assert.equal(answer.status, status);
+          return answer.value;
+        }
+        const proofFor = (box, action, payload) =>
+          mailProof(remote, { signing: transport }, owner, box, action, payload);
+        const discover = await proofFor(
+          control,
+          "presence-bridge",
+          '{"discover":true}',
+        );
+        await socketRequest("presence-bridge", discover, 200);
+        await socketRequest("presence-bridge", discover, 403);
+        const read = await proofFor(secondBox, "read", 0);
+        const unknown = "4d544633" + "d1".repeat(28);
+        await socketRequest("read", { ...read, mailbox: unknown }, 403);
+        const page = await socketRequest("read", read, 200);
+        assert.ok(page.items.some((item) => item.event === wire));
+        await socketRequest("read", read, 403);
+        await socketRequest("read", await proofFor(unknown, "read", 0), 403);
+        const closed = once(inventory, "close", {
+          signal: AbortSignal.timeout(5000),
+        });
+        inventory.send(
+          JSON.stringify({
+            id: id + 1,
+            action: "read",
+            body: { ...read, device: victim },
+          }),
+        );
+        assert.equal((await closed)[0].code, 1008);
+      } finally {
+        controller.abort();
+        inventory.close();
+      }
+      const notice = listing.denied.find((x) => x.device === victim);
+      assert.ok(
+        await crypto.subtle.verify(
+          "Ed25519",
+          nodeKeys.publicKey,
+          bytes(notice.signature, 64),
+          text(["mesh-talk-office-deny-v1", owner, victim].join("\n")),
+        ),
+      );
+      if (process.env.MESH_TALK_NODE) {
+        const { spawn } = await import("node:child_process");
+        const { createServer } = await import("node:net");
+        const port = createServer().listen(0, "127.0.0.1");
+        await once(port, "listening");
+        const http = port.address().port;
+        await new Promise((done) => port.close(done));
+        localUrl = "http://127.0.0.1:" + http;
+        const save = (name, data) =>
+          writeFile(pathJoin(dir, name), JSON.stringify(data), { mode: 0o600 });
+        await save("rules.json", [
+          { role: "account", account: owner },
+          { role: "account-bridge", account: owner, device: transportKey },
+          { role: "revocation-source", account: owner, key: owner },
+        ]);
+        await save("key.json", {
+          publicKey: transportKey,
+          pkcs8: await raw("pkcs8", transport.privateKey),
+        });
+        let originalReceipt;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const child = spawn(
+            process.env.MESH_TALK_NODE,
+            [
+              "--name",
+              "Test",
+              "--keystore",
+              pathJoin(dir, "relay/device"),
+              "--password",
+              "temporary",
+              "--post-office",
+              "--port",
+              "0",
+              "--discovery-port",
+              "0",
+              "--office-http-port",
+              String(http),
+              ...(publicProfile ? ["--office-http-public"] : []),
+              "--office-http-grants",
+              pathJoin(dir, "rules.json"),
+              "--pwa-origin",
+              "https://native.test",
+            ],
+            { stdio: ["ignore", "pipe", "inherit"] },
+          );
+          const exited = once(child, "exit");
+          try {
+            const post = (action, body) =>
+              originalFetch(localUrl + "/v1/" + action, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(body),
+              });
+            let identity;
+            for (let i = 0; i < 100 && !identity; i++) {
+              try {
+                identity = await (
+                  await post("identity", { client: "11".repeat(32) })
+                ).json();
+              } catch {
+                await new Promise((r) => setTimeout(r, 100));
+              }
+            }
+            assert.ok(identity);
+            const local = {
+              url: "https://native.test",
+              key: identity.publicKey,
+            };
+            await save("ac.json", {
+              discover: true,
+              account: owner,
+              remote,
+              local,
+              cursorFile: "offset",
+              keyFile: "key.json",
+            });
+            const openBridge = async (bridge) => {
+              const { WebSocket } = await import("ws");
+              const ticket = await mailProof(local, bridge, owner, control, "presence-bridge", '{"subscribe":true}');
+              ticket.directional = true;
+              const socket = new WebSocket(localUrl.replace("http:", "ws:") + "/v1/wake",
+                ["mt-mail-v2", Buffer.from(JSON.stringify(ticket)).toString("base64url")]);
+              const receive = async () => String((await once(socket, "message", {
+                signal: AbortSignal.timeout(5000),
+              }))[0]);
+              const rpc = async (id, action, body) => {
+                const reply = receive();
+                socket.send(JSON.stringify({ id, action, body }));
+                const answer = JSON.parse(await reply);
+                assert.equal(answer.id, id);
+                return answer;
+              };
+              return { socket, receive, rpc };
+            };
+            const forged = { ...notice, device: pub };
+            assert.equal((await post("deny", forged)).status, 403);
+            const denied = () =>
+              post("challenge", {
+                account: owner,
+                device: pub,
+                certificate,
+                mailbox: secondBox,
+              });
+            if (attempt === 0) {
+              assert.equal((await denied()).status, 200);
+              if (publicProfile) {
+                const bridge = { signing: transport };
+                for (const [action, value] of [["read", 0], ["deposit", Buffer.from(wire, "hex")]]) {
+                  const proof = await mailProof(local, bridge, owner, secondBox, action, value);
+                  assert.equal((await post(action, proof)).status, 403);
+                }
+                assert.deepEqual((await query(local)).mailboxes, []);
+                const { socket, receive, rpc } = await openBridge(bridge);
+                try {
+                  assert.equal(await receive(), "heartbeat-v1");
+                  const missing = await mailProof(local, bridge, owner, secondBox, "read", 0);
+                  assert.equal((await rpc(5, "read", missing)).status, 403);
+                  const admitted = { signing: device, certificate: { signature: bytes(certificate, 64) } };
+                  const discovery = receive();
+                  await mailRequest(local, admitted, owner, secondBox, "deposit", Buffer.from(wire, "hex"));
+                  assert.equal(await discovery, "changed/" + secondBox);
+                  const discover = await mailProof(local, bridge, owner, control, "presence-bridge", '{"discover":true}');
+                  const inventory = await rpc(1, "presence-bridge", discover);
+                  assert.equal(inventory.status, 200);
+                  assert.deepEqual(inventory.value.mailboxes, [secondBox]);
+                  assert.equal((await rpc(2, "presence-bridge", discover)).status, 403);
+                  const read = await mailProof(local, bridge, owner, secondBox, "read", 0);
+                  assert.equal((await rpc(3, "read", read)).value.items[0].event, wire);
+                  const duplicate = await mailProof(local, bridge, owner, secondBox, "deposit", Buffer.from(wire,"hex"));
+                  assert.equal((await rpc(4, "deposit", duplicate)).value.id, wire.slice(0,64));
+                  const exchange = (packet) =>
+                    mailRequest(local, admitted, owner, old, "presence", packet);
+                  const expired = await announce(owner, Math.floor(Date.now()/1000)-1, undefined, certificate);
+                  await assert.rejects(exchange(expired.packet));
+                  assert.deepEqual((await query(local)).mailboxes, [secondBox]);
+                  const request = await announce(owner, Math.floor(Date.now()/1000)+14, undefined, certificate);
+                  const newRoute = receive();
+                  assert.deepEqual(await exchange(request.packet), {});
+                  assert.equal(await newRoute, "changed/" + old);
+                  const renewal = receive();
+                  await exchange(request.packet);
+                  assert.equal(await renewal, "presence/" + old);
+                  const lookup = () => mailRequest(local, bridge, owner, old, "presence-bridge", "{}");
+                  assert.equal((await lookup()).packet, request.packet);
+                  const closed = once(socket, "close", { signal: AbortSignal.timeout(5000) });
+                  socket.send(JSON.stringify({ id: 6, action: "read", body: { ...read, account: roots[1] } }));
+                  await closed;
+                } finally {
+                  socket.close();
+                }
+              }
+              await runBridge(pathJoin(dir, "ac.json"), false);
+              const page = await mailRequest(
+                local,
+                { signing: transport },
+                owner,
+                secondBox,
+                "read",
+                0,
+              );
+              assert.deepEqual(
+                page.items.map((x) => x.event),
+                [wire],
+              );
+              const { WebSocket } = await import("ws");
+              const phone = {
+                signing: device,
+                certificate: { signature: bytes(certificate, 64) },
+              };
+              const prove = (action, value) =>
+                mailProof(local, phone, owner, secondBox, action, value);
+              const contacts = async (body) =>
+                post("directory", await prove("directory", JSON.stringify(body)));
+              assert.equal((await contacts({ revision: 2, data: "sealed" })).status, 200);
+              assert.deepEqual(await (await contacts({ revision: 1, data: "stale" })).json(),
+                { revision: 2, data: "sealed" });
+              // Exercise the real native upgrade with a full signed watch set.
+              // The pre-existing mail in the final slot must wake the phone.
+              const watches = Array.from({ length: 2047 }, (_, i) =>
+                "4d544633" + (256 + i).toString(16).padStart(56, "0"));
+              watches.push(secondBox);
+              await assert.rejects(mailProof(
+                { ...local, inbox: async () => [...watches, "4d544633" + "bc".repeat(28)] },
+                phone, owner, old, "events", '{"subscribe":true}',
+              ), /Inbox watch capacity exceeded/);
+              const altered = await mailProof(
+                { ...local, inbox: async () => watches }, phone, owner, old,
+                "events", '{"subscribe":true}',
+              );
+              altered.watchFrame[0] ^= 1;
+              const invalid = new WebSocket(
+                localUrl.replace("http:", "ws:") + "/v1/events",
+                ["mt-mail-v2", Buffer.from(JSON.stringify(altered)).toString("base64url")],
+                { origin: "https://native.test" },
+              );
+              const leaked = [];
+              try {
+                invalid.once("open", () => invalid.send(altered.watchFrame));
+                invalid.on("message", data => leaked.push(String(data)));
+                await once(invalid, "close", { signal: AbortSignal.timeout(5000) });
+                assert.deepEqual(leaked, []);
+              } finally {
+                invalid.terminate();
+              }
+              const watchProof = await mailProof(
+                { ...local, inbox: async () => watches }, phone, owner, old,
+                "events", '{"subscribe":true}',
+              );
+              assert.match(watchProof.packet, /^inbox-v2\//);
+              assert.equal(watchProof.watchFrame.length, 2048 * 28);
+              const encoded = Buffer.from(JSON.stringify(watchProof)).toString("base64url");
+              assert.ok(encoded.length < 4096);
+              const watcher = new WebSocket(
+                localUrl.replace("http:", "ws:") + "/v1/events",
+                ["mt-mail-v2", encoded], { origin: "https://native.test" },
+              );
+              watcher.once("open", () => watcher.send(watchProof.watchFrame));
+              const received = [];
+              try {
+                await new Promise((resolve, reject) => {
+                  const timeout = setTimeout(() => reject(Error("Missing inbox catch-up")), 5000);
+                  watcher.on("error", reject);
+                  watcher.on("message", data => {
+                    received.push(String(data));
+                    if (received.length === 2) {
+                      clearTimeout(timeout);
+                      resolve();
+                    }
+                  });
+                });
+                assert.deepEqual(received, ["heartbeat-v1", "inbox/" + secondBox]);
+              } finally {
+                watcher.terminate();
+              }
+              const ticket = await prove("events", '{"subscribe":true}');
+              const client = new WebSocket(
+                localUrl.replace("http:", "ws:") + "/v1/events",
+                [
+                  "mt-mail-v2",
+                  Buffer.from(JSON.stringify(ticket)).toString("base64url"),
+                ],
+                { origin: "https://native.test" },
+              );
+              const frame = async () =>
+                String(
+                  (
+                    await once(client, "message", {
+                      signal: AbortSignal.timeout(5000),
+                    })
+                  )[0],
+                );
+              try {
+                assert.equal(await frame(), "heartbeat-v1");
+                assert.equal(client.protocol, "mt-mail-v2");
+                const rpc = async (id, action, body) => {
+                  const response = frame();
+                  client.send(JSON.stringify({ id, action, body }));
+                  const answer = JSON.parse(await response);
+                  assert.equal(answer.id, id);
+                  return answer;
+                };
+                if (publicProfile) {
+                  const write = await prove("directory", JSON.stringify({ revision: 3, data: "new sealed" }));
+                  assert.equal((await rpc(15, "directory", write)).status, 200);
+                  assert.equal((await rpc(16, "directory", write)).status, 403);
+                  const latest = await prove("directory", '{"revision":0}');
+                  assert.deepEqual((await rpc(17, "directory", latest)).value,
+                    { revision: 3, data: "new sealed" });
+                  assert.deepEqual(await (await contacts({ revision: 0 })).json(),
+                    { revision: 3, data: "new sealed" });
+                  const lease = await leasePacket(owner, Math.floor(Date.now()/1000)+14, undefined, secondBox);
+                  const renewal = await prove("presence", lease);
+                  assert.equal((await rpc(18, "presence", renewal)).status, 200);
+                  assert.equal((await rpc(19, "presence", renewal)).status, 403);
+                  const receive = (overrides) => prove("live", JSON.stringify({
+                    peer: "aa".repeat(32), visit: "bb".repeat(32),
+                    expires: Date.now() + 15000, listen: true, ...overrides,
+                  }));
+                  const permit = await receive();
+                  assert.equal((await post("live", permit)).status, 404);
+                  assert.equal((await rpc(10, "live", permit)).status, 200);
+                  assert.equal((await rpc(11, "live", permit)).status, 403);
+                  for (const invalid of [{ expires: Date.now() - 1 }, { peer: pub }, { extra: 1 }]) {
+                    assert.equal((await rpc(12, "live", await receive(invalid))).status, 400);
+                  }
+                  const unanswered = await receive({ listen: "answer" });
+                  assert.equal((await rpc(13, "live", unanswered)).status, 409);
+                  const uninvited = await receive({ listen: undefined, sealed: "aa" });
+                  assert.equal((await rpc(14, "live", uninvited)).status, 409);
+                }
+                const read = await prove("read", 0);
+                const result = await rpc(1, "read", read);
+                assert.equal(result.status, 200);
+                assert.equal(result.value.items[0].event, wire);
+                assert.equal((await rpc(2, "read", read)).status, 403);
+                const receipt = await rpc(
+                  3,
+                  "deposit",
+                  await prove("deposit", bytes(wire, wire.length / 2)),
+                );
+                assert.equal(receipt.status, 200);
+                assert.equal(receipt.value.id, wire.slice(0, 64));
+                originalReceipt = receipt.value;
+                const ended = once(client, "close", {
+                  signal: AbortSignal.timeout(5000),
+                });
+                client.send(
+                  JSON.stringify({
+                    id: 4,
+                    action: "read",
+                    body: { ...read, mailbox: old },
+                  }),
+                );
+                await ended;
+              } finally {
+                client.terminate();
+              }
+              const route = await transfer(
+                {
+                  account: owner,
+                  mailbox: secondBox,
+                  local,
+                  remote,
+                  discover: true,
+                  presence: true,
+                },
+                { signing: transport },
+                pathJoin(dir, "offset." + secondBox),
+                false,
+              );
+              // Drain the pre-restart envelope before measuring a live echo.
+              await route.round(bridgeWork("local"));
+              mailbox = secondBox;
+              const fresh = await signed("deposit", owner, {
+                certificate,
+                event: await makeEnvelope(),
+              });
+              assert.equal((await call("deposit", owner, fresh)).status, 201);
+              mailbox = old;
+              calls.length = 0;
+              await route.round(bridgeWork("mail"));
+              assert.deepEqual(
+                calls.filter((x) => /read|deposit|presence/.test(x)),
+                ["office.test/v1/read", "native.test/v1/deposit"],
+              );
+              calls.length = 0;
+              await route.round(bridgeWork("local"));
+              assert.deepEqual(
+                calls.filter((x) => /read|deposit|presence/.test(x)),
+                ["native.test/v1/read"],
+              );
+              calls.length = 0;
+              await route.round(bridgeWork("presence"));
+              assert.ok(!calls.some((x) => /read|deposit/.test(x)));
+              const answer = await makeEnvelope();
+              await mailRequest(
+                local,
+                { signing: transport },
+                owner,
+                mailbox,
+                "deposit",
+                Buffer.from(answer, "hex"),
+              );
+              const another = await signed("deposit", owner, {
+                certificate,
+                event: await makeEnvelope(),
+              });
+              assert.equal((await call("deposit", owner, another)).status, 201);
+              await runBridge(pathJoin(dir, "ac.json"), false);
+              const before = await mailRequest(
+                remote,
+                { signing: transport },
+                owner,
+                mailbox,
+                "read",
+                0,
+              );
+              assert.ok(!before.items.some((x) => x.event === answer));
+              const reply = await makeEnvelope();
+              await mailRequest(
+                local,
+                { signing: transport },
+                owner,
+                mailbox,
+                "deposit",
+                Buffer.from(reply, "hex"),
+              );
+              await runBridge(pathJoin(dir, "ac.json"), false);
+              const after = await mailRequest(
+                remote,
+                { signing: transport },
+                owner,
+                mailbox,
+                "read",
+                0,
+              );
+              assert.equal(
+                after.items.filter((x) => x.event === reply).length,
+                1,
+              );
+              const cursorFile = pathJoin(dir, "offset." + secondBox);
+              const cursorBeforeStop = JSON.parse(await readFile(cursorFile));
+              mailbox = secondBox;
+              const lateEvent = await makeEnvelope();
+              mailbox = old;
+              await mailRequest(
+                local,
+                { signing: transport },
+                owner,
+                secondBox,
+                "deposit",
+                Buffer.from(lateEvent, "hex"),
+              );
+              const admitted = Promise.withResolvers();
+              const release = Promise.withResolvers();
+              const watchStarted = Promise.withResolvers();
+              const stop = new AbortController();
+              const fetchOffice = globalThis.fetch;
+              const originalWebSocket = globalThis.WebSocket;
+              let watchStopped = false;
+              globalThis.WebSocket = class {
+                constructor() {
+                  watchStarted.resolve();
+                }
+                close() {
+                  watchStopped = true;
+                }
+              };
+              globalThis.fetch = async (url, init) => {
+                const parsed = new URL(url);
+                const receipt = await fetchOffice(url, init);
+                if (
+                  parsed.hostname === "office.test" &&
+                  parsed.pathname === "/v1/deposit" &&
+                  JSON.parse(init.body).event === lateEvent
+                ) {
+                  assert.equal(receipt.status, 201);
+                  admitted.resolve();
+                  await release.promise;
+                }
+                return receipt;
+              };
+              let retired = false;
+              const watching = runBridge(
+                pathJoin(dir, "ac.json"),
+                true,
+                stop.signal,
+              ).finally(() => {
+                retired = true;
+              });
+              // Hold the confirmed destination write after custody but before
+              // returning the receipt to the cursor owner.
+              try {
+                await Promise.race([
+                  Promise.all([admitted.promise, watchStarted.promise]),
+                  watching.then(() => assert.fail("Bridge retired before custody")),
+                  once(AbortSignal.timeout(12000), "abort")
+                    .then(() => assert.fail("Bridge did not reach held custody")),
+                ]);
+                stop.abort();
+                await new Promise((resolve) => setImmediate(resolve));
+                assert.equal(watchStopped, true);
+                assert.equal(retired, false);
+                await assert.rejects(
+                  runBridge(pathJoin(dir, "ac.json"), false),
+                  /bridge cursor writer lock/,
+                );
+              } finally {
+                stop.abort();
+                release.resolve();
+                try {
+                  await watching;
+                } finally {
+                  globalThis.fetch = fetchOffice;
+                  globalThis.WebSocket = originalWebSocket;
+                }
+              }
+              assert.deepEqual(JSON.parse(await readFile(cursorFile)), cursorBeforeStop);
+              await runBridge(pathJoin(dir, "ac.json"), false);
+              assert.ok(JSON.parse(await readFile(cursorFile)).outbound > cursorBeforeStop.outbound);
+              const recovered = await mailRequest(
+                remote,
+                { signing: transport },
+                owner,
+                secondBox,
+                "read",
+                0,
+              );
+              assert.equal(recovered.items.filter((x) => x.event === lateEvent).length, 1);
+              await call("revoke", owner, {}, true);
+              await runBridge(pathJoin(dir, "ac.json"), false);
+            } else {
+              // Read before retrying so a new deposit cannot hide lost custody.
+              const bridge = { signing: transport };
+              const read = () =>
+                mailRequest(local, bridge, owner, secondBox, "read", 0);
+              if (publicProfile) {
+                const inventory = await query(local);
+                assert.deepEqual(inventory.mailboxes.sort(), [old, secondBox].sort());
+                const exclusion = inventory.denied.find((entry) => entry.device === pub);
+                const officeKey = await crypto.subtle.importKey(
+                  "raw", bytes(identity.publicKey, 32), "Ed25519", false, ["verify"],
+                );
+                assert.ok(await crypto.subtle.verify(
+                  "Ed25519", officeKey, bytes(exclusion.signature, 64),
+                  text(["mesh-talk-office-deny-v1", owner, pub].join("\n")),
+                ));
+                const { socket, receive, rpc } = await openBridge(bridge);
+                try {
+                  assert.equal(await receive(), "heartbeat-v1");
+                  const proof = await mailProof(local, bridge, owner, control, "presence-bridge", '{"discover":true}');
+                  const reply = await rpc(1, "presence-bridge", proof);
+                  assert.deepEqual(reply.value.mailboxes.sort(), inventory.mailboxes);
+                  const page = await rpc(2, "read", await mailProof(local, bridge, owner, secondBox, "read", 0));
+                  assert.equal(page.value.items[0].event, wire);
+                } finally {
+                  socket.close();
+                }
+              }
+              const retained = await read();
+              assert.deepEqual(
+                retained.items
+                  .filter((item) => item.event === wire)
+                  .map((item) => item.cursor),
+                [originalReceipt.cursor],
+              );
+              const retry = await mailRequest(
+                local,
+                bridge,
+                owner,
+                secondBox,
+                "deposit",
+                Buffer.from(wire, "hex"),
+              );
+              assert.deepEqual(retry, originalReceipt);
+              assert.deepEqual(await read(), retained);
+            }
+            assert.equal((await denied()).status, 403);
+          } finally {
+            if (child.exitCode === null) child.kill();
+            await exited;
+          }
+        }
+        console.log(
+          "Passed account bridge, new mailbox, prior mail exclusion, reply and durable native denial",
+          publicProfile ? "with public custody" : "with LAN custody",
+        );
+      }
+    } finally {
+      globalThis.fetch = originalFetch;
+      await runtime.dispose();
+      await rm(dir, { recursive: true, force: true });
+      runtime = start();
+      assert.equal((await call("grant", owner, accountRule, true)).status, 200);
+      for (const account of roots.slice(0, 2))
+        assert.equal(
+          (await call("grant", account, { role: "bridge" }, true)).status,
+          200,
+        );
+    }
+    for (const box of [mailbox, secondBox]) {
+      const challenge = await call("challenge", owner, {
+        certificate,
+        mailbox: box,
+      });
+      assert.equal((await challenge.json()).accountAccess, true);
+      assert.equal(
+        (await call("challenge", owner, { mailbox: box })).status,
+        403,
+      );
+      assert.equal(
+        (
+          await call("challenge", owner, {
+            certificate,
+            mailbox: box,
+            device: "ff".repeat(32),
+          })
+        ).status,
+        403,
+      );
+    }
+    await runtime.dispose();
+    runtime = start();
+    const validRead = await signed("read", owner, { certificate, after: 0 });
+    assert.equal((await call("read", owner, validRead)).status, 200);
+    const otherRead = await signed("read", owner, {
+      certificate,
+      after: 0,
+      mailbox: secondBox,
+    });
+    assert.equal((await call("read", owner, otherRead)).status, 200);
+    const interrupted = await signed("read", owner, { certificate, after: 0 });
+    assert.equal((await call("revoke", owner, accountRule, true)).status, 200);
+    assert.equal((await call("read", owner, interrupted)).status, 403);
+    assert.equal(
+      (await call("challenge", owner, { certificate, mailbox: secondBox }))
+        .status,
+      403,
+    );
+    const bridge = { role: "bridge", device: "12".repeat(32) };
+    assert.equal((await call("grant", owner, bridge, true)).status, 200);
+    assert.equal((await call("challenge", owner, { certificate })).status, 403);
+    assert.equal(
+      (await call("grant", owner, { ...bridge, acceptPaired: true }, true))
+        .status,
+      200,
+    );
+    for (const invalid of [
+      {},
+      { certificate: "01".repeat(64) },
+      { certificate, mailbox: "4d544633" + "11".repeat(28) },
+      { certificate, device: "02".repeat(32) },
+    ])
+      assert.equal((await call("challenge", owner, invalid)).status, 403);
+    const readProof = await signed("read", owner, { certificate, after: 0 });
+    assert.equal((await call("read", owner, readProof)).status, 200);
+    const beforeRevoke = await signed("read", owner, {
+      certificate,
+      after: 0,
+    });
+    assert.equal(
+      (await call("revoke", owner, { device: bridge.device }, true)).status,
+      200,
+    );
+    assert.equal((await call("read", owner, beforeRevoke)).status, 403);
+    assert.equal(
+      (await call("grant", owner, { ...bridge, acceptPaired: true }, true))
+        .status,
+      200,
+    );
+    assert.equal((await call("grant", owner, accountRule, true)).status, 200);
+    assert.equal((await call("revoke", owner, {}, true)).status, 200);
+    assert.equal(
+      (await call("challenge", owner, { certificate, mailbox: secondBox }))
+        .status,
+      403,
+    );
+    assert.equal((await call("revoke", owner, accountRule, true)).status, 200);
+    await runtime.dispose();
+    // Exercise the real browser proof on the second configured origin.
+    const preview = "https://preview.example.org";
+    const published = "https://example.org";
+    runtime = start(preview + "," + published);
+    assert.equal((await call("challenge", owner, { certificate })).status, 403);
+    assert.equal(
+      (await call("grant", owner, { role: "device", certificate }, true))
+        .status,
+      200,
+    );
+    const directory = async (body) =>
+      call(
+        "directory",
+        owner,
+        await signed("directory", owner, {
+          certificate,
+          packet: JSON.stringify(body),
+        }),
+      );
+    assert.equal(
+      (await directory({ revision: 2, data: "sealed" })).status,
+      200,
+    );
+    assert.equal((await directory({ revision: 1, data: "old" })).status, 200);
+    assert.deepEqual(await (await directory({ revision: 0 })).json(), {
+      revision: 2,
+      data: "sealed",
+    });
+    assert.equal((await (await directory({ revision: 2 })).json()).data, null);
+    async function mobileProof(op, response) {
+      return signed("mobile", owner, {
+        certificate,
+        packet: JSON.stringify({ op, response }),
+      });
+    }
+    const browserMobile = (proof, site = published) =>
+      call("mobile", owner, proof, false, admin, site);
+    assert.equal((await call("mobile", owner, await mobileProof("status"))).status, 403);
+    assert.equal((await browserMobile(await mobileProof("status"), preview)).status, 200);
+    const mobileStatus = await mobileProof("status");
+    const status = await browserMobile(mobileStatus);
+    assert.equal(status.status, 200);
+    assert.deepEqual(await status.json(), {
+      version: 1,
+      passkeys: true,
+      pushKey: push ? pubKey : null,
+      id: null,
+      enabled: false,
+    });
+    assert.equal((await browserMobile(mobileStatus)).status, 403);
+    const register = await browserMobile(await mobileProof("register"));
+    assert.match((await register.json()).challenge, /^[a-zA-Z0-9_-]{43}$/);
+    assert.equal(
+      (await browserMobile(await mobileProof("register", {}))).status,
+      403,
+    );
+    assert.equal(
+      (await browserMobile(await mobileProof("subscribe"))).status,
+      400,
+    );
+    if (process.env.PWA_TEST_AUTHENTICATOR === "1") {
+      const { checkMobile } =
+        await import("../../scripts/validation/pwa-mobile.mjs");
+      await checkMobile(async (data, expected = 200) => {
+        const packet = JSON.stringify(data);
+        const result = await browserMobile(
+          await signed("mobile", owner, { packet, certificate }),
+        );
+        assert.equal(result.status, expected, data.op);
+        if (expected !== 200) return;
+        return result.json();
+      });
+    }
+    const now = Math.floor(Date.now() / 1000);
+    async function subscribe(
+      events = false,
+      also,
+      protocol = "mt-mail-v2",
+    ) {
+      const proof = {
+        account: owner,
+        device: pub,
+        mailbox,
+        also,
+        ...(await signed(events ? "events" : "presence-bridge", owner, {
+          packet: '{"subscribe":true}',
+        })),
+      };
+      return (origin = "https://example.org") =>
+        runtime.dispatchFetch(
+          "https://office.test/v1/" + (events ? "events" : "wake"),
+          {
+            headers: {
+              ...(events ? { Origin: origin } : {}),
+              Upgrade: "websocket",
+              "Sec-WebSocket-Protocol":
+                protocol +
+                ", " +
+                Buffer.from(JSON.stringify(proof)).toString("base64url"),
+            },
+          },
+        );
+    }
+    assert.equal((await (await subscribe())()).status, 403);
+    const phone = { device, pub };
+    device = await crypto.subtle.generateKey("Ed25519", false, [
+      "sign",
+      "verify",
+    ]);
+    pub = hex(
+      new Uint8Array(await crypto.subtle.exportKey("raw", device.publicKey)),
+    );
+    const listener = pub;
+    assert.equal(
+      (await call("grant", owner, { role: "bridge" }, true)).status,
+      200,
+    );
+    const sender = { device, pub };
+    ({ device, pub } = phone);
+    const original = mailbox;
+    mailbox = "4d544633" + "7a".repeat(28);
+    assert.equal(
+      (await call("grant", owner, { role: "device", certificate }, true))
+        .status,
+      200,
+    );
+    const extra = {
+      account: owner,
+      device: pub,
+      mailbox,
+      ...(await signed("events", owner, { packet: '{"subscribe":true}' })),
+    };
+    const other = await makeEnvelope();
+    mailbox = original;
+    assert.equal(
+      (await (await subscribe(true, [{ ...extra, device: listener }]))())
+        .status,
+      403,
+    );
+    assert.equal(
+      (await (await subscribe(true, [extra], "mt-wake-v1"))()).status,
+      403,
+    );
+    // Separate module instances model two independent foreground installations.
+    {
+      const before = globalThis.fetch;
+      const sessions = [];
+      globalThis.fetch = async (url, init) => {
+        assert.ok(["/v1/identity", "/v1/challenge"].includes(url.pathname));
+        return runtime.dispatchFetch(url.href, init);
+      };
+      try {
+        for (const name of ["caller", "callee"]) {
+          device = await crypto.subtle.generateKey("Ed25519", false, [
+            "sign",
+            "verify",
+          ]);
+          pub = hex(
+            new Uint8Array(
+              await crypto.subtle.exportKey("raw", device.publicKey),
+            ),
+          );
+          const certificate = hex(
+            new Uint8Array(
+              await crypto.subtle.sign(
+                "Ed25519",
+                nodeKeys.privateKey,
+                join(
+                  text("mesh-talk-device-cert-v1"),
+                  bytes(owner, 32),
+                  bytes(pub, 32),
+                ),
+              ),
+            ),
+          );
+          assert.equal(
+            (await call("grant", owner, { role: "device", certificate }, true))
+              .status,
+            200,
+          );
+          const api = await import(
+            "../../packages/web-protocol/office-request.js?" + name
+          );
+          const upgrade = await (await subscribe(true))();
+          assert.equal(upgrade.status, 101);
+          const socket = upgrade.webSocket;
+          const opened = once(socket, "message", {
+            signal: AbortSignal.timeout(5000),
+          });
+          socket.accept();
+          assert.equal((await opened)[0].data, "heartbeat-v1");
+          const controller = new AbortController();
+          const onFrame = api.attachOfficeSession(
+            remote,
+            { account: owner, device: pub, mailbox },
+            socket,
+            controller.signal,
+            () => controller.abort(),
+          );
+
+          sessions.push({
+            socket,
+            controller,
+            pub,
+            onFrame,
+            request: api.liveRequest.bind(
+              null,
+              remote,
+              { signing: device },
+              owner,
+              mailbox,
+            ),
+          });
+        }
+        const [a, b] = sessions;
+        const visit = "1c".repeat(32),
+          sealed = crypto.getRandomValues(new Uint8Array(128));
+        const expired = await signed("live", owner, {
+          packet: JSON.stringify({
+            peer: a.pub,
+            visit,
+            expires: Date.now() - 1,
+            listen: true,
+          }),
+        });
+        const refused = once(b.socket, "message", {
+          signal: AbortSignal.timeout(5000),
+        });
+        b.socket.send(
+          JSON.stringify({
+            id: 99,
+            action: "live",
+            body: { device: pub, account: owner, mailbox, ...expired },
+          }),
+        );
+        assert.equal(JSON.parse((await refused)[0].data).status, 400);
+        for (const { socket, onFrame } of sessions)
+          socket.addEventListener("message", ({ data }) => onFrame(data));
+        const delivered = Promise.withResolvers();
+        await assert.rejects(
+          a.request(b.pub, visit, sealed),
+          /route unavailable/,
+        );
+        await b.request(a.pub, visit, delivered.resolve);
+        await assert.rejects(
+          a.request(b.pub, "ef".repeat(32), sealed),
+          /route unavailable/,
+        );
+        await a.request(b.pub, visit, sealed);
+        const timeout = AbortSignal.timeout(5000);
+        timeout.addEventListener(
+          "abort",
+          () => delivered.reject(timeout.reason),
+          { once: true },
+        );
+        assert.deepEqual(await delivered.promise, sealed);
+        await assert.rejects(
+          a.request(b.pub, visit, sealed),
+          /route unavailable/,
+        );
+        assert.equal((await call("live", owner)).status, 404);
+        let received = false;
+        const nextVisit = "e1".repeat(32);
+        await b.request(a.pub, nextVisit, () => {
+          received = true;
+        });
+        await b.onFrame(
+          JSON.stringify({
+            live: {
+              device: a.pub,
+              account: owner,
+              mailbox,
+              nonce: "00".repeat(32),
+              signature: "00".repeat(64),
+              packet: JSON.stringify({
+                peer: b.pub,
+                visit: nextVisit,
+                expires: Date.now() + 10000,
+                sealed: hex(sealed),
+              }),
+            },
+          }),
+        );
+        assert.equal(b.controller.signal.aborted, true);
+        assert.equal(received, false);
+        const closed = once(a.socket, "close", {
+          signal: AbortSignal.timeout(5000),
+        });
+        assert.equal((await call("revoke", owner, {}, true)).status, 200);
+        assert.equal((await closed)[0].code, 1008);
+        a.controller.abort();
+        await assert.rejects(
+          a.request(b.pub, visit, sealed),
+          /No live office session/,
+        );
+      } finally {
+        for (const { socket, controller } of sessions) {
+          controller.abort();
+          socket.close();
+        }
+        globalThis.fetch = before;
+        ({ device, pub } = phone);
+      }
+    }
+    // The native client presents its device certificate on every scope.
+    // Rejected origins and missing credentials cannot consume the good grant.
+    const nativeProof = {
+      account: owner,
+      device: pub,
+      mailbox,
+      ...(await signed("events", owner, { packet: '{"subscribe":true}', certificate })),
+    };
+    const desktop = (proof, headers = {}) =>
+      runtime.dispatchFetch("https://office.test/v1/device-events", {
+        headers: {
+          ...headers,
+          Upgrade: "websocket",
+          "Sec-WebSocket-Protocol":
+            "mt-mail-v2, " + Buffer.from(JSON.stringify(proof)).toString("base64url"),
+        },
+      });
+    assert.equal((await desktop(nativeProof, { Origin: "https://example.org" })).status, 403);
+    assert.equal((await desktop({ ...nativeProof, certificate: undefined })).status, 403);
+    const nativeSession = await desktop(nativeProof);
+    assert.equal(nativeSession.status, 101);
+    const nativeHello = once(nativeSession.webSocket, "message", {
+      signal: AbortSignal.timeout(5000),
+    });
+    nativeSession.webSocket.accept();
+    assert.equal((await nativeHello)[0].data, "heartbeat-v1");
+    assert.equal((await desktop(nativeProof)).status, 403);
+    nativeSession.webSocket.close();
+    const combined = await (await subscribe(true, [extra]))();
+    assert.equal(combined.status, 101);
+    const combinedSocket = combined.webSocket;
+    const helloMulti = once(combinedSocket, "message", {
+      signal: AbortSignal.timeout(5000),
+    });
+    combinedSocket.accept();
+    assert.equal((await helloMulti)[0].data, "heartbeat-v1");
+    // A separate authorized writer must wake the correct additional mailbox.
+    mailbox = extra.mailbox;
+    ({ device, pub } = sender);
+    assert.equal(
+      (await call("grant", owner, { role: "bridge" }, true)).status,
+      200,
+    );
+    // A grant change closes existing subscriptions. Reauthorize the complete set.
+    ({ device, pub } = phone);
+    Object.assign(
+      extra,
+      await signed("events", owner, { packet: '{"subscribe":true}' }),
+    );
+    mailbox = original;
+    const renewed = await (await subscribe(true, [extra]))();
+    const second = renewed.webSocket;
+    const greetingMulti = once(second, "message", {
+      signal: AbortSignal.timeout(5000),
+    });
+    second.accept();
+    await greetingMulti;
+    const changedMulti = once(second, "message", {
+      signal: AbortSignal.timeout(5000),
+    });
+    mailbox = extra.mailbox;
+    ({ device, pub } = sender);
+    assert.equal(
+      (
+        await call(
+          "deposit",
+          owner,
+          await signed("deposit", owner, { event: other }),
+        )
+      ).status,
+      201,
+    );
+    assert.equal((await changedMulti)[0].data, "changed/1");
+    second.close();
+    mailbox = original;
+    ({ device, pub } = phone);
+    const listen = await subscribe(true);
+    assert.equal((await listen("https://other.test")).status, 403);
+    const events = await listen();
+    assert.equal(events.status, 101);
+    assert.equal((await listen()).status, 403);
+    const receiver = events.webSocket;
+    const greeting = once(receiver, "message", {
+      signal: AbortSignal.timeout(5000),
+    });
+    receiver.accept();
+    assert.equal((await greeting)[0].data, "heartbeat-v1");
+    const notification = once(receiver, "message", {
+      signal: AbortSignal.timeout(5000),
+    });
+    ({ device, pub } = sender);
+    assert.equal(
+      (await call("deposit", owner, await signed("deposit", owner, { event })))
+        .status,
+      201,
+    );
+    assert.equal((await notification)[0].data, "changed");
+    ({ device, pub } = phone);
+    {
+      const duplex = await (await subscribe(true, undefined, "mt-mail-v2"))();
+      assert.equal(duplex.status, 101);
+      assert.equal(duplex.headers.get("Sec-WebSocket-Protocol"), "mt-mail-v2");
+      const live = duplex.webSocket;
+      const receive = () =>
+        once(live, "message", { signal: AbortSignal.timeout(5000) });
+      const opened = receive();
+      live.accept();
+      assert.equal((await opened)[0].data, "heartbeat-v1");
+      const request = async (id, action, proof) => {
+        const reply = receive();
+        live.send(
+          JSON.stringify({
+            id,
+            action,
+            body: { account: owner, device: pub, mailbox, ...proof },
+          }),
+        );
+        const result = JSON.parse((await reply)[0].data);
+        assert.equal(result.id, id);
+        return result;
+      };
+      const pageProof = await signed("read", owner, { after: 0 });
+      const page = await request(1, "read", pageProof);
+      assert.equal(page.status, 200);
+      assert.ok(page.value.items.length);
+      assert.equal((await request(2, "read", pageProof)).status, 403);
+      const duplicate = await request(
+        3,
+        "deposit",
+        await signed("deposit", owner, { event }),
+      );
+      assert.equal(duplicate.status, 200);
+      assert.equal(duplicate.value.id, event.slice(0, 64));
+      assert.ok(
+        await crypto.subtle.verify(
+          "Ed25519",
+          nodeKeys.publicKey,
+          bytes(duplicate.value.signature, 64),
+          text(
+            [
+              "mesh-talk-public-office-custody-v1",
+              owner,
+              mailbox,
+              duplicate.value.id,
+              duplicate.value.cursor,
+              duplicate.value.expires,
+            ].join("\n"),
+          ),
+        ),
+      );
+      // Drive the same client request path as the foreground PWA. HTTPS
+      // remains available for discovery and nonces only during this exchange.
+      const { attachOfficeSession } =
+        await import("../../packages/web-protocol/office-request.js");
+      const controller = new AbortController();
+      const onReply = attachOfficeSession(
+        remote,
+        { account: owner, device: pub, mailbox },
+        live,
+        controller.signal,
+        () => controller.abort(),
+      );
+      const deliver = ({ data }) => onReply(data);
+      live.addEventListener("message", deliver);
+      globalThis.fetch = async (url, init) => {
+        assert.ok(["/v1/identity", "/v1/challenge"].includes(url.pathname));
+        return runtime.dispatchFetch(url.href, init);
+      };
+      try {
+        const reader = { signing: device };
+        const exchange = (action, packet) => mailRequest(
+          { ...remote, signal: AbortSignal.timeout(4500) },
+          reader, owner, mailbox, action, packet,
+        );
+        assert.equal((await exchange("directory", '{"revision":3,"data":"socket"}')).revision, 3);
+        assert.deepEqual(await exchange("directory", '{"revision":0}'),
+          { revision: 3, data: "socket" });
+        const lease = await leasePacket(owner, Math.floor(Date.now()/1000)+10);
+        assert.deepEqual(await exchange("presence", lease), {});
+        const expired = await leasePacket(owner, now - 1);
+        await assert.rejects(exchange("presence", expired), { status: 403 });
+        const rows = await mailRequest(
+          remote,
+          reader,
+          owner,
+          mailbox,
+          "read",
+          0,
+        );
+        assert.ok(rows.items.length);
+        const receipt = await mailRequest(
+          remote,
+          reader,
+          owner,
+          mailbox,
+          "deposit",
+          bytes(event, event.length / 2),
+        );
+        assert.equal(receipt.id, duplicate.value.id);
+        live.removeEventListener("message", deliver);
+        const discarded = receive();
+        const pending = mailRequest(remote, reader, owner, mailbox, "read", 0);
+        await discarded;
+        controller.abort();
+        await assert.rejects(pending, /Cannot verify HTTPS/);
+      } finally {
+        controller.abort();
+        globalThis.fetch = originalFetch;
+      }
+      const denied = once(live, "close", { signal: AbortSignal.timeout(5000) });
+      live.send(
+        JSON.stringify({
+          id: 4,
+          action: "read",
+          body: { account: owner, device: pub, mailbox: extra.mailbox },
+        }),
+      );
+      assert.equal((await denied)[0].code, 1008);
+      live.close();
+    }
+    ({ device, pub } = sender);
+    const revokePhone = once(receiver, "close", {
+      signal: AbortSignal.timeout(20000),
+    });
+    assert.equal(
+      (await (await subscribe(false, undefined, "mt-wake-v1"))()).status,
+      403,
+    );
+    const connect = await subscribe(false, undefined, "mt-mail-v2");
+    const upgraded = await connect();
+    assert.equal(upgraded.status, 101);
+    const socket = upgraded.webSocket;
+    const hello = once(socket, "message", {
+      signal: AbortSignal.timeout(5000),
+    });
+    socket.accept();
+    assert.equal((await hello)[0].data, "heartbeat-v1");
+    const pong = once(socket, "message", { signal: AbortSignal.timeout(5000) });
+    socket.send("ping");
+    assert.equal((await pong)[0].data, "pong");
+    assert.equal(upgraded.headers.get("Sec-WebSocket-Protocol"), "mt-mail-v2");
+    const bridgeProof = await signed("read", owner, { after: 0 });
+    const bridgeRead = async (id) => {
+      const answer = once(socket, "message", {
+        signal: AbortSignal.timeout(5000),
+      });
+      socket.send(
+        JSON.stringify({
+          id,
+          action: "read",
+          body: { account: owner, device: pub, mailbox, ...bridgeProof },
+        }),
+      );
+      const reply = JSON.parse((await answer)[0].data);
+      assert.equal(reply.id, id);
+      return reply;
+    };
+    assert.ok((await bridgeRead(1)).value.items.length);
+    assert.equal((await bridgeRead(2)).status, 403);
+    const changed = once(socket, "message", {
+      signal: AbortSignal.timeout(5000),
+    });
+    assert.equal((await connect()).status, 403);
+    ({ device, pub } = phone);
+    const valid = await announce(owner, now + 15);
+    assert.equal((await call("presence", owner, valid)).status, 200);
+    assert.equal((await call("presence", owner, valid)).status, 403);
+    assert.equal((await changed)[0].data, "changed");
+    const closed = once(socket, "close", {
+      signal: AbortSignal.timeout(20000),
+    });
+    assert.equal(
+      (await call("revoke", owner, { device: listener }, true)).status,
+      200,
+    );
+    assert.equal((await closed)[0].code, 1008);
+    assert.equal((await revokePhone)[0].code, 1008);
+    receiver.close();
+    socket.close();
+    for (const invalid of [
+      await announce(owner, now - 1),
+      await announce(owner, now + 60),
+      await announce(owner, now + 14, "00".repeat(64)),
+    ])
+      assert.equal((await call("presence", owner, invalid)).status, 403);
+    assert.equal(
+      (
+        await call(
+          "presence-bridge",
+          owner,
+          await signed("presence-bridge", owner, { packet: "{}" }),
+        )
+      ).status,
+      403,
+    );
+    assert.equal(
+      (await call("presence", roots[0], await announce(roots[0], now + 14)))
+        .status,
+      403,
+    );
+    const proof = await signed("deposit", roots[0], { event });
+    const first = await call("deposit", roots[0], proof);
+    assert.equal(first.status, 201);
+    const receipt = await first.json();
+    assert.equal(receipt.id, event.slice(0, 64));
+    assert.equal((await call("deposit", roots[0], proof)).status, 403);
+    await runtime.dispose();
+    runtime = start();
+    const again = await call(
+      "deposit",
+      roots[0],
+      await signed("deposit", roots[0], { event }),
+    );
+    assert.deepEqual(await again.json(), receipt);
+    const read = async (account) =>
+      (
+        await call("read", account, await signed("read", account, { after: 0 }))
+      ).json();
+    assert.deepEqual((await read(roots[0])).items, [
+      { cursor: receipt.cursor, id: receipt.id, event },
+    ]);
+    assert.deepEqual((await read(roots[1])).items, []);
+    const page = async (after) => {
+      const proof = await signed("read", roots[0], { after });
+      return (await call("read", roots[0], proof)).json();
+    };
+    const ids = [receipt.id];
+    for (let i = 0; i < 9; i++) {
+      const event = await makeEnvelope();
+      const added = await call(
+        "deposit",
+        roots[0],
+        await signed("deposit", roots[0], { event }),
+      );
+      assert.equal(added.status, 201);
+      ids.push((await added.json()).id);
+    }
+    const batch = await page(0);
+    assert.deepEqual(
+      batch.items.map((x) => x.id),
+      ids.slice(0, 8),
+    );
+    assert.equal(batch.more, true);
+    const rest = await page(batch.items.at(-1).cursor);
+    assert.deepEqual(
+      rest.items.map((x) => x.id),
+      ids.slice(8),
+    );
+    assert.equal(rest.more, false);
+    {
+      const readProof = await signed("read", roots[0], { after: 0 });
+      assert.equal(
+        (await call("read", roots[0], { ...readProof, after: 1 })).status,
+        403,
+      );
+      assert.equal(
+        (await call("read", roots[0], { ...readProof, batch: true })).status,
+        400,
+      );
+    }
+    const beforeLarge = rest.items.at(-1).cursor;
+    for (let i = 0; i < 2; i++) {
+      const event = await makeEnvelope(32768 + 28);
+      assert.equal(
+        (
+          await call(
+            "deposit",
+            roots[0],
+            await signed("deposit", roots[0], { event }),
+          )
+        ).status,
+        201,
+      );
+    }
+    const large = await page(beforeLarge);
+    assert.equal(large.items.length, 1);
+    assert.equal(large.more, true);
+    assert.equal((await page(large.items[0].cursor)).more, false);
+    const pending = await signed("read", roots[0], { after: 0 });
+    assert.equal((await call("disable", roots[0], {}, true)).status, 200);
+    assert.equal((await call("read", roots[0], pending)).status, 403);
+    assert.equal(
+      (
+        await call(
+          "deposit",
+          roots[1],
+          await signed("deposit", roots[1], { event }),
+        )
+      ).status,
+      201,
+    );
+    const stale = await signed("read", roots[1], { after: 0 });
+    assert.equal((await call("revoke", roots[1], {}, true)).status, 200);
+    assert.equal((await call("read", roots[1], stale)).status, 403);
+
+    const [rowAccount, byteAccount] = roots.slice(2);
+    const largeSize = 61440 + 28;
+    const largeCount = Math.floor((4 * 1024 * 1024) / (largeSize + 212));
+    await checkQuota(rowAccount, 540, 256);
+    await checkQuota(byteAccount, largeSize, largeCount);
+
+    const nodeDir = await mkdtemp(pathJoin(dir, "quota-"));
+    await writeFile(
+      pathJoin(nodeDir, "settings.json"),
+      JSON.stringify({
+        ADMIN_TOKEN_HASH: hash,
+        NODE_SIGNING_PKCS8: nodePkcs8,
+        ACCOUNT_KEYS: [rowAccount, byteAccount].join(","),
+        PWA_ORIGIN: "https://example.org",
+      }),
+      { mode: 0o600 },
+    );
+    const worker = runtime;
+    try {
+      let byteQuota;
+      await withNodeOffice(nodeDir, async (node) => {
+        runtime = node;
+        await checkQuota(rowAccount, 540, 256);
+        byteQuota = await checkQuota(byteAccount, largeSize, largeCount);
+        await assert.rejects(
+          withNodeOffice(nodeDir, async () => {
+            assert.fail("A second process opened the active office directory");
+          }),
+          /Node office exited before listening/,
+        );
+        const { WebSocket } = await import("ws");
+        const receive = async (socket) =>
+          String((await once(socket, "message", {
+            signal: AbortSignal.timeout(5000),
+          }))[0]);
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const proof = {
+            account: byteAccount,
+            device: pub,
+            mailbox,
+            ...(await signed("presence-bridge", byteAccount, {
+              packet: '{"subscribe":true}',
+            })),
+          };
+          const socket = new WebSocket(node.socketOrigin + "/v1/wake", [
+            "mt-mail-v2",
+            Buffer.from(JSON.stringify(proof)).toString("base64url"),
+          ]);
+          try {
+            assert.equal(await receive(socket), "heartbeat-v1");
+            const pong = receive(socket);
+            socket.send("ping");
+            assert.equal(await pong, "pong");
+            const body = {
+              account: byteAccount,
+              device: pub,
+              mailbox,
+              ...(await signed("read", byteAccount, { after: 0 })),
+            };
+            const reply = receive(socket);
+            socket.send(JSON.stringify({ id: 1, action: "read", body }));
+            const result = JSON.parse(await reply);
+            assert.equal(result.id, 1);
+            assert.equal(result.status, 200);
+            assert.equal(result.value.items[0].id, byteQuota.firstReceipt.id);
+          } finally {
+            const closed = once(socket, "close", {
+              signal: AbortSignal.timeout(5000),
+            });
+            socket.terminate();
+            await closed;
+          }
+        }
+        await node.stop("SIGKILL");
+      });
+
+      // Move one real stored envelope past its expiry while the only
+      // writer is stopped. Reopen through the ordinary request path.
+      const { DatabaseSync } = await import("node:sqlite");
+      const database = new DatabaseSync(
+        pathJoin(nodeDir, "host", byteAccount + ".sqlite"),
+      );
+      try {
+        const { changes } = database
+          .prepare("UPDATE mail SET expires=? WHERE id=?")
+          .run(Date.now() - 1, byteQuota.firstReceipt.id);
+        assert.equal(changes, 1);
+      } finally {
+        database.close();
+      }
+      await withNodeOffice(nodeDir, async (node) => {
+        runtime = node;
+        const read = await call(
+          "read",
+          byteAccount,
+          await signed("read", byteAccount, { after: 0 }),
+        );
+        assert.equal(read.status, 200);
+        const { items } = await read.json();
+        assert.equal(items.length, 1);
+        assert.ok(items[0].cursor > byteQuota.firstReceipt.cursor);
+        const accepted = await deposit(
+          byteAccount,
+          byteQuota.rejected,
+          201,
+        );
+        assert.ok(accepted.cursor > byteQuota.lastReceipt.cursor);
+        assert.equal(accepted.id, byteQuota.rejected.slice(0, 64));
+      });
+    } finally {
+      runtime = worker;
+    }
+  } finally {
+    await runtime.dispose();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("Node office discards a saturated socket without queuing another frame", () => {
+  const sent = [];
+  const socket = {
+    readyState: 1,
+    bufferedAmount: 512 * 1024 - 13,
+    send(message) {
+      sent.push(message);
+      this.bufferedAmount += Buffer.byteLength(message) + 10;
+    },
+    terminate() {
+      this.readyState = 3;
+    },
+  };
+  sendNodeOfficeFrame(socket, "邮");
+  assert.equal(socket.bufferedAmount, 512 * 1024);
+  sendNodeOfficeFrame(socket, "changed");
+  sendNodeOfficeFrame(socket, "pong");
+  assert.equal(socket.readyState, 3);
+  assert.deepEqual(sent, ["邮"]);
+
+  const healthy = { ...socket, readyState: 1, bufferedAmount: 0 };
+  sendNodeOfficeFrame(healthy, "changed");
+  assert.equal(healthy.readyState, 1);
+  assert.deepEqual(sent, ["邮", "changed"]);
+});
+
+test("bridge wake hints reconcile and coalesce both directions", async () => {
+  const socket = {};
+  const received = [];
+  const id = "4d544633" + "12".repeat(28);
+  const done = watchSocket(
+    socket,
+    (box, kind) => received.push([box, bridgeWork(kind)]),
+    () => {},
+  );
+  socket.onopen();
+  for (const hint of ["mail", "presence", "local", "changed"]) {
+    socket.onmessage({ data: hint + "/" + id });
+  }
+  socket.onmessage({ data: "mail/" + id + "0" });
+  socket.onclose({ code: 1006 });
+  await done;
+  const all = bridgeWork("local") | bridgeWork("mail") | bridgeWork("presence");
+  assert.deepEqual(received, [
+    [undefined, all],
+    [id, bridgeWork("mail")],
+    [id, bridgeWork("presence")],
+    [id, all],
+  ]);
+});
+
+test("idle bridge detects silent proxy loss and never treats pong as mail", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const frames = [];
+  let wakes = 0;
+  const socket = {
+    send: (value) => frames.push(value),
+    close: () => frames.push("closed"),
+  };
+  const listen = () =>
+    watchSocket(
+      socket,
+      () => wakes++,
+      () => {},
+    );
+  const first = listen();
+  socket.onopen();
+  t.mock.timers.tick(60000);
+  assert.deepEqual(frames, []);
+  socket.onmessage({ data: "heartbeat-v1" });
+  t.mock.timers.tick(25000);
+  assert.deepEqual(frames, ["ping"]);
+  socket.onmessage({ data: "pong" });
+  assert.equal(wakes, 1);
+  t.mock.timers.tick(24000);
+  socket.onmessage({ data: "changed" });
+  t.mock.timers.tick(2000);
+  assert.equal(frames.length, 1);
+  t.mock.timers.tick(23000);
+  t.mock.timers.tick(10000);
+  await assert.rejects(first, /timeout/);
+  assert.deepEqual(frames, ["ping", "ping", "closed"]);
+  const second = listen();
+  socket.onopen();
+  assert.equal(wakes, 3);
+  socket.onmessage({ data: "heartbeat-v1" });
+  socket.onclose({ code: 1008 });
+  await assert.rejects(second, { status: 403 });
+  t.mock.timers.tick(60000);
+  assert.equal(frames.length, 3);
+});
+
+test("bridge shutdown retires the socket and rejects late wake hints", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const frames = [];
+  const socket = {
+    send: (value) => frames.push(value),
+    close: () => frames.push("closed"),
+  };
+  const stop = new AbortController();
+  let wakes = 0;
+  const done = watchSocket(socket, () => wakes++, () => {}, undefined, stop.signal);
+  socket.onopen();
+  socket.onmessage({ data: "heartbeat-v1" });
+  const lateMessage = socket.onmessage;
+  stop.abort();
+  await done;
+  lateMessage({ data: "changed" });
+  t.mock.timers.tick(60000);
+  assert.equal(wakes, 1);
+  assert.deepEqual(frames, ["closed"]);
+});
+
+for (const role of ["bridge", "account-bridge"]) {
+  test(`phone promotion to ${role} retires only the affected live and mobile authority`, async (t) => {
+    const storage = openOfficeStorage(":memory:");
+    t.after(() => storage.close());
+    const { sql } = storage;
+    const account = "11".repeat(32), device = "22".repeat(32), peer = "33".repeat(32);
+    const mailbox = "4d544633" + "44".repeat(28);
+    const other = "4d544633" + "55".repeat(28);
+    const scoped = role === "bridge";
+    const sockets = [];
+    function socket(...tags) {
+      const client = {
+        tags: ["device/" + device, ...tags],
+        readyState: 1,
+        close() { this.readyState = 2; },
+      };
+      sockets.push(client);
+      return client;
+    }
+    const Account = accountClass(class {
+      constructor(ctx) { this.ctx = ctx; }
+    }, checks);
+    const office = new Account({
+      storage,
+      getWebSockets: (tag) => sockets.filter((s) => s.tags.includes(tag)),
+      getTags: (s) => s.tags,
+    }, {});
+    const promote = () => office.handle("grant", {
+      account, role, device, ...(scoped ? { mailbox } : {}),
+    });
+    assert.equal((await office.handle("grant", { account, role: "account" }))[0], 200);
+    const inventory = socket("inventory");
+    const phone = socket("phone", "mail/" + mailbox);
+    const otherPhone = socket("phone", "mail/" + other);
+    const frame = { visit: "66".repeat(32), expires: Date.now() + 20000 };
+    const offer = (target, box) => office.forwardLive(target, {
+      account, device, mailbox: box,
+      packet: JSON.stringify({ ...frame, peer, listen: "offer" }),
+    })[0];
+    const answer = (box) => office.forwardLive({ readyState: 1 }, {
+      account, device: peer, mailbox: box,
+      packet: JSON.stringify({ ...frame, peer: device, listen: "answer" }),
+    })[0];
+    assert.equal(offer(phone, mailbox), 200);
+    assert.equal(offer(otherPhone, other), 200);
+    const alert = (key, box) => sql.exec(
+      "INSERT INTO alerts VALUES(?,?,?,?,1,0,?)", key, box, "{}", "ab".repeat(16), crypto.randomUUID(),
+    );
+    const ceremony = (key, box) => sql.exec(
+      "INSERT INTO ceremony VALUES(?,?,?,?,?)", key, box, "register", crypto.randomUUID(), Date.now() + 60000,
+    );
+    alert(device, mailbox);
+    alert(device, other);
+    alert(peer, mailbox);
+    ceremony(device, mailbox);
+    ceremony(peer, mailbox);
+    const has = (table, key, box) => sql.exec(
+      "SELECT 1 FROM " + table + " WHERE device=? AND mailbox=?", key, box,
+    ).toArray().length === 1;
+    const capabilities = async (box) => {
+      const [status, result] = await office.handle("challenge", { account, device, mailbox: box });
+      assert.equal(status, 200);
+      return [result.live, result.accountAccess];
+    };
+    // An existing device grant must not override a subsequent bridge grant.
+    for (const box of [mailbox, other]) {
+      sql.exec("INSERT INTO grants VALUES(?,?)", device, box);
+      assert.deepEqual(await capabilities(box), [1, true]);
+    }
+    assert.equal((await promote())[0], 200);
+    assert.deepEqual({
+      capability: await capabilities(mailbox),
+      invitation: answer(mailbox),
+      permit: office.live.has(phone),
+      alert: has("alerts", device, mailbox),
+      ceremony: has("ceremony", device, mailbox),
+    }, { capability: [0, false], invitation: 409, permit: false, alert: false, ceremony: false });
+    // Replaying an existing grant also repairs rows retained by an older host.
+    alert(device, mailbox);
+    ceremony(device, scoped ? other : mailbox);
+    assert.equal((await promote())[0], 200);
+    assert.equal(has("alerts", device, mailbox), false);
+    assert.equal(has("alerts", device, other), scoped);
+    assert.equal(has("ceremony", device, scoped ? other : mailbox), scoped);
+    assert.equal(has("alerts", peer, mailbox), true);
+    assert.equal(has("ceremony", peer, mailbox), true);
+    assert.equal(inventory.readyState, 1);
+    assert.equal(answer(other), scoped ? 200 : 409);
+    assert.deepEqual(await capabilities(other), scoped ? [1, true] : [0, false]);
+  });
+}
+
+test("bridge notifications coalesce, encrypt, retry, expire and revoke", async (t) => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { setup, enqueue, mobile, drain, clear } = await import("./mobile.mjs");
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  const sql = {
+    exec(q, ...params) {
+      if (!params.length && q.includes(";")) return db.exec(q);
+      const rows = db.prepare(q).all(...params);
+      return { toArray: () => rows };
+    },
+  };
+  setup(sql);
+  db.exec(
+    "CREATE TABLE settings(disabled INTEGER);CREATE TABLE bridges(device TEXT,mailbox TEXT);INSERT INTO bridges VALUES('bridge','box')",
+  );
+  const ctx = {
+    storage: {
+      sql,
+      getAlarm: async () => null,
+      setAlarm: async () => {},
+      transactionSync: (fn) => fn(),
+    },
+  };
+  const pair = async () => {
+    const keys = await crypto.subtle.generateKey(
+      { name: "ECDSA", namedCurve: "P-256" },
+      true,
+      ["sign", "verify"],
+    );
+    return {
+      publicKey: Buffer.from(
+        await crypto.subtle.exportKey("raw", keys.publicKey),
+      ).toString("base64url"),
+      privateKey: (await crypto.subtle.exportKey("jwk", keys.privateKey)).d,
+    };
+  };
+  const vapid = await pair();
+  const env = {
+    PWA_ORIGIN: "https://example.org",
+    VAPID_PRIVATE_KEY: vapid.privateKey,
+    VAPID_PUBLIC_KEY: vapid.publicKey,
+    VAPID_SUBJECT: "https://example.org",
+  };
+  const b = { device: "phone", mailbox: "box" };
+  const p = {
+    op: "subscribe",
+    token: "ab".repeat(16),
+    subscription: {
+      endpoint: "https://localhost/test",
+      keys: {
+        auth: Buffer.alloc(16).toString("base64url"),
+        p256dh: (await pair()).publicKey,
+      },
+    },
+  };
+  const request = (op, extra = {}) => mobile(ctx, env, b, { op, ...extra }, () => true, checks);
+  assert.equal((await request("unsubscribe", { response: {} }))[0], 403);
+  assert.equal((await request("test", { response: {} }))[0], 403);
+  assert.equal((await request("remove"))[0], 409);
+  const second = "https://second.example.org";
+  const both = { ...env, PWA_ORIGIN: env.PWA_ORIGIN + "," + second };
+  const from = (origin, data) => mobile(ctx, both, b, data, () => true, checks, origin);
+  assert.equal((await from(null, { op: "register" }))[0], 403);
+  assert.equal((await from(second, { op: "register" }))[0], 200);
+  const answer = { op: "register", response: {} };
+  assert.equal((await from(env.PWA_ORIGIN, answer))[0], 403);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ceremony").get().n, 1);
+  assert.equal((await from(second, answer))[0], 403);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ceremony").get().n, 0);
+  db.prepare("INSERT INTO passkey VALUES(?,?)").run(b.device, JSON.stringify({ id: "other", origin: second }));
+  assert.equal((await from(env.PWA_ORIGIN, { op: "status" }))[0], 403);
+  assert.equal((await from(second, { op: "status" }))[1].id, "other");
+  db.exec("DELETE FROM passkey");
+  const [, initial] = await request("register");
+  assert.ok(initial.challenge);
+  const fill = db.prepare("INSERT INTO ceremony VALUES(?,?,?,?,?)");
+  for (let i = 1; i < 256; ++i)
+    fill.run("other-" + i, "box", "register", "pending", Date.now() + 120000);
+  const [replacementStatus, replaced] = await request("register");
+  assert.equal(replacementStatus, 200);
+  assert.notEqual(replaced.challenge, initial.challenge);
+  assert.equal((await mobile(ctx, env, { ...b, device: "new" }, { op: "register" }, () => true, checks))[0], 429);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM ceremony").get().n, 256);
+  db.exec("DELETE FROM ceremony");
+  const call = () => mobile(ctx, env, b, p, () => true, checks);
+  assert.equal((await call())[0], 400);
+  p.subscription.endpoint = "https://web.push.apple.com/fake#";
+  assert.equal((await call())[0], 400);
+  p.subscription.endpoint = "https://web.push.apple.com/fake";
+  const validPoint = p.subscription.keys.p256dh;
+  p.subscription.keys.p256dh = Buffer.from([4, ...new Uint8Array(64)]).toString("base64url");
+  assert.equal((await call())[0], 400);
+  p.subscription.keys.p256dh = validPoint;
+  assert.equal((await mobile(ctx, env, b, p, () => false, checks))[0], 403);
+  assert.equal((await call())[0], 200);
+  const unavailable = await mobile(ctx, { PWA_ORIGIN: env.PWA_ORIGIN }, b, { op: "status" }, () => true, checks);
+  assert.equal(unavailable[1].enabled, false);
+  const get = () => db.prepare("SELECT * FROM alerts").get();
+  const expected = structuredClone(p.subscription);
+  p.subscription.extra = "x".repeat(9000);
+  p.subscription.keys.extra = "unused";
+  assert.equal((await call())[0], 200);
+  assert.deepEqual(JSON.parse(get().subscription), { ...expected, origin: env.PWA_ORIGIN });
+  for (const op of ["status", "unsubscribe", "test", "register"]) {
+    assert.equal((await from(second, { op }))[0], 403);
+  }
+  assert.equal((await from(second, p))[0], 403);
+  assert.equal((await from(env.PWA_ORIGIN, { op: "status" }))[1].enabled, true);
+  db.prepare("INSERT INTO passkey VALUES(?,?)").run(b.device, '{"id":"credential"}');
+  assert.equal((await request("status"))[0], 403);
+  assert.equal((await from(env.PWA_ORIGIN, { op: "status" }))[0], 403);
+  db.prepare("UPDATE passkey SET credential=? WHERE device=?").run(
+    JSON.stringify({ id: "credential", origin: env.PWA_ORIGIN }), b.device,
+  );
+  assert.ok((await call())[1].challenge);
+  const bound = () => db.prepare("SELECT op FROM ceremony WHERE device=?").get(b.device)?.op;
+  const { endpoint, keys } = expected;
+  assert.deepEqual(JSON.parse(bound()), [env.PWA_ORIGIN, JSON.stringify([p.op, p.token, endpoint, keys.auth, keys.p256dh])]);
+  const proof = { ...p, response: {} };
+  assert.equal((await request("subscribe", { ...proof, token: "cd".repeat(16) }))[0], 403);
+  assert.ok(bound());
+  // Extra fields do not bind the assertion. A matching but invalid proof consumes it.
+  assert.equal((await request("subscribe", { ...proof, subscription: expected }))[0], 403);
+  assert.equal(bound(), undefined);
+  db.exec("DELETE FROM passkey");
+  enqueue(sql, b);
+  assert.equal(get().due, null);
+  const bridge = { ...b, device: "bridge" };
+  enqueue(sql, bridge);
+  const due = get().due;
+  enqueue(sql, bridge);
+  assert.equal(get().due, due);
+  let status = 503;
+  const send = t.mock.method(
+    globalThis,
+    "fetch",
+    async () => new Response(null, { status }),
+  );
+  const run = async () => {
+    db.exec("UPDATE alerts SET due=0");
+    await drain(ctx, env, checks);
+  };
+  await run();
+  assert.equal(send.mock.callCount(), 1);
+  const { body, headers, redirect } = send.mock.calls[0].arguments[1];
+  assert.equal(body.byteLength, 4096);
+  assert.equal(redirect, "error");
+  assert.match(headers.authorization, /^vapid /);
+  assert.equal(get().attempts, 1);
+  status = 201;
+  await run();
+  assert.equal(get().due, null);
+  status = 410;
+  await run();
+  assert.equal(get(), undefined);
+  await call();
+  enqueue(sql, bridge);
+  clear(sql, "phone");
+  await run();
+  assert.equal(send.mock.callCount(), 3);
+
+  await call();
+  assert.equal((await mobile(ctx, env, b, { op: "test" }, () => true, checks))[0], 200);
+  assert.equal(get().attempts, -1);
+  status = 503;
+  for (const delay of [5000, 10000, 20000, 40000, 0]) {
+    const before = Date.now();
+    await run();
+    if (delay) {
+      assert.ok(get().due >= before + delay);
+      assert.ok(get().due <= Date.now() + delay);
+    } else assert.equal(get().due, null);
+  }
+  assert.equal(get().attempts, 5);
+  const sent = send.mock.callCount();
+  db.prepare("UPDATE alerts SET subscription=?").run(JSON.stringify(expected));
+  assert.equal((await request("status"))[0], 403);
+  assert.equal((await from(env.PWA_ORIGIN, { op: "unsubscribe" }))[0], 403);
+  await run();
+  assert.equal(send.mock.callCount(), sent);
+  assert.equal(get(), undefined);
+});
+
+test("phone message details keep receipt clocks separate and skip missing times", async () => {
+  const { describeTimes } = await import("../../pwa/src/chat-tools.ts");
+  const en = (label) => label;
+  const sent = describeTimes({ clock: 1000, confirmedAt: 62000, receiptAt: 65000 }, en);
+  assert.match(sent, /Recipient device confirmed/);
+  assert.match(sent, /Receipt delay/);
+  assert.doesNotMatch(sent, /Received on this device/);
+  const skew = describeTimes({ clock: 3000, receivedAt: 1000 }, en);
+  assert.match(skew, /Device clocks may differ/);
+  assert.doesNotMatch(skew, /≈/);
+  assert.equal(describeTimes({ clock: 0, receiptAt: Number.MAX_VALUE }, en), "");
+});
+
+test("foreground leases publish promptly and ignore stale or retired replies", async () => {
+  const { leaseDelay, observeOfficeLeases } = await import("../../pwa/src/office.ts");
+  const slow = Promise.withResolvers();
+  const retired = Promise.withResolvers();
+  const seen = [];
+  let active = true;
+  const now = Date.now();
+  const turn = observeOfficeLeases(
+    [
+      Promise.resolve(now - 1),
+      Promise.reject(Error("unreachable")),
+      Promise.resolve(now + 12000),
+      slow.promise,
+      retired.promise,
+    ],
+    () => {
+      if (!active) throw Error("switched contact");
+    },
+    (until) => seen.push(until),
+  );
+  await Promise.resolve();
+  assert.deepEqual(seen, [now + 12000]);
+  slow.resolve(now + 10000);
+  await Promise.resolve();
+  active = false;
+  retired.resolve(now + 15000);
+  await turn;
+  assert.deepEqual(seen, [now + 12000]);
+  assert.equal(leaseDelay(0), 7000);
+  assert.equal(leaseDelay(5000), 2000);
+  assert.equal(leaseDelay(16000), 1000);
+});
+
+test("foreground nodes reuse sockets, bound subscriptions and retire stale callbacks", async (t) => {
+  const { officeListener } = await import("../../pwa/src/office.ts");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const sockets = [],
+    changes = [];
+  class Socket {
+    readyState = 1;
+    send(frame) {
+      assert.equal(frame, "ping");
+    }
+    constructor(url, [protocol]) {
+      this.url = url;
+      this.protocol = protocol;
+      sockets.push(this);
+    }
+    close() {
+      this.closed = true;
+    }
+    receive(data) {
+      this.onmessage({ data });
+    }
+  }
+  t.mock.property(globalThis, "WebSocket", Socket);
+  const pool = officeListener(
+    (office, event, box) => changes.push([office.key, event, box]),
+    () => {},
+  );
+  t.after(() => pool.reset());
+  const routes = Array.from({ length: 8 }, (_, i) => ({
+    office: { key: String(i) },
+    url: "https://office" + i + ".test",
+    scope: "owner/a/b",
+    mailbox: "a",
+    proof: async () => ({ mailbox: "a", also: [{ mailbox: "b" }] }),
+  }));
+  pool.sync(routes);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(sockets.length, 6);
+  assert.ok(sockets.every((socket) => socket.protocol === "mt-mail-v2"));
+  for (const socket of sockets) socket.receive("heartbeat-v1");
+  assert.equal(changes.length, 12);
+  pool.sync(routes.map((route) => ({ ...route, mailbox: "b" })));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(sockets.length, 6);
+  sockets[0].receive("changed/1");
+  assert.deepEqual(changes.at(-1), ["0", "changed/1", "b"]);
+  pool.result(routes[0].office, false);
+  assert.equal(
+    pool.rank(routes.slice(0, 2).map((row) => row.office))[0].key,
+    "1",
+  );
+  pool.retryRead(routes[0].office, "b");
+  pool.retryRead(routes[0].office, "b");
+  pool.retryRead(routes[0].office, "unknown");
+  t.mock.timers.tick(30000);
+  for (const socket of sockets) socket.receive("pong");
+  assert.equal(changes.length, 14);
+  assert.deepEqual(changes.at(-1), ["0", "retry", "b"]);
+  const stale = sockets[0].onmessage;
+  sockets[0].onclose();
+  t.mock.timers.tick(1600);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(sockets.length, 7);
+  assert.ok(sockets[0].closed);
+  assert.ok(sockets.slice(1).every((s) => !s.closed));
+  sockets[6].receive("heartbeat-v1");
+  assert.deepEqual(changes.slice(-2), [
+    ["6", "ready", "a"],
+    ["6", "ready", "b"],
+  ]);
+  pool.sync(routes);
+  assert.ok(pool.ready(routes[6].office));
+  assert.ok(!pool.ready(routes[0].office));
+  pool.reset();
+  stale({ data: "changed" });
+  assert.equal(changes.length, 16);
+  assert.ok(sockets.every((s) => s.closed));
+  // Two session owners can overlap during replacement. The losing owner
+  // must not start a reconnect loop that displaces the winning one.
+  const replacement = officeListener(() => {}, () => {});
+  t.after(() => replacement.reset());
+  pool.sync([routes[0]]);
+  await new Promise((resolve) => setImmediate(resolve));
+  const retiring = sockets.at(-1);
+  retiring.receive("heartbeat-v1");
+  replacement.sync([routes[0]]);
+  await new Promise((resolve) => setImmediate(resolve));
+  const active = sockets.at(-1);
+  active.receive("heartbeat-v1");
+  assert.ok(retiring.closed);
+  const count = sockets.length;
+  t.mock.timers.tick(1600);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(sockets.length, count);
+  assert.equal(pool.ready(routes[0].office), false);
+  assert.equal(replacement.ready(routes[0].office), true);
+  replacement.reset();
+  let finish;
+  pool.sync([
+    { ...routes[0], proof: () => new Promise((resolve) => (finish = resolve)) },
+  ]);
+  pool.reset();
+  finish({ mailbox: "a" });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(sockets.length, count);
+});
+
+test("foreground heartbeats require the negotiated protocol and an outstanding ping", async (t) => {
+  const { officeListener } = await import("../../pwa/src/office.ts");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  let socket;
+  class Socket {
+    readyState = 1;
+    constructor(url, [protocol]) {
+      this.protocol = protocol;
+      socket = this;
+    }
+    close() {
+      this.readyState = 3;
+    }
+    send(frame) {
+      assert.equal(frame, "ping");
+    }
+    receive(data) {
+      this.onmessage({ data });
+    }
+  }
+  t.mock.property(globalThis, "WebSocket", Socket);
+  const changes = [];
+  let resetOnReady = false;
+  const pool = officeListener(
+    (_, hint) => changes.push(hint),
+    (_, ready) => {
+      if (ready && resetOnReady) pool.reset();
+    },
+  );
+  t.after(() => pool.reset());
+  async function start() {
+    pool.reset();
+    pool.sync([{ url: "https://gateway.test", scope: "owner", proof: async () => ({}) }]);
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  await start();
+  now += 10000;
+  socket.receive("heartbeat-v1");
+  assert.equal(socket.readyState, 3);
+  await start();
+  socket.protocol = "";
+  socket.receive("heartbeat-v1");
+  assert.equal(socket.readyState, 3);
+  assert.deepEqual(changes, []);
+  await start();
+  socket.receive("heartbeat-v1");
+  t.mock.timers.tick(30000);
+  socket.receive("pong");
+  assert.ok(pool.ready());
+  socket.receive("pong");
+  assert.equal(socket.readyState, 3);
+  await start();
+  socket.receive("heartbeat-v1");
+  t.mock.timers.tick(30000);
+  now += 10000;
+  socket.receive("pong");
+  assert.equal(socket.readyState, 3);
+  await start();
+  resetOnReady = true;
+  socket.receive("heartbeat-v1");
+  assert.equal(socket.readyState, 3);
+  assert.deepEqual(changes, ["ready", "ready"]);
+});
+
+test("foreground desktops compete by latency without evicting LAN and public mailbox sockets", async (t) => {
+  const { officeListener } = await import("../../pwa/src/office.ts");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  const sockets = [];
+  class Socket {
+    readyState = 1;
+    constructor(url, [protocol]) {
+      this.protocol = protocol;
+      this.url = url;
+      sockets.push(this);
+    }
+    close() { this.closed = true; }
+  }
+  t.mock.property(globalThis, "WebSocket", Socket);
+  const pool = officeListener(() => {}, () => {});
+  t.after(() => pool.reset());
+  const computers = ["home", "near", "similar", "spare", "extra"].map(desktopId => ({
+    desktopId, scope: "account", url: "https://" + desktopId + ".local",
+    proof: async () => ({nonce: []}),
+  }));
+  const mail = ["lan1.local","lan2.local","public1.example","public2.example"].map(key => ({
+    office: { key }, scope:"account", url:"https://" + key,
+    mailbox:"a", proof:async () => ({mailbox:"a"}),
+  }));
+  pool.sync([...computers,...mail]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(sockets.length, 8);
+  sockets.sort((a,b)=>Number(a.protocol === "mt-mail-v2")-Number(b.protocol === "mt-mail-v2"));
+  assert.ok(sockets.slice(0,4).every(s => s.protocol === "mt-wake-v1"));
+  assert.ok(sockets.slice(4).every(s => s.protocol === "mt-mail-v2"));
+  // The faster handshake arrives first. A close runner-up should not oscillate.
+  now = 15;
+  sockets[1].onmessage({data:"heartbeat-v1"});
+  now = 40;
+  sockets[2].onmessage({data:"heartbeat-v1"});
+  now = 300;
+  sockets[0].onmessage({data:"heartbeat-v1"});
+  for (const s of sockets.slice(4)) s.onmessage({data:"heartbeat-v1"});
+  assert.equal(pool.desktopId(), "near");
+  pool.result(undefined,false);
+  assert.equal(pool.desktopId(), "similar");
+  sockets[2].onclose();
+  assert.equal(pool.desktopId(), "home");
+  assert.ok(pool.ready(undefined));
+  t.mock.timers.tick(1600);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(sockets.length, 9);
+  assert.equal(sockets[8].url.hostname,"extra.local");
+  pool.sync([...computers,...mail]);
+  assert.ok(!sockets[8].closed);
+  pool.sync(mail);
+  assert.equal(pool.desktopId(), undefined);
+  assert.ok(mail.every(m => pool.ready(m.office)));
+  assert.ok(sockets.slice(0,4).every(s => s.closed));
+  assert.ok(sockets.slice(4,8).every(s => !s.closed));
+});
+
+test("HTTPS-only suggestions yield slots, preferred offices can join, and reset retires queued routes", async (t) => {
+  const { officeListener } = await import("../../pwa/src/office.ts");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const sockets = [];
+  class Socket {
+    readyState = 1;
+    constructor(url, [protocol]) {
+      this.protocol = protocol;
+      this.url = url;
+      sockets.push(this);
+    }
+    close() { this.closed = true; }
+  }
+  t.mock.property(globalThis, "WebSocket", Socket);
+  const pool = officeListener(() => {}, () => {});
+  t.after(() => pool.reset());
+  let checks = 0;
+  const routes = Array.from({ length: 17 }, (_, i) => ({
+    office: { key: "office" + i },
+    url: "https://office" + i + ".example",
+    scope: "account/chat", mailbox: "chat",
+    proof: async () => {
+      if (i === 0) { checks++; return; }
+      return {mailbox: "chat"};
+    },
+  }));
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  pool.sync(routes);
+  await flush();
+  assert.equal(sockets.length, 6);
+  for (const socket of sockets) socket.onmessage({data:"heartbeat-v1"});
+  assert.ok(pool.ready(routes[6].office));
+  assert.ok(!pool.ready(routes[15].office));
+  pool.sync(routes, routes[15].office);
+  await flush();
+  assert.equal(checks, 1);
+  assert.equal(sockets.length, 7);
+  assert.equal(sockets.filter(s => !s.closed).length, 6);
+  assert.equal(sockets.at(-1).url.hostname, "office15.example");
+  sockets.at(-1).onclose();
+  t.mock.timers.tick(1600);
+  await flush();
+  assert.equal(sockets.length, 8);
+  assert.equal(sockets.at(-1).url.hostname, "office6.example");
+  assert.ok(!sockets.some(s => s.url.hostname === "office16.example"));
+  pool.sync(routes, routes[15].office);
+  assert.ok(!sockets.at(-1).closed);
+  sockets.at(-1).onclose();
+  pool.reset();
+  t.mock.timers.tick(65000);
+  await flush();
+  assert.equal(sockets.length, 8);
+  assert.ok(sockets.every(s => s.closed));
+});
+
+test("account subscriptions ignore the roster and native watches require explicit frame support", async (t) => {
+  const { mailProof } = await import("../../packages/web-protocol/office-request.js");
+  const { federatedMailbox, federatedMailboxId } = await import("../../packages/web-protocol/mailbox.js");
+  const keys = async () => ({
+    signing: await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]),
+    exchange: await crypto.subtle.generateKey("X25519", false, ["deriveBits"]),
+  });
+  const phone = { ...await keys(), certificate: { signature: new Uint8Array(64) } };
+  const other = await keys();
+  const raw = async (pair) => new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
+  const peer = {public:{ ed25519_pub:await raw(other.signing), x25519_pub:await raw(other.exchange) }};
+  const id = await federatedMailboxId(phone, peer);
+  assert.deepEqual(id, (await federatedMailbox(phone, peer)).id);
+  const ids = Array.from({length: 128}, (_, i) => "4d544633" + i.toString(16).padStart(56, "0"));
+  const inbox = t.mock.fn(async () => ids);
+  const key = hex(await raw(other.signing));
+  let challenge;
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (url.pathname === "/v1/challenge")
+      return Response.json({events:1, nonce:"aa".repeat(32), accountAccess:true, ...challenge});
+    assert.equal(url.pathname, "/v1/identity");
+    const signature = await crypto.subtle.sign("Ed25519", other.signing.privateKey,
+      text("mesh-talk-public-office-identity-v1\n" + JSON.parse(init.body).client));
+    return Response.json({signature:hex(new Uint8Array(signature)), accountAccess:true});
+  });
+  const proof = (capabilities) => {
+    challenge = capabilities;
+    return mailProof({url:"https://office.test", key, inbox}, phone, key, hex(id), "events", '{"subscribe":true}');
+  };
+  assert.equal((await proof({inbox:1})).packet, '{"subscribe":true,"inbox":1}');
+  assert.equal((await proof({inbox:2,accountAccess:false})).packet, '{"subscribe":true}');
+  assert.equal(await proof({events:0}), undefined);
+  assert.equal(inbox.mock.callCount(), 0);
+  for (const inboxFrame of [undefined, false, "false"]) {
+    const legacy = await proof({inbox:2, inboxFrame});
+    assert.match(legacy.packet, /^inbox-v1\//);
+    assert.equal(Buffer.from(legacy.packet.slice(9), "base64url").length, 63 * 28);
+  }
+  const modern = await proof({inbox:2,inboxFrame:true});
+  assert.equal(modern.watchFrame.length, 128 * 28);
+  assert.match(modern.packet, /^inbox-v2\//);
+});
+
+test("only native watch sets reconnect on a directory membership change", async (t) => {
+  const { officeListener } = await import("../../pwa/src/office.ts");
+  const sockets = [];
+  class Socket {
+    readyState = 1;
+    constructor(url, [protocol]) {
+      this.protocol = protocol;
+      sockets.push(this);
+    }
+    close() { this.readyState = 3; }
+    send() {}
+  }
+  t.mock.property(globalThis, "WebSocket", Socket);
+  const pool = officeListener(() => {}, () => {});
+  t.after(() => pool.reset());
+  const sync = async (revision, owner = "a") => {
+    pool.sync(['{"subscribe":true,"inbox":1}', "inbox-v1/", '{"subscribe":true}'].map((packet, i) => ({
+      office: { key: String(i) },
+      url: "https://office" + i + ".test",
+      scope: owner,
+      mailbox: "box",
+      watchRevision: revision,
+      proof: async () => ({mailbox: "box", packet}),
+    })));
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  await sync(1);
+  for (const socket of sockets) socket.onmessage({data:"heartbeat-v1"});
+  await sync(1);
+  assert.equal(sockets.length, 3);
+  await sync(2);
+  assert.deepEqual(sockets.map(s => s.readyState), [1,3,1,1]);
+  await sync(2, "replacement");
+  assert.deepEqual(sockets.map(s => s.readyState), [3,3,3,3,1,1,1]);
+});

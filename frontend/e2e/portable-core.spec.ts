@@ -170,6 +170,8 @@ test("portable authentication rejects the wrong password", async ({ page }) => {
   await expect(
     page.getByText("Invalid username or password", { exact: true }),
   ).toBeVisible();
+  await expect(page.getByTestId("login-password")).toBeFocused();
+  await expect(page.getByTestId("login-username")).toHaveValue("tester");
 });
 
 test("portable registration sign in and sign out", async ({ page }) => {

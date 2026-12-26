@@ -71,7 +71,7 @@ it.each([false, true])(
     expect(select("banner")).toBeNull();
     await render(group);
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
-      i18n.t("recallMode.failed"),
+      i18n.t("recallMode.retryCheck"),
     );
     expect(select(group ? "enable" : "request")).toBeNull();
     const retry = Array.from(document.querySelectorAll("button")).find(
@@ -85,6 +85,16 @@ it.each([false, true])(
   },
 );
 
+it("continues an incomplete background projection once when the dialog opens", async () => {
+  vi.mocked(chat.recallPolicy)
+    .mockResolvedValueOnce({ ...policy, loading: true })
+    .mockResolvedValueOnce({ ...policy, enabled: true });
+  await render(false, false);
+  expect(chat.recallPolicy).toHaveBeenCalledTimes(1);
+  await render(false, true);
+  expect(chat.recallPolicy).toHaveBeenCalledTimes(2);
+  expect(select("banner")?.textContent).toContain("Either person");
+});
 it("requires a specific incoming offer before accepting and retains the warning outside the dialog", async () => {
   vi.mocked(chat.recallPolicy)
     .mockResolvedValueOnce({ ...policy, pending: true, incoming: true })
@@ -247,7 +257,8 @@ it("keeps an incoming request stable but suspends consent until verified", async
   await act(async () =>
     notifySyncInvalidation({ kind: "state", owner: scope.owner }),
   );
-  expect(select("banner")?.textContent).toBe(request);
+  expect(select("banner")?.textContent).toContain(request);
+  expect(select("banner")?.textContent).toContain(i18n.t("recallMode.syncing"));
   await render();
   expect(select("accept")).toBeNull();
   expect(select("decline")).toBeNull();
@@ -307,6 +318,12 @@ it.each(["accepted", "rejected"] as const)(
     );
     await render();
     await act(async () => select("request")!.click());
+    const dismiss = [...document.querySelectorAll("button")].find(
+      (b) => b.textContent === i18n.t("common.close"),
+    );
+    expect(dismiss?.disabled).toBe(true);
+    await act(async () => dismiss!.click());
+    expect(close).not.toHaveBeenCalled();
     await act(async () =>
       root.render(
         createElement(RecallMode, {

@@ -7,9 +7,33 @@ Calling is on by default. If the call buttons are missing, check **More → Sett
 1. Open a direct conversation and choose **Voice call** or **Video call**.
 2. Grant microphone or camera access when the operating system asks.
 
+## Call another browser device on your account
+
+Open the verified device chat on both phones or tablets. Both devices need
+the same public post office with live calls enabled.
+Select **Audio call** in each chat. On first use, choose **Test microphone
+locally** and allow browser access. This checks the microphone briefly
+without sending sound.
+
+Each time you open the call panel, **Audio route** starts at **Direct only**.
+If the devices cannot reach each other, check the office name on both devices.
+Choose **Prefer direct, allow relay** to let WebRTC use a relay when needed,
+or **Relay only** to require one. Both options let that office supply TURN
+servers for this call. These servers can see your IP address. Your operator
+must enable TURN for each participating device that requests it. If approval
+fails, check with the operator or choose **Direct only** and retry.
+
+On one device, choose **Allow a call for up to 20 seconds**. On the other, choose
+**Call this device**. Keep both pages visible. Audio starts when connected.
+Choose **Hang up** to stop. If setup expires, open a new window for the
+call by choosing **Allow a call for up to 20 seconds** again.
+
 ## Answer on any device
 
 Calling a contact rings their known, reachable devices with calling enabled.
+On supported versions, a device with calling turned off reports that setting
+without ringing. If all reachable devices report this setting, the caller sees
+that calling is disabled.
 The call shows the same account photo as the conversation when a photo is
 available. It stays with the contact whichever device answers.
 Choose **Accept** on the device you want to use. The first answer received by
@@ -70,7 +94,7 @@ need to forward anything, especially when a site office is available.
 
 New listeners must be accepted group members. Leaving, disabling calls, or
 locking the session releases audio resources. See
-[site configuration](https://github.com/OctopusGarage/mesh-talk/blob/7320bfd01e55d8faddd62fa1929ea7094fc441a2/docs/post-office-federation.md#distribute-conference-audio-at-a-site).
+[site configuration](https://github.com/OctopusGarage/mesh-talk/blob/7320bfd01e55d8faddd62fa1929ea7094fc441a2/docs/network/post-office-federation.md#distribute-conference-audio-at-a-site).
 
 In the four-device mode, devices use WebRTC. Each device
 establishes a separate audio connection to each other participant and plays their
@@ -176,12 +200,12 @@ may have no call route or media service.
 For two isolated LANs, each client can use its local TURN service when the two
 services can reach each other's advertised relay addresses and UDP allocation
 ports. A link that allows only the federation TCP port cannot carry this media.
-See [site call configuration](https://github.com/OctopusGarage/mesh-talk/blob/2694668ba15706dc0af37e04c351db2b8c4f6662/docs/post-office-federation.md#one-to-one-call-deployment).
+See [site call configuration](https://github.com/OctopusGarage/mesh-talk/blob/2694668ba15706dc0af37e04c351db2b8c4f6662/docs/network/post-office-federation.md#one-to-one-call-deployment).
 
 If a call fails, use the microphone/camera check and **More → Connection**. See [Connect across networks](routed-networks.md) for topology limits.
 
 ## Further reference
 
-[Settings and calls](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/settings.md)
+[Settings and calls](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/features/settings.md)
 
 [Network model](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/network-design-reference.md)

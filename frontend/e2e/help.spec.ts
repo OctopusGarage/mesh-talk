@@ -112,6 +112,8 @@ test("signed-out help supports keyboard search, article links and empty results"
 test("signed-out tray Help opens the offline reader", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByTestId("login-help")).toBeVisible();
+  const origin = page.locator("input:visible").first();
+  await origin.focus();
   await page.evaluate(() => {
     (
       window as unknown as {
@@ -122,6 +124,8 @@ test("signed-out tray Help opens the offline reader", async ({ page }) => {
   await expect(page.getByTestId("help-dialog")).toBeVisible();
   await expect(page.getByTestId("help-search")).toBeFocused();
   await expect(page.getByTestId("help-open-target")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(origin).toBeFocused();
 });
 
 test("a failed help module retries inside the existing dialog", async ({

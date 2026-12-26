@@ -26,6 +26,7 @@ pub(crate) enum Request {
         body: Option<String>,
     },
     Catalog,
+    PendingIds,
     Get {
         id: String,
         payload: bool,
@@ -44,6 +45,9 @@ pub(crate) enum Request {
 fn storage_error(error: impl std::fmt::Display) -> CommandError {
     CommandError::Io(error.to_string())
 }
+
+const PENDING_IDS: &str = "SELECT id FROM packs INDEXED BY packs_pending_ids
+    WHERE json_extract(catalog, '$.pending') = 1 ORDER BY id";
 
 fn access(
     path: &Path,
@@ -65,12 +69,21 @@ fn access(
     db.execute_batch("PRAGMA synchronous=FULL;
         CREATE TABLE IF NOT EXISTS packs (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, catalog TEXT NOT NULL, archive BLOB);
         CREATE TABLE IF NOT EXISTS migration (id INTEGER PRIMARY KEY);").map_err(storage_error)?;
+    // Build once on first recovery. SQLite maintains this projection on
+    // every catalog write, including edits from another window or older app.
+    if matches!(request, Request::PendingIds) {
+        db.execute_batch(
+            "CREATE INDEX IF NOT EXISTS packs_pending_ids ON packs(id)
+            WHERE json_extract(catalog, '$.pending') = 1",
+        )
+        .map_err(storage_error)?;
+    }
     personal::setup(&db)?;
     archive::setup(&db)?;
     // Writers acquire SQLite's reader/writer exclusion before holding session
     // or app-lock authority. Commit never waits for an existing reader.
     let behavior = match request {
-        Request::Personal { .. } | Request::Catalog | Request::Get { .. } => {
+        Request::Personal { .. } | Request::Catalog | Request::PendingIds | Request::Get { .. } => {
             rusqlite::TransactionBehavior::Deferred
         }
         _ => rusqlite::TransactionBehavior::Exclusive,
@@ -88,6 +101,15 @@ fn access(
             let changed = personal::save(&tx, expected, catalog, body)?;
             authorize(Some(tx))?;
             return Ok(json!(changed));
+        }
+        Request::PendingIds => {
+            let mut query = tx.prepare(PENDING_IDS).map_err(storage_error)?;
+            let ids = query
+                .query_map([], |row| row.get::<_, String>(0))
+                .map_err(storage_error)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(storage_error)?;
+            json!({"ids": ids, "migrated": migrated(&tx)?})
         }
         Request::Catalog => {
             let mut query = tx
@@ -269,6 +291,41 @@ mod tests {
             artwork: Default::default(),
             archive: blob.map(|content| STANDARD.encode(content)),
         }
+    }
+
+    #[test]
+    fn pending_ids_cover_existing_deletions_and_track_only_committed_edits() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("packs.sqlite");
+        let read = || access(&path, Request::PendingIds, commit).unwrap();
+        access(&path, edit(None, 1, None), commit).unwrap();
+        assert_eq!(read(), json!({"ids":["offline.pack"], "migrated":false}));
+        access(&path, Request::FinishMigration, commit).unwrap();
+        let ack = || {
+            let mut request = edit(Some(1), 1, None);
+            if let Request::Replace { catalog, .. } = &mut request {
+                catalog["pending"] = json!(false);
+            }
+            request
+        };
+        assert!(access(&path, ack(), |_| Err(storage_error("retired"))).is_err());
+        assert_eq!(read()["ids"], json!(["offline.pack"]));
+        access(&path, ack(), commit).unwrap();
+        assert_eq!(read(), json!({"ids":[], "migrated":true}));
+        let db = Connection::open(&path).unwrap();
+        let plan: String = db
+            .query_row(&format!("EXPLAIN QUERY PLAN {PENDING_IDS}"), [], |row| {
+                row.get(3)
+            })
+            .unwrap();
+        assert!(plan.contains("packs_pending_ids"), "{plan}");
+        assert_eq!(
+            access(&path, edit(Some(1), 2, None), commit).unwrap(),
+            json!(false)
+        );
+        assert_eq!(read()["ids"], json!([]));
+        access(&path, edit(Some(2), 2, Some("new")), commit).unwrap();
+        assert_eq!(read()["ids"], json!(["offline.pack"]));
     }
 
     #[test]

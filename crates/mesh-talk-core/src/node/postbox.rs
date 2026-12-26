@@ -9,6 +9,7 @@ use crate::node::bridge_directory::{self, BridgeDirectory};
 use crate::node::session::{Served, serve_one, serve_wire_bytes};
 use crate::node::transport::secure_accept;
 use crate::postoffice::federation;
+#[cfg(test)]
 use crate::postoffice::gateway::GatewayProof;
 use crate::postoffice::{PostOffice, elect};
 use crate::transport::SecureChannel;
@@ -381,44 +382,6 @@ pub async fn run_bridge_relay_accept_loop(
         listener,
         store,
         Some(Arc::new(Mutex::new(BridgeDirectory::default()))),
-    )
-    .await;
-}
-
-/// Named opt-in bridge; the name is disclosed only with participant consent.
-pub async fn run_named_bridge_relay_accept_loop(
-    identity: DeviceIdentity,
-    listener: TcpListener,
-    store: Arc<Mutex<PostOffice>>,
-    gateway: Option<Arc<Mutex<Option<GatewayProof>>>>,
-    name: &str,
-) {
-    let mut directory = gateway
-        .map(BridgeDirectory::with_gateway)
-        .unwrap_or_default();
-    directory.set_office_name(name);
-    run_relay_accept_loop_inner(
-        identity,
-        listener,
-        store,
-        Some(Arc::new(Mutex::new(directory))),
-    )
-    .await;
-}
-
-/// Bridge relay with one pinned remote post-office gateway. Only clients that
-/// explicitly register with this directory receive the remote relay proof.
-pub async fn run_bridge_relay_accept_loop_with_gateway(
-    identity: DeviceIdentity,
-    listener: TcpListener,
-    store: Arc<Mutex<PostOffice>>,
-    gateway: Arc<Mutex<Option<GatewayProof>>>,
-) {
-    run_relay_accept_loop_inner(
-        identity,
-        listener,
-        store,
-        Some(Arc::new(Mutex::new(BridgeDirectory::with_gateway(gateway)))),
     )
     .await;
 }
@@ -1053,7 +1016,12 @@ mod tests {
                     break;
                 }
             }
-            let origin = response.expiries[&user.user_id()].origin.as_ref();
+            let origin = response.expiries[&user.user_id()]
+                .origin
+                .as_ref()
+                .and_then(|proof| {
+                    proof.current_for(&user.public(), crate::node::discovery_origin::unix_now())
+                });
             // Forwarded copies expire at their original deadline. An unsigned
             // omission alone cannot revoke a different office's signed evidence.
             assert!(origin.is_some());
@@ -1387,7 +1355,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn bridge_listener_returns_a_pinned_gateway_proof_over_noise() {
+    async fn fixture_can_inject_a_signed_directory_hint_over_noise() {
         let root = tempfile::tempdir().unwrap();
         let relay = DeviceIdentity::generate();
         let relay_keys = relay.secret_bytes();
@@ -1409,8 +1377,11 @@ mod tests {
         })));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        let server = tokio::spawn(run_bridge_relay_accept_loop_with_gateway(
-            relay, listener, store, gateway,
+        let server = tokio::spawn(run_relay_accept_loop_inner(
+            relay,
+            listener,
+            store,
+            Some(Arc::new(Mutex::new(BridgeDirectory::with_gateway(gateway)))),
         ));
 
         let client = DeviceIdentity::generate();

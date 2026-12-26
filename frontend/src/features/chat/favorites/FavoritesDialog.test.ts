@@ -7,7 +7,7 @@ import {
 } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import "@/lib/i18n";
+import i18n from "@/lib/i18n";
 import type { MessageFavorite } from "@/lib/api/messageFavorites";
 const bridge = vi.hoisted(() => ({
   invoke: vi.fn(),
@@ -45,6 +45,7 @@ vi.mock("./FavoriteEditor", () => ({
 import * as nativeVisibility from "@/lib/nativeWindowVisibility";
 import { FavoritesDialog } from "./FavoritesDialog";
 import { useAuth } from "@/store/auth";
+import { useSettings } from "@/store/settings";
 import { useChat } from "@/store/chat";
 import { useMessageFavorites } from "@/store/messageFavorites";
 import {
@@ -130,6 +131,7 @@ beforeEach(async () => {
       return { items: [favorite], has_more: false };
     return null;
   });
+  useSettings.getState().installLocal({});
   useAuth.setState({
     user: { id: "alice", username: "alice", display_name: "Alice" },
     generation: 3,
@@ -184,7 +186,7 @@ async function startOriginal() {
   ).toBe(before + 1);
   return { pending: bridge.tasks[before] };
 }
-it.each(["close", "edit", "owner"])(
+it.each(["close", "edit", "owner", "conversation", "confirm", "failed read"])(
   "awaits the actual original-navigation consumer after %s retires it",
   async (mode) => {
     const { pending } = await startOriginal();
@@ -194,6 +196,17 @@ it.each(["close", "edit", "owner"])(
     });
     if (mode === "close") {
       await textClick("Close");
+      await act(async () =>
+        useChat.setState({
+          active: { kind: "channel", id: "replacement", name: "Replacement" },
+        }),
+      );
+    } else if (mode === "failed read") {
+      bridge.invoke.mockRejectedValueOnce(new Error("Read interrupted"));
+      await act(async () => window.dispatchEvent(new Event("focus")));
+    } else if (mode === "confirm") {
+      await textClick("Remove favorite");
+    } else if (mode === "conversation") {
       await act(async () =>
         useChat.setState({
           active: { kind: "channel", id: "replacement", name: "Replacement" },
@@ -221,7 +234,11 @@ it.each(["close", "edit", "owner"])(
         document.querySelector('[data-testid="message-favorites"]'),
       ).toBeNull();
       expect(useChat.getState().active?.id).toBe("replacement");
-    } else if (mode === "edit") {
+    } else if (mode === "failed read") {
+      expect(document.body.textContent).toContain("Retry");
+    } else if (mode === "confirm") {
+      expect(document.body.textContent).toContain("Cancel");
+    } else if (mode === "edit" || mode === "conversation") {
       expect(
         document.querySelector('[data-testid="message-favorites"]'),
       ).not.toBeNull();
@@ -571,7 +588,7 @@ it("keeps the query on Back and searches by filename when managing a stored copy
   await textClick("Back");
   expect(search().value).toBe("original");
   await textClick("Favorite storage");
-  await textClick("Manage");
+  await textClick("Search by filename");
   expect(search().value).toBe("📎".repeat(200));
 });
 
@@ -608,6 +625,27 @@ it("only requests attachment status for the visible detail page", async () => {
   expect(document.querySelector('[aria-current="page"]')?.textContent).toBe(
     "2",
   );
+  await act(async () => {
+    useMessageFavorites.setState({
+      items: [
+        {
+          ...item,
+          revision: item.revision + 1,
+          messages: messages.map((message, index) =>
+            index === 0
+              ? {
+                  ...message,
+                  file: null,
+                  text: "First message after refresh",
+                }
+              : message,
+          ),
+        },
+      ],
+    });
+  });
+  expect(document.querySelector('[aria-current="page"]')).toBeNull();
+  expect(document.body.textContent).toContain("First message after refresh");
 });
 
 it("requires confirmation, then retains the favorite when removal fails and allows retry", async () => {
@@ -629,6 +667,7 @@ it("requires confirmation, then retains the favorite when removal fails and allo
   bridge.invoke.mockRejectedValueOnce(new Error("cannot remove"));
   await confirm();
   expect(document.body.textContent).toContain("cannot remove");
+  expect(document.activeElement?.textContent).toBe("Cancel");
   await confirm();
   expect(document.body.textContent).not.toContain("View original");
 });
@@ -639,7 +678,7 @@ it("keeps detail open when inspection fails or the source disappears", async () 
   await textClick("Edit notes");
   expect(document.body.textContent).toContain("cannot inspect");
   bridge.invoke.mockResolvedValueOnce({ existing: null });
-  await textClick("Edit notes");
+  await textClick("Retry");
   expect(document.body.textContent).toContain(
     "Message content is no longer available",
   );
@@ -747,4 +786,260 @@ it("refuses an expired message in the original context", async () => {
     await pending;
   });
   expect(open).not.toHaveBeenCalled();
+});
+it("keeps the open favorite when newer results push it onto the next page", async () => {
+  const before = listReads();
+  bridge.invoke
+    .mockResolvedValueOnce({
+      items: Array.from({ length: 20 }, (_, n) => ({
+        ...favorite,
+        id: "new-" + n,
+      })),
+      has_more: true,
+    })
+    .mockResolvedValueOnce({ items: [favorite], has_more: false });
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  expect(listReads()).toBe(before + 2);
+  expect(document.body.textContent).toContain("View original");
+  expect(useMessageFavorites.getState().items[20]?.id).toBe(favorite.id);
+});
+it("retries a timed out favorite without waiting for the older read", async () => {
+  const held = deferred<{ items: MessageFavorite[]; has_more: boolean }>();
+  bridge.invoke.mockReturnValueOnce(held.promise);
+  await act(async () => window.dispatchEvent(new Event("focus")));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(10001);
+  });
+  await textClick("Retry");
+  expect(document.body.textContent).toContain("View original");
+  await act(async () => held.resolve({ items: [], has_more: false }));
+  expect(document.body.textContent).toContain("View original");
+});
+it("keeps the copy failure visible on Back, dismisses it, and reports interrupted transfers separately", async () => {
+  await settleFavoritesList();
+  await textClick("Back");
+  const file = {
+    name: "manual.pdf",
+    file_conv: "manual",
+    size: 22,
+    media: false,
+    mime: "application/pdf",
+  };
+  const item = { ...favorite, messages: [{ ...favorite.messages[0], file }] };
+  const base = bridge.invoke.getMockImplementation()!;
+  bridge.invoke.mockImplementation(async (cmd, ...args) => {
+    if (cmd === "owner_favorite_file_status") return "card_only";
+    if (cmd === "owner_retain_favorite_file") {
+      if (args[0].importLocal) throw Error("wrong local file");
+      return "card_only";
+    }
+    if (cmd === "owner_list_message_favorites")
+      return { items: [item], has_more: false };
+    return base(cmd, ...args);
+  });
+  await act(async () => useMessageFavorites.setState({ items: [item] }));
+  await click("favorite-item");
+  await textClick("Choose matching file");
+  expect(document.body.textContent).toContain("manual.pdf · wrong local file");
+  await textClick("Back");
+  expect(document.body.textContent).toContain("wrong local file");
+  await textClick("Dismiss");
+  expect(document.body.textContent).not.toContain("wrong local file");
+  await click("favorite-item");
+  await textClick("Keep offline");
+  expect(document.querySelector('[role="status"]')?.textContent).toContain(
+    "manual.pdf",
+  );
+  await textClick("Dismiss");
+  expect(document.body.textContent).not.toContain("Dismiss");
+});
+it("cancels removal with Escape and refocuses the trigger", async () => {
+  await settleFavoritesList();
+  await textClick("Remove favorite");
+  await act(async () => {
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  expect(document.activeElement?.textContent).toBe("Remove favorite");
+  expect(
+    bridge.invoke.mock.calls.every(
+      ([cmd]) => cmd !== "owner_remove_message_favorite",
+    ),
+  ).toBe(true);
+});
+it("clears a workspace search on Escape and restores list focus through a background refresh", async () => {
+  const { Dialog } = await import("@/components/ui/dialog");
+  const { WorkspaceProvider } = await import("../WorkspacePanel");
+  const { default: Contents } = await import("./FavoritesContents");
+  const onClose = vi.fn();
+  await act(async () =>
+    root.render(
+      createElement(
+        Dialog,
+        { open: true },
+        createElement(
+          WorkspaceProvider,
+          { value: true },
+          createElement(Contents, { onClose }),
+        ),
+      ),
+    ),
+  );
+  await settleFavoritesList();
+  const row = document.querySelector<HTMLButtonElement>(
+    '[data-testid="favorite-item"]',
+  )!;
+  const list = row.closest<HTMLElement>("[aria-busy]")!;
+  list.scrollTop = 23;
+  list.dispatchEvent(new Event("scroll"));
+  row.focus();
+  await act(async () => useMessageFavorites.setState({ loading: true }));
+  expect(document.activeElement).toBe(list);
+  await act(async () => useMessageFavorites.setState({ loading: false }));
+  expect(document.activeElement).toBe(
+    document.querySelector('[data-testid="favorite-item"]'),
+  );
+  const search = document.querySelector<HTMLInputElement>(
+    '[data-testid="favorites-search"]',
+  )!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!.call(search, "notes");
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await settleFavoritesList();
+  await act(async () => {
+    search.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  });
+  expect(search.value).toBe("");
+  expect(search.isConnected).toBe(true);
+});
+it.each(["back", "more"])(
+  "limits overflow recovery to one automatic page before %s",
+  async (mode) => {
+    await settleFavoritesList();
+    const other = { ...favorite, id: "new" };
+    const initial = listReads();
+    bridge.invoke.mockResolvedValueOnce({
+      items: [{ ...other, id: "next" }],
+      has_more: true,
+    });
+    await act(async () =>
+      useMessageFavorites.setState({ items: [other], hasMore: true }),
+    );
+    expect(listReads()).toBe(initial + 1);
+    if (mode === "back") {
+      await textClick("Back");
+      expect(
+        document.querySelector('[data-testid="favorites-search"]'),
+      ).toBeTruthy();
+    } else {
+      await textClick("Load more");
+      expect(listReads()).toBe(initial + 2);
+      expect(
+        document.querySelector('[data-testid="favorites-search"]'),
+      ).toBeNull();
+    }
+  },
+);
+it("returns to search after a failed detail refresh without removing the saved entry", async () => {
+  await settleFavoritesList();
+  const pane = document.querySelector<HTMLElement>("[data-expiry-clock]")!;
+  Object.defineProperty(pane, "clientHeight", { value: 150 });
+  pane.scrollTop = 42;
+  pane.dispatchEvent(new Event("scroll"));
+  await act(async () => useMessageFavorites.setState({ error: "unavailable" }));
+  expect(document.body.textContent).toContain("unavailable");
+  await textClick("Back");
+  expect(
+    document.querySelector('[data-testid="favorites-search"]'),
+  ).toBeTruthy();
+  expect(useMessageFavorites.getState().items).toContain(favorite);
+});
+
+it("keeps the favorite open when another navigation supersedes the original while loading", async () => {
+  const navigation = deferred<void>();
+  open.mockImplementation(() => navigation.promise);
+  const { pending } = await startOriginal();
+  await act(async () => {
+    transport.resolve(response);
+    delivery.resolve();
+  });
+  expect(open).toHaveBeenCalledOnce();
+  await act(async () => {
+    useChat.setState((s) => ({ activeRequest: s.activeRequest + 1 }));
+    navigation.resolve();
+    await pending;
+  });
+  expect(document.body.textContent).toContain(
+    i18n.t("search.navigationCancelled"),
+  );
+  expect(
+    document.querySelector('[data-testid="message-favorites"]'),
+  ).toBeTruthy();
+});
+
+it("restores detail controls after a refresh and leaves a removed item when the list is exhausted", async () => {
+  await settleFavoritesList();
+  const region = document.querySelector<HTMLElement>(
+    '[data-testid="message-favorites"]',
+  )!;
+  region.setAttribute("data-active-workspace", "true");
+  region.tabIndex = -1;
+  const pane = document.querySelector<HTMLElement>("[data-expiry-clock]")!;
+  Object.defineProperties(pane, {
+    clientHeight: { value: 140 },
+    scrollHeight: { value: 500 },
+  });
+  pane.scrollTop = 77;
+  pane.dispatchEvent(new Event("scroll"));
+  const edit = document.querySelector<HTMLButtonElement>(
+    '[data-workspace-row^="edit:"]',
+  )!;
+  edit.focus();
+  await act(async () => useMessageFavorites.setState({ loading: true }));
+  expect(document.activeElement).toBe(region);
+  pane.scrollTop = 0;
+  await act(async () => useMessageFavorites.setState({ loading: false }));
+  expect(pane.scrollTop).toBe(77);
+  expect(document.activeElement).toBe(
+    document.querySelector('[data-workspace-row^="back:"]'),
+  );
+  await textClick("Remove favorite");
+  await act(async () => useMessageFavorites.setState({ loading: true }));
+  region.focus();
+  await act(async () => useMessageFavorites.setState({ loading: false }));
+  expect(document.activeElement?.textContent).toBe(i18n.t("common.cancel"));
+  await act(async () =>
+    useMessageFavorites.setState({ items: [], hasMore: false }),
+  );
+  expect(
+    document.querySelector('[data-testid="favorites-search"]'),
+  ).toBeTruthy();
+  expect(document.querySelector("[data-expiry-clock]")).toBeNull();
+});
+
+it("leaves the saved list closed when the runtime goes offline before the shortcut is used", async () => {
+  await act(async () => root.render(null));
+  await act(async () => useChat.setState({ ready: false }));
+  await act(async () => root.render(createElement(FavoritesDialog)));
+  const before = listReads();
+  await click("open-message-favorites");
+  expect(
+    document.querySelector('[data-testid="message-favorites"]'),
+  ).toBeNull();
+  expect(listReads()).toBe(before);
 });

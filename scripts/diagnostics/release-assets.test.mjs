@@ -36,6 +36,23 @@ test("post-office packaging replaces obsolete contents and returns only the arch
   }
 });
 
+test("DMG conversion stops on the first ULFO failure without publishing", { skip: process.platform === "win32" }, (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "mesh-dmg-failure-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const target = "aarch64-apple-darwin";
+  const source = join(root, "target", target, "release/bundle/dmg");
+  mkdirSync(source, { recursive: true });
+  writeFileSync(join(source, "mesh-talk_0.4.4_aarch64.dmg"), "fixture");
+  writeFileSync(join(root, "hdiutil"), '#!/bin/sh\necho "$1 $4" >> attempts\nexit 23\n', { mode: 0o755 });
+  const result = spawnSync("bash", [fileURLToPath(new URL("../release/package-app.sh", import.meta.url)), "collect"], {
+    cwd: root,
+    env: { ...process.env, PATH: root + ":" + process.env.PATH, TARGET: target, ARTIFACT_TAG: "v0.4.4" },
+  });
+  assert.equal(result.status, 23);
+  assert.equal(readFileSync(join(root, "attempts"), "utf8"), "convert ULFO\n");
+  assert.ok(!existsSync(join(root, "release/mesh-talk_v0.4.4_aarch64.dmg")));
+});
+
 test("application artifact helper collects exact names and rejects invalid packaging before signing", { skip: process.platform === "win32" }, () => {
   const helper = fileURLToPath(new URL("../release/package-app.sh", import.meta.url));
   const root = realpathSync(mkdtempSync(join(tmpdir(), "mesh-app-artifacts-")));
@@ -107,11 +124,13 @@ test("the macOS collector compresses and verifies real DMGs before checksumming"
     renameSync(complete, app);
     archiveApp();
     execFileSync("bash", [helper, "verify-macos-updater", updater]);
-    writeFileSync(join(root, "payload", "fixture.txt"), "fixture data\n".repeat(2048));
-    execFileSync("hdiutil", ["create", "-format", "UDRO", "-fs", "HFS+", "-srcfolder", join(root, "payload"), source], { stdio: "pipe" });
+    renameSync(join(root, "payload"), join(dir, "../macos"));
+    execFileSync("bash", [helper, "create-dmg"], {
+      cwd: root, env: { ...env, VERSION: "0.4.6" }, stdio: "pipe",
+    });
     run("collect");
     assert.ok(statSync(output).size < statSync(source).size);
-    assert.match(execFileSync("hdiutil", ["imageinfo", output], { encoding: "utf8" }), /Format:\s+ULMO/);
+    assert.match(execFileSync("hdiutil", ["imageinfo", output], { encoding: "utf8" }), /Format:\s+ULFO/);
     run("checksums");
     execFileSync("shasum", ["-a", "256", "-c", "SHA256SUMS"], { cwd: join(root, "release"), stdio: "pipe" });
     const original = readFileSync(source);
@@ -125,7 +144,7 @@ test("the macOS collector compresses and verifies real DMGs before checksumming"
     run("collect", "x86_64-apple-darwin");
     const intelOutput = join(root, "release/mesh-talk_v0.4.6_x64.dmg");
     assert.ok(statSync(intelOutput).size < original.length);
-    assert.match(execFileSync("hdiutil", ["imageinfo", intelOutput], { encoding: "utf8" }), /Format:\s+UDBZ/);
+    assert.match(execFileSync("hdiutil", ["imageinfo", intelOutput], { encoding: "utf8" }), /Format:\s+ULFO/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

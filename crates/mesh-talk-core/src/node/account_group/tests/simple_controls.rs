@@ -364,6 +364,10 @@ async fn assert_reference_controls(modern: bool) {
         let id = reference
             .new_account_group_operation_id(&account.account_id())
             .unwrap();
+        use super::message_action_reference::OperationTrace;
+        let clock = std::time::Instant::now();
+        let reference_trace = OperationTrace::install(&reference, &owner, clock);
+        let source_trace = OperationTrace::install(&owner, &reference, clock);
         let admitted = reference
             .submit_account_group_operation(&account.account_id(), id, group, operation.clone())
             .expect("a reference-only account owner must admit the control");
@@ -409,6 +413,8 @@ async fn assert_reference_controls(modern: bool) {
         })
         .await
         .unwrap_or_else(|_| {
+            reference_trace.report("reference");
+            source_trace.report("owner");
             let requester = reference.account_group_operation_status(&account.account_id(), id).unwrap().map(|status| status.phase);
             let source = executor.account_group_operation_status(&account.account_id(), id).unwrap().map(|status| status.phase);
             let source_projection = executor.operation_projection(group).unwrap();

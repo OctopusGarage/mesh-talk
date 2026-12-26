@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { BookOpen, Eye, EyeOff, Loader2, ShieldCheck } from "lucide-react";
 import { motion } from "framer-motion";
 import { useTranslation } from "react-i18next";
-import { listen } from "@tauri-apps/api/event";
+import { useTrayNavigation } from "@/lib/trayNavigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -23,7 +24,10 @@ import { HelpDialog } from "@/features/help/HelpDialog";
  * cryptographic identity on a calm ink surface. The locally bundled brand mark and
  * clear sign-in form keep first run focused on the account the user is unlocking.
  */
-export function LoginScreen() {
+export function LoginScreen({
+  trayManaged = false,
+  onHelp,
+}: { trayManaged?: boolean; onHelp?: () => void } = {}) {
   const displayName = useAppDisplayName();
   const { t } = useTranslation();
   const ok = useMotionOK();
@@ -46,23 +50,13 @@ export function LoginScreen() {
   const [showPassword, setShowPassword] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
+  const tray = useTrayNavigation(trayManaged ? null : "login");
+  const destination = tray.destination;
   useEffect(() => {
-    let active = true;
-    let unlisten: (() => void) | undefined;
-    void listen<string>("tray-navigate", ({ payload }) => {
-      if (active && (payload === "help" || payload === "about"))
-        setHelpOpen(payload === "help");
-    })
-      .then((stop) => {
-        if (active) unlisten = stop;
-        else stop();
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-      unlisten?.();
-    };
-  }, []);
+    if (!destination) return;
+    setHelpOpen(destination.target === "help");
+    destination.acknowledge();
+  }, [destination]);
   // "Stay signed in" reflects the persisted backend setting (default on); the login
   // command reads it server-side, so we persist the toggle as the user flips it.
   const [stay, setStay] = useState(true);
@@ -71,37 +65,67 @@ export function LoginScreen() {
   const [stayError, setStayError] = useState<string | null>(null);
   const [stayErrorKind, setStayErrorKind] = useState<"load" | "save">("load");
 
+  const stayRequest = useRef(0);
   const loadStay = useCallback(() => {
+    const request = ++stayRequest.current;
     setStayLoaded(false);
     setStayError(null);
     void settingsApi.get().then(
       (s) => {
+        if (request !== stayRequest.current) return;
         setStay(s.stay_signed_in);
         setStayLoaded(true);
       },
       (e) => {
+        if (request !== stayRequest.current) return;
         setStayErrorKind("load");
         setStayError(t("settings.loadFailed", { error: errorMessage(e) }));
       },
     );
   }, [t]);
 
-  useEffect(() => loadStay(), [loadStay]);
+  useEffect(() => {
+    const requests = stayRequest;
+    loadStay();
+    return () => {
+      requests.current++;
+    };
+  }, [loadStay]);
 
   const onStay = async (v: boolean) => {
     if (!stayLoaded || staySaving) return;
+    ++stayRequest.current;
     setStaySaving(true);
     setStayError(null);
     try {
       await settingsApi.update({ stay_signed_in: v });
+      ++stayRequest.current;
+      setStayLoaded(true);
+      setStayError(null);
       setStay(v);
     } catch (e) {
+      ++stayRequest.current;
+      setStayLoaded(true);
       setStayErrorKind("save");
       setStayError(t("settings.saveFailed", { error: errorMessage(e) }));
     } finally {
       setStaySaving(false);
     }
   };
+
+  const invalidCredentials = error === "Invalid username or password";
+  const invalidCode =
+    error?.includes("TOTP_INVALID") || error?.includes("TOTP_REQUIRED");
+  useEffect(() => {
+    if (
+      loading ||
+      tab !== "signin" ||
+      document.querySelector('[role="dialog"]')
+    )
+      return;
+    const field = invalidCode ? "totp" : invalidCredentials ? "password" : null;
+    if (field) document.getElementById(field)?.focus();
+  }, [loading, tab, invalidCode, invalidCredentials]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -115,12 +139,15 @@ export function LoginScreen() {
       // Creation and entry are distinct outcomes: never register twice after a
       // successful creation whose sign-in failed. Keep the user's input for retry.
       if (useAuth.getState().createdUsername === username.trim()) {
+        setManual(true);
+        setShowPassword(false);
         setNotice(t("login.createdEntryFailed"));
         setTab("signin");
       }
     }
   };
 
+  // A deliberate change of identity or mode retires secrets. A failed submit stays editable.
   const onTab = (v: string) => {
     setTab(v as "signin" | "register");
     clearError();
@@ -131,18 +158,18 @@ export function LoginScreen() {
   };
 
   return (
-    <div className="login-stage relative flex h-full items-center justify-center overflow-auto bg-background p-6">
+    <div className="login-stage relative flex h-full items-start justify-center overflow-auto bg-background p-6">
       {/* Frameless window (Windows/Linux) has no native bar to grab — a thin top strip drags
           it. (macOS is covered by the app-level top drag strip in App.tsx.) Skipped in a
           plain browser (e2e/dev tab) where there's no window to move. */}
       {needsCustomWindowControls() && (
         <div
           data-tauri-drag-region
-          className="absolute inset-x-0 top-0 z-10 h-8"
+          className="fixed left-0 right-36 top-0 z-10 h-8"
         />
       )}
       <div
-        className="login-panel relative w-full max-w-sm py-4"
+        className="login-panel relative my-auto w-full max-w-sm py-4"
         data-mode={tab}
       >
         <motion.div
@@ -265,6 +292,9 @@ export function LoginScreen() {
                         disabled={loading}
                         onChange={(e) => {
                           setUsername(e.target.value);
+                          setNotice(null);
+                          setPassword("");
+                          setShowPassword(false);
                           setTotp("");
                           clearError();
                         }}
@@ -285,7 +315,12 @@ export function LoginScreen() {
                           className="pr-12 text-foreground"
                           spellCheck={false}
                           autoCapitalize="none"
-                          aria-describedby="password-guidance"
+                          aria-invalid={invalidCredentials}
+                          aria-describedby={
+                            invalidCredentials
+                              ? "password-guidance login-error"
+                              : "password-guidance"
+                          }
                           disabled={loading}
                           autoComplete={
                             tab === "signin"
@@ -330,9 +365,9 @@ export function LoginScreen() {
                       </p>
                       {tab === "signin" && (
                         <details className="text-xs leading-5 text-foreground/80">
-                          <summary className="cursor-pointer font-medium">
+                          <DisclosureSummary className="cursor-pointer font-medium">
                             {t("login.forgotPassword")}
-                          </summary>
+                          </DisclosureSummary>
                           <p className="mt-1">{t("login.findSavedPassword")}</p>
                         </details>
                       )}
@@ -343,7 +378,11 @@ export function LoginScreen() {
                         <input
                           type="checkbox"
                           data-testid="login-stay-signed-in"
-                          checked={stay}
+                          ref={(node) => {
+                            if (node) node.indeterminate = !stayLoaded;
+                          }}
+                          aria-busy={(!stayLoaded && !stayError) || staySaving}
+                          checked={stayLoaded && stay}
                           onChange={(e) => void onStay(e.target.checked)}
                           disabled={!stayLoaded || staySaving || loading}
                           className="h-4 w-4 rounded border-input accent-signal"
@@ -366,6 +405,10 @@ export function LoginScreen() {
                       <Label htmlFor="totp">{t("totp.code")}</Label>
                       <Input
                         id="totp"
+                        aria-invalid={!!invalidCode}
+                        aria-describedby={
+                          invalidCode ? "login-error" : undefined
+                        }
                         autoComplete="one-time-code"
                         value={totp}
                         onChange={(e) => setTotp(e.target.value)}
@@ -398,6 +441,7 @@ export function LoginScreen() {
                 )}
                 {error && (
                   <p
+                    id="login-error"
                     role="alert"
                     className="text-sm font-medium text-destructive"
                   >
@@ -411,6 +455,18 @@ export function LoginScreen() {
                             ? t("totp.invalid")
                             : error}
                   </p>
+                )}
+                {tray.failed && (
+                  <div role="alert" className="text-sm">
+                    {t("login.trayEntryFailed")}{" "}
+                    <button
+                      type="button"
+                      onClick={tray.retry}
+                      className="underline"
+                    >
+                      {t("common.retry")}
+                    </button>
+                  </div>
                 )}
                 {notice && (
                   <p role="status" className="text-sm font-medium text-signal">
@@ -433,18 +489,26 @@ export function LoginScreen() {
                     (tab === "register" && password.trim().length < 8)
                   }
                 >
-                  {loading && <Loader2 className="h-4 w-4 animate-spin" />}
-                  {loading
-                    ? t(
-                        tab === "signin"
-                          ? "login.signingIn"
-                          : "login.creatingIdentity",
-                      )
-                    : saved
-                      ? t("login.useSaved")
-                      : tab === "signin"
-                        ? t("login.signIn")
-                        : t("login.createAndEnter")}
+                  {loading && (
+                    <Loader2 className="h-4 w-4 motion-safe:animate-spin" />
+                  )}
+                  {!stayError && (!stayLoaded || staySaving) ? (
+                    <span role="status">
+                      {t(staySaving ? "settings.saving" : "common.loading")}
+                    </span>
+                  ) : loading ? (
+                    t(
+                      tab === "signin"
+                        ? "login.signingIn"
+                        : "login.creatingIdentity",
+                    )
+                  ) : saved ? (
+                    t("login.useSaved")
+                  ) : tab === "signin" ? (
+                    t("login.signIn")
+                  ) : (
+                    t("login.createAndEnter")
+                  )}
                 </Button>
               </form>
             </TabsContent>
@@ -458,29 +522,43 @@ export function LoginScreen() {
         <div className="mt-3">
           <RestoreBackup
             onRestored={(restoredUsername) => {
+              onTab("signin");
+              setManual(true);
               setUsername(restoredUsername);
-              setTab("signin");
               setNotice(t("recovery.signInNext"));
             }}
-            onStartFresh={() => setTab("register")}
+            onStartFresh={() => onTab("register")}
           />
         </div>
 
-        <HelpDialog
-          open={helpOpen}
-          onOpenChange={setHelpOpen}
-          trigger={
-            <Button
-              variant="ghost"
-              size="sm"
-              className="mt-2 w-full text-muted-foreground"
-              data-testid="login-help"
-            >
-              <BookOpen className="h-4 w-4" />
-              {t("help.title")}
-            </Button>
-          }
-        />
+        {onHelp ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="mt-2 w-full text-muted-foreground"
+            data-testid="login-help"
+            onClick={onHelp}
+          >
+            <BookOpen className="h-4 w-4" />
+            {t("help.title")}
+          </Button>
+        ) : (
+          <HelpDialog
+            open={helpOpen}
+            onOpenChange={setHelpOpen}
+            trigger={
+              <Button
+                variant="ghost"
+                size="sm"
+                className="mt-2 w-full text-muted-foreground"
+                data-testid="login-help"
+              >
+                <BookOpen className="h-4 w-4" />
+                {t("help.title")}
+              </Button>
+            }
+          />
+        )}
       </div>
     </div>
   );

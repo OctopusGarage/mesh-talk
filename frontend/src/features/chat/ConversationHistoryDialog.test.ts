@@ -33,6 +33,7 @@ const { historyApi, dialog } = vi.hoisted(() => ({
     }),
   },
   dialog: {
+    ready: true,
     now: Date.now(),
     saved: {} as Record<string, string>,
     reveal: vi.fn(),
@@ -44,7 +45,7 @@ vi.mock("@/lib/api", () => ({ chat: historyApi }));
 vi.mock("@/store/chat", () => ({
   useChat: (
     selector: (state: { ready: boolean; expiryNow: number }) => unknown,
-  ) => selector({ ready: true, expiryNow: dialog.now }),
+  ) => selector({ ready: dialog.ready, expiryNow: dialog.now }),
   convKey: (conversation: { kind: string; id: string }) =>
     `${conversation.kind}:${conversation.id}`,
   captureChatOwnership: () => ({ owner: "me", current: () => true }),
@@ -81,7 +82,10 @@ vi.mock("@/lib/savedDownloads", () => ({
 vi.mock("@tauri-apps/plugin-opener", () => ({
   revealItemInDir: dialog.reveal,
 }));
-vi.mock("./ClearHistoryButton", () => ({ ClearHistoryButton: () => null }));
+vi.mock("./ClearHistoryButton", () => ({
+  ClearHistoryButton: ({ onCleared }: { onCleared: () => void }) =>
+    createElement("button", { onClick: onCleared }, "clear history"),
+}));
 vi.mock("./MediaPreview", () => ({ MediaPreview: () => null }));
 vi.mock(import("./ReceiveProgress"), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -199,13 +203,61 @@ it("requests one recent page and only fetches older on an explicit click", async
       ["group", null],
     ]);
     const button = Array.from(container.querySelectorAll("button")).find(
-      (b) => b.textContent === "Load older messages",
+      (b) => b.textContent === "Sync older messages",
     )!;
     await act(async () => button.click());
     expect(historyApi.fetchChannelHistoryPage.mock.calls).toEqual([
       ["group", null],
       ["group", "older"],
     ]);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("explains when an older peer cannot page channel history", async () => {
+  historyApi.fetchChannelHistoryPage.mockClear();
+  historyApi.fetchChannelHistoryPage.mockResolvedValueOnce({
+    status: "unsupported",
+    applied: 0,
+    cursor: null,
+  });
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        createElement(ConversationHistoryDialog, {
+          conversation: { kind: "channel", id: "group", name: "Group" },
+        }),
+      ),
+    );
+    await act(async () => dialog.onOpenChange?.(true));
+    expect(
+      container.querySelector('[data-testid="history-compatibility-notice"]'),
+    ).toBeTruthy();
+    expect(container.textContent).toContain(
+      i18n.t("history.remote_unsupported"),
+    );
+    expect(container.textContent).toContain(
+      i18n.t("createChannel.checkForUpdate"),
+    );
+    const about = vi.fn();
+    window.addEventListener("mesh-talk:open-about", about);
+    const click = (text: string) =>
+      act(async () =>
+        Array.from(container.querySelectorAll("button"))
+          .find((b) => b.textContent === text)!
+          .click(),
+      );
+    try {
+      await click(i18n.t("createChannel.checkForUpdate"));
+      expect(about).toHaveBeenCalledOnce();
+      await click(i18n.t("history.retryRemote"));
+      expect(historyApi.fetchChannelHistoryPage).toHaveBeenCalledTimes(2);
+    } finally {
+      window.removeEventListener("mesh-talk:open-about", about);
+    }
   } finally {
     await act(async () => root.unmount());
   }
@@ -245,6 +297,22 @@ it("does not retry preparing automatically or refresh after closing", async () =
       (b) => b.textContent === "Retry history request",
     )!;
     await act(async () => retry.click());
+    expect(retry.disabled).toBe(true);
+    expect(container.textContent).toContain("Loading");
+    dialog.ready = false;
+    try {
+      await act(async () =>
+        root.render(
+          createElement(ConversationHistoryDialog, {
+            conversation: { kind: "channel", id: "group", name: "Group" },
+          }),
+        ),
+      );
+      expect(retry.disabled).toBe(true);
+      expect(container.textContent).toContain("History requests will resume");
+    } finally {
+      dialog.ready = true;
+    }
     await act(async () => dialog.onOpenChange?.(false));
     const reads = historyApi.channelHistory.mock.calls.length;
     await act(async () =>
@@ -257,6 +325,47 @@ it("does not retry preparing automatically or refresh after closing", async () =
   }
 });
 
+it("resumes only the interrupted page and never auto-advances a settled cursor", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const view = async (ready: boolean) => {
+    dialog.ready = ready;
+    await act(async () =>
+      root.render(
+        createElement(ConversationHistoryDialog, {
+          conversation: { kind: "channel", id: "group", name: "Group" },
+        }),
+      ),
+    );
+  };
+  historyApi.fetchChannelHistoryPage.mockClear();
+  historyApi.fetchChannelHistoryPage
+    .mockResolvedValueOnce({ status: "page", applied: 1, cursor: "next" })
+    .mockRejectedValueOnce(new Error("offline"));
+  try {
+    await view(true);
+    await act(async () => dialog.onOpenChange?.(true));
+    await view(false);
+    expect(container.textContent).toContain("Local history will refresh");
+    expect(container.textContent).not.toContain("History requests will resume");
+    await view(true);
+    expect(historyApi.fetchChannelHistoryPage).toHaveBeenCalledTimes(1);
+    const older = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent === "Sync older messages",
+    )!;
+    await act(async () => older.click());
+    await view(false);
+    await view(true);
+    expect(historyApi.fetchChannelHistoryPage.mock.calls).toEqual([
+      ["group", null],
+      ["group", "next"],
+      ["group", "next"],
+    ]);
+  } finally {
+    dialog.ready = true;
+    await act(async () => root.unmount());
+  }
+});
 it("offers a fresh recent retry after navigating beyond a blocked gap", async () => {
   historyApi.fetchChannelHistoryPage.mockClear();
   historyApi.fetchChannelHistoryPage
@@ -287,7 +396,7 @@ it("offers a fresh recent retry after navigating beyond a blocked gap", async ()
     expect(historyApi.fetchChannelHistoryPage.mock.calls).toEqual([
       ["group", null],
     ]);
-    await click("Load older messages");
+    await click("Sync older messages");
     expect(historyApi.fetchChannelHistoryPage.mock.calls).toEqual([
       ["group", null],
       ["group", "older-gap"],
@@ -340,6 +449,14 @@ it("reveals a saved history attachment and reports a file manager failure in the
       "/Downloads/document.txt",
     );
     expect(container.textContent).toContain("File manager unavailable");
+    expect(
+      container.querySelector(
+        '[data-testid="history-file-item"] [role="alert"]',
+      ),
+    ).toBeTruthy();
+    await act(async () => button.click());
+    expect(dialog.reveal).toHaveBeenCalledTimes(2);
+    expect(container.textContent).not.toContain("File manager unavailable");
   } finally {
     await act(async () => root.unmount());
     dialog.saved = {};
@@ -384,6 +501,50 @@ it("reveals a sent folder from history without a saved download or available rep
     expect(container.textContent).toContain(
       i18n.t("files.originalUnavailable"),
     );
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+it("retries a failed local read, filters links and removes cleared history", async () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const [item] = await historyApi.ownerHistory();
+  historyApi.ownerHistory
+    .mockRejectedValueOnce(Error("offline"))
+    .mockResolvedValueOnce([{ ...item, text: "https://example.org/read" }]);
+  try {
+    await act(async () =>
+      root.render(
+        createElement(ConversationHistoryDialog, {
+          conversation: { kind: "account", id: "alice", name: "Alice" },
+        }),
+      ),
+    );
+    await act(async () => dialog.onOpenChange?.(true));
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[role="alert"] button')!.click(),
+    );
+    const link = () => host.querySelector("[data-testid=history-link-item]");
+    expect(link()).toBeTruthy();
+    const input = host.querySelector("input")!;
+    const search = (value: string) =>
+      act(async () => {
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )!.set!.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    await search("not found");
+    expect(link()).toBeNull();
+    await search("example");
+    expect(link()).toBeTruthy();
+    await act(async () =>
+      Array.from(host.querySelectorAll("button"))
+        .find((b) => b.textContent === "clear history")!
+        .click(),
+    );
+    expect(link()).toBeNull();
   } finally {
     await act(async () => root.unmount());
   }

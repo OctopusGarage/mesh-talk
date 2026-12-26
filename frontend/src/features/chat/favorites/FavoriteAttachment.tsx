@@ -5,7 +5,7 @@ import {
   subscribeDocumentInvalidation,
   subscribeSyncInvalidation,
 } from "@/lib/syncInvalidation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Download, Eye } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -59,19 +59,43 @@ function readAvailability(lease: Lease, fileConv: string) {
 /** Favorites use their own retained-file authority, independent of cleared history. */
 export function FavoriteAttachment({
   file,
+  copying = false,
+  trackCopy,
+  reportCopy,
+  copyFailure,
 }: {
+  copying?: boolean;
+  copyFailure?: { stopped: boolean; importLocal: boolean };
+  reportCopy?: (
+    fileId: string,
+    message: string,
+    stopped?: boolean,
+    importLocal?: boolean,
+  ) => void;
+  trackCopy?: (id: string, pending: boolean) => void;
   file: NonNullable<FavoriteMessage["file"]>;
 }) {
   const { t } = useTranslation();
   const lease = useRef(captureRuntimeOwner()).current;
+  const visit = useRef(Symbol());
+  const transferring = useRef(false);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
+    // Activity reconnects effects with the same refs. Discard revoked preview URLs.
+    setUrl(null);
+    setStatus(null);
+    setBusy(transferring.current);
     return () => {
       alive.current = false;
+      visit.current = Symbol();
     };
   }, []);
   const [status, setStatus] = useState<FavoriteFileStatus | null>(null);
+  const statusBeforeRead = useRef<FavoriteFileStatus | null>(null);
+  useEffect(() => {
+    statusBeforeRead.current = status;
+  }, [status]);
   const [verified, setVerified] = useState(false);
   const ready = status === "retained";
   const [retaining, setRetaining] = useState(false);
@@ -80,8 +104,12 @@ export function FavoriteAttachment({
   const [availabilityError, setAvailabilityError] = useState<string | null>(
     null,
   );
+  const [retryImport, setRetryImport] = useState(false);
+  const clearCopyError = useEffectEvent(() => reportCopy?.(file.file_conv, ""));
+  const [stopped, setStopped] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [working, setBusy] = useState(false);
+  const busy = working || copying;
   const [saved, setSaved] = useState(false);
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
@@ -105,6 +133,12 @@ export function FavoriteAttachment({
             const available = await read.result;
             if (active && lease.current() && observed === revision.current) {
               setVerified(false);
+              if (available !== "card_only") setStopped(false);
+              if (available === "retained") {
+                clearCopyError();
+                if (statusBeforeRead.current !== "retained")
+                  setActionError(null);
+              }
               setStatus(available);
               if (available !== "retained") {
                 revision.current++;
@@ -157,8 +191,13 @@ export function FavoriteAttachment({
   );
   const retain = async (importLocal: boolean) => {
     if (busy || !lease.current()) return;
+    setRetryImport(importLocal);
+    transferring.current = true;
     setBusy(true);
     setRetaining(true);
+    setStopped(false);
+    reportCopy?.(file.file_conv, "");
+    trackCopy?.(file.file_conv, true);
     setActionError(null);
     try {
       const result = await messageFavorites.retainFile(
@@ -167,24 +206,44 @@ export function FavoriteAttachment({
         importLocal,
       );
       if (!lease.current()) return;
-      revision.current++;
-      if (alive.current) {
+      if (lease.current()) {
+        revision.current++;
         setStatus(result);
+        const interrupted = result === "card_only";
+        setStopped(interrupted && !reportCopy);
         setAvailabilityError(null);
+        reportCopy?.(
+          file.file_conv,
+          interrupted ? file.name + " · " + t("messageFavorites.noCopy") : "",
+          interrupted,
+          importLocal,
+        );
       }
       notifySyncInvalidation({ owner: lease.owner!, kind: "files" });
     } catch (e) {
-      if (alive.current && lease.current()) setActionError(errorMessage(e));
+      if (lease.current()) {
+        if (!reportCopy) setActionError(errorMessage(e));
+        reportCopy?.(
+          file.file_conv,
+          file.name + " · " + errorMessage(e),
+          false,
+          importLocal,
+        );
+      }
     } finally {
-      if (alive.current && lease.current()) {
+      transferring.current = false;
+      if (lease.current()) {
         setBusy(false);
         setRetaining(false);
+        trackCopy?.(file.file_conv, false);
       }
     }
   };
   const verify = async () => {
     if (busy || !ready || !lease.current()) return;
     const observed = ++revision.current;
+    const started = visit.current;
+    const current = () => started === visit.current && lease.current();
     setBusy(true);
     setActionError(null);
     setVerified(false);
@@ -193,8 +252,7 @@ export function FavoriteAttachment({
         lease.owner!,
         file.file_conv,
       );
-      if (!alive.current || !lease.current() || revision.current !== observed)
-        return;
+      if (!alive.current || !current() || revision.current !== observed) return;
       revision.current++;
       setStatus(result);
       setVerified(result === "retained");
@@ -203,26 +261,29 @@ export function FavoriteAttachment({
         setSaved(false);
       }
     } catch (e) {
-      if (alive.current && lease.current()) setActionError(errorMessage(e));
+      if (alive.current && current()) setActionError(errorMessage(e));
     } finally {
-      if (alive.current && lease.current()) setBusy(false);
+      if (alive.current && current()) setBusy(false);
     }
   };
   const save = async () => {
     if (busy || !ready || !lease.current()) return;
+    const started = visit.current;
+    const current = () => started === visit.current && lease.current();
     setBusy(true);
     setActionError(null);
     try {
+      setSaved(false);
       const path = await saveAttachment(
         { ...file, fileConv: file.file_conv },
         lease,
         { mode: "as", source: "favorite" },
       );
-      if (lease.current() && path) setSaved(true);
+      if (current() && path) setSaved(true);
     } catch (e) {
-      if (lease.current()) setActionError(errorMessage(e));
+      if (current()) setActionError(errorMessage(e));
     } finally {
-      if (lease.current()) setBusy(false);
+      if (current()) setBusy(false);
     }
   };
   const preview = async () => {
@@ -233,6 +294,8 @@ export function FavoriteAttachment({
       !withinInlineCap(file.name, file.size)
     )
       return;
+    const started = visit.current;
+    const current = () => started === visit.current && lease.current();
     setBusy(true);
     setActionError(null);
     try {
@@ -241,18 +304,20 @@ export function FavoriteAttachment({
         lease.owner!,
         file.file_conv,
       );
-      if (alive.current && lease.current() && observed === revision.current)
+      if (alive.current && current() && observed === revision.current)
         setUrl(
           URL.createObjectURL(
             new Blob([bytes], { type: blobMime(file.name, file.mime) }),
           ),
         );
     } catch (e) {
-      if (lease.current()) setActionError(errorMessage(e));
+      if (current()) setActionError(errorMessage(e));
     } finally {
-      if (lease.current()) setBusy(false);
+      if (current()) setBusy(false);
     }
   };
+  const copyFailed = copyFailure ? !copyFailure.stopped : !!actionError;
+  const retryLocal = copyFailure?.importLocal ?? retryImport;
   const error = actionError ?? availabilityError;
   return (
     <div className="space-y-2 rounded-md border p-3">
@@ -272,8 +337,9 @@ export function FavoriteAttachment({
           </p>
         </div>
       </div>
-      {retaining && (
+      {(retaining || copying) && (
         <FavoriteProgress
+          pending
           files={[{ fileConv: file.file_conv, size: file.size }]}
         />
       )}
@@ -302,7 +368,11 @@ export function FavoriteAttachment({
                 status ? void retain(false) : retryRead.current()
               }
             >
-              {t("common.retry")}
+              {t(
+                status && (!copyFailed || retryLocal)
+                  ? "workspace.retain"
+                  : "common.retry",
+              )}
             </Button>
             <Button
               size="sm"
@@ -310,6 +380,7 @@ export function FavoriteAttachment({
               disabled={busy || !status}
               onClick={() => void retain(true)}
             >
+              {retryLocal && copyFailed && t("common.retry") + " · "}
               {t("messageFavorites.chooseFile")}
             </Button>
           </>
@@ -323,21 +394,26 @@ export function FavoriteAttachment({
           <Download className="mr-1 h-4 w-4" aria-hidden="true" />
           {t("common.save")}
         </Button>
-        {withinInlineCap(file.name, file.size) && !url && (
+        {withinInlineCap(file.name, file.size) && (
           <Button
             size="sm"
             variant="ghost"
             disabled={!ready || busy}
-            onClick={() => void preview()}
+            aria-expanded={!!url}
+            onClick={() => (url ? setUrl(null) : void preview())}
           >
             <Eye className="mr-1 h-4 w-4" aria-hidden="true" />
-            {t("messageFavorites.preview")}
+            {t(url ? "common.close" : "messageFavorites.preview")}
           </Button>
         )}
       </div>
       {url &&
         (isVideo(file.name) ? (
           <video
+            onError={() => {
+              setUrl(null);
+              setActionError(t("workspace.previewError"));
+            }}
             src={url}
             controls
             preload="metadata"
@@ -351,6 +427,10 @@ export function FavoriteAttachment({
           />
         ) : (
           <img
+            onError={() => {
+              setUrl(null);
+              setActionError(t("workspace.previewError"));
+            }}
             src={url}
             alt={attachmentLabel(
               file.name,
@@ -361,6 +441,9 @@ export function FavoriteAttachment({
             className="max-h-80 max-w-full object-contain"
           />
         ))}
+      {stopped && !ready && status === "card_only" && (
+        <p role="status">{t("messageFavorites.noCopy")}</p>
+      )}
       {saved && (
         <p role="status" className="text-xs text-muted-foreground">
           {t("personal.saved")}

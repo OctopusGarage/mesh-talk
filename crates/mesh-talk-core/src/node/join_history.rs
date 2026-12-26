@@ -127,9 +127,7 @@ fn valid_account_acceptance(
 ) -> Result<bool, crate::eventlog::LogError> {
     if event.kind != EventKind::ChannelAccept
         || !event.ciphertext.is_empty()
-        || !event.is_canonical()
-        || !event.verify_integrity()
-        || !event.verify_signature()
+        || !event.verify_signed_event()
     {
         return Ok(false);
     }
@@ -167,9 +165,7 @@ pub(super) fn account_release_admitted(
     if event.kind != EventKind::ChannelDeviceInheritance
         || event.conversation_id != state.id()
         || state.is_dissolved()
-        || !event.is_canonical()
-        || !event.verify_integrity()
-        || !event.verify_signature()
+        || !event.verify_signed_event()
     {
         return Ok(false);
     }
@@ -213,9 +209,7 @@ pub(super) fn account_release_admitted(
         return Ok(false);
     };
     if offer_event.kind != EventKind::ChannelJoinHistory
-        || !offer_event.is_canonical()
-        || !offer_event.verify_integrity()
-        || !offer_event.verify_signature()
+        || !offer_event.verify_signed_event()
         || offer_event.conversation_id != event.conversation_id
         || offer.invitation != grant.membership_event
         || offer.recipient != grant.original.user_id
@@ -727,6 +721,7 @@ impl Node {
                     reply_to: row.reply_to,
                     sticker: row.sticker,
                     protection: None,
+                    forwarded: None,
                 }
                 .encode();
                 let body = crate::expiry::wrap(&body, row.expires_at_ms);

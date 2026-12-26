@@ -6,6 +6,37 @@ const FRAME: u64 = (256 << 10) + 28;
 const SEGMENT: u64 = FRAME * 8;
 static REPAIR: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+enum SegmentResult {
+    Accepted(Option<Duration>),
+    Damaged,
+    Unreachable,
+}
+
+struct BufferedRange {
+    offset: u64,
+    holder: String,
+    bytes: Vec<u8>,
+    slower: Option<String>,
+}
+
+// Compare only full, concurrent reads. Ignore small scheduling differences
+// and require a substantial ratio before sacrificing parallelism.
+fn slower_holder<'a>(
+    head: (&'a str, Duration),
+    tail: (&'a str, Duration),
+    tail_len: usize,
+) -> Option<&'a str> {
+    let (fast, slow) = if head.1 <= tail.1 {
+        (head, tail)
+    } else {
+        (tail, head)
+    };
+    (tail_len == SEGMENT as usize
+        && slow.1 - fast.1 >= Duration::from_millis(250)
+        && slow.1 >= fast.1.saturating_mul(3))
+    .then_some(slow.0)
+}
+
 impl Node {
     async fn fetch_segment(
         &self,
@@ -13,28 +44,21 @@ impl Node {
         object: &Object,
         offset: u64,
         len: u64,
-    ) -> Result<Option<Vec<u8>>, NodeError> {
+    ) -> Result<Vec<u8>, NodeError> {
         let req = Request::Range(opaque(object, office)?, offset, len);
         let mut channel = self.drive_request("office", office, req).await?;
         if channel.recv().await.map_err(|_| failed())? != len.to_le_bytes() {
             return Err(failed());
         }
-        let mut segment = Vec::with_capacity(len as usize);
-        while segment.len() < len as usize {
-            let frame = channel.recv().await.map_err(|_| failed())?;
-            if frame.len() != (len as usize - segment.len()).min(32768) {
-                return Err(failed());
-            }
-            segment.extend_from_slice(&frame);
-        }
-        let mut verify = Verifier::new(object);
-        verify.remaining -= offset / FRAME * (256 << 10);
-        // A readable but damaged range says nothing about other offsets.
-        // Keep transport errors separate so unreachable nodes stay retired.
-        if verify.push(&segment).is_err() || !verify.frame.is_empty() {
-            return Ok(None);
-        }
-        Ok(Some(segment))
+        crate::node::content::receive_frames(
+            &mut channel,
+            usize::try_from(len).map_err(|_| failed())?,
+            SEGMENT as usize,
+            32768,
+            || true,
+        )
+        .await
+        .map_err(|_| failed())
     }
 
     pub async fn drive_resume(
@@ -46,7 +70,7 @@ impl Node {
         let _permit = REPAIR.try_lock().map_err(|_| NodeError::RequestConflict)?;
         let object = self.drive_object(id, revision)?;
         let len = object.size + object.size.div_ceil(256 << 10) * 28;
-        let mut sources=self.drive_read(|c,owner|{
+        let sources=self.drive_read(|c,owner|{
             let mut stmt=c.prepare("SELECT office FROM drive_replica_v1 WHERE owner=? AND id=? ORDER BY office LIMIT 16")?;
             Ok(stmt.query_map(params![owner,id],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?)
         })?;
@@ -103,28 +127,89 @@ impl Node {
         }
         // Each holder gets at most one request per offset. Only advancing
         // through an authenticated segment can replenish the candidate list.
-        let mut damaged = Vec::new();
+        let mut sources = crate::node::content::Sources::new(sources);
+        let mut buffered: Option<BufferedRange> = None;
+        let fetch = async |office: &str, start: u64| {
+            let started = tokio::time::Instant::now();
+            let request = self.fetch_segment(office, &object, start, SEGMENT.min(len - start));
+            tokio::time::timeout(Duration::from_secs(30), request)
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .map(|bytes| (bytes, started.elapsed()))
+        };
         while offset < len {
             guard(&mut || self.drive_object(id, revision).map(|_| ()))?;
-            let n = SEGMENT.min(len - offset);
-            let Some(office) = sources.first() else {
-                return Err(failed());
+            let next = offset + SEGMENT.min(len - offset);
+            let ready = buffered
+                .take_if(|range| range.offset == offset)
+                .filter(|range| sources.prioritize(&range.holder));
+            let mut slower = None;
+            let office = sources.current().ok_or_else(failed)?;
+            // Hold at most one later range, including during head retries.
+            // Both futures are scoped to this repair. Commit the head even
+            // when the other holder is slow, and cancel both on local error.
+            let standby = sources
+                .standby()
+                .filter(|_| next < len && ready.is_none() && buffered.is_none());
+            let head = async {
+                let (segment, elapsed) = match ready {
+                    Some(range) => {
+                        slower = range.slower;
+                        (range.bytes, None)
+                    }
+                    None => match fetch(office, offset).await {
+                        Some((bytes, elapsed)) => (bytes, Some(elapsed)),
+                        None => return Ok(SegmentResult::Unreachable),
+                    },
+                };
+                guard(&mut || Ok(()))?;
+                if !verify.accept_segment(&segment) {
+                    return Ok(SegmentResult::Damaged);
+                }
+                file.write_all(&segment).await.map_err(io)?;
+                file.flush().await.map_err(io)?;
+                Ok::<_, NodeError>(SegmentResult::Accepted(elapsed))
             };
-            let request = self.fetch_segment(office, &object, offset, n);
-            match tokio::time::timeout(Duration::from_secs(30), request).await {
-                Ok(Ok(Some(segment))) => {
-                    guard(&mut || Ok(()))?;
-                    verify.push(&segment)?;
-                    file.write_all(&segment).await.map_err(io)?;
-                    file.flush().await.map_err(io)?;
-                    offset += n;
-                    sources.rotate_left(1);
-                    sources.append(&mut damaged);
+            let ahead = async {
+                Ok(match standby {
+                    Some(holder) => Some((holder.clone(), fetch(holder, next).await)),
+                    None => None,
+                })
+            };
+            let (result, preview) = tokio::try_join!(head, ahead)?;
+            // Apply transport failure before rotating either position.
+            match preview {
+                Some((holder, Some((bytes, elapsed)))) => {
+                    let candidate = match result {
+                        SegmentResult::Accepted(Some(time)) => {
+                            slower_holder((office, time), (&holder, elapsed), bytes.len())
+                                .map(str::to_owned)
+                        }
+                        _ => None,
+                    };
+                    buffered = Some(BufferedRange {
+                        offset: next,
+                        holder,
+                        bytes,
+                        slower: candidate,
+                    });
                 }
-                Ok(Ok(None)) => damaged.push(sources.remove(0)),
-                _ => {
-                    sources.remove(0);
+                Some((_, None)) => sources.retire_standby(),
+                None => {}
+            }
+            match result {
+                SegmentResult::Accepted(_) => {
+                    offset = next;
+                    sources.advanced();
+                    // Apply a pair's observation only when its buffered
+                    // member has also passed ordered authentication.
+                    if let Some(holder) = slower {
+                        sources.defer(&holder, 2);
+                    }
                 }
+                SegmentResult::Damaged => sources.reject_segment(),
+                SegmentResult::Unreachable => sources.retire(),
             }
         }
         if let Err(err) = verify.finish(&object) {
@@ -138,5 +223,27 @@ impl Node {
             std::fs::rename(&part, &path).map_err(io)?;
             super::super::super::media_store::sync_parent(&path).map_err(io)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_comparable_reads_with_clear_skew_reduce_parallelism() {
+        let slower = |a, b, n| {
+            slower_holder(
+                ("a", Duration::from_millis(a)),
+                ("b", Duration::from_millis(b)),
+                n,
+            )
+        };
+        let full = SEGMENT as usize;
+        assert_eq!(slower(125, 375, full), Some("b"));
+        assert_eq!(slower(375, 125, full), Some("a"));
+        assert_eq!(slower(1, 250, full), None);
+        assert_eq!(slower(200, 599, full), None);
+        assert_eq!(slower(500, 10, full - 1), None);
     }
 }

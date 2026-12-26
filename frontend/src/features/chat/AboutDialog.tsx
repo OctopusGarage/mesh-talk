@@ -25,11 +25,13 @@ export function AboutDialog({
   menuItem = false,
   open: controlledOpen,
   onOpenChange,
+  onCloseAutoFocus,
   hideTrigger = false,
 }: {
   menuItem?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  onCloseAutoFocus?: (event: Event) => void;
   hideTrigger?: boolean;
 }) {
   const { t } = useTranslation();
@@ -72,7 +74,11 @@ export function AboutDialog({
           </Button>
         </DialogTrigger>
       )}
-      <DialogContent className="max-w-lg" data-testid="about-dialog">
+      <DialogContent
+        onCloseAutoFocus={onCloseAutoFocus}
+        className="max-w-lg"
+        data-testid="about-dialog"
+      >
         <AboutPages version={version} />
       </DialogContent>
     </Dialog>
@@ -82,6 +88,7 @@ export function AboutDialog({
 function AboutPages({ version }: { version: string | null | undefined }) {
   const displayName = useAppDisplayName();
   const { t } = useTranslation();
+  const [sourceError, setSourceError] = useState(false);
   const [notices, setNotices] = useState(false);
   const link = useRef<HTMLButtonElement>(null);
   const back = useRef<HTMLButtonElement>(null);
@@ -149,11 +156,20 @@ function AboutPages({ version }: { version: string | null | undefined }) {
             variant="secondary"
             size="sm"
             className="justify-start"
-            onClick={() => void openUrl(REPO_URL).catch(() => {})}
+            onClick={() => {
+              setSourceError(false);
+              void openUrl(REPO_URL).catch(() => setSourceError(true));
+            }}
           >
             <Code2 className="h-4 w-4" /> {t("about.sourceRepo")}
             <ExternalLink className="ml-auto h-3.5 w-3.5 opacity-60" />
           </Button>
+          {sourceError && (
+            <p role="alert" className="break-all text-sm text-destructive">
+              {t("common.loadFailed")}{" "}
+              <span className="select-text">{REPO_URL}</span>
+            </p>
+          )}
           <button
             type="button"
             ref={link}

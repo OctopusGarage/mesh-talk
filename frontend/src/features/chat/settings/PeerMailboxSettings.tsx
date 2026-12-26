@@ -1,3 +1,13 @@
+import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { AppSelect } from "@/components/ui/app-select";
 import { Inbox, Mail, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Switch } from "@/components/ui/switch";
@@ -25,6 +35,7 @@ export function PeerMailboxSettings({
 }) {
   const { t } = useTranslation();
   const peers = useChat((s) => s.peers);
+  const [review, setReview] = useState(false);
   if (!c.settings) return null;
   const p = c.settings.peer_mailbox ?? defaults;
   const disabled =
@@ -59,6 +70,11 @@ export function PeerMailboxSettings({
           <SettingsRow
             key={key}
             id={id}
+            reason={
+              host && c.settings?.assistance?.enabled === false
+                ? t("settings.assistanceRequired")
+                : undefined
+            }
             title={t("settings.mailbox." + key)}
             icon={<Mail className="size-4" />}
             desc={
@@ -75,12 +91,52 @@ export function PeerMailboxSettings({
                 id={id}
                 disabled={disabled}
                 checked={p[key]}
-                onCheckedChange={(value) => update({ [key]: value })}
+                onCheckedChange={(value) =>
+                  key === "host" && !value
+                    ? setReview(true)
+                    : update({ [key]: value })
+                }
               />
             }
           />
         );
       })}
+      {host && p.host && review && (
+        <Dialog open onOpenChange={setReview}>
+          <DialogContent
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              document.getElementById("setting-mailbox-host")?.focus();
+            }}
+          >
+            <DialogHeader>
+              <DialogTitle>{t("settings.stopHosting")}</DialogTitle>
+              <DialogDescription>
+                {t("settings.mailbox.hostHelp")}
+              </DialogDescription>
+            </DialogHeader>
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button
+                autoFocus
+                variant="outline"
+                onClick={() => setReview(false)}
+              >
+                {t("common.cancel")}
+              </Button>
+              <Button
+                variant="destructive"
+                disabled={disabled}
+                onClick={() => {
+                  setReview(false);
+                  update({ host: false });
+                }}
+              >
+                {t("settings.stopHosting")}
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
       {active &&
         !host &&
         p.helper &&
@@ -98,7 +154,7 @@ export function PeerMailboxSettings({
               title={t("settings.mailbox.helper")}
               desc={null}
               control={
-                <select
+                <AppSelect
                   id="setting-mailbox-helper"
                   className={SELECT_CLASS + " max-w-48"}
                   disabled={disabled}
@@ -109,7 +165,9 @@ export function PeerMailboxSettings({
                   <option value="">{t("settings.mailbox.choose")}</option>
                   {p.helper &&
                     !choices.some((peer) => peer.user_id === p.helper) && (
-                      <option value={p.helper}>{label(p.helper)}</option>
+                      <option disabled value={p.helper}>
+                        {label(p.helper)}
+                      </option>
                     )}
                   {choices
                     .filter((peer) => !selected.includes(peer.user_id))
@@ -122,7 +180,7 @@ export function PeerMailboxSettings({
                         {label(peer.user_id)}
                       </option>
                     ))}
-                </select>
+                </AppSelect>
               }
             />
           )}
@@ -132,7 +190,7 @@ export function PeerMailboxSettings({
             title={t("settings.mailbox." + list)}
             desc={t("settings.mailbox.limit")}
             control={
-              <select
+              <AppSelect
                 id={"setting-mailbox-" + list}
                 className={SELECT_CLASS + " max-w-48"}
                 disabled={disabled || selected.length >= 16}
@@ -158,7 +216,7 @@ export function PeerMailboxSettings({
                       {label(peer.user_id)}
                     </option>
                   ))}
-              </select>
+              </AppSelect>
             }
           />
           {selected.length > 0 && (

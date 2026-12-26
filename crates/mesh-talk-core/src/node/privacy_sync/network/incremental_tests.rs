@@ -52,6 +52,127 @@ fn absent_prepared_selection_does_not_observe_storage_authority() {
 }
 
 #[test]
+fn range_preparation_reuses_entry_check_and_revalidates_after_work() {
+    let directory = tempfile::tempdir().unwrap();
+    let peer = DeviceIdentity::generate();
+    let proof = Announce::new_with_account(&peer, &Account::generate(), "Peer", 9);
+    let (node, _, _) = super::super::super::test_support::node_with_files(
+        directory.path(),
+        DeviceIdentity::generate(),
+        Account::generate(),
+        &proof,
+    );
+    let conversation = ConversationId::new([211; 32]);
+    for seq in 1..=96 {
+        let event = Event::new(
+            &node.identity,
+            conversation,
+            seq,
+            vec![],
+            seq,
+            0,
+            EventKind::Message,
+            vec![1; 32],
+        );
+        node.log.lock().unwrap().append_durable(event).unwrap();
+    }
+    let owner = node.sync_store(&peer.public());
+    let store = owner.lock().unwrap();
+    let upload = NetworkSyncStore::open_view(&*store, &conversation).unwrap();
+    let receiver = NetworkSyncStore::open_view(&*store, &conversation).unwrap();
+    let before = VIEW_CHECKS.get();
+    let (_, step) = store
+        .requested_prepare(
+            &upload,
+            PreparationBudget {
+                rows: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(!step.ready);
+    let sending = VIEW_CHECKS.get() - before;
+    let before = VIEW_CHECKS.get();
+    assert!(matches!(
+        store.range_receiver_prepare(&receiver).unwrap(),
+        crate::eventlog::sync::range::RangeReceiverProgress::More
+    ));
+    let receiving = VIEW_CHECKS.get() - before;
+    store.prepare_range_selection_for_test(&upload).unwrap();
+    let before = VIEW_CHECKS.get();
+    let (events, _, _) = store
+        .ordered_repair_page(&upload, -1, &[], upload_page_budget())
+        .unwrap()
+        .unwrap();
+    assert!(!events.is_empty());
+    let ordered = VIEW_CHECKS.get() - before;
+    assert_eq!(
+        (sending, receiving, ordered),
+        (1, 1, 2),
+        "partial preparation also checks the post-step observation; ordered reads bracket the page"
+    );
+    // Three pages of 32 IDs fit in one synchronous turn. Each standalone
+    // page still brackets its read, even after the index is ready.
+    use crate::eventlog::sync::range::{RangeProgress, RangeReceiverProgress};
+    store.prepare_range_selection_for_test(&receiver).unwrap();
+    let before = VIEW_CHECKS.get();
+    assert!(matches!(
+        store.range_prepare(&upload).unwrap(),
+        RangeProgress::Ready { count: 96, .. }
+    ));
+    let source_checks = VIEW_CHECKS.get() - before;
+    let before = VIEW_CHECKS.get();
+    let RangeReceiverProgress::Ready(snapshot) = store.range_receiver_prepare(&receiver).unwrap()
+    else {
+        panic!("receiver exceeded one bounded turn");
+    };
+    assert_eq!(snapshot.index().revision(), 96);
+    let receiver_checks = VIEW_CHECKS.get() - before;
+    let before = VIEW_CHECKS.get();
+    let budget = IdPageBudget {
+        ids: 32,
+        examined: 250,
+    };
+    assert_eq!(
+        store
+            .requested_inventory_page(&upload, None, budget)
+            .unwrap()
+            .unwrap()
+            .items
+            .len(),
+        32
+    );
+    assert_eq!(
+        store
+            .have_page(&receiver, None, budget)
+            .unwrap()
+            .items
+            .len(),
+        32
+    );
+    assert_eq!(VIEW_CHECKS.get() - before, 4);
+    assert_eq!((source_checks, receiver_checks), (2, 3));
+    node.log
+        .lock()
+        .unwrap()
+        .repository()
+        .unwrap()
+        .begin_retirement(&conversation)
+        .unwrap();
+    assert!(matches!(
+        store.ordered_repair_page(&upload, -1, &[], upload_page_budget()),
+        Err(LogError::StaleCursor | LogError::ConversationRetiring)
+    ));
+    assert!(store.range_prepare(&upload).is_err());
+    assert!(store.range_receiver_prepare(&receiver).is_err());
+    assert!(
+        store
+            .requested_prepare(&upload, PreparationBudget::default())
+            .is_err()
+    );
+}
+
+#[test]
 fn ready_history_upload_id_pages_do_not_rewrite_terminal_export_progress() {
     let directory = tempfile::tempdir().unwrap();
     let peer = DeviceIdentity::generate();
@@ -81,7 +202,29 @@ fn ready_history_upload_id_pages_do_not_rewrite_terminal_export_progress() {
     let owner = node.sync_store(&peer.public());
     let store = owner.lock().unwrap();
     let upload = store.open_history_upload(&conversation).unwrap();
+    assert!(!upload.view.preparation.lock().unwrap().ready());
+    let before = super::VIEW_CHECKS.get();
+    let first = store
+        .prepare_history_upload_step(&upload, PreparationBudget::default())
+        .unwrap();
+    assert!(!first.ready);
+    assert_eq!(
+        super::VIEW_CHECKS.get() - before,
+        2,
+        "check the participant view once before and once after a history step"
+    );
     prepare_upload(&store, &upload);
+    use crate::storage::database::observations::READ_GUARDS;
+    assert!(upload.history_generation().is_some());
+    let before = READ_GUARDS.get();
+    for _ in 0..32 {
+        store.validate_history_upload(&upload).unwrap();
+    }
+    assert_eq!(
+        READ_GUARDS.get() - before,
+        32,
+        "one connection guard per history validation, including order and file authority"
+    );
     let database = node.storage.database();
     let changes = database.read(|c| Ok(c.total_changes())).unwrap();
     let commits = database.successful_write_commits();
@@ -895,6 +1038,8 @@ fn participant_history_sync_stamp_is_metadata_only_and_exact() {
         let owner = node.sync_store(&peer.public());
         let store = owner.lock().unwrap();
         let reads = counts();
+        use crate::storage::database::observations::READ_GUARDS;
+        let guards = READ_GUARDS.get();
         let initial = store
             .history_sync_stamp(&conversation)
             .unwrap()
@@ -902,6 +1047,11 @@ fn participant_history_sync_stamp_is_metadata_only_and_exact() {
         assert_eq!(
             store.history_sync_stamp(&conversation).unwrap(),
             Some(initial.clone())
+        );
+        assert_eq!(
+            READ_GUARDS.get() - guards,
+            4,
+            "cold and warm stamps each need two independent authority and binding observations"
         );
         let bytes = bincode::serialize(&initial).unwrap();
         assert_eq!(

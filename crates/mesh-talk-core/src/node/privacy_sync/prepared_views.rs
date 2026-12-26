@@ -44,7 +44,7 @@ pub(in crate::node) struct Scope {
 }
 struct Entry<T> {
     scope: Scope,
-    stamp: HistorySyncStamp,
+    stamp: Option<HistorySyncStamp>,
     bytes: usize,
     sql_bytes: usize,
     returned: Instant,
@@ -76,6 +76,15 @@ impl<T> PreparedCache<T> {
 
     pub(super) fn contains_scope(&self, scope: &Scope) -> bool {
         self.entries.iter().any(|entry| &entry.scope == scope)
+    }
+
+    /// Inspect an exclusively parked value without checking it out, refreshing
+    /// its age or changing either charge. Never perform I/O under this guard.
+    pub(super) fn parked_mut(&mut self, scope: &Scope) -> Option<&mut T> {
+        self.entries
+            .iter_mut()
+            .find(|entry| &entry.scope == scope)
+            .map(|entry| &mut entry.value)
     }
 
     pub(super) fn accepts_bytes(bytes: usize) -> bool {
@@ -127,13 +136,13 @@ impl<T> PreparedCache<T> {
     pub(super) fn take(&mut self, scope: &Scope, stamp: &HistorySyncStamp) -> (Option<T>, Vec<T>) {
         let mut retired = Vec::new();
         self.extract(
-            |entry| &entry.scope == scope && &entry.stamp != stamp,
+            |entry| &entry.scope == scope && entry.stamp.as_ref() != Some(stamp),
             &mut retired,
         );
         let value = self
             .entries
             .iter()
-            .position(|entry| &entry.scope == scope && &entry.stamp == stamp)
+            .position(|entry| &entry.scope == scope && entry.stamp.as_ref() == Some(stamp))
             .map(|index| {
                 let entry = self
                     .entries
@@ -153,14 +162,14 @@ impl<T> PreparedCache<T> {
         value: T,
         now: Instant,
     ) -> Vec<T> {
-        self.insert_range(scope, stamp, bytes, 0, value, now)
+        self.insert_range(scope, Some(stamp), bytes, 0, value, now)
     }
     /// RAM is a hard admission bound. SQL work is disk-backed and has a soft
     /// idle quota: one oversized plan may remain so bounded turns can progress.
     pub(super) fn insert_range(
         &mut self,
         scope: Scope,
-        stamp: HistorySyncStamp,
+        stamp: Option<HistorySyncStamp>,
         bytes: usize,
         sql_bytes: usize,
         value: T,
@@ -349,17 +358,38 @@ mod range_budget_tests {
         let huge = key(3);
         assert!(
             cache
-                .insert_range(a.clone(), stamp(), 64 * 1024, MAX_SQL_BYTES / 2, 1, now)
+                .insert_range(
+                    a.clone(),
+                    Some(stamp()),
+                    64 * 1024,
+                    MAX_SQL_BYTES / 2,
+                    1,
+                    now
+                )
                 .is_empty()
         );
         assert!(
             cache
-                .insert_range(b.clone(), stamp(), 64 * 1024, MAX_SQL_BYTES / 2, 2, now)
+                .insert_range(
+                    b.clone(),
+                    Some(stamp()),
+                    64 * 1024,
+                    MAX_SQL_BYTES / 2,
+                    2,
+                    now
+                )
                 .is_empty()
         );
         assert_eq!(cache.sql_bytes, MAX_SQL_BYTES);
         assert_eq!(
-            cache.insert_range(huge.clone(), stamp(), 64 * 1024, MAX_SQL_BYTES + 1, 3, now),
+            cache.insert_range(
+                huge.clone(),
+                Some(stamp()),
+                64 * 1024,
+                MAX_SQL_BYTES + 1,
+                3,
+                now
+            ),
             vec![1, 2]
         );
         assert_eq!(cache.len(), 1);
@@ -369,7 +399,7 @@ mod range_budget_tests {
         assert_eq!(cache.bytes, 0);
         assert_eq!(cache.sql_bytes, 0);
         assert_eq!(
-            cache.insert_range(a, stamp(), MAX_BYTES + 1, 1, 4, now),
+            cache.insert_range(a, Some(stamp()), MAX_BYTES + 1, 1, 4, now),
             vec![4]
         );
         assert_eq!(cache.sql_bytes, 0);
@@ -380,19 +410,21 @@ mod range_budget_tests {
         let now = Instant::now();
         let a = key(1);
         let b = key(2);
-        cache.insert_range(a.clone(), stamp(), 10, 20, 1, now);
-        cache.insert_range(b.clone(), stamp(), 30, 40, 2, now);
+        cache.insert_range(a.clone(), Some(stamp()), 10, 20, 1, now);
+        cache.insert_range(b.clone(), None, 30, 40, 2, now);
         assert_eq!(cache.retire_oldest(), Some(1));
         assert_eq!((cache.bytes, cache.sql_bytes), (30, 40));
         assert_eq!(cache.take_candidate(&b), Some(2));
         assert_eq!((cache.bytes, cache.sql_bytes), (0, 0));
-        cache.insert_range(a.clone(), stamp(), 10, 20, 3, now);
+        cache.insert_range(a.clone(), Some(stamp()), 10, 20, 3, now);
         let different = HistorySyncStamp {
             fingerprint: [2; 32],
         };
         assert_eq!(cache.take(&a, &different), (None, vec![3]));
         assert_eq!((cache.bytes, cache.sql_bytes), (0, 0));
-        cache.insert_range(a, stamp(), 10, 20, 4, now);
+        cache.insert_range(a.clone(), None, 10, 20, 5, now);
+        assert_eq!(cache.take(&a, &stamp()), (None, vec![5]));
+        cache.insert_range(a, Some(stamp()), 10, 20, 4, now);
         assert_eq!(cache.clear(), vec![4]);
         assert_eq!((cache.bytes, cache.sql_bytes), (0, 0));
     }

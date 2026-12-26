@@ -37,7 +37,12 @@ for (const viewport of [
     await page.getByTestId("camera-shutter").click();
     await expect(page.getByTestId("camera-photo")).toBeVisible();
     await expect(page.getByTestId("composer-pending-image")).toHaveCount(0);
+    await expect(page.getByTestId("camera-instructions")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("camera-photo")).toBeVisible();
+    await expect(page.getByTestId("composer-pending-image")).toHaveCount(0);
     await page.getByTestId("camera-retake").click();
+    await expect(page.getByTestId("camera-cancel-live")).toBeFocused();
     await expect(page.getByTestId("camera-shutter")).toBeEnabled();
     await page.getByTestId("camera-shutter").click();
     await expect(page.getByTestId("camera-photo")).toBeVisible();

@@ -1,6 +1,7 @@
 //! Immutable, independently keyed objects. The encrypted catalog authenticates
 //! length and digest. Never publish an export until every frame has verified.
 use super::*;
+use mesh_blob::{BlobLayout, BlobVerifier};
 use mesh_storage::{EncryptionKey, NONCE_SIZE, decrypt_data, encrypt_data};
 use sha2::{Digest, Sha256};
 use std::fs::File;
@@ -99,25 +100,66 @@ fn stream_verified(
 ) -> Result<(), NodeError> {
     let mut source = File::open(root.join(record.id.to_string())).map_err(io)?;
     let key = EncryptionKey::from_derived_key(record.key);
-    let mut digest = Sha256::new();
-    let mut remaining = record.size;
+    let damaged = |_| invalid("Drive verification failed");
+    let layout = BlobLayout::new(record.size, BLOCK as u32, MAX).map_err(damaged)?;
+    let mut verifier = BlobVerifier::for_layout(layout, record.digest);
     let mut buf = vec![0; BLOCK + 16];
-    while remaining > 0 {
+    for index in 0..layout.chunk_count() {
+        let n = layout.chunk_len(index).map_err(damaged)? as usize;
+        if n == 0 {
+            // The Drive format stores no nonce or frame for an empty object.
+            verifier.push(index, &[]).map_err(damaged)?;
+            continue;
+        }
         check()?;
-        let n = remaining.min(BLOCK as u64) as usize;
         let mut nonce = [0; NONCE_SIZE];
         source.read_exact(&mut nonce).map_err(io)?;
         source.read_exact(&mut buf[..n + 16]).map_err(io)?;
         let plain = decrypt_data(&buf[..n + 16], &nonce, &key)
             .map_err(|_| invalid("Damaged drive object"))?;
+        verifier.push(index, &plain).map_err(damaged)?;
         file.write_all(&plain).map_err(io)?;
-        digest.update(&plain);
-        remaining -= n as u64;
     }
-    if source.read(&mut buf[..1]).map_err(io)? != 0
-        || <[u8; 32]>::from(digest.finalize()) != record.digest
-    {
+    if source.read(&mut buf[..1]).map_err(io)? != 0 {
         return Err(invalid("Drive verification failed"));
     }
-    Ok(())
+    verifier.finish().map_err(damaged)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verified_export_preserves_empty_objects_and_rejects_bad_tails() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let source = root.join("input");
+        let destination = root.join("output");
+        for size in [0, BLOCK, BLOCK + 7] {
+            let bytes = vec![42; size];
+            std::fs::write(&source, &bytes).unwrap();
+            let id = Uuid::new_v4();
+            let data = prepare(root, &id.to_string(), &source, &mut || Ok(())).unwrap();
+            let mut record = Object {
+                id,
+                size: data.size,
+                key: *data.key.as_bytes(),
+                digest: data.digest,
+            };
+            let path = root.join(id.to_string());
+            if size == 0 {
+                assert_eq!(path.metadata().unwrap().len(), 0);
+            }
+            let staged = export(root, &record, &destination, &mut || Ok(())).unwrap();
+            assert_eq!(std::fs::read(staged.path()).unwrap(), bytes);
+            record.digest[0] ^= 1;
+            assert!(export(root, &record, &destination, &mut || Ok(())).is_err());
+            record.digest = data.digest;
+            let mut file = File::options().append(true).open(path).unwrap();
+            file.write_all(&[0]).unwrap();
+            assert!(verify(root, &record, &mut || Ok(())).is_err());
+            assert!(!destination.exists());
+        }
+    }
 }

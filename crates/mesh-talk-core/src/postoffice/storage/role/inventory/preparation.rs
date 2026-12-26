@@ -263,6 +263,10 @@ impl DigestWorker {
         })?;
         self.active = active;
         if p.ready {
+            // Publish after commit, before the existing coalesced mailbox wake.
+            state
+                .preparation_epoch
+                .fetch_add(1, std::sync::atomic::Ordering::Release);
             state
                 .changes
                 .send_modify(|generation| *generation = generation.wrapping_add(1));

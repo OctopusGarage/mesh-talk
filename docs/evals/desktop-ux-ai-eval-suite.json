@@ -13,8 +13,22 @@
       "context_files": [
         "frontend/src/main.tsx",
         "frontend/src/components/ErrorBoundary.tsx",
-        "frontend/src/components/Logo.tsx"
-      ]
+        "frontend/src/components/Logo.tsx",
+        "frontend/src/store/auth.ts",
+        "frontend/src/store/appLock.ts",
+        "frontend/src/locales/en.json",
+        "src-tauri/src/app_lock.rs",
+        "frontend/src/App.test.ts",
+        "frontend/src/store/appLock.test.ts",
+        "frontend/src/index.css",
+        "frontend/src/features/auth/LoginScreen.tsx"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "settings",
+          "login"
+        ]
+      }
     },
     {
       "id": "MT-UX-002",
@@ -34,7 +48,17 @@
       "scenario": "Review the desktop flow to link a signed-out desktop.",
       "rubric": [
         "Explain each pairing step, expiry and cancellation before activating a device."
-      ]
+      ],
+      "context_files": [
+        "frontend/src/store/auth.ts",
+        "frontend/src/locales/en.json"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "deviceEnrollment",
+          "linkDevice"
+        ]
+      }
     },
     {
       "id": "MT-UX-004",
@@ -46,8 +70,16 @@
         "Keep verification and recovery codes distinct, with retry after rejection and a clear exit."
       ],
       "context_files": [
-        "frontend/src/features/chat/settings/AccountTotpSettings.tsx"
-      ]
+        "frontend/src/features/chat/settings/AccountTotpSettings.tsx",
+        "frontend/src/components/ui/dialog.tsx",
+        "frontend/src/locales/en.json"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "totp",
+          "securityVerification"
+        ]
+      }
     },
     {
       "id": "MT-UX-005",
@@ -60,8 +92,19 @@
       ],
       "context_files": [
         "frontend/src/features/recovery/BackupContents.tsx",
-        "frontend/src/features/recovery/BackupRecoveryKey.tsx"
-      ]
+        "frontend/src/features/recovery/BackupRecoveryKey.tsx",
+        "frontend/src/locales/en.json",
+        "frontend/src/features/auth/RestoreBackup.test.ts",
+        "frontend/src/components/ui/dialog.tsx",
+        "frontend/src/components/ui/app-select.tsx"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "drive",
+          "recovery",
+          "login"
+        ]
+      }
     },
     {
       "id": "MT-UX-006",
@@ -73,8 +116,26 @@
         "Distinguish account connection from transfer completion and make interruption visible."
       ],
       "context_files": [
-        "frontend/src/features/recovery/GoogleDriveProgress.tsx"
-      ]
+        "frontend/src/features/recovery/GoogleDriveProgress.tsx",
+        "frontend/src/features/auth/RestoreBackup.tsx",
+        "frontend/src/features/chat/settings/HistorySettings.tsx",
+        "frontend/src/features/chat/useSerialPoll.ts",
+        "frontend/src/locales/en.json",
+        "frontend/src/features/auth/RestoreBackup.test.ts",
+        "frontend/src/components/ui/dialog.tsx",
+        "frontend/src/components/ui/app-select.tsx",
+        "src-tauri/src/google_drive/mod.rs",
+        "frontend/src/features/recovery/GoogleDriveConnection.test.ts",
+        "frontend/src/features/chat/DataRecoverySettings.tsx",
+        "frontend/src/features/chat/settingsRecoveryFlows.test.ts",
+        "frontend/src/features/recovery/GoogleDriveProgress.test.ts"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "drive",
+          "recovery"
+        ]
+      }
     },
     {
       "id": "MT-UX-007",
@@ -88,8 +149,22 @@
       "context_files": [
         "frontend/src/features/chat/ChatApp.tsx",
         "src-tauri/src/tray.rs",
-        "frontend/src/features/chat/sidebar/SidebarUtilities.tsx"
-      ]
+        "frontend/src/features/chat/sidebar/SidebarUtilities.tsx",
+        "frontend/src/App.tsx",
+        "frontend/src/locales/en.json",
+        "frontend/src/App.test.ts",
+        "frontend/src/features/auth/LoginScreen.tsx",
+        "frontend/src/lib/trayNavigation.ts",
+        "frontend/src/features/chat/Sidebar.tsx",
+        "frontend/src/features/chat/DesktopWorkspaces.tsx",
+        "src-tauri/src/window_visibility.rs",
+        "src-tauri/src/lib.rs"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "windowControls"
+        ]
+      }
     },
     {
       "id": "MT-UX-008",
@@ -103,6 +178,19 @@
         "Keep expanded groups, rename and destructive actions distinct. Input composition must not commit a rename."
       ],
       "context_files": [
+        "frontend/src/features/chat/DeleteChatDialog.tsx",
+        "frontend/src/features/chat/sidebar/ConversationRow.tsx",
+        "frontend/src/features/chat/AboutDialog.tsx",
+        "frontend/src/features/help/HelpDialog.tsx",
+        "frontend/src/features/chat/DiagnosticsDialog.tsx",
+        "frontend/src/features/chat/channelPermissions.ts",
+        "frontend/src/features/chat/WorkspaceNavigation.tsx",
+        "frontend/src/lib/chatLayout.ts",
+        "frontend/src/store/settings.test.ts",
+        "frontend/src/index.css",
+        "frontend/src/features/chat/useConversationPane.ts",
+        "frontend/src/features/chat/DesktopWorkspaces.tsx",
+        "frontend/src/features/chat/Sidebar.test.ts",
         "frontend/src/features/chat/sidebar/SidebarUtilities.tsx",
         "frontend/src/features/chat/sidebar/ConversationSection.tsx",
         "frontend/src/features/chat/sidebar/useConversationNavigation.ts",
@@ -124,8 +212,23 @@
       "context_files": [
         "frontend/src/components/identity/PresenceDot.tsx",
         "frontend/src/features/chat/PresenceAvailability.tsx",
-        "frontend/src/index.css"
-      ]
+        "frontend/src/index.css",
+        "frontend/src/components/ui/context-menu.tsx",
+        "frontend/src/locales/en.json",
+        "frontend/src/features/chat/sidebar/ConversationSection.tsx",
+        "frontend/src/features/chat/Sidebar.tsx",
+        "frontend/src/features/chat/sidebar/useSidebarWidth.ts",
+        "frontend/src/features/chat/sidebar/useConversationNavigation.ts",
+        "frontend/src/features/chat/ChatApp.tsx",
+        "frontend/src/store/chat.ts",
+        "frontend/src/store/settings.ts",
+        "frontend/src/features/chat/sidebar/ConversationRow.test.ts"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "sidebar"
+        ]
+      }
     },
     {
       "id": "MT-UX-010",
@@ -137,8 +240,22 @@
         "Differentiate discovery, hidden contacts, loading and startup failure and provide the relevant next action."
       ],
       "context_files": [
-        "frontend/src/features/chat/ReceptionStatus.tsx"
-      ]
+        "frontend/src/features/chat/ReceptionStatus.tsx",
+        "frontend/src/locales/en.json",
+        "frontend/src/features/chat/OfflineConnectDialog.tsx",
+        "frontend/src/features/chat/useAsyncFeedback.ts",
+        "frontend/src/features/chat/ConversationView.test.ts",
+        "frontend/src/features/chat/HiddenContactsDialog.tsx"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "conversation",
+          "offlineConnect",
+          "redesign",
+          "diagnostics",
+          "contactVisibility"
+        ]
+      }
     },
     {
       "id": "MT-UX-011",
@@ -148,7 +265,16 @@
       "scenario": "Review the desktop flow to review and filter unread activity.",
       "rubric": [
         "Expose the active filter and preserve the distinction between opening and marking as read."
-      ]
+      ],
+      "context_files": [
+        "frontend/src/locales/en.json"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "unread",
+          "personal"
+        ]
+      }
     },
     {
       "id": "MT-UX-012",
@@ -164,8 +290,14 @@
         "frontend/src/features/chat/HighlightedText.tsx",
         "frontend/src/lib/platform.ts",
         "frontend/src/components/ui/dialog.tsx",
-        "frontend/src/components/ui/focus-restoration.ts"
-      ]
+        "frontend/src/components/ui/focus-restoration.ts",
+        "frontend/src/locales/en.json"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "search"
+        ]
+      }
     },
     {
       "id": "MT-UX-013",
@@ -177,8 +309,15 @@
         "Keep the search field reachable, preserve the current scope and offer recovery on failure."
       ],
       "context_files": [
-        "frontend/src/components/ui/tabs.tsx"
-      ]
+        "frontend/src/components/ui/tabs.tsx",
+        "frontend/src/locales/en.json",
+        "frontend/src/components/ui/dialog.tsx"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "history"
+        ]
+      }
     },
     {
       "id": "MT-UX-014",
@@ -191,8 +330,26 @@
       ],
       "context_files": [
         "frontend/src/features/chat/ConversationHeaders.tsx",
-        "frontend/src/features/chat/TemporaryChat.tsx"
-      ]
+        "frontend/src/features/chat/TemporaryChat.tsx",
+        "frontend/src/store/drafts.ts",
+        "frontend/src/locales/en.json",
+        "frontend/src/features/chat/ChatApp.tsx",
+        "frontend/src/features/chat/useConversationViewport.ts",
+        "frontend/src/features/chat/sidebar/ConversationRow.tsx",
+        "frontend/src/features/chat/Composer.tsx",
+        "frontend/src/store/drafts.test.ts",
+        "frontend/e2e/paste-files.spec.ts",
+        "docs/help/topics/history.md",
+        "frontend/src/index.css",
+        "frontend/src/features/chat/ComposerAdmission.test.ts",
+        "frontend/src/features/chat/ConversationViewIdle.test.ts"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "composer",
+          "conversation"
+        ]
+      }
     },
     {
       "id": "MT-UX-015",
@@ -206,8 +363,25 @@
       "context_files": [
         "frontend/src/features/chat/ComposerImagePreview.tsx",
         "frontend/src/lib/mentions.tsx",
-        "frontend/src/lib/motion.ts"
-      ]
+        "frontend/src/lib/motion.ts",
+        "frontend/src/locales/en.json",
+        "frontend/src/features/chat/ComposerAdmission.test.ts",
+        "frontend/src/store/drafts.ts",
+        "frontend/src/store/drafts.test.ts",
+        "frontend/e2e/paste-files.spec.ts",
+        "docs/help/topics/history.md",
+        "frontend/src/features/chat/ConversationView.tsx",
+        "frontend/src/features/chat/attachments/useAttachmentIntake.ts",
+        "frontend/src/features/chat/attachments/attachmentBatch.ts",
+        "frontend/src/features/chat/attachments/conversationIntake.test.ts",
+        "frontend/src/features/chat/ConversationViewIdle.test.ts",
+        "frontend/src/lib/mentions.test.ts"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "composer"
+        ]
+      }
     },
     {
       "id": "MT-UX-016",
@@ -216,10 +390,36 @@
       "min_score": 0.85,
       "scenario": "Read a conversation, play a received voice message, then select, copy or reply to a message using its menu.",
       "rubric": [
+        "Check stable attachment identities after removal, quote and send feedback, reduced motion and prevention of historical replay of reaction counts and delivery receipts.",
         "Keep selectable content and contextual commands distinct. Long menus must keep all actions reachable.",
         "Distinguish a pending download from unavailable audio. Check pause, resume, playback speed and retry after a playback failure."
       ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "common",
+          "message",
+          "files",
+          "voiceCapture",
+          "composer",
+          "codeBlock",
+          "translation"
+        ]
+      },
       "context_files": [
+        "frontend/src/lib/motion.ts",
+        "frontend/src/lib/motion.test.ts",
+        "frontend/src/components/ui/focus-restoration.ts",
+        "frontend/src/features/chat/VoiceMessage.test.ts",
+        "frontend/src/features/chat/useCopyFeedback.test.ts",
+        "frontend/e2e/chat.spec.ts",
+        "frontend/e2e/composer-preview-layout.spec.ts",
+        "frontend/e2e/history-motion.spec.ts",
+        "frontend/src/features/chat/useCopyFeedback.ts",
+        "docs/help/topics/send-files.md",
+        "frontend/src/locales/en.json",
+        "frontend/src/features/chat/Composer.tsx",
+        "frontend/src/features/chat/DeliveryFooter.tsx",
+        "frontend/src/index.css",
         "frontend/src/features/chat/ReplyPreview.tsx",
         "frontend/src/features/chat/VoiceMessage.tsx",
         "frontend/src/features/chat/CodeBlockView.tsx",
@@ -238,18 +438,56 @@
       "context_files": [
         "frontend/src/features/chat/RecallMode.tsx",
         "frontend/src/features/chat/MessageStatus.tsx",
-        "frontend/src/features/chat/ConversationView.tsx"
-      ]
+        "frontend/src/features/chat/ConversationView.tsx",
+        "frontend/src/locales/en.json",
+        "frontend/src/features/chat/RecallMode.test.ts",
+        "frontend/src/features/chat/protectedReveal.test.ts",
+        "frontend/src/features/chat/protectedReveal.ts",
+        "frontend/src/features/chat/MessageBubble.tsx",
+        "frontend/src/features/chat/DeliveryFooter.tsx",
+        "frontend/src/features/chat/MessageBubble.visibility.test.ts",
+        "frontend/src/store/chat.ts",
+        "frontend/src/features/chat/ConversationViewIdle.test.ts",
+        "frontend/src/features/chat/GroupControlStatus.tsx",
+        "frontend/src/store/accountGroupOperations.ts",
+        "frontend/src/store/outgoingIntent/groupOperations.ts"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "recallMode"
+        ]
+      }
     },
     {
       "id": "MT-UX-018",
-      "name": "React and inspect participants",
+      "name": "Inspect anonymous reaction totals and my participation",
       "subject_file": "frontend/src/features/chat/ReactionSummaryDialog.tsx",
       "min_score": 0.85,
-      "scenario": "Review the desktop flow to react and inspect participants.",
+      "scenario": "Open the count beside an emoji on a group message, inspect totals and check whether you reacted. Change your reaction in a writable chat, inspect a read-only context, then return to the message.",
       "rubric": [
-        "Keep reaction counts and identities associated with the active message and allow a clean return."
-      ]
+        "Keep each total and the current account’s participation tied to the active message. Show no names, account identifiers or lists of other responders.",
+        "Opening a count must not change a reaction. Make adding and removing your own reaction explicit in writable chats. Read-only inspection must not offer mutation. Support paging, retry, keyboard access and a clean return."
+      ],
+      "context_files": [
+        "frontend/src/store/conversationReactions.ts",
+        "frontend/src/locales/en.json",
+        "frontend/src/features/chat/MessageBubble.tsx",
+        "frontend/src/features/chat/ConversationView.tsx",
+        "frontend/e2e/reaction-summaries.spec.ts",
+        "frontend/src/components/ui/dialog.tsx",
+        "frontend/src/store/chat.ts",
+        "frontend/src/components/ui/focus-restoration.ts",
+        "frontend/src/features/chat/useGroupControlOperation.ts",
+        "frontend/src/features/chat/GroupControlStatus.tsx",
+        "frontend/src/store/outgoingIntent/groupOperations.ts"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "message",
+          "common",
+          "groupOperation"
+        ]
+      }
     },
     {
       "id": "MT-UX-019",
@@ -262,8 +500,18 @@
       ],
       "context_files": [
         "frontend/src/features/chat/forwarding/ForwardedRecordPreview.tsx",
-        "frontend/src/features/chat/forwarding/selection.ts"
-      ]
+        "frontend/src/features/chat/forwarding/selection.ts",
+        "frontend/src/locales/en.json",
+        "frontend/src/features/chat/forwarding/ForwardDialog.test.ts",
+        "frontend/src/features/chat/useSerialPoll.ts",
+        "frontend/src/lib/api/messageForwarding.ts",
+        "frontend/src/features/chat/forwarding/ForwardedCollectionPreview.tsx"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "messageForwarding"
+        ]
+      }
     },
     {
       "id": "MT-UX-020",
@@ -279,8 +527,15 @@
         "frontend/src/features/chat/StickerTagEditor.tsx",
         "frontend/src/features/chat/PersonalStickerActions.tsx",
         "frontend/src/features/chat/StickerThumb.tsx",
-        "frontend/src/features/chat/MediaSticker.tsx"
-      ]
+        "frontend/src/features/chat/MediaSticker.tsx",
+        "frontend/src/locales/en.json",
+        "frontend/src/features/chat/PersonalStickerGrid.test.ts"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "personalStickers"
+        ]
+      }
     },
     {
       "id": "MT-UX-021",
@@ -292,8 +547,20 @@
         "Keep tools and selection legible, prevent accidental send during editing and preserve cancellation."
       ],
       "context_files": [
-        "frontend/src/features/chat/screenshot/ScreenshotToolbar.tsx"
-      ]
+        "frontend/src/features/chat/screenshot/ScreenshotToolbar.tsx",
+        "frontend/src/locales/en.json",
+        "frontend/src/features/chat/screenshot/encode.worker.ts",
+        "frontend/src/features/chat/ScreenshotEditor.test.ts",
+        "frontend/src/features/chat/attachments/useAttachmentIntake.ts",
+        "frontend/src/features/chat/attachments/conversationIntake.test.ts"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "screenshot",
+          "common",
+          "notes"
+        ]
+      }
     },
     {
       "id": "MT-UX-022",
@@ -303,11 +570,27 @@
       "scenario": "Record a voice message, listen to the preview, record a second take and choose which take to send or discard.",
       "rubric": [
         "Make recording, playback, confirmation and discard distinct. Never request media on mere hover.",
-        "Keep the first take available if a retake fails. Previewing or choosing a take must never send it."
+        "Guide denied access and unavailable local recognition to the relevant Mac settings. Keep audio usable and only resume an explicitly requested transcription of the same recording. Never silently switch languages or send.",
+        "Attach only explicitly selected text to one recording. Allow manual edits without recognition and reading without playback. Never attach unrelated drafts.",
+        "Keep the first take available if a retake fails. Previewing or choosing a take must never send it.",
+        "Changing reduced motion or hiding the page during a take must release the optional audio meter without stopping recording or resetting elapsed time."
       ],
       "context_files": [
         "frontend/src/features/chat/VoiceMessage.tsx",
-        "frontend/src/features/chat/voicePlayback.ts"
+        "frontend/src/features/chat/SpeechSetup.tsx",
+        "frontend/src/features/chat/useSpeechReadiness.ts",
+        "frontend/src/features/chat/VoiceCaptureDialog.test.ts",
+        "frontend/src/lib/voiceCaption.ts",
+        "frontend/src/features/chat/attachments/voiceInput.ts",
+        "frontend/src/features/chat/attachments/useAttachmentIntake.ts",
+        "src-tauri/src/speech.rs",
+        "src-tauri/macos/SpeechBridge.swift",
+        "frontend/src/features/chat/voicePlayback.ts",
+        "frontend/src/features/chat/Composer.tsx",
+        "frontend/src/features/chat/useVoiceDraft.ts",
+        "frontend/src/lib/screenshotShortcuts.ts",
+        "frontend/e2e/voice-message.spec.ts",
+        "frontend/src/lib/motion.ts"
       ]
     },
     {
@@ -318,7 +601,16 @@
       "scenario": "Review the desktop flow to capture and review camera media.",
       "rubric": [
         "Differentiate permission, live capture and confirmation. Provide a clear way back without sending."
-      ]
+      ],
+      "context_files": [
+        "frontend/src/locales/en.json",
+        "frontend/src/features/chat/CameraCaptureDialog.test.ts"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "cameraCapture"
+        ]
+      }
     },
     {
       "id": "MT-UX-024",
@@ -327,9 +619,24 @@
       "min_score": 0.85,
       "scenario": "Review the desktop flow to preview images and video, read text and inspect QR results.",
       "rubric": [
-        "Preserve media proportions and explicit control over playback, copying and opening decoded links."
+        "Preserve media proportions and explicit control over playback, copying and opening decoded links.",
+        "Inspect the image flight from and back to a visible thumbnail. Verify reduced motion, rapid dismissal, offscreen fallback, focus without scrolling and separation from zoom and pan."
       ],
       "context_files": [
+        "frontend/src/components/ui/focus-restoration.ts",
+        "frontend/src/features/chat/MediaPreview.test.ts",
+        "frontend/src/features/chat/ImageQrResult.test.ts",
+        "frontend/e2e/media-recovery.spec.ts",
+        "frontend/e2e/media-scroll.spec.ts",
+        "docs/help/topics/send-files.md",
+        "docs/help/topics/privacy.md",
+        "frontend/src/features/chat/ProtectedMessage.tsx",
+        "frontend/src/features/chat/MessageBubble.tsx",
+        "frontend/src/features/chat/useImageViewport.ts",
+        "frontend/src/features/chat/useMediaPreviewSource.ts",
+        "frontend/src/features/chat/useImageText.ts",
+        "frontend/src/lib/motion.ts",
+        "frontend/src/lib/sensitiveClipboard.ts",
         "frontend/src/features/chat/ProgressiveMedia.tsx",
         "frontend/src/features/chat/mediaFile.tsx",
         "frontend/src/features/chat/ImageQrResult.tsx",
@@ -343,7 +650,8 @@
       "min_score": 0.85,
       "scenario": "Review the desktop flow to find transfers, accept, cancel, save and reveal files.",
       "rubric": [
-        "Identify transfer direction, partial progress, failure and the actual saved destination."
+        "Identify transfer direction, partial progress, failure and the actual saved destination.",
+        "Check that a user can isolate pending approvals and failed downloads, recover from empty search results and return to all files without losing availability updates."
       ],
       "context_files": [
         "frontend/src/features/chat/TransferBar.tsx",
@@ -361,8 +669,20 @@
       ],
       "context_files": [
         "frontend/src/features/chat/DeliveryFooter.tsx",
-        "frontend/src/features/chat/DeliveryRecoveryProvider.tsx"
-      ]
+        "frontend/src/features/chat/DeliveryRecoveryProvider.tsx",
+        "frontend/src/features/chat/DeliveryDetails.test.ts",
+        "frontend/src/features/chat/ChatApp.tsx",
+        "frontend/src/features/chat/MessageStatus.tsx",
+        "frontend/src/lib/savedDownloads.ts",
+        "frontend/src/locales/en.json",
+        "frontend/src/features/chat/SettingsDialog.tsx"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "message",
+          "common"
+        ]
+      }
     },
     {
       "id": "MT-UX-027",
@@ -374,8 +694,18 @@
         "Separate local credential saving from backup and distinguish changed identity from an ordinary profile."
       ],
       "context_files": [
-        "frontend/src/features/chat/AccountBindingRecovery.tsx"
-      ]
+        "frontend/src/features/chat/AccountBindingRecovery.tsx",
+        "frontend/src/locales/en.json",
+        "frontend/src/features/chat/ChatApp.tsx",
+        "frontend/src/features/chat/AccountBindingRecovery.test.ts"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "login",
+          "accountChange",
+          "privacy"
+        ]
+      }
     },
     {
       "id": "MT-UX-028",
@@ -389,8 +719,14 @@
         "A failed rename keeps the draft and an actionable message. Escape cancels an inline edit without dismissing the profile."
       ],
       "context_json_sections": {
-        "frontend/src/locales/en.json": ["personalStatus", "profile"],
-        "frontend/src/locales/zh-Hans.json": ["personalStatus", "profile"]
+        "frontend/src/locales/en.json": [
+          "personalStatus",
+          "profile"
+        ],
+        "frontend/src/locales/zh-Hans.json": [
+          "personalStatus",
+          "profile"
+        ]
       },
       "context_files": [
         "frontend/src/locales/en.json",
@@ -417,8 +753,20 @@
       ],
       "context_files": [
         "frontend/src/features/chat/AvatarCropDialog.tsx",
-        "frontend/src/components/identity/AvatarEditMenu.tsx"
-      ]
+        "frontend/src/components/identity/AvatarEditMenu.tsx",
+        "frontend/src/components/ui/avatar.test.ts",
+        "frontend/src/components/identity/IdentityGlyph.tsx",
+        "frontend/src/components/GroupAvatar.tsx",
+        "frontend/src/components/AvatarGallery.test.ts",
+        "frontend/src/components/identity/AvatarEditMenu.test.ts",
+        "frontend/src/locales/en.json"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "avatar",
+          "common"
+        ]
+      }
     },
     {
       "id": "MT-UX-030",
@@ -433,7 +781,10 @@
         "frontend/src/components/ui/avatar.tsx",
         "frontend/src/components/identity/IdentityGlyph.tsx",
         "frontend/src/components/GroupAvatar.tsx",
-        "frontend/src/components/identity/PostOfficeGlyph.tsx"
+        "frontend/src/components/identity/PostOfficeGlyph.tsx",
+        "frontend/src/components/ui/avatar.test.ts",
+        "frontend/src/components/identity/PresenceDot.tsx",
+        "frontend/src/components/GroupAvatar.test.ts"
       ]
     },
     {
@@ -446,8 +797,17 @@
         "Make the full comparison available and require explicit verification."
       ],
       "context_files": [
-        "frontend/src/components/identity/SafetyNumber.tsx"
-      ]
+        "frontend/src/components/identity/SafetyNumber.tsx",
+        "frontend/src/features/chat/AccountBindingRecovery.tsx",
+        "frontend/src/locales/en.json",
+        "frontend/src/components/ui/dialog.tsx",
+        "frontend/src/features/chat/VerifyContactDialog.test.ts"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "verify"
+        ]
+      }
     },
     {
       "id": "MT-UX-032",
@@ -460,21 +820,54 @@
       ],
       "context_files": [
         "frontend/src/features/chat/DeleteContactDialog.tsx",
-        "frontend/src/features/chat/DeleteChatDialog.tsx"
-      ]
+        "frontend/src/features/chat/DeleteChatDialog.tsx",
+        "frontend/src/locales/en.json",
+        "frontend/src/features/chat/DeleteContactDialog.test.ts",
+        "frontend/src/features/chat/HiddenContactsDialog.test.ts",
+        "src-tauri/src/contact_policy/deletion.rs",
+        "frontend/src/lib/api/contacts.ts",
+        "src-tauri/src/contact_policy/native_mesh_tests.rs",
+        "frontend/src/features/chat/sidebar/ConversationRow.tsx",
+        "frontend/src/features/chat/Sidebar.tsx"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "contactDeletion",
+          "contactVisibility",
+          "conversationDeletion",
+          "sidebar"
+        ]
+      }
     },
     {
       "id": "MT-UX-033",
       "name": "Pair, inspect and revoke devices",
       "subject_file": "frontend/src/features/chat/LinkDeviceDialog.tsx",
       "min_score": 0.85,
-      "scenario": "Review the desktop flow to pair, inspect and revoke devices.",
+      "scenario": "Review the desktop flow to pair, inspect and revoke devices. Prepare to share on one PC and request viewing from the selected linked PC.",
       "rubric": [
-        "Distinguish active, pending and expired pairing, and make device identity visible before removal."
+        "Distinguish active, pending and expired pairing, and make device identity visible before removal.",
+        "Check the peer ID and distinguish viewing from keyboard and mouse control. Verify that a canceled picker cannot resume sharing and that downgrading to viewing stops input across visits."
       ],
       "context_files": [
-        "frontend/src/features/chat/PersonalDevices.tsx"
-      ]
+        "frontend/src/features/chat/PersonalDevices.tsx",
+        "frontend/src/features/chat/LinkedClipboard.tsx",
+        "frontend/src/features/chat/LinkedViewDialog.tsx",
+        "frontend/src/features/chat/LinkDeviceDialog.test.ts",
+        "frontend/src/locales/en.json",
+        "docs/help/topics/link-devices.md",
+        "frontend/src/store/linkedView.ts",
+        "frontend/src/features/chat/linkedInputEvents.ts",
+        "frontend/src/features/chat/ChatApp.tsx",
+        "frontend/src/features/chat/PersonalDevices.test.ts"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "linkDevice",
+          "linkedView",
+          "common"
+        ]
+      }
     },
     {
       "id": "MT-UX-034",
@@ -483,9 +876,12 @@
       "min_score": 0.85,
       "scenario": "Review the desktop flow to create a group and choose members.",
       "rubric": [
-        "Find a distant member without losing previous selections, then validate the group name and submit."
+        "Find a distant member without losing previous selections, then validate the group name and submit.",
+        "Keep selected members on a failed invitation. Distinguish a confirmed version mismatch from an unanswered check and offer a relevant recovery action."
       ],
       "context_files": [
+        "frontend/src/features/chat/CompatibilityNotice.tsx",
+        "frontend/src/lib/clientCompatibility.ts",
         "frontend/src/features/chat/VirtualRosterList.tsx",
         "frontend/src/lib/displayIdentity.ts",
         "frontend/src/features/chat/channelMemberProjection.ts"
@@ -496,16 +892,29 @@
       "name": "Review invitations and manage members",
       "subject_file": "frontend/src/features/chat/MembersDialog.tsx",
       "min_score": 0.85,
-      "scenario": "Review the desktop flow to review invitations and manage members.",
+      "scenario": "Open Members to inspect people and invite someone. Open More to manage group settings. Check a regular member, owner and read-only reference.",
       "rubric": [
-        "Separate joining, viewing, messaging and membership changes with role-appropriate controls."
+        "Separate joining, viewing, messaging and membership changes with role-appropriate controls. Keep settings, departure and dissolution outside the roster. Distinguish shared settings from personal preferences and confirm destructive actions."
       ],
       "context_files": [
+        "frontend/src/features/chat/ConversationView.tsx",
+        "frontend/src/features/chat/ConversationTranslation.tsx",
+        "frontend/src/features/chat/GroupPreferences.tsx",
         "frontend/src/features/chat/MemberProfileDialog.tsx",
         "frontend/src/features/chat/PendingChannelInvite.tsx",
         "frontend/src/features/chat/VirtualRosterList.tsx",
-        "frontend/src/lib/displayIdentity.ts"
-      ]
+        "frontend/src/lib/displayIdentity.ts",
+        "frontend/src/locales/en.json",
+        "frontend/src/features/chat/ChannelMetadataSettings.tsx",
+        "frontend/src/features/chat/ChannelHistorySettings.tsx",
+        "frontend/src/features/chat/GroupControlStatus.tsx",
+        "frontend/src/features/chat/ChannelMetadataSettings.test.ts"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "sidebar"
+        ]
+      }
     },
     {
       "id": "MT-UX-036",
@@ -518,8 +927,25 @@
       ],
       "context_files": [
         "frontend/src/features/chat/ChannelHistorySettings.tsx",
-        "frontend/src/features/chat/ChannelMetadataSettings.tsx"
-      ]
+        "frontend/src/features/chat/ChannelMetadataSettings.tsx",
+        "frontend/src/components/ui/dialog.tsx",
+        "frontend/src/features/chat/ChannelMetadataSettings.test.ts",
+        "frontend/src/features/chat/ChannelHistorySettings.test.ts",
+        "frontend/src/features/chat/channelPermissions.ts",
+        "frontend/src/features/chat/useGroupControlOperation.ts",
+        "frontend/src/features/chat/GroupControlStatus.tsx",
+        "frontend/src/locales/en.json",
+        "frontend/src/store/accountGroupOperations.ts",
+        "frontend/src/store/outgoingIntent/groupOperations.ts",
+        "frontend/src/features/chat/MembersDialog.tsx"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "groupMetadata",
+          "members",
+          "common"
+        ]
+      }
     },
     {
       "id": "MT-UX-037",
@@ -532,8 +958,21 @@
       ],
       "context_files": [
         "frontend/src/features/chat/GroupControlStatus.tsx",
-        "frontend/src/features/chat/GroupVoiceControls.tsx"
-      ]
+        "frontend/src/features/chat/GroupVoiceControls.tsx",
+        "frontend/src/features/chat/MembersDialog.test.ts",
+        "frontend/src/locales/en.json",
+        "frontend/src/features/chat/ConversationView.tsx",
+        "frontend/src/features/chat/ConversationView.test.ts",
+        "frontend/src/features/chat/channelPermissions.ts",
+        "frontend/src/features/chat/ChannelHistorySettings.tsx"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "members",
+          "groupVoice",
+          "settings"
+        ]
+      }
     },
     {
       "id": "MT-UX-038",
@@ -546,8 +985,20 @@
       ],
       "context_files": [
         "frontend/src/features/chat/CallConnectionNotice.tsx",
-        "frontend/src/features/chat/chatViews.ts"
-      ]
+        "frontend/src/features/chat/chatViews.ts",
+        "frontend/src/locales/en.json",
+        "frontend/src/features/chat/CallDialog.test.ts",
+        "frontend/src/components/ui/focus-restoration.ts",
+        "frontend/src/features/chat/CallWhiteboard.tsx",
+        "frontend/src/store/calls.ts",
+        "frontend/src/store/calls.test.ts"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "call",
+          "whiteboard"
+        ]
+      }
     },
     {
       "id": "MT-UX-039",
@@ -560,8 +1011,18 @@
       ],
       "context_files": [
         "frontend/src/features/chat/CallWhiteboard.tsx",
-        "frontend/src/features/chat/CallWhiteboardCanvas.tsx"
-      ]
+        "frontend/src/features/chat/CallWhiteboardCanvas.tsx",
+        "frontend/src/features/chat/CallDialog.test.ts",
+        "frontend/src/features/chat/CallWhiteboard.test.ts",
+        "frontend/src/locales/en.json",
+        "frontend/src/features/chat/CallDialog.tsx"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "whiteboard",
+          "call"
+        ]
+      }
     },
     {
       "id": "MT-UX-040",
@@ -577,8 +1038,18 @@
         "frontend/src/features/chat/favorites/FavoritePages.tsx",
         "frontend/src/features/chat/favorites/FavoriteEditor.tsx",
         "frontend/src/features/chat/favorites/FavoriteMessageText.tsx",
-        "frontend/src/features/chat/favorites/MessageCollection.tsx"
-      ]
+        "frontend/src/features/chat/favorites/MessageCollection.tsx",
+        "frontend/src/locales/en.json",
+        "frontend/src/features/chat/favorites/FavoriteEditor.test.ts",
+        "frontend/src/features/chat/favorites/useMessageCollection.ts",
+        "frontend/src/features/chat/favorites/MessageCollection.test.ts"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "messageFavorites",
+          "notes"
+        ]
+      }
     },
     {
       "id": "MT-UX-041",
@@ -592,8 +1063,16 @@
       "context_files": [
         "frontend/src/features/chat/favorites/FavoriteAttachment.tsx",
         "frontend/src/features/chat/favorites/FavoriteProgress.tsx",
-        "frontend/src/features/chat/favorites/CopyProgress.tsx"
-      ]
+        "frontend/src/features/chat/favorites/CopyProgress.tsx",
+        "frontend/src/features/chat/favorites/FavoritesContents.tsx",
+        "frontend/src/locales/en.json",
+        "frontend/src/features/chat/favorites/FavoriteAttachment.test.ts"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "messageFavorites"
+        ]
+      }
     },
     {
       "id": "MT-UX-042",
@@ -605,10 +1084,24 @@
         "Distinguish local, shared, unavailable and stale material. Preserve return navigation from detail."
       ],
       "context_files": [
+        "frontend/src/features/chat/nearby/NearbyDialog.test.ts",
+        "frontend/e2e/nearby-posts.spec.ts",
+        "crates/mesh-talk-core/src/node/forum_store/favorites.rs",
+        "crates/mesh-talk-core/src/node/forum_local.rs",
+        "frontend/src/features/chat/nearby/forumWorkspace.ts",
+        "frontend/src/lib/api/nearby.ts",
         "frontend/src/features/chat/nearby/NearbyContents.tsx",
+        "frontend/src/features/chat/nearby/ForumPostList.tsx",
         "frontend/src/features/chat/nearby/PostSummary.tsx",
-        "frontend/src/features/chat/nearby/NearbySavedPanel.tsx"
-      ]
+        "frontend/src/features/chat/nearby/NearbySavedPanel.tsx",
+        "frontend/src/locales/en.json"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "nearby",
+          "common"
+        ]
+      }
     },
     {
       "id": "MT-UX-043",
@@ -620,7 +1113,13 @@
         "Make preview distinct from publishing and protect edited text when a conflict occurs."
       ],
       "context_files": [
+        "frontend/src/features/chat/nearby/NearbyDialog.test.ts",
+        "frontend/e2e/nearby-posts.spec.ts",
+        "frontend/src/lib/api/nearby.ts",
+        "crates/mesh-talk-core/src/node/forum_store/replica.rs",
         "frontend/src/features/chat/nearby/ForumBody.tsx",
+        "frontend/src/features/chat/nearby/NearbyContents.tsx",
+        "frontend/src/features/chat/nearby/ForumEditor.test.ts",
         "frontend/src/features/chat/nearby/NearbyConflictEditor.tsx"
       ]
     },
@@ -634,10 +1133,26 @@
         "Keep location, version, transfer and trash actions distinguishable and recoverable."
       ],
       "context_files": [
+        "frontend/src/features/chat/drive/DriveAvatar.tsx",
+        "crates/mesh-talk-core/src/node/drive/catalog.rs",
+        "frontend/src/features/chat/drive/DriveActions.test.ts",
+        "frontend/e2e/mesh-drive.spec.ts",
+        "docs/features/mesh-drive.md",
         "frontend/src/features/chat/drive/DriveContents.tsx",
+        "frontend/src/features/chat/drive/DriveNetwork.tsx",
+        "frontend/src/features/chat/drive/driveRemote.ts",
         "frontend/src/features/chat/drive/DriveVersions.tsx",
-        "frontend/src/features/chat/drive/DriveBackup.tsx"
-      ]
+        "frontend/src/features/chat/drive/DriveBackup.tsx",
+        "frontend/src/locales/en.json"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "meshDrive",
+          "workspace",
+          "common",
+          "help"
+        ]
+      }
     },
     {
       "id": "MT-UX-045",
@@ -649,9 +1164,38 @@
         "Keep selected recipients visible during filtering and distinguish private, shared and public access before confirmation."
       ],
       "context_files": [
+        "frontend/src/features/chat/drive/DriveAvatar.tsx",
+        "crates/mesh-talk-core/src/node/drive/links.rs",
+        "frontend/src/features/chat/drive/DriveActions.test.ts",
+        "frontend/e2e/mesh-drive.spec.ts",
+        "crates/mesh-talk-core/src/node/drive/catalog.rs",
+        "crates/mesh-talk-core/src/node/drive/tests.rs",
         "frontend/src/features/chat/drive/DriveAudience.tsx",
-        "frontend/src/features/chat/drive/DriveLinks.tsx"
-      ]
+        "frontend/src/features/chat/drive/DriveLinks.tsx",
+        "frontend/src/features/chat/drive/DriveContents.tsx",
+        "frontend/src/features/chat/drive/DriveDialog.test.ts",
+        "frontend/src/components/ui/button.tsx",
+        "frontend/src/locales/en.json",
+        "frontend/src/locales/zh-Hans.json"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "meshDrive",
+          "lanReview",
+          "workspace",
+          "earlyAccess",
+          "messageForwarding",
+          "common"
+        ],
+        "frontend/src/locales/zh-Hans.json": [
+          "meshDrive",
+          "lanReview",
+          "workspace",
+          "earlyAccess",
+          "messageForwarding",
+          "common"
+        ]
+      }
     },
     {
       "id": "MT-UX-046",
@@ -669,7 +1213,8 @@
         "frontend/src/features/chat/settings/primitives.tsx",
         "frontend/src/features/chat/settings/loadSettingsPage.ts",
         "frontend/src/features/chat/settings/model.ts",
-        "frontend/src/components/ui/dialog.tsx"
+        "frontend/src/components/ui/dialog.tsx",
+        "frontend/e2e/settings-categories.spec.ts"
       ]
     },
     {
@@ -682,9 +1227,45 @@
         "Keep stage icons distinct from enabled state. Reveal localized explanations on hover or focus without wrapping names at minimum sidebar width. Preserve sharing and backup guidance."
       ],
       "context_files": [
+        "frontend/src/index.css",
         "frontend/src/features/chat/FeatureStage.tsx",
-        "frontend/src/features/chat/featureStages.ts"
-      ]
+        "frontend/src/features/chat/featureStages.ts",
+        "frontend/src/features/chat/SettingsDialog.tsx",
+        "frontend/src/features/chat/settings/useSettingsController.ts",
+        "frontend/src/features/chat/settings/primitives.tsx",
+        "frontend/src/features/chat/settings/GeneralSettings.test.ts",
+        "frontend/src/components/ui/control-hint.tsx",
+        "frontend/src/components/ui/switch.tsx",
+        "frontend/src/components/ui/dialog.tsx",
+        "frontend/src/locales/en.json",
+        "frontend/src/locales/zh-Hans.json"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "settings",
+          "earlyAccess",
+          "sidebar",
+          "translation",
+          "meshDrive",
+          "personalStatus",
+          "moments",
+          "linkedView",
+          "nearby",
+          "common"
+        ],
+        "frontend/src/locales/zh-Hans.json": [
+          "settings",
+          "earlyAccess",
+          "sidebar",
+          "translation",
+          "meshDrive",
+          "personalStatus",
+          "moments",
+          "linkedView",
+          "nearby",
+          "common"
+        ]
+      }
     },
     {
       "id": "MT-UX-048",
@@ -695,7 +1276,47 @@
       "rubric": [
         "Keep preview, current selection and saving feedback distinct across long translations."
       ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "settings",
+          "common",
+          "packs",
+          "redesign",
+          "contactVisibility"
+        ],
+        "frontend/src/locales/zh-Hans.json": [
+          "settings",
+          "common",
+          "packs",
+          "redesign",
+          "contactVisibility"
+        ]
+      },
       "context_files": [
+        "frontend/e2e/ui-audit-shell.spec.ts",
+        "frontend/src/locales/en.json",
+        "frontend/src/locales/zh-Hans.json",
+        "frontend/src/lib/localeParity.test.ts",
+        "frontend/src/lib/i18n.ts",
+        "frontend/src/lib/api/settings.ts",
+        "frontend/src/lib/appearancePersistence.ts",
+        "frontend/src/lib/usePack.test.ts",
+        "frontend/src/lib/linkedAppearance.test.ts",
+        "frontend/src/lib/linkedAppearance.ts",
+        "frontend/src/features/chat/settings/primitives.tsx",
+        "frontend/src/features/chat/settings/useSettingsController.test.ts",
+        "frontend/src/store/packs.test.ts",
+        "frontend/src/store/packs.ts",
+        "frontend/src/features/chat/settings/useSettingsController.ts",
+        "frontend/src/features/chat/settings/ChatLayoutSettings.test.ts",
+        "frontend/src/features/chat/settings/AppearanceMarketplace.test.ts",
+        "frontend/src/features/chat/SettingsDialog.tsx",
+        "frontend/src/lib/theme.ts",
+        "frontend/src/lib/usePack.ts",
+        "frontend/src/features/chat/WorkspaceNavigation.tsx",
+        "frontend/src/lib/chatLayout.ts",
+        "frontend/src/store/settings.ts",
+        "frontend/src/store/settings.test.ts",
         "frontend/src/features/chat/ThemePicker.tsx",
         "frontend/src/features/chat/settings/ChatLayoutSettings.tsx",
         "frontend/src/index.css"
@@ -714,8 +1335,19 @@
         "frontend/src/features/chat/settings/AppIconMarketplace.tsx",
         "frontend/src/features/chat/settings/AppearanceMarketplace.tsx",
         "frontend/src/components/MarketplaceSourceControls.tsx",
-        "frontend/src/components/PackManager.tsx"
-      ]
+        "frontend/src/components/PackManager.tsx",
+        "frontend/src/features/chat/settings/AppIconSettings.test.ts",
+        "frontend/src/locales/en.json",
+        "frontend/src/components/usePackMarketplaces.ts",
+        "frontend/src/features/chat/ThemePicker.tsx",
+        "frontend/src/features/chat/settings/AppearanceSettings.tsx"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "settings",
+          "packs"
+        ]
+      }
     },
     {
       "id": "MT-UX-050",
@@ -727,8 +1359,17 @@
         "Separate recording from navigation and support cancellation without overwriting a saved binding."
       ],
       "context_files": [
-        "frontend/src/lib/screenshotShortcuts.ts"
-      ]
+        "frontend/src/lib/screenshotShortcuts.ts",
+        "frontend/src/store/settings.ts",
+        "frontend/src/locales/en.json",
+        "frontend/src/features/chat/settings/ScreenshotShortcutSettings.test.ts",
+        "frontend/src/features/chat/settings/primitives.tsx"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "screenshot"
+        ]
+      }
     },
     {
       "id": "MT-UX-051",
@@ -737,12 +1378,27 @@
       "min_score": 0.85,
       "scenario": "Review the desktop flow to configure notifications, calls and media tests.",
       "rubric": [
-        "Distinguish OS permission from app preference and allow stopping a test independently."
+        "Distinguish OS permission from app preference and allow stopping a test independently.",
+        "Check that experimental remote control is labeled before authorization. Require an explicit device, display and separate input grant. Verify the host can see the expiry and stop access after leaving settings."
       ],
       "context_files": [
+        "frontend/src/features/chat/DevicePermissions.tsx",
         "frontend/src/features/chat/NotificationPermissionHelp.tsx",
-        "frontend/src/features/chat/settings/MediaDeviceCheck.tsx"
-      ]
+        "frontend/src/features/chat/settings/PreparedViewSettings.tsx",
+        "frontend/src/features/chat/settings/MediaDeviceCheck.tsx",
+        "frontend/src/locales/en.json",
+        "frontend/src/store/preparedView.ts",
+        "frontend/src/features/chat/FeatureStage.tsx",
+        "frontend/src/features/chat/LinkedViewDialog.tsx",
+        "frontend/src/features/chat/settings/NotificationSettings.test.ts",
+        "src-tauri/src/linked_input/desktop.rs",
+        "frontend/src/store/linkedView.test.ts"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "mediaCheck"
+        ]
+      }
     },
     {
       "id": "MT-UX-052",
@@ -755,8 +1411,21 @@
       ],
       "context_files": [
         "frontend/src/features/chat/OfflineConnectDialog.tsx",
-        "frontend/src/features/chat/LanReviewDialog.tsx"
-      ]
+        "frontend/src/features/chat/LanReviewDialog.tsx",
+        "frontend/src/features/chat/settings/NetworkSettings.test.ts",
+        "frontend/src/locales/en.json",
+        "frontend/src/features/chat/useAsyncFeedback.ts",
+        "frontend/src/lib/api/diagnostics.ts",
+        "src-tauri/src/chat_commands/diagnostics.rs",
+        "frontend/src/features/chat/OfflineConnectDialog.test.ts"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "settings",
+          "offlineConnect",
+          "redesign"
+        ]
+      }
     },
     {
       "id": "MT-UX-053",
@@ -768,8 +1437,16 @@
         "Distinguish routing, offline custody and assistance. Explain disabled dependencies and retain saved values."
       ],
       "context_files": [
-        "frontend/src/features/chat/settings/PeerMailboxSettings.tsx"
-      ]
+        "frontend/src/features/chat/settings/PeerMailboxSettings.tsx",
+        "frontend/src/features/chat/settings/NetworkSettings.test.ts",
+        "frontend/src/locales/en.json"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "settings",
+          "groupVoice"
+        ]
+      }
     },
     {
       "id": "MT-UX-054",
@@ -781,8 +1458,28 @@
         "Expose scope and unsaved changes and allow filtering exceptions without altering them."
       ],
       "context_files": [
-        "frontend/src/features/chat/PrivacySettings.tsx"
-      ]
+        "frontend/src/features/chat/PrivacySettings.tsx",
+        "frontend/src/components/ui/dialog.tsx",
+        "frontend/src/components/ui/app-select.tsx",
+        "frontend/src/features/chat/PrivacySettings.test.ts",
+        "frontend/src/store/privacy.ts",
+        "frontend/src/features/chat/settings/SecuritySettings.test.ts",
+        "frontend/src/features/chat/SettingsDialog.tsx",
+        "frontend/src/features/chat/settings/useSettingsController.ts",
+        "frontend/src/components/ui/switch.tsx",
+        "frontend/src/locales/en.json",
+        "frontend/src/features/chat/settings/loadSettingsPage.ts",
+        "frontend/src/features/chat/settings/SettingsPage.tsx",
+        "frontend/e2e/security-levels.spec.ts",
+        "frontend/e2e/settings-categories.spec.ts"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "settings",
+          "privacy",
+          "common"
+        ]
+      }
     },
     {
       "id": "MT-UX-055",
@@ -794,8 +1491,17 @@
         "Show target and scope before granting access, and distinguish disabling from revocation."
       ],
       "context_files": [
-        "frontend/src/features/chat/settings/AgentConversationPicker.tsx"
-      ]
+        "frontend/src/features/chat/settings/AgentConversationPicker.tsx",
+        "frontend/src/features/chat/settings/LocalAgentSettings.test.ts",
+        "frontend/src/locales/en.json"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "agentAccess",
+          "common",
+          "contactVisibility"
+        ]
+      }
     },
     {
       "id": "MT-UX-056",
@@ -807,8 +1513,24 @@
         "Distinguish automatic reception from manual consent and preserve actual saved paths."
       ],
       "context_files": [
-        "frontend/src/features/chat/AttachmentReceiveSettings.tsx"
-      ]
+        "frontend/src/features/chat/AttachmentReceiveSettings.tsx",
+        "frontend/src/features/chat/settings/useSettingsController.ts",
+        "frontend/src/features/chat/settingsDialogSession.ts",
+        "frontend/src/locales/en.json",
+        "frontend/src/features/chat/DeviceName.test.ts",
+        "frontend/src/features/chat/SettingsDialog.tsx",
+        "frontend/src/features/chat/settings/loadSettingsPage.ts",
+        "frontend/src/features/chat/settingsRecoveryFlows.test.ts"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "common",
+          "contactVisibility",
+          "files",
+          "settings",
+          "deviceSettings"
+        ]
+      }
     },
     {
       "id": "MT-UX-057",
@@ -817,12 +1539,15 @@
       "min_score": 0.85,
       "scenario": "Review the desktop flow to manage retention, storage and backup export.",
       "rubric": [
-        "Separate purge, retention and backup. Require confirmation before irreversible changes and surface key handling."
+        "Separate purge, retention and backup. Require confirmation before irreversible changes and surface key handling.",
+        "Check recovery key copy success, denial, hide and re-open, and key replacement. Only the latest attempt in the same reveal may announce feedback."
       ],
       "context_files": [
         "frontend/src/features/chat/settings/HistoryStorageSummary.tsx",
         "frontend/src/features/chat/ClearHistoryButton.tsx",
-        "frontend/src/features/chat/DataRecoverySettings.tsx"
+        "frontend/src/features/chat/DataRecoverySettings.tsx",
+        "frontend/src/features/recovery/BackupRecoveryKey.tsx",
+        "frontend/src/features/chat/useCopyFeedback.ts"
       ]
     },
     {
@@ -835,8 +1560,19 @@
         "Clarify current status, sampling and export actions. Avoid hidden monitoring after close."
       ],
       "context_files": [
-        "frontend/src/features/chat/diagnostics/HostResourceMonitor.tsx"
-      ]
+        "frontend/src/features/chat/diagnostics/HostResourceMonitor.tsx",
+        "crates/mesh-talk-core/src/transport/diagnostics.rs",
+        "src-tauri/src/diagnostics.rs",
+        "frontend/src/features/chat/diagnostics/HostResourceMonitor.test.ts",
+        "frontend/src/features/chat/diagnostics/useDiagnosticsController.test.ts",
+        "frontend/src/locales/en.json"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "diagnostics",
+          "common"
+        ]
+      }
     },
     {
       "id": "MT-UX-059",
@@ -849,8 +1585,18 @@
       ],
       "context_files": [
         "frontend/src/features/help/HelpReader.tsx",
-        "frontend/src/features/help/help.css"
-      ]
+        "frontend/src/features/help/help.css",
+        "tools/help/render.mjs",
+        "frontend/e2e/help.spec.ts",
+        "frontend/src/features/help/HelpDialog.test.ts",
+        "frontend/src/locales/en.json"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "help",
+          "common"
+        ]
+      }
     },
     {
       "id": "MT-UX-060",
@@ -864,8 +1610,20 @@
       "context_files": [
         "frontend/src/features/chat/LegalNotices.tsx",
         "frontend/src/features/chat/UpdateNotes.tsx",
-        "frontend/src/features/chat/UpdatePanel.tsx"
-      ]
+        "frontend/src/features/chat/UpdateIndicator.tsx",
+        "frontend/src/features/chat/UpdatePanel.tsx",
+        "frontend/src/locales/en.json",
+        "frontend/src/components/ui/dialog.tsx",
+        "frontend/src/features/chat/AboutDialog.test.ts",
+        "frontend/src/features/chat/UpdatePanel.test.ts",
+        "frontend/src/store/updates.test.ts",
+        "frontend/src/store/updates.ts"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "about"
+        ]
+      }
     },
     {
       "id": "MT-UX-061",
@@ -916,8 +1674,17 @@
       ],
       "context_files": [
         "frontend/src/features/chat/PersonalDevices.tsx",
-        "frontend/src/features/chat/DeviceName.test.ts"
-      ]
+        "frontend/src/features/chat/DeviceName.test.ts",
+        "frontend/src/locales/en.json"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "common",
+          "deviceSettings",
+          "linkedView",
+          "personal"
+        ]
+      }
     },
     {
       "id": "MT-UX-064",
@@ -930,9 +1697,19 @@
         "Require a destination before accepting and distinguish progress, refusal, failure and completion."
       ],
       "context_files": [
+        "frontend/src/components/ui/app-select.tsx",
+        "frontend/src/components/ui/disclosure-summary.tsx",
+        "frontend/src/components/ui/radio.tsx",
         "frontend/src/features/chat/Composer.tsx",
-        "frontend/src/features/chat/DirectTransfer.test.ts"
-      ]
+        "frontend/src/features/chat/DirectTransfer.test.ts",
+        "frontend/src/locales/en.json",
+        "frontend/src/features/chat/ChatApp.tsx"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "direct"
+        ]
+      }
     },
     {
       "id": "MT-UX-065",
@@ -946,8 +1723,16 @@
       ],
       "context_files": [
         "frontend/src/features/chat/MessageBubble.tsx",
-        "frontend/src/features/chat/PersonalTransfer.test.ts"
-      ]
+        "frontend/src/features/chat/PersonalTransfer.test.ts",
+        "frontend/src/locales/en.json",
+        "src-tauri/src/chat_commands/direct_file.rs",
+        "frontend/src/features/chat/useDirectDevices.ts"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "direct"
+        ]
+      }
     },
     {
       "id": "MT-UX-066",
@@ -960,6 +1745,16 @@
         "Make refresh, empty and failure states understandable. Preserve edits on failure or accidental dismissal and support keyboard return from a photo or draft."
       ],
       "context_files": [
+        "frontend/src/features/chat/nearby/NearbyDialog.test.ts",
+        "frontend/src/features/chat/nearby/MomentBody.tsx",
+        "frontend/src/features/chat/nearby/useMomentDraft.ts",
+        "frontend/src/features/chat/nearby/momentRefresh.ts",
+        "frontend/src/features/chat/DesktopWorkspaces.tsx",
+        "frontend/src/features/chat/WorkspacePanel.tsx",
+        "frontend/src/lib/readDeadline.ts",
+        "src-tauri/src/chat_commands/nearby.rs",
+        "crates/mesh-talk-core/src/node/forum_store/moments.rs",
+        "crates/mesh-talk-core/src/node/forum/moments.rs",
         "frontend/src/features/chat/nearby/MomentsDialog.tsx",
         "frontend/src/features/chat/FeatureStage.tsx",
         "frontend/src/features/chat/featureStages.ts",
@@ -970,9 +1765,465 @@
         "frontend/src/components/ui/dialog.tsx"
       ],
       "context_json_sections": {
-        "frontend/src/locales/en.json": ["moments", "nearby", "common"],
-        "frontend/src/locales/zh-Hans.json": ["moments", "nearby", "common"]
+        "frontend/src/locales/en.json": [
+          "moments",
+          "nearby",
+          "common"
+        ],
+        "frontend/src/locales/zh-Hans.json": [
+          "moments",
+          "nearby",
+          "common"
+        ]
       }
+    },
+    {
+      "id": "MT-UX-067",
+      "name": "Identify sidebar shortcuts and read connection feedback",
+      "subject_file": "frontend/src/features/chat/Sidebar.tsx",
+      "min_score": 0.85,
+      "scenario": "Find Favorites, Drive, Moments and Nearby (labeled Forum) on the desktop rail beside narrow and wide sidebars. Inspect feature maturity, open and close each entry and distinguish discovery, connection loss and recovery in the identity footer. Account for the separate compact sidebar fallback and disabled features.",
+      "rubric": [
+        "Keep one centered primary icon per shortcut, with a small upper-right eye for Drive and flask for Moments and Nearby. Keep Favorites unmarked. Preserve full accessible names, keyboard and hover hints, and visible labels for touch and wider sidebars. Preserve dialog focus return and feature stage information.",
+        "Avoid redundant ready text. Keep transient and failure labels localized and single-line, with full context available. Preserve the distinction between connection, presence and online count."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/WorkspaceNavigation.tsx",
+        "frontend/e2e/message-favorites.spec.ts",
+        "frontend/src/index.css",
+        "frontend/src/components/ui/control-hint.tsx",
+        "frontend/src/components/ui/dialog.tsx",
+        "frontend/src/components/ui/focus-restoration.ts",
+        "frontend/src/features/chat/deferredView.tsx",
+        "frontend/e2e/connection-recovery.spec.ts",
+        "frontend/src/features/chat/connectionState.ts",
+        "frontend/src/features/chat/FeatureStage.tsx",
+        "frontend/src/features/chat/featureStages.ts",
+        "frontend/src/features/chat/favorites/FavoritesDialog.tsx",
+        "frontend/src/features/chat/drive/DriveDialog.tsx",
+        "frontend/src/features/chat/nearby/MomentsDialog.tsx",
+        "frontend/src/features/chat/nearby/NearbyDialog.tsx",
+        "frontend/src/locales/en.json",
+        "frontend/src/locales/zh-Hans.json",
+        "frontend/e2e/ui-audit-shell.spec.ts",
+        "frontend/e2e/person-presence.spec.ts",
+        "frontend/src/features/chat/ChatApp.tsx",
+        "frontend/src/features/chat/DesktopWorkspaces.tsx",
+        "frontend/src/features/chat/Sidebar.test.ts",
+        "frontend/src/features/chat/WorkspacePanel.tsx"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "sidebar",
+          "earlyAccess",
+          "redesign",
+          "presence",
+          "messageFavorites"
+        ],
+        "frontend/src/locales/zh-Hans.json": [
+          "sidebar",
+          "earlyAccess",
+          "redesign",
+          "presence",
+          "messageFavorites"
+        ]
+      }
+    },
+    {
+      "id": "MT-UX-068",
+      "name": "Translate messages and preview drafts on desktop",
+      "subject_file": "frontend/src/features/chat/ConversationTranslation.tsx",
+      "min_score": 0.85,
+      "scenario": "Open More in a direct chat and a group. Choose a target and direction, copy or hide a result, switch chats during translation, then preview and explicitly apply a draft. Reset the chat to device defaults.",
+      "rubric": [
+        "Use More as the only chat-level translation entry in both direct and group chats. Enabling translation must not add a header button or sentence. The More menu must have short localized action labels, aligned icons, no clipped labels and no horizontal scrolling at minimum width, with larger type and long target names. Preserve full accessible names. A width cap or hiding overflow alone does not count.",
+        "Check that Use device defaults looks actionable without hovering. Keep the affected service and defaults distinct from the button label. Verify keyboard reset and navigation to the relay editor from an unconfigured conversation.",
+        "Check that searching settings for AI Translation or Custom Relay opens Chat translation under Appearance & language, loopback HTTP works with a blank model, and a relay that needs an explicit model gives actionable feedback.",
+        "Check that AI Translation setup uses synthetic test text, keeps saved keys out of the UI, identifies the recipient, and resets automation and cached result eligibility on replacement.",
+        "Compare a single message only after explicit confirmation. Check ongoing comparison in one chat, separate retries, merged duplicates, blind voting and reveal. Keep drafts on the primary service and compare visible history on the same terms as new messages. Check that offscreen rows never start translations. Only a visible target with explicit context consent may use preceding loaded rows within the selected window. Verify that group history sharing starts off even with direct-chat defaults enabled, discloses multiple speakers, supports one-time use and turns off on reset. Check that saved profiles appear by name. Save up to ten profiles and compare at most three sources including the primary. Check that unselected profiles receive no text.",
+        "With Draft translation off, verify no idle composer action appears even when reading is enabled. Translate once by shortcut. Manual mode reveals the action without uploading as you type. Preserve existing Auto-preview opt-ins. Translate a selection and a whole draft with preview off. Check separate input and message targets, shortcut conflict handling, cancellation, undo, edit races and explicit send. Tab accepts only a ready preview. Confirm no double request for an in-flight preview and no disclosure to comparison services.",
+        "Check Google opt-in on Windows, Linux and macOS, local Apple translation on supported Macs, disclosure of draft uploads and clearing both switches on a service change.",
+        "Keep the original readable and unchanged when sending or copying. Show the private display scope and active state of the toggle.",
+        "Translate the same short subjectless reply after a question about a meeting and after a question about one named participant. Check for unsupported attribution in the first case and correct attribution in the second. Accept natural paraphrases. Check both the actor and recipient of an action.",
+        "With a five-message window, send four ordinary lines and answer after 128 minutes. Verify 4 / 5, then 5 / 5 as the window slides overnight. Repeat in a group. Check the request payload for speaker continuity, no backfill for skipped rows and only the eligible parent for explicit replies. Confirm 0 / 5 when none qualify and no count when sharing is off.",
+        "Exclude protected, expiring and concealed content. Never display another peer's pending result. Keep missing-language recovery actionable."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/Composer.tsx",
+        "frontend/src/App.tsx",
+        "frontend/src/features/chat/TranslationSessionProvider.tsx",
+        "frontend/src/features/chat/useDraftEditor.tsx",
+        "frontend/src/features/chat/settings/ScreenshotShortcutSettings.tsx",
+        "frontend/src/lib/screenshotShortcuts.ts",
+        "frontend/src/features/chat/TranslationComparison.tsx",
+        "frontend/src/features/chat/translationSession.ts",
+        "frontend/src/features/chat/translationQueue.ts",
+        "frontend/src/components/ui/button.tsx",
+        "frontend/src/components/ui/popover.tsx",
+        "src-tauri/src/translation.rs",
+        "frontend/src/features/chat/RelaySettings.tsx",
+        "frontend/src/features/chat/settings/AppearanceSettings.tsx",
+        "frontend/src/features/chat/settings/SettingsSearch.tsx",
+        "frontend/src/features/chat/settings/model.ts",
+        "src-tauri/src/translation/online.rs",
+        "src-tauri/src/translation/relay.rs",
+        "src-tauri/src/translation/google.rs",
+        "src-tauri/macos/TranslationBridge.swift",
+        "frontend/e2e/minimum-window.spec.ts",
+        "frontend/src/features/chat/useConversationTranslation.test.ts",
+        "frontend/src/features/chat/useConversationTranslation.ts",
+        "frontend/src/features/chat/MessageBubble.tsx",
+        "frontend/src/features/chat/ConversationView.tsx",
+        "frontend/src/locales/zh-Hans.json",
+        "frontend/src/locales/zh-Hant.json",
+        "frontend/src/locales/yue.json",
+        "frontend/src/locales/es.json",
+        "frontend/src/locales/pt-BR.json",
+        "frontend/src/locales/ja.json",
+        "frontend/src/locales/ko.json",
+        "frontend/src/locales/en.json",
+        "frontend/src/index.css",
+        "docs/features/settings.md",
+        "frontend/src/features/chat/translationQueue.test.ts"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/zh-Hans.json": [
+          "translation",
+          "files",
+          "members",
+          "temporary",
+          "verify",
+          "recallMode"
+        ],
+        "frontend/src/locales/zh-Hant.json": [
+          "translation",
+          "files",
+          "members",
+          "temporary",
+          "verify",
+          "recallMode"
+        ],
+        "frontend/src/locales/yue.json": [
+          "translation",
+          "files",
+          "members",
+          "temporary",
+          "verify",
+          "recallMode"
+        ],
+        "frontend/src/locales/es.json": [
+          "translation",
+          "files",
+          "members",
+          "temporary",
+          "verify",
+          "recallMode"
+        ],
+        "frontend/src/locales/pt-BR.json": [
+          "translation",
+          "files",
+          "members",
+          "temporary",
+          "verify",
+          "recallMode"
+        ],
+        "frontend/src/locales/ja.json": [
+          "translation",
+          "files",
+          "members",
+          "temporary",
+          "verify",
+          "recallMode"
+        ],
+        "frontend/src/locales/ko.json": [
+          "translation",
+          "files",
+          "members",
+          "temporary",
+          "verify",
+          "recallMode"
+        ],
+        "frontend/src/locales/en.json": [
+          "translation",
+          "files",
+          "members",
+          "temporary",
+          "verify",
+          "recallMode"
+        ]
+      }
+    },
+    {
+      "id": "MT-UX-069",
+      "name": "Switch between chat and desktop pages without losing the current task",
+      "subject_file": "frontend/src/features/chat/DesktopWorkspaces.tsx",
+      "min_score": 0.85,
+      "scenario": "Open Forum, Drive, Moments or Favorites, return to a conversation and resume the page. Check wide split view, narrow single-page navigation, loss of runtime ownership and keyboard return.",
+      "rubric": [
+        "Require a reachable chat destination and readable page names. Check current-page indication, keyboard access, focus recovery and Escape within nested controls.",
+        "Verify that returning within a live session retains the reading position, selection and unfinished work. Check stale completions, inactive subscriptions and isolation across owners.",
+        "Check the split view at its minimum width, mouse and keyboard resizing, collapse on narrow windows and native drop routing to the visible pane."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/drive/DriveAvatar.tsx",
+        "frontend/src/features/chat/drive/DriveNetwork.tsx",
+        "frontend/src/features/chat/nearby/MomentBody.tsx",
+        "frontend/src/features/chat/nearby/useMomentDraft.ts",
+        "frontend/src/features/chat/nearby/momentRefresh.ts",
+        "frontend/src/components/ui/popover.tsx",
+        "frontend/src/features/chat/drive/DriveAudience.tsx",
+        "frontend/src/features/chat/nearby/ForumEditor.tsx",
+        "frontend/src/store/messageFavorites.ts",
+        "frontend/src/lib/readDeadline.ts",
+        "frontend/src/store/ownership.ts",
+        "frontend/src/lib/api/settings.ts",
+        "frontend/src/features/chat/WorkspaceNavigation.tsx",
+        "frontend/src/lib/chatLayout.ts",
+        "frontend/src/store/settings.ts",
+        "frontend/src/index.css",
+        "frontend/src/features/chat/useConversationPane.ts",
+        "frontend/src/features/chat/ChatApp.tsx",
+        "frontend/src/features/chat/WorkspacePanel.tsx",
+        "frontend/src/features/chat/FeatureStage.tsx",
+        "frontend/src/features/chat/attachments/useAttachmentIntake.ts",
+        "frontend/src/features/chat/nearby/NearbyContents.tsx",
+        "frontend/src/features/chat/nearby/MomentsContents.tsx",
+        "frontend/src/features/chat/drive/DriveContents.tsx",
+        "frontend/src/features/chat/drive/DriveAccess.tsx",
+        "frontend/src/features/chat/favorites/FavoritesContents.tsx",
+        "frontend/e2e/ui-audit-shell.spec.ts",
+        "frontend/src/locales/en.json",
+        "frontend/src/lib/api/nearby.ts",
+        "frontend/src/features/chat/drive/DriveActions.test.ts",
+        "frontend/src/features/chat/nearby/ForumPostList.tsx",
+        "frontend/src/features/chat/attachments/conversationIntake.test.ts"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "workspace",
+          "nearby",
+          "moments",
+          "meshDrive",
+          "messageFavorites"
+        ]
+      }
+    },
+    {
+      "id": "MT-UX-070",
+      "name": "Enable and dismiss cross-app selection actions",
+      "subject_file": "frontend/src/features/chat/settings/SmartAssistantSettings.tsx",
+      "min_score": 0.85,
+      "scenario": "Enable selection actions, deny access, return from system settings and retry. Select text in another app, inspect the floating action and turn the feature off.",
+      "rubric": [
+        "Distinguish the feature preference from system permission and show a recovery path if opening settings fails.",
+        "Give the floating action an accessible name and require explicit activation before acting on selected text.",
+        "Select all with Command-A while the pointer is away from the editor, then through Edit and context menus. Check the icon near the input and no clipboard or translation action until clicked. Repeat with a scrolled composer and a second display.",
+        "In both panels switch from Apple to Google and a named AI profile. Check the active Mesh Talk theme, no upload from selection alone, automatic translation on opening and service or target changes, no stale result after a switch and the same service after reopening and restarting. Verify account isolation, local-only Option-click and fallback to Apple after removing the selected AI profile.",
+        "Click the bubble with Mesh Talk hidden. Keep the result beside the original editor, leave the main window hidden and replace only the original selection.",
+        "Verify that disabling the preference stops observation and dismisses the floating action.",
+        "Editing a translation must invalidate pending clipboard results. Copy denial and retry must leave the result editable and announce only current feedback."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/ExternalSelectionBridge.tsx",
+        "frontend/src/features/chat/SelectionOverlayPermissionHelp.tsx",
+        "frontend/src/features/chat/SelectionPanel.tsx",
+        "src-tauri/macos/SelectionOverlay.m",
+        "frontend/src/lib/externalSelection.ts",
+        "src-tauri/src/selection_overlay.rs",
+        "frontend/src/features/chat/useCopyFeedback.ts",
+        "frontend/src/features/chat/useSelectionServices.ts",
+        "frontend/src/features/chat/useConversationTranslation.ts",
+        "frontend/src/locales/en.json",
+        "src-tauri/macos/SelectionOverlayTests.m",
+        "frontend/src/lib/selectionOverlayPermission.ts",
+        "frontend/src/components/ui/focus-restoration.ts",
+        "frontend/src/components/ui/dialog.tsx",
+        "frontend/src/components/ui/app-select.tsx"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "translation",
+          "smartAssistant",
+          "notificationPermission",
+          "permissions",
+          "common",
+          "notes"
+        ]
+      }
+    },
+    {
+      "id": "MT-UX-071",
+      "name": "Write, recover and share a private Markdown note",
+      "subject_file": "frontend/src/features/chat/notes/Editor.tsx",
+      "min_score": 0.85,
+      "scenario": "Open desktop Notes from chat, write offline, preview and search. Recover from a rejected write, resolve two versions, share a snapshot, then trash, restore and delete.",
+      "rubric": [
+        "Trace keyboard entry, focus, dismissal and return. Keep long notes and actions reachable in a short window.",
+        "Distinguish local save from sync. Keep newer edits across pending writes, leave failed text recoverable and prevent accidental loss.",
+        "Keep concurrent revisions explicit. Require deliberate deletion and recipient selection. Explain the lifetime of static copies.",
+        "Keep Markdown inert and scope document reads and writes to the active account."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/notes/NotesDialog.tsx",
+        "frontend/src/features/chat/notes/NotesContents.tsx",
+        "frontend/src/features/chat/notes/notebook.ts",
+        "frontend/src/features/chat/notes/notebook.test.ts",
+        "frontend/e2e/private-notes.spec.ts",
+        "frontend/src/features/chat/Sidebar.tsx",
+        "frontend/src/components/ui/dialog.tsx",
+        "frontend/src/index.css",
+        "frontend/src/lib/api/accountDocuments.ts",
+        "frontend/src/locales/en.json"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "notes",
+          "common"
+        ]
+      }
+    },
+    {
+      "id": "MT-UX-072",
+      "name": "Verify identity only when opening a protected note",
+      "subject_file": "frontend/src/features/chat/notes/NotesContents.tsx",
+      "min_score": 0.85,
+      "scenario": "Protect one of two desktop notes. Search, cancel or fail verification, reopen, edit, trash and restore. Consider draft recovery, conflicts and app lock during a pending identity check.",
+      "rubric": [
+        "Ordinary notes remain accessible. Protected titles and text must stay out of generic IPC reads, search, list and trash previews.",
+        "Require a fresh identity check per protected open and reject stale results. Keep proof scoped to the session, note and requested versions.",
+        "Retain protection across edits and recovery. Explain verification and give keyboard users a way to retry or leave without revealing content."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/notes/NotesDialog.tsx",
+        "frontend/src/features/chat/notes/Editor.tsx",
+        "frontend/src/features/chat/notes/notebook.ts",
+        "frontend/src/features/chat/notes/notebook.test.ts",
+        "frontend/src/features/chat/Sidebar.tsx",
+        "frontend/src/lib/api/accountDocuments.ts",
+        "frontend/src/store/appLock.ts",
+        "frontend/e2e/private-notes.spec.ts",
+        "src-tauri/src/account_documents.rs",
+        "src-tauri/src/app_lock.rs",
+        "src-tauri/src/runtime_admission.rs",
+        "frontend/src/locales/en.json"
+      ],
+      "context_json_sections": {
+        "frontend/src/locales/en.json": [
+          "notes",
+          "protectedMessage",
+          "common"
+        ]
+      }
+    },
+    {
+      "id": "MT-UX-073",
+      "name": "Read the Mac window title and use both groups of sidebar actions",
+      "subject_file": "frontend/src/features/chat/Sidebar.tsx",
+      "min_score": 0.85,
+      "scenario": "At 230 px sidebar width, identify the application with a custom name, hide and restore the list, enter and leave focus mode, open notes, temporary chat and channel creation, then search. Check the icon, labeled and hidden navigation layouts and temporary conversation overlay.",
+      "rubric": [
+        "Keep the application name and mark in the macOS title strip clear of the native window buttons and hidden navigation trigger. Preserve drag space, truncation and access to the full name.",
+        "When the list is visible, distinguish layout actions from creation actions on a common row without crowding search. Keep both layout controls reachable with the list collapsed. In focus mode, verify Exit focus mode restores the saved layout as specified in Workspace navigation. Check that the placement fits the supported window size and does not move unrelated workspace controls between pages.",
+        "Check pointer hit testing, keyboard order, focus return and overlay dismissal, including transitions where a button changes position. Separate mock evidence from native window behavior."
+      ],
+      "context_files": [
+        "frontend/src/index.css",
+        "frontend/src/features/chat/DesktopWorkspaces.tsx",
+        "frontend/src/features/chat/ChatApp.tsx",
+        "frontend/src/store/channelActions.ts",
+        "frontend/src/features/chat/WorkspaceNavigation.tsx",
+        "frontend/src/features/chat/useConversationPane.ts",
+        "frontend/src/features/chat/sidebar/useSidebarWidth.ts",
+        "frontend/src/features/chat/notes/NotesDialog.tsx",
+        "frontend/src/features/chat/SearchDialog.tsx",
+        "frontend/src/features/chat/CreateChannelDialog.tsx",
+        "frontend/src/components/Logo.tsx",
+        "docs/features/settings.md",
+        "frontend/e2e/macos-titlebar.spec.ts",
+        "frontend/e2e/ui-audit-shell.spec.ts"
+      ]
+    },
+    {
+      "id": "MT-UX-074",
+      "name": "Keep Mac layout controls predictable across Forum and Moments",
+      "subject_file": "frontend/src/features/chat/DesktopWorkspaces.tsx",
+      "min_score": 0.85,
+      "scenario": "Switch Chat to Forum to Moments to Chat at 760 px and in split view. Compare the layout controls in standalone, focused, and hidden navigation modes. Check Write a post and New moment remain reachable. This case covers workspace chrome and entry points, not post composition or publishing.",
+      "rubric": [
+        "Keep the shared focus button at a stable position between standalone pages. Show conversation-list actions only where a chat pane exists. Preserve the documented focus-mode exit and saved layout.",
+        "Verify native control clearance, readable headings, distinct page actions, no overlap with the hidden navigation trigger and a clear drag target. Check narrow widths, split view and visible keyboard focus.",
+        "Check switching pages by keyboard and pointer, opening and dismissing the primary action, returning to chat, and recovering focus when a trigger moves or disappears. Distinguish mocked evidence from native verification."
+      ],
+      "context_files": [
+        "frontend/src/index.css",
+        "frontend/src/features/chat/WorkspaceNavigation.tsx",
+        "frontend/src/features/chat/ChatApp.tsx",
+        "frontend/src/features/chat/WorkspacePanel.tsx",
+        "frontend/src/features/chat/useConversationPane.ts",
+        "frontend/src/features/chat/nearby/NearbyContents.tsx",
+        "frontend/src/features/chat/nearby/MomentsContents.tsx",
+        "frontend/e2e/macos-titlebar.spec.ts",
+        "frontend/e2e/nearby-posts.spec.ts",
+        "frontend/e2e/moments.spec.ts",
+        "docs/features/settings.md"
+      ]
+    },
+    {
+      "id": "MT-UX-075",
+      "name": "Use My drive and Favorites alongside Forum and Moments on Mac",
+      "subject_file": "frontend/src/features/chat/DesktopWorkspaces.tsx",
+      "min_score": 0.85,
+      "scenario": "At 760 px and in split view, switch between My drive, Favorites, Forum, Moments and Chat. Compare title and action placement. Use Drive search and New folder, filter Favorites and return to a saved item, then recover the previous workspace. Include the overflow menu and focus mode. Evaluate the shared navigation journey, with file operations and favorite content covered separately by MT-UX-044 and MT-UX-040.",
+      "rubric": [
+        "Keep shared controls at stable coordinates across all four destinations. Check the native inset, title, active destination, full accessible names, and separation from page-specific controls.",
+        "Keep Drive and Favorites search values, focus and reading context independent. Verify search clearing, cancel, pointer and keyboard return without stale navigation. Check narrow layouts, reduced motion and hidden navigation.",
+        "Distinguish browser observations from native window acceptance. Report missing host evidence separately from confirmed interaction defects."
+      ],
+      "context_files": [
+        "frontend/src/index.css",
+        "frontend/src/features/chat/ChatApp.tsx",
+        "frontend/src/features/chat/WorkspaceNavigation.tsx",
+        "frontend/src/features/chat/WorkspacePanel.tsx",
+        "frontend/src/features/chat/useConversationPane.ts",
+        "frontend/src/features/chat/drive/DriveContents.tsx",
+        "frontend/src/features/chat/favorites/FavoritesContents.tsx",
+        "frontend/e2e/macos-titlebar.spec.ts",
+        "frontend/e2e/mesh-drive.spec.ts",
+        "frontend/e2e/message-favorites.spec.ts",
+        "docs/features/settings.md"
+      ]
+    },
+    {
+      "id": "MT-UX-076",
+      "name": "Install a shared sticker pack from chat",
+      "subject_file": "frontend/src/features/chat/StickerPackDialog.tsx",
+      "min_score": 0.85,
+      "scenario": "Follow a sticker from the picker to a recipient who has never subscribed to its marketplace. Open the pack with pointer or keyboard, recover from a failed install, handle a conflicting local pack and return to the conversation or picker.",
+      "rubric": [
+        "Share eligible installed origins by default. Keep single-sticker saves separate and prevent protected, expiring and read-only entry points.",
+        "Opening details must not contact a publisher. Identify the destination before installation, allow an unsubscribed download without registering it and check the release, archive and artwork before committing.",
+        "Check confirmation, dismissal, account changes, retry and feedback. An installed pack should be usable from the picker without sending automatically."
+      ],
+      "context_files": [
+        "frontend/src/features/chat/MessageBubble.tsx",
+        "frontend/src/features/chat/PersonalStickerActions.tsx",
+        "frontend/src/features/chat/StickerPicker.tsx",
+        "frontend/src/features/chat/Composer.tsx",
+        "frontend/src/components/ui/dialog.tsx",
+        "frontend/src/lib/stickerOrigin.ts",
+        "frontend/src/lib/marketplace.ts",
+        "frontend/src/lib/marketplaceInstall.ts",
+        "frontend/src/store/chat.ts",
+        "frontend/src/store/packs.ts",
+        "frontend/src/features/chat/useStickerActions.ts",
+        "frontend/src/features/chat/MediaSticker.tsx",
+        "frontend/src/index.css",
+        "frontend/e2e/stickers.spec.ts",
+        "frontend/src/features/chat/StickerPackDialog.test.ts",
+        "frontend/src/store/packs.test.ts",
+        "frontend/src/features/chat/favorites/selection.ts",
+        "frontend/src/features/chat/favorites/selection.test.ts"
+      ]
     }
   ]
 }

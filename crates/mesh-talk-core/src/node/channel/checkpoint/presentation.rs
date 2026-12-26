@@ -213,12 +213,22 @@ impl ChannelCheckpointStore {
         })
     }
     fn presentation_stamps(&self, source: &ChannelSource) -> Result<(i64, i64), LogError> {
-        let control = self.control_stamp(source)?;
-        let replica=self.profile.database().read(|c| {
-            self.check_source_on(c,source)?;
-            c.query_row("SELECT COALESCE((SELECT rank FROM channel_event_authority INDEXED BY channel_authority_kind WHERE job=?1 AND channel=?2 AND kind=?3 ORDER BY rank DESC LIMIT 1),-1)",params![source.job.as_slice(),source.channel.as_bytes().as_slice(),crate::eventlog::EventKind::ChannelReplica as i64],|r|r.get(0)).map_err(Into::into)
-        })?;
-        Ok((control, replica))
+        self.profile.database().read(|c| {
+            let control = self.control_stamp_on(c, source)?;
+            let replica = c
+                .prepare_cached(super::current::CONTROL_RANK_SQL)?
+                .query_row(
+                    params![
+                        source.job.as_slice(),
+                        source.channel.as_bytes().as_slice(),
+                        crate::eventlog::EventKind::ChannelReplica as i64,
+                    ],
+                    |r| r.get::<_, i64>(0),
+                )
+                .optional()?
+                .unwrap_or(-1);
+            Ok((control, replica))
+        })
     }
     pub(super) fn save_presentation(
         &self,
@@ -339,6 +349,24 @@ mod readiness_tests {
             }
         }
         panic!("presentation fixture did not complete");
+    }
+
+    #[test]
+    fn presentation_stamps_share_one_checked_read_and_reject_stale_sources() {
+        use crate::storage::database::observations::READ_GUARDS;
+        let fixture = super::super::tests::Fixture::new(0);
+        prepare(&fixture);
+        let store = &fixture.store;
+        let mut source = store.source_binding(fixture.channel).unwrap().unwrap();
+        let control = store.control_stamp(&source).unwrap();
+        let before = READ_GUARDS.get();
+        assert_eq!(store.presentation_stamps(&source).unwrap(), (control, -1));
+        assert_eq!(READ_GUARDS.get() - before, 1);
+        source.revision ^= 1;
+        assert!(matches!(
+            store.presentation_stamps(&source),
+            Err(LogError::StaleCursor)
+        ));
     }
 
     #[test]

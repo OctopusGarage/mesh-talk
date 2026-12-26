@@ -214,3 +214,151 @@ test("Message Yourself shows certified online and offline devices without exposi
   await expect(panel).toHaveCount(0);
   await expect(trigger).toBeFocused();
 });
+
+for (const enabled of [false, true]) {
+  test.describe(`Linked PC settings with calls ${enabled ? "on" : "off"}`, () => {
+    test.use({ mockCallsEnabled: enabled });
+    test("opens remote access settings without starting capture", async ({
+      page,
+    }, testInfo) => {
+      const keyErrors: string[] = [];
+      page.on("console", (message) => {
+        if (message.type() === "error" && message.text().includes("same key"))
+          keyErrors.push(message.text());
+      });
+      await page.setViewportSize({ width: 760, height: 620 });
+      // Remote access is opt-in independently of the calls setting.
+      await page.addInitScript(() => {
+        const api = (
+          window as unknown as {
+            __TAURI_INTERNALS__: {
+              invoke(command: string, args: unknown): Promise<unknown>;
+            };
+          }
+        ).__TAURI_INTERNALS__;
+        const invoke = api.invoke.bind(api);
+        api.invoke = async (command, args) => {
+          const result = await invoke(command, args);
+          if (command !== "get_app_settings") return result;
+          const settings = result as {
+            optional_features?: Record<string, boolean>;
+          };
+          return {
+            ...settings,
+            optional_features: {
+              ...settings.optional_features,
+              remoteControl: true,
+            },
+          };
+        };
+      });
+      await enterChat(page);
+      await page.evaluate(() => {
+        Object.defineProperty(window, "isTauri", {
+          value: true,
+          configurable: true,
+        });
+        Object.defineProperty(navigator.mediaDevices, "getDisplayMedia", {
+          value: async () => {
+            document.body.dataset.pickerOpened = "yes";
+            throw new Error("Unexpected picker");
+          },
+        });
+        const api = (
+          window as unknown as {
+            __TAURI_INTERNALS__: {
+              invoke: (command: string, args: unknown) => Promise<unknown>;
+            };
+          }
+        ).__TAURI_INTERNALS__;
+        const invoke = api.invoke;
+        api.invoke = (command, args) =>
+          command === "get_device_sync_status"
+            ? Promise.resolve([
+                {
+                  device_id: "remote-pc",
+                  phase: "offline",
+                  pending_attachments: 0,
+                  error: null,
+                },
+              ])
+            : invoke(command, args);
+      });
+      await page.getByTestId(`conversation-row-${PERSONAL}`).click();
+      const trigger = page.getByTestId("personal-devices-trigger");
+      await trigger.click();
+      const panel = page.getByTestId("personal-devices");
+      await expect(panel).toContainText(
+        enabled ? "No known route" : "Calls are off",
+      );
+      await expect(panel).toContainText("Experimental");
+      await page.screenshot({
+        path: testInfo.outputPath("devices.png"),
+        animations: "disabled",
+      });
+      await panel
+        .getByRole("button", { name: "Remote access settings" })
+        .click();
+      await expect(panel).toHaveCount(0);
+      const calls = page.locator("#setting-calls");
+      const heading = page.locator("#setting-remote-view");
+      await expect(enabled ? heading : calls).toBeFocused();
+      await expect(calls).toBeChecked({ checked: enabled });
+      await expect(heading).toHaveCount(enabled ? 1 : 0);
+      await expect(enabled ? heading : calls).toBeInViewport();
+      if (enabled) {
+        const access = heading.locator("..");
+        const load = access.getByRole("button", {
+          name: "Devices",
+          exact: true,
+        });
+        const choices = access.getByRole("combobox", { name: "Devices" });
+        const approve = access.getByRole("button", {
+          name: "Choose what to share for 8 hours",
+        });
+        await load.click();
+        await choices.selectOption("remote-pc");
+        await expect(approve).toBeEnabled();
+        await page.evaluate(async () => {
+          const host = window as unknown as {
+            __mockEmit: (event: string, payload: unknown) => void;
+            __TAURI_INTERNALS__: {
+              invoke: (command: string, args: unknown) => Promise<unknown>;
+            };
+          };
+          const api = host.__TAURI_INTERNALS__;
+          const invoke = api.invoke;
+          const identity = await invoke("owner_node_identity", {
+            owner: "u_self",
+          });
+          api.invoke = async (command, args) => {
+            const result = await invoke(command, args);
+            if (command !== "owner_reception_page") return result;
+            api.invoke = invoke;
+            const page = result as { receipts: unknown[] };
+            return {
+              ...page,
+              receipts: [
+                ...page.receipts,
+                { kind: "state", event: { kinds: ["sync_status"] } },
+              ],
+            };
+          };
+          host.__mockEmit("node-reception-wake", identity);
+        });
+        await expect(choices).toHaveCount(0);
+        await load.click();
+        await expect(choices).toHaveValue("");
+        await expect(approve).toBeDisabled();
+      }
+      expect(keyErrors).toEqual([]);
+      await expect(page.locator("body")).not.toHaveAttribute(
+        "data-picker-opened",
+        "yes",
+      );
+      await page.keyboard.press("Escape");
+      await expect(trigger).toBeFocused();
+      await expect(panel).toHaveCount(0);
+    });
+  });
+}

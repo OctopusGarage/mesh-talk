@@ -179,7 +179,7 @@ it("keeps backup evidence scoped to one account and visible page", async () => {
   });
   await act(async () =>
     [...host.querySelectorAll("button")]
-      .find((button) => button.textContent === "Load more")!
+      .find((button) => button.textContent === "Next page")!
       .click(),
   );
   expect(bridge.invoke).toHaveBeenLastCalledWith("backup_status", {
@@ -236,15 +236,15 @@ it("restores the first page when paging back and clears the second page evidence
     offset: 20,
     files: [{ ...storage.files[0], name: "last.zip" }],
   });
-  await clickButton("Load more");
+  await clickButton("Next page");
   expect(host.textContent).toContain("last.zip");
   expect(host.textContent).not.toContain("In last backup");
   bridge.invoke.mockClear();
   const backButtons = [...host.querySelectorAll("button")].filter(
-    (b) => b.textContent === "Back",
+    (b) => b.textContent === "Previous page",
   );
-  expect(backButtons).toHaveLength(2);
-  await act(async () => backButtons[1].click());
+  expect(backButtons).toHaveLength(1);
+  await act(async () => backButtons[0].click());
   expect(bridge.invoke).toHaveBeenCalledWith("owner_favorite_storage", {
     owner: "alice",
     offset: 0,

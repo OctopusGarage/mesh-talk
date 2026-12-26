@@ -3,7 +3,7 @@
 //! module owns revision allocation and serializes received profiles with edits.
 use super::{
     NodeError,
-    profile::{MAX_AVATAR_BYTES, ProfilePayload},
+    profile::{MAX_PUBLISHED_AVATAR_BYTES, ProfilePayload},
     profile_store::IndexedProfileStore,
 };
 use crate::{eventlog::LogError, identity::account::Account};
@@ -18,6 +18,8 @@ struct State {
     avatars: IndexedProfileStore,
     current: Option<ProfilePayload>,
 }
+type PhoneAvatar = (String, Option<Vec<u8>>);
+
 impl AccountProfiles {
     pub fn new(account: &Account, avatars: IndexedProfileStore) -> Result<Self, LogError> {
         let current = Self::reconstruct(account, &avatars)?;
@@ -61,6 +63,21 @@ impl AccountProfiles {
             .as_ref()
             .map(|profile| profile.updated_at)
     }
+    pub(super) fn phone_avatar(
+        &self,
+        account: &str,
+        known: Option<&str>,
+    ) -> Result<Option<PhoneAvatar>, LogError> {
+        let state = self.state();
+        let Some(version) = state.avatars.updated_at(account)? else {
+            return Ok(None);
+        };
+        let revision = version.to_string();
+        if known == Some(&revision) {
+            return Ok(None);
+        }
+        Ok(Some((revision, state.avatars.avatar(account)?)))
+    }
     pub fn avatar(&self, account: &str) -> Result<Option<Vec<u8>>, LogError> {
         self.state().avatars.avatar(account)
     }
@@ -94,10 +111,10 @@ impl AccountProfiles {
     /// An identical avatar is a no-op, including an existing clear tombstone.
     pub fn set_avatar(&self, avatar: Option<Vec<u8>>) -> Result<Option<ProfilePayload>, NodeError> {
         if let Some(bytes) = &avatar
-            && bytes.len() > MAX_AVATAR_BYTES
+            && bytes.len() > MAX_PUBLISHED_AVATAR_BYTES
         {
             return Err(NodeError::Channel(format!(
-                "avatar too large: {} bytes (max {MAX_AVATAR_BYTES})",
+                "avatar too large: {} bytes (max {MAX_PUBLISHED_AVATAR_BYTES})",
                 bytes.len()
             )));
         }
@@ -287,6 +304,21 @@ mod tests {
         tampered.avatar = Some(b"forged".to_vec());
         assert!(!profiles.receive(&tampered).unwrap());
         assert_eq!(profiles.current(), Some(newest));
+        let id = account.account_id();
+        assert_eq!(profiles.phone_avatar(&id, Some("100")).unwrap(), None);
+        assert_eq!(
+            profiles.phone_avatar(&id, Some("99")).unwrap(),
+            Some(("100".into(), Some(b"new".to_vec())))
+        );
+        assert!(
+            profiles
+                .receive(&ProfilePayload::new(&account, None, 102))
+                .unwrap()
+        );
+        assert_eq!(
+            profiles.phone_avatar(&id, Some("100")).unwrap(),
+            Some(("102".into(), None))
+        );
     }
     #[test]
     fn restoring_a_clear_preserves_its_revision_on_reopen() {

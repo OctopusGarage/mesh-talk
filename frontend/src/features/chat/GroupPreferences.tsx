@@ -1,3 +1,4 @@
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -21,7 +22,23 @@ export interface GroupPreferencesProps {
   ownMember?: ChannelMemberInfo;
 }
 
-export function GroupPreferences({
+export function GroupPreferences(props: GroupPreferencesProps) {
+  const owner = useAuth((s) => s.user?.id);
+  const generation = useAuth((s) => s.generation);
+  return (
+    <MembershipPreferences
+      key={JSON.stringify([
+        owner,
+        generation,
+        props.channelId,
+        props.myId,
+        props.selfAccepted,
+      ])}
+      {...props}
+    />
+  );
+}
+function MembershipPreferences({
   showHistory = true,
   channelId,
   myId,
@@ -39,8 +56,14 @@ export function GroupPreferences({
   const [replicaOverride, setReplicaOverride] = useState<boolean | null>(null);
   const [fileOverride, setFileOverride] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<
+    false | "replicaError" | "sharingPermissionError"
+  >(false);
   const [lifetime] = useState(() => ({ live: true }));
+  const replicaRevision = useRef(0);
+  const declaration = useRef<HTMLParagraphElement>(null);
+  const restoreDeclaration = useRef(false);
+  const costRevision = useRef(0);
   const context = useRef({ channelId, myId });
   context.current = { channelId, myId };
   useEffect(() => {
@@ -50,6 +73,8 @@ export function GroupPreferences({
     };
   }, [lifetime]);
   useEffect(() => {
+    replicaRevision.current++;
+    setError((value) => (value === "replicaError" ? false : value));
     setReplicaOverride(null);
   }, [
     channelId,
@@ -58,6 +83,8 @@ export function GroupPreferences({
     ownMember?.replica_declared,
   ]);
   useEffect(() => {
+    costRevision.current++;
+    setError((value) => (value === "sharingPermissionError" ? false : value));
     setFileOverride(null);
   }, [
     ownMember?.file_sharing?.network_cost,
@@ -66,11 +93,19 @@ export function GroupPreferences({
 
   const replicaEnabled =
     (replicaOverride ?? ownMember?.replica_enabled) !== false;
+  const [expanded, setExpanded] = useState<boolean>();
   const fileSharing = ownMember?.file_sharing;
+  useEffect(() => {
+    if (fileSharing?.paused) setExpanded(true);
+  }, [fileSharing?.paused]);
   const fileOverrideEnabled =
     fileOverride ?? fileSharing?.override_enabled ?? false;
   const localSharing =
-    !sharedReference && !dissolved && ownMember?.user_id === myId;
+    selfAccepted &&
+    !ownMember?.pending &&
+    !sharedReference &&
+    !dissolved &&
+    ownMember?.user_id === myId;
 
   const currentOperation = () => {
     const lease = captureRuntimeOwner();
@@ -84,17 +119,29 @@ export function GroupPreferences({
     };
   };
 
+  useEffect(() => {
+    if (!busy && restoreDeclaration.current) {
+      restoreDeclaration.current = false;
+      if (document.activeElement === document.body)
+        declaration.current?.focus();
+    }
+  }, [busy]);
   const setReplica = async (enabled = !replicaEnabled) => {
     if (!localSharing || busy || ownMember?.pending) return;
     const operation = currentOperation();
     if (!operation.owner || !operation.current()) return;
+    const observed = replicaRevision.current;
     setBusy(true);
     setError(false);
     try {
       await chatApi.setChannelReplicaEnabled(channelId, enabled);
-      if (operation.current()) setReplicaOverride(enabled);
+      if (operation.current() && replicaRevision.current === observed)
+        setReplicaOverride(enabled);
     } catch {
-      if (operation.current()) setError(true);
+      if (operation.current() && replicaRevision.current === observed) {
+        setError("replicaError");
+        setExpanded(true);
+      }
     } finally {
       if (operation.current()) setBusy(false);
     }
@@ -104,6 +151,7 @@ export function GroupPreferences({
     if (!localSharing || busy || ownMember?.pending || !fileSharing) return;
     const operation = currentOperation();
     if (!operation.owner || !operation.current()) return;
+    const observed = costRevision.current;
     const enabled = !fileOverrideEnabled;
     setBusy(true);
     setError(false);
@@ -113,9 +161,13 @@ export function GroupPreferences({
         fileSharing.network_cost,
         enabled,
       );
-      if (operation.current()) setFileOverride(enabled);
+      if (operation.current() && costRevision.current === observed)
+        setFileOverride(enabled);
     } catch {
-      if (operation.current()) setError(true);
+      if (operation.current() && costRevision.current === observed) {
+        setError("sharingPermissionError");
+        setExpanded(true);
+      }
     } finally {
       if (operation.current()) setBusy(false);
     }
@@ -123,14 +175,47 @@ export function GroupPreferences({
 
   return (
     <div className="space-y-4">
+      {showHistory && !referenceOnly && (
+        <ChannelHistorySettings
+          channelId={channelId}
+          myId={myId}
+          channelOwner={channelOwner}
+          dissolved={dissolved}
+          canManage={canManage}
+          selfAccepted={selfAccepted}
+        />
+      )}
+      {!localSharing && !dissolved && (
+        <p className="text-xs text-muted-foreground">
+          {t("members.sharingMembership")}
+        </p>
+      )}
       {localSharing && (
-        <section
-          className="space-y-2"
+        <details
+          onToggle={(event) => setExpanded(event.currentTarget.open)}
+          open={
+            expanded ??
+            (!showHistory ||
+              !replicaEnabled ||
+              (ownMember.replica_declared === false &&
+                replicaOverride !== true) ||
+              !!(
+                assistance &&
+                (!assistance.enabled ||
+                  !assistance.messages ||
+                  !assistance.files)
+              ) ||
+              !!fileOverrideEnabled ||
+              !!fileSharing?.paused ||
+              !!error)
+          }
+          className="space-y-2 border-t pt-3"
           aria-label={t("members.yourPreferences")}
         >
-          <h3 className="text-sm font-medium">
+          <DisclosureSummary className="cursor-pointer py-1 text-sm font-medium">
             {t("members.yourPreferences")}
-          </h3>
+            {busy && <span role="status"> · {t("common.loading")}</span>}
+          </DisclosureSummary>
           <p className="text-xs text-muted-foreground">
             {t("members.replicaHelp")}
           </p>
@@ -172,7 +257,12 @@ export function GroupPreferences({
           {replicaEnabled &&
             ownMember.replica_declared !== undefined &&
             (replicaOverride === true || ownMember.replica_declared ? (
-              <p role="status" className="text-xs text-muted-foreground">
+              <p
+                ref={declaration}
+                tabIndex={-1}
+                role="status"
+                className="text-xs text-muted-foreground"
+              >
                 {t("members.sharingDeclared")}
               </p>
             ) : (
@@ -184,7 +274,10 @@ export function GroupPreferences({
                   size="sm"
                   variant="outline"
                   disabled={busy || ownMember.pending || !localOwner}
-                  onClick={() => void setReplica(true)}
+                  onClick={() => {
+                    restoreDeclaration.current = true;
+                    void setReplica(true);
+                  }}
                 >
                   {t("members.declareSharing")}
                 </Button>
@@ -223,20 +316,10 @@ export function GroupPreferences({
             )}
           {error && (
             <p role="alert" className="text-sm text-destructive">
-              {t("members.replicaError")}
+              {t(`members.${error}`)}
             </p>
           )}
-        </section>
-      )}
-      {showHistory && !referenceOnly && (
-        <ChannelHistorySettings
-          channelId={channelId}
-          myId={myId}
-          channelOwner={channelOwner}
-          dissolved={dissolved}
-          canManage={canManage}
-          selfAccepted={selfAccepted}
-        />
+        </details>
       )}
     </div>
   );

@@ -297,16 +297,20 @@ export function useFileObjectUrl(
   mime?: string,
   options?: {
     onReadError?: (error: unknown) => void;
+    /** Inspect authorized bytes during a private, non-shared read. */
+    onBytes?: (bytes: ArrayBuffer) => void;
     retryKey?: number;
     preview?: boolean;
     /** Bounded reuse for ordinary previews; never enable for protected reveals. */
     reuse?: boolean;
   },
 ): string | null {
+  const onBytes = useRef(options?.onBytes);
   const onReadError = useRef(options?.onReadError);
   useEffect(() => {
+    onBytes.current = options?.onBytes;
     onReadError.current = options?.onReadError;
-  }, [options?.onReadError]);
+  }, [options?.onReadError, options?.onBytes]);
   const retryKey = options?.retryKey;
   const reuse = options?.reuse === true;
   const preview = options?.preview === true;
@@ -372,6 +376,7 @@ export function useFileObjectUrl(
             if (!admitted()) throw error;
             bytes = await chat.readFile(fileConv);
           }
+          if (!reuse && admitted()) onBytes.current?.(bytes);
           return new Blob([bytes], mime ? { type: mime } : {});
         };
         if (reuse) {

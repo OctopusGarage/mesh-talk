@@ -656,3 +656,62 @@ async fn v4_client_persists_source_account_record_without_relabeling_target_cred
     .unwrap();
     assert_eq!(reopened.current(&linked.account_id), Some(expected));
 }
+
+#[tokio::test]
+async fn browser_invitation_certifies_only_the_proven_keys_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = open(dir.path(), "source");
+    let phone = DeviceIdentity::generate();
+    let device = phone.public();
+    let source_public = source.identity.public();
+    let browser_code = source.start_browser_linking();
+    assert!(!source.pairing_retry_allowed(&device, None));
+    let code = hex::decode(&browser_code).unwrap();
+    let mut info = b"mesh-talk-browser-enroll-v1".to_vec();
+    info.extend(source.account.public().ed25519_pub);
+    info.extend(source_public.ed25519_pub);
+    info.extend(source_public.x25519_pub);
+    info.extend(device.ed25519_pub);
+    info.extend(device.x25519_pub);
+    let mut proof = [0u8; 32];
+    phone
+        .foundation_identity()
+        .derive_peer_key(&source_public.x25519_pub, Some(&code), &info, &mut proof)
+        .unwrap();
+    let signature = phone.sign(&proof);
+    let mut wrong = device.clone();
+    wrong.x25519_pub = DeviceIdentity::generate().public().x25519_pub;
+    assert!(
+        source
+            .approve_browser_device(wrong, signature)
+            .await
+            .is_err()
+    );
+    let certificate = source
+        .approve_browser_device(device.clone(), signature)
+        .await
+        .unwrap();
+    assert!(certificate.verify_for_device(&device.ed25519_pub));
+    assert_eq!(certificate.account_id(), source.account_id());
+    assert!(
+        source
+            .linked_devices()
+            .iter()
+            .any(|d| d.public == device && d.certificate == certificate)
+    );
+    assert!(
+        source
+            .approve_browser_device(device.clone(), signature)
+            .await
+            .is_err()
+    );
+    let native_code = source.start_linking();
+    assert_ne!(native_code, browser_code);
+    assert!(
+        source
+            .approve_browser_device(device.clone(), signature)
+            .await
+            .is_err()
+    );
+    assert!(source.pairing_retry_allowed(&device, None));
+}

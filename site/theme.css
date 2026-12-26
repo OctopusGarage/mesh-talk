@@ -169,3 +169,26 @@ html:lang(ja) {
     min-height: 44px;
   }
 }
+
+/* Long-form readers share one scroll-driven indicator, with no JS listener. */
+@supports (animation-timeline: scroll()) {
+  @media screen and (prefers-reduced-motion: no-preference) {
+    body:has(main article)::before {
+      content: "";
+      position: fixed;
+      inset: 0 0 auto;
+      height: 2px;
+      z-index: 20;
+      pointer-events: none;
+      background: var(--signal);
+      transform-origin: left;
+      transform: scaleX(0);
+      animation: reading-progress linear both;
+      animation-timeline: scroll(root block);
+    }
+    @keyframes reading-progress {
+      from { transform: scaleX(0); }
+      to { transform: scaleX(1); }
+    }
+  }
+}

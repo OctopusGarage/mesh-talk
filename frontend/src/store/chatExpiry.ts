@@ -1,4 +1,8 @@
 import { scheduleRefreshDeadline } from "@/lib/recoveryRefresh";
+import {
+  CLIENT_COMPATIBILITY_TTL_MS,
+  freshCompatibilityIssue,
+} from "@/lib/clientCompatibility";
 import type { ChatState } from "./chat";
 
 export type HistoryPolicy = { windowMs: number; hiddenThrough: number };
@@ -15,7 +19,9 @@ export function visibleUntil(
     : expiry;
 }
 
-type ExpiryState = Partial<Pick<ChatState, "channels">> &
+type ExpiryState = Partial<
+  Pick<ChatState, "channels" | "compatibilityByAccount">
+> &
   Pick<
     ChatState,
     | "messages"
@@ -25,6 +31,19 @@ type ExpiryState = Partial<Pick<ChatState, "channels">> &
     | "searchTarget"
     | "expiryNow"
   >;
+
+export function expireCompatibility(
+  observations: ChatState["compatibilityByAccount"],
+  now: number,
+) {
+  let next = observations;
+  for (const [account, observation] of Object.entries(observations)) {
+    if (freshCompatibilityIssue(observation, now)) continue;
+    if (next === observations) next = { ...observations };
+    delete next[account];
+  }
+  return next;
+}
 
 /** One actual-deadline registration per chat owner. No data means no timer and no clock
  * publication. The host retains authoritative expiry; this retires presentation. */
@@ -52,6 +71,9 @@ export function startChatExpiry(ports: {
     const take = (at: number | null | undefined) => {
       if (at != null && Number.isFinite(at)) next = Math.min(next, at);
     };
+    // The observation remains fresh through the inclusive TTL boundary.
+    for (const observation of Object.values(state.compatibilityByAccount ?? {}))
+      take(observation.observedAt + CLIENT_COMPATIBILITY_TTL_MS + 1);
     for (const channel of state.channels ?? [])
       take(channel.temporary?.expires_at_ms);
     for (const rows of Object.values(state.messages))

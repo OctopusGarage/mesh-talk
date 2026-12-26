@@ -1,3 +1,6 @@
+import { Rocket } from "lucide-react";
+import { Button as RetryButton } from "@/components/ui/button";
+import { useAppDisplayName } from "@/lib/appIconTheme";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import {
@@ -12,7 +15,7 @@ import type { SettingsController } from "./useSettingsController";
 import type { InactiveReason } from "./model";
 
 export const SELECT_CLASS =
-  "h-9 min-w-0 max-w-full rounded-md border border-input bg-background px-2 text-[13px] transition-[border-color,box-shadow] duration-150 hover:border-ring/40 focus-visible:border-ring focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring/25 [@media(hover:none)]:min-h-11";
+  "h-9 min-w-0 max-w-full rounded-md border border-input bg-background px-2 text-sm transition-colors duration-100 hover:border-ring/40 [@media(hover:none)]:min-h-11";
 
 export function SettingsSection({
   title,
@@ -24,9 +27,7 @@ export function SettingsSection({
   return (
     <section className="space-y-2">
       {title && (
-        <h3 className="text-[12px] font-semibold text-muted-foreground">
-          {title}
-        </h3>
+        <h3 className="text-[15px] font-semibold text-foreground">{title}</h3>
       )}
       <div>{children}</div>
     </section>
@@ -56,7 +57,14 @@ export function SettingsRow({
   const compact = isValidElement(control) && control.type === Switch;
   const editor = isValidElement(control)
     ? cloneElement(control as ReactElement<{ "aria-describedby"?: string }>, {
-        "aria-describedby": helpId,
+        "aria-describedby": [
+          (control.props as { "aria-describedby"?: string })[
+            "aria-describedby"
+          ],
+          helpId,
+        ]
+          .filter(Boolean)
+          .join(" "),
       })
     : control;
   return (
@@ -77,10 +85,10 @@ export function SettingsRow({
           </label>
           <div
             id={helpId}
-            className="mt-0.5 text-xs leading-[1.5] text-muted-foreground empty:hidden"
+            className="mt-0.5 text-[13px] leading-normal text-muted-foreground empty:hidden"
           >
             {desc}
-            {reason && <p className="mt-1 font-medium">{reason}</p>}
+            {reason && <p className="mt-1 text-foreground">{reason}</p>}
           </div>
         </div>
       </div>
@@ -151,5 +159,52 @@ export function SettingsError({
         )}
       </button>
     </div>
+  );
+}
+
+export function LaunchAtLogin({
+  controller: c,
+  permissions = false,
+}: {
+  controller: SettingsController;
+  permissions?: boolean;
+}) {
+  const { t } = useTranslation();
+  const appName = useAppDisplayName();
+  const id = permissions ? "permission-login" : "setting-launch-at-login";
+  return (
+    <>
+      <SettingsRow
+        id={id}
+        icon={<Rocket className="h-4 w-4" />}
+        title={t("settings.launchAtLogin")}
+        desc={t("settings.launchAtLoginDesc", { appName })}
+        control={
+          <Switch
+            id={id}
+            checked={c.autostart.on}
+            disabled={c.saving || !c.autostart.loaded}
+            onCheckedChange={(on) =>
+              permissions
+                ? void c.setAutostartEnabled(on, "permissions")
+                : void c.setAutostartEnabled(on)
+            }
+          />
+        }
+      />
+      {c.autostartError && (
+        <div role="alert" className="flex flex-wrap items-center gap-2 text-xs">
+          {t("settings.loadFailed", { error: c.autostartError })}
+          <RetryButton
+            size="sm"
+            variant="outline"
+            disabled={c.saving}
+            onClick={c.reload}
+          >
+            {t("common.retry")}
+          </RetryButton>
+        </div>
+      )}
+    </>
   );
 }

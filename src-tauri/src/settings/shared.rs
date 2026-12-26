@@ -43,7 +43,7 @@ fn valid(field: &str, value: &Value) -> bool {
     match field {
         "ringtone" => value
             .as_str()
-            .is_some_and(|v| matches!(v, "classic" | "oldPhone" | "digital" | "marimba")),
+            .is_some_and(|v| matches!(v, "classic" | "oldPhone" | "digital" | "marimba" | "mesh")),
         "privacy_level" => value
             .as_str()
             .is_some_and(|v| matches!(v, "balanced" | "private" | "strict" | "custom")),
@@ -96,12 +96,23 @@ pub(super) fn installation_patch(patch: &Value) -> bool {
 /// Reading-only patches need the local profile writer but no node policy application.
 pub(super) fn chat_reading_patch(patch: &Value) -> bool {
     const FIELDS: &[&str] = &[
+        "draft_translation_shortcut",
+        "speech_language",
+        "speech_auto_transcribe",
+        "speech_shortcut",
         "chat_message_side",
         "chat_message_spacing",
         "chat_text_size",
         "personal_chat_collapsed",
+        "workspace_navigation",
+        "compact_split_navigation",
+        "conversation_list_collapsed",
+        "workspace_order",
         "conversation_expiry",
         "message_sound",
+        "sound_profile",
+        "send_sound",
+        "save_sound",
         "message_tone",
     ];
     patch.as_object().is_some_and(|fields| {
@@ -124,7 +135,20 @@ pub(super) fn patch(settings: &AppSettings, patch: &Value) -> Result<AppSettings
                 "unknown or protected settings field".into(),
             ));
         }
-        current[key] = value.clone();
+        if key == "optional_features" {
+            // Missing switches retain the acknowledged device policy, including a sharing pause.
+            let changes = value
+                .as_object()
+                .ok_or_else(|| CommandError::InvalidInput("expected feature switches".into()))?;
+            for (name, enabled) in changes {
+                let field = current[key]
+                    .get_mut(name)
+                    .ok_or_else(|| CommandError::InvalidInput("unknown feature switch".into()))?;
+                *field = enabled.clone();
+            }
+        } else {
+            current[key] = value.clone();
+        }
     }
     serde_json::from_value(current).map_err(|error| CommandError::InvalidInput(error.to_string()))
 }

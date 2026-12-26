@@ -28,7 +28,11 @@ const PAGE = 20;
 
 export function FavoriteStoragePanel({
   onBack,
+  initialDraft,
+  remember,
 }: {
+  initialDraft?: string;
+  remember?: (value: string | undefined) => void;
   onBack: (name?: string) => void;
 }) {
   const { t } = useTranslation();
@@ -57,7 +61,11 @@ export function FavoriteStoragePanel({
     },
     [lease],
   );
-  const [draft, setDraft] = useState<string>();
+  const [draft, updateDraft] = useState(initialDraft);
+  function setDraft(value?: string) {
+    updateDraft(value);
+    remember?.(value);
+  }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -81,7 +89,11 @@ export function FavoriteStoragePanel({
       }
     },
     (e) => {
-      if (current()) setError(errorMessage(e));
+      if (current()) {
+        setStorage(undefined);
+        setCovered(new Set());
+        setError(errorMessage(e));
+      }
     },
     subscribe,
   );
@@ -279,19 +291,19 @@ export function FavoriteStoragePanel({
                   disabled={busy}
                   onClick={() => onBack(file.name)}
                 >
-                  {t("common.manage")}
+                  {t("messageFavorites.searchByName")}
                 </Button>
               </li>
             ))}
           </ul>
           {offset > 0 && (
             <Button variant="ghost" onClick={() => setOffset(offset - PAGE)}>
-              {t("common.back")}
+              {t("nearby.previous")}
             </Button>
           )}
           {offset + PAGE < storage.total && (
             <Button variant="ghost" onClick={() => setOffset(offset + PAGE)}>
-              {t("messageFavorites.loadMore")}
+              {t("nearby.next")}
             </Button>
           )}
         </>

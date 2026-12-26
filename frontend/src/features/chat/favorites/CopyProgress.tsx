@@ -11,12 +11,19 @@ import { useSerialPoll } from "../useSerialPoll";
 type CopyFile = { fileConv: string; size: number };
 
 /** Observe only this selection. An unrelated import can run concurrently. */
-export function CopyProgress({ files }: { files: CopyFile[] }) {
+export function CopyProgress({
+  files,
+  pending = false,
+}: {
+  files: CopyFile[];
+  pending?: boolean;
+}) {
   const { t } = useTranslation();
   const lease = useRef(captureRuntimeOwner()).current;
   const [copy, setCopy] = useState<(CopyFile & { bytes: number }) | null>(null);
   const cursor = useRef(0);
   const [error, setError] = useState<string | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
   const [canceling, setCanceling] = useState(false);
   const active = useRef(false);
   useEffect(() => {
@@ -45,15 +52,26 @@ export function CopyProgress({ files }: { files: CopyFile[] }) {
       return null;
     },
     (value) => {
-      if (lease.current()) setCopy(value);
+      if (lease.current()) {
+        setCopy(value);
+        setUnavailable(false);
+      }
     },
     () => {
-      if (lease.current()) setCopy(null);
+      if (lease.current()) {
+        setCopy(null);
+        setUnavailable(true);
+      }
     },
   );
-  if (!copy || !files.some((file) => file.fileConv === copy.fileConv))
-    return null;
-  const { fileConv, size, bytes } = copy;
+  const item =
+    copy && files.some((file) => file.fileConv === copy.fileConv)
+      ? copy
+      : pending && files.length === 1
+        ? { ...files[0], bytes: undefined }
+        : null;
+  if (!item) return null;
+  const { fileConv, size, bytes } = item;
   const cancel = async () => {
     if (canceling || !lease.current()) return;
     setCanceling(true);
@@ -76,7 +94,9 @@ export function CopyProgress({ files }: { files: CopyFile[] }) {
           value={size ? bytes : undefined}
           max={size || undefined}
         />
-        {humanSize(bytes)}
+        {bytes == null
+          ? t(unavailable ? "workspace.progress" : "messageFavorites.saving")
+          : humanSize(bytes)}
         <Button
           type="button"
           size="sm"
@@ -84,7 +104,7 @@ export function CopyProgress({ files }: { files: CopyFile[] }) {
           disabled={canceling}
           onClick={() => void cancel()}
         >
-          {t("common.cancel")}
+          {t(canceling ? "workspace.canceling" : "common.cancel")}
         </Button>
       </div>
       {error && (

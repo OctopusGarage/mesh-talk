@@ -64,6 +64,7 @@ beforeEach(() => {
     saving: false,
     update: mocks.update,
     settings: {
+      calls_enabled: true,
       physical_lan_only: false,
       bridge_discovery_enabled: true,
       origin_sharing_enabled: false,
@@ -399,6 +400,41 @@ it("keeps mailbox send, receive and hosting independent and unselected by defaul
   );
 });
 
+it("requires explicit confirmation before clearing hosted messages", async () => {
+  controller.settings!.peer_mailbox = {
+    host: true,
+    send: false,
+    receive: false,
+    helper: "",
+    clients: [],
+    correspondents: [],
+  };
+  await act(async () =>
+    root.render(createElement(AssistanceSettings, { controller })),
+  );
+  const toggle = host.querySelector<HTMLButtonElement>(
+    "#setting-mailbox-host",
+  )!;
+  const pressDialog = async (label: string) =>
+    act(async () =>
+      Array.from(
+        document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'),
+      )
+        .find((b) => b.textContent === label)!
+        .click(),
+    );
+  await act(async () => toggle.click());
+  expect(mocks.update).not.toHaveBeenCalled();
+  await pressDialog("common.cancel");
+  expect(mocks.update).not.toHaveBeenCalled();
+  await act(async () => toggle.click());
+  await pressDialog("settings.stopHosting");
+  expect(mocks.update).toHaveBeenCalledExactlyOnceWith(
+    { peer_mailbox: expect.objectContaining({ host: false }) },
+    "assistance",
+  );
+});
+
 it("pins previously chosen devices and offers only live LAN clients for new grants", async () => {
   const id = "a".repeat(32),
     other = "b".repeat(32);
@@ -436,6 +472,7 @@ it("pins previously chosen devices and offers only live LAN clients for new gran
     id,
   ]);
   expect(helper.value).toBe(policy.helper);
+  expect(helper.selectedOptions[0].disabled).toBe(true);
   expect(host.textContent).toContain("settings.mailbox.unavailable");
   await act(async () => {
     helper.value = id;
@@ -517,6 +554,55 @@ it("edits discovery and delivery independently, including an unavailable preferr
     );
   }
   const hub = host.querySelector<HTMLSelectElement>("#setting-bridge-hub")!;
+  const issuer = host.querySelector<HTMLSelectElement>(
+    "#setting-call-turn-office",
+  )!;
+  expect(issuer.value).toBe("");
+  expect(issuer.disabled).toBe(false);
+  for (const field of [
+    "calls_enabled",
+    "post_office_send_enabled",
+    "post_office_enabled",
+    "physical_lan_only",
+  ] as const) {
+    const saved = controller.settings![field];
+    controller.settings![field] = !saved;
+    await act(async () =>
+      root.render(createElement(DeliverySettings, { controller })),
+    );
+    expect(issuer.disabled).toBe(true);
+    controller.settings![field] = saved;
+  }
+  await act(async () =>
+    root.render(createElement(DeliverySettings, { controller })),
+  );
+  expect(issuer.disabled).toBe(false);
+  for (const value of ["office", ""]) {
+    act(() => {
+      issuer.value = value;
+      issuer.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(mocks.update).toHaveBeenLastCalledWith(
+      { call_turn_office: value },
+      "delivery",
+    );
+  }
+  expect(host.querySelector("#setting-alternate-turn-office")).toBeNull();
+  controller.settings!.call_turn_office = "other";
+  await act(async () =>
+    root.render(createElement(DeliverySettings, { controller })),
+  );
+  const alternate = host.querySelector<HTMLSelectElement>(
+    "#setting-alternate-turn-office",
+  )!;
+  act(() => {
+    alternate.value = "office";
+    alternate.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(mocks.update).toHaveBeenLastCalledWith(
+    { alternate_turn_office: "office" },
+    "delivery",
+  );
   expect(hub.value).toBe("away");
   expect(hub.selectedOptions[0].disabled).toBe(true);
   act(() => {

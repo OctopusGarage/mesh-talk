@@ -1,0 +1,760 @@
+{
+  "evaluator_prompt": "docs/evals/prompts/agent-contract-evaluator.md",
+  "cases": [
+    {
+      "id": "MT-PWA-001",
+      "name": "First launch and return",
+      "subject_file": "site/pwa/index.html",
+      "context_files": [
+        "pwa/src/app.ts",
+        "pwa/src/root-setup.ts",
+        "pwa/src/enroll.ts",
+        "pwa/src/device.ts",
+        "pwa/src/message-storage.ts",
+        "pwa/src/outbox.ts"
+      ],
+      "min_score": 0.85,
+      "scenario": "A new phone links to an existing account and later reopens the same app. Review only the supplied client behavior. Do not infer runtime, cryptographic or physical device acceptance.",
+      "rubric": [
+        "Guidance distinguishes Home Screen setup, one-use code expiry and saved access.",
+        "Scanning alone never submits enrollment. Fresh launches show Chats without opening or marking the last conversation read. A saved chat opens on tap without a new invitation. Notifications can target their bound conversation.",
+        "The ordinary contact path requires no device identifier entry."
+      ],
+      "captures": [
+        "link",
+        "install"
+      ]
+    },
+    {
+      "id": "MT-PWA-002",
+      "name": "Find an existing conversation",
+      "subject_file": "pwa/src/chat-tools.ts",
+      "context_files": [
+        "pwa/src/app.ts",
+        "site/pwa/index.html",
+        "pwa/src/message-storage.ts",
+        "pwa/src/outbox.ts",
+        "pwa/src/device.ts"
+      ],
+      "min_score": 0.85,
+      "scenario": "Search a verified contact list with and without an active draft. Review only the supplied client behavior. Do not infer runtime, cryptographic or physical device acceptance.",
+      "rubric": [
+        "Chats, Contacts and Settings keep a single selected destination. Contact search excludes hidden previews. The compose shortcut focuses a fresh contact search and the dock leaves the conversation clear.",
+        "Names and visible previews are filtered locally, including the recent row. Clearing restores the list.",
+        "No matches are distinct from loading. A failed directory request cannot create a recipient from search text.",
+        "Drafts use account and device identity, not the visible name, and are bounded. A stale writer cannot delete a newer revision.",
+        "Restoring a conversation preserves its reading position when the message remains available. Returning to Contacts restores the search."
+      ],
+      "captures": [
+        "choose",
+        "contacts-tab",
+        "settings-tab",
+        "settings-scaled",
+        "settings-tab-zh",
+        "no-match"
+      ]
+    },
+    {
+      "id": "MT-PWA-003",
+      "name": "Find an earlier message",
+      "subject_file": "pwa/src/chat-tools.ts",
+      "context_files": [
+        "pwa/src/history-reader.ts",
+        "pwa/src/app.ts",
+        "site/pwa/index.html",
+        "site/pwa/chat.css",
+        "pwa/src/message-storage.ts",
+        "pwa/src/device.ts"
+      ],
+      "min_score": 0.85,
+      "scenario": "Move between several hits while reviewing recent messages. Review only the supplied client behavior. Do not infer runtime, cryptographic or physical device acceptance.",
+      "rubric": [
+        "Earlier local history searches decrypt bounded pages on submit. Closing the dialog clears results and invalidates in-flight reads.",
+        "Search covers message bodies rather than timestamps, handles zero and multiple hits, and has labelled navigation.",
+        "Incoming replies preserve the reading anchor and show a local count on compact screens. A highlighted match can be brought into view and the latest shortcut does not cover it during search.",
+        "Leaving the conversation clears the query. Search does not add a network request or durable index."
+      ],
+      "captures": [
+        "find",
+        "latest",
+        "unread"
+      ]
+    },
+    {
+      "id": "MT-PWA-004",
+      "name": "Message actions and privacy",
+      "subject_file": "pwa/src/chat-tools.ts",
+      "context_files": [
+        "site/pwa/index.html",
+        "pwa/src/app.ts"
+      ],
+      "min_score": 0.85,
+      "scenario": "Select a message and try to copy it with clipboard access denied. Review only the supplied client behavior. Do not infer runtime, cryptographic or physical device acceptance.",
+      "rubric": [
+        "A keyboard-operable bubble opens a labelled dialog. Message content is treated as text.",
+        "Clipboard writes require an explicit action. Denial offers a selectable alternative without claiming success.",
+        "Closing releases the selected text. Cancel does not queue a message.",
+        "A delayed clipboard result after reopening the same text or retrying must never move focus or overwrite newer feedback. Preserve manual selection on current denial."
+      ],
+      "captures": [
+        "actions",
+        "copy-fallback"
+      ]
+    },
+    {
+      "id": "MT-PWA-005",
+      "name": "Quote and retry",
+      "subject_file": "pwa/src/chat-tools.ts",
+      "context_files": [
+        "pwa/src/app.ts",
+        "pwa/src/message-storage.ts",
+        "pwa/src/outbox.ts"
+      ],
+      "min_score": 0.85,
+      "scenario": "Quote into a draft, encounter a queue error, then retry a queued send. Review only the supplied client behavior. Do not infer runtime, cryptographic or physical device acceptance.",
+      "rubric": [
+        "Quotes are bounded by conversation and visibly removable. A plain text excerpt precedes the authored message.",
+        "Failed queue insertion retains draft and quote. Only successful insertion can consume them.",
+        "Retrying a queued message calls delivery without inserting another copy or appending a new quote.",
+        "Restore encrypted text with its quoted excerpt, including quote-only edits."
+      ],
+      "captures": [
+        "quote",
+        "oversize"
+      ]
+    },
+    {
+      "id": "MT-PWA-006",
+      "name": "Reading and composing",
+      "subject_file": "pwa/src/app.ts",
+      "context_files": [
+        "pwa/src/chat-tools.ts",
+        "site/pwa/chat.css",
+        "site/pwa/index.html"
+      ],
+      "min_score": 0.85,
+      "scenario": "Read older messages during a refresh, then compose multiple lines. Review only the supplied client behavior. Do not infer runtime, cryptographic or physical device acceptance.",
+      "rubric": [
+        "Incoming and outgoing rows are distinct. Repeated delivery metadata may be compacted only for matching delivered messages.",
+        "While reading older messages an ordinary refresh does not unconditionally jump to the bottom. The user can return to the latest.",
+        "Composition and Shift+Enter do not send early. Empty or in-flight sends are guarded."
+      ],
+      "captures": [
+        "chat",
+        "compose"
+      ]
+    },
+    {
+      "id": "MT-PWA-007",
+      "name": "Forwarding and delivery language",
+      "subject_file": "pwa/src/routes.ts",
+      "context_files": [
+        "pwa/src/recipient.ts",
+        "pwa/src/directory.ts",
+        "pwa/src/app.ts",
+        "site/pwa/index.html"
+      ],
+      "min_score": 0.85,
+      "scenario": "A contact is offline while a gateway is reachable. Review only the supplied client behavior. Do not infer runtime, cryptographic or physical device acceptance.",
+      "rubric": [
+        "A conditional directory read uses the authenticated responding origin and key. Changing either requires a full snapshot.",
+        "The route separates computer and post office, network scope, checked status and selected route.",
+        "Contact presence is separate from node reachability. Unknown status is not a success.",
+        "Local queueing, computer acceptance, office custody and recipient delivery have distinct labels."
+      ],
+      "captures": [
+        "routes"
+      ]
+    },
+    {
+      "id": "MT-PWA-008",
+      "name": "Narrow screen and accessibility",
+      "subject_file": "site/pwa/chat.css",
+      "context_files": [
+        "pwa/src/routes.ts",
+        "site/pwa/index.html",
+        "pwa/src/app.ts",
+        "pwa/src/chat-tools.ts",
+        "pwa/src/shell.ts"
+      ],
+      "min_score": 0.85,
+      "scenario": "Review English and Chinese layouts with dark mode and a small viewport. Review only the supplied client behavior. Do not infer runtime, cryptographic or physical device acceptance.",
+      "rubric": [
+        "Scrollable history, wrapping messages and flexible text inputs leave room for controls and safe areas.",
+        "Search, copy, quote and cancel have localized labels. Keyboard focus remains visible.",
+        "Incoming bubbles have a dark theme treatment, outgoing messages remain differentiated, and status is not color alone."
+      ],
+      "captures": [
+        "chat-zh",
+        "settings-zh"
+      ]
+    },
+    {
+      "id": "MT-PWA-009",
+      "name": "Blocked startup and storage recovery",
+      "subject_file": "pwa/src/app.ts",
+      "context_files": [
+        "site/pwa/index.html",
+        "pwa/src/device.ts",
+        "packages/web-protocol/wire.js"
+      ],
+      "min_score": 0.85,
+      "scenario": "Opening a restricted browser or one with missing crypto support. Review the supplied client source only. Describe runtime checks separately.",
+      "rubric": [
+        "An actionable failure replaces the normal pairing UI and blocks enrollment.",
+        "Storage and encryption failures have recovery guidance and the user can retry initialization without deleting device keys."
+      ],
+      "captures": [
+        "blocked-IndexedDB",
+        "blocked-Web-Locks",
+        "blocked-Web-Crypto"
+      ]
+    },
+    {
+      "id": "MT-PWA-010",
+      "name": "Camera permission and cancellation",
+      "subject_file": "pwa/src/scanner.ts",
+      "context_files": [
+        "pwa/src/app.ts",
+        "site/pwa/index.html"
+      ],
+      "min_score": 0.85,
+      "scenario": "Cancel while permission is pending, or deny camera access. Review the supplied client source only. Describe runtime checks separately.",
+      "rubric": [
+        "The scanner opens only on request, offers cancel and exits on page background or timeout.",
+        "A late stream is stopped. A failure cannot submit the invitation and guidance is visible."
+      ],
+      "captures": [
+        "camera",
+        "denied"
+      ]
+    },
+    {
+      "id": "MT-PWA-011",
+      "name": "Manual invitation",
+      "subject_file": "site/pwa/index.html",
+      "context_files": [
+        "pwa/src/app.ts",
+        "site/pwa/chat.css"
+      ],
+      "min_score": 0.85,
+      "scenario": "Use the manual path and recover from malformed input. Review the supplied client source only. Describe runtime checks separately.",
+      "rubric": [
+        "The manual path does not require device ID entry. Pasted secrets disable spelling and autocomplete.",
+        "The manual form receives focus. A foreign link cannot become a confirmed computer and submission clears the field."
+      ],
+      "captures": [
+        "manual",
+        "manual-error"
+      ]
+    },
+    {
+      "id": "MT-PWA-012",
+      "name": "Confirm a scanned computer",
+      "subject_file": "pwa/src/app.ts",
+      "context_files": [
+        "site/pwa/index.html",
+        "pwa/src/connection.ts",
+        "pwa/src/enroll.ts",
+        "pwa/src/recipient.ts",
+        "pwa/src/device.ts",
+        "pwa/src/root-setup.ts",
+        "packages/web-protocol/wire.js"
+      ],
+      "min_score": 0.85,
+      "scenario": "Inspect a computer link with a target and a certificate hint. Review the supplied client source only. Describe runtime checks separately.",
+      "rubric": [
+        "The gateway and single-use context are shown before enrollment. An existing binding checks target identity before showing a chat invitation.",
+        "The route can be abandoned and rescanned. A hint is not a substitute for a successful connection."
+      ],
+      "captures": [
+        "confirm",
+        "invalid-cert"
+      ]
+    },
+    {
+      "id": "MT-PWA-013",
+      "name": "Install a managed certificate",
+      "subject_file": "pwa/src/root-setup.ts",
+      "context_files": [
+        "pwa/src/app.ts",
+        "site/pwa/index.html"
+      ],
+      "min_score": 0.85,
+      "scenario": "Use a LAN certificate on iOS and Android, including an expired pairing code. Review the supplied client source only. Describe runtime checks separately.",
+      "rubric": [
+        "OS-specific instructions include fingerprint comparison and the trust implications. The certificate is locally downloadable without typing a fingerprint.",
+        "An expired code offers fresh scanning without automatic enrollment. Replacing the setup revokes the old download URL."
+      ],
+      "captures": [
+        "root",
+        "expired"
+      ]
+    },
+    {
+      "id": "MT-PWA-014",
+      "name": "Connection and HTTP diagnostics",
+      "subject_file": "pwa/src/connection.ts",
+      "context_files": [
+        "pwa/src/app.ts",
+        "site/pwa/index.html",
+        "packages/web-protocol/http.js",
+        "pwa/src/enroll.ts"
+      ],
+      "min_score": 0.85,
+      "scenario": "Distinguish a missing response from an explicit gateway rejection. Review the supplied client source only. Describe runtime checks separately.",
+      "rubric": [
+        "A transport failure offers network and certificate help without claiming the cause is certain.",
+        "An HTTP response is explained separately from browser trust errors. The retry path is reachable."
+      ],
+      "captures": [
+        "certificate",
+        "throttled"
+      ]
+    },
+    {
+      "id": "MT-PWA-015",
+      "name": "Directory loading and empty states",
+      "subject_file": "pwa/src/app.ts",
+      "context_files": [
+        "pwa/src/directory.ts",
+        "site/pwa/index.html",
+        "pwa/src/chat-tools.ts",
+        "pwa/src/recipient.ts",
+        "pwa/src/connection.ts",
+        "pwa/src/device.ts"
+      ],
+      "min_score": 0.85,
+      "scenario": "Load contacts, then simulate an empty or rejected directory. Review the supplied client source only. Describe runtime checks separately.",
+      "rubric": [
+        "Loading, no contacts and request failure have distinct visible states and a refresh action.",
+        "The last chat remains identifiable. A failed signature check does not silently substitute cached peers."
+      ],
+      "captures": [
+        "no-contacts",
+        "forged-contact"
+      ]
+    },
+    {
+      "id": "MT-PWA-016",
+      "name": "Start an empty conversation",
+      "subject_file": "pwa/src/app.ts",
+      "context_files": [
+        "site/pwa/index.html",
+        "site/pwa/chat.css"
+      ],
+      "min_score": 0.85,
+      "scenario": "Start a first message from the empty view. Review the supplied client source only. Describe runtime checks separately.",
+      "rubric": [
+        "A greeting populates the editable composer without sending and preserves existing text.",
+        "An actual message replaces the empty prompt. The send control reflects nonempty input."
+      ],
+      "captures": [
+        "empty"
+      ]
+    },
+    {
+      "id": "MT-PWA-017",
+      "name": "Draft isolation and composition",
+      "subject_file": "pwa/src/chat-tools.ts",
+      "context_files": [
+        "pwa/src/app.ts",
+        "site/pwa/index.html",
+        "pwa/src/message-storage.ts",
+        "pwa/src/outbox.ts"
+      ],
+      "min_score": 0.85,
+      "scenario": "Switch recipients while composing a multiline message. Review the supplied client source only. Describe runtime checks separately.",
+      "rubric": [
+        "Draft and quote keys include account and device, the maps have bounded lifetimes and issuing a new search never persists query text.",
+        "A multiline composer can grow and retain input on failed queue insertion. Sending without content is blocked.",
+        "Bound drafts and distinguish quota, revision conflicts and the entry cap. A second window can refresh a clean editor without overwriting dirty input.",
+        "If saving an edit fails but enqueue succeeds, retire only the previous matching draft revision. Do not resurrect sent text or erase a competing writer."
+      ],
+      "captures": [
+        "draft",
+        "compose"
+      ]
+    },
+    {
+      "id": "MT-PWA-018",
+      "name": "Delivery interruption and recovery",
+      "subject_file": "pwa/src/app.ts",
+      "context_files": [
+        "site/pwa/index.html",
+        "pwa/src/message-storage.ts",
+        "pwa/src/outbox.ts",
+        "pwa/src/connection.ts",
+        "pwa/src/recipient.ts",
+        "pwa/src/office.ts",
+        "pwa/src/message.ts",
+        "pwa/src/receipt.ts",
+        "packages/web-protocol/envelope.js",
+        "packages/web-protocol/office-request.js",
+        "packages/web-protocol/http.js",
+        "packages/web-protocol/wasm-envelope.js",
+        "crates/mesh-talk-protocol/src/mailbox/outbox.rs",
+        "crates/mesh-talk-protocol/Cargo.toml"
+      ],
+      "min_score": 0.85,
+      "scenario": "Go offline and retry without duplicating a pending message. Review the supplied client source only. Describe runtime checks separately.",
+      "rubric": [
+        "Connectivity feedback preserves the distinction between saved, accepted, held and delivered.",
+        "A cold start in Chats recovers eligible destinations from durable intents even with no recent contact. Pausing one destination leaves other recipients eligible. A recovery pass never marks unrelated messages read.",
+        "A reopened chat can drain its outbox without an online event. Temporary network failure has bounded recovery. Denied authorization and invalid proofs stop automatic retries.",
+        "Retry uses saved work and does not consume a new draft. Back or route changes cannot redirect an in-flight send.",
+        "Persist before probing a backup. When the first submission might have succeeded, retries must retain that route.",
+        "When a send needs manual retry, foreground inbox checks continue without resubmitting the paused event. Hidden and offline chats never poll the inbox."
+      ],
+      "captures": [
+        "offline"
+      ]
+    },
+    {
+      "id": "MT-PWA-019",
+      "name": "Suggested backup consent",
+      "subject_file": "pwa/src/app.ts",
+      "context_files": [
+        "site/pwa/index.html",
+        "pwa/src/routes.ts",
+        "pwa/src/directory.ts",
+        "pwa/src/office.ts",
+        "pwa/src/connection.ts",
+        "pwa/src/message-storage.ts",
+        "pwa/src/outbox.ts",
+        "packages/web-protocol/envelope.js",
+        "packages/web-protocol/wire.js",
+        "packages/web-protocol/mailbox.js",
+        "packages/web-protocol/office-request.js"
+      ],
+      "min_score": 0.85,
+      "scenario": "A paired computer suggests two offices. Only one is available. Review the supplied client source only. Describe runtime checks separately.",
+      "rubric": [
+        "The action explains presence sharing, verification and automatic return to the computer.",
+        "An explicit selection performs an authenticated check. A failed check cannot silently select a new route.",
+        "Batch setup preserves the approved choice and names the remaining office and next action."
+      ],
+      "captures": [
+        "suggested",
+        "partial-setup",
+        "office-denied"
+      ]
+    },
+    {
+      "id": "MT-PWA-020",
+      "name": "Manual office and grant privacy",
+      "subject_file": "pwa/src/app.ts",
+      "context_files": [
+        "site/pwa/index.html",
+        "pwa/src/connection.ts",
+        "pwa/src/office.ts",
+        "packages/web-protocol/wire.js",
+        "packages/web-protocol/envelope.js",
+        "pwa/src/device.ts",
+        "packages/web-protocol/office-request.js"
+      ],
+      "min_score": 0.85,
+      "scenario": "Add an office manually and view its grant. Review the supplied client source only. Describe runtime checks separately.",
+      "rubric": [
+        "The URL and signing key have guidance, verification precedes selection and errors have a visible status.",
+        "Viewing the grant is explicit and has a privacy explanation. Hiding or closing clears displayed grant material."
+      ],
+      "captures": [
+        "office-form",
+        "grant",
+        "office-error"
+      ]
+    },
+    {
+      "id": "MT-PWA-021",
+      "name": "Recover the computer route after automatic office failover",
+      "subject_file": "pwa/src/app.ts",
+      "context_files": [
+        "site/pwa/index.html",
+        "pwa/src/routes.ts",
+        "pwa/src/connection.ts",
+        "pwa/src/recipient.ts",
+        "pwa/src/message-storage.ts",
+        "pwa/src/outbox.ts",
+        "pwa/src/device.ts",
+        "pwa/src/office.ts",
+        "packages/web-protocol/office-request.js",
+        "packages/web-protocol/envelope.js",
+        "packages/web-protocol/http.js",
+        "packages/web-protocol/wasm-envelope.js",
+        "crates/mesh-talk-protocol/src/mailbox/outbox.rs",
+        "crates/mesh-talk-protocol/Cargo.toml"
+      ],
+      "min_score": 0.85,
+      "scenario": "Add a verified office to automatic routing, lose contact with the computer, reload and reconnect. Contrast an outage with rejected authorization. Review the supplied client source only. Describe runtime checks separately.",
+      "rubric": [
+        "Distinguish the current route from saved automatic routing candidates. Keep choices scoped to the chat across reload. Show the user which route is active.",
+        "An outage can select an eligible configured backup. An authorization denial or failed identity check alone must not change routes. Preserve the original delivery owner of ambiguous submissions.",
+        "Return automatically to the computer only after an authorized conversation read. Recheck pending office submissions and receipts and the active chat before switching back. Retain the backup for a future outage."
+      ],
+      "captures": [
+        "office-picker",
+        "use-office",
+        "use-desktop",
+        "use-backup",
+        "backup"
+      ]
+    },
+    {
+      "id": "MT-PWA-022",
+      "name": "Manual deposit and retrieval",
+      "subject_file": "pwa/src/app.ts",
+      "context_files": [
+        "site/pwa/index.html"
+      ],
+      "min_score": 0.85,
+      "scenario": "Check mail or deposit pending messages in connection settings. Review the supplied client source only. Describe runtime checks separately.",
+      "rubric": [
+        "Transfer controls require a selected office, identify its host and disable the invoked action while awaiting work.",
+        "Completion text distinguishes checking mail from custody. Neither action labels custody as recipient delivery."
+      ],
+      "captures": [
+        "pull",
+        "deposit"
+      ]
+    },
+    {
+      "id": "MT-PWA-023",
+      "name": "Device information and relinking",
+      "subject_file": "pwa/src/app.ts",
+      "context_files": [
+        "site/pwa/index.html",
+        "site/pwa/chat.css"
+      ],
+      "min_score": 0.85,
+      "scenario": "Review device and peer details and leave the new invitation flow. Review the supplied client source only. Describe runtime checks separately.",
+      "rubric": [
+        "Identifiers are selectable or inspectable details, not required inputs. A paired computer is identifiable.",
+        "Relinking offers navigation back to the prior chat without submitting a new code."
+      ],
+      "captures": [
+        "devices",
+        "relink"
+      ]
+    },
+    {
+      "id": "MT-PWA-024",
+      "name": "Back, focus and compact layouts",
+      "subject_file": "pwa/src/app.ts",
+      "context_files": [
+        "pwa/src/chat-tools.ts",
+        "site/pwa/index.html",
+        "site/pwa/chat.css",
+        "pwa/src/scanner.ts"
+      ],
+      "min_score": 0.85,
+      "scenario": "Use Back over the camera, message actions, settings and search in compact mode. Review the supplied client source only. Describe runtime checks separately.",
+      "rubric": [
+        "Closing an overlay should not silently send or abandon the chat. Back paths cover camera and message actions and close an active lookup.",
+        "Motion can be reduced. Keyboard and safe-area accommodations preserve usable controls with localized labels.",
+        "A horizontal edge gesture excludes editable controls and competing gestures. Keyboard focus remains usable."
+      ],
+      "captures": [
+        "settings-zh",
+        "actions",
+        "camera",
+        "find"
+      ]
+    },
+    {
+      "id": "MT-PWA-025",
+      "name": "Installed scale and selection",
+      "subject_file": "pwa/src/shell.ts",
+      "context_files": [
+        "site/pwa/shell.css",
+        "site/pwa/chat.css",
+        "site/pwa/index.html",
+        "pwa/src/app.ts",
+        "pwa/src/chat-tools.ts"
+      ],
+      "min_score": 0.85,
+      "scenario": "Compare a tab with an installed window and edit text in landscape. Review the supplied client source only. Describe runtime checks separately.",
+      "rubric": [
+        "Zoom suppression follows standalone changes and ordinary scrolling remains available.",
+        "Controls, instructions and live status text (including the saved contacts hint) resist selection. Editing, diagnostic copying and the message selection sheet remain accessible. Legacy size preferences no longer override the default font size."
+      ],
+      "captures": [
+        "installed-home",
+        "browser-home",
+        "large-landscape",
+        "actions"
+      ]
+    },
+    {
+      "id": "MT-PWA-026",
+      "name": "Installation and public sharing",
+      "subject_file": "pwa/src/install.ts",
+      "context_files": [
+        "site/pwa/index.html",
+        "site/pwa/manifest.webmanifest",
+        "pwa/src/shell.ts"
+      ],
+      "min_score": 0.85,
+      "scenario": "Dismiss installation, cancel sharing, then deny clipboard access from an invitation URL. Review the supplied client source only. Describe runtime checks separately.",
+      "rubric": [
+        "Manual platform guidance remains available in a tab and install controls disappear in standalone mode.",
+        "Only a public directory may leave the client. Cancellation is quiet and denied copying exposes selectable text.",
+        "Only recognized public origins display their matching installation artwork. Private pairing URLs never form the code."
+      ],
+      "captures": [
+        "install",
+        "public-sharing",
+        "browser-home"
+      ]
+    },
+    {
+      "id": "MT-PWA-027",
+      "name": "Offline repair",
+      "subject_file": "pwa/src/offline.ts",
+      "context_files": [
+        "pwa/src/shell.ts",
+        "site/pwa/shell.css",
+        "site/pwa/recover.html",
+        "pwa/src/recover.ts",
+        "tools/help/build-site.mjs",
+        "pwa/worker/sw.ts",
+        "site/pwa/index.html",
+        "pwa/src/app.ts",
+        "pwa/src/device.ts"
+      ],
+      "min_score": 0.85,
+      "scenario": "Evict one shell asset, reconnect and repair with the same device. Review the supplied client source only. Describe runtime checks separately.",
+      "rubric": [
+        "Readiness depends on the active cache. An unsuccessful update cannot force a running client to reload.",
+        "An open second window or unfinished edit blocks manual activation. An update preserves local device identity.",
+        "A damaged app module cannot block the independent recovery entry or prevent the startup status from using the selected language. Missing assets from a different release must not execute.",
+        "Repair checks revision integrity and never deletes private storage. A failed repair has an actionable retry.",
+        "A present cache entry with corrupt bytes must fail readiness before explicit repair."
+      ],
+      "captures": [
+        "repair",
+        "repaired",
+        "recovery-entry"
+      ]
+    },
+    {
+      "id": "MT-PWA-028",
+      "name": "Filter the inbox without losing context",
+      "subject_file": "pwa/src/chat-tools.ts",
+      "context_files": [
+        "pwa/src/app.ts",
+        "site/pwa/index.html",
+        "site/pwa/shell.css"
+      ],
+      "min_score": 0.85,
+      "scenario": "Filter the inbox without losing context. Review supplied source only. Separate runtime and hardware checks.",
+      "rubric": [
+        "An office reply updates the preview, unread badge and current filter without opening the chat. A local draft keeps its preview.",
+        "The local All, Unread and Drafts scopes include the recent row and work without history fetches.",
+        "Search temporarily spans all scopes and clearing restores the previous scope. Contacts searches names independently.",
+        "Selection has a programmatic state. Empty filtered results explain what happened."
+      ],
+      "captures": [
+        "draft",
+        "inbox-reply",
+        "empty-filter",
+        "contacts-tab"
+      ]
+    },
+    {
+      "id": "MT-PWA-029",
+      "name": "Compact chat navigation and sheets",
+      "subject_file": "site/pwa/index.html",
+      "context_files": [
+        "pwa/src/chat-tools.ts",
+        "site/pwa/chat.css",
+        "site/pwa/shell.css",
+        "pwa/src/routes.ts",
+        "pwa/src/app.ts"
+      ],
+      "min_score": 0.85,
+      "scenario": "Compact chat navigation and sheets. Review supplied source only. Separate runtime and hardware checks.",
+      "rubric": [
+        "The header provides a back path, find, refresh and connection details. Narrow styles keep actionable targets.",
+        "The contact identity and route state remain distinct. The settings page provides a path to paired devices and updates.",
+        "Use a single restrained destination transition, preserve a static current destination for reduced motion and keep navigation targets stable."
+      ],
+      "captures": [
+        "chat",
+        "chat-zh",
+        "routes",
+        "settings-scaled"
+      ]
+    },
+    {
+      "id": "MT-PWA-030",
+      "name": "Office alerts and access controls",
+      "subject_file": "pwa/src/alerts.ts",
+      "context_files": [
+        "pwa/src/office.ts",
+        "services/public-post-office/mobile.mjs",
+        "site/pwa/index.html",
+        "pwa/worker/sw.ts",
+        "pwa/src/app.ts"
+      ],
+      "min_score": 0.85,
+      "scenario": "Office alerts and access controls. Review supplied source only. Separate runtime and hardware checks.",
+      "rubric": [
+        "Alert consent is explicit, notifications omit message content, and the user can mute alerts.",
+        "Office passkeys are described separately from the local app lock. Failure does not report a successful subscription."
+      ],
+      "captures": [
+        "office-picker"
+      ]
+    },
+    {
+      "id": "MT-PWA-031",
+      "name": "App lock and settings",
+      "subject_file": "pwa/src/privacy.ts",
+      "context_files": [
+        "pwa/worker/sw.ts",
+        "pwa/src/message-storage.ts",
+        "pwa/src/outbox.ts",
+        "pwa/src/offline.ts",
+        "site/pwa/index.html",
+        "pwa/src/app.ts",
+        "site/pwa/shell.css"
+      ],
+      "min_score": 0.85,
+      "scenario": "App lock and settings. Review supplied source only. Separate runtime and hardware checks.",
+      "rubric": [
+        "Check lock, unlock, cancellation and removal in the supplied source. Changing lock access requires explicit action.",
+        "Settings expose language, paired devices and build information without requiring a message send."
+      ],
+      "captures": [
+        "settings-tab",
+        "settings-tab-zh"
+      ]
+    },
+    {
+      "id": "MT-PWA-032",
+      "name": "Gesture safety",
+      "subject_file": "pwa/src/chat-tools.ts",
+      "context_files": [
+        "site/pwa/index.html",
+        "pwa/src/message-storage.ts",
+        "pwa/src/outbox.ts",
+        "pwa/src/app.ts",
+        "site/pwa/chat.css",
+        "site/pwa/shell.css"
+      ],
+      "min_score": 0.85,
+      "scenario": "Gesture safety. Review supplied source only. Separate runtime and hardware checks.",
+      "rubric": [
+        "A cancelled or vertical gesture cannot commit a quote. A left swipe has an accessible button alternative.",
+        "Opening a quote never queues a send. Leaving the chat resets a pending gesture.",
+        "Edge back must leave native edges and controls alone. Check reversal, vertical intent, cancellation, and sending or search starting during the drag.",
+        "Only the action sheet handle may drag to dismiss. Check capture loss, cancellation, focus recovery, a button alternative and reduced motion for all three gestures."
+      ],
+      "captures": [
+        "quote",
+        "actions"
+      ]
+    }
+  ]
+}

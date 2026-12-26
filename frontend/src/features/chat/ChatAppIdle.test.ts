@@ -13,6 +13,8 @@ const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
   language: "en",
 }));
+// The idle shell never opens Help. Avoid loading the workspace manifest in jsdom.
+vi.mock("@/features/help/metadata", () => ({ HELP_VERSION: "test" }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mocks.invoke }));
 vi.mock("react-i18next", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react-i18next")>()),
@@ -22,10 +24,39 @@ vi.mock("react-i18next", async (importOriginal) => ({
   }),
 }));
 vi.mock("./Sidebar", () => ({
-  Sidebar: () => {
+  Sidebar: ({ onForum }: { onForum: () => void }) => {
     mocks.shell();
-    return null;
+    return createElement(
+      "button",
+      { "data-forum-shortcut": "", onClick: onForum },
+      "Forum",
+    );
   },
+}));
+vi.mock("./nearby/NearbyDialog", () => ({
+  ForumPage: ({
+    parked,
+    setParked,
+    onClose,
+  }: import("./nearby/NearbyDialog").ForumPageProps) =>
+    createElement(
+      "button",
+      {
+        "data-page": "",
+        onClick: () => {
+          setParked({
+            title: "Private draft",
+            id: "draft",
+            text: "text",
+            images: [],
+            markdown: true,
+            revision: 0,
+          });
+          onClose();
+        },
+      },
+      parked?.title ?? "Empty",
+    ),
 }));
 vi.mock("./ConversationView", () => ({ ConversationView: () => null }));
 vi.mock("./DirectTransfer", () => ({ DirectTransfers: () => null }));
@@ -36,7 +67,10 @@ vi.mock("./AccountProtectionNotice", () => ({
 vi.mock("./DeliveryRecoveryProvider", () => ({
   DeliveryRecoveryProvider: ({ children }: { children: ReactNode }) => children,
 }));
-vi.mock("@/lib/motion", () => ({ useMotionOK: () => false, ease: "linear" }));
+vi.mock(import("@/lib/motion"), async (original) => ({
+  ...(await original()),
+  useMotionOK: () => false,
+}));
 
 let root: Root;
 let host: HTMLDivElement;
@@ -268,4 +302,121 @@ it("recovers a failed privacy read on focus and stops retrying after success", a
     window.dispatchEvent(new Event("focus"));
   });
   expect(reads).toBe(3);
+});
+
+it("restores chat focus and notification context while isolating forum drafts by runtime", async () => {
+  // Both profiles have enabled Forum; a missing settings snapshot disables it.
+  mocks.invoke.mockImplementation(async (cmd) =>
+    cmd === "get_app_settings"
+      ? { optional_features: { forum: true } }
+      : undefined,
+  );
+  useAuth.setState({
+    user: { id: "alice", username: "alice", display_name: "Alice" },
+  });
+  useChat.setState({ ready: true });
+  await mount();
+  const shortcut = () =>
+    host.querySelector<HTMLButtonElement>("[data-forum-shortcut]")!;
+  const page = () => host.querySelector<HTMLButtonElement>("[data-page]")!;
+  await act(async () => shortcut().click());
+  expect(contexts()[contexts().length - 1]).toMatchObject({
+    activeChannel: null,
+  });
+  expect(shortcut()).toBeTruthy();
+  await act(async () => page().click());
+  expect(document.activeElement).toBe(shortcut());
+  expect(contexts()[contexts().length - 1]).toMatchObject({
+    activeChannel: "channel-a",
+  });
+  await act(async () => shortcut().click());
+  expect(page().textContent).toBe("Private draft");
+  await act(async () =>
+    useAuth.setState({
+      user: { id: "bob", username: "bob", display_name: "Bob" },
+      generation: 2,
+    }),
+  );
+  expect(page()).toBeNull();
+  await act(async () => shortcut().click());
+  expect(page().textContent).toBe("Empty");
+});
+
+it("measures the workspace beside the rail and retires focus mode across runtime replacement", async () => {
+  const observations = new Map<Element, () => void>();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private readonly measure: () => void) {}
+      observe(target: Element) {
+        observations.set(target, this.measure);
+      }
+      unobserve(target: Element) {
+        observations.delete(target);
+      }
+      disconnect() {
+        for (const [target, fn] of observations)
+          if (fn === this.measure) observations.delete(target);
+      }
+    },
+  );
+  mocks.invoke.mockImplementation(async (cmd) =>
+    cmd === "get_app_settings"
+      ? { optional_features: { forum: true } }
+      : undefined,
+  );
+  useAuth.setState({
+    user: { id: "alice", username: "alice", display_name: "Alice" },
+  });
+  useChat.setState({ ready: true });
+  await mount();
+  const shell = host.querySelector<HTMLElement>("[data-testid=chat-shell]")!;
+  const rail = host.querySelector<HTMLElement>(".workspace-navigation")!;
+  Object.defineProperty(shell, "clientWidth", { value: 900 });
+  Object.defineProperty(rail, "offsetWidth", { value: 60 });
+  await act(async () => observations.get(shell)!());
+  const click = (selector: string) =>
+    act(async () => host.querySelector<HTMLButtonElement>(selector)!.click());
+  await click("[data-chat-pane] [data-forum-shortcut]");
+  await click(".workspace-split-toggle");
+  expect(host.querySelector("[role=separator]")).toBeTruthy();
+  await click('[aria-label="workspace.focus"]');
+  expect(host.querySelector("[role=separator]")).toBeNull();
+  await act(async () =>
+    useChat.setState({ runEpoch: useChat.getState().runEpoch + 1 }),
+  );
+  expect(host.querySelector('[aria-label="workspace.focus"]')).toBeTruthy();
+  expect(host.querySelector("[data-page]")).toBeNull();
+});
+it("retries draft reads and conflict writes through distinct recovery actions", async () => {
+  const { useDrafts } = await import("@/store/drafts");
+  const initial = useDrafts.getState();
+  useAuth.setState({
+    user: { id: "alice", username: "alice", display_name: "Alice" },
+  });
+  const start = vi.fn(),
+    flush = vi.fn();
+  useDrafts.setState({ start, flush });
+  try {
+    await mount();
+    start.mockClear();
+    flush.mockClear();
+    for (const error of ["load", "conflict"] as const) {
+      await act(async () => useDrafts.setState({ error }));
+      const retry = Array.from(host.querySelectorAll("button")).find(
+        (b) =>
+          b.textContent ===
+          (error === "load" ? "drafts.retry" : "drafts.keepLocal"),
+      )!;
+      await act(async () => retry.click());
+    }
+    expect(start).toHaveBeenCalledWith(
+      "alice",
+      1,
+      useChat.getState().myAccountId,
+    );
+    expect(flush).toHaveBeenCalledWith("keep-local");
+  } finally {
+    await act(async () => useDrafts.setState(initial, true));
+  }
 });

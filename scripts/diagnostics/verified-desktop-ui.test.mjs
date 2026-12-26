@@ -167,8 +167,8 @@ function linuxFixture() {
   evidence.run.head_sha = head;
   const complete = (name, ...steps) => ({ name, run_attempt: 1, conclusion: "success",
     steps: steps.map(name => ({ name, conclusion: "success" })) });
-  for (let shard = 1; shard <= 4; shard++) {
-    evidence.jobs.push(complete(`ui-lane-a / Full UI regression (shard ${shard}/4)`,
+  for (let shard = 1; shard <= 5; shard++) {
+    evidence.jobs.push(complete(`ui-lane-a / Full UI regression (shard ${shard}/5)`,
       "Run UI E2E", "Validate portable evidence from this full-suite shard", "Upload portable shard evidence",
       "Upload Linux coverage parts", "Upload UI evidence"));
   }
@@ -247,6 +247,6 @@ test("fresh main browser evidence requires all Linux tests and sealed coverage w
   f.evidence.run.event = "push";
   f.evidence.jobs = f.evidence.jobs.filter(j => /ui-lane-a|Full Linux|Frontend unit/.test(j.name));
   assert.equal((await f.run()).coverage.id, 18);
-  f.evidence.jobs.find(j => j.name.includes("shard 2")).conclusion = "failure";
+  f.evidence.jobs.find(j => j.name.includes("shard 5")).conclusion = "failure";
   await assert.rejects(f.run(), /unsuccessful job/);
 });

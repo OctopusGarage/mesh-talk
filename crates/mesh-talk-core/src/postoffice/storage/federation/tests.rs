@@ -818,6 +818,40 @@ fn live_direction_limits_and_abandoned_session_rows_are_independent() {
     drop(next);
 }
 #[test]
+fn repeated_staging_only_updates_progress_and_earlier_origins() {
+    let root = tempfile::tempdir().unwrap();
+    let p = profile(&root, &DeviceIdentity::generate());
+    let owner = SessionOwner::begin(p.clone(), Direction::Inbound, 100, Instant::now()).unwrap();
+    let lease = owner.lease();
+    let changes = || p.database().read(|c| Ok(c.total_changes())).unwrap();
+    let page: Vec<_> = (0..512).map(|i| entry(i, 90)).collect();
+    lease.receive_page(&page, false, 100).unwrap();
+    let before = changes();
+    lease.receive_page(&page, false, 100).unwrap();
+    assert_eq!(changes() - before, 1, "only the receive counters advance");
+    let before = changes();
+    lease
+        .receive_page(&[entry(0, 91), entry(1, 89)], true, 100)
+        .unwrap();
+    assert_eq!(
+        changes() - before,
+        2,
+        "one earlier origin and terminal progress"
+    );
+    assert_eq!(lease.origin(&page[0].id, 100).unwrap(), Some(90));
+    assert_eq!(lease.origin(&page[1].id, 100).unwrap(), Some(89));
+    let stage = || {
+        p.database()
+            .transaction(|c| lease.stage_local_batch_on(c, &page, 100))
+    };
+    stage().unwrap();
+    let before = changes();
+    stage().unwrap();
+    assert_eq!(changes() - before, 1, "only the selected count advances");
+    assert_eq!(charges(&p), (1, 1024, SESSION_BYTES + 1024 * ENTRY_BYTES));
+}
+
+#[test]
 fn every_received_duplicate_counts_toward_page_and_entry_limits() {
     let root = tempfile::tempdir().unwrap();
     let p = profile(&root, &DeviceIdentity::generate());

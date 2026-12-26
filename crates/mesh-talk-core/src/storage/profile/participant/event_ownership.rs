@@ -4,7 +4,7 @@ pub(crate) const CHECK_EVENT_OWNER_SQL: &str = "SELECT EXISTS(SELECT 1 FROM part
 use super::{AccountPublic, LogError, invalid};
 use rusqlite::{Connection, OptionalExtension, params};
 
-const DOMAIN: &[u8; 16] = b"MeshPartEventsV1";
+pub(crate) const DOMAIN: &[u8; 16] = b"MeshPartEventsV1";
 const SCHEMA: &str = "
 CREATE TABLE participant_event_ownership(singleton INTEGER PRIMARY KEY CHECK(singleton=1),version INTEGER NOT NULL CHECK(version=1),generation INTEGER NOT NULL CHECK(typeof(generation)='integer' AND generation>=0));
 CREATE TABLE participant_event_ranges(start_commit INTEGER PRIMARY KEY CHECK(typeof(start_commit)='integer' AND start_commit>=0),end_commit INTEGER CHECK(end_commit IS NULL OR (typeof(end_commit)='integer' AND end_commit>start_commit)),account_id TEXT NOT NULL CHECK(length(account_id)=32),FOREIGN KEY(account_id) REFERENCES participant_account_namespaces(account_id));

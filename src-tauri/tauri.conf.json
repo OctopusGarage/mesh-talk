@@ -7,10 +7,7 @@
     "beforeBuildCommand": "cd frontend && npm run build",
     "beforeBundleCommand": "node scripts/release/macos-icon-hook.mjs",
     "devUrl": "http://localhost:5173",
-    "frontendDist": "../frontend/dist",
-    "windows": {
-      "staticVCRuntime": true
-    }
+    "frontendDist": "../frontend/dist"
   },
   "app": {
     "withGlobalTauri": false,

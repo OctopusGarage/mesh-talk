@@ -16,7 +16,7 @@ use std::{
 };
 
 mod indexed;
-pub(in crate::node) use indexed::IndexedChannelCustodyStore;
+pub(in crate::node) use indexed::{IndexedChannelCustodyStore, RepairPeerPage};
 
 const MAGIC: &[u8; 6] = b"MTCUST";
 
@@ -176,6 +176,63 @@ mod tests {
             assert_eq!(page.first().unwrap().0.0, id(count - 33));
             assert_eq!(page.last().unwrap().0.0, id(count - 2));
         }
+    }
+
+    #[tokio::test]
+    async fn custody_repair_page_rechecks_mutations_and_never_consumes_partial_sets() {
+        use crate::{
+            discovery::Announce,
+            identity::{account::Account, device::DeviceIdentity},
+            node::test_support::node_with_files,
+            storage::database::observations::READ_GUARDS,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let proof = Announce::new_with_account(
+            &DeviceIdentity::generate(),
+            &Account::generate(),
+            "peer",
+            9,
+        );
+        let (node, _, _) = node_with_files(
+            dir.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &proof,
+        );
+        let mut store = node.channel_custody.lock().unwrap();
+        let keys: Vec<_> = (0..16u8)
+            .map(|i| (u64::from(i), EventId::new([i; 32])))
+            .collect();
+        let a = keys[0].1;
+        let b = keys[15].1;
+        store.confirm(a, "alice").unwrap();
+        store.confirm(b, "bob").unwrap();
+        let before = READ_GUARDS.get();
+        let mut page = store.repair_page(&keys).unwrap();
+        for &(_, id) in &keys {
+            let peers = store.repair_peers(&mut page, id).unwrap();
+            if id == a || id == b {
+                assert_eq!(
+                    peers,
+                    HashSet::from([if id == a { "alice" } else { "bob" }.to_owned()])
+                );
+            } else {
+                assert!(peers.is_empty());
+            }
+        }
+        assert_eq!(READ_GUARDS.get() - before, 1);
+        assert!(store.repair_page(&[(0, a); 17]).is_err());
+        let mut page = store.repair_page(&keys).unwrap();
+        store.revoke(a, "alice").unwrap();
+        store.confirm(b, "carol").unwrap();
+        assert!(store.repair_peers(&mut page, a).unwrap().is_empty());
+        assert_eq!(store.repair_peers(&mut page, b).unwrap().len(), 2);
+        // Force the bounded query to overflow. Even the last holder must survive.
+        for i in 0..255 {
+            store.confirm(b, &format!("peer-{i}")).unwrap();
+        }
+        let mut page = store.repair_page(&keys).unwrap();
+        assert_eq!(store.repair_peers(&mut page, b).unwrap().len(), 257);
     }
 
     #[tokio::test]

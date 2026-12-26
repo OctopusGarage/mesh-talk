@@ -2,7 +2,7 @@
 date: 2026-12-16
 category: Overview
 revision: bdbf0f2040c550041afeb8ff06d6d3220ebd6c05
-evidence: docs/help/topics/send-files.md, docs/help/topics/channels.md, docs/help/topics/link-devices.md, docs/help/topics/delivery.md, docs/help/topics/post-offices.md, docs/post-office-metadata-privacy.md, docs/attachment-transfer.md
+evidence: docs/help/topics/send-files.md, docs/help/topics/channels.md, docs/help/topics/link-devices.md, docs/help/topics/delivery.md, docs/help/topics/post-offices.md, docs/network/post-office-metadata-privacy.md, docs/architecture/attachment-transfer.md
 ---
 
 # Where does a file go after you send it?

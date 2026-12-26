@@ -177,7 +177,7 @@ impl LegacyChannel {
         header: &EventHeader,
         body: Option<&Event>,
         meta: Option<(ChannelMeta, usize)>,
-        owner_allowed: bool,
+        owner_allowed: impl FnOnce() -> bool,
     ) -> (bool, Option<String>) {
         if self.skip(header.kind) {
             return (false, None);
@@ -221,7 +221,7 @@ impl LegacyChannel {
                             && if self.established.is_some() {
                                 pinned
                             } else {
-                                owner_allowed
+                                owner_allowed()
                             }
                         {
                             self.state = Some(initial(header.conversation, meta, &author, invited));
@@ -391,15 +391,9 @@ pub(in crate::node::privacy_sync) fn project(
         let meta = (event.kind == EventKind::MembershipChange)
             .then(|| filter(event, &departures))
             .flatten();
-        let owner_allowed = private.is_none_or(|state| {
-            state.proofs.announcements().iter().any(|proof| {
-                proof.ed25519_pub == *event.author.ed25519_pub()
-                    && proof
-                        .account_id()
-                        .is_some_and(|id| id == store.node.account_id() || state.policy.allows(&id))
-            })
+        let (accepted, departure) = reducer.step(&header, Some(event), meta, || {
+            store.principal_owner_allowed(private, header.author)
         });
-        let (accepted, departure) = reducer.step(&header, Some(event), meta, owner_allowed);
         if let Some(member) = departure {
             departures.push((member, event.id));
         }
@@ -417,6 +411,52 @@ pub(in crate::node::privacy_sync) fn project(
 mod tests {
     use super::*;
     use crate::identity::device::DeviceIdentity;
+
+    #[test]
+    fn legacy_owner_proof_is_requested_only_for_unpinned_genesis() {
+        let owner = DeviceIdentity::generate();
+        let me = DeviceIdentity::generate().public();
+        let conv = ConversationId::new([129; 32]);
+        let mut reducer = LegacyChannel {
+            future: None,
+            state: None,
+            future_pair: false,
+            established: None,
+            me: me.clone(),
+            peer: owner.public(),
+            relay: false,
+            own_peer: false,
+            dissolved: false,
+            departed_actor: None,
+            removed_self: false,
+        };
+        let meta = ChannelMeta {
+            name: "owner check".into(),
+            members: vec![owner.public(), me],
+            epoch: 0,
+            owner: owner.public().user_id(),
+        };
+        let header =
+            |kind| EventHeader::of(&Event::new(&owner, conv, 1, vec![], 1, 0, kind, vec![]), 0);
+        let genesis = header(EventKind::MembershipChange);
+        let message = header(EventKind::Message);
+        let unexpected = || panic!("owner proof lookup outside unpinned genesis");
+        assert!(!reducer.step(&message, None, None, unexpected).0);
+        assert!(
+            !reducer
+                .step(&genesis, None, Some((meta.clone(), 2)), || false)
+                .0
+        );
+        assert!(
+            reducer
+                .step(&genesis, None, Some((meta.clone(), 2)), || true)
+                .0
+        );
+        assert!(reducer.step(&message, None, None, unexpected).0);
+        reducer.state = None;
+        reducer.established = Some((owner.public().user_id(), meta.members.clone()));
+        assert!(reducer.step(&genesis, None, Some((meta, 2)), unexpected).0);
+    }
 
     #[test]
     fn participant_network_legacy_current_state_does_not_keep_removed_acceptances() {

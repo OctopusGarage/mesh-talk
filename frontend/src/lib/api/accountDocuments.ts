@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 export type DocumentConversation =
   { kind: "account"; id: string } | { kind: "channel"; id: string };
 export type AccountDocumentDomain =
+  | "private_note"
   | "call_history"
   | "draft"
   | "read_receipt"
@@ -11,6 +12,7 @@ export type AccountDocumentDomain =
   | "dm_reaction"
   | "dm_recall";
 export type AccountDocumentKey =
+  | { kind: "private_note"; note_id: string; source_device: string }
   | {
       kind: "call_history";
       floor?: string | null;
@@ -78,6 +80,22 @@ export function encodeDocumentBytes(bytes: Uint8Array) {
   return btoa(binary);
 }
 export const accountDocuments = {
+  revealNote: (
+    owner: string,
+    expectedAccount: string,
+    noteId: string,
+    versions: DocumentVersion[],
+    family: DocumentVersion[],
+    password?: string,
+  ) =>
+    invoke<{ title: string; body: string }[]>("reveal_private_note", {
+      owner,
+      expectedAccount,
+      noteId,
+      versions,
+      family,
+      password,
+    }),
   publishLegacyControls: (owner: string, expectedAccount: string) =>
     invoke<void>("publish_legacy_account_controls", { owner, expectedAccount }),
   list: (

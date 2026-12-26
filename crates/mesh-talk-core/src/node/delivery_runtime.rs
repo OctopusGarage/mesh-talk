@@ -15,15 +15,37 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 // Owned by the delivery loop: cancellation drops every retained channel. Keep
-// eight scheduling slots, at most six retained sockets (one outbound permit
-// reserved for controls), and discard idle or unauthorized state.
+// eight scheduling slots, cap file sockets independently of the TCP pool,
+// and discard idle or unauthorized state.
 #[cfg(test)]
 thread_local! {
     static FILE_RETRY_ROUTE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+pub(super) enum LocalRelayPause {
+    Resource,
+    Capacity,
+    StaleView,
+}
+
+pub(super) fn local_relay_pause(error: &SessionError) -> Option<LocalRelayPause> {
+    match error {
+        SessionError::ResourceUnavailable => Some(LocalRelayPause::Resource),
+        // A local policy change can retire an in-flight exchange. Leave the
+        // relay eligible for other destinations without retrying the old frame.
+        SessionError::Store(LogError::StaleCursor)
+        | SessionError::Transport(crate::transport::TransportError::AdmissionDenied) => {
+            Some(LocalRelayPause::StaleView)
+        }
+        SessionError::Transport(error) if super::session_pool::local_capacity_busy(error) => {
+            Some(LocalRelayPause::Capacity)
+        }
+        _ => None,
+    }
+}
+
 pub(in crate::node) const MAX_FILE_TRANSFERS: usize = 8;
-const MAX_FILE_SOCKETS: usize = super::session_pool::MAX_DIRECTION_CONNECTIONS - 1;
+const MAX_FILE_SOCKETS: usize = 4;
 const MAX_RELAY_CUSTODY_HINTS: usize = 256;
 const FILE_TRANSFER_IDLE: std::time::Duration = std::time::Duration::from_secs(30);
 // Signed decisions wake delivery immediately. This fallback also serves peers
@@ -76,6 +98,8 @@ pub(in crate::node) enum Reconciliation {
     /// Source policy/capacity blocks progress; retain pending state for sparse repair.
     Limited,
     Deferred,
+    /// No payload bytes were sent because this device's local sockets were full.
+    PeerBusy,
     /// A retained destination has no usable route or a full exchange timed out.
     Unreachable,
 }
@@ -98,6 +122,7 @@ impl Reconciliation {
         now: std::time::Instant,
     ) {
         match self {
+            Self::PeerBusy => retries.settled(key, routes, std::time::Duration::from_secs(1), now),
             Self::More => retries.settled(key, routes, std::time::Duration::ZERO, now),
             Self::Limited => retries.settled(key, routes, QUIET_REPAIR_INTERVAL, now),
             Self::Quiet => retries.settled(key, routes, QUIET_REPAIR_INTERVAL, now),
@@ -129,7 +154,7 @@ impl Reconciliation {
             Self::Advanced
         } else {
             match continuation {
-                TransferContinuation::None => Self::Deferred,
+                TransferContinuation::None | TransferContinuation::PeerBusy => Self::Deferred,
                 TransferContinuation::More => Self::More,
                 TransferContinuation::Limited => Self::Limited,
             }
@@ -139,6 +164,7 @@ impl Reconciliation {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum TransferOutcome {
+    PeerBusy,
     DialTimedOut,
     Held,
     More,
@@ -148,216 +174,17 @@ enum TransferOutcome {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum TransferContinuation {
+    PeerBusy,
     None,
     More,
     Limited,
 }
 
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-enum ControlWork {
-    Destination(EventId),
-    Receipt(EventId),
-    Pull(String),
-}
-
-// Scheduling inputs only. Actual dials keep the current preferred address and
-// authenticate the exact physical endpoint through the existing transport owner.
-#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
-struct RelayRouteInput {
-    ed25519: [u8; 32],
-    x25519: [u8; 32],
-    account: Option<String>,
-    post_office: bool,
-    endpoints: crate::discovery::roster::SchedulingEndpoints,
-}
-impl RelayRouteInput {
-    fn observe(peer: &crate::discovery::roster::PeerRecord) -> Self {
-        Self {
-            ed25519: peer.public.ed25519_pub,
-            x25519: peer.public.x25519_pub,
-            account: peer.account_id.clone(),
-            post_office: peer.post_office,
-            endpoints: peer.scheduling_endpoints(),
-        }
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct ControlRouteInput {
-    endpoints: std::collections::BTreeSet<(String, std::net::SocketAddr)>,
-    relays: std::collections::BTreeSet<RelayRouteInput>,
-    publicly_observed: bool,
-    policy_generation: u64,
-    demand_generation: u64,
-}
-
-struct ControlRoutes {
-    peer: PublicIdentity,
-    relays: std::collections::BTreeSet<RelayRouteInput>,
-    endpoints: std::collections::BTreeSet<(String, std::net::SocketAddr)>,
-    publicly_observed: bool,
-    policy_generation: u64,
-    demand_generation: u64,
-}
-
-struct ActiveControl {
-    trigger: Option<SendTrigger>,
-    task: tokio::task::AbortHandle,
-    routes: ControlRoutes,
-}
-
-/// Task IDs distinguish an aborted route owner from its same-key replacement.
-#[derive(Default)]
-struct ControlTaskOwners {
-    current: std::collections::HashMap<ControlWork, ActiveControl>,
-    owners: std::collections::HashMap<tokio::task::Id, ControlWork>,
-}
-impl ControlTaskOwners {
-    fn insert(
-        &mut self,
-        key: ControlWork,
-        routes: ControlRoutes,
-        task: tokio::task::AbortHandle,
-    ) -> &mut ActiveControl {
-        self.owners.insert(task.id(), key.clone());
-        self.current
-            .entry(key)
-            .insert_entry(ActiveControl {
-                task,
-                routes,
-                trigger: None,
-            })
-            .into_mut()
-    }
-    fn finished(&mut self, task: tokio::task::Id) -> Option<(ControlWork, ControlRoutes)> {
-        let key = self.owners.remove(&task)?;
-        if self
-            .current
-            .get(&key)
-            .is_some_and(|current| current.task.id() == task)
-        {
-            let current = self.current.remove(&key)?;
-            Some((key, current.routes))
-        } else {
-            None
-        }
-    }
-    fn cancel(&mut self, key: &ControlWork) {
-        if let Some(current) = self.current.remove(key) {
-            current.task.abort();
-        }
-    }
-    fn clear(&mut self) {
-        self.current.clear();
-        self.owners.clear();
-    }
-}
-
-impl ControlWork {
-    fn retry_key(&self, peer: &PublicIdentity) -> (u8, String) {
-        (
-            match self {
-                Self::Destination(_) => 0,
-                Self::Receipt(_) => 1,
-                Self::Pull(_) => 2,
-            },
-            peer.user_id(),
-        )
-    }
-}
-
-type DestinationRetryKey = (EventId, [u8; 32], [u8; 32]);
-
-struct ControlCompletion {
-    key: ControlWork,
-    persistence_failed: bool,
-    progress: Reconciliation,
-    observation: Option<(
-        super::delivery_observation::AttemptToken,
-        Option<DeliveryRecoveryReason>,
-    )>,
-    fresh_hold: bool,
-}
-
-impl ControlCompletion {
-    fn exchange(key: ControlWork, progress: Reconciliation) -> Self {
-        Self {
-            key,
-            persistence_failed: false,
-            progress,
-            observation: None,
-            fresh_hold: false,
-        }
-    }
-}
-
-#[derive(Default)]
-struct ControlRetries {
-    peers: super::delivery_retry::RetrySchedule<(u8, String), ControlRouteInput>,
-    custody: super::delivery_retry::RetrySchedule<DestinationRetryKey, ControlRouteInput>,
-    receipts: super::delivery_retry::RetrySchedule<DestinationRetryKey, ControlRouteInput>,
-}
-
-impl ControlRetries {
-    fn clear(&mut self) {
-        self.peers.clear();
-        self.custody.clear();
-        self.receipts.clear();
-    }
-
-    fn record_completion(
-        &mut self,
-        key: &ControlWork,
-        routes: &ControlRoutes,
-        current: &ControlRoutes,
-        progress: Reconciliation,
-        fresh_hold: bool,
-        now: std::time::Instant,
-    ) {
-        // Presence expiry and unrelated demand do not invalidate a fresh Have.
-        // Endpoint, relay and policy changes do.
-        let qualified_hold = fresh_hold
-            && routes.same_endpoints(current)
-            && routes.policy_generation == current.policy_generation;
-        let input = if qualified_hold { current } else { routes }.retry_routes();
-        let peer_key = key.retry_key(&routes.peer);
-        if let ControlWork::Destination(event) = key {
-            let hint = (*event, routes.peer.ed25519_pub, routes.peer.x25519_pub);
-            if qualified_hold {
-                self.receipts.forget(&hint);
-                self.custody
-                    .settled(hint, input.clone(), QUIET_REPAIR_INTERVAL, now);
-            }
-            if progress == Reconciliation::Quiet {
-                let delay = self
-                    .custody
-                    .remaining(&hint, &input, now)
-                    .unwrap_or(std::time::Duration::from_millis(500));
-                self.receipts.settled(hint, input.clone(), delay, now);
-            }
-            // Exact-event custody and receipt timing cannot block another event.
-            progress.schedule_destination_peer(&mut self.peers, peer_key, input, now);
-        } else {
-            progress.schedule(&mut self.peers, peer_key, input, now);
-        }
-    }
-}
-
-impl ControlRoutes {
-    fn same_endpoints(&self, other: &Self) -> bool {
-        self.endpoints == other.endpoints && self.relays == other.relays
-    }
-
-    fn retry_routes(&self) -> ControlRouteInput {
-        ControlRouteInput {
-            endpoints: self.endpoints.clone(),
-            relays: self.relays.clone(),
-            publicly_observed: self.publicly_observed,
-            policy_generation: self.policy_generation,
-            demand_generation: self.demand_generation,
-        }
-    }
-}
+mod delivery_control;
+use delivery_control::{
+    ControlCompletion, ControlRetries, ControlRoutes, ControlTaskOwners, ControlWork,
+    RelayRouteInput,
+};
 
 // Test-only timing: a dropped span records cancellation/early return, not success.
 #[cfg(test)]
@@ -506,6 +333,8 @@ pub(in crate::node) struct FileTransfer {
     route: Option<(bool, crate::discovery::roster::PeerRecord)>,
     opaque: Option<super::opaque_relay::OpaqueMailboxProgress>,
     relay_custody: Option<(ConversationId, EventId)>,
+    // Scheduler only. Removed before handing the socket back to a worker.
+    retry_observed_files: Option<u64>,
     held_observation: Option<RelayHeldObservation>,
     recipient_observation: Option<HeldPeer>,
 }
@@ -531,8 +360,55 @@ impl FileTransfer {
             route: None,
             opaque: None,
             relay_custody: None,
+            retry_observed_files: None,
             held_observation: None,
             recipient_observation: None,
+        }
+    }
+
+    /// Drop the current exchange and return to the dial phase. Keeping this
+    /// transition here prevents callers from forgetting to reset the sync
+    /// cursor when an endpoint closes during an optional protocol step.
+    fn restart_dial(&mut self) {
+        self.channel = None;
+        self.sync = super::session::SyncProgress::default();
+        self.phase = FilePhase::Dial;
+    }
+
+    fn restart_legacy_dial(&mut self) {
+        self.restart_dial();
+        self.legacy = true;
+    }
+
+    fn restart_after_failure(&mut self) {
+        self.restart_dial();
+        self.opaque = None;
+        self.route = None;
+        self.relay_custody = None;
+        self.candidate_cursor += 1;
+    }
+
+    fn apply_continuation(&mut self, continuation: FileContinuation) {
+        self.recipient_observation = continuation.recipient_observation;
+        self.candidate_cursor = continuation.candidate_cursor;
+        self.legacy = continuation.legacy;
+        self.sticker_proof_attempted = continuation.sticker_proof_attempted;
+        self.identity_offered = continuation.identity_offered;
+    }
+
+    fn into_continuation(
+        self,
+        routes: FileRoutes,
+        observed_files: Option<u64>,
+    ) -> FileContinuation {
+        FileContinuation {
+            routes,
+            observed_files,
+            recipient_observation: self.recipient_observation,
+            candidate_cursor: self.candidate_cursor,
+            legacy: self.legacy,
+            sticker_proof_attempted: self.sticker_proof_attempted,
+            identity_offered: self.identity_offered,
         }
     }
 }
@@ -557,6 +433,8 @@ impl FileStepOutcome {
 
 #[derive(Debug)]
 struct FileStepCompletion {
+    // Captured before the reservation's consent read, never after an await.
+    observed_files: Option<u64>,
     token: u64,
     routes: FileRoutes,
     outcome: FileStepOutcome,
@@ -574,6 +452,7 @@ struct FileRoutes {
 // Only cursor/scalar state survives a failed socket. Fresh journal admission
 // supplies the FileCard (including fanout), destination and authorization.
 struct FileContinuation {
+    observed_files: Option<u64>,
     routes: FileRoutes,
     recipient_observation: Option<HeldPeer>,
     candidate_cursor: usize,
@@ -596,7 +475,7 @@ struct HeldPeer {
     account: Option<String>,
     observation: Option<super::participant_runtime::FilePullPeer>,
 }
-struct RelayHeldObservation {
+pub(super) struct RelayHeldObservation {
     peers: [HeldPeer; 2],
     policy_generation: u64,
 }
@@ -648,36 +527,6 @@ impl RelayHeldObservation {
         changed
     }
 }
-enum FileHoldKind {
-    ConsentWait { observed_files: Option<u64> },
-    RelayHeld(Box<RelayHeldObservation>),
-}
-struct FileHold {
-    key: FileKey,
-    until: std::time::Instant,
-    kind: FileHoldKind,
-}
-
-#[derive(Default)]
-struct FileDeliveryScheduler {
-    pending_cursor: Option<FileKey>,
-    active_cursor: Option<FileKey>,
-    transfers: std::collections::HashMap<FileKey, FileTransfer>,
-    workers: tokio::task::JoinSet<FileStepResult>,
-    running_sockets: std::collections::HashSet<FileKey>,
-    retries: super::delivery_retry::RetrySchedule<FileKey, FileRoutes>,
-    parked: std::collections::HashMap<FileKey, FileContinuation>,
-    // Bounded scheduling hints, not custody/delivery truth. Eviction merely
-    // permits an earlier retry after other destinations have had their turn.
-    relay_cooldowns: std::collections::VecDeque<FileHold>,
-}
-
-#[derive(Clone, Copy)]
-struct FileScan {
-    cursor: Option<FileKey>,
-    slots: usize,
-}
-
 struct DeliverySnapshot {
     destination: Option<(
         EventId,
@@ -689,316 +538,11 @@ struct DeliverySnapshot {
     file_cursor: Option<FileKey>,
 }
 
-impl FileScan {
-    fn read(self, store: &DeliveryStore) -> (Vec<FileWork>, Option<FileKey>) {
-        let mut files = Vec::with_capacity(self.slots);
-        let mut cursor = self.cursor;
-        for _ in 0..self.slots {
-            let Some((file, destination)) = store.next_file_destination(cursor) else {
-                break;
-            };
-            let key = (file.id, destination.binding.event_id);
-            if files.iter().any(|(previous, reference): &FileWork| {
-                (previous.id, reference.binding.event_id) == key
-            }) {
-                break;
-            }
-            cursor = Some(key);
-            files.push((file, destination));
-        }
-        (files, cursor)
-    }
-}
-
-impl FileDeliveryScheduler {
-    async fn reset_network(&mut self) {
-        self.workers.shutdown().await;
-        self.running_sockets.clear();
-        self.transfers.clear();
-        self.relay_cooldowns.clear();
-        self.retries.clear();
-        self.parked.clear();
-    }
-
-    fn scan(&mut self, node: &Node) -> FileScan {
-        self.scan_at(node, std::time::Instant::now())
-    }
-
-    fn refresh_held(&mut self, node: &Node, now: std::time::Instant) -> bool {
-        let before = self.relay_cooldowns.len();
-        let roster = node.roster.lock().expect("roster lock not poisoned");
-        self.relay_cooldowns
-            .retain_mut(|hold| match &mut hold.kind {
-                FileHoldKind::ConsentWait { .. } => true,
-                FileHoldKind::RelayHeld(observation) => !observation.refresh(&roster, now),
-            });
-        self.relay_cooldowns.len() < before
-    }
-
-    fn scan_at(&mut self, node: &Node, now: std::time::Instant) -> FileScan {
-        node.prune_file_transfers(&mut self.transfers);
-        let generation = node.privacy.generation.load(Ordering::Acquire);
-        let files = *node.file_changes.borrow();
-        self.relay_cooldowns.retain_mut(|hold| {
-            if hold.until <= now {
-                return false;
-            }
-            match &mut hold.kind {
-                FileHoldKind::RelayHeld(observation) => observation.policy_generation == generation,
-                FileHoldKind::ConsentWait { observed_files } => {
-                    if *observed_files == Some(files) {
-                        return true;
-                    }
-                    match node.outgoing_file_consent_status(hold.key.0, hold.key.1) {
-                        Ok(status) => {
-                            *observed_files = Some(files);
-                            status != Some(crate::eventlog::sync::FileConsentStatus::Accepted)
-                        }
-                        Err(error) => {
-                            log::warn!("file consent retry observation failed: {error}");
-                            true
-                        }
-                    }
-                }
-            }
-        });
-        node.prune_outgoing_file_acks();
-        FileScan {
-            cursor: self.pending_cursor,
-            slots: MAX_FILE_TRANSFERS - self.transfers.len() - self.workers.len(),
-        }
-    }
-
-    fn admit(&mut self, node: &Node, files: Vec<FileWork>, cursor: Option<FileKey>) {
-        self.admit_at(node, files, cursor, std::time::Instant::now());
-    }
-
-    fn admit_at(
-        &mut self,
-        node: &Node,
-        files: Vec<FileWork>,
-        cursor: Option<FileKey>,
-        now: std::time::Instant,
-    ) {
-        self.pending_cursor = cursor;
-        node.prune_file_transfers(&mut self.transfers);
-        for (file, destination) in files {
-            let key = (file.id, destination.binding.event_id);
-            // Queued transfers and workers own their next authority check.
-            // A held destination must wait for scan to release it.
-            if self.transfers.contains_key(&key)
-                || self.running_sockets.contains(&key)
-                || self.relay_cooldowns.iter().any(|hold| hold.key == key)
-            {
-                continue;
-            }
-            let routes = node.file_retry_routes(&file, &destination);
-            if !routes.current {
-                self.parked.remove(&key);
-                self.retries.forget(&key);
-                continue;
-            }
-            if self.transfers.len() + self.workers.len() < MAX_FILE_TRANSFERS
-                && self.retries.ready(&key, &routes, now)
-                && node.file_destination_current(&file, &destination)
-            {
-                let mut transfer = FileTransfer::new(file, destination);
-                if let Some(continuation) = self
-                    .parked
-                    .remove(&key)
-                    .filter(|previous| previous.routes == routes)
-                {
-                    transfer.recipient_observation = continuation.recipient_observation;
-                    transfer.candidate_cursor = continuation.candidate_cursor;
-                    transfer.legacy = continuation.legacy;
-                    transfer.sticker_proof_attempted = continuation.sticker_proof_attempted;
-                    transfer.identity_offered = continuation.identity_offered;
-                }
-                self.transfers.insert(key, transfer);
-            }
-        }
-    }
-
-    fn advance(&mut self, node: &std::sync::Arc<Node>) {
-        self.advance_at(node, std::time::Instant::now());
-    }
-
-    fn advance_at(&mut self, node: &std::sync::Arc<Node>, now: std::time::Instant) {
-        // Each exchange owns its socket until a clean protocol boundary. Slow
-        // peers consume one bounded worker, never the serial delivery loop.
-        let mut keys = self.transfers.keys().copied().collect::<Vec<_>>();
-        keys.sort_unstable();
-        if let Some(cursor) = self.active_cursor {
-            let offset = keys.partition_point(|key| *key <= cursor);
-            keys.rotate_left(offset);
-        }
-        let mut sockets = self.running_sockets.len()
-            + self
-                .transfers
-                .values()
-                .filter(|t| t.channel.is_some())
-                .count();
-        for key in keys {
-            let transfer = &self.transfers[&key];
-            let dial = matches!(transfer.phase, FilePhase::Dial);
-            if dial && sockets >= MAX_FILE_SOCKETS {
-                continue;
-            }
-            self.active_cursor = Some(key);
-            let Some(work) = node.runtime_work.admit() else {
-                return;
-            };
-            let routes = node.file_retry_routes(&transfer.file, &transfer.destination);
-            let Some((token, evicted)) = self.retries.reserve(key, routes.clone(), now) else {
-                // Cooled/capacity-deferred keys retain durable intent but own no
-                // transfer or socket slot. The scan cursor already passed them.
-                self.transfers.remove(&key);
-                continue;
-            };
-            if let Some(evicted) = evicted {
-                self.parked.remove(&evicted);
-            }
-            if dial {
-                sockets += 1;
-            }
-            self.running_sockets.insert(key);
-            #[cfg(test)]
-            node.file_transfer_peak.fetch_max(
-                self.transfers.len() + self.workers.len(),
-                std::sync::atomic::Ordering::SeqCst,
-            );
-            let transfer = self.transfers.remove(&key).unwrap();
-            let file = transfer.file.clone();
-            let destination = transfer.destination.clone();
-            let node = node.clone();
-            self.workers.spawn(work.track(async move {
-                let mut transfers = std::collections::HashMap::from([(key, transfer)]);
-                let outcome = node
-                    .retry_file_step_outcome(&file, &destination, &mut transfers)
-                    .await;
-                (
-                    key,
-                    transfers,
-                    FileStepCompletion {
-                        token,
-                        routes,
-                        outcome,
-                    },
-                )
-            }));
-        }
-    }
-
-    fn finish(
-        &mut self,
-        node: &Node,
-        result: Result<FileStepResult, tokio::task::JoinError>,
-        diagnostic: &mut DeliveryDiagnosticThrottle,
-    ) -> bool {
-        self.finish_at(node, result, diagnostic, std::time::Instant::now())
-    }
-
-    fn finish_at(
-        &mut self,
-        node: &Node,
-        result: Result<FileStepResult, tokio::task::JoinError>,
-        diagnostic: &mut DeliveryDiagnosticThrottle,
-        now: std::time::Instant,
-    ) -> bool {
-        let Ok((key, mut transfers, completion)) = result else {
-            // Never retain reservations after a panicked child; drop cancels the
-            // other workers and the owning accept loop retires on this failure.
-            self.running_sockets.clear();
-            self.workers.abort_all();
-            return false;
-        };
-        if !self.retries.owns(&key, completion.token) {
-            return false;
-        }
-        self.running_sockets.remove(&key);
-        let mut failed = matches!(completion.outcome, FileStepOutcome::Failed);
-        if completion.outcome.complete() {
-            if node.retire_delivered_file(key.0, key.1).is_err() {
-                diagnostic.warn_if_due();
-                failed = true;
-            } else {
-                node.delivery_notify.notify_one();
-                node.outgoing_file_acks
-                    .lock()
-                    .expect("outgoing file progress lock not poisoned")
-                    .remove(&key);
-                node.note_file_change();
-            }
-        }
-        self.retries.complete(&key, completion.token, !failed, now);
-        if failed {
-            // Preserve only scalar candidate traversal outside active capacity.
-            // Dropping the transfer closes any remaining observation-failure socket.
-            if let Some(transfer) = transfers.remove(&key) {
-                self.parked.insert(
-                    key,
-                    FileContinuation {
-                        recipient_observation: transfer.recipient_observation,
-                        routes: completion.routes,
-                        candidate_cursor: transfer.candidate_cursor,
-                        legacy: transfer.legacy,
-                        sticker_proof_attempted: transfer.sticker_proof_attempted,
-                        identity_offered: transfer.identity_offered,
-                    },
-                );
-            }
-            // Failure never manufactures an immediate wake.
-            return false;
-        }
-        if let Some(transfer) = transfers.remove(&key) {
-            let kind = match transfer.phase {
-                FilePhase::RelayHeld => transfer.held_observation.and_then(|mut observation| {
-                    let generation = node.privacy.generation.load(Ordering::Acquire);
-                    let changed = {
-                        let roster = node.roster.lock().expect("roster lock not poisoned");
-                        observation.refresh(&roster, now)
-                    };
-                    (!changed && observation.policy_generation == generation)
-                        .then_some(FileHoldKind::RelayHeld(Box::new(observation)))
-                }),
-                FilePhase::ConsentWait { .. } => Some(FileHoldKind::ConsentWait {
-                    observed_files: None,
-                }),
-                _ => {
-                    self.transfers.insert(key, transfer);
-                    // This admitted transfer owns its next exchange. The
-                    // durable destination, receipt and peer queues did not change.
-                    return true;
-                }
-            };
-            if let Some(kind) = kind {
-                let delay = match transfer.phase {
-                    FilePhase::ConsentWait { retry_after } => retry_after,
-                    _ => FILE_RELAY_RETRY,
-                };
-                if self.relay_cooldowns.len() == MAX_RELAY_CUSTODY_HINTS {
-                    self.relay_cooldowns.pop_front();
-                }
-                self.relay_cooldowns.push_back(FileHold {
-                    key,
-                    until: now + delay,
-                    kind,
-                });
-                #[cfg(test)]
-                if matches!(
-                    self.relay_cooldowns.back().unwrap().kind,
-                    FileHoldKind::RelayHeld(_)
-                ) {
-                    node.trace_account_client(&node.identity.public(), || {
-                        "file_relay_held_installed".into()
-                    });
-                }
-                node.delivery_notify.notify_one();
-            }
-        }
-        false
-    }
-}
+#[path = "delivery_scheduler.rs"]
+mod delivery_scheduler;
+pub(super) use delivery_scheduler::{FileDeliveryScheduler, FileScan};
+#[cfg(test)]
+pub(super) use delivery_scheduler::{FileHold, FileHoldKind};
 
 // Drives real protocol completions using the scheduler's monotonic clock seam.
 #[cfg(test)]
@@ -1147,7 +691,81 @@ impl Drop for ObservationAttempt {
     }
 }
 
+#[path = "delivery_file.rs"]
+mod delivery_file;
+
+/// Keep the ranked leader. A fresh zero-hop introduction can move only
+/// within this turn's already selected alternatives, never across batches.
+fn upload_origin(
+    recipient: &crate::discovery::roster::PeerRecord,
+    candidates: &mut [crate::discovery::roster::PeerRecord],
+    now: std::time::Instant,
+) -> Option<usize> {
+    use crate::discovery::roster::RouteSource;
+    if recipient.has_direct_route() || candidates.len() < 2 {
+        return None;
+    }
+    let index = candidates.iter().position(|relay| {
+        recipient.presence_routes(now).any(|(route, _, _)| {
+            route.source == RouteSource::PostOffice
+                && route.addr == relay.addr
+                && route.origin_hops == Some(0)
+        })
+    })?;
+    if index > 1 {
+        candidates[1..=index].rotate_right(1);
+    }
+    Some(index.min(1))
+}
+
+fn origin_grace(cost: Option<std::time::Duration>) -> std::time::Duration {
+    use std::time::Duration;
+    cost.unwrap_or_default()
+        .clamp(Duration::from_millis(750), Duration::from_secs(3))
+}
+
+/// A nearby office may finish before the recipient's own office receives
+/// the first frame. Give only that already admitted transfer a short grace
+/// period. The parent still owns cancellation and its original deadline.
+async fn race_custody(
+    attempts: impl Iterator<Item = impl Future<Output = bool>>,
+    mut origin: Option<usize>,
+    origin_cost: Option<std::time::Duration>,
+) -> bool {
+    use futures_util::{StreamExt, stream::FuturesUnordered};
+    let mut attempts = attempts
+        .enumerate()
+        .map(|(index, attempt)| async move { (index, attempt.await) });
+    let mut running: FuturesUnordered<_> = attempts.by_ref().take(2).collect();
+    while let Some((index, held)) = running.next().await {
+        if origin == Some(index) {
+            origin = None;
+        }
+        if held {
+            if origin.is_some() && !running.is_empty() {
+                let _ = tokio::time::timeout(origin_grace(origin_cost), running.next()).await;
+            }
+            return true;
+        }
+        if let Some(next) = attempts.next() {
+            running.push(next);
+        }
+    }
+    false
+}
+
 impl Node {
+    /// Best-effort foreground demand. The worker owns authorization and IO.
+    pub fn request_dm_repair(&self, account: &str, device: &str) {
+        if !self.delivery_suspended.load(Ordering::Acquire) && account != self.account_id() {
+            self.roster
+                .lock()
+                .expect("roster lock")
+                .request_open_repair(account, device);
+            self.request_public_mail(Some(device));
+        }
+    }
+
     /// Replace the exact device fingerprints allowed for proactive DM recovery.
     /// Hosts populate this from an explicit safety-number verification decision;
     /// incoming pushes remain available to other authenticated peers.
@@ -1609,13 +1227,20 @@ impl Node {
                 .map_err(delivery_log_error)?;
         }
         store.check_capacity(1, event.ciphertext.len() as u64)?;
-        let decrypted = self
-            .dm_ratchet
-            .lock()
-            .expect("ratchet lock not poisoned")
-            .prepare_decrypt(&self.identity, &peer, &event.ciphertext);
-        let Ok((plain, prepared)) = decrypted else {
-            return Ok(None);
+        let (plain, prepared, crossed) = {
+            let ratchet = self.dm_ratchet.lock().expect("ratchet lock not poisoned");
+            match ratchet.prepare_decrypt(&self.identity, &peer, &event.ciphertext) {
+                Ok((plain, prepared)) => (plain, prepared, false),
+                Err(_) if sibling => {
+                    let Ok((plain, prepared)) =
+                        ratchet.prepare_crossed_copy(&self.identity, &peer, &event.ciphertext)
+                    else {
+                        return Ok(None);
+                    };
+                    (plain, prepared, true)
+                }
+                Err(_) => return Ok(None),
+            }
         };
         if plain.len() > 256 * 1024 {
             return Ok(None);
@@ -1635,6 +1260,13 @@ impl Node {
                         .bytes()
                         .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
             };
+            if crossed
+                && (env.route.sender_account != account
+                    || env.route.recipient_account == account
+                    || !env.body.starts_with(b"MTB1"))
+            {
+                return Ok(None);
+            }
             if !valid_account(&env.route.sender_account)
                 || !valid_account(&env.route.recipient_account)
                 || sender_account.as_deref() != Some(env.route.sender_account.as_str())
@@ -1650,6 +1282,9 @@ impl Node {
                 env.route.sender_account,
             )
         } else {
+            if crossed {
+                return Ok(None);
+            }
             (event.conversation_id, peer.user_id())
         };
         let received = ReceivedEntry {
@@ -2390,9 +2025,13 @@ impl Node {
         let first_delivery =
             store.status(authenticated.logical_id()) == Some(DeliveryStatus::Awaiting);
         if store
-            .mark_delivered_for(
+            .confirm_destination(
                 authenticated.logical_id(),
                 authenticated.original_event_id(),
+                Some(super::delivery_store::DeliveryTiming {
+                    confirmed_at: authenticated.confirmed_at(),
+                    receipt_received_at: super::node::now_millis(),
+                }),
             )
             .is_ok()
         {
@@ -2406,7 +2045,7 @@ impl Node {
                 .lock()
                 .expect("delivery observations lock not poisoned")
                 .retain(|logical, _| logical != authenticated.logical_id());
-            self.delivery_status_notify.notify_waiters();
+            self.note_private_delivery_change();
         }
     }
 
@@ -2515,7 +2154,11 @@ impl Node {
                     .await;
                 }
             };
-        let _ = tokio::time::timeout(super::route_timing::MAX_CONTROL_DEADLINE, transfer).await;
+        let _ = tokio::time::timeout(
+            super::route_timing::MAX_CONTROL_DEADLINE,
+            super::session_pool::live_chat(transfer),
+        )
+        .await;
     }
 
     /// Bounded direct receipt transfer hook. The shared worker separately
@@ -2580,7 +2223,7 @@ impl Node {
     ) -> (TransferOutcome, bool) {
         for fresh in [false, true] {
             let started = std::time::Instant::now();
-            let dial = if fresh {
+            let mut dial = if fresh {
                 self.privacy_dial_with_admission(peer.addr, &destination.device, admission)
                     .await
                     .map(|channel| (channel, false))
@@ -2588,6 +2231,31 @@ impl Node {
                 self.privacy_sync_dial_with_admission(peer.addr, &destination.device, admission)
                     .await
             };
+            // The first live payload can race recovery on all four peer sockets.
+            // No bytes have been sent. Wait once without occupying TCP capacity,
+            // then recheck authority and current routes under the original deadline.
+            if !fresh
+                && conversation == destination.event.conversation_id
+                && super::session_pool::is_live_chat()
+                && dial
+                    .as_ref()
+                    .is_err_and(super::session_pool::DialFailure::peer_busy)
+                && self
+                    .sessions
+                    .wait_for_peer_socket(&destination.device)
+                    .await
+                && super::session_pool::is_live_chat()
+                && self.delivery_destination_allowed(destination)
+                && self
+                    .delivery
+                    .lock()
+                    .expect("delivery lock")
+                    .contains_work_event(destination.event.id)
+            {
+                dial = self
+                    .privacy_sync_dial_with_admission(peer.addr, &destination.device, admission)
+                    .await;
+            }
             let (mut channel, reused) = match dial {
                 Ok(channel) => channel,
                 Err(error) => {
@@ -2597,6 +2265,8 @@ impl Node {
                     });
                     let outcome = if super::session_pool::remote_dial_timed_out(&error) {
                         TransferOutcome::DialTimedOut
+                    } else if !fresh && super::session_pool::DialFailure::peer_busy(&error) {
+                        TransferOutcome::PeerBusy
                     } else {
                         TransferOutcome::Failed
                     };
@@ -2785,96 +2455,119 @@ impl Node {
         {
             return false;
         }
-        let candidates = {
+        let (candidates, recipient) = {
             let roster = self.roster.lock().expect("roster lock not poisoned");
-            self.post_office_candidates_for(&roster, &destination.device)
+            let recipient = roster
+                .get(&destination.device.user_id())
+                .filter(|peer| peer.public == destination.device)
+                .cloned();
+            (
+                self.post_office_candidates_for(&roster, &destination.device),
+                recipient,
+            )
         };
-        use futures_util::StreamExt;
         let scope = format!("upload:{}", destination.device.user_id());
-        let candidates = self.relay_candidate_batch(&scope, candidates);
+        let mut candidates = self.relay_candidate_batch(&scope, candidates);
+        let origin = recipient
+            .as_ref()
+            .filter(|_| self.bridge_directory_allowed())
+            .and_then(|peer| upload_origin(peer, &mut candidates, std::time::Instant::now()));
+        let origin_cost = origin.and_then(|index| {
+            let office = &candidates[index];
+            self.sessions
+                .successful_route_cost(&office.public, self.relay_cost_endpoint(office))
+        });
         let generation = self
             .privacy
             .generation
             .load(std::sync::atomic::Ordering::SeqCst);
-        let attempts = futures_util::stream::iter(candidates)
-            .map(|po| async move {
-                if po.public == self.identity.public()
-                    || !self.relay_send_allowed(&po.public)
-                    || !self.relay_retry_due(&po.public)
-                {
-                    return false;
-                }
-                let result = self
-                    .adaptive_control_timeout(&po.public, async {
-                        for fresh in [false, true] {
-                            let started = std::time::Instant::now();
-                            let dial = if fresh {
-                                self.privacy_dial_with_admission(
-                                    po.addr,
-                                    &po.public,
-                                    super::session_pool::AuthenticationAdmission::RouteProgress,
-                                )
-                                .await
-                                .map(|channel| (channel, false))
-                            } else {
-                                self.privacy_delivery_sync_dial_with_reuse(po.addr, &po.public)
-                                    .await
-                            };
-                            let Ok((mut channel, reused)) = dial else {
-                                return Ok(false);
-                            };
-                            if !self.delivery_destination_allowed(destination)
-                                || !self.relay_send_allowed(&po.public)
-                                || channel.peer_announcement().is_some_and(|p| {
-                                    po.account_id.is_some() && p.account_id() != po.account_id
-                                })
-                                || !self
-                                    .delivery
-                                    .lock()
-                                    .expect("delivery lock not poisoned")
-                                    .contains_work_event(destination.event.id)
-                            {
-                                return Ok(false);
-                            }
-                            let exchange = self
-                                .confirm_history_relay_custody(
-                                    &mut channel,
-                                    &destination.device,
-                                    destination.event.conversation_id,
-                                    destination.event.id,
-                                )
-                                .await;
-                            match exchange {
-                                Ok(held) => {
-                                    self.observe_control_exchange(&channel, started);
-                                    if held {
-                                        self.recycle_sync_channel(channel);
-                                    }
-                                    return Ok(held
-                                        && self.delivery_destination_allowed(destination)
-                                        && self.relay_send_allowed(&po.public));
-                                }
-                                Err(error)
-                                    if reused
-                                        && super::session_pool::retryable_sync_error(&error) => {}
-                                Err(error) => return Err(error),
-                            }
-                        }
-                        Ok(false)
-                    })
-                    .await
-                    .unwrap_or(Ok(false));
-                if matches!(result, Ok(true)) {
-                    self.observe_exact_relay_custody(destination, &po.public, generation);
-                }
-                self.record_relay_attempt_result(&po.public, result.as_ref().copied())
-            })
-            .buffer_unordered(2);
-        tokio::pin!(attempts);
-        while let Some(held) = attempts.next().await {
-            if held {
-                return true;
+        let attempts = candidates.into_iter().map(|po| async move {
+            if po.public == self.identity.public()
+                || !self.relay_send_allowed(&po.public)
+                || !self.relay_retry_due(&po.public)
+            {
+                return false;
             }
+            let result = self
+                .adaptive_control_timeout(&po.public, async {
+                    for fresh in [false, true] {
+                        let started = std::time::Instant::now();
+                        let dial = if fresh {
+                            self.privacy_dial_with_admission(
+                                po.addr,
+                                &po.public,
+                                super::session_pool::AuthenticationAdmission::RouteProgress,
+                            )
+                            .await
+                            .map(|channel| (channel, false))
+                        } else {
+                            self.privacy_delivery_sync_dial_with_reuse(po.addr, &po.public)
+                                .await
+                        };
+                        let (mut channel, reused) = dial.map_err(SessionError::Transport)?;
+                        if !self.delivery_destination_allowed(destination)
+                            || !self.relay_send_allowed(&po.public)
+                            || !self
+                                .delivery
+                                .lock()
+                                .expect("delivery lock not poisoned")
+                                .contains_work_event(destination.event.id)
+                        {
+                            return Err(SessionError::ResourceUnavailable);
+                        }
+                        if channel.peer_announcement().is_some_and(|p| {
+                            po.account_id.is_some() && p.account_id() != po.account_id
+                        }) {
+                            return Err(SessionError::UnexpectedMessage);
+                        }
+                        let exchange = self
+                            .confirm_history_relay_custody(
+                                &mut channel,
+                                &destination.device,
+                                destination.event.conversation_id,
+                                destination.event.id,
+                            )
+                            .await;
+                        match exchange {
+                            Ok(held) => {
+                                self.observe_control_exchange(&channel, started);
+                                if held {
+                                    self.recycle_sync_channel(channel);
+                                }
+                                if held
+                                    && (!self.delivery_destination_allowed(destination)
+                                        || !self.relay_send_allowed(&po.public))
+                                {
+                                    return Err(SessionError::ResourceUnavailable);
+                                }
+                                return Ok(held);
+                            }
+                            Err(error)
+                                if reused && super::session_pool::retryable_sync_error(&error) => {}
+                            Err(error) => return Err(error),
+                        }
+                    }
+                    Ok(false)
+                })
+                .await
+                .unwrap_or(Ok(false));
+            if matches!(result, Ok(true)) {
+                self.observe_exact_relay_custody(destination, &po.public, generation);
+            }
+            self.record_relay_attempt_result(&po.public, result.as_ref().copied())
+        });
+        if race_custody(attempts, origin, origin_cost).await {
+            return true;
+        }
+        if self.public_mailbox.get().is_some()
+            && let Ok(Some(_expiry)) = tokio::time::timeout(
+                super::route_timing::MAX_CONTROL_DEADLINE,
+                self.deposit_public_mail(destination),
+            )
+            .await
+        {
+            // A public custody deadline never retires recipient delivery.
+            return true;
         }
         // Ordinary offices take priority. A volunteer cannot retire a queued
         // proof or confer recipient delivery, even after durable custody.
@@ -2959,11 +2652,7 @@ impl Node {
         relay: &PublicIdentity,
         result: Result<bool, &SessionError>,
     ) -> bool {
-        if matches!(
-            result,
-            Err(SessionError::ResourceUnavailable | SessionError::Store(LogError::StaleCursor))
-        ) || matches!(result, Err(SessionError::Transport(error)) if super::session_pool::local_capacity_busy(error))
-        {
+        if result.is_err_and(|error| local_relay_pause(error).is_some()) {
             return false;
         }
         let success = result.unwrap_or(false);
@@ -3089,27 +2778,60 @@ impl Node {
             .collect();
         let interrupted = !changed.is_empty();
         for (key, trigger) in changed {
-            owners.cancel(&key);
-            // A completed-but-unjoined old task may have moved its observation
-            // token out of its Drop guard. Remove only that exact destination.
-            if let ControlWork::Destination(event) = key {
-                if let Some(trigger) = trigger {
-                    self.delivery
-                        .lock()
-                        .expect("delivery lock")
-                        .restore_interrupted_destination(event, trigger);
-                }
+            if matches!(key, ControlWork::Destination(_)) {
                 crate::transport::diagnostics::record_message(|metrics| {
                     metrics.route_restarts = metrics.route_restarts.saturating_add(1);
                 });
-                self.delivery_observations
-                    .lock()
-                    .expect("delivery observations lock not poisoned")
-                    .retain(|_, destination| destination != event);
-                self.delivery_status_notify.notify_waiters();
             }
+            self.interrupt_delivery_control(owners, key, trigger);
         }
         interrupted
+    }
+
+    fn interrupt_delivery_control(
+        &self,
+        owners: &mut ControlTaskOwners,
+        key: ControlWork,
+        trigger: Option<SendTrigger>,
+    ) {
+        owners.cancel(&key);
+        // A completed-but-unjoined old task may have moved its observation
+        // token out of its Drop guard. Remove only that exact destination.
+        if let ControlWork::Destination(event) = key {
+            if let Some(trigger) = trigger {
+                self.delivery
+                    .lock()
+                    .expect("delivery lock")
+                    .restore_interrupted_destination(event, trigger);
+            }
+
+            self.delivery_observations
+                .lock()
+                .expect("delivery observations lock not poisoned")
+                .retain(|_, destination| destination != event);
+            self.note_private_delivery_change();
+        }
+    }
+
+    // Prefer interrupting an old attempt for this exact peer. Otherwise keep
+    // one recovery owner running, even under continuous foreground demand.
+    fn yield_recovery_for_send(
+        &self,
+        owners: &mut ControlTaskOwners,
+        peer: &crate::identity::device::PublicIdentity,
+    ) {
+        let mut recovery = owners.current.iter().filter(|(key, active)| {
+            matches!(key, ControlWork::Destination(_))
+                && active.trigger != Some(SendTrigger::Accepted)
+        });
+        let same = recovery
+            .clone()
+            .find(|(_, active)| active.routes.peer == *peer);
+        let victim = same.or_else(|| recovery.nth(1));
+        if let Some((key, active)) = victim {
+            let (key, trigger) = (key.clone(), active.trigger);
+            self.interrupt_delivery_control(owners, key, trigger);
+        }
     }
 
     async fn finish_delivery_control(
@@ -3128,9 +2850,10 @@ impl Node {
                     observation,
                     fresh_hold,
                 } = completion;
-                if let Some((owner, routes)) = owners.finished(task)
+                if let Some((owner, active)) = owners.finished(task)
                     && owner == key
                 {
+                    let routes = active.routes;
                     if matches!(key, ControlWork::Pull(_)) {
                         use super::work_observation::reason;
                         let reason = match progress {
@@ -3138,6 +2861,7 @@ impl Node {
                             Reconciliation::Quiet => reason::PULL_QUIET,
                             Reconciliation::Limited
                             | Reconciliation::More
+                            | Reconciliation::PeerBusy
                             | Reconciliation::Unreachable
                             | Reconciliation::Deferred => reason::PULL_DEFERRED,
                         };
@@ -3156,8 +2880,27 @@ impl Node {
                     if let Some((token, reason)) = observation {
                         self.finish_delivery_observation_with_reason(token, reason);
                     }
-                    if progress == Reconciliation::More {
-                        // Return retained work through normal cursor and capacity admission.
+                    if matches!(progress, Reconciliation::More | Reconciliation::PeerBusy) {
+                        // Claiming a destination consumed its ready entry. A wake alone
+                        // cannot resume it. Only this task's live, unchanged route may
+                        // continue, once per phase, through normal capacity admission.
+                        if let ControlWork::Destination(event) = key
+                            && routes.same_endpoints(&current_routes)
+                            && routes.policy_generation == current_routes.policy_generation
+                            && let Some(next) = active.trigger.and_then(|trigger| {
+                                if progress == Reconciliation::PeerBusy {
+                                    (trigger == SendTrigger::Accepted)
+                                        .then_some(SendTrigger::RetryPayload)
+                                } else {
+                                    trigger.continuation(fresh_hold)
+                                }
+                            })
+                        {
+                            self.delivery
+                                .lock()
+                                .expect("delivery lock")
+                                .restore_interrupted_destination(event, next);
+                        }
                         tokio::task::yield_now().await;
                         self.delivery_notify.notify_one();
                     }
@@ -3182,6 +2925,7 @@ impl Node {
     fn read_delivery_snapshot(
         &self,
         destination_cursor: Option<Option<EventId>>,
+        prefer_first: bool,
         receipt_cursor: Option<Option<EventId>>,
         file_scan: FileScan,
     ) -> Result<DeliverySnapshot, LogError> {
@@ -3193,8 +2937,8 @@ impl Node {
         self.recover_delivery(&mut store)?;
         // Parked destinations need only a durable reference until retry admission.
         let now = super::node::now_millis();
-        let destination =
-            destination_cursor.and_then(|cursor| store.next_ready_destination(cursor, now));
+        let destination = destination_cursor
+            .and_then(|cursor| store.select_ready_destination(cursor, now, prefer_first));
         let receipt = receipt_cursor.and_then(|cursor| {
             store
                 .retry_receipts_after(cursor, 1)
@@ -3228,6 +2972,7 @@ impl Node {
             .iter()
             .any(|office| self.relay_send_allowed(&office.public))
             && !self.peer_mailbox_helper_available()
+            && !self.public_mailbox_send_enabled()
         {
             return None;
         }
@@ -3249,6 +2994,7 @@ impl Node {
         let mut idle_repair = None;
         let mut destination_cursor = None;
         let mut receipt_cursor = None;
+        let mut opened_peer = None;
         let mut peer_cursor = None;
         let mut file_scheduler = FileDeliveryScheduler::default();
         let mut diagnostic = DeliveryDiagnosticThrottle::default();
@@ -3308,7 +3054,18 @@ impl Node {
                     }
                 },
                 _ = online_notify.notified() => {
-                    let edges = self.roster.lock().expect("roster lock").take_online_peers();
+                    let (edges,(mut recovered,opened)) = {
+                        let mut roster = self.roster.lock().expect("roster lock");
+                        (roster.take_online_peers(),roster.take_repairs())
+                    };
+                    if let Some(proof) = opened {
+                        recovered.push(proof.public());
+                        opened_peer = Some(proof);
+                    }
+                    let mut repair = false;
+                    for peer in recovered {
+                        repair |= self.delivery.lock().expect("delivery lock").queue_recent_repair(&peer,super::node::now_millis());
+                    }
                     let peers: Vec<_> = edges.into_iter().map(|(peer, observed)| {
                         let ms = observed.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
                         (peer, ms)
@@ -3332,7 +3089,7 @@ impl Node {
                             });
                         }
                     }
-                    if !self.delivery.lock().expect("delivery lock").queue_online_retries(&peers, super::node::now_millis()) && account_scans.is_empty() && !office_returned {
+                    if !self.delivery.lock().expect("delivery lock").queue_online_retries(&peers, super::node::now_millis()) && account_scans.is_empty() && !office_returned && !repair && opened_peer.is_none() {
                         continue;
                     }
                 },
@@ -3416,12 +3173,19 @@ impl Node {
             // select work when its lane can admit it, so busy lanes preserve
             // the next queued turn instead of repeatedly skipping it.
             mailbox_deadline = self.next_mailbox_retry(office_returned);
-            let destination_capacity = control_owners
+            let mut destinations = control_owners
                 .current
-                .keys()
-                .filter(|key| matches!(key, ControlWork::Destination(_)))
-                .count()
-                < 2;
+                .iter()
+                .filter(|(key, _)| matches!(key, ControlWork::Destination(_)));
+            let prefer_first =
+                !destinations.any(|(_, owner)| owner.trigger == Some(SendTrigger::Accepted));
+            let destination_capacity = prefer_first
+                || control_owners
+                    .current
+                    .keys()
+                    .filter(|key| matches!(key, ControlWork::Destination(_)))
+                    .count()
+                    < 2;
             let receipt_capacity = !control_owners
                 .current
                 .keys()
@@ -3439,6 +3203,7 @@ impl Node {
                 .spawn_blocking(move || {
                     node.read_delivery_snapshot(
                         destination_capacity.then_some(destination_cursor),
+                        prefer_first,
                         receipt_capacity.then_some(receipt_cursor),
                         file_scan,
                     )
@@ -3469,6 +3234,9 @@ impl Node {
                 let key = ControlWork::Destination(destination.event_id);
                 let routes = self.control_routes(&destination.device);
                 let input = routes.retry_routes();
+                if prefer_first && trigger == SendTrigger::Accepted {
+                    self.yield_recovery_for_send(&mut control_owners, &destination.device);
+                }
                 if trigger == SendTrigger::PeerOnline && !routes.publicly_observed {
                     self.delivery
                         .lock()
@@ -3481,6 +3249,12 @@ impl Node {
                     .count()
                     < 2
                     && !control_owners.current.contains_key(&key)
+                    && (trigger != SendTrigger::RetryPayload
+                        || retries.peers.ready(
+                            &key.retry_key(&destination.device),
+                            &input,
+                            std::time::Instant::now(),
+                        ))
                     && !control_owners.current.iter().any(|(key, current)| {
                         matches!(key, ControlWork::Destination(_))
                             && current.routes.peer == destination.device
@@ -3496,7 +3270,13 @@ impl Node {
                             .custody
                             .remaining(&hint, &input, std::time::Instant::now())
                             .is_some();
-                    if held
+                    if trigger == SendTrigger::ContinueReceipt && !held {
+                        // Lost custody evidence cannot authorize a payload replay.
+                        self.delivery
+                            .lock()
+                            .expect("delivery lock")
+                            .claim_destination(destination.event_id, trigger);
+                    } else if held
                         && destination.receipt_eligible
                         && self
                             .delivery
@@ -3513,7 +3293,8 @@ impl Node {
                             let progress = node.collect_destination_receipt(id, &destination).await;
                             ControlCompletion::exchange(key, progress)
                         }));
-                        control_owners.insert(owner, routes, task).trigger = Some(trigger);
+                        control_owners.insert(owner, routes, task).trigger =
+                            Some(SendTrigger::ContinueReceipt);
                     } else if !held || !destination.receipt_eligible {
                         let Some(work) = self.runtime_work.admit() else {
                             return;
@@ -3589,21 +3370,26 @@ impl Node {
                                 .lock()
                                 .expect("delivery lock not poisoned")
                                 .contains_destination(id, destination.event.id);
-                            let (progress, reason, continuation) =
+                            let (progress, reason, continuation, direct_hold) =
                                 if live && trigger == SendTrigger::RelayRecovery {
                                     (
                                         node.replicate_delivery_destination(&destination).await,
                                         None,
                                         TransferContinuation::None,
+                                        false,
                                     )
                                 } else if live {
-                                    node.retry_one_destination_outcome(
+                                    let attempt = node.retry_one_destination_outcome(
                                         &destination,
                                         DeliveryAttemptContext::RetainedRecovery,
-                                    )
-                                    .await
+                                    );
+                                    if trigger == SendTrigger::Accepted {
+                                        super::session_pool::live_chat(attempt).await
+                                    } else {
+                                        attempt.await
+                                    }
                                 } else {
-                                    (false, None, TransferContinuation::None)
+                                    (false, None, TransferContinuation::None, false)
                                 };
                             let (failed, advanced) = if progress {
                                 let mut store =
@@ -3623,6 +3409,8 @@ impl Node {
                                 Reconciliation::Deferred
                             } else if advanced {
                                 Reconciliation::Advanced
+                            } else if continuation == TransferContinuation::PeerBusy {
+                                Reconciliation::PeerBusy
                             } else if continuation == TransferContinuation::More {
                                 Reconciliation::More
                             } else if continuation == TransferContinuation::Limited {
@@ -3644,7 +3432,7 @@ impl Node {
                                 persistence_failed: failed,
                                 progress: reconciliation,
                                 observation,
-                                fresh_hold: progress,
+                                fresh_hold: direct_hold,
                             }
                         }));
                         control_owners.insert(owner, routes, task).trigger = Some(trigger);
@@ -3672,7 +3460,7 @@ impl Node {
                     let node = self.clone();
                     let owner = key.clone();
                     let task = controls.spawn(work.track(async move {
-                        let (progress, _, continuation) = node
+                        let (progress, _, continuation, _) = node
                             .retry_one_destination_outcome(
                                 &receipt.destination,
                                 DeliveryAttemptContext::ReceiptRecovery,
@@ -3716,13 +3504,16 @@ impl Node {
                         .lock()
                         .expect("bridge peers mutex not poisoned")
                         .is_empty());
-            let peer = if !has_pull_demand
+            let foreground = opened_peer.is_some();
+            let peer = if !has_pull_demand && !foreground
                 || control_owners
                     .current
                     .keys()
                     .any(|key| matches!(key, ControlWork::Pull(_)))
             {
                 None
+            } else if let Some(proof) = opened_peer.take() {
+                Some(proof)
             } else {
                 let state = self
                     .privacy
@@ -3754,7 +3545,9 @@ impl Node {
                 idle_repair = Some(tokio::time::Instant::now() + Duration::from_secs(300));
             }
             if let Some(peer) = peer {
-                peer_cursor = Some(peer.user_id.clone());
+                if !foreground {
+                    peer_cursor = Some(peer.user_id.clone());
+                }
                 if peer.post_office
                     || peer.public() == self.identity.public()
                     || !self.known_account_allowed(&peer.public())
@@ -3764,16 +3557,20 @@ impl Node {
                 }
                 let key = ControlWork::Pull(peer.user_id.clone());
                 let routes = self.control_routes(&peer.public());
+                if foreground && !routes.publicly_observed {
+                    continue;
+                }
                 if !control_owners
                     .current
                     .keys()
                     .any(|key| matches!(key, ControlWork::Pull(_)))
                     && !control_owners.current.contains_key(&key)
-                    && retries.peers.ready(
-                        &key.retry_key(&peer.public()),
-                        &routes.retry_routes(),
-                        std::time::Instant::now(),
-                    )
+                    && (foreground
+                        || retries.peers.ready(
+                            &key.retry_key(&peer.public()),
+                            &routes.retry_routes(),
+                            std::time::Instant::now(),
+                        ))
                 {
                     let Some(work) = self.runtime_work.admit() else {
                         return;
@@ -3894,18 +3691,18 @@ impl Node {
             };
             let result = self
                 .adaptive_control_timeout(&peer.public, async {
-                    let Ok(mut channel) = self
+                    // Preserve dial admission errors for record_relay_attempt_result.
+                    // A local socket limit must not cool down a healthy relay.
+                    let (mut channel, _) = self
                         .privacy_sync_dial_with_admission(peer.addr, &peer.public, admission)
                         .await
-                        .map(|(channel, _)| channel)
-                    else {
-                        return Err(SessionError::UnexpectedMessage);
-                    };
-                    if !current()
-                        || (relay && !self.relay_receive_allowed(&peer.public))
-                        || channel
-                            .peer_announcement()
-                            .is_some_and(|p| p.account_id() != peer.account_id)
+                        .map_err(SessionError::Transport)?;
+                    if !current() || (relay && !self.relay_receive_allowed(&peer.public)) {
+                        return Err(SessionError::ResourceUnavailable);
+                    }
+                    if channel
+                        .peer_announcement()
+                        .is_some_and(|p| p.account_id() != peer.account_id)
                     {
                         return Err(SessionError::UnexpectedMessage);
                     }
@@ -3995,9 +3792,32 @@ impl Node {
         destination: &DeliveryDestination,
         context: DeliveryAttemptContext,
     ) -> (bool, Option<DeliveryRecoveryReason>) {
-        let (held, reason, _) = self
+        let immediate = (context == DeliveryAttemptContext::ImmediateFlush)
+            .then(|| self.control_routes(&destination.device));
+        let (held, reason, continuation, fresh_hold) = self
             .retry_one_destination_outcome(destination, context)
             .await;
+        // flush_delivery claimed Accepted outside the worker. Preserve the
+        // same bounded continuation without giving it first-send priority.
+        if let Some(routes) = immediate {
+            let next = match continuation {
+                TransferContinuation::PeerBusy => Some(SendTrigger::RetryPayload),
+                TransferContinuation::More => SendTrigger::Accepted.continuation(fresh_hold),
+                _ => None,
+            };
+            if let Some(next) = next {
+                let current = self.control_routes(&destination.device);
+                if routes.same_endpoints(&current)
+                    && routes.policy_generation == current.policy_generation
+                {
+                    self.delivery
+                        .lock()
+                        .expect("delivery lock")
+                        .restore_interrupted_destination(destination.event.id, next);
+                    self.delivery_notify.notify_one();
+                }
+            }
+        }
         (held, reason)
     }
 
@@ -4133,9 +3953,14 @@ impl Node {
         self: &Arc<Self>,
         destination: &DeliveryDestination,
         context: DeliveryAttemptContext,
-    ) -> (bool, Option<DeliveryRecoveryReason>, TransferContinuation) {
+    ) -> (
+        bool,
+        Option<DeliveryRecoveryReason>,
+        TransferContinuation,
+        bool,
+    ) {
         if !self.delivery_destination_allowed(destination) {
-            return (false, None, TransferContinuation::None);
+            return (false, None, TransferContinuation::None, false);
         }
         let direct_peer = self
             .routing_peer(&destination.device.user_id())
@@ -4177,9 +4002,11 @@ impl Node {
         let budget = super::route_timing::MAX_CONTROL_DEADLINE;
         let direct_more = std::sync::atomic::AtomicBool::new(false);
         let direct_limited = std::sync::atomic::AtomicBool::new(false);
+        let has_direct = direct_peer.is_some();
         let direct = async {
             let mut held = false;
             let mut timed_out = false;
+            let mut peer_busy = false;
             if let Some(peer) = direct_peer {
                 let control = super::delivery_receipt::delivery_conversation_id(
                     &self.identity.public(),
@@ -4222,7 +4049,8 @@ impl Node {
                                 false,
                             ))
                             .await;
-                        if control_outcome.0 == TransferOutcome::More {
+                        // A partial speculative receipt pull cannot rearm a failed DM.
+                        if !independent_receipts && control_outcome.0 == TransferOutcome::More {
                             direct_more.store(true, Ordering::Release);
                         }
                         if control_outcome.0 == TransferOutcome::Limited {
@@ -4266,6 +4094,8 @@ impl Node {
                 .await;
                 timed_out = matches!(outcome, None | Some(TransferOutcome::DialTimedOut));
                 held = outcome == Some(TransferOutcome::Held);
+                // Only the payload result qualifies, never a speculative receipt dial.
+                peer_busy = outcome == Some(TransferOutcome::PeerBusy);
             }
             (
                 held,
@@ -4273,6 +4103,7 @@ impl Node {
                 timed_out,
                 direct_more.load(Ordering::Acquire),
                 direct_limited.load(Ordering::Acquire),
+                peer_busy,
             )
         };
         let relay = async {
@@ -4326,10 +4157,22 @@ impl Node {
                 }
             }
         }
+        if super::session_pool::is_live_chat() {
+            crate::transport::diagnostics::record_message(|m| {
+                if let Some((_, elapsed, ..)) = direct_result
+                    && has_direct
+                {
+                    m.direct_attempt.observe(elapsed);
+                }
+                if let Some((_, elapsed, _)) = relay_result {
+                    m.relay_attempt.observe(elapsed);
+                }
+            });
+        }
         // Dropping an unfinished alternative releases its socket and peer lane.
         // Custody or another destination's receipt leaves this event pending.
-        let (held, direct_elapsed, direct_timeout, more, limited) =
-            direct_result.unwrap_or((false, started.elapsed(), false, false, false));
+        let (held, direct_elapsed, direct_timeout, more, limited, peer_busy) =
+            direct_result.unwrap_or((false, started.elapsed(), false, false, false, false));
         let (relay_held, relay_elapsed, relay_timeout) =
             relay_result.unwrap_or((false, started.elapsed(), false));
         if started.elapsed() >= std::time::Duration::from_secs(10) {
@@ -4348,13 +4191,16 @@ impl Node {
                     .saturating_add(u64::from(relay_held));
             });
         }
-        let held = held || relay_held;
+        // Only a direct Have may replace a later payload attempt with a
+        // receipt-only probe. Relay custody still counts for storage progress.
         (
-            held,
+            held || relay_held,
             if held || more || limited {
                 None
             } else if direct_timeout || relay_timeout {
                 Some(DeliveryRecoveryReason::AttemptTimedOut)
+            } else if relay_held {
+                None
             } else {
                 reason
             },
@@ -4362,1540 +4208,13 @@ impl Node {
                 TransferContinuation::More
             } else if limited {
                 TransferContinuation::Limited
+            } else if peer_busy && !relay_held && !relay_timeout {
+                TransferContinuation::PeerBusy
             } else {
                 TransferContinuation::None
             },
+            held,
         )
-    }
-
-    fn file_card_manifest_matches(
-        &self,
-        file: &super::delivery_store::FileCard,
-        entry: &super::received_log::ReceivedEntry,
-        original: Option<&Event>,
-    ) -> bool {
-        entry.conversation == file.conversation
-            && entry.from == self.user_id()
-            && super::files::eligible_manifest_row(entry, original, None).is_some_and(|manifest| {
-                manifest.file_conv() == file.file_conversation
-                    && manifest.chunk_count() == file.chunk_count
-            })
-    }
-
-    fn file_card_scope(
-        &self,
-        file: &super::delivery_store::FileCard,
-        destination: &super::delivery_store::FileDestination,
-        event: &Event,
-    ) -> Option<super::privacy_runtime::ManifestScope> {
-        (event.id == destination.binding.event_id
-            && event.kind == crate::eventlog::EventKind::FileManifest
-            && event.author.ed25519_pub() == &self.identity.public().ed25519_pub
-            && event.conversation_id
-                == super::conversation::dm_conversation_id(
-                    &self.identity.public(),
-                    &destination.binding.device,
-                )
-            && event.conversation_id != file.file_conversation
-            && event.verify_signature()
-            && event.verify_integrity())
-        .then_some(super::privacy_runtime::ManifestScope {
-            parent: event.conversation_id,
-            author: event.author,
-            event: event.id,
-        })
-    }
-
-    /// The accepted WAL already owns complete signed destinations. Resolve and
-    /// validate this overlay before retirement, without a post-retirement read.
-    fn prepare_manifest_transaction_scopes(
-        &self,
-        message: &OutgoingDelivery,
-        entry: &super::received_log::ReceivedEntry,
-        file: &super::delivery_store::FileCard,
-    ) -> Result<Vec<(ConversationId, super::privacy_runtime::ManifestScope)>, LogError> {
-        let invalid = || {
-            LogError::CorruptFile(
-                "accepted manifest journal has incomplete or invalid scope material".into(),
-            )
-        };
-        // A personal file with no transport destinations has no external scopes.
-        // The delivery owner validates its local account/profile binding.
-        if message.destinations.is_empty() && file.destinations.is_empty() {
-            return Ok(Vec::new());
-        }
-        let events: std::collections::HashMap<_, _> = message
-            .destinations
-            .iter()
-            .map(|destination| (destination.event.id, destination))
-            .collect();
-        let original = events
-            .get(&entry.event_id)
-            .map(|destination| &destination.event);
-        if message.logical_id != file.id
-            || entry.event_id != file.id
-            || !self.file_card_manifest_matches(file, entry, original)
-        {
-            return Err(invalid());
-        }
-        let mut scopes = Vec::with_capacity(file.destinations.len());
-        for destination in &file.destinations {
-            let signed = events
-                .get(&destination.binding.event_id)
-                .ok_or_else(invalid)?;
-            if signed.device != destination.binding.device
-                || signed.account != destination.binding.account
-            {
-                return Err(invalid());
-            }
-            let scope = self
-                .file_card_scope(file, destination, &signed.event)
-                .ok_or_else(invalid)?;
-            scopes.push((file.file_conversation, scope));
-        }
-        Ok(scopes)
-    }
-
-    fn install_file_card_scopes(
-        &self,
-        scopes: Vec<(ConversationId, super::privacy_runtime::ManifestScope)>,
-    ) {
-        for (file, scope) in scopes {
-            self.remember_manifest_scope(file, scope.parent, scope.author, scope.event);
-        }
-    }
-
-    async fn retry_file_destination(
-        self: &Arc<Self>,
-        file: &super::delivery_store::FileCard,
-        destination: &super::delivery_store::FileDestination,
-    ) -> bool {
-        self.retry_file_destination_inner(file, destination, true)
-            .await
-    }
-
-    fn file_destination_current(
-        &self,
-        file: &super::delivery_store::FileCard,
-        destination: &super::delivery_store::FileDestination,
-    ) -> bool {
-        let binding = &destination.binding;
-        self.delivery
-            .lock()
-            .expect("delivery lock not poisoned")
-            .contains_file_destination(file.id, binding.event_id, &binding.device, &binding.account)
-            && !self
-                .delivery_suspended
-                .load(std::sync::atomic::Ordering::Acquire)
-            && self
-                .historical_author(&binding.device.ed25519_pub)
-                .is_some_and(|proof| {
-                    proof.public() == binding.device && proof.account_id() == binding.account
-                })
-            && self.known_account_allowed(&binding.device)
-    }
-
-    /// Encrypted custody is independent of the recipient's local download
-    /// approval. An explicit refusal still stops further custody publication.
-    fn file_relay_custody_current(
-        &self,
-        file: &super::delivery_store::FileCard,
-        destination: &super::delivery_store::FileDestination,
-    ) -> bool {
-        self.file_destination_current(file, destination)
-            && self.file_dispatch_consent_allows(file, destination)
-    }
-
-    fn file_dispatch_consent_allows(
-        &self,
-        file: &super::delivery_store::FileCard,
-        destination: &super::delivery_store::FileDestination,
-    ) -> bool {
-        match self.outgoing_file_consent_status(file.id, destination.binding.event_id) {
-            Ok(status) => status != Some(crate::eventlog::sync::FileConsentStatus::Declined),
-            Err(error) => {
-                log::warn!("file dispatch deferred after consent read failure: {error}");
-                false
-            }
-        }
-    }
-
-    fn file_retry_routes(
-        &self,
-        file: &super::delivery_store::FileCard,
-        destination: &super::delivery_store::FileDestination,
-    ) -> FileRoutes {
-        #[cfg(test)]
-        FILE_RETRY_ROUTE_READS.with(|reads| reads.set(reads.get() + 1));
-        let current = self.file_destination_current(file, destination);
-        let custody = current && self.file_dispatch_consent_allows(file, destination);
-        let binding = &destination.binding;
-        let mut relay_inputs = std::collections::BTreeSet::new();
-        let mut endpoints = std::collections::BTreeSet::new();
-        if current
-            && let Some(peer) = self
-                .routing_peer(&binding.device.user_id())
-                .filter(|peer| peer.public == binding.device && peer.account_id == binding.account)
-        {
-            endpoints.insert((
-                false,
-                peer.public.user_id(),
-                peer.account_id.clone(),
-                peer.addr,
-            ));
-            endpoints.extend(
-                peer.routes
-                    .iter()
-                    .filter(|route| {
-                        route.source != crate::discovery::roster::RouteSource::PostOffice
-                    })
-                    .map(|route| {
-                        (
-                            false,
-                            peer.public.user_id(),
-                            peer.account_id.clone(),
-                            route.addr,
-                        )
-                    }),
-            );
-        }
-        if custody {
-            let relays = {
-                let roster = self.roster.lock().expect("roster lock not poisoned");
-                self.post_office_candidates_for(&roster, &binding.device)
-            };
-            relay_inputs.extend(
-                relays
-                    .into_iter()
-                    .filter(|peer| self.relay_send_allowed(&peer.public))
-                    .map(|peer| RelayRouteInput::observe(&peer)),
-            );
-        }
-        FileRoutes {
-            relays: relay_inputs,
-            policy_generation: self.privacy.generation.load(Ordering::Acquire),
-            endpoints,
-            current,
-            custody,
-        }
-    }
-
-    #[cfg(test)]
-    pub(in crate::node) async fn retry_file_step(
-        self: &Arc<Self>,
-        file: &super::delivery_store::FileCard,
-        destination: &super::delivery_store::FileDestination,
-        transfers: &mut std::collections::HashMap<(EventId, EventId), FileTransfer>,
-    ) -> bool {
-        self.retry_file_step_outcome(file, destination, transfers)
-            .await
-            .complete()
-    }
-
-    async fn retry_file_step_outcome(
-        self: &Arc<Self>,
-        file: &super::delivery_store::FileCard,
-        destination: &super::delivery_store::FileDestination,
-        transfers: &mut std::collections::HashMap<(EventId, EventId), FileTransfer>,
-    ) -> FileStepOutcome {
-        self.prune_file_transfers(transfers);
-        let key = (file.id, destination.binding.event_id);
-        if !self.file_destination_current(file, destination) {
-            transfers.remove(&key);
-            return FileStepOutcome::Clean(false);
-        }
-        match self.recipient_completed_file(file, destination) {
-            Ok(true) => {
-                transfers.remove(&key);
-                return FileStepOutcome::Clean(true);
-            }
-            Ok(false) => {}
-            Err(error) => {
-                log::warn!("file completion observation deferred: {error}");
-                return FileStepOutcome::Failed;
-            }
-        }
-        if !transfers.contains_key(&key) {
-            if transfers.len() == MAX_FILE_TRANSFERS {
-                // The worker admits only available slots; standalone callers
-                // leave excess work durable for the next scheduled turn.
-                return FileStepOutcome::Clean(false);
-            }
-            transfers.insert(key, FileTransfer::new(file.clone(), destination.clone()));
-        }
-        #[cfg(test)]
-        self.file_transfer_peak
-            .fetch_max(transfers.len(), std::sync::atomic::Ordering::SeqCst);
-        // Retained file sockets share the node's outbound admission pool with
-        // receipts, privacy refresh, and mailbox reconciliation. Leave one
-        // directional slot available instead of timing out a Dial every pass.
-        if transfers
-            .get(&key)
-            .is_some_and(|transfer| matches!(transfer.phase, FilePhase::Dial))
-            && transfers
-                .values()
-                .filter(|transfer| transfer.channel.is_some())
-                .count()
-                >= MAX_FILE_SOCKETS
-        {
-            return FileStepOutcome::Clean(false);
-        }
-        let transfer = transfers.get_mut(&key).unwrap();
-        // Standalone callers may resume a clean consent boundary directly;
-        // the shared scheduler normally parks it outside active capacity.
-        if matches!(transfer.phase, FilePhase::ConsentWait { .. }) {
-            transfer.phase = FilePhase::Dial;
-        }
-        transfer.last_used = std::time::Instant::now();
-        #[cfg(test)]
-        let mut timing = TestTiming::new(match transfer.phase {
-            FilePhase::Dial => "file-dial",
-            FilePhase::Manifest => "file-manifest-exchange",
-            FilePhase::ManifestCustody => "file-manifest-custody",
-            FilePhase::Consent => "file-consent",
-            FilePhase::ConsentWait { .. } => "file-consent-wait",
-            FilePhase::InitialCustody => "file-initial-custody",
-            FilePhase::Chunks => "file-chunk-exchange",
-            FilePhase::RawChunks => "file-raw-chunk-exchange",
-            FilePhase::FinalCustody => "file-final-custody",
-            FilePhase::RelayManifestLegacy => "file-relay-legacy-manifest",
-            FilePhase::RelayManifestFederated => "file-relay-federated-manifest",
-            FilePhase::RelayChunksLegacy => "file-relay-legacy-chunks",
-            FilePhase::RelayChunksFederated => "file-relay-federated-chunks",
-            FilePhase::RelayCustody => "file-relay-custody",
-            FilePhase::RelayPlainBytes => "file-relay-plain-bytes",
-            FilePhase::RelayHeld => "file-relay-held",
-        });
-        let outcome = match (transfer.phase, transfer.file.transfer_mode) {
-            (
-                FilePhase::RawChunks | FilePhase::RelayPlainBytes,
-                crate::file::TransferMode::PlainTcp,
-            ) => Ok(self.advance_file_transfer(transfer).await),
-            (FilePhase::RawChunks, _) => {
-                let timeout =
-                    super::session::raw_file::legacy_exchange_timeout(transfer.file.chunk_count);
-                tokio::time::timeout(timeout, self.advance_file_transfer(transfer)).await
-            }
-            _ => {
-                tokio::time::timeout(FILE_EXCHANGE_TIMEOUT, self.advance_file_transfer(transfer))
-                    .await
-            }
-        };
-        #[cfg(test)]
-        let phase = transfer.phase;
-        #[cfg(test)]
-        {
-            timing.mark(match &outcome {
-                Ok(Ok(true)) => "file-retirable",
-                Ok(Ok(false)) => "file-clean-boundary",
-                Ok(Err(_)) => "file-error",
-                Err(_) => "file-exchange-cancelled",
-            });
-            timing.finish();
-        }
-        match outcome {
-            Ok(Ok(true)) => {
-                if let Some(mut transfer) = transfers.remove(&key)
-                    && matches!(
-                        transfer.phase,
-                        FilePhase::InitialCustody | FilePhase::FinalCustody
-                    )
-                    && transfer.route.as_ref().is_some_and(|(relay, _)| !relay)
-                    && let Some(channel) = transfer.channel.take()
-                {
-                    self.recycle_sync_channel(channel);
-                }
-                FileStepOutcome::Clean(true)
-            }
-            Ok(Ok(false)) => FileStepOutcome::Clean(false),
-            _ => {
-                #[cfg(test)]
-                eprintln!(
-                    "file-step failure stage={phase:?} timeout={}",
-                    outcome.is_err()
-                );
-                // A cancelled read/write may have consumed part of a frame.
-                // Close the socket and restart from the remote's durable Have.
-                let transfer = transfers.get_mut(&key).unwrap();
-                transfer.channel = None;
-                transfer.sync = super::session::SyncProgress::default();
-                transfer.opaque = None;
-                transfer.route = None;
-                transfer.relay_custody = None;
-                transfer.phase = FilePhase::Dial;
-                transfer.candidate_cursor += 1;
-                if transfer.candidate_cursor >= transfer.candidate_count {
-                    transfers.remove(&key);
-                }
-                FileStepOutcome::Failed
-            }
-        }
-    }
-
-    fn prune_file_transfers(
-        &self,
-        transfers: &mut std::collections::HashMap<(EventId, EventId), FileTransfer>,
-    ) {
-        transfers.retain(|_, transfer| {
-            transfer.last_used.elapsed() < FILE_TRANSFER_IDLE
-                && self.file_destination_current(&transfer.file, &transfer.destination)
-                && transfer
-                    .channel
-                    .as_ref()
-                    .is_none_or(|channel| channel.io_admitted())
-        });
-    }
-
-    fn prune_outgoing_file_acks(&self) {
-        let delivery = self.delivery.lock().expect("delivery lock not poisoned");
-        self.outgoing_file_acks
-            .lock()
-            .expect("outgoing file progress lock not poisoned")
-            .retain(|(id, destination_id), _| {
-                delivery.file_card(*id).is_some_and(|card| {
-                    card.destinations
-                        .iter()
-                        .any(|d| d.active && d.binding.event_id == *destination_id)
-                })
-            });
-        self.outgoing_file_consents
-            .lock()
-            .expect("outgoing consent lock not poisoned")
-            .retain(|(id, destination_id), _| {
-                delivery.file_card(*id).is_some_and(|card| {
-                    card.destinations
-                        .iter()
-                        .any(|d| d.active && d.binding.event_id == *destination_id)
-                })
-            });
-    }
-
-    async fn advance_file_transfer(
-        self: &Arc<Self>,
-        transfer: &mut FileTransfer,
-    ) -> Result<bool, SessionError> {
-        let file = &transfer.file;
-        let destination = &transfer.destination;
-        let binding = &destination.binding;
-        if !self.file_destination_current(file, destination) {
-            return Err(SessionError::UnexpectedMessage);
-        }
-        if matches!(transfer.phase, FilePhase::Dial) {
-            if transfer.recipient_observation.is_none() {
-                let now = std::time::Instant::now();
-                let roster = self.roster.lock().expect("roster lock not poisoned");
-                let observation = roster
-                    .get(&binding.device.user_id())
-                    .filter(|peer| {
-                        peer.public == binding.device && peer.account_id == binding.account
-                    })
-                    .map(|peer| super::participant_runtime::FilePullPeer::observe(peer, now));
-                transfer.recipient_observation = Some(HeldPeer {
-                    public: binding.device.clone(),
-                    account: binding.account.clone(),
-                    observation,
-                });
-            }
-            let mut candidates = self.file_route_candidates(file, destination, true);
-            if candidates.is_empty() {
-                return Err(SessionError::UnexpectedMessage);
-            }
-            transfer.candidate_count = candidates.len();
-            let index = transfer.candidate_cursor;
-            if index >= candidates.len() {
-                return Err(SessionError::NoProgress);
-            }
-            let (relay, peer) = candidates.swap_remove(index);
-            if self
-                .file_route_backpressured(file, relay, &peer, index + 1 < transfer.candidate_count)
-                .await
-            {
-                return Err(SessionError::ResourceUnavailable);
-            }
-            transfer.held_observation = relay.then(|| {
-                let mut observation = RelayHeldObservation::capture(
-                    self,
-                    destination,
-                    &peer,
-                    std::time::Instant::now(),
-                );
-                observation.peers[0] = transfer
-                    .recipient_observation
-                    .as_ref()
-                    .expect("dial observation captured")
-                    .clone();
-                observation
-            });
-            let channel = self.privacy_sync_dial(peer.addr, &peer.public).await?;
-            if !self.file_destination_current(file, destination)
-                || channel.peer_identity() != &peer.public
-                || channel
-                    .peer_announcement()
-                    .is_some_and(|proof| proof.account_id() != peer.account_id)
-            {
-                return Err(SessionError::UnexpectedMessage);
-            }
-            transfer.route = Some((relay, peer));
-            transfer.channel = Some(channel);
-            transfer.phase = if relay {
-                FilePhase::RelayManifestLegacy
-            } else {
-                FilePhase::Manifest
-            };
-            return Ok(false);
-        }
-        if transfer.route.as_ref().is_some_and(|(relay, _)| *relay) {
-            return self.advance_relay_file_transfer(transfer).await;
-        }
-        let channel = transfer
-            .channel
-            .as_mut()
-            .ok_or(SessionError::UnexpectedMessage)?;
-        if !channel.io_admitted() || channel.peer_identity() != &binding.device {
-            return Err(SessionError::UnexpectedMessage);
-        }
-        let store = self.sync_store(&binding.device);
-        // Raw mode has no chunk events in the event log, so `final_chunk` is
-        // absent. It is only used by event-log chunk phases, which Raw skips
-        // (it goes straight to RawChunks). Fall back to the manifest event id.
-        let final_chunk = match file.final_chunk {
-            Some(id) => id,
-            None if !file.transfer_mode.is_encrypted() => binding.event_id,
-            None => return Err(SessionError::UnexpectedMessage),
-        };
-        match transfer.phase {
-            FilePhase::Manifest => {
-                let conversation = super::conversation::dm_conversation_id(
-                    &self.identity.public(),
-                    &binding.device,
-                );
-                let reception = self
-                    .request_reception_scope(&store, channel)
-                    .ok_or(SessionError::UnexpectedMessage)?;
-                let result = transfer
-                    .sync
-                    .step_burst_paged(channel, &store, conversation, 1)
-                    .await;
-                self.dispatch_received_sync_work(&store);
-                drop(reception);
-                if result? {
-                    transfer.sync = super::session::SyncProgress::default();
-                    transfer.phase = if transfer.legacy {
-                        FilePhase::Chunks
-                    } else {
-                        FilePhase::ManifestCustody
-                    };
-                }
-            }
-            FilePhase::ManifestCustody => {
-                let conversation = super::conversation::dm_conversation_id(
-                    &self.identity.public(),
-                    &binding.device,
-                );
-                if !transfer.legacy {
-                    match super::session::request_durable_have(
-                        channel,
-                        conversation,
-                        binding.event_id,
-                    )
-                    .await
-                    {
-                        Ok(true) if self.file_destination_current(file, destination) => {
-                            let mut delivery =
-                                self.delivery.lock().expect("delivery lock not poisoned");
-                            if delivery.completed_work(file.id).is_some() {
-                                delivery
-                                    .retire_destination(file.id, binding.event_id)
-                                    .map_err(|error| {
-                                        SessionError::Serialization(error.to_string())
-                                    })?;
-                            }
-                        }
-                        Ok(_) => {}
-                        Err(error) if super::session::file_requires_range(file.chunk_count) => {
-                            return Err(error);
-                        }
-                        Err(_) => {
-                            transfer.channel = None;
-                            transfer.legacy = true;
-                            transfer.sync = super::session::SyncProgress::default();
-                            transfer.phase = FilePhase::Dial;
-                            return Ok(false);
-                        }
-                    }
-                }
-                transfer.phase = if transfer.legacy {
-                    FilePhase::Chunks
-                } else {
-                    FilePhase::Consent
-                };
-            }
-            FilePhase::Consent => {
-                if !transfer.identity_offered {
-                    transfer.identity_offered = true;
-                    if self
-                        .offer_file_message_identity(channel, binding.event_id)
-                        .await
-                        .is_err()
-                    {
-                        transfer.channel = None;
-                        transfer.phase = FilePhase::Dial;
-                        transfer.sync = super::session::SyncProgress::default();
-                        return Ok(false);
-                    }
-                }
-                if !transfer.sticker_proof_attempted {
-                    transfer.sticker_proof_attempted = true;
-                    if let Some(headers) = self.sticker_chunk_proof(file.file_conversation)? {
-                        match super::session::request_sticker_file_consent(
-                            channel,
-                            file.file_conversation,
-                            binding.event_id,
-                            headers,
-                        )
-                        .await
-                        {
-                            Ok(Some(control)) => {
-                                let _ = self.accept_file_consent_event(&control, &binding.device);
-                            }
-                            Ok(None) => {}
-                            Err(_) => {
-                                // Older endpoints close on optional appended messages.
-                                // Reconnect once, then use their ordinary consent path.
-                                transfer.channel = None;
-                                transfer.phase = FilePhase::Dial;
-                                transfer.sync = super::session::SyncProgress::default();
-                                return Ok(false);
-                            }
-                        }
-                    }
-                }
-                match self
-                    .query_file_consent(
-                        channel,
-                        &binding.device,
-                        file.id,
-                        file.file_conversation,
-                        binding.event_id,
-                    )
-                    .await
-                {
-                    Ok(reply) => {
-                        let status = reply.status;
-                        if status == crate::eventlog::sync::FileConsentStatus::Accepted {
-                            // Raw transfers skip initial custody and proceed directly to chunks.
-                            transfer.phase = if transfer.file.transfer_mode.is_encrypted() {
-                                FilePhase::InitialCustody
-                            } else {
-                                FilePhase::RawChunks
-                            };
-                        } else {
-                            // The consent reply ended this request. Return a
-                            // healthy channel to the bounded, policy-fenced pool.
-                            if let Some(channel) = transfer.channel.take() {
-                                self.recycle_sync_channel(channel);
-                            }
-                            transfer.sync = super::session::SyncProgress::default();
-                            // A pending local download must not pin this file on
-                            // its direct route while encrypted custody is available.
-                            if status == crate::eventlog::sync::FileConsentStatus::Pending
-                                && transfer.candidate_cursor + 1 < transfer.candidate_count
-                            {
-                                transfer.candidate_cursor += 1;
-                                transfer.phase = FilePhase::Dial;
-                            } else {
-                                transfer.phase = FilePhase::ConsentWait {
-                                    retry_after: consent_retry_after(&reply, file.transfer_mode),
-                                };
-                            }
-                        }
-                    }
-                    Err(error) if super::session::file_requires_range(file.chunk_count) => {
-                        return Err(error);
-                    }
-                    Err(_) => {
-                        // Pre-consent clients do not understand the appended query.
-                        // Their old automatic transfer path remains available.
-                        transfer.channel = None;
-                        transfer.legacy = true;
-                        transfer.sync = super::session::SyncProgress::default();
-                        transfer.phase = FilePhase::Dial;
-                    }
-                }
-            }
-            FilePhase::InitialCustody => {
-                if super::session::file_requires_range(file.chunk_count) {
-                    transfer.phase = FilePhase::Chunks;
-                    return Ok(false);
-                }
-                if super::session::request_durable_have(
-                    channel,
-                    file.file_conversation,
-                    final_chunk,
-                )
-                .await?
-                {
-                    return Ok(self.file_destination_current(file, destination));
-                }
-                transfer.phase = FilePhase::Chunks;
-            }
-            FilePhase::Chunks => {
-                if !file.transfer_mode.is_encrypted() {
-                    transfer.phase = FilePhase::RawChunks;
-                    return Ok(false);
-                }
-                if super::session::file_requires_range(file.chunk_count) {
-                    if super::session::request_large_file_turn(
-                        channel,
-                        &store,
-                        file.file_conversation,
-                        Some(final_chunk),
-                    )
-                    .await?
-                    {
-                        transfer.phase = FilePhase::FinalCustody;
-                        return Ok(self.file_destination_current(file, destination));
-                    }
-                    return Ok(false);
-                }
-                if !transfer.legacy && !transfer.ordinary_signed_push_unavailable {
-                    match super::session::linear_file::request(
-                        channel,
-                        &store,
-                        file.file_conversation,
-                        Some(final_chunk),
-                    )
-                    .await?
-                    {
-                        Some(complete) => {
-                            if complete {
-                                transfer.phase = FilePhase::FinalCustody;
-                            }
-                            return Ok(complete && self.file_destination_current(file, destination));
-                        }
-                        None => transfer.ordinary_signed_push_unavailable = true,
-                    }
-                }
-                let complete = transfer
-                    .sync
-                    .step_burst_paged(
-                        channel,
-                        &store,
-                        file.file_conversation,
-                        super::session::FILE_FOLLOWUP_BURST,
-                    )
-                    .await?;
-                if let Some(confirmed) = transfer.sync.remote_have_count() {
-                    let confirmed = confirmed.min(file.chunk_count as usize) as u32;
-                    let previous = self
-                        .outgoing_file_acks
-                        .lock()
-                        .expect("outgoing file progress lock not poisoned")
-                        .insert((file.id, binding.event_id), confirmed);
-                    if previous != Some(confirmed) {
-                        self.note_file_progress_change();
-                    }
-                }
-                if complete {
-                    transfer.phase = FilePhase::FinalCustody;
-                }
-            }
-            FilePhase::RawChunks => {
-                return self
-                    .send_raw_file_turn(channel, file, destination, false)
-                    .await;
-            }
-            FilePhase::FinalCustody => {
-                if super::session::request_durable_have(
-                    channel,
-                    file.file_conversation,
-                    final_chunk,
-                )
-                .await?
-                {
-                    return Ok(self.file_destination_current(file, destination));
-                }
-                return Err(SessionError::NoProgress);
-            }
-            FilePhase::Dial
-            | FilePhase::ConsentWait { .. }
-            | FilePhase::RelayManifestLegacy
-            | FilePhase::RelayManifestFederated
-            | FilePhase::RelayChunksLegacy
-            | FilePhase::RelayChunksFederated
-            | FilePhase::RelayCustody
-            | FilePhase::RelayPlainBytes
-            | FilePhase::RelayHeld => unreachable!(),
-        }
-        Ok(false)
-    }
-
-    async fn send_raw_file_turn(
-        &self,
-        channel: &mut crate::transport::SecureChannel<tokio::net::TcpStream>,
-        file: &super::delivery_store::FileCard,
-        destination: &super::delivery_store::FileDestination,
-        feedback: bool,
-    ) -> Result<bool, SessionError> {
-        let key = (file.id, destination.binding.event_id);
-        let _turn = super::session::raw_file::FileTurn::try_acquire(
-            &self.raw_send_claims,
-            (
-                file.file_conversation,
-                destination.binding.device.ed25519_pub,
-            ),
-            MAX_FILE_TRANSFERS,
-        )
-        .ok_or(SessionError::ResourceUnavailable)?;
-        let manifest = self
-            .files
-            .lock()
-            .expect("files lock")
-            .manifest(file.file_conversation)?;
-        let Some(manifest) = manifest else {
-            return Err(SessionError::ResourceUnavailable);
-        };
-        let source = self
-            .load_raw_source(&manifest)
-            .map_err(|error| SessionError::Transport(error.into()))?;
-        let current = || {
-            self.file_destination_current(file, destination)
-                && self.file_dispatch_consent_allows(file, destination)
-        };
-        let done = super::session::raw_file::send_from_file(
-            channel,
-            &manifest,
-            &source,
-            feedback,
-            current,
-            |confirmed| {
-                let previous = self
-                    .outgoing_file_acks
-                    .lock()
-                    .expect("outgoing file progress lock not poisoned")
-                    .insert(key, confirmed);
-                if previous != Some(confirmed) {
-                    self.note_file_progress_change();
-                }
-            },
-        )
-        .await?;
-        if !done {
-            return Err(SessionError::NoProgress);
-        }
-        Ok(current())
-    }
-
-    pub(in crate::node) async fn serve_plain_file_fetch(
-        &self,
-        channel: &mut crate::transport::SecureChannel<tokio::net::TcpStream>,
-        file: ConversationId,
-        feedback: bool,
-    ) -> Result<bool, SessionError> {
-        let manifest = self.files.lock().expect("files lock").manifest(file)?;
-        let Some(manifest) = manifest.filter(|value| value.uses_verified_ranges()) else {
-            return Ok(false);
-        };
-        let cards = self
-            .delivery
-            .lock()
-            .expect("delivery lock not poisoned")
-            .cards_for_file(file);
-        for card in cards {
-            let destination = card.destinations.iter().find(|destination| {
-                destination.active && &destination.binding.device == channel.peer_identity()
-            });
-            let Some(destination) = destination else {
-                continue;
-            };
-            if !self.file_destination_current(&card, destination)
-                || !self.file_dispatch_consent_allows(&card, destination)
-            {
-                continue;
-            }
-            let finished = self
-                .send_raw_file_turn(channel, &card, destination, feedback)
-                .await?;
-            if finished {
-                self.retire_delivered_file(card.id, destination.binding.event_id)?;
-            }
-            return Ok(finished);
-        }
-        self.serve_plain_channel_file_fetch(channel, &manifest, feedback)
-            .await
-    }
-
-    fn retire_delivered_file(&self, id: EventId, original: EventId) -> Result<(), LogError> {
-        let mut delivery = self.delivery.lock().expect("delivery lock not poisoned");
-        delivery.retire_file_destination(id, original)?;
-        if let Some(file) = delivery.file_card(id)
-            && !file.transfer_mode.is_encrypted()
-        {
-            self.reclaim_inactive_raw_source(&delivery, file.file_conversation);
-        }
-        Ok(())
-    }
-
-    fn record_private_attachment_custody(
-        &self,
-        file: &super::delivery_store::FileCard,
-        recipient: &PublicIdentity,
-    ) -> Result<(), LogError> {
-        let book = self.files.lock().expect("files lock").clone();
-        if book.settle_attachment_custody(file.file_conversation, file.id, recipient, None)? {
-            self.note_file_progress_change();
-        }
-        Ok(())
-    }
-
-    async fn advance_relay_file_transfer(
-        &self,
-        transfer: &mut FileTransfer,
-    ) -> Result<bool, SessionError> {
-        use crate::postoffice::opaque::RelayMailbox;
-        let file = &transfer.file;
-        let destination = &transfer.destination;
-        let binding = &destination.binding;
-        let (_, relay) = transfer
-            .route
-            .as_ref()
-            .ok_or(SessionError::UnexpectedMessage)?;
-        let current = || {
-            self.file_relay_custody_current(file, destination)
-                && self.relay_send_allowed(&relay.public)
-                && self
-                    .roster
-                    .lock()
-                    .expect("roster lock not poisoned")
-                    .get(&relay.public.user_id())
-                    .is_some_and(|peer| {
-                        peer.post_office
-                            && peer.public == relay.public
-                            && peer.account_id == relay.account_id
-                    })
-        };
-        if matches!(transfer.phase, FilePhase::RelayHeld) {
-            return Ok(false);
-        }
-        if matches!(transfer.phase, FilePhase::RelayPlainBytes) {
-            let mut channel = self.privacy_dial(relay.addr, &relay.public).await?;
-            self.upload_plain_relay(&mut channel, file, destination, current)
-                .await?;
-            self.record_private_attachment_custody(file, &binding.device)?;
-            transfer.phase = FilePhase::RelayHeld;
-            return Ok(false);
-        }
-        let channel = transfer
-            .channel
-            .as_mut()
-            .ok_or(SessionError::UnexpectedMessage)?;
-        if !current() || !channel.io_admitted() || channel.peer_identity() != &relay.public {
-            return Err(SessionError::UnexpectedMessage);
-        }
-        if matches!(transfer.phase, FilePhase::RelayCustody) {
-            let (mailbox, final_chunk) = transfer
-                .relay_custody
-                .ok_or(SessionError::UnexpectedMessage)?;
-            if !super::session::request_durable_have(channel, mailbox, final_chunk).await?
-                || !current()
-            {
-                return Err(SessionError::NoProgress);
-            }
-            self.record_private_attachment_custody(file, &binding.device)?;
-            // Exact custody consumed the terminal reply. Reuse this clean
-            // sync channel without claiming recipient completion.
-            if let Some(channel) = transfer.channel.take() {
-                self.recycle_sync_channel(channel);
-            }
-            transfer.phase = FilePhase::RelayHeld;
-            return Ok(false);
-        }
-        let federated = matches!(
-            transfer.phase,
-            FilePhase::RelayManifestFederated | FilePhase::RelayChunksFederated
-        );
-        if federated && !self.bridge_directory_allowed() {
-            return Err(SessionError::UnexpectedMessage);
-        }
-        let chunks = matches!(
-            transfer.phase,
-            FilePhase::RelayChunksLegacy | FilePhase::RelayChunksFederated
-        );
-        if transfer.opaque.is_none() {
-            let expiry = if chunks {
-                self.short_attachment_deadline(file.file_conversation, file.id)?
-            } else {
-                None
-            };
-            let mailbox = if let Some(expiry) = expiry {
-                if expiry <= super::node::now_millis() / 1000 {
-                    return Err(SessionError::ResourceUnavailable);
-                }
-                RelayMailbox::short_attachment(
-                    &self.identity,
-                    &binding.device,
-                    (!federated).then_some(&relay.public),
-                    file.file_conversation,
-                    expiry,
-                )
-            } else if federated {
-                RelayMailbox::federated(&self.identity, &binding.device)
-            } else {
-                RelayMailbox::new(&self.identity, &binding.device, &relay.public)
-            }
-            .map_err(|error| SessionError::Serialization(error.to_string()))?;
-            let conversation = if chunks {
-                file.file_conversation
-            } else {
-                super::conversation::dm_conversation_id(&self.identity.public(), &binding.device)
-            };
-            transfer.opaque = Some(
-                super::opaque_relay::OpaqueMailboxProgress::new_file_dispatch(
-                    &relay.public,
-                    &binding.device,
-                    conversation,
-                    mailbox,
-                    Some((file.file_conversation, binding.event_id)),
-                ),
-            );
-        }
-        let opaque = transfer.opaque.as_mut().unwrap();
-        let complete = self
-            .advance_opaque_mailbox_if(channel, opaque, &|| {
-                current() && (!federated || self.bridge_directory_allowed())
-            })
-            .await?;
-        if !current() || (federated && !self.bridge_directory_allowed()) {
-            return Err(SessionError::UnexpectedMessage);
-        }
-        if complete {
-            if chunks {
-                let final_chunk = file.final_chunk.ok_or(SessionError::UnexpectedMessage)?;
-                let bridge = self.bridge_generation.load(Ordering::SeqCst);
-                let outer = self
-                    .resolve_opaque_confirmation(opaque, final_chunk, &|| {
-                        current()
-                            && channel.io_admitted()
-                            && (!federated
-                                || (self.bridge_directory_allowed()
-                                    && self.bridge_generation.load(Ordering::SeqCst) == bridge))
-                    })
-                    .await?;
-                if !current()
-                    || !channel.io_admitted()
-                    || (federated
-                        && (!self.bridge_directory_allowed()
-                            || self.bridge_generation.load(Ordering::SeqCst) != bridge))
-                {
-                    return Err(SessionError::UnexpectedMessage);
-                }
-                let outer = outer.ok_or(SessionError::NoProgress)?;
-                transfer.relay_custody = Some((opaque.mailbox_id(), outer));
-            }
-            transfer.opaque = None;
-            transfer.phase = match transfer.phase {
-                FilePhase::RelayManifestLegacy if self.bridge_directory_allowed() => {
-                    FilePhase::RelayManifestFederated
-                }
-                FilePhase::RelayManifestLegacy | FilePhase::RelayManifestFederated => {
-                    if file.transfer_mode.is_encrypted() {
-                        FilePhase::RelayChunksLegacy
-                    } else {
-                        transfer.channel.take();
-                        FilePhase::RelayPlainBytes
-                    }
-                }
-                FilePhase::RelayChunksLegacy if self.bridge_directory_allowed() => {
-                    FilePhase::RelayChunksFederated
-                }
-                FilePhase::RelayChunksLegacy | FilePhase::RelayChunksFederated => {
-                    FilePhase::RelayCustody
-                }
-                _ => return Err(SessionError::UnexpectedMessage),
-            };
-        }
-        Ok(false)
-    }
-
-    async fn upload_plain_relay(
-        &self,
-        channel: &mut crate::transport::SecureChannel<tokio::net::TcpStream>,
-        file: &super::delivery_store::FileCard,
-        destination: &super::delivery_store::FileDestination,
-        current: impl Fn() -> bool + Send,
-    ) -> Result<(), SessionError> {
-        use super::session::raw_file;
-        use mesh_talk_protocol::plain_custody::Frame;
-        let offer = self
-            .received_files
-            .lock()
-            .expect("received files lock")
-            .entry(file.id)?
-            .ok_or(SessionError::ResourceUnavailable)?;
-        let manifest = super::files::validated_manifest(&offer.plaintext)
-            .filter(|manifest| {
-                manifest.uses_verified_ranges() && manifest.file_conv() == file.file_conversation
-            })
-            .ok_or(SessionError::ResourceUnavailable)?;
-        if !current() {
-            return Err(SessionError::ResourceUnavailable);
-        }
-        let grant = raw_file::custody_grant(
-            (&self.identity, &self.account),
-            destination.binding.device.clone(),
-            channel.peer_identity().clone(),
-            file.file_conversation,
-            &offer.plaintext,
-            file.wall_clock,
-        )?;
-        let source = self
-            .load_raw_source(&manifest)
-            .map_err(|error| SessionError::Transport(error.into()))?;
-        match raw_file::request_custody(channel, &Frame::Reserve(Box::new(grant))).await? {
-            Frame::Held if current() => Ok(()),
-            Frame::Admitted => {
-                let held =
-                    raw_file::send_from_file(channel, &manifest, &source, false, current, |_| {})
-                        .await?;
-                held.then_some(()).ok_or(SessionError::NoProgress)
-            }
-            Frame::Unavailable => {
-                self.record_attachment_relay_notice(
-                    file.file_conversation,
-                    super::AttachmentRelayNotice::PlainCustodyUnavailable,
-                );
-                Err(SessionError::ResourceUnavailable)
-            }
-            _ => Err(SessionError::ResourceUnavailable),
-        }
-    }
-
-    /// A separate short probe preserves already admitted sync channels when an
-    /// older relay has no capacity preview. The write-side checks remain authoritative.
-    pub(super) async fn encrypted_relay_backpressured(
-        &self,
-        relay: &crate::discovery::PeerRecord,
-        file: ConversationId,
-    ) -> bool {
-        use mesh_talk_protocol::mailbox::capacity::{FileCapacity, file_capacity_request};
-        let manifest = self.files.lock().expect("files lock").manifest(file);
-        let Ok(Some(manifest)) = manifest else {
-            return false;
-        };
-        // The relay needs a capacity class, while the encrypted manifest
-        // remains the owner of the exact length.
-        const CAPACITY_BUCKET: u64 = 16 * 1024 * 1024;
-        let estimated_bytes = super::files::estimated_signed_attachment_storage(
-            manifest.size(),
-            u64::from(manifest.chunk_count()),
-        )
-        .div_ceil(CAPACITY_BUCKET)
-        .saturating_mul(CAPACITY_BUCKET);
-        let answer = tokio::time::timeout(std::time::Duration::from_secs(2), async {
-            let mut channel = self.privacy_dial(relay.addr, &relay.public).await.ok()?;
-            channel
-                .send(&file_capacity_request(estimated_bytes))
-                .await
-                .ok()?;
-            FileCapacity::decode(&channel.recv().await.ok()?)
-        })
-        .await
-        .ok()
-        .flatten();
-        if answer == Some(FileCapacity::Unavailable) {
-            self.record_attachment_relay_notice(
-                file,
-                super::AttachmentRelayNotice::CapacityUnavailable,
-            );
-            return true;
-        }
-        false
-    }
-
-    async fn request_file_manifest_with_reception(
-        self: &Arc<Self>,
-        channel: &mut crate::transport::SecureChannel<tokio::net::TcpStream>,
-        store: &std::sync::Mutex<super::privacy_sync::GuardedSyncStore<'_>>,
-        conversation: ConversationId,
-    ) -> Result<(), SessionError> {
-        let reception = self
-            .request_reception_scope(store, channel)
-            .ok_or(SessionError::UnexpectedMessage)?;
-        let result = super::session::request_round_paged(channel, store, conversation).await;
-        self.dispatch_received_sync_work(store);
-        drop(reception);
-        result.map(|_| ())
-    }
-
-    fn file_route_candidates(
-        &self,
-        file: &super::delivery_store::FileCard,
-        destination: &super::delivery_store::FileDestination,
-        direct: bool,
-    ) -> Vec<(bool, crate::discovery::PeerRecord)> {
-        let binding = &destination.binding;
-        let mut candidates = Vec::new();
-        if direct
-            && let Some(peer) = self
-                .routing_peer(&binding.device.user_id())
-                .filter(|peer| peer.public == binding.device && peer.account_id == binding.account)
-        {
-            candidates.push((false, peer));
-        }
-        if self.file_relay_custody_current(file, destination) {
-            let relays = {
-                let roster = self.roster.lock().expect("roster lock not poisoned");
-                self.post_office_candidates_for(&roster, &binding.device)
-            };
-            candidates.extend(
-                relays
-                    .into_iter()
-                    .filter(|peer| self.relay_send_allowed(&peer.public))
-                    .map(|peer| (true, peer)),
-            );
-        }
-        candidates
-    }
-
-    async fn file_route_backpressured(
-        &self,
-        file: &super::delivery_store::FileCard,
-        relay: bool,
-        peer: &crate::discovery::PeerRecord,
-        has_alternative: bool,
-    ) -> bool {
-        // A preview only affects route selection. The selected relay always
-        // applies the authoritative capacity check of its payload protocol.
-        has_alternative
-            && relay
-            && file.transfer_mode.is_encrypted()
-            && self
-                .encrypted_relay_backpressured(peer, file.file_conversation)
-                .await
-    }
-
-    async fn retry_file_destination_inner(
-        self: &Arc<Self>,
-        file: &super::delivery_store::FileCard,
-        destination: &super::delivery_store::FileDestination,
-        direct: bool,
-    ) -> bool {
-        let binding = &destination.binding;
-        let current = || self.file_destination_current(file, destination);
-        if !current() {
-            return false;
-        }
-        match self.recipient_completed_file(file, destination) {
-            Ok(true) => return true,
-            Ok(false) => {}
-            Err(error) => {
-                log::warn!("file completion observation deferred: {error}");
-                return false;
-            }
-        }
-        let manifest_conv =
-            super::conversation::dm_conversation_id(&self.identity.public(), &binding.device);
-        let candidates = self.file_route_candidates(file, destination, direct);
-        let candidate_count = candidates.len();
-        for (index, (relay, peer)) in candidates.into_iter().enumerate() {
-            if (relay && !self.relay_send_allowed(&peer.public))
-                || (!relay && (peer.public != binding.device || peer.account_id != binding.account))
-            {
-                continue;
-            }
-            if self
-                .file_route_backpressured(file, relay, &peer, index + 1 < candidate_count)
-                .await
-            {
-                continue;
-            }
-            #[cfg(test)]
-            let phase = std::sync::atomic::AtomicU8::new(0);
-            let timeout = match file.transfer_mode {
-                crate::file::TransferMode::PlainTcp => FILE_PLAIN_FLUSH_TURN,
-                crate::file::TransferMode::Raw => {
-                    super::session::raw_file::legacy_exchange_timeout(file.chunk_count)
-                }
-                crate::file::TransferMode::Encrypted => FILE_EXCHANGE_TIMEOUT,
-            };
-            let outcome = tokio::time::timeout(timeout, async {
-                let Ok(mut channel) = self.privacy_dial(peer.addr, &peer.public).await else {
-                    return false;
-                };
-                #[cfg(test)]
-                phase.store(1, std::sync::atomic::Ordering::Relaxed);
-                if !current()
-                    || (relay && !self.relay_send_allowed(&peer.public))
-                    || channel
-                        .peer_announcement()
-                        .is_some_and(|proof| proof.account_id() != peer.account_id)
-                {
-                    return false;
-                }
-                if relay {
-                    // Reuse the retained worker's guarded publication state
-                    // machine so refusal/cancellation/relay-role changes are
-                    // rechecked on every opaque payload page in immediate sends.
-                    let mut transfer = FileTransfer::new(file.clone(), destination.clone());
-                    transfer.route = Some((true, peer.clone()));
-                    transfer.channel = Some(channel);
-                    transfer.phase = FilePhase::RelayManifestLegacy;
-                    #[cfg(test)]
-                    phase.store(6, std::sync::atomic::Ordering::Relaxed);
-                    while !matches!(transfer.phase, FilePhase::RelayHeld) {
-                        if self
-                            .advance_relay_file_transfer(&mut transfer)
-                            .await
-                            .is_err()
-                        {
-                            return false;
-                        }
-                    }
-                    #[cfg(test)]
-                    phase.store(7, std::sync::atomic::Ordering::Relaxed);
-                    return file.transfer_mode.is_encrypted()
-                        && self.file_relay_custody_current(file, destination);
-                }
-                let store = self.sync_store(channel.peer_identity());
-                // Publish the manifest first so private recipients/relays can
-                // durably reconstruct chunk scope before any chunk disclosure.
-                if self
-                    .request_file_manifest_with_reception(&mut channel, &store, manifest_conv)
-                    .await
-                    .is_err()
-                {
-                    return false;
-                }
-                if !current() || (relay && !self.relay_send_allowed(&peer.public)) {
-                    return false;
-                }
-                if !relay {
-                    if self
-                        .offer_file_message_identity(&mut channel, binding.event_id)
-                        .await
-                        .is_err()
-                    {
-                        drop(channel);
-                        let Ok(reconnected) = self.privacy_dial(peer.addr, &peer.public).await
-                        else {
-                            return false;
-                        };
-                        channel = reconnected;
-                    }
-                    let headers = match self.sticker_chunk_proof(file.file_conversation) {
-                        Ok(headers) => headers,
-                        Err(error) => {
-                            log::warn!("sticker proof lookup deferred: {error}");
-                            return false;
-                        }
-                    };
-                    if let Some(headers) = headers {
-                        match super::session::request_sticker_file_consent(
-                            &mut channel,
-                            file.file_conversation,
-                            binding.event_id,
-                            headers,
-                        )
-                        .await
-                        {
-                            Ok(Some(control)) => {
-                                let _ = self.accept_file_consent_event(&control, &binding.device);
-                            }
-                            Ok(None) => {}
-                            Err(_) => {
-                                drop(channel);
-                                let Ok(reconnected) =
-                                    self.privacy_dial(peer.addr, &peer.public).await
-                                else {
-                                    return false;
-                                };
-                                channel = reconnected;
-                            }
-                        }
-                    }
-                    match self
-                        .query_file_consent(
-                            &mut channel,
-                            &peer.public,
-                            file.id,
-                            file.file_conversation,
-                            binding.event_id,
-                        )
-                        .await
-                    {
-                        Ok(reply) => {
-                            if reply.status != crate::eventlog::sync::FileConsentStatus::Accepted {
-                                return false;
-                            }
-                        }
-                        Err(_) if super::session::file_requires_range(file.chunk_count) => {
-                            return false;
-                        }
-                        Err(_) => {
-                            // Reconnect before speaking the original chunk protocol.
-                            drop(channel);
-                            let Ok(reconnected) = self.privacy_dial(peer.addr, &peer.public).await
-                            else {
-                                return false;
-                            };
-                            channel = reconnected;
-                            if self
-                                .request_file_manifest_with_reception(
-                                    &mut channel,
-                                    &store,
-                                    manifest_conv,
-                                )
-                                .await
-                                .is_err()
-                            {
-                                return false;
-                            }
-                        }
-                    }
-                }
-                if !file.transfer_mode.is_encrypted() {
-                    return self
-                        .send_raw_file_turn(&mut channel, file, destination, false)
-                        .await
-                        .unwrap_or(false);
-                }
-                let Some(final_chunk) = file.final_chunk else {
-                    return false;
-                };
-                // A target may have verified/saved the file and reclaimed chunks
-                // while its early card receipt was already in flight.
-                if !relay && !super::session::file_requires_range(file.chunk_count) {
-                    #[cfg(test)]
-                    phase.store(2, std::sync::atomic::Ordering::Relaxed);
-                    match super::session::request_durable_have(
-                        &mut channel,
-                        file.file_conversation,
-                        final_chunk,
-                    )
-                    .await
-                    {
-                        Ok(true) => return current(),
-                        Ok(false) => {}
-                        Err(_) => {
-                            #[cfg(test)]
-                            phase.store(3, std::sync::atomic::Ordering::Relaxed);
-                            // Legacy endpoints may close on the optional probe.
-                            // Reconnect and preserve manifest-first ordinary transfer.
-                            drop(channel);
-                            let Ok(reconnected) = self.privacy_dial(peer.addr, &peer.public).await
-                            else {
-                                return false;
-                            };
-                            channel = reconnected;
-                            if !current()
-                                || channel
-                                    .peer_announcement()
-                                    .is_some_and(|proof| proof.account_id() != peer.account_id)
-                            {
-                                return false;
-                            }
-                            if self
-                                .request_file_manifest_with_reception(
-                                    &mut channel,
-                                    &store,
-                                    manifest_conv,
-                                )
-                                .await
-                                .is_err()
-                            {
-                                return false;
-                            }
-                        }
-                    }
-                }
-                #[cfg(test)]
-                phase.store(4, std::sync::atomic::Ordering::Relaxed);
-                if super::session::file_requires_range(file.chunk_count) {
-                    if !matches!(
-                        super::session::request_large_file_turn(
-                            &mut channel,
-                            &store,
-                            file.file_conversation,
-                            Some(final_chunk),
-                        )
-                        .await,
-                        Ok(true)
-                    ) {
-                        return false;
-                    }
-                    return current() && (!relay || self.relay_send_allowed(&peer.public));
-                } else if super::session::request_file_round_paged(
-                    &mut channel,
-                    &store,
-                    file.file_conversation,
-                )
-                .await
-                .is_err()
-                {
-                    return false;
-                }
-                #[cfg(test)]
-                phase.store(5, std::sync::atomic::Ordering::Relaxed);
-                let held = super::session::request_durable_have(
-                    &mut channel,
-                    file.file_conversation,
-                    final_chunk,
-                )
-                .await
-                .unwrap_or(false);
-                held && current() && (!relay || self.relay_send_allowed(&peer.public))
-            })
-            .await;
-            #[cfg(test)]
-            if !matches!(outcome, Ok(true)) {
-                let stage = [
-                    "dial",
-                    "manifest",
-                    "initial-custody",
-                    "legacy-reconnect",
-                    "chunks",
-                    "final-custody",
-                    "relay-chunks",
-                    "relay-custody",
-                ][phase.load(std::sync::atomic::Ordering::Relaxed) as usize];
-                eprintln!(
-                    "file-attempt failure stage={stage} timeout={} relay={relay}",
-                    outcome.is_err()
-                );
-            }
-            let held = outcome.unwrap_or(false);
-            if held {
-                return !relay;
-            }
-        }
-        false
-    }
-
-    pub(in crate::node) async fn flush_file_delivery(self: &Arc<Self>, id: EventId) {
-        let file = {
-            let mut store = self.delivery.lock().expect("delivery lock not poisoned");
-            if let Err(error) = self.recover_delivery(&mut store) {
-                log::warn!("delivery recovery deferred: {error}");
-                return;
-            }
-            store.file_card(id).cloned()
-        };
-        let Some(file) = file else {
-            return;
-        };
-        for destination in &file.destinations {
-            if destination.active
-                && self.retry_file_destination(&file, destination).await
-                && self
-                    .retire_delivered_file(file.id, destination.binding.event_id)
-                    .is_ok()
-            {
-                self.outgoing_file_acks
-                    .lock()
-                    .expect("outgoing file progress lock not poisoned")
-                    .remove(&(file.id, destination.binding.event_id));
-            }
-        }
     }
 }
 
@@ -6240,6 +4559,7 @@ mod diagnostic_tests {
                 key,
                 std::collections::HashMap::from([(key, transfer)]),
                 super::FileStepCompletion {
+                    observed_files: None,
                     token,
                     routes: routes.clone(),
                     outcome: super::FileStepOutcome::Failed,
@@ -6346,6 +4666,193 @@ mod diagnostic_tests {
         assert_eq!(owners.current[&key].task.id(), replacement_id);
         assert_eq!(owners.current[&key].routes.policy_generation, 2);
         tasks.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn first_send_interrupts_only_the_matching_background_owner() {
+        use super::super::test_support::node_with_files;
+        use crate::discovery::Announce;
+        use crate::identity::{account::Account, device::DeviceIdentity};
+        let dir = tempfile::tempdir().unwrap();
+        let peer = DeviceIdentity::generate();
+        let proof = Announce::new_with_account(&peer, &Account::generate(), "Peer", 9);
+        let (node, _, _) = node_with_files(
+            dir.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &proof,
+        );
+        let mut owners = super::ControlTaskOwners::default();
+        let mut jobs = tokio::task::JoinSet::new();
+        let old = super::ControlWork::Destination(crate::eventlog::EventId::new([1; 32]));
+        let other = super::ControlWork::Destination(crate::eventlog::EventId::new([2; 32]));
+        for (key, device) in [
+            (old.clone(), peer.public()),
+            (other.clone(), DeviceIdentity::generate().public()),
+        ] {
+            owners
+                .insert(
+                    key,
+                    node.control_routes(&device),
+                    jobs.spawn(std::future::pending::<()>()),
+                )
+                .trigger = Some(super::SendTrigger::RelayRecovery);
+        }
+        node.yield_recovery_for_send(&mut owners, &peer.public());
+        assert!(!owners.current.contains_key(&old));
+        assert!(owners.current.contains_key(&other));
+        let aborted = jobs.join_next_with_id().await.unwrap().unwrap_err();
+        assert!(aborted.is_cancelled());
+        assert!(owners.finished(aborted.id()).is_none());
+        jobs.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn immediate_flush_returns_busy_payload_to_worker_once() {
+        use super::super::test_support::node_with_files;
+        use super::SendTrigger;
+        use crate::discovery::Announce;
+        use crate::identity::{account::Account, device::DeviceIdentity};
+
+        let dir = tempfile::tempdir().unwrap();
+        let peer = DeviceIdentity::generate();
+        let account = Account::generate();
+        let proof = Announce::new_with_account(&peer, &account, "Peer", 9);
+        let (node, _, _) = node_with_files(
+            dir.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &proof,
+        );
+        let occupied: Vec<_> = (0..4)
+            .map(|_| node.sessions.peer_socket(&peer.public(), false).unwrap())
+            .collect();
+        let id = node
+            .enqueue_to_account(&account.account_id(), b"busy", None)
+            .await
+            .unwrap();
+        let event = node
+            .delivery
+            .lock()
+            .unwrap()
+            .message(id)
+            .unwrap()
+            .destinations[0]
+            .event
+            .id;
+        node.flush_delivery(id).await;
+        node.flush_delivery(id).await;
+        drop(occupied);
+        let mut store = node.delivery.lock().unwrap();
+        assert!(!store.has_first_attempt(id));
+        let next = store.next_ready_destination(None, super::super::node::now_millis());
+        assert_eq!(
+            next.map(|(logical, dest, trigger)| (logical, dest.event_id, trigger)),
+            Some((id, event, SendTrigger::RetryPayload))
+        );
+        assert!(store.claim_destination(event, SendTrigger::RetryPayload));
+        assert!(
+            store
+                .next_ready_destination(None, super::super::node::now_millis())
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn claimed_destination_more_returns_exact_event_to_admission() {
+        use super::super::test_support::node_with_files;
+        use super::{ControlCompletion, ControlWork, Reconciliation, SendTrigger};
+        use crate::discovery::Announce;
+        use crate::identity::{account::Account, device::DeviceIdentity};
+
+        let dir = tempfile::tempdir().unwrap();
+        let peer = DeviceIdentity::generate();
+        let account = Account::generate();
+        let proof = Announce::new_with_account(&peer, &account, "Peer", 9);
+        let (node, _, _) = node_with_files(
+            dir.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &proof,
+        );
+        let id = node
+            .enqueue_to_account(&account.account_id(), b"paged", None)
+            .await
+            .unwrap();
+        let event = node
+            .delivery
+            .lock()
+            .unwrap()
+            .message(id)
+            .unwrap()
+            .destinations[0]
+            .event
+            .id;
+        let mut owners = super::ControlTaskOwners::default();
+        let mut jobs = tokio::task::JoinSet::new();
+        let mut retries = super::ControlRetries::default();
+        let mut diagnostic = super::DeliveryDiagnosticThrottle::default();
+        use SendTrigger::{Accepted, ContinuePayload, ContinueReceipt, RetryPayload};
+        for (trigger, progress, fresh_hold, expected) in [
+            (
+                Accepted,
+                Reconciliation::PeerBusy,
+                false,
+                Some(RetryPayload),
+            ),
+            (RetryPayload, Reconciliation::PeerBusy, false, None),
+            (Accepted, Reconciliation::More, false, Some(ContinuePayload)),
+            (
+                ContinuePayload,
+                Reconciliation::More,
+                true,
+                Some(ContinueReceipt),
+            ),
+            (ContinueReceipt, Reconciliation::More, false, None),
+        ] {
+            if trigger == Accepted && progress == Reconciliation::More {
+                node.delivery
+                    .lock()
+                    .unwrap()
+                    .restore_interrupted_destination(event, Accepted);
+            }
+            assert!(
+                node.delivery
+                    .lock()
+                    .unwrap()
+                    .claim_destination(event, trigger)
+            );
+            let key = ControlWork::Destination(event);
+            let owner = key.clone();
+            let task = jobs.spawn(async move {
+                let mut result = ControlCompletion::exchange(owner, progress);
+                result.fresh_hold = fresh_hold;
+                result
+            });
+            owners
+                .insert(key, node.control_routes(&peer.public()), task)
+                .trigger = Some(trigger);
+            assert!(
+                node.finish_delivery_control(
+                    jobs.join_next_with_id().await,
+                    &mut owners,
+                    &mut retries,
+                    &mut diagnostic
+                )
+                .await
+            );
+            let next = node
+                .delivery
+                .lock()
+                .unwrap()
+                .next_ready_destination(None, super::super::node::now_millis());
+            assert_eq!(
+                next.map(|(logical, dest, trigger)| (logical, dest.event_id, trigger)),
+                expected.map(|trigger| (id, event, trigger))
+            );
+        }
+        assert_eq!(ContinuePayload.continuation(false), None);
+        assert_eq!(SendTrigger::RelayRecovery.continuation(true), None);
     }
 
     #[tokio::test]
@@ -6587,6 +5094,113 @@ mod diagnostic_tests {
         let _ = server.await;
     }
     #[tokio::test]
+    async fn delivery_pull_local_socket_pressure_keeps_relay_eligible_until_remote_failure() {
+        use crate::discovery::Announce;
+        use crate::identity::{account::Account, device::DeviceIdentity};
+        use std::time::Duration;
+        let dir = tempfile::tempdir().unwrap();
+        let peer = Announce::new_with_account(
+            &DeviceIdentity::generate(),
+            &Account::generate(),
+            "Peer",
+            9,
+        );
+        let (node, _, _) = super::super::test_support::node_with_files(
+            dir.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &peer,
+        );
+        node.replace_verified_dm_pull_peers(vec![peer.user_id.clone()]);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let identity = DeviceIdentity::generate();
+        let relay = Announce::new_post_office(&identity, "Relay", addr.port());
+        node.roster
+            .lock()
+            .unwrap()
+            .update(&relay, addr.ip(), &node.user_id());
+        let public = relay.public();
+        let dm =
+            super::super::conversation::dm_conversation_id(&node.identity.public(), &peer.public());
+        let receipts = super::super::delivery_receipt::delivery_conversation_id(
+            &node.identity.public(),
+            &peer.public(),
+        );
+        let pull = || node.pull_delivery_scope(&peer, dm, Some(receipts));
+        let mut permits = Vec::new();
+        while let Ok(permit) = node.sessions.peer_socket(&public, true) {
+            permits.push(permit);
+        }
+        assert!(!permits.is_empty());
+        assert_eq!(pull().await, super::Reconciliation::Deferred);
+        assert!(node.relay_retry_due(&public));
+        let id = node
+            .enqueue_to_account(&peer.account_id().unwrap(), b"pending", None)
+            .await
+            .unwrap();
+        let destination = node
+            .delivery
+            .lock()
+            .unwrap()
+            .message(id)
+            .unwrap()
+            .destinations[0]
+            .clone();
+        assert!(node.delivery_destination_allowed(&destination));
+        assert!(!node.replicate_delivery_destination(&destination).await);
+        assert!(node.relay_retry_due(&public));
+        assert!(
+            node.delivery
+                .lock()
+                .unwrap()
+                .contains_work_event(destination.event.id)
+        );
+        drop(permits);
+
+        // A change of local policy while the relay is replying retires the
+        // old channel. It must not penalize this relay for the next message.
+        let (held, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(node.replicate_delivery_destination(&destination), async {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut channel = crate::transport::SecureChannel::accept(stream, &identity)
+                    .await
+                    .unwrap();
+                channel.recv().await.unwrap();
+                node.privacy
+                    .generation
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                channel.send(b"obsolete reply").await.unwrap();
+            })
+        })
+        .await
+        .unwrap();
+        assert!(!held);
+        assert!(
+            node.relay_retry_due(&public),
+            "local policy retired the channel"
+        );
+        assert!(
+            node.delivery
+                .lock()
+                .unwrap()
+                .contains_work_event(destination.event.id)
+        );
+
+        // The next attempt reaches the real socket immediately. An EOF during
+        // authentication, unlike local pressure, must cool down the relay.
+        let (outcome, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(pull(), async {
+                drop(listener.accept().await.unwrap());
+            })
+        })
+        .await
+        .unwrap();
+        assert_eq!(outcome, super::Reconciliation::Deferred);
+        assert!(!node.relay_retry_due(&public));
+    }
+
+    #[tokio::test]
     async fn bounded_relay_batches_eventually_visit_a_healthy_tail_after_four_failures() {
         use crate::discovery::Announce;
         use crate::identity::{account::Account, device::DeviceIdentity};
@@ -6652,6 +5266,9 @@ mod diagnostic_tests {
         );
         for error in [
             crate::node::session::SessionError::ResourceUnavailable,
+            crate::node::session::SessionError::Transport(
+                crate::transport::TransportError::AdmissionDenied,
+            ),
             crate::node::session::SessionError::Store(crate::eventlog::LogError::StaleCursor),
             crate::node::session::SessionError::Transport(crate::transport::TransportError::Noise(
                 "TCP connection capacity busy".into(),
@@ -6677,6 +5294,41 @@ mod diagnostic_tests {
             node.post_office_candidates(&node.roster.lock().unwrap())[0].public,
             fastest.public
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn relay_custody_preserves_only_an_inflight_origin_for_a_bounded_turn() {
+        use std::time::Duration;
+        use tokio::time::{Instant, sleep};
+        let ms = Duration::from_millis;
+        for (origin, cost, delay, expected) in [
+            (Some(1), None, 200, 200),
+            (Some(1), Some(ms(1800)), 1_500, 1_500),
+            (Some(1), None, 10_000, 760),
+            (Some(1), Some(ms(40)), 10_000, 760),
+            (Some(1), Some(ms(10_000)), 10_000, 3010),
+            (Some(0), Some(ms(1800)), 10_000, 10),
+            (None, None, 10_000, 10),
+        ] {
+            let start = Instant::now();
+            let calls = std::sync::atomic::AtomicUsize::new(0);
+            let counter = &calls;
+            let attempts = [10, delay, 1].into_iter().map(|n| async move {
+                counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                sleep(ms(n)).await;
+                true
+            });
+            assert!(super::race_custody(attempts, origin, cost).await);
+            assert_eq!(start.elapsed(), ms(expected));
+            assert_eq!(
+                calls.into_inner(),
+                2,
+                "never start a third relay after custody"
+            );
+        }
+        let attempts = [false, false, true].into_iter().map(std::future::ready);
+        assert!(super::race_custody(attempts, Some(1), None).await);
+        assert!(!super::race_custody([std::future::ready(false)].into_iter(), None, None).await);
     }
 
     #[tokio::test]
@@ -6720,6 +5372,22 @@ mod diagnostic_tests {
             roster.set_directory_origin_hops(&peer.user_id, addr, 1, Some(hops));
         }
 
+        let recipient = roster.get(&peer.user_id).unwrap();
+        let mut batch = node.post_office_candidates_for(&roster, &peer.public());
+        batch.reverse();
+        let mut other = batch[0].clone();
+        other.addr = "127.0.0.1:5003".parse().unwrap();
+        other.public = DeviceIdentity::generate().public();
+        batch.insert(1, other);
+        let now = std::time::Instant::now();
+        assert_eq!(
+            super::upload_origin(recipient, &mut batch, now + Duration::from_secs(20)),
+            None
+        );
+        assert_eq!(batch[2].public, near.public());
+        assert_eq!(super::upload_origin(recipient, &mut batch, now), Some(1));
+        assert_eq!(batch[0].public, far.public());
+        assert_eq!(batch[1].public, near.public());
         let first = || {
             node.post_office_candidates_for(&roster, &peer.public())[0]
                 .public
@@ -6920,10 +5588,10 @@ mod diagnostic_tests {
                     "unrelated wake retried a failed route before its deadline"
                 );
             }
-            // Eight transfers share fewer socket slots. Drain both bounded
-            // batches before judging failed work, including first admissions.
-            for _ in 0..2 {
+            // Drain exactly one window of admitted work at the socket cap.
+            for _ in 0..super::MAX_FILE_TRANSFERS.div_ceil(super::MAX_FILE_SOCKETS) {
                 scheduler.advance(&node);
+                assert!(scheduler.running_sockets.len() <= super::MAX_FILE_SOCKETS);
                 while let Some(result) = scheduler.workers.join_next().await {
                     scheduler.finish_at(&node, result, &mut diagnostics, now);
                 }
@@ -6938,6 +5606,107 @@ mod diagnostic_tests {
             9,
             "cooling destinations must not starve the ninth durable destination"
         );
+        let reads = || {
+            node.file_consent
+                .lock()
+                .unwrap()
+                .remote_decision_reads
+                .get()
+        };
+        assert_eq!(scheduler.parked.len(), 9);
+        assert!(scheduler.parked.values().all(|p| p.candidate_cursor == 0));
+        let before = reads();
+        for _ in 0..64 {
+            let scan = scheduler.scan_at(&node, now);
+            let (files, cursor) = scan.read(&node.delivery.lock().unwrap());
+            assert_eq!(files.len(), super::MAX_FILE_TRANSFERS);
+            scheduler.admit_at(&node, files, cursor, now);
+            assert!(scheduler.transfers.is_empty());
+        }
+        assert_eq!(
+            reads() - before,
+            0,
+            "unchanged failure cooldown must not reread consent"
+        );
+        let scan = scheduler.scan_at(&node, now);
+        let (page, cursor) = scan.read(&node.delivery.lock().unwrap());
+        let (file, destination) = page[0].clone();
+        let key = (file.id, destination.binding.event_id);
+        // Even unrelated file changes invalidate the scheduling observation
+        // once. They cannot slide the original retry deadline.
+        let deadline = scheduler
+            .retries
+            .remaining(&key, &scheduler.parked[&key].routes, now)
+            .unwrap();
+        node.note_file_progress_change();
+        let before = reads();
+        for _ in 0..3 {
+            scheduler.admit_at(
+                &node,
+                vec![(file.clone(), destination.clone())],
+                cursor,
+                now,
+            );
+        }
+        assert_eq!(reads() - before, 1);
+        assert!(scheduler.transfers.is_empty());
+        assert_eq!(
+            scheduler
+                .retries
+                .remaining(&key, &scheduler.parked[&key].routes, now),
+            Some(deadline)
+        );
+        let before = reads();
+        scheduler.admit_at(
+            &node,
+            vec![(file.clone(), destination.clone())],
+            cursor,
+            now + deadline,
+        );
+        assert_eq!(reads() - before, 1);
+        assert!(scheduler.transfers.remove(&key).is_some());
+
+        let (file, destination) = page[1].clone();
+        let key = (file.id, destination.binding.event_id);
+        node.record_outgoing_file_consent(
+            key.0,
+            key.1,
+            crate::eventlog::sync::FileConsentStatus::Declined,
+        )
+        .unwrap();
+        let before = reads();
+        scheduler.admit_at(
+            &node,
+            vec![(file.clone(), destination.clone())],
+            cursor,
+            now,
+        );
+        assert_eq!(reads() - before, 1);
+        assert!(!node.file_dispatch_consent_allows(&file, &destination));
+        assert!(!scheduler.parked.contains_key(&key));
+
+        // A live endpoint still preempts a cooldown even when the file
+        // generation and prior successful consent observation match.
+        let (file, destination) = page[2].clone();
+        let key = (file.id, destination.binding.event_id);
+        scheduler.admit_at(
+            &node,
+            vec![(file.clone(), destination.clone())],
+            cursor,
+            now,
+        );
+        assert_eq!(
+            scheduler.parked[&key].observed_files,
+            Some(*node.file_changes.borrow())
+        );
+        let before = reads();
+        node.roster
+            .lock()
+            .unwrap()
+            .update(&proof, "127.0.0.1".parse().unwrap(), &node.user_id());
+        scheduler.admit_at(&node, vec![(file, destination)], cursor, now);
+        assert_eq!(reads() - before, 1);
+        assert!(scheduler.transfers.contains_key(&key));
         assert_eq!(node.delivery.lock().unwrap().file_cards().count(), 9);
     }
 
@@ -7056,7 +5825,10 @@ mod diagnostic_tests {
         scheduler.scan(&node);
         assert!(scheduler.relay_cooldowns.is_empty());
         scheduler.admit(&node, vec![(card.clone(), destination.clone())], None);
-        assert_eq!(super::FILE_RETRY_ROUTE_READS.with(std::cell::Cell::get), 1);
+        assert!(scheduler.transfers.contains_key(&key));
+        // First admission has no retry routes to compare. The worker
+        // observes current routes when it actually takes a socket slot.
+        assert_eq!(super::FILE_RETRY_ROUTE_READS.with(std::cell::Cell::get), 0);
         for _ in 0..4 {
             scheduler.admit(&node, vec![(card.clone(), destination.clone())], None);
         }
@@ -7065,7 +5837,7 @@ mod diagnostic_tests {
         for _ in 0..4 {
             scheduler.admit(&node, vec![(card.clone(), destination.clone())], None);
         }
-        assert_eq!(super::FILE_RETRY_ROUTE_READS.with(std::cell::Cell::get), 1);
+        assert_eq!(super::FILE_RETRY_ROUTE_READS.with(std::cell::Cell::get), 0);
         assert!(scheduler.transfers.is_empty());
         scheduler.running_sockets.remove(&key);
 
@@ -7183,7 +5955,7 @@ mod diagnostic_tests {
             scheduler.scan(&node);
             super::FILE_RETRY_ROUTE_READS.with(|reads| reads.set(0));
             scheduler.admit(&node, vec![(card.clone(), destination.clone())], None);
-            assert_eq!(super::FILE_RETRY_ROUTE_READS.with(std::cell::Cell::get), 1);
+            assert_eq!(super::FILE_RETRY_ROUTE_READS.with(std::cell::Cell::get), 0);
             assert!(scheduler.transfers.is_empty());
         }
     }
@@ -7229,6 +6001,91 @@ mod diagnostic_tests {
     }
 
     #[tokio::test]
+    async fn file_scheduler_continuation_rechecks_changed_inputs_and_live_refusal() {
+        use super::super::test_support::node_with_files;
+        use crate::discovery::Announce;
+        use crate::identity::{account::Account, device::DeviceIdentity};
+        let source = tempfile::tempdir().unwrap();
+        let account = Account::generate();
+        let proof = Announce::new_with_account(&DeviceIdentity::generate(), &account, "Bob", 9);
+        let (node, _, _) = node_with_files(
+            source.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &proof,
+        );
+        let path = source.path().join("continuation.bin");
+        std::fs::write(&path, b"continued transfer").unwrap();
+        let (id, _) = node
+            .enqueue_file_to_account(&account.account_id(), &path, crate::file::FileKind::File)
+            .await
+            .unwrap();
+        let card = node.delivery.lock().unwrap().file_card(id).unwrap().clone();
+        let destination = card.destinations[0].clone();
+        let key = (id, destination.binding.event_id);
+        let mut scheduler = super::FileDeliveryScheduler::default();
+        let mut diagnostic = super::DeliveryDiagnosticThrottle::default();
+        let now = std::time::Instant::now();
+        let files = *node.file_changes.borrow();
+        let mut transfer = super::FileTransfer::new(card.clone(), destination.clone());
+        let (routes, reused) = scheduler.step_routes(&node, key, &transfer, files, now);
+        assert!(!reused && routes.custody);
+        transfer.phase = super::FilePhase::RelayChunksLegacy;
+        let reads = || {
+            node.file_consent
+                .lock()
+                .unwrap()
+                .remote_decision_reads
+                .get()
+        };
+        let before = reads();
+        for _ in 0..64 {
+            let token = scheduler
+                .retries
+                .reserve(key, routes.clone(), now)
+                .unwrap()
+                .0;
+            assert!(scheduler.finish_at(
+                &node,
+                Ok((
+                    key,
+                    std::collections::HashMap::from([(key, transfer)]),
+                    super::FileStepCompletion {
+                        observed_files: Some(files),
+                        token,
+                        routes: routes.clone(),
+                        outcome: super::FileStepOutcome::Clean(false),
+                    }
+                )),
+                &mut diagnostic,
+                now
+            ));
+            transfer = scheduler.transfers.remove(&key).unwrap();
+            let (step, reused) = scheduler.step_routes(&node, key, &transfer, files, now);
+            assert!(reused);
+            assert_eq!(step, routes);
+        }
+        assert_eq!(reads() - before, 0);
+        node.note_file_progress_change();
+        let changed = *node.file_changes.borrow();
+        assert!(!scheduler.step_routes(&node, key, &transfer, changed, now).1);
+        assert_eq!(reads() - before, 1);
+        node.roster.lock().unwrap().forget(&proof.public());
+        assert!(!scheduler.step_routes(&node, key, &transfer, files, now).1);
+        assert_eq!(reads() - before, 2);
+        node.record_outgoing_file_consent(
+            key.0,
+            key.1,
+            crate::eventlog::sync::FileConsentStatus::Declined,
+        )
+        .unwrap();
+        assert!(!node.file_relay_custody_current(&card, &destination));
+        let (refused, reused) =
+            scheduler.step_routes(&node, key, &transfer, *node.file_changes.borrow(), now);
+        assert!(!reused && !refused.custody);
+    }
+
+    #[tokio::test]
     async fn file_scheduler_preserves_candidates_and_clean_same_phase_boundaries() {
         use super::super::test_support::node_with_files;
         use crate::discovery::Announce;
@@ -7270,6 +6127,7 @@ mod diagnostic_tests {
                 key,
                 std::collections::HashMap::from([(key, transfer)]),
                 super::FileStepCompletion {
+                    observed_files: None,
                     token,
                     routes: routes.clone(),
                     outcome: super::FileStepOutcome::Failed,
@@ -7301,6 +6159,7 @@ mod diagnostic_tests {
                 key,
                 std::collections::HashMap::from([(key, transfer)]),
                 super::FileStepCompletion {
+                    observed_files: None,
                     token,
                     routes: routes.clone(),
                     outcome: super::FileStepOutcome::Clean(false),
@@ -7317,6 +6176,22 @@ mod diagnostic_tests {
             scheduler.retries.ready(&key, &routes, due),
             "clean same-phase chunks must continue immediately"
         );
+        assert!(
+            scheduler.retries.previously_failed(&key, &routes),
+            "an intermediate exchange must not erase repeated transfer failures"
+        );
+        let retry = scheduler
+            .retries
+            .reserve(key, routes.clone(), due)
+            .unwrap()
+            .0;
+        scheduler.retries.complete(&key, retry, false, due);
+        assert!(!scheduler.retries.ready(
+            &key,
+            &routes,
+            due + std::time::Duration::from_millis(1500)
+        ));
+        let due = due + std::time::Duration::from_secs(3);
         // A late result for an older route token cannot retire durable intent
         // or publish its stale continuation over the replacement owner.
         let stale = scheduler
@@ -7337,6 +6212,7 @@ mod diagnostic_tests {
                 key,
                 Default::default(),
                 super::FileStepCompletion {
+                    observed_files: None,
                     token: stale,
                     routes: routes.clone(),
                     outcome: super::FileStepOutcome::Clean(true),
@@ -7374,6 +6250,7 @@ mod diagnostic_tests {
                 key,
                 Default::default(),
                 super::FileStepCompletion {
+                    observed_files: None,
                     token,
                     routes: routes.clone(),
                     outcome: super::FileStepOutcome::Clean(true),
@@ -7401,6 +6278,7 @@ mod diagnostic_tests {
                 key,
                 Default::default(),
                 super::FileStepCompletion {
+                    observed_files: None,
                     token,
                     routes,
                     outcome: super::FileStepOutcome::Clean(true),
@@ -7458,6 +6336,7 @@ mod diagnostic_tests {
                 key,
                 Default::default(),
                 super::FileStepCompletion {
+                    observed_files: None,
                     token,
                     routes,
                     outcome: super::FileStepOutcome::Failed,
@@ -7542,6 +6421,7 @@ mod diagnostic_tests {
                     key,
                     std::collections::HashMap::from([(key, transfer)]),
                     super::FileStepCompletion {
+                        observed_files: None,
                         token,
                         routes,
                         outcome: super::FileStepOutcome::Failed,
@@ -8131,6 +7011,125 @@ mod bounded_sync_retry_tests {
     use super::*;
 
     #[tokio::test]
+    async fn live_payload_resumes_after_same_peer_capacity_returns() {
+        exercise_peer_capacity(false).await;
+    }
+
+    #[tokio::test]
+    async fn claimed_live_payload_recovers_after_peer_wait_expires_without_new_presence() {
+        exercise_peer_capacity(true).await;
+    }
+
+    async fn exercise_peer_capacity(expire_wait: bool) {
+        use super::super::{session_pool, test_support::node_with_files};
+        use crate::{
+            discovery::Announce,
+            identity::{account::Account, device::DeviceIdentity},
+        };
+        let source = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let alice = DeviceIdentity::generate();
+        let bob = DeviceIdentity::generate();
+        let alice_account = Account::generate();
+        let bob_account = Account::generate();
+        let ap = Announce::new_with_account(&alice, &alice_account, "Alice", 9);
+        let bp = Announce::new_with_account(
+            &bob,
+            &bob_account,
+            "Bob",
+            listener.local_addr().unwrap().port(),
+        );
+        let (sender, _, _) = node_with_files(source.path(), alice, alice_account, &bp);
+        let (recipient, mut incoming, _) = node_with_files(target.path(), bob, bob_account, &ap);
+        let logical = sender
+            .enqueue_to_account(&recipient.account_id(), b"return", None)
+            .await
+            .unwrap();
+        let destination = sender
+            .delivery
+            .lock()
+            .unwrap()
+            .message(logical)
+            .unwrap()
+            .destinations[0]
+            .clone();
+        let route = sender.routing_peer(&recipient.user_id()).unwrap();
+        let mut occupied = Vec::new();
+        while let Ok(slot) = sender.sessions.peer_socket(&route.public, false) {
+            occupied.push(slot);
+        }
+        assert_eq!(occupied.len(), 4);
+        if expire_wait {
+            // No new roster edge, office or verified background pull may rescue the send.
+            sender.roster.lock().unwrap().take_online_peers();
+            let (failed, mut attempts) = tokio::sync::mpsc::unbounded_channel();
+            *sender.account_client_test_hook.lock().unwrap() = Some(Arc::new(move |_, phase| {
+                if phase.starts_with("delivery_range_failed stage=dial") {
+                    let _ = failed.send(());
+                }
+            }));
+            let server = tokio::spawn(recipient.run_accept_loop(listener));
+            let worker = tokio::spawn(sender.clone().run_delivery_loop());
+            let limit = std::time::Duration::from_secs(7);
+            tokio::time::timeout(limit, async {
+                // Both the speculative receipt and the payload dial failed locally.
+                attempts.recv().await.unwrap();
+                attempts.recv().await.unwrap();
+            })
+            .await
+            .expect("both first-attempt scopes must encounter peer pressure");
+            assert!(!sender.delivery.lock().unwrap().has_first_attempt(logical));
+            drop(occupied);
+            let result = tokio::time::timeout(limit, incoming.recv()).await;
+            worker.abort();
+            server.abort();
+            let _ = tokio::join!(worker, server);
+            let received = result
+                .expect("released peer capacity must resume the exact payload")
+                .unwrap();
+            assert_eq!(received.message_id, Some(logical));
+            assert_eq!(received.text, b"return");
+            return;
+        }
+        let send = || {
+            sender.transfer_delivery_destination(
+                &route,
+                &destination,
+                destination.event.conversation_id,
+            )
+        };
+        assert!(
+            !send().await,
+            "maintenance must not wait behind a live send"
+        );
+        let live = session_pool::live_chat(send());
+        tokio::pin!(live);
+        assert!(futures_util::poll!(&mut live).is_pending());
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let channel = recipient.privacy_accept(stream).await.unwrap();
+            recipient.serve_connection(channel).await;
+        });
+        drop(occupied.pop());
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_secs(5), live)
+                .await
+                .unwrap()
+        );
+        assert!(
+            sender
+                .delivery
+                .lock()
+                .unwrap()
+                .contains_destination(logical, destination.event.id),
+            "remote storage alone cannot retire the pending message"
+        );
+        server.abort();
+        let _ = server.await;
+    }
+
+    #[tokio::test]
     async fn admitted_tcp_peer_stalling_noise_reports_delivery_dial_timeout() {
         use crate::{
             discovery::Announce,
@@ -8275,7 +7274,11 @@ mod bounded_sync_retry_tests {
                 assert!(delay < Duration::from_secs(2));
             }
             if failure == 12 {
-                assert_eq!(delay, QUIET_REPAIR_INTERVAL);
+                // Capped failures still spread peers across the final 250 ms.
+                assert!(
+                    (QUIET_REPAIR_INTERVAL - Duration::from_millis(250)..=QUIET_REPAIR_INTERVAL)
+                        .contains(&delay)
+                );
             }
             assert!(retries.ready(&"peer", &2, now));
             assert!(!retries.ready(&"peer", &1, now));

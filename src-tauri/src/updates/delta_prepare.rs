@@ -14,7 +14,13 @@ pub(super) struct BaseSource<'a> {
 pub(super) enum Preparation {
     Missing,
     Fallback,
+    Cached(Box<Update>, String),
     Ready(Box<Update>, String),
+}
+
+fn fallback(reason: &'static str) -> Result<Preparation, String> {
+    log::info!("Update fallback: {reason}");
+    Ok(Preparation::Fallback)
 }
 
 fn canceled(cancel: &tokio::sync::watch::Receiver<bool>) -> Result<(), String> {
@@ -73,14 +79,22 @@ pub(super) async fn prepare<R: tauri::Runtime>(
     }
     let name = delta_catalog::catalog_name(&release.tag_name, os, arch)
         .ok_or("Unsupported delta platform")?;
+    let extended = name.replace(".delta.json", ".delta-extended.json");
+    let name = if selected_asset(release, &extended).is_some() {
+        extended
+    } else {
+        name
+    };
     let Some(catalog_asset) = selected_asset(release, &name) else {
+        log::info!("Update: delta metadata unavailable");
         return Ok(Preparation::Missing);
     };
     let Some(catalog_signature_asset) = selected_asset(release, &format!("{name}.sig")) else {
+        log::info!("Update: delta metadata unavailable");
         return Ok(Preparation::Missing);
     };
     if catalog_asset.size > delta_catalog::MAX_CATALOG_SIZE {
-        return Ok(Preparation::Fallback);
+        return fallback("catalog_size");
     }
     let scratch = tempfile::tempdir_in(directory).map_err(|_| "Could not prepare delta staging")?;
     // Do not expose metadata transfer as package progress, or leave a misleading 100%.
@@ -93,7 +107,7 @@ pub(super) async fn prepare<R: tauri::Runtime>(
     )
     .await?
     else {
-        return Ok(Preparation::Fallback);
+        return fallback("catalog_network");
     };
     let Some(signature) = metadata::signature(
         &host.signature_http,
@@ -102,7 +116,7 @@ pub(super) async fn prepare<R: tauri::Runtime>(
     )
     .await?
     else {
-        return Ok(Preparation::Fallback);
+        return fallback("catalog_signature");
     };
     let version = release
         .tag_name
@@ -125,31 +139,43 @@ pub(super) async fn prepare<R: tauri::Runtime>(
     .map_err(|_| "Delta catalog verification was interrupted")??;
     canceled(&cancel)?;
     let catalog = delta_catalog::Catalog::parse(&authenticated, &release.tag_name, os, arch)?;
+    if catalog.bases.len() > 2 && !name.ends_with(".delta-extended.json") {
+        return Err("Unexpected legacy delta base count".into());
+    }
     if !catalog.fallback.matches(canonical) {
         return Err("The signed delta catalog contradicts the full update".into());
     }
     let Some(target) = selected_asset(release, &catalog.target.name) else {
-        return Ok(Preparation::Fallback);
+        return fallback("target_missing");
     };
     if !catalog.target.matches(target) {
         return Err("The signed delta target contradicts this release".into());
     }
     let Some(target_signature) = selected_asset(release, &format!("{}.sig", target.name)) else {
-        return Ok(Preparation::Fallback);
+        return fallback("target_signature_missing");
     };
     if target_signature.size > 16 * 1024 {
         return Err("The delta target signature exceeds its limit".into());
     }
+    if cache::restore(host, target, &directory.join("payload"), &cancel).await {
+        let Some(signature) =
+            metadata::signature(&host.signature_http, target_signature, cancel.clone()).await?
+        else {
+            return fallback("cache_signature");
+        };
+        let update = signed_update(host.app, version, target, &signature, host.public_key)?;
+        return Ok(Preparation::Cached(Box::new(update), target.name.clone()));
+    }
     // Unknown codecs are an optional transport capability, never executable code.
     if catalog.target.size > delta_codec::MAX_OUTPUT_SIZE || catalog.algorithm != "zstd-prefix-v1" {
-        return Ok(Preparation::Fallback);
+        return fallback("unsupported");
     }
     if !catalog
         .bases
         .iter()
         .any(|base| base.tag == source.tag && base.size <= delta_codec::MAX_BASE_SIZE as u64)
     {
-        return Ok(Preparation::Fallback);
+        return fallback("base_version");
     }
     let base_path = source.executable.to_owned();
     let target_size = target.size;
@@ -164,7 +190,7 @@ pub(super) async fn prepare<R: tauri::Runtime>(
         .saturating_add(16 * 1024 * 1024);
     match (host.available_space)(directory) {
         Ok(available) if available >= budget => {}
-        _ => return Ok(Preparation::Fallback),
+        _ => return fallback("space"),
     }
     let snapshot_cancel = cancel.clone();
     let base = tokio::task::spawn_blocking(move || {
@@ -202,11 +228,11 @@ pub(super) async fn prepare<R: tauri::Runtime>(
     .map_err(|_| "Executable snapshot was interrupted")?;
     canceled(&cancel)?;
     let Ok(base) = base else {
-        return Ok(Preparation::Fallback);
+        return fallback("snapshot");
     };
     let hash = hex::encode(Sha256::digest(&base));
     let Some(candidate) = catalog.matching_base(source.tag, base.len() as u64, &hash) else {
-        return Ok(Preparation::Fallback);
+        return fallback("base_digest");
     };
     let overhead = catalog_asset
         .size
@@ -215,10 +241,10 @@ pub(super) async fn prepare<R: tauri::Runtime>(
     if candidate.patch.size > delta_codec::MAX_OUTPUT_SIZE
         || !delta_catalog::worthwhile(canonical.size, candidate.patch.size, overhead)
     {
-        return Ok(Preparation::Fallback);
+        return fallback("savings");
     }
     let Some(patch_asset) = selected_asset(release, &candidate.patch.name) else {
-        return Ok(Preparation::Fallback);
+        return fallback("patch_missing");
     };
     if !candidate.patch.matches(patch_asset) {
         return Err("The signed delta patch contradicts this release".into());
@@ -233,7 +259,7 @@ pub(super) async fn prepare<R: tauri::Runtime>(
     .await;
     canceled(&cancel)?;
     let Ok(patch) = patch else {
-        return Ok(Preparation::Fallback);
+        return fallback("patch_network");
     };
     phase(on_progress, DownloadPhase::Preparing);
     let output_path = scratch.path().join("reconstructed");
@@ -256,12 +282,12 @@ pub(super) async fn prepare<R: tauri::Runtime>(
             return Err("Download canceled".into());
         }
         log::info!("Delta preparation unavailable; using the signed full update: {error}");
-        return Ok(Preparation::Fallback);
+        return fallback("reconstruction");
     }
     let Some(signature) =
         metadata::signature(&host.signature_http, target_signature, cancel.clone()).await?
     else {
-        return Ok(Preparation::Fallback);
+        return fallback("signature_network");
     };
     let update = signed_update(host.app, version, target, &signature, host.public_key)?;
     let bytes = tokio::fs::read(&output_path)

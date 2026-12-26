@@ -507,7 +507,7 @@ impl ChannelBook {
             .iter()
             .filter(|event| event.kind == EventKind::ChannelLeave && event.ciphertext.is_empty())
         {
-            if !event.is_canonical() || !event.verify_integrity() || !event.verify_signature() {
+            if !event.verify_signed_event() {
                 continue;
             }
             let mut ancestors = HashSet::new();
@@ -646,11 +646,16 @@ impl ChannelBook {
     /// departure sync. A remaining member must not admit a former member after
     /// processing the leave, which would reveal signed presence indefinitely.
     pub fn departure_link(&self, own: &str, peer: &str) -> bool {
-        self.states.iter().any(|(id, state)| {
-            !state.is_member(own)
-                && state.is_member(peer)
-                && self.departed.contains(&(*id, own.to_string()))
-        })
+        // A departure is necessary but never sufficient. Avoid deriving
+        // member IDs for unrelated groups on every discovery refresh.
+        !self.departed.is_empty()
+            && self.departed.iter().any(|(id, source)| {
+                source == own
+                    && self
+                        .states
+                        .get(id)
+                        .is_some_and(|state| !state.is_member(own) && state.is_member(peer))
+            })
     }
 
     pub(super) fn control_replay_upper(&self) -> Option<[u8; 32]> {
@@ -1628,6 +1633,11 @@ mod tests {
             !reopened.departure_link(&f.owner.user_id(), &f.member.user_id()),
             "a remaining member must never admit the departed source through this route"
         );
+        // A stale hint cannot stand in for live membership.
+        reopened.states.remove(&f.group);
+        assert!(!reopened.departure_link(&f.member.user_id(), &f.owner.user_id()));
+        book.departed.clear();
+        assert!(!book.departure_link(&f.member.user_id(), &f.owner.user_id()));
     }
 
     #[test]

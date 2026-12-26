@@ -104,12 +104,53 @@ pub(in crate::node) struct RelayCallClient {
 
 #[derive(Clone, Copy)]
 pub(super) enum RelayScope {
+    LinkedView,
     Personal,
     Group(ConversationId),
 }
 
+pub(super) const VIEW_PREFIX: &[u8] = b"linked-view/1 ";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ViewSignal<'a> {
+    id: &'a str,
+    #[serde(rename = "type")]
+    kind: &'a str,
+    #[serde(rename = "visitMinutes")]
+    visit_minutes: Option<u16>,
+    monitor: Option<u8>,
+    monitors: Option<u8>,
+    sdp: Option<String>,
+}
+
 impl RelayScope {
     pub(super) fn parse(payload: &[u8]) -> Option<Self> {
+        if let Some(raw) = payload.strip_prefix(VIEW_PREFIX) {
+            if raw.len() > 64 * 1024 {
+                return None;
+            }
+            let msg: ViewSignal<'_> = serde_json::from_slice(raw).ok()?;
+            if msg.monitor.is_some_and(|i| msg.kind != "offer" || i >= 8)
+                || msg
+                    .monitors
+                    .is_some_and(|n| msg.kind != "answer" || !(1..=8).contains(&n))
+            {
+                return None;
+            }
+            if let Some(minutes) = msg.visit_minutes
+                && (msg.kind != "answer" || !matches!(minutes, 0 | 10 | 30 | 60 | 240))
+            {
+                return None;
+            }
+            let valid = match msg.kind {
+                "offer" | "answer" => msg.sdp.is_some_and(|s| !s.is_empty()),
+                "stop" | "interrupted" => msg.sdp.is_none(),
+                _ => false,
+            };
+            return (valid && msg.id.len() == 36 && uuid::Uuid::parse_str(msg.id).is_ok())
+                .then_some(Self::LinkedView);
+        }
         let scope: CallScope<'_> = serde_json::from_slice(payload).ok()?;
         match (scope.protocol, scope.group, scope.kind) {
             (None, None, "offer" | "answer" | "bye" | "ringing") => Some(Self::Personal),
@@ -131,8 +172,23 @@ impl RelayScope {
         }
     }
 
-    fn admits(self, node: &Node, peer: &PublicIdentity, proof: Option<&Announce>) -> bool {
+    pub(super) fn admits(
+        self,
+        node: &Node,
+        peer: &PublicIdentity,
+        proof: Option<&Announce>,
+    ) -> bool {
         match self {
+            Self::LinkedView => {
+                peer != &node.identity.public()
+                    && proof.is_some_and(|p| {
+                        !p.post_office
+                            && p.public() == *peer
+                            && p.account_id().as_deref() == Some(node.account_id().as_str())
+                    })
+                    && node.certified_sibling(peer)
+                    && node.personal_peer_allowed(peer, proof)
+            }
             Self::Personal => node.personal_peer_allowed(peer, proof),
             Self::Group(group) => proof.is_some_and(|p| {
                 p.public() == *peer
@@ -398,10 +454,23 @@ impl Node {
                     .await?;
                 channel
                     .send_if(&request, |commit| {
+                        // The roster may have changed while dialing the office.
+                        let refreshed;
+                        let current = if matches!(scope, RelayScope::LinkedView) {
+                            refreshed = self
+                                .roster
+                                .lock()
+                                .expect("roster lock")
+                                .announcement(&target.public)
+                                .cloned();
+                            refreshed.as_ref()
+                        } else {
+                            proof.as_ref()
+                        };
                         if self.privacy.generation.load(Ordering::Acquire) != privacy
                             || self.bridge_generation.load(Ordering::Acquire) != directory
                             || self.call_office_endpoint(target, Some(&relay)) != Some(relay.addr)
-                            || !scope.admits(self, &target.public, proof.as_ref())
+                            || !scope.admits(self, &target.public, current)
                             || !self.known_account_allowed(&target.public)
                         {
                             return Err(crate::transport::TransportError::AdmissionDenied);
@@ -574,6 +643,83 @@ mod tests {
     use super::*;
     use crate::identity::account::Account;
 
+    impl Node {
+        // Exercise ordinary traffic on the requesting SDK while its media
+        // relay is full. The third account never becomes a linked device.
+        pub(crate) async fn check_linked_view_traffic(self: &std::sync::Arc<Self>) {
+            use crate::node::test_support::{IndependentPeerRuntime, node_with_files};
+            use tokio::net::TcpListener;
+            let dir = tempfile::tempdir().unwrap();
+            let outgoing = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let incoming = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = incoming.local_addr().unwrap();
+            let (recipient, mut messages, mut files) = node_with_files(
+                dir.path(),
+                DeviceIdentity::generate(),
+                Account::generate(),
+                &self.signed_announce("viewer", outgoing.local_addr().unwrap().port()),
+            );
+            recipient.set_attachment_global_auto(true).unwrap();
+            self.roster.lock().unwrap().update(
+                &recipient.signed_announce("recipient", addr.port()),
+                addr.ip(),
+                &self.user_id(),
+            );
+            let mut source =
+                IndependentPeerRuntime::start_multithreaded(self.clone(), outgoing).await;
+            let mut sink =
+                IndependentPeerRuntime::start_multithreaded(recipient.clone(), incoming).await;
+            source.launch();
+            sink.launch();
+            let target = recipient.account_id();
+            let bytes = vec![0x5a; 512 * 1024];
+            let path = dir.path().join("payload.bin");
+            std::fs::write(&path, &bytes).unwrap();
+            let received = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+                let (chat, transfer) = tokio::join!(
+                    self.send_to_account(&target, b"relay busy", None),
+                    self.send_file_to_account(&target, &path, crate::file::FileKind::File)
+                );
+                chat.unwrap();
+                let file = transfer.unwrap();
+                std::fs::remove_file(path).unwrap();
+                let message = messages.recv().await.unwrap();
+                assert_eq!(message.from, self.user_id());
+                assert_eq!(message.text, b"relay busy");
+                assert_eq!(files.recv().await.unwrap().file_conv, file);
+                while !recipient
+                    .file_progress(file)
+                    .unwrap()
+                    .is_some_and(|p| p.done == p.total)
+                {
+                    recipient.pull_pending_files().await;
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
+                let output = dir.path().join("received.bin");
+                recipient.save_file(file, &output).unwrap();
+                assert_eq!(std::fs::read(output).unwrap(), bytes);
+            })
+            .await;
+            sink.stop().await;
+            source.pause().await;
+            received.expect("chat and file should arrive while TURN is occupied");
+        }
+
+        pub(crate) fn link_view_fixture_peer(&self, peer: &Self) {
+            assert_eq!(self.account_id(), peer.account_id());
+            let binding = peer
+                .linked_devices()
+                .into_iter()
+                .find(|d| d.public == peer.identity.public())
+                .unwrap();
+            self.account_devices
+                .lock()
+                .unwrap()
+                .insert(binding)
+                .unwrap();
+        }
+    }
+
     #[test]
     fn distributed_track_requires_wrapped_key_protocol_on_both_routes() {
         let group = ConversationId::new([3; 32]);
@@ -733,6 +879,189 @@ mod tests {
         assert!(node.call_delivery_office(&target, unrelated).is_none());
         target.routes[0].presence_expires_at = Some(Instant::now());
         assert!(node.call_delivery_office(&target, office).is_none());
+    }
+
+    const VIEW_OFFER: &[u8] = br#"linked-view/1 {"type":"offer","id":"12345678-1234-4123-8123-123456789abc","sdp":"v=0\r\n"}"#;
+
+    fn certify_view_peer(node: &Node, peer: &DeviceIdentity) {
+        node.account_devices
+            .lock()
+            .unwrap()
+            .insert(crate::node::account_devices::AccountDevice {
+                public: peer.public(),
+                certificate: node.account.certify(&peer.public().ed25519_pub),
+            })
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn linked_view_checks_the_noise_account_before_sending_an_offer() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let temp = tempfile::tempdir().unwrap();
+        let account = Account::generate();
+        let peer = DeviceIdentity::generate();
+        let proof = Announce::new_with_account(&peer, &account, "peer", port);
+        let switched = Announce::new_with_account(&peer, &Account::generate(), "peer", port);
+        let (node, _, _) = crate::node::test_support::node_with_files(
+            temp.path(),
+            DeviceIdentity::generate(),
+            account,
+            &proof,
+        );
+        certify_view_peer(&node, &peer);
+        // Leave exactly one common permit for the real linked-view dial.
+        // Keep it contested across successful and rejected handshakes.
+        let mut busy = Vec::new();
+        for _ in 1..crate::node::session_pool::SHARED_TCP {
+            busy.push(node.sessions.outbound().await.unwrap());
+        }
+        let payload = VIEW_OFFER;
+        let uid = peer.user_id();
+        for (presented, allowed) in [
+            (Some(&proof), true),
+            (None, false),
+            (Some(&switched), false),
+        ] {
+            let exchange = async {
+                let (stream, _) = listener.accept().await.unwrap();
+                // Before answering Noise the offer still owns the last
+                // common slot. Both chat paths and mailbox must fit now.
+                let mut ordinary = Box::pin(node.sessions.outbound());
+                assert!(futures_util::poll!(&mut ordinary).is_pending());
+                drop(ordinary);
+                let reserved = node.sessions.test_capacity_snapshot().0;
+                let direct = node.sessions.live_outbound().await.unwrap();
+                let relay = node.sessions.live_outbound().await.unwrap();
+                let mailbox = node.sessions.mail_outbound().await.unwrap();
+                let inbound = node.sessions.inbound().await.unwrap();
+                assert_eq!(node.sessions.test_capacity_snapshot().0 + 4, reserved);
+                drop((direct, relay, mailbox, inbound));
+                assert_eq!(node.sessions.test_capacity_snapshot().0, reserved);
+                let mut channel = crate::transport::SecureChannel::accept_with_presence(
+                    stream,
+                    &peer,
+                    presented,
+                    |_| true,
+                )
+                .await
+                .unwrap();
+                channel.recv().await
+            };
+            let (sent, received) =
+                tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                    tokio::join!(node.send_call_signal(&uid, payload), exchange)
+                })
+                .await
+                .unwrap();
+            if allowed {
+                sent.unwrap();
+                assert_eq!(
+                    super::super::CallSignal::decode(&received.unwrap())
+                        .unwrap()
+                        .payload,
+                    payload
+                );
+            } else {
+                assert!(sent.is_err());
+                assert!(received.is_err());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn linked_view_rejects_a_sealed_offer_from_a_different_account_with_the_same_keys() {
+        let temp = tempfile::tempdir().unwrap();
+        let peer = DeviceIdentity::generate();
+        let switched = Announce::new_with_account(&peer, &Account::generate(), "peer", 1);
+        let (node, _, _) = crate::node::test_support::node_with_files(
+            temp.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &switched,
+        );
+        certify_view_peer(&node, &peer);
+        assert!(node.certified_sibling(&peer.public()));
+        assert_eq!(
+            node.roster.lock().unwrap().announcement(&peer.public()),
+            Some(&switched)
+        );
+        node.set_relay_calls_enabled(true);
+        node.settle_relay_call_clock_for_test();
+        let mut inbox = node.take_call_signal_receiver().unwrap();
+        let payload = VIEW_OFFER;
+        let sealed = seal(&peer, &node.identity.public(), node.expiry_now(), payload).unwrap();
+        node.accept_relay_call(
+            &peer.public(),
+            &sealed,
+            node.bridge_generation.load(Ordering::Acquire),
+        );
+        assert!(inbox.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn linked_view_requires_an_admitted_full_key_and_deduplicates_office_delivery() {
+        let temp = tempfile::tempdir().unwrap();
+        let account = Account::generate();
+        let peer = DeviceIdentity::generate();
+        let proof = Announce::new_with_account(&peer, &account, "other PC", 1);
+        let (node, _, _) = crate::node::test_support::node_with_files(
+            temp.path(),
+            DeviceIdentity::generate(),
+            account,
+            &proof,
+        );
+        let payload = VIEW_OFFER;
+        for (kind, field, value, accepted) in [
+            ("offer", "monitor", 7, true),
+            ("offer", "monitor", 8, false),
+            ("answer", "monitor", 0, false),
+            ("offer", "monitors", 2, false),
+            ("answer", "monitors", 2, true),
+            ("answer", "monitors", 0, false),
+        ] {
+            let frame = format!(
+                r#"linked-view/1 {{"type":"{kind}","id":"12345678-1234-4123-8123-123456789abc","sdp":"x","{field}":{value}}}"#
+            );
+            assert_eq!(RelayScope::parse(frame.as_bytes()).is_some(), accepted);
+        }
+        for (kind, minutes, accepted) in [
+            ("offer", 60, false),
+            ("answer", 60, true),
+            ("answer", 0, true),
+            ("answer", 1, false),
+        ] {
+            let frame = format!(
+                r#"linked-view/1 {{"type":"{kind}","id":"12345678-1234-4123-8123-123456789abc","sdp":"x","visitMinutes":{minutes}}}"#
+            );
+            assert_eq!(RelayScope::parse(frame.as_bytes()).is_some(), accepted);
+        }
+        assert!(RelayScope::parse(br#"linked-view/1 {"type":"offer"}"#).is_none());
+        assert!(RelayScope::parse(br#"linked-view/1 {"type":"interrupted","id":"12345678-1234-4123-8123-123456789abc"}"#).is_some());
+        assert!(RelayScope::parse(br#"linked-view/1 {"type":"interrupted","id":"12345678-1234-4123-8123-123456789abc","sdp":"x"}"#).is_none());
+        let scope = RelayScope::parse(payload).unwrap();
+        assert!(!scope.admits(&node, &peer.public(), Some(&proof)));
+        certify_view_peer(&node, &peer);
+        let mut changed = peer.public();
+        changed.x25519_pub[0] ^= 1;
+        assert!(!scope.admits(&node, &changed, Some(&proof)));
+        assert!(scope.admits(&node, &peer.public(), Some(&proof)));
+        assert!(!scope.admits(&node, &peer.public(), None));
+        let switched = Announce::new_with_account(&peer, &Account::generate(), "other account", 1);
+        assert!(switched.verify());
+        assert!(!scope.admits(&node, &peer.public(), Some(&switched)));
+        node.set_relay_calls_enabled(true);
+        let generation = node.bridge_generation.load(Ordering::Acquire);
+        let mut inbox = node.take_call_signal_receiver().unwrap();
+        node.settle_relay_call_clock_for_test();
+        let sealed = seal(&peer, &node.identity.public(), node.expiry_now(), payload).unwrap();
+        for _ in 0..2 {
+            node.accept_relay_call(&peer.public(), &sealed, generation);
+        }
+        let received = inbox.try_recv().unwrap();
+        assert_eq!(received.from, peer.user_id());
+        assert_eq!(received.payload, payload);
+        assert!(inbox.try_recv().is_err());
     }
 
     #[tokio::test]

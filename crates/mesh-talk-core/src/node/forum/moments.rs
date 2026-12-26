@@ -30,8 +30,8 @@ impl Node {
                 return Err(unavailable());
             }
             let key = (
-                link.announce.account_id().ok_or_else(unavailable)?,
-                link.announce.user_id.clone(),
+                link.direct.account_id().to_owned(),
+                link.direct.device_id().to_owned(),
             );
             let grant = self
                 .moment_grants
@@ -78,23 +78,36 @@ impl Node {
         .await;
     }
 
-    pub async fn refresh_moments(&self, device: &str) -> Result<(), NodeError> {
-        let _reader = self
-            .forum_readers
-            .acquire()
+    pub async fn refresh_moments(&self, device: &str) -> Result<(bool, bool), NodeError> {
+        self.moments_reader()
+            .ok_or_else(unavailable)?
+            .refresh(device)
             .await
-            .map_err(|_| unavailable())?;
-        let _work = self.runtime_work.admit().ok_or_else(unavailable)?;
+    }
+
+    pub(in crate::node) async fn read_moments(
+        &self,
+        device: &str,
+    ) -> Result<(bool, bool), NodeError> {
         tokio::time::timeout(EXCHANGE_TIMEOUT, async {
+            // Same-device exchanges serialize through commit. Fixed stripes bound lock storage.
+            let stripe =
+                usize::from(Sha256::digest(device.as_bytes())[0]) % self.moment_refresh_locks.len();
+            let _device = self.moment_refresh_locks[stripe].lock().await;
+            let _reader = self
+                .forum_readers
+                .acquire()
+                .await
+                .map_err(|_| unavailable())?;
             let (link, mut channel) = self.forum_open(device, false).await?;
-            let author = link.announce.account_id().ok_or_else(unavailable)?;
-            if author == self.account_id() || device != link.announce.user_id {
+            let author = link.direct.account_id().to_owned();
+            if author == self.account_id() || device != link.direct.device_id() {
                 return Err(unavailable());
             }
             link.send(self, &mut channel, forum::MOMENTS_PROBE, false)
                 .await?;
             let ids = parse_ids(&channel.recv().await.map_err(|_| unavailable())?, 64)?;
-            let wanted = self.missing_moments(&author, device, &ids)?;
+            let (wanted, more) = self.missing_moments(&author, device, &ids)?;
             link.send(
                 self,
                 &mut channel,
@@ -108,18 +121,15 @@ impl Node {
                 let size =
                     u32::from_be_bytes(header.as_slice().try_into().map_err(|_| unavailable())?)
                         as usize;
-                if size == 0 || size > MAX_ITEM {
-                    return Err(unavailable());
-                }
-                let mut bytes = Vec::with_capacity(size);
-                while bytes.len() < size {
-                    let data = channel.recv().await.map_err(|_| unavailable())?;
-                    if data.len() != CHUNK.min(size - bytes.len()) || !link.authorized(self, false)
-                    {
-                        return Err(unavailable());
-                    }
-                    bytes.extend(data);
-                }
+                let bytes = crate::node::content::receive_frames(
+                    &mut channel,
+                    size,
+                    MAX_ITEM,
+                    CHUNK,
+                    || link.authorized(self, false),
+                )
+                .await
+                .map_err(|_| unavailable())?;
                 if hex::encode(Sha256::digest(&bytes)) != id {
                     return Err(unavailable());
                 }
@@ -130,8 +140,8 @@ impl Node {
             if !link.authorized(self, false) {
                 return Err(unavailable());
             }
-            self.cache_moments(&author, device, &ids, items)?;
-            Ok(())
+            let changed = self.cache_moments(&author, device, &ids, items)?;
+            Ok((changed, more))
         })
         .await
         .map_err(|_| unavailable())?

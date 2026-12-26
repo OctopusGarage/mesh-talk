@@ -365,6 +365,16 @@ test("the MSI template changes only cabinet compression for the locked Tauri CLI
   assert.equal(createHash("sha256").update(upstream).digest("hex"), "e371a01628a06730828f9bd24111feacb8bec53c250ccec4b46df756fe0a0198");
 });
 
+test("only macOS restricts Tauri to the app bundle before DMG staging", () => {
+  const step = workflow.split(/^      - /m).find(value => value.startsWith("name: Build Tauri app\n"));
+  const macOnly = "${{ matrix.os == 'macos' && '--bundles app' || '' }}";
+  assert.ok(step.includes(macOnly));
+  assert.doesNotMatch(step.replace(macOnly, ""), /--bundles/);
+  const image = workflow.split(/^      - /m).find(value => value.startsWith("name: Create macOS DMG source image\n"));
+  assert.ok(image.includes("if: matrix.os == 'macos'"));
+  assert.ok(image.includes("bash scripts/release/package-app.sh create-dmg"));
+});
+
 test("only the Intel Mac desktop release optimizes for size", (t) => {
   const step = workflow.split(/^      - /m).find(value => value.startsWith("name: Build Tauri app\n"));
   assert.ok(step?.includes("CARGO_PROFILE_RELEASE_OPT_LEVEL: ${{ matrix.target == 'x86_64-apple-darwin' && 's' || '3' }}"));

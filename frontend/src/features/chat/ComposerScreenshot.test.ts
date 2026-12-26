@@ -116,7 +116,7 @@ it.each([{ shiftKey: true }, { isComposing: true }, { keyCode: 229 }])(
 it("leaves Enter to focused controls and modal dialogs", async () => {
   await render(new File(["png"], "screenshot.png", { type: "image/png" }));
   const dismiss = container.querySelector<HTMLButtonElement>(
-    '[aria-label="Dismiss screenshot.png"]',
+    '[aria-label="Dismiss screenshot.png (1/1)"]',
   )!;
   dismiss.focus();
   await act(async () =>
@@ -181,7 +181,7 @@ it("dismisses a screenshot without restaging it on the next render", async () =>
   await act(async () =>
     container
       .querySelector<HTMLButtonElement>(
-        '[aria-label="Dismiss screenshot.png"]',
+        '[aria-label="Dismiss screenshot.png (1/1)"]',
       )!
       .click(),
   );

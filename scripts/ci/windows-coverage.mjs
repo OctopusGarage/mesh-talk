@@ -707,8 +707,14 @@ export function macDebugSymbolPaths(binaries, root) {
   for (const values of Object.values(
     binaries["rust-build-meta"]["non-test-binaries"] ?? {},
   ))
-    for (const binary of values)
+    for (const binary of values) {
+      // Nextest also lists build-script Rust archives. They contain object
+      // files, but dsymutil requires a linked Mach-O image.
+      // A later inventory can also list the generated bundle alongside
+      // its dylib. Verify that bundle through its linked image's hash.
+      if (binary.path.endsWith(".rlib") || binary.path.endsWith(".dSYM")) continue;
       selected.push(path.resolve(target, binary.path));
+    }
   for (const binary of selected) {
     const relative = path.relative(target, binary);
     assert.ok(

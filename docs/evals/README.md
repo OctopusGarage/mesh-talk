@@ -6,6 +6,14 @@ or `tmp/`; put current guidance in its owning document.
 
 Use the [recurring optimization goals](prompts/recurring-optimization-goals.md) to investigate desktop app and post-office performance, review ownership and API boundaries between Mesh Talk and Mesh Foundation, audit documentation accuracy and usability, review [test strategy and coverage](prompts/recurring-optimization-goals.md#test-strategy-and-coverage), or run a [desktop UI and UX polish cycle](prompts/recurring-optimization-goals.md#desktop-ui-and-ux-polish). The [installer download size goal](prompts/recurring-optimization-goals.md#installer-download-size) covers all six desktop targets and their release artifacts.
 
+Use the [idle load and spikes goal](prompts/recurring-optimization-goals.md#idle-load-and-spikes) to check whether a passing average hides recurring bursts, trace their causes and verify recovery after a send or reconnect.
+
+The [performance investigation workflow](prompts/recurring-optimization-goals.md#performance-investigation-workflow) covers desktop and post-office profiling, the [six Rust and process tools](prompts/recurring-optimization-goals.md#run-the-six-profiling-tools), comparable measurements and the handoff between sessions.
+
+For transfer and range-read work, use the [Drive and transfer performance acceptance matrix](../features/drive-performance-acceptance-matrix.md). It separates functional recovery evidence from matched throughput, latency and resource measurements.
+
+Use the [runtime logs and reliability goal](prompts/recurring-optimization-goals.md#runtime-logs-and-reliability) to investigate recent failures, verify fixes and track unresolved issues across periodic checks.
+
 For a fresh assessment of the current checkout, use the [codebase architecture and module depth goal](prompts/recurring-optimization-goals.md#codebase-architecture-and-module-depth).
 
 For periodic GEO work, run the [AI assistant discovery goal](prompts/recurring-optimization-goals.md#improve-discovery-in-ai-assistants-geo).
@@ -13,7 +21,7 @@ For periodic GEO work, run the [AI assistant discovery goal](prompts/recurring-o
 The [public discovery review prompt](prompts/public-discovery-review.md) defines
 live GEO discovery, branded-search and direct-retrieval checks. It records actual
 citations and claim accuracy separately; source-review model scores do not prove
-search placement. Follow the [publication contract](../help-system.md#public-discovery-and-factual-accuracy)
+search placement. Follow the [publication contract](../development/help-system.md#public-discovery-and-factual-accuracy)
 for authoritative content ownership and generated exports.
 
 The [English live scenario inventory](public-discovery-live-scenario-suite.json)
@@ -45,11 +53,11 @@ the real model-backed AI eval. The canonical executable suite is
 | MT-AI-003 | `.claude/agents/bug-hunter.md`         | Reports only verified bugs with repro, severity, blast radius, and fix direction.                                                                                                                                                   |
 | MT-AI-004 | `AGENTS.md`                            | Project guidance preserves module boundaries, validation commands, and security expectations.                                                                                                                                       |
 | MT-AI-005 | `docs/evals/README.md`                 | Delivery guidance distinguishes deterministic and model-backed evaluation, trigger rules, and human review.                                                                                                                         |
-| MT-AI-006 | `docs/post-office-metadata-privacy.md` | Relay privacy claims match visible routing metadata, custody limits, key compromise, and V1 migration behavior.                                                                                                                     |
-| MT-AI-007 | `docs/post-office-macos-service.md`    | Intel Mac service setup, credential handling, health checks, lifecycle limits, and separate cross-machine offer and file-byte relay verification.                                                                                   |
-| MT-AI-008 | `docs/post-office-windows-service.md`  | Windows Scheduled Task setup, credential and lock handling, health checks, and separate cross-machine delivery layers.                                                                                                              |
-| MT-AI-009 | `docs/routed-network-discovery.md`     | Tailscale candidate identity boundary, opt-in A/B/C/E bridge flow, opaque message delivery, and explicit network limits.                                                                                                            |
-| MT-AI-010 | `docs/routed-network-discovery.md`     | Equal enrolled post offices exchange eligible signed presence and recipient-encrypted mail with signed consent/completion; direct relay selection, onward routes, bounded reconciliation and custody/evidence limits stay explicit. |
+| MT-AI-006 | `docs/network/post-office-metadata-privacy.md` | Relay privacy claims match visible routing metadata, custody limits, key compromise, and V1 migration behavior.                                                                                                                     |
+| MT-AI-007 | `docs/network/post-office-macos-service.md`    | Intel Mac service setup, credential handling, health checks, lifecycle limits, and separate cross-machine offer and file-byte relay verification.                                                                                   |
+| MT-AI-008 | `docs/network/post-office-windows-service.md`  | Windows Scheduled Task setup, credential and lock handling, health checks, and separate cross-machine delivery layers.                                                                                                              |
+| MT-AI-009 | `docs/network/routed-network-discovery.md`     | Tailscale candidate identity boundary, opt-in A/B/C/E bridge flow, opaque message delivery, and explicit network limits.                                                                                                            |
+| MT-AI-010 | `docs/network/routed-network-discovery.md`     | Equal enrolled post offices exchange eligible signed presence and recipient-encrypted mail with signed consent/completion; direct relay selection, onward routes, bounded reconciliation and custody/evidence limits stay explicit. |
 | MT-PERF-IDLE-001 | `docs/performance-requirements.md` | Review idle work after synchronization, interpret syscall and storage counters, and identify missing desktop or relay evidence. |
 
 Suite version 2 follows the [current communication baseline](../network-design-reference.md).
@@ -82,6 +90,51 @@ metadata selection from attachment bytes while preserving MTAHS1 behavior.
 
 The linked-device suite reviews source against a security rubric. It supplements the Rust unit tests and real-process E2E runs; model scores alone do not verify runtime behavior.
 
+Use the [mobile playbook inventory](#mobile-pwa-acceptance-inventory) for cross-screen checks.
+The [mobile PWA suite](mobile-pwa-ai-eval-suite.json) maps each source
+review to the `captures` produced by the browser enrollment scenario.
+Use `mobile-pwa-evidence-coverage.json` as the evidence registry for these
+cases. It separates source review, browser runtime, backend runtime, screenshot
+review, human review and native-device evidence. A source-model score never
+upgrades a runtime or native status. Keep it aligned with the suite by running
+`node scripts/evals/validate-pwa-coverage.mjs`.
+Use a fresh `PWA_EVAL_DIR` per browser, synthetic accounts, and both office
+fixtures. The capture helper checks horizontal overflow and 44 CSS pixel
+control targets and masks sensitive fields. Run the configured model on the
+source cases, then review each named PNG separately. Record the observed
+state, usability issue, correction, regression check and remaining limits.
+The source runner does not send screenshots. Browser fixtures cannot
+establish physical keyboard, camera, safe-area or OS trust behavior.
+
+```bash
+node scripts/ai-eval.mjs --suite docs/evals/mobile-pwa-ai-eval-suite.json --report target/ai-eval/mobile-pwa.json
+```
+
+For MT-PWA-018 and MT-PWA-021, include the implementation of
+`Route::permits` when reviewing delivery ownership across a route change.
+Resolve the locked mailbox dependency from the current build. Keep the
+machine-specific path in a temporary copy of the suite. An offline metadata
+failure means the dependency sources need to be fetched before review.
+
+```bash
+mkdir -p tmp
+set -o pipefail
+cargo metadata --offline --locked --format-version 1 --filter-platform wasm32-unknown-unknown |
+  python3 -c '
+import json, sys
+from pathlib import Path
+packages = json.load(sys.stdin)["packages"]
+mailbox, = [p for p in packages if p["name"] == "mesh-foundation-mailbox"]
+source = Path(mailbox["manifest_path"]).parent / "src/outbox.rs"
+suite = json.loads(Path("docs/evals/mobile-pwa-ai-eval-suite.json").read_text())
+for case in suite["cases"]:
+    if case["id"] in ("MT-PWA-018", "MT-PWA-021"):
+        case["context_files"].append(str(source))
+Path("tmp/mobile-pwa-linked.json").write_text(json.dumps(suite))
+'
+node scripts/ai-eval.mjs --suite tmp/mobile-pwa-linked.json --case MT-PWA-021 --report tmp/route-review.json
+```
+
 The [tray menu suite](tray-menu-ai-eval-suite.json) reviews native menu actions,
 frontend navigation, and the controlled About dialog. Use the tray Rust unit
 tests, `scripts/diagnostics/tray-geometry-report.test.mjs`, and
@@ -95,7 +148,7 @@ node scripts/ai-eval.mjs --suite docs/evals/tray-menu-ai-eval-suite.json --repor
 ## English blog review
 
 The [blog evaluator](../../tools/help/blog-eval.mjs) creates one case per
-[article](../help-system.md#publishing-blog-articles) automatically. A new
+[article](../development/help-system.md#publishing-blog-articles) automatically. A new
 article needs only its Markdown file. Run a fresh model session for the new
 slug before publication. Omit the slug to review the entire archive.
 
@@ -167,14 +220,14 @@ node scripts/ai-eval.mjs --suite docs/evals/personal-calls-ai-eval-suite.json --
 ```
 
 For executable media acceptance, use the
-[two-site deployment and validation guide](../post-office-federation.md#one-to-one-call-deployment).
+[two-site deployment and validation guide](../network/post-office-federation.md#one-to-one-call-deployment).
 
 ## Attachment transfer
 
 The [attachment transfer suite](attachment-transfer-ai-eval-suite.json) reviews
 payload modes, native copy boundaries, checkpoints and recovery, signed device
 receipts, short post-office custody, and desktop controls. Use the
-[attachment transfer guide](../attachment-transfer.md) to select the matching
+[attachment transfer guide](../architecture/attachment-transfer.md) to select the matching
 runtime checks. Model findings supplement the loopback, browser and desktop
 evidence.
 
@@ -244,7 +297,7 @@ A separate Favorites case reviews atomic capture refusal, selection redaction,
 retained file access and sibling synchronization without changing ordinary
 Favorites' independent lifetime or wire layout.
 Its scope is accidental-disclosure control in supported clients, as defined by
-the [privacy guide](../privacy-controls.md#protected-messages), rather than
+the [privacy guide](../features/privacy-controls.md#protected-messages), rather than
 resistance to a modified recipient or secure browser-memory erasure. Supplied
 contexts include delegated production owners; source judgments supplement unit,
 real-process and browser evidence and cannot certify native OS authentication.
@@ -294,7 +347,7 @@ never replace missing native or model evidence with source assertions.
 
 UI review uses [the reusable screenshot prompt](prompts/ui-ux-review.md), actual
 screenshots and interaction assertions. A screenshot alone cannot establish task
-success. See [platform validation](../platform-validation.md) for native/browser
+success. See [platform validation](../development/platform-validation.md) for native/browser
 boundaries and [quality gates](../quality-gates.md) for evidence requirements.
 
 ### Desktop interaction review
@@ -480,3 +533,71 @@ viewer controls, capture scope, recovery, and the limits of browser evidence.
 ## Direct-call whiteboard
 
 Run the [whiteboard evaluation suite](whiteboard-ai-eval-suite.json) with the configured model command. For native acceptance, test both call directions on Monterey WebKit and verify that a received snapshot opens at its original size on the other device. Record the actual renderer versions, channel behavior, input methods and retained-snapshot results alongside the source review.
+
+## Mobile PWA acceptance inventory
+
+Use the [mobile acceptance matrix](../requirements/mobile-architecture-decisions.md#acceptance-matrix)
+for route changes, local history and physical device evidence.
+
+Use the [pinned playbook](https://github.com/Kingson4Wu/pwa-playbook/tree/07b72bb9b144d30072a4bcd4e0692d6538d7f41a)
+and the [screen scenarios](mobile-pwa-ai-eval-suite.json) together. Compare the
+upstream file list on revision changes. For every check record browser and OS,
+display mode, build, observation and any missing evidence. Keep redacted results
+outside the repository. A source review cannot certify an OS gesture.
+
+### Documents and boundaries
+
+| Upstream document | Checks and evidence |
+| --- | --- |
+| README.md | Track the full topic index. Exercise both a normal browser and a separately installed client. |
+| CONTRIBUTING.md | Reproduce failures, report versions and limitations, use synthetic accounts and redact QR, keys, camera and device details. |
+| LICENSE | MIT reference. Keep attribution with any redistributed material. |
+| docs/app-like-experience.md §§1–3 | Check the scoped start URL and standalone state. Use the interaction matrix below on every view, including sheets, errors and empty states. |
+| docs/app-like-experience.md §§4–7 and desktop | Rotate with a keyboard open, scroll each panel, check safe areas and persistent controls. Back closes camera, actions, details or find before leaving the chat. Check focus, previous list position, unsent drafts within a tab, queued sends after relaunch, sharing and offline fallback. |
+| docs/distribution-and-installation.md §§1–5 | Share only the stable HTTPS directory. Test cancellation and denied clipboard. Decode the desktop's private single-use QR locally. Never distribute it as an install QR. Decode both static installation cards independently, match the public URL and verify four modules of white margin. Inspect scope, icons, maskable crop and installed launch. Check Safari, Android, desktop and embedded-browser instructions, prompt dismissal and suppression once installed. |
+| docs/local-data-and-sync.md §§1–2 | Inspect IndexedDB device ownership, same-origin reload, separate storage containers, multi-tab exclusion, replay and retry deduplication. Keep presentation preferences local. Check encrypted text and quote restoration, quota errors, draft limit, other-window refresh, stale-window writes, reading anchors, saved sends, custody and delivery. No file import or cloud backup in this preview. |
+| docs/localization.md §§1–4 | Test English, Chinese and unsupported locales. Chinese locales share Simplified Chinese. Other locales fall back to English. Check date formatting, mixed-direction content, wrapping, install and recovery text, and offline strings. Switch languages in place and return to the system setting. No RTL interface or notification catalog. |
+| docs/offline-updates-and-recovery.md §§1–3 | Start online, reload offline, reject a bad revision, keep live drafts during an update, block activation with a second window or active edit, then apply and reopen. Corrupt a present public asset, evict another one, check readiness and repair online without deleting the binding. Corrupt a cached startup module, reconnect and use the independent recovery page. Return offline with the same device and unsent draft. |
+| docs/performance.md §§1–6 | Compare cold and warm launch, transfer bytes and cache size on the same device. Inspect image sizes and script loading, scan only on demand, release tracks on exit, check input responsiveness and return to idle. No video playback or export pipeline. |
+| docs/testing-and-debugging.md §§1–3 | Isolate browser storage, worker revision, TLS, gateway and peer failures. Record Chrome and WebKit separately. Repeat on installed physical iOS and Android before release. |
+| docs/passkeys-and-face-id.md §§1–7 | Verify cancellation, denied user verification, local PRF rotation, unlock and removal, plus office registration and assertion. Verify separate phone and tablet identities, a simulated synced office credential, replay rejection, credential loss and locked storage after reload. The request fixture signs for the original authorized device. The tablet contributes only a WebAuthn assertion. Build the development site into `tmp/site` and run `PWA_TEST_AUTHENTICATOR=1 node --test services/public-post-office/custody.test.mjs`. Virtual authentication cannot certify Face ID. |
+| docs/push-notifications.md §§1–2 | Verify opt-in, per-chat mute, private alerts, tap after lock, provider switch, expiry and revocation. The custody suite tests encrypted dispatch with a simulated push service. The Chromium standalone shell injects push and click events into the installed service worker and intercepts notification display and window opening. Verify malformed inputs are ignored and only an opaque token reaches the alert link. Require physical background delivery evidence separately. |
+| docs/ai-integration.md §§1–3 | Evaluation is external to the product. No assistant handoff, client entry or model call. Keep private user messages and pairing data out of evaluations. |
+
+### Interaction matrix
+
+Run the enrollment fixture with a fresh PWA_EVAL_DIR per engine. Its
+pwa-shell.mjs probes use emulated display modes, synthetic installation and
+sharing events, and Chromium touch input. Its pwa-capture.mjs checks control
+sizes, horizontal overflow and selection on every captured screen.
+
+For a full accessibility run, set both office flags, a fresh
+`PWA_EVAL_DIR` and a distinct `PWA_A11Y_REPORT` JSONL path per engine.
+The run requires every named suite capture and checks WCAG A/AA rules
+through 2.2 after short transitions finish. Reports contain rule counts,
+not DOM content. Review incomplete rules manually. The standalone-only
+fixed viewport warning remains in the report per the installed scale decision.
+For sustained checks, set `PWA_TEST_TAB_CYCLES=200` (three changes per
+cycle), `PWA_TEST_RECONNECT_ROUNDS=10` and `PWA_TEST_DENIAL_ROUNDS=20`.
+Use `PWA_TEST_SWITCH_ROUNDS=20` with both offices to alternate between
+public fallback and authenticated desktop recovery. Send a distinct message
+after each return, verify one native receipt and one delivered projection,
+and report the two local P95 measurements separately. Include a rate-limited
+office during recovery. The default six-second spacing keeps the sustained
+run within the per-device challenge budget. Set
+`PWA_TEST_SWITCH_SPACING_MS=0` to stress quota recovery separately. Repeat with `PWA_TEST_GATEWAY_OUTAGE=http-only` and
+with the desktop stopped. Keep these runs separate from physical network
+latency measurements.
+Each denial requires an actual challenge 403 and a fresh visible warning.
+Use the local Worker for repetition. Keep live grants separate.
+
+- In standalone mode try double tap, pinch, trackpad zoom, Ctrl/Cmd plus,
+  minus and reset. Expect scale 1 where the browser allows cancellation.
+  Confirm a regular tab still zooms. Check that legacy text preferences have no effect after reload. Test enlarged default text and rotation.
+- Long-press headings, icons, buttons, contact rows and bubbles. Expect no
+  selection handles or drag preview. Open a message and select its text,
+  copy a diagnostic, open a link menu and replace part of an input.
+- Check single-finger scrolling, ordinary wheel, keyboard navigation, visible
+  focus, disabled controls, reduced motion and high contrast. Inspect the top
+  edge, home indicator, scrollbars and keyboard on real devices. Check system
+  magnification independently. Record browser-reserved gestures as limitations.

@@ -20,7 +20,10 @@ test("published HTML exposes working AI discovery without JavaScript", async ({
     "Serverless LAN chat Decentralized. Encrypted.",
   );
   await expect(page.locator(".hero__sub")).toContainText(
-    "open-source, decentralized LAN messenger",
+    "even when the internet goes down",
+  );
+  await expect(page.locator(".hero__details")).toContainText(
+    /end-to-end encrypted by default.*reach each other on the LAN.*existing network routes/s,
   );
   const description = page.locator('meta[name="description"]');
   await expect(description).toHaveAttribute(
@@ -91,7 +94,7 @@ test("published HTML exposes working AI discovery without JavaScript", async ({
     "help/calls.html#sketch-together-on-a-whiteboard",
   ];
   for (const href of evidenceLinks) {
-    await expect(page.locator(`a[href="${href}"]`)).toBeVisible();
+    await expect(page.locator(`#features a[href="${href}"]`)).toHaveCount(0);
     const [path, anchor] = href.split("#");
     const response = await request.get(base + path);
     expect(response.status(), path).toBe(200);
@@ -103,7 +106,12 @@ test("published HTML exposes working AI discovery without JavaScript", async ({
     "href",
     "help/about-mesh-talk.html#what-can-a-team-do-inside-a-conversation",
   );
-  await page.goto(base + "help/about-mesh-talk.html");
+  await page.getByRole("link", { name: "More ways to use Mesh-Talk" }).click();
+  for (const href of evidenceLinks) {
+    await expect(
+      page.locator(`article a[href$="${href.slice(5)}"]`).first(),
+    ).toBeVisible();
+  }
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(
     "About Mesh-Talk",
   );
@@ -129,6 +137,22 @@ test("published HTML exposes working AI discovery without JavaScript", async ({
   );
 });
 
+test("localized release links reach the published changelog without scripts", async ({
+  page,
+}) => {
+  await page.goto(new URL("zh-hans/", hosted.url).href);
+  await page
+    .locator('.release-summary a[href$="reference/changelog.html"]')
+    .click();
+  await expect(page).toHaveURL(/\/mesh-talk\/reference\/changelog\.html$/);
+  await expect(page.locator("h1")).toHaveText("Changelog");
+  await expect(page.locator("h2").first()).toContainText(/\d+\.\d+\.\d+/);
+  await expect(page.locator('a[href="../#download"]')).toBeVisible();
+  await expect(
+    page.locator('a[href*="/commit/"],a[href*="/blob/"]'),
+  ).toHaveCount(0);
+});
+
 test("language links open translated HTML without scripts", async ({
   page,
 }) => {
@@ -136,7 +160,7 @@ test("language links open translated HTML without scripts", async ({
   await page.locator('a[hreflang="zh-Hans"]').click();
   await expect(page).toHaveURL(/\/zh-hans\/$/);
   await expect(page).toHaveTitle(/局域网聊天/);
-  await expect(page.locator(".hero__sub")).toContainText("无需互联网");
+  await expect(page.locator(".hero__sub")).toContainText("即使断网");
   await expect(page.locator(".hero h1")).toContainText("局域网");
   await expect(page.locator("html")).toHaveAttribute("lang", "zh-Hans");
   await page.locator('a[hreflang="ja"]').click();

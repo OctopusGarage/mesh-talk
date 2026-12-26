@@ -17,15 +17,15 @@
       ],
       "capability": {
         "summary": "Publish account-owned posts and preserve verified offline revisions across permitted networks.",
-        "guide": "docs/communication-channels.md#nearby-posts",
+        "guide": "docs/architecture/communication-channels.md#nearby-posts",
         "invariants": [
           {
             "name": "Personal Moments use an isolated direct exchange. Only the publishing device can disclose posts to readers verified both at publication and at request time.",
-            "reference": "docs/communication-channels.md#personal-moments"
+            "reference": "docs/architecture/communication-channels.md#personal-moments"
           },
           {
             "name": "Only a currently eligible direct author session serves originals; stale revisions and reader copies cannot become new publications.",
-            "reference": "docs/communication-channels.md#nearby-posts"
+            "reference": "docs/architecture/communication-channels.md#nearby-posts"
           }
         ]
       }
@@ -41,6 +41,7 @@
           "filters": [
             "legacy_event::",
             "mailbox::",
+            "identity_profile_preserves_wire_domains",
             "account::",
             "device::",
             "discovery::"

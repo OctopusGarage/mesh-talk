@@ -1,3 +1,5 @@
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
+import { AppSelect } from "@/components/ui/app-select";
 import { useEffect, useState } from "react";
 import { chat } from "@/lib/api/chat";
 import type { ChannelMemberInfo } from "@/lib/types";
@@ -90,7 +92,7 @@ function Preferences({
             }
             control={
               key === "files" ? (
-                <select
+                <AppSelect
                   id={id}
                   className={SELECT_CLASS}
                   disabled={disabled || c.saving}
@@ -123,7 +125,7 @@ function Preferences({
                   <option value="off">{t("groupVoice.relayOff")}</option>
                   <option value="auto">{t("groupVoice.relayAuto")}</option>
                   <option value="always">{t("groupVoice.relayAlways")}</option>
-                </select>
+                </AppSelect>
               ) : (
                 <Switch
                   id={id}
@@ -152,6 +154,11 @@ function Preferences({
             icon={<LockKeyhole className="size-4" />}
             title={t("settings.assist.sharersOnly")}
             desc={t("settings.assist.sharersOnlyHelp")}
+            reason={
+              policy.enabled &&
+              !policy.files &&
+              t("settings.sharersRequireFiles")
+            }
             control={
               <Switch
                 id="setting-assistance-sharers-only"
@@ -166,36 +173,35 @@ function Preferences({
               />
             }
           />
-          {s.calls_enabled && (
-            <SettingsRow
-              id="setting-voice-relay"
-              icon={<Network className="h-4 w-4" />}
-              title={t("settings.assist.calls")}
-              desc={t("groupVoice.relayDescription")}
-              control={
-                <select
-                  id="setting-voice-relay"
-                  aria-label={t("settings.assist.calls")}
-                  value={s.voice_relay ?? "off"}
-                  disabled={c.saving || !policy.enabled}
-                  className={SELECT_CLASS}
-                  onChange={(event) => {
-                    const voice_relay = event.currentTarget.value;
-                    if (
-                      voice_relay === "off" ||
-                      voice_relay === "auto" ||
-                      voice_relay === "always"
-                    )
-                      void c.update({ voice_relay }, "assistance");
-                  }}
-                >
-                  <option value="off">{t("groupVoice.relayOff")}</option>
-                  <option value="auto">{t("groupVoice.relayAuto")}</option>
-                  <option value="always">{t("groupVoice.relayAlways")}</option>
-                </select>
-              }
-            />
-          )}
+          <SettingsRow
+            id="setting-voice-relay"
+            icon={<Network className="h-4 w-4" />}
+            title={t("settings.assist.calls")}
+            reason={!s.calls_enabled ? t("settings.callsRequired") : undefined}
+            desc={t("groupVoice.relayDescription")}
+            control={
+              <AppSelect
+                id="setting-voice-relay"
+                aria-label={t("settings.assist.calls")}
+                value={s.voice_relay ?? "off"}
+                disabled={c.saving || !policy.enabled || !s.calls_enabled}
+                className={SELECT_CLASS}
+                onChange={(event) => {
+                  const voice_relay = event.currentTarget.value;
+                  if (
+                    voice_relay === "off" ||
+                    voice_relay === "auto" ||
+                    voice_relay === "always"
+                  )
+                    void c.update({ voice_relay }, "assistance");
+                }}
+              >
+                <option value="off">{t("groupVoice.relayOff")}</option>
+                <option value="auto">{t("groupVoice.relayAuto")}</option>
+                <option value="always">{t("groupVoice.relayAlways")}</option>
+              </AppSelect>
+            }
+          />
           {!policy.enabled && (
             <p role="status" className="text-xs text-muted-foreground">
               {t("settings.assist.off")}
@@ -345,6 +351,13 @@ export function NetworkSettings({
     send: s?.post_office_send_enabled ?? false,
     receive: s?.post_office_receive_enabled ?? false,
   });
+  const turnMissing = [
+    !s?.calls_enabled && t("settings.calls"),
+    !s?.post_office_enabled && t("settings.postOffice"),
+    !s?.post_office_send_enabled && t("settings.postOfficeSend"),
+    s?.physical_lan_only && t("settings.discoveryScopeRouted"),
+  ].filter(Boolean);
+  const turnInactive = turnMissing.length > 0;
   const relays = selectablePostOffices(peers);
   const indirect = savedIndirectPostOffice(peers, s?.bridge_hub_id ?? "");
   const icon = <ShieldCheck className="h-4 w-4" />;
@@ -364,7 +377,7 @@ export function NetworkSettings({
                     : "settings.discoveryScopeRoutedDesc",
                 )}
                 control={
-                  <select
+                  <AppSelect
                     id="setting-discovery-scope"
                     value={s.physical_lan_only ? "local" : "routed"}
                     disabled={c.saving}
@@ -382,7 +395,7 @@ export function NetworkSettings({
                     <option value="routed">
                       {t("settings.discoveryScopeRouted")}
                     </option>
-                  </select>
+                  </AppSelect>
                 }
               />
               <DiscoveryPortSetting
@@ -440,6 +453,15 @@ export function NetworkSettings({
                   icon={icon}
                   title={t("settings.originSharing")}
                   desc={t("settings.originSharingDesc")}
+                  reason={
+                    !s.origin_sharing_enabled &&
+                    (availability.directory.disabled ? (
+                      <InactiveHelp reason={availability.directory.reason} />
+                    ) : (
+                      !s.bridge_discovery_enabled &&
+                      t("settings.originRequiresBridge")
+                    ))
+                  }
                   control={
                     <Switch
                       id="setting-origin-sharing"
@@ -498,9 +520,9 @@ export function NetworkSettings({
                 )}
               </p>
               <details className="ml-7">
-                <summary className="cursor-pointer py-2 text-[13px] font-medium">
+                <DisclosureSummary className="cursor-pointer py-2 text-[13px] font-medium">
                   {t("settings.assist.advanced")}
-                </summary>
+                </DisclosureSummary>
                 {(
                   [
                     {
@@ -546,7 +568,7 @@ export function NetworkSettings({
                   }
                   reason={<InactiveHelp reason={availability.relay.reason} />}
                   control={
-                    <select
+                    <AppSelect
                       id="setting-bridge-hub"
                       value={s.bridge_hub_id}
                       disabled={availability.relay.disabled}
@@ -580,9 +602,96 @@ export function NetworkSettings({
                           {peer.name} · {peer.user_id.slice(0, 8)}
                         </option>
                       ))}
-                    </select>
+                    </AppSelect>
                   }
                 />
+                {(["call_turn_office", "alternate_turn_office"] as const).map(
+                  (field) => {
+                    const primary = field === "call_turn_office";
+                    if (!primary && !s.call_turn_office) return null;
+                    const id = primary
+                      ? "setting-call-turn-office"
+                      : "setting-alternate-turn-office";
+                    const selected = s[field] ?? "";
+                    const choices = relays.filter(
+                      (peer) => primary || peer.user_id !== s.call_turn_office,
+                    );
+                    return (
+                      <SettingsRow
+                        key={field}
+                        id={id}
+                        reason={
+                          turnInactive
+                            ? t("settings.turnRequires", {
+                                items: turnMissing.join(" · "),
+                              })
+                            : undefined
+                        }
+                        title={t(
+                          primary
+                            ? "settings.callTurnOffice"
+                            : "settings.alternateTurnOffice",
+                        )}
+                        desc={
+                          primary && !turnInactive
+                            ? [
+                                t("settings.callTurnOfficeDesc"),
+                                s.alternate_turn_office &&
+                                  t("settings.turnAlternateReset"),
+                              ]
+                                .filter(Boolean)
+                                .join(" ")
+                            : undefined
+                        }
+                        control={
+                          <AppSelect
+                            id={id}
+                            className={`${SELECT_CLASS} w-48`}
+                            value={selected}
+                            disabled={c.saving || turnInactive}
+                            onChange={(e) => {
+                              const value = e.target.value;
+                              void c.update(
+                                {
+                                  [field]: value,
+                                  ...(primary &&
+                                  s.alternate_turn_office &&
+                                  (!value || value === s.alternate_turn_office)
+                                    ? { alternate_turn_office: "" }
+                                    : {}),
+                                },
+                                "delivery",
+                              );
+                            }}
+                          >
+                            <option value="">
+                              {t(
+                                primary
+                                  ? "settings.callTurnDefault"
+                                  : "settings.noAlternateTurnOffice",
+                              )}
+                            </option>
+                            {selected &&
+                              !choices.some(
+                                (peer) => peer.user_id === selected,
+                              ) && (
+                                <option value={selected} disabled>
+                                  {t("settings.bridgeHubUnavailable", {
+                                    id: selected.slice(0, 8),
+                                  })}
+                                </option>
+                              )}
+                            {choices.map((peer) => (
+                              <option key={peer.user_id} value={peer.user_id}>
+                                {peer.name} · {peer.user_id}
+                              </option>
+                            ))}
+                          </AppSelect>
+                        }
+                      />
+                    );
+                  },
+                )}
               </details>
               {availability.partialReceive && (
                 <p
@@ -614,6 +723,9 @@ function DiscoveryPortSetting({
   const { t } = useTranslation();
   const [draft, setDraft] = useState<string | null>(null);
   const editing = draft !== null;
+  useEffect(() => {
+    if (editing) document.getElementById("setting-discovery-port")?.focus();
+  }, [editing]);
   const candidate = Number(draft);
   const canSave =
     editing &&

@@ -30,6 +30,12 @@ fn blob<const N: usize>(row: &rusqlite::Row<'_>, index: usize) -> Result<[u8; N]
         .try_into()
         .map_err(|_| invalid("invalid file identity width"))
 }
+struct BoundIdentity {
+    host: ConversationId,
+    logical: EventId,
+    verified: Option<(Event, Identity)>,
+}
+
 pub(crate) struct IndexedFileMessageIdentities {
     source: PublishedHistorySource,
     // Only memoize the signature/decoding result of identical signed bytes.
@@ -311,16 +317,42 @@ impl IndexedFileMessageIdentities {
         }
         Some(identity)
     }
+    #[track_caller]
+    fn bound_identity(&self, event: EventId) -> Result<Option<BoundIdentity>, LogError> {
+        self.source.profile().database().read(|c| {
+            let Some((host, logical)) = Self::binding_on(c, event)? else {
+                return Ok(None);
+            };
+            let verified = Self::load_on(c, host, logical, |bundle| self.verify_recent(bundle))?;
+            Ok(Some(BoundIdentity {
+                host,
+                logical,
+                verified,
+            }))
+        })
+    }
+
+    #[track_caller]
     fn identity_for(&self, event: EventId) -> Result<Option<(Event, Identity)>, LogError> {
-        self.source
-            .profile()
-            .database()
-            .read(|c| match Self::binding_on(c, event)? {
-                Some((host, logical)) => {
-                    Self::load_on(c, host, logical, |bundle| self.verify_recent(bundle))
-                }
-                None => Ok(None),
-            })
+        Ok(self
+            .bound_identity(event)?
+            .and_then(|binding| binding.verified))
+    }
+
+    // Recall needs both projections from one current binding, including the
+    // ordinary text-message miss. Never infer aliases from unsigned metadata.
+    pub(crate) fn recall_identity(
+        &self,
+        host: ConversationId,
+        event: EventId,
+    ) -> Result<(EventId, Vec<EventId>), LogError> {
+        let Some(binding) = self.bound_identity(event)?.filter(|b| b.host == host) else {
+            return Ok((event, Vec::new()));
+        };
+        let aliases = binding
+            .verified
+            .map_or_else(Vec::new, |(_, identity)| identity.aliases);
+        Ok((binding.logical, aliases))
     }
     pub(crate) fn row_logical(&self, row: &ReceivedEntry) -> Result<EventId, LogError> {
         Ok(self

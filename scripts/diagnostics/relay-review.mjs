@@ -1,0 +1,302 @@
+// One host per invocation. Never forward arbitrary log text to the report.
+import { pathToFileURL } from "node:url";
+
+const operations = new Set([
+  "federation_sync",
+  "ingest_write",
+  "physical_cleanup",
+  "archive_cleanup",
+  "maintenance",
+]);
+const classes = new Set([
+  "database",
+  "storage",
+  "access_denied",
+  "storage_full",
+  "io",
+  "capacity",
+  "state_changed",
+  "stale_cursor",
+  "conversation_retiring",
+  "mailbox_unavailable",
+  "no_progress",
+  "resource_unavailable",
+  "reuse_closed",
+  "conditional_closed",
+  "exchange_timeout",
+  "local_error",
+  "session",
+  "transport",
+  "unsupported_version",
+  "protocol",
+  "checkpoint_pending",
+  "database_busy",
+]);
+const fields = (line) =>
+  Object.fromEntries(
+    [...line.matchAll(/(?:^| )(\w+)=([a-z_]+|\d+)(?= |$)/g)].map(
+      ([, key, value]) => [key, /^\d+$/.test(value) ? Number(value) : value],
+    ),
+  );
+
+function summarize({ start, ready, exits, events, invalid, dropped }) {
+  // Allocation is serialized, emission is not. Sequence is process-wide.
+  const episodes = new Map();
+  const gaps = [];
+  let sequence = 0;
+  for (const event of [...events.values()].sort(
+    (a, b) => a.sequence - b.sequence,
+  )) {
+    if (event.sequence > sequence + 1)
+      gaps.push([sequence + 1, event.sequence - 1]);
+    sequence = event.sequence;
+    const key = event.operation + ":" + event.episode;
+    const prior = episodes.get(key);
+    if (
+      prior &&
+      (prior.state === "recovered" || prior.failures > event.failures)
+    )
+      invalid++;
+    episodes.set(key, {
+      ...event,
+      first: prior?.first ?? event.sequence,
+      initialClass: prior?.initialClass ?? event.class,
+    });
+  }
+  return {
+    start,
+    ready,
+    exits,
+    invalid,
+    dropped,
+    sequence,
+    gaps,
+    episodes: [...episodes.values()],
+  };
+}
+
+export function service(lines) {
+  const runs = [];
+  let run;
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    const f = fields(line);
+    const start = f.operation === "service_start";
+    if (start || !run) {
+      run = {
+        start:
+          start &&
+          f.state === "listening" &&
+          Number.isSafeInteger(f.unix_seconds)
+            ? f.unix_seconds
+            : null,
+        ready: false,
+        exits: 0,
+        invalid: 0,
+        dropped: 0,
+        events: new Map(),
+      };
+      runs.push(run);
+    }
+    if (start) {
+      if (run.start === null) run.invalid++;
+      continue;
+    }
+    if (line.startsWith("post-office federation ready;")) run.ready = true;
+    const loss = line.match(/service log recovered: (\d+) records dropped/);
+    if (loss) run.dropped += Number(loss[1]);
+    if (f.operation === "service_exit") {
+      run.exits++;
+      continue;
+    }
+    if (!operations.has(f.operation) && f.sequence === undefined) {
+      if (/level=(WARN|ERROR)/.test(line)) run.invalid++;
+      continue;
+    }
+    const {
+      operation,
+      state,
+      failures,
+      elapsed_ms,
+      episode,
+      sequence,
+      unix_seconds,
+    } = f;
+    if (
+      !operations.has(operation) ||
+      !["deferred", "recovered"].includes(state) ||
+      ![failures, elapsed_ms, episode, sequence, unix_seconds].every(
+        Number.isSafeInteger,
+      ) ||
+      !failures ||
+      !episode ||
+      episode > sequence
+    ) {
+      run.invalid++;
+      continue;
+    }
+    const event = {
+      operation,
+      state,
+      failures,
+      elapsed_ms,
+      episode,
+      sequence,
+      unix_seconds,
+      class: classes.has(f.class) ? f.class : "unknown",
+    };
+    const previous = run.events.get(sequence);
+    if (previous) {
+      if (JSON.stringify(previous) !== JSON.stringify(event)) run.invalid++;
+    } else run.events.set(sequence, event);
+  }
+  return runs.map(summarize);
+}
+
+// Match the sparse work_summary.rs labels without forwarding arbitrary log keys.
+const drainPhases = [
+  "gate",
+  "history",
+  "foreground",
+  "turn",
+  "negotiate",
+  "lease",
+  "receipt",
+  "delta",
+  "entry",
+  "retry",
+  "control",
+  "control_have",
+  "control_have_send",
+  "control_recheck",
+  "control_upload",
+  "legacy",
+];
+const counters = [
+  ...drainPhases.flatMap((phase) => [
+    `drain_stall_${phase}`,
+    `drain_resource_${phase}`,
+  ]),
+  "drain_gate",
+  "drain_membership",
+  "drain_no_progress",
+  "drain_transport",
+  "drain_store",
+  "drain_protocol",
+  "drain_capacity",
+  "drain_stale",
+  "drain_yielded",
+  "drain_timeout_exchange",
+  "drain_timeout_dial",
+  "drain_timeout_history",
+  "drain_success",
+  "drain_failed",
+  "drain_timeout",
+  "dropped",
+  "skipped_windows",
+  "drain_resource",
+  "drain_watch_abort",
+  "drain_watch_error",
+  "group_transport_failed",
+  "group_dial_timeout",
+  "group_dial_io",
+  "group_exchange_failed",
+  "group_attempt_timeout",
+  "group_probe_retry",
+  "group_dial_busy",
+  "group_dial_deferred",
+  "rejection_paused",
+  "rejection_repeated",
+  "cpu_ms",
+  "host_window_ms",
+  "disk_write_bytes",
+];
+export function client(lines, after = "") {
+  const totals = Object.fromEntries(counters.map((k) => [k, 0]));
+  const seen = new Set();
+  const result = {
+    duplicates: 0,
+    missingCpu: 0,
+    missingDisk: 0,
+    first: null,
+    last: null,
+    windows: 0,
+    invalid: 0,
+    gaps: [],
+    ordinary: 0,
+    exhausted: 0,
+    maxWait: 0,
+    totals,
+  };
+  for (const line of lines) {
+    const stamp = line.match(/^\[(\d{4}-\d\d-\d\d)\]\[(\d\d:\d\d:\d\d)\]/);
+    if (!stamp) continue;
+    const end = stamp[1] + "T" + stamp[2];
+    if (end <= after) continue;
+    if (seen.has(line)) {
+      result.duplicates++;
+      continue;
+    }
+    seen.add(line);
+    if (/outbound TCP .*queue=Ordinary\b/.test(line)) {
+      result.ordinary++;
+      if (line.includes("wait exhausted")) result.exhausted++;
+      result.maxWait = Math.max(
+        result.maxWait,
+        Number(line.match(/\bwait_ms=(\d+)/)?.[1] ?? 0),
+      );
+    }
+    if (!line.includes("[mesh_talk::host_work] host_work_v1 ")) continue;
+    const f = fields(line);
+    if (
+      ![
+        "host_window_ms",
+        "dropped",
+        "drain_success",
+        "drain_timeout",
+        "drain_failed",
+        "skipped_windows",
+      ].every((k) => Number.isSafeInteger(f[k]))
+    ) {
+      result.invalid++;
+      continue;
+    }
+    const prior = result.last || after;
+    if (
+      prior &&
+      Math.abs(Date.parse(end) - Date.parse(prior) - f.host_window_ms) > 2000
+    )
+      result.gaps.push([prior, end]);
+    result.first ??= end;
+    result.last = end;
+    result.windows++;
+    if (!Number.isSafeInteger(f.cpu_ms)) result.missingCpu++;
+    if (!Number.isSafeInteger(f.disk_write_bytes)) result.missingDisk++;
+    for (const k of counters) if (Number.isSafeInteger(f[k])) totals[k] += f[k];
+  }
+  return result;
+}
+
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(process.argv[1]).href
+) {
+  const [mode, after] = process.argv.slice(2);
+  if (
+    !["service", "client"].includes(mode) ||
+    (after &&
+      (mode !== "client" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/.test(after)))
+  )
+    throw Error("Expected service or client [YYYY-MM-DDTHH:MM:SS]");
+  let input = "";
+  process.stdin.setEncoding("utf8");
+  for await (const chunk of process.stdin) {
+    input += chunk;
+    if (input.length > 1024 * 1024)
+      throw Error("Expected one host's retained volumes");
+  }
+  const lines = input.split(/\r?\n/);
+  console.log(
+    JSON.stringify(mode === "service" ? service(lines) : client(lines, after)),
+  );
+}

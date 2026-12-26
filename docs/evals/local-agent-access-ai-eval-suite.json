@@ -9,7 +9,7 @@
       "subject_file": "src-tauri/src/integrations/instructions.rs",
       "context_files": [
         "crates/mesh-talk-integrations/src/http.rs",
-        "docs/bot-integrations.md",
+        "docs/features/bot-integrations.md",
         "crates/mesh-talk-integrations/src/model.rs",
         "crates/mesh-talk-integrations/src/service.rs",
         "src-tauri/src/integrations.rs",
@@ -61,7 +61,7 @@
         "src-tauri/src/runtime_admission.rs",
         "crates/mesh-talk-integrations/src/service.rs",
         "crates/mesh-talk-integrations/src/policy.rs",
-        "docs/bot-integrations.md",
+        "docs/features/bot-integrations.md",
         "crates/mesh-talk-core/src/node/outgoing_message.rs",
         "crates/mesh-talk-core/src/node/delivery_store.rs",
         "src-tauri/src/chat_commands/state.rs",

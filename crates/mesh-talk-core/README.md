@@ -165,7 +165,7 @@ only. `make e2e` is the explicit comprehensive backend rig defined by the root
   must not silently treat corruption as valid history.
 - **Metadata limits.** Relays see connecting identities, pseudonymous mailbox IDs,
   size buckets and timing; original signed-event headers are inside encrypted
-  wrappers. See [relay privacy](../../docs/post-office-metadata-privacy.md).
+  wrappers. See [relay privacy](../../docs/network/post-office-metadata-privacy.md).
 - **Feature boundaries.** Calls use live direct signaling and separate media;
   sibling replay has its own authenticated route. Neither follows automatically
   from mailbox discovery. See the [network baseline](../../docs/network-design-reference.md).

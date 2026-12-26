@@ -6,7 +6,18 @@
 //! `pub(crate)` (rather than `pub`) means an external consumer's semver contract is the
 //! re-exports, not every internal type.
 
+mod browser_access;
+mod catalog;
+mod content;
+mod content_flights;
+mod direct_service;
+mod feature_registry;
+mod resource_access;
+pub use resource_access::{DriveReader, ForumReader, MomentsReader, ResourceSubscription};
+mod service_router;
+pub use browser_access::{BrowserAccess, LanOfficeDirectory};
 mod peer_mailbox;
+mod public_mailbox;
 pub use mesh_talk_protocol::forum::{
     MAX_IMAGE_BYTES as FORUM_MAX_IMAGE_BYTES, MAX_IMAGES as FORUM_MAX_IMAGES,
 };
@@ -78,7 +89,7 @@ pub(crate) mod dm_envelope;
 pub(crate) mod dm_ratchet;
 pub(crate) mod drive;
 pub(crate) mod expiry_policy;
-pub use drive::{DriveAction, DriveEntry, DrivePage, ReplicaAction};
+pub use drive::{DriveAction, DriveEntry, DrivePage, DriveSource, ReplicaAction};
 pub(crate) mod favorites;
 mod forum;
 mod forum_catalog;
@@ -89,7 +100,7 @@ mod forum_store;
 pub use forum_store::ForumSharingScope;
 pub use forum_store::NearbyConflict;
 mod forwarding;
-pub use forum_local::{NearbyEntry, NearbyFavorite, NearbyPost};
+pub use forum_local::{NearbyEntry, NearbyFavorite, NearbyPost, NearbyWorkspace};
 pub(crate) mod relay_call;
 pub use forwarding::{
     ForwardBatch, ForwardInspection, ForwardItem, ForwardRequest, ForwardResult, ForwardTarget,
@@ -204,7 +215,7 @@ pub use channel::{ChannelActivity, ReceivedChannelMessage};
 pub use delivery_observation::{
     DeliveryCustody, DeliveryObservation, DeliveryObservationKind, DeliveryRecoveryReason,
 };
-pub use delivery_store::DeliveryStatus;
+pub use delivery_store::{DeliveryStatus, DeliveryTiming};
 pub use discovery_origin::{OriginConsent, RegistrationOrigin};
 pub use dm_envelope::{DmEnvelope, DmRoute, ReactionEnvelope, RecallEnvelope};
 pub use dm_ratchet::DmRatchet;
@@ -215,23 +226,26 @@ pub use files::{
 };
 pub use group_file_delivery::{GroupAttachmentReceipt, GroupAttachmentReceipts};
 pub use linking::LinkingError;
-pub use message::{MessageBody, MessageProtection};
+pub use message::{
+    ForwardedAttachmentSnapshot, ForwardedCollection, ForwardedMessageSnapshot, MessageBody,
+    MessageProtection,
+};
 pub use node::{
     BoundedNodeOpenRequest, ChannelSummary, FileHistoryInfo, HistoryEntry, LinkedAccount, Node,
-    NodeError, NodeOpenRequest, ReceivedDm, ReceivedProfile, SearchHit,
+    NodeError, NodeOpenRequest, OptionalFeature, ReceivedDm, ReceivedProfile, SearchHit,
 };
 pub use pairing::{BackfillRecord, PairingCode, PairingRequest, PairingResponse};
 pub use participant_runtime::{
     ParticipantConfig, ParticipantRuntime, ParticipantWork, PreparedParticipant,
 };
 pub use postbox::{
-    elected_post_office, run_bridge_relay_accept_loop, run_bridge_relay_accept_loop_with_gateway,
-    run_federated_relay_accept_loop_with_directory, run_named_bridge_relay_accept_loop,
-    run_network_relay_accept_loop_with_directory, run_relay_accept_loop,
+    elected_post_office, run_bridge_relay_accept_loop,
+    run_federated_relay_accept_loop_with_directory, run_network_relay_accept_loop_with_directory,
+    run_relay_accept_loop,
 };
 pub use privacy::{AllowedAccount, PermissionSource, PrivacyPolicy, PrivacySnapshot};
 pub use privacy_runtime::AccountBindingChange;
-pub use profile::{MAX_AVATAR_BYTES, ProfilePayload};
+pub use profile::{MAX_AVATAR_BYTES, MAX_PUBLISHED_AVATAR_BYTES, ProfilePayload};
 pub use ratchet_sessions::RatchetSessions;
 pub use reaction::ReactionPayload;
 #[cfg(test)]

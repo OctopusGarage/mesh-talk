@@ -32,9 +32,11 @@ for (const width of [320, 390, 721, 1280]) {
     await page.setViewportSize({ width, height: 800 });
     await page.goto(site);
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await page.locator("#path-networks").click();
     await expect(
       page.getByRole("heading", { name: "Chat across subnets and offices" }),
     ).toBeVisible();
+    await page.locator("#path-recovery").click();
     await expect(page.locator(".marketplace-grid img")).toHaveCount(3);
     for (const image of await page
       .locator(".marketplace-grid img, .security-shot img")
@@ -304,6 +306,8 @@ for (const density of [2, 3]) {
       );
       await page.goto(site);
       const image = page.locator("#preview-image");
+      // Let the browser select a resource for this lazy image on viewport entry.
+      await image.scrollIntoViewIfNeeded();
       await expect
         .poll(() =>
           image.evaluate((element: HTMLImageElement) => element.currentSrc),
@@ -363,6 +367,7 @@ test("mobile previews avoid unnecessarily fetching desktop-size images", async (
       route.fulfill({ status: 503, body: "Fixture" }),
     );
     await page.goto(site);
+    await page.locator("#preview-image").scrollIntoViewIfNeeded();
     await expect
       .poll(() =>
         page
@@ -377,6 +382,29 @@ test("mobile previews avoid unnecessarily fetching desktop-size images", async (
   } finally {
     await context.close();
   }
+});
+
+test("relay privacy opens in the public reader at mobile width", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.goto(site);
+  await page
+    .getByRole("link", { name: /Read the relay privacy guide/ })
+    .click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "Post-office metadata privacy",
+  );
+  await page.getByText("On this page", { exact: true }).click();
+  await page.getByRole("link", { name: "What remains visible" }).click();
+  await expect(page.locator("#what-remains-visible")).toBeInViewport();
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(320);
+  await page.getByRole("link", { name: "All reference guides" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "Technical reference",
+  );
 });
 
 test("architecture diagrams open from the public gallery", async ({ page }) => {
@@ -431,18 +459,24 @@ test("architecture diagrams open from the public gallery", async ({ page }) => {
     "background-color",
     "rgb(246, 248, 246)",
   );
+  await page.setViewportSize({ width: 320, height: 740 });
+  await expect(page.locator("#btn-export")).toBeInViewport({ ratio: 1 });
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(321);
   await page.locator("#btn-export").click();
   await expect(page.locator("#btn-export")).toHaveAttribute(
     "aria-expanded",
     "true",
   );
   await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("button", { name: /Focus Desktop UI/ }).focus();
   await page.keyboard.press("Enter");
-  await expect(page.locator("#focus-evidence-links a")).toHaveAttribute(
-    "href",
-    /github\.com.*\/blob\//,
-  );
+  const evidence = page.locator("#focus-evidence-links");
+  await expect(evidence.locator("small").first()).toContainText("frontend/");
+  await expect(evidence.locator("code").first()).toHaveText(/^L\d+/);
+  await expect(evidence.locator("a")).toHaveCount(0);
   await navigation.getByRole("link", { name: "Architecture" }).click();
   await expect(gallery).toBeVisible();
   await page

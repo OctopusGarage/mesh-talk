@@ -1,6 +1,7 @@
 //! Internal indexed relay policy and bounded reclamation. Network serving and
 //! scheduler/runtime adoption remain separate owner work.
 use super::*;
+use crate::postoffice::diagnostics::RelayCounters;
 use crate::{
     eventlog::{
         AppendOutcome, ConversationId, Event, EventId,
@@ -46,18 +47,38 @@ struct ArrivalState {
 }
 
 type FederationPeerKey = ([u8; 32], [u8; 32]);
+#[derive(Default)]
+struct FederationOrder {
+    recent: Option<(u64, ConversationId)>,
+    peers: std::collections::HashMap<FederationPeerKey, FederationCursor>,
+}
+#[derive(Default)]
+struct FederationCursor {
+    after: Option<ConversationId>,
+    consumed: Option<u64>,
+    fair_turn_due: bool,
+}
+impl FederationOrder {
+    fn cursor(&mut self, peer: &crate::identity::device::PublicIdentity) -> &mut FederationCursor {
+        let key = (peer.ed25519_pub, peer.x25519_pub);
+        if self.peers.len() >= 1024 && !self.peers.contains_key(&key) {
+            self.peers.clear();
+        }
+        self.peers.entry(key).or_default()
+    }
+}
 pub(crate) struct IndexedRelayState {
     pub(in crate::postoffice) plain: super::super::plain_custody::PlainCustody,
     profile: Arc<ProfileStorage>,
     repository: EventRepository,
     admission: RelayAdmission,
+    pub(in crate::postoffice) preparation_epoch: std::sync::atomic::AtomicU64,
     changes: tokio::sync::watch::Sender<u64>,
     limits: capacity::RelayLimits,
     work_changes: tokio::sync::watch::Sender<u64>,
-    federation_cursors:
-        std::sync::Mutex<std::collections::HashMap<FederationPeerKey, ConversationId>>,
+    federation_order: std::sync::Mutex<FederationOrder>,
     ingest_health: std::sync::Mutex<super::super::diagnostics::FailureSeries>,
-    ingest_observation: Option<[std::sync::atomic::AtomicU64; 5]>,
+    pub(in crate::postoffice) counters: Option<Box<RelayCounters>>,
 }
 impl IndexedRelayState {
     /// Takes the existing shared profile; never opens another connection/KDF/cache.
@@ -77,14 +98,15 @@ impl IndexedRelayState {
             profile,
             repository,
             admission,
+            preparation_epoch: Default::default(),
             changes: tokio::sync::watch::channel(0).0,
             limits: capacity::RelayLimits::default(),
             work_changes: tokio::sync::watch::channel(0).0,
-            federation_cursors: std::sync::Mutex::new(std::collections::HashMap::new()),
+            federation_order: Default::default(),
             ingest_health: Default::default(),
-            ingest_observation: (std::env::var_os("MESH_TALK_TRACE_WORK").as_deref()
+            counters: (std::env::var_os("MESH_TALK_TRACE_WORK").as_deref()
                 == Some(std::ffi::OsStr::new("1")))
-            .then(|| std::array::from_fn(|_| std::sync::atomic::AtomicU64::new(0))),
+            .then(Box::default),
         })
     }
     pub(crate) fn storage_observation(
@@ -117,8 +139,10 @@ impl IndexedRelayState {
     pub(crate) fn ingest_observation(&self) -> Option<[u64; 5]> {
         // Independent relaxed loads are an approximate concurrent snapshot;
         // cumulative committed appends are not current retained-store growth.
-        self.ingest_observation.as_ref().map(|counts| {
-            std::array::from_fn(|index| counts[index].load(std::sync::atomic::Ordering::Relaxed))
+        self.counters.as_ref().map(|counts| {
+            std::array::from_fn(|index| {
+                counts.ingest[index].load(std::sync::atomic::Ordering::Relaxed)
+            })
         })
     }
     fn observe_ingest(&self, result: &Result<AppendOutcome, LogError>) {
@@ -152,23 +176,13 @@ impl IndexedRelayState {
                 change.emit("ingest_write");
             }
         }
-        let Some(counts) = &self.ingest_observation else {
-            return;
-        };
-        let mut current = counts[index].load(std::sync::atomic::Ordering::Relaxed);
-        while let Err(observed) = counts[index].compare_exchange_weak(
-            current,
-            current.saturating_add(1),
-            std::sync::atomic::Ordering::Relaxed,
-            std::sync::atomic::Ordering::Relaxed,
-        ) {
-            current = observed;
+        if let Some(counts) = &self.counters {
+            RelayCounters::increment(&counts.ingest[index]);
         }
     }
     #[cfg(test)]
     pub(crate) fn set_ingest_observation_for_test(&mut self, enabled: bool) {
-        self.ingest_observation =
-            enabled.then(|| std::array::from_fn(|_| std::sync::atomic::AtomicU64::new(0)));
+        self.counters = enabled.then(Box::default);
     }
     pub(crate) fn subscribe_changes(&self) -> tokio::sync::watch::Receiver<u64> {
         self.changes.subscribe()
@@ -187,26 +201,57 @@ impl IndexedRelayState {
         &self,
         peer: &crate::identity::device::PublicIdentity,
     ) -> Option<ConversationId> {
-        self.federation_cursors
+        self.federation_order
             .lock()
             .unwrap_or_else(|e| e.into_inner())
+            .peers
             .get(&(peer.ed25519_pub, peer.x25519_pub))
-            .copied()
+            .and_then(|cursor| cursor.after)
+    }
+    /// Reorder only proven mismatches. A failed expedited transfer cannot
+    /// advance the regular pivot or win the next turn, even under new arrivals.
+    pub(crate) fn prioritize_local_arrival(
+        &self,
+        peer: &crate::identity::device::PublicIdentity,
+        ids: &mut [ConversationId],
+    ) -> bool {
+        if ids.len() < 2 {
+            return false;
+        }
+        let mut order = self
+            .federation_order
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let Some((generation, recent)) = order.recent else {
+            return false;
+        };
+        let Some(index) = ids.iter().position(|id| *id == recent) else {
+            return false;
+        };
+        let cursor = order.cursor(peer);
+        if cursor.fair_turn_due || cursor.consumed == Some(generation) {
+            return false;
+        }
+        cursor.consumed = Some(generation);
+        if index == 0 {
+            return false;
+        }
+        ids[..=index].rotate_right(1);
+        cursor.fair_turn_due = true;
+        true
     }
     pub(crate) fn advance_federation_cursor(
         &self,
         peer: &crate::identity::device::PublicIdentity,
         id: ConversationId,
     ) {
-        let mut cursors = self
-            .federation_cursors
+        let mut order = self
+            .federation_order
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        let key = (peer.ed25519_pub, peer.x25519_pub);
-        if cursors.len() >= 1024 && !cursors.contains_key(&key) {
-            cursors.clear();
-        }
-        cursors.insert(key, id);
+        let cursor = order.cursor(peer);
+        cursor.after = Some(id);
+        cursor.fair_turn_due = false;
     }
     #[cfg(test)]
     pub(crate) fn body_read_counts(&self) -> (usize, usize) {
@@ -313,8 +358,53 @@ impl IndexedRelayState {
             self.record_on(c, cutoff, event, now, origin)
         });
         self.observe_ingest(&result);
+        let id = event.conversation_id;
+        if matches!(result, Ok(AppendOutcome::Appended))
+            && origin.is_none()
+            && super::super::opaque::RelayMailbox::is_federated_id(&id)
+            && super::super::opaque::RelayMailbox::short_expiry(&id).is_none()
+        {
+            let mut order = self
+                .federation_order
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let generation = order.recent.map_or(1, |(last, _)| last.wrapping_add(1));
+            order.recent = Some((generation, id));
+        }
         result
     }
+    pub(crate) fn record_upstream(
+        &self,
+        upstream: &crate::postoffice::office_ingress::OfficeIngress,
+        event: &Event,
+        previous: i64,
+        cursor: i64,
+    ) -> Result<(), LogError> {
+        if !upstream.matches(&self.profile, event.conversation_id.as_bytes()) {
+            return Err(LogError::StaleCursor);
+        }
+        let now = crate::postoffice::network::unix_now();
+        let result = self.policy_transaction(now, |c, cutoff| {
+            // The policy owner may commit housekeeping on a stale cursor.
+            // Check it before accepting mail under the same write transaction.
+            upstream.validate_import_on(c, previous, cursor)?;
+            let outcome = self.record_on(c, cutoff, event, now, None)?;
+            if self
+                .eligible_on(c, &event.conversation_id, cutoff)?
+                .is_none()
+            {
+                return Err(LogError::RelayMailboxUnavailable);
+            }
+            if matches!(outcome, AppendOutcome::Appended) {
+                upstream.mark_echo_on(c, event.id.as_bytes())?;
+            }
+            upstream.advance_on(c, previous, cursor)?;
+            Ok(outcome)
+        });
+        self.observe_ingest(&result);
+        result.map(|_| ())
+    }
+
     fn record_on(
         &self,
         c: &Connection,

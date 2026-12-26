@@ -200,6 +200,8 @@ pub(super) struct ColdControlScope {
     settled: bool,
     paired: bool,
     settled_corpus: Option<ColdControlCorpus>,
+    latest_read: Option<std::sync::Weak<()>>,
+    capability_requested: bool,
 }
 impl ColdControlScope {
     pub(super) fn invalidate(&mut self) {
@@ -229,6 +231,9 @@ impl ColdControlScope {
         self.settled && self.pair_retired()
     }
     fn observe_corpus(&mut self, event: &str, corpus: Option<ColdControlCorpus>) {
+        if event.starts_with("control_task ") {
+            self.latest_read = crate::node::account_session::observed_control_task_lifetime();
+        }
         self.observe(event, corpus.is_some());
         if event == "document_scope_settled scope=Control" {
             self.settled_corpus = corpus;
@@ -236,6 +241,67 @@ impl ColdControlScope {
     }
     fn ready_for(&self, corpus: ColdControlCorpus) -> bool {
         self.ready() && self.settled_corpus == Some(corpus)
+    }
+    fn latest_read_retired(&self) -> bool {
+        self.latest_read
+            .as_ref()
+            .is_some_and(|child| child.strong_count() == 0)
+    }
+    // The prefix may arrive through a third sibling. Never use it as
+    // evidence for this direction's authenticated operation probe.
+    pub(super) fn take_capability_request(&mut self, capable: bool) -> bool {
+        if capable
+            || self.capability_requested
+            || self.paired
+            || self
+                .latest_read
+                .as_ref()
+                .is_some_and(|read| read.strong_count() > 0)
+        {
+            return false;
+        }
+        self.capability_requested = true;
+        true
+    }
+    // A reverse import can align both stores without ever having settled
+    // the forward direction on this tail. It can authorize a comparison,
+    // but only the forward worker's settlement can certify the corpus.
+    fn needs_post_import_read(&self, corpus: ColdControlCorpus) -> bool {
+        !self.ready_for(corpus) && self.pair_retired() && self.latest_read_retired()
+    }
+    fn needs_fresh_read(&self, corpus: ColdControlCorpus) -> bool {
+        !self.settled
+            && self.pair_retired()
+            && self.settled_corpus == Some(corpus)
+            && self.latest_read_retired()
+    }
+}
+
+// A pull can import newer rows, but cannot send the receiver's newer
+// rows back to its source. Check the full Control index, including pages
+// beyond the first 64 rows, before spending the one forward refresh.
+fn control_source_behind(source: &Node, receiver: &Node) -> bool {
+    let domain = AccountDocumentDomain::GroupControl;
+    let source_digest = source.account_documents(domain, None, 1).unwrap().digest;
+    let mut after = None;
+    loop {
+        let page = receiver
+            .account_documents(domain, after.as_ref(), 64)
+            .unwrap();
+        if source_digest != [0; 32] && source_digest == page.digest {
+            return false;
+        }
+        if page.items.iter().any(|row| {
+            source
+                .account_document_meta(&row.key)
+                .is_none_or(|known| known.revision < row.revision)
+        }) {
+            return true;
+        }
+        after = page.next;
+        if after.is_none() {
+            return false;
+        }
     }
 }
 
@@ -340,6 +406,8 @@ async fn canonical_prefix_preparation_uses_verified_inputs_after_an_early_empty_
             "present rows are not yet processed proof"
         );
         assert_eq!(verified_prefix_counts(&replica, &expected), (0, 0));
+        assert!(control_source_behind(&replica, &owner));
+        assert!(!control_source_behind(&owner, &replica));
         let mut original = DocumentSyncCursor::control();
         super::cold_account_setup(async {
             loop {
@@ -386,6 +454,8 @@ async fn canonical_prefix_preparation_uses_verified_inputs_after_an_early_empty_
             (65, 0),
             "real import still requires normal consumption"
         );
+        assert!(!control_source_behind(&replica, &owner));
+        assert!(!control_source_behind(&owner, &replica));
         owner.maintain_account_group_operation_effects();
         replica.maintain_account_group_operation_effects();
         assert_eq!(verified_prefix_counts(&owner, &expected), (65, 65));
@@ -428,6 +498,8 @@ async fn canonical_prefix_preparation_uses_verified_inputs_after_an_early_empty_
         owner.maintain_account_group_operation_effects();
         assert_eq!(verified_prefix_counts(&owner, &expected), (65, 65));
         assert_eq!(verified_prefix_counts(&replica, &expected), (64, 64));
+        assert!(control_source_behind(&replica, &owner));
+        assert!(!control_source_behind(&owner, &replica));
     })
     .catch_unwind()
     .await;
@@ -458,6 +530,29 @@ async fn canonical_prefix_preparation_uses_verified_inputs_after_an_early_empty_
 }
 
 #[test]
+fn cold_capability_demand_is_once_per_missing_idle_direction() {
+    let mut forward = ColdControlScope::default();
+    assert!(!forward.take_capability_request(true));
+    let child = Arc::new(());
+    let mut reverse = ColdControlScope {
+        latest_read: Some(Arc::downgrade(&child)),
+        ..Default::default()
+    };
+    assert!(!reverse.take_capability_request(false));
+    drop(child);
+    reverse.observe("control_task paired=true protected=true", false);
+    assert!(!reverse.take_capability_request(false));
+    reverse.observe("control_pair_retired", false);
+    assert!(reverse.take_capability_request(false));
+    assert!(!reverse.take_capability_request(false));
+    assert!(
+        forward.take_capability_request(false),
+        "a later failed probe can retire earlier support"
+    );
+    assert!(!forward.take_capability_request(false));
+}
+
+#[test]
 fn cold_control_corpus_observer_preserves_strict_tail_across_natural_reads_and_pair_debt() {
     let old = ColdControlCorpus {
         rows: 65,
@@ -475,14 +570,38 @@ fn cold_control_corpus_observer_preserves_strict_tail_across_natural_reads_and_p
         !scope.ready_for(old),
         "strict current settlement is still owed after a natural read"
     );
+    assert!(
+        !scope.needs_fresh_read(old),
+        "a missing child witness cannot authorize the single refresh"
+    );
+    let child = Arc::new(());
+    scope.latest_read = Some(Arc::downgrade(&child));
+    assert!(
+        !scope.needs_fresh_read(old),
+        "a live natural page still owns its comparison"
+    );
+    drop(child);
+    assert!(scope.needs_fresh_read(old));
+    assert!(!scope.needs_fresh_read(new));
+    assert!(scope.needs_post_import_read(new));
+    assert!(!scope.ready_for(new));
     scope.observe_corpus("document_scope_settled scope=Control", Some(new));
+    assert!(!scope.needs_post_import_read(new));
     assert!(scope.ready_for(new));
+    assert!(!scope.needs_fresh_read(new));
     assert!(
         !scope.ready_for(old),
         "the old tail cannot certify the new corpus"
     );
     scope.observe_corpus("control_task paired=true protected=true", Some(new));
+    let paired = Arc::new(());
+    scope.latest_read = Some(Arc::downgrade(&paired));
+    drop(paired);
+    assert!(!scope.needs_fresh_read(new));
+    assert!(!scope.needs_post_import_read(new));
+    assert!(!scope.ready_for(new));
     scope.observe_corpus("document_scope_settled scope=Control", Some(new));
+    assert!(!scope.needs_post_import_read(new));
     assert!(
         !scope.ready_for(new),
         "completed rows do not pay the live pair debt"
@@ -706,6 +825,15 @@ impl ControlTestPages {
             .find(|page| page.task == task)
             .cloned()
     }
+    fn protected_read_retired_since(&self, start: std::time::Instant) -> bool {
+        self.pages.back().is_some_and(|page| {
+            page.dispatched_at >= start
+                && page.dispatch().is_some_and(|d| d.protected && !d.paired)
+                && self
+                    .lifetime(page.task)
+                    .is_some_and(|lifetime| lifetime.upgrade().is_none())
+        })
+    }
     pub fn summary(&self) -> Vec<String> {
         self.pages
             .iter()
@@ -793,6 +921,24 @@ async fn control_page_observer_rejects_retired_children_and_preserves_exact_disp
         assert_eq!(original.task, child.id());
         let dispatch = original.dispatch().unwrap();
         assert!(dispatch.protected && dispatch.resumed && !dispatch.replacement && !dispatch.hint);
+        {
+            let mut history = ControlTestPages::default();
+            let mut page = original.clone();
+            page.origin = page.origin.replace("paired=true", "paired=false");
+            let start = page.dispatched_at;
+            history.pages.push_back(page);
+            assert!(!history.protected_read_retired_since(start));
+            let token = Arc::new(());
+            let mut origin = pages.lock().unwrap().origins.back().unwrap().clone();
+            origin.lifetime = Some(Arc::downgrade(&token));
+            history.origins.push_back(origin);
+            assert!(!history.protected_read_retired_since(start));
+            drop(token);
+            assert!(history.protected_read_retired_since(start));
+            assert!(!history.protected_read_retired_since(start + Duration::from_secs(1)));
+            history.pages.push_back(original.clone());
+            assert!(!history.protected_read_retired_since(start));
+        }
         // Retired comparison churn must not evict the one still-live child
         // from either bounded ledger. This fails under oldest-first eviction.
         for nonce in 2..=66u8 {
@@ -1159,9 +1305,9 @@ async fn selected_executor_preparation_waits_for_real_a_inputs_and_pair_retireme
     .await;
 }
 
-fn executor_has_processed_current_inputs(
+fn executor_has_processed_current_inputs<const N: usize>(
     executor: &Node,
-    publishers: [&Node; 2],
+    publishers: [&Node; N],
     group: ConversationId,
     scope: &Mutex<ColdControlScope>,
 ) -> bool {
@@ -1209,6 +1355,8 @@ struct PaidBoundaryEvidence {
     source_aborts: usize,
     pair_retirements: usize,
     requester_wake: bool,
+    awaiting_hint: bool,
+    hint_ready: Arc<tokio::sync::Notify>,
     ready_requester_hint: Option<String>,
     requester_control: Option<(u128, String)>,
     requester_page: Option<tokio::task::Id>,
@@ -1254,18 +1402,30 @@ pub(super) async fn send_boundary_wake(source: &Arc<Node>, target: &Arc<Node>) -
     use crate::node::account_sync_wire::AccountSyncVersion;
     let peer = source.routing_peer(&target.user_id()).unwrap();
     let (epoch, revision) = source.account_wake_token_for_test();
-    let mut channel = source
-        .begin_account_exchange(
+    let account_id = source.account_id();
+    let open = || {
+        source.begin_account_exchange(
             &peer,
             AccountSyncVersion::V2,
             AccountHistoryFrame::Wake {
-                account_id: source.account_id(),
+                account_id: account_id.clone(),
                 epoch,
                 revision,
             },
         )
-        .await
-        .unwrap();
+    };
+    // Autonomous sync can own the last peer socket. Wait once before
+    // admission, keeping the exact Wake and the caller's original deadline.
+    let mut exchange = open().await;
+    if let Err(crate::node::NodeError::Session(crate::node::session::SessionError::Transport(
+        error,
+    ))) = &exchange
+        && crate::node::session_pool::DialFailure::peer_busy(error)
+        && source.sessions.wait_for_peer_socket(&peer.public).await
+    {
+        exchange = open().await;
+    }
+    let mut channel = exchange.unwrap();
     let bytes = channel.recv().await.unwrap();
     assert!(matches!(AccountHistoryFrame::decode_versioned(&bytes),
         Some((AccountSyncVersion::V2, AccountHistoryFrame::WakeAck { epoch: received, revision: received_revision }))
@@ -1339,13 +1499,15 @@ async fn hold_original_pair_resume(
             }
             if peer == requester {
                 let mut data = evidence.lock().unwrap();
-                if data.requester_wake
+                if data.awaiting_hint
                     && event.starts_with("control_queue")
+                    && event.contains("active_other=true")
                     && event.contains("hint=true ready=true")
                     && data.ready_requester_hint.is_none()
                 {
                     data.ready_requester_hint = Some(event.clone());
                     data.record(clock, "requester_hint_ready");
+                    data.hint_ready.notify_one();
                 }
                 if data.requester_wake
                     && data.requester_nonce.is_none()
@@ -1952,22 +2114,38 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
         endpoints.push(address);
         listeners.push((target.clone(), listener));
     }
-    for (_, left) in &devices {
+    // No discovery worker runs in this fixture. Renew only the existing live
+    // edges at phase boundaries so setup cannot consume the next phase's lease.
+    let refresh_presence = || {
         for ((_, right), address) in devices.iter().zip(&endpoints) {
-            if left.user_id() != right.user_id() {
-                left.roster.lock().unwrap().update(
-                    &right.signed_announce("Same-source fixture", address.port()),
-                    address.ip(),
-                    &left.user_id(),
-                );
+            let announce = right.signed_announce("Same-source fixture", address.port());
+            for (_, left) in &devices {
+                if left.user_id() != right.user_id() {
+                    left.roster
+                        .lock()
+                        .unwrap()
+                        .update(&announce, address.ip(), &left.user_id());
+                }
             }
         }
-    }
+    };
+    refresh_presence();
     let mut servers = tokio::task::JoinSet::new();
+    let mut requester_start = None;
     for (target, listener) in listeners {
-        servers.spawn(async move {
-            Box::pin(target.run_accept_loop(listener)).await;
-        });
+        if preparation_wake && Arc::ptr_eq(&target, &reference) {
+            // This case injects an owner-to-requester Wake during setup.
+            // Isolate the reverse publisher from that cold socket contention.
+            let (start, gate) = oneshot::channel();
+            requester_start = Some(start);
+            servers.spawn(async move {
+                Box::pin(target.run_accept_loop_with_wake_gate(listener, gate)).await;
+            });
+        } else {
+            servers.spawn(async move {
+                Box::pin(target.run_accept_loop(listener)).await;
+            });
+        }
     }
     owner.publish_account_group_access(&mut None);
     if let Some(other) = &other {
@@ -1979,24 +2157,40 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
             .map(|node| verified_prefix_counts(node, &prefix_metadata))
             .collect::<Vec<_>>()
     };
-    let cold = super::cold_account_setup(super::observe_account_fixture_condition(|| {
-        let counts = current_prefix_counts();
-        cold_scopes.iter().fold(
-            true,
-            |all_ready, (target_index, peer_index, node, peer, scope)| {
-                let required = (prefix_metadata.len(), prefix_metadata.len());
-                let prepared = counts[*target_index] == required
-                    && counts[*peer_index] == required
-                    && !scope.lock().unwrap().paired;
+    let cold = super::cold_account_setup(async {
+        let required = (prefix_metadata.len(), prefix_metadata.len());
+        loop {
+            let counts = current_prefix_counts();
+            let mut all_ready = true;
+            for (target_index, peer_index, node, peer, scope) in &cold_scopes {
+                if counts[*target_index] != required || counts[*peer_index] != required {
+                    all_ready = false;
+                    continue;
+                }
                 let capable = super::has_account_group_operation_support(
                     node,
                     peer,
                     Some(AccountGroupOperationKind::Rename),
                 );
-                all_ready && capable && prepared
-            },
-        )
-    }))
+                // A failed probe retires cached support even after every row
+                // was consumed. The next periodic reconciliation is outside
+                // the cold budget. Ask the receiver's worker once, then wait
+                // for real authenticated support in this exact direction.
+                let request = {
+                    let mut state = scope.lock().unwrap();
+                    all_ready &= capable && state.pair_retired();
+                    state.take_capability_request(capable)
+                };
+                if request {
+                    node.request_sibling_pull_for_test(&peer.identity.public());
+                }
+            }
+            if all_ready {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
     .await;
     if let Err(error) = cold {
         let counts = current_prefix_counts();
@@ -2010,7 +2204,7 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
                 );
                 let state = {
                     let scope = scope.lock().unwrap();
-                    (scope.settled, scope.paired)
+                    (scope.settled, scope.paired, scope.capability_requested)
                 };
                 (
                     *target,
@@ -2042,7 +2236,7 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
             );
         }
         panic!(
-            "real capabilities and required cold state must precede role-page bootstrap: {error:?}; expected_prefix={} siblings=(owner,reference,other) directions=(target,peer,capability,target_(present,consumed),peer_(present,consumed),(settled,paired)) {directions:?}",
+            "real capabilities and required cold state must precede role-page bootstrap: {error:?}; expected_prefix={} siblings=(owner,reference,other) directions=(target,peer,capability,target_(present,consumed),peer_(present,consumed),(settled,paired,requested)) {directions:?}",
             prefix_metadata.len()
         );
     }
@@ -2819,6 +3013,7 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
             .iter()
             .any(|phase| phase.starts_with("control_dispatch protected=false"))
     );
+    refresh_presence();
     let id = reference
         .new_account_group_operation_id(&account.account_id())
         .unwrap();
@@ -2871,6 +3066,11 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
     }
     record_b_trace(&abort_trace, b_clock, "fixture", "A_admitted".into());
     let receipt = tokio::time::timeout(Duration::from_secs(8), async {
+        if let Some(start) = requester_start {
+            start
+                .send(())
+                .expect("requester must survive the interrupted preparation");
+        }
         let mut observed_committed = false;
         loop {
             let requester = reference
@@ -2927,6 +3127,7 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
     let mut executor_boundary = None;
     let other_receipt = if let Some(other) = &other {
         if receipt.is_ok() && executor_preparation_failure.is_none() {
+            refresh_presence();
             let needs_independent_scope = matches!(scenario, SameSourceScenario::OtherSelected);
             if needs_independent_scope {
                 // This variant measures the requester's selected-B preemption.
@@ -2951,25 +3152,68 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
                 // The controlled tail was seeded directly into storage while
                 // preparing A's read. Advertise that fixture publication only
                 // after A's receipt, before opening the protected paid page.
-                owner.note_account_local_change();
+                let mut requested = false;
+                let mut reverse_requested = false;
                 super::cold_account_setup(async {
                     assert_eq!(paid_dispatch_wait.await.expect("A paid resume reaches preparation"), id);
+                    // WakeAck only confirms delivery of the hint. Let B consume
+                    // the requester's current input and retire its read before
+                    // advertising A's tail, so the requester cannot preempt the
+                    // very comparison whose settlement we are waiting for.
+                    send_boundary_wake(&reference, other).await;
+                    super::observe_account_fixture_condition(|| {
+                        executor_has_processed_current_inputs(other, [&reference], group, &b_requester_scope)
+                            && b_requester_scope.lock().unwrap().latest_read_retired()
+                    }).await;
+                    owner.note_account_local_change();
+                    send_boundary_wake(&owner, other).await;
                     assert_eq!(held_pages.lock().unwrap().len(), 1, "B preparation precedes the second wire hold");
-                    while !scope.lock().unwrap().ready_for(expected)
-                        || other.account_document_meta(&tail.key).as_ref() != Some(&tail)
-                        || !executor_has_processed_current_inputs(other, [&owner, &reference], group, &b_requester_scope)
-                    {
+                    loop {
+                        if other.account_document_meta(&tail.key).as_ref() == Some(&tail)
+                            && executor_has_processed_current_inputs(other, [&owner, &reference], group, &b_requester_scope)
+                        {
+                            // A matching tail and consumed inputs do not imply
+                            // equal Control digests. If B learned a newer row,
+                            // first let A's real worker pull it from B. Another
+                            // B-to-A comparison alone cannot repair that gap.
+                            if control_source_behind(&owner, other) {
+                                if !reverse_requested {
+                                    reverse_requested = true;
+                                    owner.request_sibling_pull_for_test(&other.identity.public());
+                                }
+                            } else {
+                                let aligned_after_import = reverse_requested
+                                    && !control_source_behind(other, &owner);
+                                // Recheck settlement after the store reads.
+                                let renew = {
+                                    let state = scope.lock().unwrap();
+                                    if state.ready_for(expected) {
+                                        break;
+                                    }
+                                    !requested && (state.needs_fresh_read(expected)
+                                        || aligned_after_import && state.needs_post_import_read(expected))
+                                };
+                                if renew {
+                                    requested = true;
+                                    other.request_sibling_pull_for_test(&owner.identity.public());
+                                }
+                            }
+                        }
                         tokio::time::sleep(Duration::from_millis(10)).await;
                     }
                 })
                 .await
                 .unwrap_or_else(|error| {
-                    let scope = scope.lock().unwrap();
+                    let (settled, paired, matches, retired) = {
+                        let state = scope.lock().unwrap();
+                        (state.settled, state.paired, state.settled_corpus == Some(expected), state.latest_read_retired())
+                    };
+                    let owner_behind = control_source_behind(&owner, other);
+                    let other_behind = control_source_behind(other, &owner);
+                    let requester_retired = b_requester_scope.lock().unwrap().latest_read_retired();
+                    let inputs = executor_has_processed_current_inputs(other, [&owner, &reference], group, &b_requester_scope);
                     panic!(
-                        "B's exact unrelated Control scope must settle before B admission: {error:?}; settled={} paired={} corpus_matches={} tail_matches={} dispatch_released={}",
-                        scope.settled,
-                        scope.paired,
-                        scope.settled_corpus == Some(expected),
+                        "B's exact unrelated Control scope must settle before B admission: {error:?}; settled={settled} paired={paired} corpus_matches={matches} read_retired={retired} requester_retired={requester_retired} inputs_ready={inputs} requested={requested} reverse_requested={reverse_requested} owner_behind={owner_behind} other_behind={other_behind} tail_matches={} dispatch_released={}",
                         other.account_document_meta(&tail.key).as_ref() == Some(&tail),
                         paid_dispatch_release.is_closed(),
                     );
@@ -3077,9 +3321,24 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
                     // Receiver-owned demand opens the original natural page.
                     // A publisher Wake here could instead preempt a prior read
                     // into the paired origin this first hold must not accept.
+                    let requested_at = std::time::Instant::now();
                     other.request_sibling_pull_for_test(&reference.identity.public());
+                    let mut renewed = false;
                     super::cold_account_setup(super::observe_account_fixture_condition(|| {
-                        executor_natural_seen.load(std::sync::atomic::Ordering::Acquire)
+                        if executor_natural_seen.load(std::sync::atomic::Ordering::Acquire) {
+                            return true;
+                        }
+                        // A protected continuation can consume the initial demand.
+                        // It cannot stand in for the natural read or its later pair.
+                        if !renewed
+                            && executor_rejected_requests.lock().unwrap()[2] > 0
+                            && b_requester_scope.lock().unwrap().pair_retired()
+                            && b_requester_pages.lock().unwrap().protected_read_retired_since(requested_at)
+                        {
+                            renewed = true;
+                            other.request_sibling_pull_for_test(&reference.identity.public());
+                        }
+                        false
                     })).await.unwrap_or_else(|error| panic!("real Control input and receiver demand must start the executor's natural read: {error:?}; rejected_no_live_missing_dispatch_ineligible_origin={:?}; pages={:?}", *executor_rejected_requests.lock().unwrap(), b_requester_pages.lock().unwrap().summary()));
                     // No unrelated preparation is performed under this hold:
                     // the next real revision creates the same-source pair.
@@ -3324,6 +3583,13 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
                         }) {
                             tokio::time::sleep(Duration::from_millis(10)).await;
                         }
+                        // The scheduler can see the authenticated hint before the
+                        // sender receives its ACK. Arm first and retain that signal.
+                        let ready = {
+                            let mut data = boundary.evidence.lock().unwrap();
+                            data.awaiting_hint = true;
+                            data.hint_ready.clone()
+                        };
                         send_boundary_wake(&reference, other).await;
                         {
                             let mut data = boundary.evidence.lock().unwrap();
@@ -3336,6 +3602,9 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
                             "fixture",
                             "incoming_request_wake_acknowledged_before_paid_resume".into(),
                         );
+                        // Acknowledgement alone does not discharge a prior retry
+                        // deadline. Keep this wait inside B's original budget.
+                        ready.notified().await;
                         boundary.resume.close();
                     }
                     // Observe this one submitted B demand without generating
@@ -3473,6 +3742,7 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
             .into(),
         );
     }
+    refresh_presence();
     let aborts_before_release = aborts.load(std::sync::atomic::Ordering::Relaxed);
     let held_abort_counts = held_pages.lock().unwrap().clone();
     let effects = owner
@@ -3618,6 +3888,7 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
             evidence.prefix_paid
                 && evidence.resume_paid
                 && evidence.requester_wake
+                && evidence.ready_requester_hint.is_some()
                 && evidence.original == evidence.resumed
                 && evidence.source_aborts == 1
                 && evidence.invalid.is_none(),

@@ -395,10 +395,15 @@ test("removing a sticker ZIP preserves sent image bytes and label", async ({
   await page.getByTestId("composer-stickers").click();
   await page.getByTestId("sticker-pack-switcher").click();
   await page.getByTestId("sticker-pack-manage").click();
-  await page
-    .getByTestId("pack-manager-sticker")
-    .getByRole("button", { name: "Remove Imported Noto" })
+  await remove.click();
+  await manager
+    .getByRole("button", {
+      name: "Confirm removal · Imported Noto",
+      exact: true,
+    })
     .click();
+  await expect(remove).toHaveCount(0);
+  await expect(manager).toBeVisible();
   await expect(
     page.getByTestId("sticker-option-pack:imported-noto:1f602"),
   ).toHaveCount(0);
@@ -700,6 +705,14 @@ test("organize, tag, export and restore individual stickers without installing a
   await expect(tiles.first()).toHaveAttribute("data-sticker-hash", hash!);
   await tiles.first().click({ button: "right" });
   await page.getByText("Edit search tags", { exact: true }).click();
+  await panel.getByLabel("Edit search tags").fill("discarded-tag");
+  await button("Cancel").press("Enter");
+  await expect(tiles.first()).toBeFocused();
+  await tiles.first().click({ button: "right" });
+  await page.getByText("Edit search tags", { exact: true }).click();
+  await expect(panel.getByLabel("Edit search tags")).not.toHaveValue(
+    "discarded-tag",
+  );
   await panel.getByLabel("Edit search tags").fill("personal-wave");
   await button("Save").click();
   const search = panel.getByRole("searchbox");
@@ -748,4 +761,127 @@ test("save one installed sticker and resend it from the personal collection", as
   await expect(page.getByTestId("message-sticker").last()).toBeVisible();
   await page.getByTestId("message-sticker").last().click({ button: "right" });
   await expect(page.getByTestId("save-sticker")).toBeDisabled();
+});
+
+test("installs a shared pack without subscribing, retries and reopens offline", async ({
+  page,
+}, testInfo) => {
+  await page.setViewportSize({ width: 760, height: 620 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const base = "https://stickers.example/community";
+  const url = base + "/catalog.json";
+  const zip = readFileSync(resolve("../site/market/packs/google-noto.zip"));
+  const files = unzipSync(zip);
+  const manifest = JSON.parse(new TextDecoder().decode(files["manifest.json"]));
+  const item = manifest.stickers[0];
+  const listing = JSON.parse(
+    readFileSync(resolve("../site/market/catalog.json"), "utf8"),
+  ).find((p: { id: string }) => p.id === "google-noto");
+  const hits: string[] = [];
+  const headers = { "access-control-allow-origin": "*" };
+  await page.route(base + "/**", (route) => {
+    const request = route.request().url();
+    hits.push(request);
+    if (request === url)
+      return route.fulfill({
+        headers,
+        status: hits.length === 1 ? 503 : 200,
+        json: { schemaVersion: 1, packs: [listing] },
+      });
+    if (request === base + "/" + listing.file)
+      return route.fulfill({
+        headers,
+        contentType: "application/zip",
+        body: zip,
+      });
+    return route.abort();
+  });
+  await enterBobDm(page);
+  const name = `mt-sticker-v1-${Buffer.from(`pack:google-noto:${item.id}\n${item.fallback}`).toString("base64url")}.webp`;
+  await page.evaluate(
+    async ({ name, art, account, origin }) => {
+      const path = "/src/lib/stickerOrigin.ts";
+      const { attachOrigin } = await import(/* @vite-ignore */ path);
+      const bytes = attachOrigin(Uint8Array.from(art), "image/webp", origin);
+      (
+        window as unknown as {
+          __mockInjectStickerMedia: (
+            conv: string,
+            name: string,
+            bytes: number[],
+            mime: string,
+          ) => string;
+        }
+      ).__mockInjectStickerMedia(
+        "acc:" + account,
+        name,
+        Array.from(bytes),
+        "image/webp",
+      );
+    },
+    {
+      name,
+      art: Array.from(files[item.file]),
+      account: BOB.account,
+      origin: { url, sha256: listing.sha256, version: listing.version },
+    },
+  );
+  const button = page
+    .getByRole("button", { name: /^View sticker pack · / })
+    .last();
+  await button.press("Enter");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText(url);
+  const install = dialog.getByRole("button", { name: "Install sticker pack" });
+  await expect(install).toBeVisible();
+  expect(hits).toEqual([]);
+  await expect(dialog).toHaveCSS("animation-name", "none");
+  await page.screenshot({
+    animations: "disabled",
+    path: testInfo.outputPath("sticker-source.png"),
+  });
+  await install.click();
+  await expect(dialog.getByRole("alert")).toContainText("unavailable");
+  await expect(install).toBeFocused();
+  await install.click();
+  const open = dialog.getByRole("button", { name: "Open in sticker picker" });
+  await expect(open).toBeVisible();
+  await expect(dialog.locator("img")).toHaveCount(manifest.stickers.length);
+  await page.screenshot({
+    animations: "disabled",
+    path: testInfo.outputPath("sticker-installed.png"),
+  });
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(button).toBeFocused();
+  await button.click();
+  await open.press("Enter");
+  await expect(page.getByTestId("sticker-pack-switcher")).toBeFocused();
+  await expect(page.getByTestId("sticker-pack-switcher")).toHaveText(
+    "Google Noto",
+  );
+  await expect(page.getByTestId("message-sticker")).toHaveCount(1);
+  await page.getByTestId("sticker-option-pack:google-noto:1f602").click();
+  await expect(page.getByTestId("message-sticker")).toHaveCount(2);
+  const forwarded = await page.evaluate(async () => {
+    const path = "/src/lib/stickerOrigin.ts";
+    const { splitOrigin } = await import(/* @vite-ignore */ path);
+    const bytes = (window as unknown as { __lastWrittenFileBytes: number[] })
+      .__lastWrittenFileBytes;
+    return splitOrigin(Uint8Array.from(bytes), "image/webp").origin;
+  });
+  expect(forwarded).toEqual({
+    url,
+    sha256: listing.sha256,
+    version: listing.version,
+  });
+  expect(hits).toEqual([url, url, base + "/" + listing.file]);
+  expect(
+    await page.evaluate(() =>
+      Object.keys(localStorage)
+        .filter((k) => k.startsWith("mock-marketplace-registry:"))
+        .map((k) => localStorage[k])
+        .join(),
+    ),
+  ).not.toContain(url);
 });

@@ -29,6 +29,7 @@ const RECEPTION_KINDS: readonly string[] = [
   "state",
   "roster",
   "delivery",
+  "private_delivery",
   "files",
   "documents",
   "sync_status",
@@ -50,7 +51,9 @@ export function receptionKinds(event: unknown): ReceptionKind[] {
   )
     return ["state"];
   if (kinds.includes("state")) return ["state"];
-  return [...new Set(kinds)] as ReceptionKind[];
+  const unique = new Set<ReceptionKind>(kinds);
+  if (unique.has("delivery")) unique.delete("private_delivery");
+  return [...unique];
 }
 
 export const reception = {

@@ -36,6 +36,18 @@ function conversation(key: string): DocumentConversation | null {
     : null;
 }
 
+// The native store returns an all-zero digest while the domain is incomplete.
+function receiptDigest(bytes: number[]): string | null {
+  if (
+    !Array.isArray(bytes) ||
+    bytes.length !== 32 ||
+    !bytes.every((n) => Number.isInteger(n) && n >= 0 && n <= 255) ||
+    !bytes.some((n) => n !== 0)
+  )
+    return null;
+  return bytes.join(",");
+}
+
 /** Monotone exact reads. Remote application never becomes a local write. */
 export function createLinkedReadReceiptSync(ports: ReceiptPorts) {
   let active = true;
@@ -47,6 +59,8 @@ export function createLinkedReadReceiptSync(ports: ReceiptPorts) {
   let writeDirty = false;
   let after: AccountDocumentKey | null = null;
   let continuation: ReturnType<typeof setTimeout> | undefined;
+  let completedDigest: string | null = null;
+  let scanDigest: string | null = null;
   const known = new Set<string>();
   const current = () => active && ports.current();
   const identity = (key: string, id: string) => JSON.stringify([key, id]);
@@ -134,13 +148,26 @@ export function createLinkedReadReceiptSync(ports: ReceiptPorts) {
       const policy = await readWithDeadline(ports.policy);
       if (!current()) return;
       enabled = policy.history;
-      if (!enabled) return;
+      if (!enabled) {
+        completedDigest = scanDigest = null;
+        after = null;
+        return;
+      }
       // A low-frequency repair must not make each already-available page wait
       // another five minutes. Drain bounded batches and yield between them.
       for (let budget = 0; budget < 8; budget++) {
         const cursor = after;
         const page = await readWithDeadline(() => ports.list(cursor));
         if (!current() || !enabled) return;
+        const digest = receiptDigest(page.digest);
+        if (cursor === null) {
+          // A hit skips the rest of this scan, never the independent local flush.
+          if (digest !== null && digest === completedDigest) break;
+          completedDigest = null;
+          scanDigest = digest;
+        } else if (digest !== scanDigest) {
+          scanDigest = null;
+        }
         const pending = new Map<string, string[]>();
         for (const meta of page.items) {
           if (meta.key.kind !== "read_receipt" || meta.tombstone) continue;
@@ -158,12 +185,17 @@ export function createLinkedReadReceiptSync(ports: ReceiptPorts) {
         )
           throw new Error("Receipt cursor did not advance");
         after = page.next;
-        if (after === null) break;
+        if (after === null) {
+          completedDigest = scanDigest;
+          scanDigest = null;
+          break;
+        }
       }
       more = after !== null;
       // Local mutations keep their own write lane, independently of observation.
       void flush();
     } catch {
+      completedDigest = scanDigest = null;
       /* A later invalidation or bounded recovery retries the retained cursor. */
     } finally {
       polling = false;

@@ -9,7 +9,7 @@ import { errorMessage } from "@/lib/error";
 interface Props {
   owner: string;
   working: (busy: boolean) => void;
-  onDone: () => void;
+  onDone: (mode: "backup" | "recover", path: string) => void;
   onClose: () => void;
 }
 
@@ -19,14 +19,14 @@ export function DriveBackup({ owner, working, onDone, onClose }: Props) {
   const [key, setKey] = useState("");
   const [saved, confirm] = useState(false);
   const [error, fail] = useState("");
-  const active = useRef(false);
+  const visit = useRef(Symbol());
   useEffect(() => {
-    active.current = true;
     return () => {
-      active.current = false;
+      visit.current = Symbol();
     };
   }, []);
   async function create() {
+    const started = visit.current;
     working(true);
     fail("");
     try {
@@ -34,7 +34,7 @@ export function DriveBackup({ owner, working, onDone, onClose }: Props) {
         owner,
         action: { op: "generateKey" },
       });
-      if (!active.current) return;
+      if (started !== visit.current) return;
       setKey(result.recovery_key);
       choose("backup");
     } catch (e) {
@@ -44,6 +44,7 @@ export function DriveBackup({ owner, working, onDone, onClose }: Props) {
     }
   }
   async function run() {
+    const started = visit.current;
     if (!key.trim() || !mode || (mode === "backup" && !saved)) return;
     working(true);
     fail("");
@@ -52,12 +53,11 @@ export function DriveBackup({ owner, working, onDone, onClose }: Props) {
         mode === "backup"
           ? await save({ defaultPath: "mesh-drive.mtdrive" })
           : await open({ directory: false, multiple: false });
-      if (!path || !active.current) return;
+      if (!path || started !== visit.current) return;
       await invoke("owner_drive", { owner, action: { op: mode, path, key } });
-      if (active.current) {
-        setKey("");
-        onDone();
-      }
+      // Once dispatched, the operation belongs to this owner even while hidden.
+      setKey("");
+      onDone(mode, path);
     } catch (e) {
       fail(errorMessage(e));
     } finally {

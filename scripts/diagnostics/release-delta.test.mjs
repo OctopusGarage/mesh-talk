@@ -189,6 +189,39 @@ test(
             readFileSync(join(output, catalog.target.name + ".sig")).length,
         ),
       );
+      const expanded = JSON.parse(history).slice(0, 1);
+      for (const tag of ["v0.4.3", "v0.4.2", "v0.4.1", "v0.4.0", "v0.3.9"]) {
+        const name = oldName.replace("v0.4.4", tag);
+        writeFileSync(join(root, name), readFileSync(oldFile));
+        sign(join(root, name), tag.slice(1));
+        const previous = [name, name + ".sig"].map((file) => {
+          const bytes = readFileSync(join(root, file));
+          return {
+            name: file,
+            size: bytes.length,
+            digest: "sha256:" + sha(bytes),
+            browser_download_url: `https://github.com/example/project/releases/download/${tag}/${file}`,
+          };
+        });
+        assets.push(...previous);
+        expanded.push({
+          tag_name: tag,
+          draft: false,
+          prerelease: false,
+          assets: previous,
+        });
+      }
+      history = JSON.stringify(expanded);
+      const larger = await produceDelta(args);
+      assert.equal(larger.length, 11);
+      const extended = JSON.parse(
+        readFileSync(join(output, full + ".delta-extended.json")),
+      );
+      const legacy = JSON.parse(
+        readFileSync(join(output, full + ".delta.json")),
+      );
+      assert.equal(extended.bases.length, 5);
+      assert.deepEqual(legacy.bases, extended.bases.slice(0, 2));
       corrupt = true;
       await assert.rejects(
         produceDelta(args),

@@ -1,3 +1,13 @@
+import { stickerPackId } from "@/lib/stickerPacks";
+import { StickerPackDialog } from "./StickerPackDialog";
+import { useSettings } from "@/store/settings";
+import { profile, profileLabel } from "./translationSession";
+import { CompareDialog, ComparisonResults } from "./TranslationComparison";
+import { languageName, translationRestricted } from "./translationQueue";
+import {
+  useComparison,
+  useMessageTranslation,
+} from "./useConversationTranslation";
 import { isGroupOperationComplete } from "@/store/accountGroupOperations";
 import { PersonalDownload } from "./PersonalTransfer";
 import { visibleRelayNotice } from "./attachmentCustody";
@@ -12,7 +22,11 @@ import {
 import { CodeBlockView } from "./CodeBlockView";
 import { canForward } from "./forwarding/selection";
 import { ForwardedRecordPreview } from "./forwarding/ForwardedRecordPreview";
-import { isForwardedRecord } from "@/lib/forwardedRecord";
+import { ForwardedCollectionPreview } from "./forwarding/ForwardedCollectionPreview";
+import {
+  FORWARDED_RECORD_MAX_BYTES,
+  isForwardedRecord,
+} from "@/lib/forwardedRecord";
 import { invoke } from "@tauri-apps/api/core";
 import { HardDrive } from "lucide-react";
 import { canCollect, selectionSource } from "./favorites/selection";
@@ -86,9 +100,10 @@ import {
   originalLocationLabel,
 } from "@/lib/savedDownloads";
 import { errorMessage } from "@/lib/error";
+import { useCopyFeedback } from "./useCopyFeedback";
 import { copySensitiveText } from "@/lib/sensitiveClipboard";
 import { formatTime, humanSize, shortId } from "@/lib/format";
-import { fadeSlideUp, useMotionOK } from "@/lib/motion";
+import { animateIndicator, fadeSlideUp, useMotionOK } from "@/lib/motion";
 import { EMOJIS, renderWithMentions } from "@/lib/mentions";
 import { useStickerAsset } from "@/lib/usePack";
 import { usePacks } from "@/store/packs";
@@ -109,7 +124,7 @@ import {
 } from "@/store/fileAvailability";
 import { stickerSummary } from "@/lib/stickerMedia";
 import { messageSticker, messageSummary } from "@/lib/messagePresentation";
-import { MediaSticker } from "./MediaSticker";
+import { MediaSticker, StickerStage } from "./MediaSticker";
 import { ReplyPreview } from "./ReplyPreview";
 import { ProgressiveMedia } from "./ProgressiveMedia";
 import { MediaPreview } from "./MediaPreview";
@@ -156,6 +171,45 @@ function OwnedAttachmentReceipts(props: ReceiptProps) {
   );
 }
 
+type RevealDeadline = { wall: number; monotonic: number };
+function revealRemaining(deadline: RevealDeadline) {
+  return Math.max(
+    0,
+    Math.min(
+      deadline.wall - Date.now(),
+      deadline.monotonic - performance.now(),
+    ),
+  );
+}
+function ConcealCountdown({
+  deadline,
+  close,
+}: {
+  deadline: RevealDeadline;
+  close: () => void;
+}) {
+  const { t } = useTranslation();
+  const [remaining, tick] = useState(() => revealRemaining(deadline));
+  useEffect(() => {
+    let timer: number;
+    const update = () => {
+      const time = revealRemaining(deadline);
+      if (time <= 0) {
+        close();
+        return;
+      }
+      tick(time);
+      if (time > 0) timer = window.setTimeout(update, Math.min(1000, time));
+    };
+    update();
+    return () => window.clearTimeout(timer);
+  }, [deadline, close]);
+  return (
+    <span className="text-xs tabular-nums text-muted-foreground">
+      {t("protectedMessage.remaining", { count: Math.ceil(remaining / 1000) })}
+    </span>
+  );
+}
 function AttachmentReceipts({
   direct,
   fileConv,
@@ -167,43 +221,64 @@ function AttachmentReceipts({
   const [checkedAt, setCheckedAt] = useState<Date>();
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [stale, setStale] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [failed, setFailed] = useState(false);
   const pending = useRef(false);
+  const laterPage = useRef(false);
+  const restart = useRef(false);
+  const panel = useRef<HTMLDetailsElement>(null);
   const retryCursor = useRef<string | null>(null);
   const visibleCursor = useRef<string | null>(null);
 
   const load = useCallback(
-    async (cursor: string | null, background = false) => {
+    async function read(
+      cursor: string | null,
+      background = false,
+    ): Promise<void> {
       const lease = captureChatOwnership();
       const owner = lease.owner;
       if (!owner || !lease.current() || pending.current) return;
       pending.current = true;
+      laterPage.current = cursor !== null || background;
+      restart.current = false;
       if (background) {
         setRefreshing(true);
       } else {
         retryCursor.current = cursor;
+        if (cursor === null) {
+          setPage(undefined);
+          setCheckedAt(undefined);
+          setFailed(false);
+          setStale(false);
+        }
         setLoading(true);
-        setFailed(false);
       }
       const { result, settled } = startTrackedRead(() =>
         chat.groupAttachmentReceipts(owner, fileConv, manifest, cursor, direct),
       );
       try {
         const receipts = await result;
-        if (lease.current()) {
+        if (lease.current() && !restart.current) {
           visibleCursor.current = cursor;
+          setFailed(false);
+          setStale(false);
           setPage(receipts);
           setCheckedAt(new Date());
         }
       } catch {
-        if (!background && lease.current()) setFailed(true);
+        if (lease.current() && !restart.current) {
+          retryCursor.current = cursor;
+          if (background) setStale(true);
+          else setFailed(true);
+        }
       } finally {
         await settled;
         pending.current = false;
         if (lease.current()) {
           if (background) setRefreshing(false);
           else setLoading(false);
+          if (restart.current && panel.current?.open) void read(null);
         }
       }
     },
@@ -245,6 +320,7 @@ function AttachmentReceipts({
   const Icon = direct ? Monitor : UsersRound;
   return (
     <details
+      ref={panel}
       name={panelGroup}
       className={cn(
         "group/panel max-w-full break-words text-xs",
@@ -252,7 +328,15 @@ function AttachmentReceipts({
       )}
       onToggle={(event) => {
         setOpen(event.currentTarget.open);
-        if (event.currentTarget.open) void load(null);
+        if (event.currentTarget.open) {
+          if (pending.current && laterPage.current) {
+            restart.current = true;
+            setPage(undefined);
+            setFailed(false);
+            setStale(false);
+            setLoading(true);
+          } else void load(null);
+        }
       }}
     >
       <summary
@@ -267,20 +351,20 @@ function AttachmentReceipts({
       </summary>
       <p className="py-1 font-medium">{label}</p>
       {loading && !failed && <p role="status">{t("common.loading")}</p>}
-      {failed && (
+      {(failed || stale) && (
         <p role="alert">
           {t("files.groupReceiptsFailed")}{" "}
           <button
             type="button"
             className="underline"
-            disabled={loading}
-            onClick={() => void load(retryCursor.current)}
+            disabled={loading || refreshing}
+            onClick={() => void load(retryCursor.current, stale)}
           >
             {t("common.retry")}
           </button>
         </p>
       )}
-      {page && !failed && (
+      {page && !failed && !stale && (
         <>
           {page.entries.length ? (
             <ul className="divide-y divide-current/10 border-y border-current/10">
@@ -316,7 +400,13 @@ function AttachmentReceipts({
                           {new Intl.NumberFormat(i18n.language, {
                             style: "percent",
                           }).format(
-                            receipt.progress.done / receipt.progress.total,
+                            receipt.progress.done < receipt.progress.total
+                              ? Math.min(
+                                  0.99,
+                                  receipt.progress.done /
+                                    receipt.progress.total,
+                                )
+                              : 1,
                           )}
                         </span>
                       )}
@@ -328,7 +418,7 @@ function AttachmentReceipts({
             !loading && <p>{t("files.groupReceiptsEmpty")}</p>
           )}
           {checkedAt && page.entries.length > 0 && (
-            <p className="mt-1 text-[11px] tabular-nums">
+            <p className="mt-1 text-xs tabular-nums">
               {t("files.receiptsChecked", {
                 time: checkedAt.toLocaleTimeString(i18n.language, {
                   hour: "2-digit",
@@ -398,6 +488,7 @@ function FileBubble({
   isChannel,
   isPersonal,
   readOnly,
+  temporaryReveal,
   localPreview,
 }: {
   original?: () => void;
@@ -412,6 +503,7 @@ function FileBubble({
   isChannel: boolean;
   isPersonal: boolean;
   readOnly: boolean;
+  temporaryReveal: boolean;
   localPreview?: OutgoingMediaPreview;
 }) {
   const { t } = useTranslation();
@@ -540,8 +632,9 @@ function FileBubble({
       return <ReceiveProgress status={status} />;
     return (
       <VoiceMessage
-        key={file.fileConv + (available ? ":ready" : ":pending")}
+        key={file.fileConv}
         {...voice}
+        size={file.size}
         incoming={!mine && !readOnly}
         fileConv={file.fileConv}
         onRight={onRight}
@@ -553,12 +646,30 @@ function FileBubble({
     );
   }
 
+  const previewRecord =
+    isForwardedRecord(file.name, file.mime) &&
+    file.size <= FORWARDED_RECORD_MAX_BYTES &&
+    !approvalNeeded &&
+    !readOnly;
+  if (file.media && previewRecord && !failed && !status?.unavailable) {
+    return (
+      <ForwardedRecordPreview
+        key={file.fileConv}
+        fileConv={file.fileConv}
+        name={file.name}
+        size={file.size}
+        ready={available && !metadataPending}
+      />
+    );
+  }
+
   // Media (image/video, sent via the media button) that is small enough to render inline:
   // Keep the filename, size and download in the lightbox. Media that is too large to preview inline falls through to the file card
   // below, so it stays visible and savable instead of rendering an empty bubble.
   if (!approvalNeeded && inline) {
     const preview = (
       <MediaPreview
+        temporaryReveal={temporaryReveal}
         requestThumbnail={!video && progressive}
         imageDimensions={file.imageDimensions}
         fileConv={file.fileConv}
@@ -646,96 +757,93 @@ function FileBubble({
       ) : (
         videoFrame
       )}
-      {!readOnly &&
-        !metadataPending &&
-        !approvalNeeded &&
-        available &&
-        isForwardedRecord(file.name, file.mime) && (
-          <ForwardedRecordPreview
-            fileConv={file.fileConv}
-            name={file.name}
-            size={file.size}
-            mime={file.mime}
-          />
-        )}
-      <div className="flex items-center gap-2">
-        {fileGlyph(file.name, file.mime)}
-        <div className="min-w-0 flex-1">
-          {original ? (
+      {previewRecord && !metadataPending && available ? (
+        <ForwardedRecordPreview
+          fileConv={file.fileConv}
+          name={file.name}
+          size={file.size}
+          mime={file.mime}
+        />
+      ) : (
+        <div className="flex items-center gap-2">
+          {fileGlyph(file.name, file.mime)}
+          <div className="min-w-0 flex-1">
+            {original ? (
+              <button
+                type="button"
+                className="block max-w-full truncate text-left hover:underline"
+                onClick={() => original()}
+                title={file.name}
+              >
+                {attachmentLabel(
+                  file.name,
+                  file.mime,
+                  file,
+                  t("message.sticker"),
+                )}
+              </button>
+            ) : (
+              <div className="truncate">
+                {attachmentLabel(
+                  file.name,
+                  file.mime,
+                  file,
+                  t("message.sticker"),
+                )}
+              </div>
+            )}
+          </div>
+          {!personalDownload && (
             <button
               type="button"
-              className="block max-w-full truncate text-left hover:underline"
-              onClick={() => original()}
-              title={file.name}
+              onClick={() => {
+                if (original) original();
+                else if (savedPath) void reveal();
+                else if (automatic) retryAutomaticDownload(file.fileConv);
+                else void saveAs();
+              }}
+              disabled={
+                metadataPending ||
+                !file.fileConv ||
+                (!original &&
+                  !savedPath &&
+                  (!available || saving || (automatic && !autoFailure)))
+              }
+              title={
+                !original && savedPath
+                  ? t("files.savedTo", { path: savedPath })
+                  : actionLabel
+              }
+              aria-label={
+                original || savedPath
+                  ? actionLabel
+                  : automatic
+                    ? t(
+                        autoFailure
+                          ? "contactVisibility.retry"
+                          : "common.loading",
+                      )
+                    : t("common.save")
+              }
+              data-download-error={autoFailure || undefined}
+              className={cn(
+                "rounded-md p-1 transition-colors disabled:cursor-not-allowed disabled:opacity-40",
+                mine
+                  ? "text-foreground/80 hover:bg-foreground/10"
+                  : "text-muted-foreground hover:bg-accent hover:text-foreground",
+              )}
             >
-              {attachmentLabel(
-                file.name,
-                file.mime,
-                file,
-                t("message.sticker"),
+              {original || savedPath ? (
+                <FolderOpen className="h-4 w-4" />
+              ) : mine && available ? (
+                <Save className="h-4 w-4" />
+              ) : (
+                <Download className="h-4 w-4" />
               )}
             </button>
-          ) : (
-            <div className="truncate">
-              {attachmentLabel(
-                file.name,
-                file.mime,
-                file,
-                t("message.sticker"),
-              )}
-            </div>
           )}
         </div>
-        {!personalDownload && (
-          <button
-            type="button"
-            onClick={() => {
-              if (original) original();
-              else if (savedPath) void reveal();
-              else if (automatic) retryAutomaticDownload(file.fileConv);
-              else void saveAs();
-            }}
-            disabled={
-              metadataPending ||
-              !file.fileConv ||
-              (!original &&
-                !savedPath &&
-                (!available || saving || (automatic && !autoFailure)))
-            }
-            title={
-              !original && savedPath
-                ? t("files.savedTo", { path: savedPath })
-                : actionLabel
-            }
-            aria-label={
-              original || savedPath
-                ? actionLabel
-                : automatic
-                  ? t(
-                      autoFailure
-                        ? "contactVisibility.retry"
-                        : "common.loading",
-                    )
-                  : t("common.save")
-            }
-            data-download-error={autoFailure || undefined}
-            className={cn(
-              "rounded-md p-1 transition-colors disabled:cursor-not-allowed disabled:opacity-40",
-              mine
-                ? "text-foreground/80 hover:bg-foreground/10"
-                : "text-muted-foreground hover:bg-accent hover:text-foreground",
-            )}
-          >
-            {original || savedPath ? (
-              <FolderOpen className="h-4 w-4" />
-            ) : mine && available ? (
-              <Save className="h-4 w-4" />
-            ) : (
-              <Download className="h-4 w-4" />
-            )}
-          </button>
-        )}
-      </div>
+      )}
       {personalDownload && (
         <PersonalDownload key={file.fileConv} file={file.fileConv} />
       )}
@@ -758,7 +866,7 @@ function FileBubble({
               }
             />
           ) : (
-            <div className="font-mono text-[11px] tabular-nums opacity-70">
+            <div className="font-mono text-xs tabular-nums opacity-70">
               {failed && metadataPending
                 ? t(
                     failReason === "file-too-large"
@@ -792,7 +900,7 @@ function FileBubble({
               <PostOfficeCustodyDeadline status={custody} />
               {confirmed && (
                 <p
-                  className="mt-1 text-[11px] opacity-80"
+                  className="mt-1 text-xs opacity-80"
                   data-testid="file-custody-confirmed"
                 >
                   {t("files.custodyConfirmed")}
@@ -800,7 +908,7 @@ function FileBubble({
               )}
               {pending && (
                 <p
-                  className="mt-1 text-[11px] opacity-80"
+                  className="mt-1 text-xs opacity-80"
                   data-testid="group-file-custody-pending"
                 >
                   {t("files.groupCustodyPending")}
@@ -845,7 +953,7 @@ function FileBubble({
         </div>
       )}
       {savedPath && (
-        <div className="mt-1 truncate text-[11px] opacity-70" title={savedPath}>
+        <div className="mt-1 truncate text-xs opacity-70" title={savedPath}>
           {t("files.savedTo", { path: savedPath })}
         </div>
       )}
@@ -853,7 +961,44 @@ function FileBubble({
   );
 }
 
+function ReactionCount({ count, mine }: { count: number; mine: boolean }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const previous = useRef({ count, mine });
+  useLayoutEffect(() => {
+    const before = previous.current;
+    previous.current = { count, mine };
+    if (before.count === count && before.mine === mine) return;
+    const node = ref.current;
+    if (!node) return;
+    return animateIndicator(
+      node,
+      [
+        {
+          transform: `translateY(${count > before.count ? 3 : -3}px)`,
+          opacity: 0.55,
+        },
+        { transform: "none", opacity: 1 },
+      ],
+      { duration: 150, easing: "cubic-bezier(0.22,1,0.36,1)" },
+    );
+  }, [count, mine]);
+  return (
+    <span ref={ref} className="font-mono text-xs tabular-nums">
+      {count}
+    </span>
+  );
+}
+
+function translationHost(endpoint?: string) {
+  try {
+    return endpoint ? new URL(endpoint).host : "";
+  } catch {
+    return "";
+  }
+}
+
 export function MessageBubble({
+  readHistory,
   layout = DEFAULT_CHAT_LAYOUT,
   m,
   parent,
@@ -871,6 +1016,7 @@ export function MessageBubble({
   onViewAuthor,
   fresh,
   mentioned,
+  mentionRoster,
   reactions,
   onMoreReactions,
   selfReactionId,
@@ -893,6 +1039,7 @@ export function MessageBubble({
   onForward?: (m: ChatMessage) => void;
   onSelectMessages?: (m: ChatMessage) => void;
   collected?: boolean;
+  readHistory?: import("./translationQueue").HistoryReader;
   m: ChatMessage;
   parent: ChatMessage | null;
   onNavigateToParent?: (id: string) => void;
@@ -920,8 +1067,9 @@ export function MessageBubble({
   fresh?: boolean;
   /** True when this channel message mentions the current user. */
   mentioned?: boolean;
+  mentionRoster?: Map<string, string[]>;
   reactions: ReactionInfo[];
-  onMoreReactions?: () => void;
+  onMoreReactions?: (trigger: HTMLElement | null) => void;
   // Kept with the presentation identity; ownership comes from the native summary.
   selfReactionId: string;
   myName: string;
@@ -933,6 +1081,7 @@ export function MessageBubble({
   onReEdit: (text: string) => void;
 }) {
   const motionOK = useMotionOK();
+  const driveEnabled = useSettings((s) => s.local.features.drive);
   const arrivalAnimation = useAnimationControls();
   useLayoutEffect(() => {
     if (motionOK) void arrivalAnimation.start("visible");
@@ -942,7 +1091,7 @@ export function MessageBubble({
     }
     return () => arrivalAnimation.stop();
   }, [motionOK, arrivalAnimation]);
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const setError = useChat((s) => s.setError);
   const installedPacks = usePacks((s) => s.packs);
   const conversation = useChat((s) => s.active);
@@ -952,29 +1101,61 @@ export function MessageBubble({
     m.id,
   );
   const revealKey = JSON.stringify([key, generation]);
+  const [revealDeadline, setRevealDeadline] = useState<RevealDeadline>({
+    wall: 0,
+    monotonic: 0,
+  });
   const [revealed, setRevealed] = useState("");
-  const showing = hidden && revealed === revealKey;
+  const concealControl = useRef<HTMLButtonElement>(null);
+  const returnConcealFocus = useRef(false);
+  const concealExpired = useChat(
+    (s) =>
+      m.expiresAtMs != null &&
+      Math.max(Date.now(), s.expiryNow) >= m.expiresAtMs,
+  );
+  const showing = hidden && !concealExpired && revealed === revealKey;
+  useLayoutEffect(() => {
+    if (returnConcealFocus.current) {
+      returnConcealFocus.current = false;
+      concealControl.current?.focus({ preventScroll: true });
+    }
+  }, [showing]);
+  const closeReveal = useCallback(() => {
+    if (
+      document.activeElement === concealControl.current &&
+      document.hasFocus()
+    )
+      returnConcealFocus.current = true;
+    setRevealed("");
+  }, []);
   const masked = hidden && !showing && !m.protection;
   useLayoutEffect(() => {
     if (!showing) {
       setRevealed("");
       return;
     }
-    const close = () => setRevealed("");
+    const close = closeReveal;
     const visibility = () => {
       if (document.hidden) close();
     };
-    const timer = window.setTimeout(close, 30_000);
+    const wall = Math.min(revealDeadline.wall, m.expiresAtMs ?? Infinity);
+    const remaining = revealRemaining({ ...revealDeadline, wall });
+    if (wall < revealDeadline.wall)
+      setRevealDeadline({ wall, monotonic: performance.now() + remaining });
+    if (remaining <= 0) {
+      close();
+      return;
+    }
+
     window.addEventListener("blur", close);
     window.addEventListener("protected-message-reveal", close);
     document.addEventListener("visibilitychange", visibility);
     return () => {
-      clearTimeout(timer);
       window.removeEventListener("blur", close);
       window.removeEventListener("protected-message-reveal", close);
       document.removeEventListener("visibilitychange", visibility);
     };
-  }, [showing]);
+  }, [showing, m.expiresAtMs, revealDeadline, closeReveal]);
   const displayedText = m.protection ? t("protectedMessage.label") : m.text;
   const codeBlock = useMemo(
     () => decodeCodeBlock(displayedText),
@@ -986,10 +1167,30 @@ export function MessageBubble({
   const localPreview = useOutgoingMediaPreview(
     mine && !masked && !readOnly && !m.protection ? m.clientId : undefined,
   );
-  const isFile = !!m.file;
+  // Forwarded collections have their own typed message card. Never render the
+  // legacy `.mtchat` file bubble alongside it, otherwise one logical forward
+  // appears twice and the file-shaped card steals the interaction surface.
+  // A typed forwarded collection may carry legacy file metadata from the same
+  // history row. The collection card owns its rendering and must suppress the
+  // old transfer bubble entirely.
+  const isFile = !!m.file && !m.forwarded;
   // Resource-backed expressions use the same compact message frame as text.
   // Keep the selected artwork and its version-skew fallback at the same size.
   const presentation = messageSticker(m, installedPacks);
+  const stickerTrigger = useRef<HTMLButtonElement>(null);
+  const [viewing, setViewing] = useState<string>();
+  const packId =
+    presentation &&
+    !masked &&
+    !readOnly &&
+    m.expiresAtMs == null &&
+    canCollect(m)
+      ? stickerPackId(presentation.id, installedPacks)
+      : undefined;
+  const openPack =
+    packId && /^[a-z0-9][a-z0-9._-]{2,79}$/.test(packId)
+      ? () => setViewing(m.id ?? undefined)
+      : undefined;
   const mediaSticker = presentation?.media ? presentation : null;
   const stickerDescription = presentation
     ? stickerSummary(presentation, t("message.sticker"))
@@ -1000,6 +1201,76 @@ export function MessageBubble({
       : undefined,
   );
   const isSticker = !!presentation;
+  const restricted = translationRestricted(m);
+  const translationText =
+    hidden ||
+    restricted ||
+    m.recalled ||
+    (mine && (m.pending || m.failed || !m.id)) ||
+    isSticker ||
+    isFile ||
+    codeBlock ||
+    readOnly ||
+    isPersonal
+      ? ""
+      : displayedText;
+  const translationId = m.clientId || m.id || "";
+  const translation = useMessageTranslation(
+    translationId,
+    translationText,
+    mine,
+    restricted ? "restricted" : "message",
+    undefined,
+    readHistory,
+  );
+  const comparison = useComparison(
+    translation,
+    translationId,
+    translationText,
+    mine,
+    restricted,
+  );
+  const translated = translation.result;
+  const retryTranslation = (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    // The recovery button is removed while pending. Keep keyboard focus on its message.
+    if (event.currentTarget === document.activeElement) {
+      event.currentTarget
+        .closest<HTMLElement>("[data-context-menu]")
+        ?.focus({ preventScroll: true });
+    }
+    translation.request(true);
+  };
+  const speaking = useRef<SpeechSynthesisUtterance | null>(null);
+  useEffect(
+    () => () => {
+      if (speaking.current) {
+        window.speechSynthesis?.cancel();
+        speaking.current = null;
+      }
+    },
+    [translated],
+  );
+  const speak = () => {
+    if (!translated?.text) return;
+    const synth = window.speechSynthesis;
+    const voices = synth
+      ?.getVoices()
+      .filter((v) => v.localService && v.lang.startsWith("en"));
+    const voice =
+      voices?.find((v) => v.lang === translation.target) ?? voices?.[0];
+    if (!voice) return;
+    synth.cancel();
+    const utterance = new SpeechSynthesisUtterance(translated.text);
+    utterance.voice = voice;
+    utterance.lang = voice.lang;
+    speaking.current = utterance;
+    utterance.onend = utterance.onerror = () => {
+      if (speaking.current === utterance) speaking.current = null;
+    };
+    synth.speak(utterance);
+  };
+
   const originalId =
     mine &&
     !masked &&
@@ -1041,18 +1312,48 @@ export function MessageBubble({
     }
   };
   const [pickerOpen, setPickerOpen] = useState(false);
-  // Copy the message text to the clipboard. File messages have no text → no-op.
-  const copyText = async () => {
+  const replyAfterClose = useRef(false);
+  const messageMenu = useRef<HTMLDivElement>(null);
+  const quoteDescription = useId();
+  const {
+    copy: reportCopy,
+    status: copyStatus,
+    reset: resetCopy,
+  } = useCopyFeedback();
+  const [excerpt, setExcerpt] = useState<{
+    owner: Element;
+    text: string;
+    source: string | null;
+  }>();
+
+  // A voice caption can supply a selected excerpt even without message text.
+  const copyText = (translationText?: string) => {
     const lease = captureChatOwnership();
-    if (!m.text || m.protection) return;
-    try {
-      await copySensitiveText(
-        codeBlock?.code ?? displayedText,
-        t("settings.confirmCopyPrompt"),
-      );
-    } catch (e) {
-      if (lease.current()) setError(errorMessage(e));
-    }
+    return reportCopy(
+      async () => {
+        if ((!m.text && !translationText) || m.protection) return false;
+        const owner = translation.ref.current?.querySelector(
+          "[data-selection-source]",
+        );
+        const copied = await copySensitiveText(
+          translationText ?? codeBlock?.code ?? displayedText,
+          t("settings.confirmCopyPrompt"),
+        );
+        if (!copied || !lease.current()) return false;
+        if (
+          translationText === undefined &&
+          owner?.isConnected &&
+          owner.textContent === displayedText
+        )
+          owner.dispatchEvent(
+            new Event("mesh-message-copied", { bubbles: true }),
+          );
+        return true;
+      },
+      () => {
+        if (lease.current()) setError(t("common.copyFailed"));
+      },
+    );
   };
   // Prefer the author's display name (resolved from the roster/members); fall back to the
   // raw `who` user-id (rendered mono when it's a long identifier) only if no name is known.
@@ -1095,6 +1396,29 @@ export function MessageBubble({
     !m.pending &&
     (m.unlimitedRecall === true || menuNow - m.wallClock <= RECALL_WINDOW_MS);
 
+  const rowHadFocus = useRef(false);
+  const expiredNotice = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    if (
+      concealExpired &&
+      rowHadFocus.current &&
+      document.hasFocus() &&
+      document.activeElement === document.body
+    )
+      expiredNotice.current?.focus({ preventScroll: true });
+  }, [concealExpired]);
+  if (concealExpired)
+    return (
+      <p
+        ref={expiredNotice}
+        tabIndex={-1}
+        role="status"
+        className="px-4 py-1 text-center text-xs text-muted-foreground"
+      >
+        {t("protectedMessage.expired")}
+      </p>
+    );
+
   // A recalled message is a centered system line ("X recalled a message") — no bubble,
   // actions or reactions. Deleting it locally is still offered via the context menu.
   if (m.recalled) {
@@ -1115,12 +1439,25 @@ export function MessageBubble({
           <ContextMenuTrigger asChild>
             <span
               data-context-menu=""
-              className="rounded-full bg-muted/60 px-3 py-1 text-xs italic text-muted-foreground"
+              tabIndex={0}
+              aria-keyshortcuts="Shift+F10"
+              onKeyDown={openMessageMenuFromKeyboard}
+              className="rounded-full bg-muted/60 px-3 py-1 text-xs italic text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring"
             >
               {notice}
             </span>
           </ContextMenuTrigger>
-          <ContextMenuContent data-testid="message-context-menu">
+          <ContextMenuContent
+            data-testid="message-context-menu"
+            onCloseAutoFocus={(event) => {
+              // Wait for the modal menu to release its focus trap before editing.
+              if (!replyAfterClose.current) return;
+              replyAfterClose.current = false;
+              if (!messageMenu.current?.isConnected) return;
+              event.preventDefault();
+              onReply(m);
+            }}
+          >
             <ContextMenuItem
               data-testid="msg-delete"
               disabled={!m.id}
@@ -1133,7 +1470,7 @@ export function MessageBubble({
         </ContextMenu>
         {/* Re-edit: only for our own recalled TEXT messages (WeChat). Drops the original
             text back into the composer. */}
-        {mine && m.recalledText && !m.protection && !readOnly && (
+        {mine && m.recalledText && !hidden && !m.protection && !readOnly && (
           <button
             type="button"
             data-testid="msg-reedit"
@@ -1151,6 +1488,13 @@ export function MessageBubble({
     <motion.div
       role="article"
       data-testid="message-bubble"
+      onFocusCapture={() => {
+        rowHadFocus.current = true;
+      }}
+      onBlurCapture={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget))
+          rowHadFocus.current = false;
+      }}
       data-outgoing-file={
         mine && m.file && m.pending && !m.failed ? "pending" : undefined
       }
@@ -1170,6 +1514,16 @@ export function MessageBubble({
         onRight && "flex-row-reverse",
       )}
     >
+      {openPack && packId && presentation && viewing === m.id && (
+        <StickerPackDialog
+          triggerRef={stickerTrigger}
+          key={m.id}
+          id={presentation.id}
+          packId={packId}
+          file={mediaSticker ? m.file : undefined}
+          close={() => setViewing(undefined)}
+        />
+      )}
       {/* Avatar gutter only in channels; DMs align flush with no empty gutter. */}
       {isChannel && (
         <div className="w-8 shrink-0">
@@ -1214,7 +1568,7 @@ export function MessageBubble({
               type="button"
               onClick={onViewAuthor}
               className={cn(
-                "mb-1 rounded px-1 text-left text-xs font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+                "mb-1 max-w-full [overflow-wrap:anywhere] rounded px-1 text-left text-[13px] font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
                 isIdName ? "font-mono" : "font-display tracking-tight",
               )}
             >
@@ -1223,7 +1577,7 @@ export function MessageBubble({
           ) : (
             <span
               className={cn(
-                "mb-1 px-1 text-xs font-medium text-muted-foreground",
+                "mb-1 max-w-full [overflow-wrap:anywhere] px-1 text-[13px] font-medium text-muted-foreground",
                 isIdName ? "font-mono" : "font-display tracking-tight",
               )}
             >
@@ -1242,7 +1596,7 @@ export function MessageBubble({
           </span>
         )}
         {mentioned && !mine && (
-          <span className="mb-1 rounded-full bg-signal/10 px-2 py-0.5 text-[11px] font-medium text-signal">
+          <span className="mb-1 rounded-full bg-signal/10 px-2 py-0.5 text-xs font-medium text-signal">
             {t("message.mentionedYou")}
           </span>
         )}
@@ -1250,6 +1604,11 @@ export function MessageBubble({
         <div className="flex min-w-0 items-center gap-1">
           {onRight && !masked && (
             <Actions
+              onRight={onRight}
+              onMenu={(button) => {
+                if (messageMenu.current)
+                  openMessageMenu(messageMenu.current, button);
+              }}
               onReply={() => onReply(m)}
               pickerOpen={pickerOpen}
               setPickerOpen={setPickerOpen}
@@ -1260,7 +1619,30 @@ export function MessageBubble({
 
           <ContextMenu
             onOpenChange={(open) => {
+              if (!open) setExcerpt(undefined);
               if (open) {
+                const selection = window.getSelection();
+                const owner =
+                  selection && !selection.isCollapsed
+                    ? Array.from(
+                        messageMenu.current?.querySelectorAll(
+                          "[data-selection-source], [data-copy-excerpt], [data-testid='message-code-block'] code",
+                        ) ?? [],
+                      ).find(
+                        (node) =>
+                          node.contains(selection.anchorNode) &&
+                          node.contains(selection.focusNode),
+                      )
+                    : undefined;
+                setExcerpt(
+                  owner && !hidden && !restricted && !m.protection && selection
+                    ? {
+                        owner,
+                        text: selection.toString(),
+                        source: owner.textContent,
+                      }
+                    : undefined,
+                );
                 setMenuNow(Date.now());
                 if (onForward && canForward(m)) void ForwardDialog.warm();
                 if (onMoreReactions && reactions.length)
@@ -1273,11 +1655,15 @@ export function MessageBubble({
                 // Marks this region so the prod global contextmenu-disable lets our
                 // custom menu open here (see main.tsx).
                 data-context-menu=""
+                ref={messageMenu}
+                tabIndex={0}
+                aria-keyshortcuts="Shift+F10"
+                onKeyDown={openMessageMenuFromKeyboard}
                 className={cn(
-                  "min-w-0 leading-[1.55]",
+                  "min-w-0 leading-normal focus-visible:outline-2 focus-visible:outline-ring",
                   chatTextClass[layout.chat_text_size],
-                  // Stickers retain their original unframed artwork stage.
-                  isSticker
+                  // Collections and stickers provide their own frame when visible.
+                  isSticker || (m.forwarded && !masked && !m.protection)
                     ? ""
                     : cn(
                         "rounded-xl px-3.5 py-2.5 [&:has([data-voice-message])]:p-0 [&:has([data-inline-media])]:border-0 [&:has([data-inline-media])]:bg-transparent [&:has([data-inline-media])]:p-0",
@@ -1292,11 +1678,25 @@ export function MessageBubble({
               >
                 {masked ? (
                   <button
+                    ref={concealControl}
+                    disabled={concealExpired}
                     className="rounded px-2 py-1 underline"
                     onClick={() => {
+                      if (
+                        m.expiresAtMs != null &&
+                        m.expiresAtMs <= Date.now()
+                      ) {
+                        setError(t("protectedMessage.expired"));
+                        return;
+                      }
+                      returnConcealFocus.current = true;
                       window.dispatchEvent(
                         new Event("protected-message-reveal"),
                       );
+                      setRevealDeadline({
+                        wall: Date.now() + 30_000,
+                        monotonic: performance.now() + 30_000,
+                      });
                       setRevealed(revealKey);
                     }}
                   >
@@ -1306,10 +1706,13 @@ export function MessageBubble({
                 ) : m.protection ? (
                   <ProtectedMessage
                     id={m.id}
+                    expiresAtMs={m.expiresAtMs}
                     protection={m.protection}
                     image={!!m.file}
                     mime={m.file?.mime}
                   />
+                ) : m.forwarded ? (
+                  <ForwardedCollectionPreview collection={m.forwarded} />
                 ) : mediaSticker ? (
                   <MediaSticker
                     key={m.clientId || m.file!.fileConv}
@@ -1319,30 +1722,39 @@ export function MessageBubble({
                     label={presentation?.label}
                     readOnly={readOnly}
                     localPreview={localPreview}
+                    openPack={openPack}
+                    triggerRef={stickerTrigger}
                   />
                 ) : isSticker ? (
-                  sticker ? (
-                    <img
-                      src={sticker.url}
-                      alt={stickerDescription}
-                      title={presentation?.label}
-                      data-testid="message-sticker"
-                      draggable={false}
-                      className="block h-32 w-32 max-w-full select-none object-contain"
-                    />
-                  ) : (
-                    // Version skew preserves the full-size sticker stage.
-                    <span
-                      data-testid="message-sticker-fallback"
-                      role="img"
-                      aria-label={stickerDescription}
-                      className="inline-flex h-32 w-32 max-w-full items-center justify-center text-6xl"
-                    >
-                      {displayedText}
-                    </span>
-                  )
+                  <StickerStage
+                    description={presentation.label || presentation.fallback}
+                    openPack={openPack}
+                    triggerRef={stickerTrigger}
+                  >
+                    {sticker ? (
+                      <img
+                        src={sticker.url}
+                        alt={stickerDescription}
+                        title={presentation?.label}
+                        data-testid="message-sticker"
+                        draggable={false}
+                        className="block h-32 w-32 max-w-full select-none object-contain"
+                      />
+                    ) : (
+                      // Version skew preserves the full-size sticker stage.
+                      <span
+                        data-testid="message-sticker-fallback"
+                        role="img"
+                        aria-label={stickerDescription}
+                        className="inline-flex h-32 w-32 max-w-full items-center justify-center text-6xl"
+                      >
+                        {displayedText}
+                      </span>
+                    )}
+                  </StickerStage>
                 ) : isFile ? (
                   <FileBubble
+                    temporaryReveal={showing}
                     original={original}
                     file={m.file!}
                     mine={mine}
@@ -1363,15 +1775,379 @@ export function MessageBubble({
                     onCopy={() => void copyText()}
                   />
                 ) : (
-                  <span className="cursor-text select-text whitespace-pre-wrap [overflow-wrap:anywhere]">
-                    {renderWithMentions(displayedText, { ownBubble: mine })}
+                  <span
+                    ref={translation.ref}
+                    className="whitespace-pre-wrap [overflow-wrap:anywhere]"
+                  >
+                    <span
+                      className="cursor-text select-text"
+                      data-selection-source={
+                        !hidden && !restricted && !m.recalled ? "" : undefined
+                      }
+                    >
+                      {renderWithMentions(displayedText, {
+                        ownBubble: mine,
+                        names: mentionRoster,
+                      })}
+                    </span>
+                    {comparison.dialog && (
+                      <CompareDialog
+                        message={translation.ref}
+                        {...comparison.dialog}
+                      />
+                    )}
+                    {comparison.results ? (
+                      <ComparisonResults
+                        {...comparison.results}
+                        copy={copyText}
+                      />
+                    ) : translated?.status === 5 ? (
+                      <span
+                        role="alert"
+                        className="mt-2 block border-t border-current/20 pt-2 text-sm"
+                      >
+                        {t("translation.relayError_rejectedModel")}{" "}
+                        <button
+                          type="button"
+                          className="underline"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            translation.setupRelay();
+                          }}
+                        >
+                          {t("translation.relaySetup")}
+                        </button>
+                      </span>
+                    ) : (
+                      <>
+                        {!translation.manual && translation.available && (
+                          <span
+                            role="status"
+                            aria-atomic="true"
+                            className="sr-only"
+                          >
+                            {translated?.status === 2
+                              ? t("translation.pack") +
+                                " " +
+                                t("translation.download")
+                              : translated?.status === 3
+                                ? t("translation.failed") +
+                                  " " +
+                                  t("translation.retry")
+                                : translated?.status === 4
+                                  ? t("translation.unsupported") +
+                                    " " +
+                                    t("translation.target")
+                                  : ""}
+                          </span>
+                        )}
+                        {translation.autoPending && (
+                          <span
+                            className="ml-1.5 inline-block text-xs opacity-70"
+                            title={t("translation.translating")}
+                          >
+                            <span aria-hidden="true">…</span>
+                            <span className="sr-only">
+                              {t("translation.translating")}
+                            </span>
+                          </span>
+                        )}
+                        {translated &&
+                          translated.status > 1 &&
+                          translated.status !== 4 &&
+                          !translation.manual && (
+                            <button
+                              type="button"
+                              className="ml-2 inline-flex align-middle opacity-75 hover:opacity-100"
+                              title={t(
+                                translated.status === 2
+                                  ? "translation.download"
+                                  : "translation.failed",
+                              )}
+                              aria-label={t(
+                                translated.status === 2
+                                  ? "translation.download"
+                                  : translation.oneTimeHistory
+                                    ? "translation.retryWithoutHistory"
+                                    : "translation.retry",
+                              )}
+                              data-language-recovery={
+                                translated.status === 2
+                                  ? translation.target
+                                  : undefined
+                              }
+                              onClick={retryTranslation}
+                            >
+                              {translated.status === 2 ? (
+                                <Download className="size-3.5" />
+                              ) : (
+                                <RotateCw className="size-3.5" />
+                              )}
+                            </button>
+                          )}
+                        {(translation.manual ||
+                          translated?.status === 0 ||
+                          (translated?.status === 1 &&
+                            !!translation.historyWindow) ||
+                          translated?.status === 4) && (
+                          <span
+                            role={translation.manual ? "status" : undefined}
+                            aria-atomic={translation.manual || undefined}
+                            dir="auto"
+                            lang={
+                              translated?.status === 0
+                                ? translation.target
+                                : undefined
+                            }
+                            className={cn(
+                              "mt-2 block border-t border-current/20 pt-2 text-[0.95em] opacity-90",
+                              translated?.status === 0 &&
+                                "cursor-text select-text [&_button]:select-none",
+                            )}
+                          >
+                            {!translated ? (
+                              t(
+                                translation.downloading
+                                  ? "translation.download"
+                                  : "translation.translating",
+                              )
+                            ) : translated.status === 0 ? (
+                              <span data-copy-excerpt="">
+                                {translated.text}
+                              </span>
+                            ) : translated.status === 1 ? (
+                              t("translation.unchanged")
+                            ) : translated.status === 2 ? (
+                              t("translation.pack")
+                            ) : translated.status === 4 ? (
+                              t("translation.unsupported")
+                            ) : (
+                              t("translation.failed")
+                            )}
+                            {(translated?.status === 0 ||
+                              translated?.status === 1) &&
+                              !!translation.historyWindow && (
+                                <span className="block text-xs opacity-75">
+                                  {t("translation.historyUsed", {
+                                    n: translation.historyCount,
+                                    limit: translation.historyWindow,
+                                  })}
+                                </span>
+                              )}
+                          </span>
+                        )}
+                        {translated?.status === 4 && (
+                          <button
+                            type="button"
+                            className="text-xs underline"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              translation.changeTarget();
+                            }}
+                          >
+                            {t("translation.target")}
+                          </button>
+                        )}
+                        {translation.manual &&
+                          (translated?.status === 2 ||
+                            translated?.status === 3) && (
+                            <button
+                              type="button"
+                              className="text-xs underline"
+                              data-language-recovery={
+                                translated.status === 2
+                                  ? translation.target
+                                  : undefined
+                              }
+                              onClick={retryTranslation}
+                            >
+                              {t(
+                                translated.status === 2
+                                  ? "translation.download"
+                                  : translation.oneTimeHistory
+                                    ? "translation.retryWithoutHistory"
+                                    : "translation.retry",
+                              )}
+                            </button>
+                          )}
+                      </>
+                    )}
                   </span>
                 )}
               </div>
             </ContextMenuTrigger>
-            <ContextMenuContent data-testid="message-context-menu">
+            <ContextMenuContent
+              data-testid="message-context-menu"
+              onCloseAutoFocus={(event) => {
+                // Wait for the modal menu to release its focus trap before editing.
+                if (!replyAfterClose.current) return;
+                replyAfterClose.current = false;
+                if (!messageMenu.current?.isConnected) return;
+                event.preventDefault();
+                onReply(m);
+              }}
+            >
               {!masked && (
                 <>
+                  {excerpt && !hidden && !restricted && !m.protection && (
+                    <ContextMenuItem
+                      data-testid="msg-copy-selection"
+                      onSelect={() => {
+                        if (
+                          messageMenu.current?.contains(excerpt.owner) &&
+                          excerpt.owner.textContent === excerpt.source &&
+                          excerpt.source?.includes(excerpt.text)
+                        )
+                          void copyText(excerpt.text);
+                        else {
+                          resetCopy();
+                          setError(t("common.copyFailed"));
+                        }
+                      }}
+                    >
+                      <Copy className="h-3.5 w-3.5 opacity-70" />
+                      {t("files.copySelected")}
+                    </ContextMenuItem>
+                  )}
+                  {!originalId && (
+                    <ContextMenuItem
+                      data-testid="msg-copy"
+                      disabled={!m.text || !!m.protection}
+                      onSelect={() => void copyText()}
+                    >
+                      <Copy className="h-3.5 w-3.5 opacity-70" />
+                      {t("common.copyMessage")}
+                    </ContextMenuItem>
+                  )}
+                  <ContextMenuItem
+                    data-testid="msg-reply"
+                    disabled={!m.id || readOnly}
+                    onSelect={() => {
+                      replyAfterClose.current = true;
+                    }}
+                  >
+                    <CornerUpLeft className="h-3.5 w-3.5 opacity-70" />
+                    {t("message.reply")}
+                  </ContextMenuItem>
+                  {onForward && canForward(m) && (
+                    <ContextMenuItem
+                      data-testid="msg-forward"
+                      onSelect={() => onForward(m)}
+                    >
+                      <CornerUpLeft className="h-3.5 w-3.5 opacity-70" />
+                      {t("messageForwarding.forward")}
+                    </ContextMenuItem>
+                  )}
+                  {comparison.available && (
+                    <ContextMenuItem onSelect={comparison.open}>
+                      {t("translation.compare")}
+                    </ContextMenuItem>
+                  )}
+                  {comparison.active && (
+                    <ContextMenuItem
+                      onSelect={() => {
+                        comparison.close();
+                        translation.request(false);
+                      }}
+                    >
+                      {t("translation.hide")}
+                    </ContextMenuItem>
+                  )}
+                  {translation.available &&
+                    translation.withHistory &&
+                    translation.relaySlot &&
+                    translation.source && (
+                      <ContextMenuItem
+                        onSelect={translation.withHistory}
+                        className="flex-col items-start"
+                      >
+                        <span className="break-all text-xs">
+                          {profileLabel(
+                            translation.source,
+                            translation.relaySlot,
+                            t,
+                          )}{" "}
+                          ·{" "}
+                          {translationHost(
+                            profile(translation.source, translation.relaySlot)
+                              ?.endpoint ?? "",
+                          )}
+                        </span>
+                        {t(
+                          isChannel
+                            ? "translation.groupHistoryOnce"
+                            : "translation.historyOnce",
+                        )}
+                      </ContextMenuItem>
+                    )}
+                  {translation.available && !comparison.active && (
+                    <>
+                      {translated?.text && (
+                        <ContextMenuItem
+                          onSelect={() => void copyText(translated.text)}
+                        >
+                          {t("translation.copy")}
+                        </ContextMenuItem>
+                      )}
+                      {translated?.text &&
+                        translation.target?.startsWith("en") &&
+                        window.speechSynthesis
+                          ?.getVoices()
+                          .some(
+                            (v) => v.localService && v.lang.startsWith("en"),
+                          ) && (
+                          <ContextMenuItem onSelect={speak}>
+                            {t("translation.listen")}
+                          </ContextMenuItem>
+                        )}
+                      {translated &&
+                        (translated.status !== 1 ||
+                          translation.manual ||
+                          !!translation.historyWindow) && (
+                          <ContextMenuItem
+                            onSelect={() => translation.request(false)}
+                          >
+                            {t("translation.hide")}
+                          </ContextMenuItem>
+                        )}
+                      {translated?.status === 4 && (
+                        <ContextMenuItem disabled>
+                          {t("translation.unsupported")}
+                        </ContextMenuItem>
+                      )}
+                      {!translated?.text &&
+                        translated?.status !== 5 &&
+                        translated?.status !== 4 &&
+                        (!translation.manual || translated) && (
+                          <ContextMenuItem
+                            onSelect={() => translation.request(true)}
+                          >
+                            {translation.online &&
+                              (translation.relaySlot && translation.source
+                                ? profileLabel(
+                                    translation.source,
+                                    translation.relaySlot,
+                                    t,
+                                  ) + " · "
+                                : "Google · ")}
+                            {translated?.status === 2
+                              ? t("translation.download")
+                              : translated && translated.status > 1
+                                ? t(
+                                    translation.oneTimeHistory
+                                      ? "translation.retryWithoutHistory"
+                                      : "translation.retry",
+                                  )
+                                : t("translation.translate", {
+                                    language: languageName(
+                                      translation.target ?? "en",
+                                      i18n.language,
+                                    ),
+                                  })}
+                          </ContextMenuItem>
+                        )}
+                    </>
+                  )}
                   {original && (
                     <>
                       <ContextMenuItem onSelect={() => original()}>
@@ -1390,33 +2166,6 @@ export function MessageBubble({
                       {t("files.saveSentCopy")}
                     </ContextMenuItem>
                   )}
-                  {!originalId && (
-                    <ContextMenuItem
-                      data-testid="msg-copy"
-                      disabled={!m.text || !!m.protection}
-                      onSelect={() => void copyText()}
-                    >
-                      <Copy className="h-3.5 w-3.5 opacity-70" />
-                      {t("common.copy")}
-                    </ContextMenuItem>
-                  )}
-                  <ContextMenuItem
-                    data-testid="msg-reply"
-                    disabled={!m.id || readOnly}
-                    onSelect={() => onReply(m)}
-                  >
-                    <CornerUpLeft className="h-3.5 w-3.5 opacity-70" />
-                    {t("message.reply")}
-                  </ContextMenuItem>
-                  {onForward && canForward(m) && (
-                    <ContextMenuItem
-                      data-testid="msg-forward"
-                      onSelect={() => onForward(m)}
-                    >
-                      <CornerUpLeft className="h-3.5 w-3.5 opacity-70" />
-                      {t("messageForwarding.forward")}
-                    </ContextMenuItem>
-                  )}
                   <ContextMenuItem
                     data-testid="msg-react"
                     disabled={!m.id || readOnly}
@@ -1430,13 +2179,19 @@ export function MessageBubble({
                   {onMoreReactions && (
                     <ContextMenuItem
                       data-testid="msg-more-reactions"
-                      onSelect={() => setTimeout(() => onMoreReactions(), 0)}
+                      onSelect={() =>
+                        setTimeout(
+                          () => onMoreReactions(messageMenu.current),
+                          0,
+                        )
+                      }
                     >
                       <Ellipsis className="h-3.5 w-3.5 opacity-70" />
                       {t("message.reactionsMore")}
                     </ContextMenuItem>
                   )}
-                  {conversation &&
+                  {driveEnabled &&
+                    conversation &&
                     !readOnly &&
                     m.file &&
                     !masked &&
@@ -1467,6 +2222,7 @@ export function MessageBubble({
                       key={m.id}
                       message={m}
                       legacy={sticker}
+                      open={openPack}
                     />
                   )}
                   {onCollect && canCollect(m) && (
@@ -1506,10 +2262,16 @@ export function MessageBubble({
                     )}
                 </>
               )}
-              {key && !m.recalled && (
+              {key && !m.recalled && !m.protection && (
                 <ContextMenuItem
                   onSelect={async () => {
                     try {
+                      if (
+                        m.expiresAtMs != null &&
+                        m.expiresAtMs <=
+                          Math.max(Date.now(), useChat.getState().expiryNow)
+                      )
+                        return;
                       await setConcealed(key, !hidden);
                       window.dispatchEvent(
                         new Event("protected-message-reveal"),
@@ -1527,27 +2289,38 @@ export function MessageBubble({
                   )}
                 </ContextMenuItem>
               )}
-              {!masked && (
+              {(!masked || canRecall) && (
                 <>
                   <ContextMenuSeparator />
                   {canRecall && (
                     <ContextMenuItem
                       data-testid="msg-recall"
-                      onSelect={() => onRecall(m)}
+                      onSelect={() => {
+                        if (
+                          !m.unlimitedRecall &&
+                          Date.now() - m.wallClock > RECALL_WINDOW_MS
+                        ) {
+                          setError(t("recallMode.windowClosed"));
+                          return;
+                        }
+                        onRecall(m);
+                      }}
                     >
                       <Undo2 className="h-3.5 w-3.5 opacity-70" />
                       {t("message.recall")}
                     </ContextMenuItem>
                   )}
-                  <ContextMenuItem
-                    data-testid="msg-delete"
-                    className="text-destructive focus:text-destructive"
-                    disabled={!m.id && !(m.failed && m.clientId)}
-                    onSelect={() => onDelete(m)}
-                  >
-                    <Trash2 className="h-3.5 w-3.5 opacity-70" />
-                    {t("message.deleteLocalAction")}
-                  </ContextMenuItem>
+                  {!masked && (
+                    <ContextMenuItem
+                      data-testid="msg-delete"
+                      className="text-destructive focus:text-destructive"
+                      disabled={!m.id && !(m.failed && m.clientId)}
+                      onSelect={() => onDelete(m)}
+                    >
+                      <Trash2 className="h-3.5 w-3.5 opacity-70" />
+                      {t("message.deleteLocalAction")}
+                    </ContextMenuItem>
+                  )}
                 </>
               )}
             </ContextMenuContent>
@@ -1555,6 +2328,11 @@ export function MessageBubble({
 
           {!onRight && !masked && (
             <Actions
+              onRight={onRight}
+              onMenu={(button) => {
+                if (messageMenu.current)
+                  openMessageMenu(messageMenu.current, button);
+              }}
               onReply={() => onReply(m)}
               pickerOpen={pickerOpen}
               setPickerOpen={setPickerOpen}
@@ -1565,7 +2343,16 @@ export function MessageBubble({
         </div>
 
         {showing && (
-          <button onClick={() => setRevealed("")}>
+          <ConcealCountdown deadline={revealDeadline} close={closeReveal} />
+        )}
+        {showing && (
+          <button
+            ref={concealControl}
+            onClick={() => {
+              returnConcealFocus.current = true;
+              setRevealed("");
+            }}
+          >
             {t("protectedMessage.hide")}
           </button>
         )}
@@ -1574,6 +2361,9 @@ export function MessageBubble({
             type="button"
             data-testid="message-parent-snippet"
             aria-label={t("messageFavorites.viewOriginal")}
+            aria-describedby={
+              parent && !parentNavigationPending ? quoteDescription : undefined
+            }
             title={t("messageFavorites.viewOriginal")}
             aria-busy={parentNavigationPending}
             disabled={!onNavigateToParent || parentNavigationPending}
@@ -1588,7 +2378,9 @@ export function MessageBubble({
             {parentNavigationPending ? (
               <span role="status">{t("common.loading")}</span>
             ) : parent ? (
-              <ReplyPreview message={parent} authorName={parentAuthorName} />
+              <span id={quoteDescription} className="contents">
+                <ReplyPreview message={parent} authorName={parentAuthorName} />
+              </span>
             ) : (
               <span>{t("messageFavorites.viewOriginal")}</span>
             )}
@@ -1606,33 +2398,85 @@ export function MessageBubble({
             {reactions.map((r) => {
               const me = reactionFromMe(r, selfReactionId);
               return (
-                <button
+                <span
                   key={`${r.target}:${r.emoji}`}
-                  type="button"
-                  data-testid="reaction-chip"
-                  aria-label={t(
-                    me ? "message.reactionRemove" : "message.reactionAdd",
-                    { emoji: r.emoji },
-                  )}
-                  onClick={() => m.id && onReact(m.id, r.emoji)}
-                  disabled={readOnly}
-                  className={cn(
-                    "reaction-chip flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                    me
-                      ? "border-signal bg-signal/15 text-signal"
-                      : "border-border bg-muted/50 hover:bg-muted",
-                  )}
+                  className="inline-flex max-w-full items-stretch"
                 >
-                  <span>{r.emoji}</span>
-                  <span className="font-mono text-[11px] tabular-nums">
-                    {r.count}
-                  </span>
-                </button>
+                  <button
+                    type="button"
+                    data-testid="reaction-chip"
+                    aria-pressed={me}
+                    aria-description={String(r.count)}
+                    aria-label={
+                      readOnly
+                        ? t(
+                            me
+                              ? "message.reactionMine"
+                              : "message.reactionTotal",
+                            { emoji: r.emoji, count: r.count },
+                          )
+                        : t(
+                            me
+                              ? "message.reactionRemove"
+                              : "message.reactionAdd",
+                            { emoji: r.emoji },
+                          )
+                    }
+                    onClick={() => m.id && onReact(m.id, r.emoji)}
+                    disabled={readOnly}
+                    className={cn(
+                      "reaction-chip flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      onMoreReactions &&
+                        "rounded-r-none border-r-0 min-w-6 justify-center",
+                      me
+                        ? "border-signal bg-signal/15 text-signal"
+                        : "border-border bg-muted/50 hover:bg-muted",
+                    )}
+                  >
+                    <span>{r.emoji}</span>
+                    {!onMoreReactions && (
+                      <ReactionCount count={r.count} mine={me} />
+                    )}
+                  </button>
+                  {onMoreReactions && (
+                    <button
+                      type="button"
+                      data-testid="reaction-count"
+                      aria-haspopup="dialog"
+                      aria-label={t(
+                        me ? "message.reactionMine" : "message.reactionTotal",
+                        { emoji: r.emoji, count: r.count },
+                      )}
+                      onClick={(event) => onMoreReactions(event.currentTarget)}
+                      className={cn(
+                        "min-h-6 min-w-6 rounded-r-full border px-1.5 text-xs hover:underline focus-visible:ring-2 focus-visible:ring-ring",
+                        me
+                          ? "border-signal bg-signal/15 text-signal"
+                          : "border-border bg-muted/50 hover:bg-muted",
+                      )}
+                    >
+                      <ReactionCount count={r.count} mine={me} />
+                    </button>
+                  )}
+                </span>
               );
             })}
           </div>
         )}
 
+        {copyStatus === "copied" && (
+          <span
+            role="status"
+            className="pointer-events-none relative z-10 h-0 text-xs text-muted-foreground"
+          >
+            <span
+              className="absolute bottom-0 w-max max-w-48 rounded-md bg-popover px-2 py-1 text-popover-foreground shadow-md"
+              style={onRight ? { right: 0 } : { left: 0 }}
+            >
+              {t("common.copied")}
+            </span>
+          </span>
+        )}
         <DeliveryFooter
           message={m}
           onRight={onRight}
@@ -1677,13 +2521,48 @@ export function MessageBubble({
   );
 }
 
+function openMessageMenuFromKeyboard(event: React.KeyboardEvent<HTMLElement>) {
+  if (
+    event.defaultPrevented ||
+    !(event.target instanceof Element) ||
+    !event.currentTarget.contains(event.target) ||
+    (event.target !== event.currentTarget &&
+      !event.target.closest(
+        "[data-voice-message], [data-voice-caption], [data-testid='message-code-block']",
+      )) ||
+    !(event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))
+  )
+    return;
+  event.preventDefault();
+  openMessageMenu(
+    event.currentTarget,
+    event.target instanceof HTMLElement ? event.target : event.currentTarget,
+  );
+}
+
+function openMessageMenu(target: HTMLElement, anchor: HTMLElement) {
+  const { left, top } = anchor.getBoundingClientRect();
+  target.dispatchEvent(
+    new MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+      clientX: left + 12,
+      clientY: Math.max(8, top + 12),
+    }),
+  );
+}
+
 function Actions({
+  onRight,
+  onMenu,
   onReply,
   onPick,
   pickerOpen,
   setPickerOpen,
   disabled,
 }: {
+  onRight: boolean;
+  onMenu: (button: HTMLButtonElement) => void;
   onReply: () => void;
   onPick: (emoji: string) => void;
   pickerOpen: boolean;
@@ -1744,6 +2623,20 @@ function Actions({
         className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-30 [@media(hover:none)]:h-11 [@media(hover:none)]:w-11"
       >
         <CornerUpLeft className="h-3.5 w-3.5" />
+      </button>
+      <button
+        type="button"
+        aria-haspopup="menu"
+        title={t("meshDrive.moreActions")}
+        aria-label={t("meshDrive.moreActions")}
+        data-testid="message-more"
+        className={cn(
+          "flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [@media(hover:none)]:size-11 [@media(hover:hover)_and_(min-width:900px)]:absolute",
+          onRight ? "right-full" : "left-full",
+        )}
+        onClick={(event) => onMenu(event.currentTarget)}
+      >
+        <Ellipsis className="size-4" />
       </button>
       <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
         <PopoverAnchor asChild>

@@ -22,6 +22,11 @@ test("large peer pickers keep a bounded DOM and reach distant rows by keyboard",
   await expect(last).toHaveAttribute("aria-pressed", "true");
   await expect(create.getByRole("button", { pressed: true })).toHaveCount(1);
   await create.getByRole("button", { name: "Cancel" }).click();
+  await page
+    .getByRole("dialog", { name: "Discard unsaved changes?" })
+    .getByRole("button", { name: "Discard changes" })
+    .click();
+  await expect(create).toHaveCount(0);
 
   await page.getByTestId(`conversation-row-${CHANNEL.id}`).click();
   await page.getByTestId("members-trigger").click();

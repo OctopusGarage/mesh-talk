@@ -4,7 +4,7 @@
 set -euo pipefail
 
 usage() {
-    echo "usage: $0 prepare --binary PATH --name NAME [--port 47479] [--discovery-port PORT] [--lan-announce-port PORT] [--bridge] [--bridge-peer IP:PORT --bridge-peer-id ID --bridge-proxy-port PORT] [--federation-peer ID@IP:PORT ... | --federation-config PATH | --relay-network PATH --relay-membership PATH [--relay-seed ID@IP:PORT ...]] | activate" >&2
+    echo "usage: $0 prepare --binary PATH --name NAME [--port 47479] [--discovery-port PORT] [--lan-announce-port PORT] [--bridge] [--federation-peer ID@IP:PORT ... | --federation-config PATH | --relay-network PATH --relay-membership PATH [--relay-seed ID@IP:PORT ...]] | activate" >&2
     exit 2
 }
 
@@ -25,17 +25,22 @@ if [[ $phase == activate ]]; then
     [[ $# -eq 0 && -f $staged_plist ]] || usage
     plutil -lint "$staged_plist" >/dev/null
     # Reject old prepared files as well as invalid prepare arguments.
-    python3 - "$staged_plist" <<'PYPORTS'
+    python3 - "$staged_plist" "$state_dir" <<'PYPORTS'
 import plistlib
 import sys
 
 with open(sys.argv[1], "rb") as source:
-    args = plistlib.load(source)["ProgramArguments"]
+    job = plistlib.load(source)
+args = job["ProgramArguments"]
 if args.count("--port") != 1 or args[args.index("--port") + 1:args.index("--port") + 2] != ["47479"]:
     raise SystemExit("Managed post offices require TCP 47479")
 for flag, port in [("--discovery-port", "47478"), ("--lan-announce-port", "47474")]:
     if args.count(flag) != 1 or args[args.index(flag) + 1:args.index(flag) + 2] != [port]:
         raise SystemExit("Managed post offices require UDP 47478 and LAN UDP 47474")
+if job.get("EnvironmentVariables", {}).get("MESH_TALK_SERVICE_LOG_DIR") != sys.argv[2] or any(
+    arg == "--service-log-dir" or arg.startswith("--service-log-dir=") for arg in args
+):
+    raise SystemExit("Run prepare again to configure the managed service log directory")
 PYPORTS
     sudo -v
     sudo install -o root -g wheel -m 644 "$staged_plist" "$installed_plist"
@@ -55,9 +60,20 @@ PYPORTS
         exit 1
     fi
     sudo launchctl enable "system/$label"
+    started=$(date +%s)
     sudo launchctl bootstrap system "$installed_plist"
     sudo launchctl print "system/$label" | grep -E 'state =|pid =|last exit code ='
-    exit 0
+    for ((attempt=0; attempt<30; attempt++)); do
+        if awk -F '[ =]' -v start="$started" '
+            /^unix_seconds=[0-9]+ level=INFO operation=service_start state=listening$/ && $2 >= start { ready=1 }
+            END { exit !ready }
+        ' "$state_dir/service.log" 2>/dev/null; then
+            exit 0
+        fi
+        sleep 1
+    done
+    echo "No fresh listening record in the managed service log. Check the loaded job and log directory." >&2
+    exit 1
 fi
 
 source_binary=
@@ -66,9 +82,6 @@ port=47479
 discovery_port=47478
 lan_announce_port=47474
 bridge=false
-bridge_peer=
-bridge_peer_id=
-bridge_proxy_port=
 federation_peers=()
 federation_config=
 relay_network=
@@ -76,7 +89,7 @@ relay_membership=
 relay_seeds=()
 while (($#)); do
     case $1 in
-        --binary|--name|--port|--discovery-port|--lan-announce-port|--bridge-peer|--bridge-peer-id|--bridge-proxy-port|--federation-peer|--federation-config|--relay-network|--relay-membership|--relay-seed)
+        --binary|--name|--port|--discovery-port|--lan-announce-port|--federation-peer|--federation-config|--relay-network|--relay-membership|--relay-seed)
             (($# >= 2)) || usage
             case $1 in
                 --binary) source_binary=$2 ;;
@@ -84,9 +97,6 @@ while (($#)); do
                 --port) port=$2 ;;
                 --discovery-port) discovery_port=$2 ;;
                 --lan-announce-port) lan_announce_port=$2 ;;
-                --bridge-peer) bridge_peer=$2 ;;
-                --bridge-peer-id) bridge_peer_id=$2 ;;
-                --bridge-proxy-port) bridge_proxy_port=$2 ;;
                 --federation-peer) federation_peers+=("$2") ;;
                 --federation-config) federation_config=$2 ;;
                 --relay-network) relay_network=$2 ;;
@@ -114,11 +124,6 @@ if [[ $discovery_port != 47478 || $lan_announce_port != 47474 ]]; then
     echo "Managed post offices require UDP 47478 and LAN UDP 47474" >&2
     exit 2
 fi
-if [[ -n $bridge_peer || -n $bridge_peer_id || -n $bridge_proxy_port ]]; then
-    [[ -n $bridge_peer && $bridge_peer_id =~ ^[0-9a-fA-F]{32}$ && $bridge_proxy_port =~ ^[0-9]+$ ]] || usage
-    ((bridge_proxy_port >= 1 && bridge_proxy_port <= 65535 && bridge_proxy_port != port)) || usage
-    bridge=true
-fi
 for seed in ${federation_peers[@]+"${federation_peers[@]}"}; do
     [[ $seed =~ ^[0-9a-fA-F]{32}@.+:[0-9]+$ ]] || usage
     bridge=true
@@ -136,7 +141,7 @@ if [[ -n $federation_config ]]; then
 fi
 
 if [[ -n $relay_network || -n $relay_membership || -n ${relay_seeds[*]-} ]]; then
-    [[ -n $relay_network && -n $relay_membership && -z $federation_config && -z ${federation_peers[*]-} && -z $bridge_peer ]] || { echo "Network mode needs policy and membership and conflicts with federation pins or a bridge gateway" >&2; exit 2; }
+    [[ -n $relay_network && -n $relay_membership && -z $federation_config && -z ${federation_peers[*]-} ]] || { echo "Network mode needs policy and membership and conflicts with federation pins" >&2; exit 2; }
     for seed in ${relay_seeds[@]+"${relay_seeds[@]}"}; do
         [[ $seed =~ ^[0-9a-fA-F]{32}@.+:[0-9]+$ ]] || usage
     done
@@ -199,11 +204,11 @@ if [[ -n $relay_network ]]; then
     relay_membership=$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$data_dir/relay.membership")
 fi
 
-python3 - "$staged_plist" "$home_dir" "$(id -un)" "$name" "$port" "$discovery_port" "$lan_announce_port" "$bridge" "$bridge_peer" "$bridge_peer_id" "$bridge_proxy_port" "$federation_config" "$relay_network" "$relay_membership" "${#relay_seeds[@]}" ${relay_seeds[@]+"${relay_seeds[@]}"} ${federation_peers[@]+"${federation_peers[@]}"} <<'PY'
+python3 - "$staged_plist" "$home_dir" "$(id -un)" "$name" "$port" "$discovery_port" "$lan_announce_port" "$bridge" "$federation_config" "$relay_network" "$relay_membership" "${#relay_seeds[@]}" ${relay_seeds[@]+"${relay_seeds[@]}"} ${federation_peers[@]+"${federation_peers[@]}"} <<'PY'
 import plistlib
 import sys
 
-plist, home, user, name, port, discovery_port, lan_announce_port, bridge, peer, peer_id, proxy_port, federation_config, relay_network, relay_membership, seed_count, *seeds = sys.argv[1:]
+plist, home, user, name, port, discovery_port, lan_announce_port, bridge, federation_config, relay_network, relay_membership, seed_count, *seeds = sys.argv[1:]
 relay_seeds, federation_peers = seeds[:int(seed_count)], seeds[int(seed_count):]
 args = [
     f"{home}/.local/bin/mesh-talk-node",
@@ -217,9 +222,6 @@ if lan_announce_port:
     args.extend(["--lan-announce-port", lan_announce_port])
 if bridge == "true":
     args.append("--bridge")
-if peer:
-    args.extend(["--bridge-peer", peer, "--bridge-peer-id", peer_id.lower(),
-                 "--bridge-proxy-port", proxy_port])
 if relay_network:
     args.extend(["--relay-network", relay_network, "--relay-membership", relay_membership])
 for seed in relay_seeds:

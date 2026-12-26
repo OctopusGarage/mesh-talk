@@ -5,6 +5,7 @@ import {
   isFindShortcut,
   isLinuxDesktop,
   needsCustomWindowControls,
+  supportsLinkedInputHost,
 } from "./platform";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -84,4 +85,17 @@ it.each([
   } else {
     expect(setAttribute).not.toHaveBeenCalledWith("data-windows-emoji", "true");
   }
+});
+
+it.each([
+  ["Windows NT 10.0", true],
+  ["Macintosh", true],
+  ["X11; Linux x86_64", false],
+  ["Android", false],
+])("requires a native input adapter for %s", (userAgent, supported) => {
+  vi.stubGlobal("navigator", { userAgent });
+  vi.stubGlobal("window", {});
+  expect(supportsLinkedInputHost()).toBe(false);
+  vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
+  expect(supportsLinkedInputHost()).toBe(supported);
 });

@@ -2,9 +2,22 @@ import { ImageIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { postSummary } from "./postPresentation";
 
-export function PostSummary({ preview }: { preview: string }) {
+export function PostSummary({
+  preview,
+  chips,
+}: {
+  preview: string;
+  chips?: string[];
+}) {
   const { t } = useTranslation();
-  const { title, excerpt, image } = postSummary(preview);
+  const { title, excerpt: raw, image } = postSummary(preview);
+  const excerpt = chips?.length
+    ? raw
+        .replace(/(?<!\S)#[\p{L}\p{N}_-]{1,24}(?![\p{L}\p{N}_-])/gu, (tag) =>
+          chips.includes(tag) ? "" : tag,
+        )
+        .trim()
+    : raw;
   return (
     <span className="grid min-w-0 gap-1">
       <strong

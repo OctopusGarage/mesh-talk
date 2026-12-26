@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import "@/lib/i18n";
+import i18n from "@/lib/i18n";
 const bridge = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: bridge.invoke }));
 import { FavoriteAttachment } from "./FavoriteAttachment";
@@ -278,11 +278,13 @@ it("parks hidden file invalidations across distinct attachments until restoratio
 });
 
 it("requires verified import, reports mismatch and recovers on retry", async () => {
+  let imports = 0;
   let status = "corrupted";
   bridge.invoke.mockImplementation(async (command, args) => {
     if (command === "owner_favorite_file_status") return status;
     if (command === "owner_retain_favorite_file") {
-      if (args.importLocal) throw new Error("Digest mismatch");
+      if (args.importLocal && ++imports === 1)
+        throw new Error("Digest mismatch");
       status = "retained";
       return status;
     }
@@ -298,7 +300,9 @@ it("requires verified import, reports mismatch and recovers on retry", async () 
   });
   expect(host.textContent).toContain("Digest mismatch");
   expect(saveButton().disabled).toBe(true);
-  await press("Retry");
+  expect(host.textContent).toContain("Keep offline");
+  await press("Retry · Choose matching file");
+  expect(imports).toBe(2);
   expect(host.textContent).not.toContain("Digest mismatch");
   expect(saveButton().disabled).toBe(false);
 });
@@ -314,7 +318,7 @@ it("cancels an active copy and stops progress reads after settlement", async () 
     }
   });
   await mount();
-  await press("Retry");
+  await press("Keep offline");
   expect(host.querySelector("progress")?.value).toBe(512);
   await press("Cancel");
   expect(bridge.invoke).toHaveBeenCalledWith("owner_favorite_progress", {
@@ -323,6 +327,7 @@ it("cancels an active copy and stops progress reads after settlement", async () 
     cancel: true,
   });
   expect(host.querySelector("progress")).toBeNull();
+  expect(host.textContent).toContain("Copy stopped");
   expect(saveButton().disabled).toBe(true);
   const calls = bridge.invoke.mock.calls.length;
   await act(async () => vi.advanceTimersByTimeAsync(60_000));
@@ -384,7 +389,7 @@ it("discards a late integrity result when the copy disappeared during verificati
   await act(async () => pending.resolve("retained"));
   expect(saveButton().disabled).toBe(true);
   expect(host.textContent).not.toContain("Integrity verified");
-  expect(action("Retry").disabled).toBe(false);
+  expect(action("Keep offline").disabled).toBe(false);
 });
 
 it.each(["retained", "card_only"])(
@@ -393,7 +398,7 @@ it.each(["retained", "card_only"])(
     bridge.invoke.mockResolvedValue(status);
     await mount();
     retireOwner();
-    await press(status === "retained" ? "Check integrity" : "Retry");
+    await press(status === "retained" ? "Check integrity" : "Keep offline");
     expect(bridge.invoke).toHaveBeenCalledTimes(1);
   },
 );
@@ -407,7 +412,7 @@ it.each(["retained", "card_only"])(
       .mockReturnValueOnce(pending.promise)
       .mockResolvedValue(null);
     await mount();
-    await press(status === "retained" ? "Check integrity" : "Retry");
+    await press(status === "retained" ? "Check integrity" : "Keep offline");
     retireOwner();
     await act(async () => pending.resolve("retained"));
     expect(host.textContent).not.toContain("Integrity verified");
@@ -426,7 +431,7 @@ it.each(["retained", "card_only"])(
         throw new Error("private error");
       });
     await mount();
-    await press(status === "retained" ? "Check integrity" : "Retry");
+    await press(status === "retained" ? "Check integrity" : "Keep offline");
     expect(host.textContent).not.toContain("private error");
     expect(saveButton().disabled).toBe(true);
   },
@@ -442,7 +447,7 @@ it("refreshes a sibling after a retained copy outlives its initiating view", asy
     return null;
   });
   await copies(["source", "sibling"]);
-  await press("Retry");
+  await press("Keep offline");
   await copies(["sibling"]);
   retained = true;
   await act(async () => pending.resolve("retained"));
@@ -479,7 +484,7 @@ it("reports a failed cancellation, retries the selected file and prevents duplic
     cancel: true,
   });
   expect(host.querySelector('[role="alert"]')).toBeNull();
-  expect(action("Cancel").disabled).toBe(true);
+  expect(action("Canceling…").disabled).toBe(true);
 });
 
 it("stops a progress batch between files if ownership changes during a read", async () => {
@@ -516,5 +521,96 @@ it("suppresses progress and cancellation errors from the previous account", asyn
   await showProgress();
   await press("Cancel");
   expect(host.textContent).not.toContain("old account");
-  expect(action("Cancel").disabled).toBe(true);
+  expect(action("Canceling…").disabled).toBe(true);
 });
+
+it("saves a retained copy only after an accepted path and permits retry after failure", async () => {
+  const api = await import("@/lib/attachmentSave");
+  const save = vi
+    .spyOn(api, "saveAttachment")
+    .mockRejectedValueOnce(Error("disk full"))
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce("/chosen");
+  try {
+    bridge.invoke.mockResolvedValue("retained");
+    await mount();
+    await press("Save");
+    expect(host.textContent).toContain("disk full");
+    await press("Save");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).not.toContain(i18n.t("personal.saved"));
+    await press("Save");
+    expect(host.textContent).toContain(i18n.t("personal.saved"));
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({ fileConv: file.file_conv }),
+      expect.objectContaining({ owner: "alice" }),
+      { mode: "as", source: "favorite" },
+    );
+  } finally {
+    save.mockRestore();
+  }
+});
+
+it.each([
+  ["img", "a.png", "image/png"],
+  ["video", "b.mp4", "video/mp4"],
+])(
+  "releases an unreadable %s preview and keeps the original available",
+  async (tag, name, mime) => {
+    const revoke = vi.fn();
+    vi.stubGlobal(
+      "URL",
+      class extends URL {
+        static createObjectURL = () => "blob:retained";
+        static revokeObjectURL = revoke;
+      },
+    );
+    bridge.invoke.mockImplementation(async (command) =>
+      command === "owner_favorite_file_status" ? "retained" : [0, 1],
+    );
+    await act(async () =>
+      root.render(
+        createElement(FavoriteAttachment, { file: { ...file, name, mime } }),
+      ),
+    );
+    await press("Preview");
+    const media = host.querySelector(tag)!;
+    expect(media.getAttribute("src")).toBe("blob:retained");
+    await act(async () => {
+      media.dispatchEvent(new Event("error"));
+    });
+    expect(host.querySelector(tag)).toBeNull();
+    expect(revoke).toHaveBeenCalledWith("blob:retained");
+    expect(host.textContent).toContain(i18n.t("workspace.previewError"));
+    expect(saveButton().disabled).toBe(false);
+  },
+);
+
+it.each(["Save", "Preview"])(
+  "ignores a %s failure after the local account is replaced",
+  async (label) => {
+    let fail!: (error: Error) => void;
+    const pending = new Promise<never>((_, reject) => {
+      fail = reject;
+    });
+    const api = await import("@/lib/attachmentSave");
+    const save = vi.spyOn(api, "saveAttachment").mockReturnValue(pending);
+    try {
+      bridge.invoke.mockImplementation(async (cmd) =>
+        cmd === "owner_favorite_file_status" ? "retained" : pending,
+      );
+      await mount();
+      await press(label);
+      expect(saveButton().disabled).toBe(true);
+      await act(async () => useAuth.setState({ user: null, generation: 4 }));
+      await act(async () => {
+        fail(Error("old account"));
+        await pending.catch(() => {});
+      });
+      expect(host.textContent).not.toContain("old account");
+      expect(host.querySelector("img")).toBeNull();
+    } finally {
+      save.mockRestore();
+    }
+  },
+);

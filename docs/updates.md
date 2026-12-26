@@ -1,8 +1,15 @@
 # Updating Mesh-Talk
 
 Open **More → About** and choose an **Update channel**, then **Check for updates**.
-Checks happen only when requested. Eligible installations offer **Update and restart**:
-Mesh-Talk downloads and verifies the signed update, installs it and restarts the application.
+Eligible packaged installations default to background checking and preparation. Change
+**Background updates** to automatic checks only or manual only. The installation's
+native global settings own this choice independently of accounts and WebView storage.
+The sidebar starts a single delayed check after 15 seconds, then waits one hour
+between attempts. It skips offline, reported cellular or data-saving connections,
+calls and unfinished transfers at admission. WebViews may omit network cost hints.
+No new checks run while an offer awaits action, including after cancellation.
+The sidebar indicator opens a dismissible progress panel. Closing it leaves the
+download running. Only **Restart to update** initiates installation.
 Other installations offer **Download update** with platform-specific manual instructions.
 Changing channels never starts a download or installation. Updates preserve the local data directory;
 storage compatibility remains a separate requirement.
@@ -58,7 +65,7 @@ The SDK enables TLS and system proxy support explicitly, with optional ZIP extra
 Windows receives the raw NSIS executable, Linux the raw AppImage, and macOS its `.app.tar.gz`
 payload through the SDK's unconditional macOS tar support. Release verification enforces these formats.
 
-**Update and restart** downloads into a private temporary folder, validates the exact release,
+**Download update** downloads into a private temporary folder, validates the exact release,
 channel, OS and architecture, checks size/SHA-256 and verifies the updater signature against the
 public key embedded in the running application. The signed version must equal the full logical
 release identity, including Nightly run and attempt. A renderer cannot provide URLs, paths, keys,
@@ -73,14 +80,23 @@ keep the prepared update retryable and offer **Download manually**. On Windows, 
 installer has successfully started, the SDK exits the old application. If installation is then
 canceled or fails, reopen Mesh-Talk and check again, or use the manual installer; the exited
 application cannot display an in-app retry. Window state is saved before this handoff, while
-native resources stay live until Windows accepts the installer launch. Prepared updates are session-local and temporary: restarting before
-installation requires downloading again. Restart requests use Tauri's lifecycle handling and macOS
+native resources stay live until Windows accepts the installer launch. Installation authority is session-local. A single disposable native cache file
+(up to 256 MiB, atomically replaced after verification) may avoid another payload transfer.
+On reuse the host obtains fresh release metadata and signatures, checks exact size
+and digest, stages a private copy and verifies the signed version again. A missing or
+damaged cache is a miss. Cache writes are best effort. Allow extra disk space for
+one replacement file while writing. Restart requests use Tauri's lifecycle handling and macOS
 LaunchServices rather than launching a child that inherits the login agent's process group.
 
 macOS builds sign the complete application with its configured bundle identifier. Before release, the macOS collector verifies the signed app inside the selected DMG and the updater packaging step verifies the extracted app before signing its archive. Both use the same identity check as local packaging.
 
-No paid Apple Developer ID or Windows publisher certificate is required for updater signatures.
-These signatures authenticate update bytes; they do not grant administrator rights or remove
+No paid Apple Developer ID or Windows publisher certificate is required for the
+project updater signatures. This describes the Tauri updater key that
+authenticates update bytes. It does not claim that a local ad-hoc app is an
+Apple Developer ID-signed or notarized Stable artifact. Stable and Nightly are
+direct-distribution GitHub releases outside the Mac App Store. Their release
+workflow owns the app bundle, DMG, updater payload, checksums and signatures.
+These updater signatures do not grant administrator rights or remove
 Gatekeeper/SmartScreen warnings for unsigned distribution. The system may request a password or
 another permitted authorization method. Touch ID is not promised and the application does not add
 an artificial biometric prompt. Restart resumes a session only according to the existing **Stay
@@ -96,9 +112,12 @@ through the ordinary full update; subsequent updates can use its installed execu
 
 The catalog is authenticated with the existing updater public key and full logical target
 version before its declarations are parsed. It binds the release kind, OS/architecture,
-canonical compressed fallback, optional native target and at most two older executable bases.
+canonical compressed fallback, optional native target and up to five older Stable executable bases or two Nightly bases.
+The original signed catalog contains at most two bases. When more qualify, a separate
+signed `.delta-extended.json` repeats those entries and adds the older bases.
+Legacy clients keep reading the original catalog.
 Release tooling reads at most 100 releases in 16 MiB of metadata and examines at most eight
-matching older candidates to find two authenticated bases. Prior payload downloads are bounded
+matching older candidates to find eligible authenticated bases. Prior payload downloads are bounded
 to 256 MiB and signatures to 16 KiB. Only a cryptographically valid legacy signature lacking
 a signed logical version is skipped as ineligible; other authentication failures stop the build.
 The host snapshots its own executable once; the renderer cannot select a base or a URL.
@@ -127,7 +146,11 @@ independently signed compressed full update once. Temporary delta files are disc
 Cancellation stops preparation, and catalog authentication, identity contradictions or final
 native signature failures stop the update. They never install failed bytes or silently downgrade.
 
-The UI distinguishes preparing the update from downloading a full fallback. Installation,
+Before download, a matching published patch name can supply a size estimate.
+Only authenticated metadata and the installed executable determine the actual route.
+The UI shows decimal MB from actual transfer progress. Native check metadata describes
+the full payload and is never presented as the patch download size. The UI distinguishes
+preparing the update from downloading a full fallback. Installation,
 authorization, draft/session guards, retries and restart remain the existing native flow.
 A successful full fallback is not evidence that an incremental update ran: native acceptance
 must record the actual patch route and transferred bytes, then verify the exact installed
@@ -209,13 +232,15 @@ validated tag and target to that script. Collection requires one nonempty instal
 format under `target/<target>/release/bundle/`. Each release job stages one
 target and tag in its own `release/` directory before checksumming and signing.
 
-The macOS ARM64 collector converts the manual DMG to ULMO (LZMA) before
-checksumming and signing the ZIP. It verifies the converted image and keeps
-it only when smaller. The ARM64 installer requires Apple silicon, which
-supports this disk-image format. Intel macOS uses UDBZ (bzip2) for older macOS installations, with the same
-verification and smaller-image selection. The Intel Mac desktop release uses
+Only macOS restricts Tauri to the app bundle. Windows and Linux retain the
+configured installer targets. Stage the verified app alongside an Applications
+link at the root of a read-only image. The macOS collector verifies and
+compresses it to ULFO (LZFSE) before checksumming and signing the ZIP. ULFO is
+supported on current macOS versions and avoids legacy ULMO/UDBZ compression
+paths that can fail with `hdiutil` temporary-volume errors. It verifies the
+converted image and keeps it only when smaller. The Intel Mac desktop release uses
 Cargo's size optimization (`opt-level = "s"`) for the application and its dependencies
-to keep the UDBZ image within budget. Before signing, the Intel desktop linker
+to keep the compressed image within budget. Before signing, the Intel desktop linker
 hides the Rust v0 generic and nested symbol names (`__RI*` and `__RN*`) so
 their export tables do not inflate the installed binary. It preserves the
 native entry points and C exports. Other desktop targets and the separate
@@ -225,7 +250,7 @@ signed default-icon kit match the manual DMG. The standard Tauri pre-bundle hook
 includes the macOS kit before either role is created; native collection rejects
 missing images, declaration/version/architecture mismatches and invalid nested
 signatures. The kit adds no updater authority, runtime download or idle work. See
-[built-in defaults](CUSTOMIZATION_PACKS.md#built-in-defaults-on-macos).
+[built-in defaults](features/CUSTOMIZATION_PACKS.md#built-in-defaults-on-macos).
 
 Linux release links discard ordinary ELF symbols before building the native
 installers. The producer checks the executable inside the AppImage. Preserve
@@ -247,7 +272,11 @@ Python 3.12, dpkg-dev and patchelf, run
 against the corresponding stock Mesh Talk build. The candidate installs the
 private engine, helper processes and media plugins alongside the application.
 It preserves the package identity and uses a separate GStreamer registry.
-Reinstalling the stock DEB restores the distribution engine.
+The candidate links the distribution's `gstreamer1.0-pipewire` plugin
+into that registry and declares the package as a dependency. The ScreenCast
+patch allows shared-memory video from the selected portal node when the
+preferred DMA format is unavailable. Check [Linux viewing](requirements/remote-control-requirements.md#linux-viewing-checks)
+before accepting the candidate. Reinstalling the stock DEB restores the distribution engine.
 
 The pinned engine requires independent security maintenance. Keep this candidate
 outside the stable updater until the release owner qualifies supported platforms,
@@ -351,7 +380,10 @@ steps alongside the download verification instructions for both channels.
 
 The project site requests GitHub's latest Stable release metadata and presents
 its desktop ZIP packages directly. It accepts only published full releases,
-exact unsuffixed desktop archive names and matching GitHub asset URLs. Relays,
+exact unsuffixed desktop archive names and matching GitHub asset URLs.
+Validate both three-part tags and [Stable hotfixes](#stable-hotfixes) against
+the public version rules. Keep the full tag in the label, release link,
+download path and filename. Relays,
 legacy Lite packages, signature bundles and prereleases are not desktop download
 choices. There is no separately maintained website version number or binary URL.
 
@@ -366,7 +398,11 @@ visitors choose a desktop package explicitly. A missing package is reported,
 never silently replaced with another architecture or an older release.
 
 A download click uses GitHub's ordinary asset link and shows platform-specific
-unzip, install and first-run guidance. The Mac guide includes the release-owned
+install and first-run guidance. Show extraction steps only for ZIP archives.
+For individual EXE, DEB, RPM and AppImage downloads, match the instructions
+and repeat link to the actual file. The FAQ links to the detected desktop
+platform's guide. The site's release history is generated from `CHANGELOG.md`;
+only published Stable metadata selects the current download. The Mac guide includes the release-owned
 app-specific quarantine command with copy feedback; it does not run commands or
 request system privileges. Opening the guide separately does not start a download. The guide offers the
 exact selected asset as **Download again**, and keeps focus on a visible control

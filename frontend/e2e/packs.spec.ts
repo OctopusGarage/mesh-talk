@@ -35,6 +35,9 @@ test("installed themes persist without restoring a removed theme after restart",
     .getByTestId("pack-manager-theme")
     .getByRole("button", { name: "Remove Barcelona" })
     .click();
+  await page
+    .getByRole("button", { name: "Confirm removal · Barcelona", exact: true })
+    .click();
   await expect(page.getByTestId("theme-barcelona")).toHaveCount(0);
   await enterChat(page);
   await openSidebarMenuAction(page, "sidebar-nav-settings");
@@ -71,6 +74,9 @@ test("an installed theme keeps its selection and removal after restart", async (
   );
   await page.getByTestId("appearance-marketplace-toggle").click();
   await manager.getByRole("button", { name: "Remove Barcelona" }).click();
+  await page
+    .getByRole("button", { name: "Confirm removal · Barcelona", exact: true })
+    .click();
   await expect(page.locator("html")).not.toHaveAttribute(
     "data-palette",
     "barcelona",
@@ -141,6 +147,12 @@ test("installs a channel avatar library from ZIP", async ({ page }) => {
     .getByTestId("pack-manager-avatar")
     .getByRole("button", { name: "Remove Football clubs" })
     .click();
+  await page
+    .getByRole("button", {
+      name: "Confirm removal · Football clubs",
+      exact: true,
+    })
+    .click();
   await expect(
     page.getByRole("button", { name: "Remove Football clubs" }),
   ).toHaveCount(0);
@@ -191,6 +203,12 @@ test("installs a verified marketplace download", async ({ page }) => {
     }),
   ).toBeVisible();
   await manager.getByRole("button", { name: "Remove Football stars" }).click();
+  await page
+    .getByRole("button", {
+      name: "Confirm removal · Football stars",
+      exact: true,
+    })
+    .click();
   await manager.getByRole("button", { name: "Install", exact: true }).click();
   await expect(
     manager.getByRole("button", { name: "Reinstall", exact: true }),
@@ -304,6 +322,12 @@ test("rejects a marketplace ZIP whose contents differ from its listing", async (
   await page.getByRole("button", { name: "Libraries", exact: true }).click();
   const manager = page.getByTestId("pack-manager-avatar");
   await manager.getByRole("button", { name: "Remove Football stars" }).click();
+  await page
+    .getByRole("button", {
+      name: "Confirm removal · Football stars",
+      exact: true,
+    })
+    .click();
   await manager.getByRole("button", { name: "Install", exact: true }).click();
   await expect(manager.getByRole("alert")).toContainText(
     "does not match its marketplace listing",
@@ -405,7 +429,28 @@ test("downloads from the official and two subscribed markets with explicit same-
       .getByRole("button", { name: "Add marketplace", exact: true })
       .click();
   };
-  await add(design);
+  const urlInput = manager.getByRole("textbox", {
+    name: "Marketplace catalog URL",
+  });
+  await urlInput.fill(design + "/catalog.json");
+  await manager.getByRole("button", { name: "Preview", exact: true }).click();
+  await expect(
+    manager.getByRole("button", { name: "Add marketplace", exact: true }),
+  ).toBeEnabled();
+  const categories = page.locator("#appearance-marketplace-content");
+  await categories
+    .getByRole("button", { name: "Avatars", exact: true })
+    .click();
+  await categories
+    .getByRole("button", { name: "Themes & wallpapers", exact: true })
+    .click();
+  await expect(urlInput).toHaveValue(design + "/catalog.json");
+  await page.getByTestId("appearance-marketplace-toggle").click();
+  await page.getByTestId("appearance-marketplace-toggle").click();
+  await expect(urlInput).toHaveValue(design + "/catalog.json");
+  await manager
+    .getByRole("button", { name: "Add marketplace", exact: true })
+    .click();
   await manager.getByRole("button", { name: "Install", exact: true }).click();
   await expect(page.getByTestId("theme-barcelona")).toBeVisible();
   await add(friends);
@@ -437,6 +482,10 @@ test("downloads from the official and two subscribed markets with explicit same-
     .filter({ hasText: friends })
     .getByRole("button", { name: "Remove source" })
     .click();
+  await expect(
+    manager.getByRole("button", { name: "Cancel", exact: true }),
+  ).toBeFocused();
+  await manager.getByRole("button", { name: "Confirm removal" }).click();
   await expect(
     manager.getByRole("option", { name: `${friends}/catalog.json` }),
   ).toHaveCount(0);

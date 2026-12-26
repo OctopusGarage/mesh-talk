@@ -68,12 +68,52 @@ export function bindingProblem(
     (mods.includes("CommandOrControl") || mods.includes("Control")) &&
     !mods.includes("Alt")
   ) {
-    if (!mods.includes("Shift") && /^Key[ACFHLNOPQRSTVWXZ]$/.test(code))
+    if (!mods.includes("Shift") && /^Key[ABCFHLNOPQRSTVWXZ]$/.test(code))
       return "reserved";
-    if (mods.includes("Shift") && /^Key[NPQTVWZ]$/.test(code))
+    if (mods.includes("Shift") && /^Key[BNPQTVWZ]$/.test(code))
       return "reserved";
   }
   return null;
+}
+
+export const DEFAULT_SPEECH_SHORTCUT = "CommandOrControl+Shift+KeyM";
+export function speechShortcut(
+  saved: string | null | undefined,
+  capture: ScreenshotShortcuts,
+  translate: string | null,
+) {
+  const key = draftShortcut(saved ?? DEFAULT_SPEECH_SHORTCUT, capture);
+  return key === translate ? null : key;
+}
+
+export const DEFAULT_DRAFT_SHORTCUT = "CommandOrControl+Shift+KeyL";
+
+export function conflictsWithCapture(
+  binding: string,
+  capture: ScreenshotShortcuts,
+) {
+  const mac = shortcutPlatformIsMac();
+  const chord = JSON.stringify(resolved(binding, mac));
+  return [capture.capture, capture.capture_hidden].some(
+    (key) => key && JSON.stringify(resolved(key, mac)) === chord,
+  );
+}
+
+export function draftBindingProblem(key: string) {
+  return key === "Control+KeyY" || key === "CommandOrControl+KeyY"
+    ? "reserved"
+    : bindingProblem(key);
+}
+
+export function draftShortcut(
+  saved: string | null | undefined,
+  capture: ScreenshotShortcuts,
+) {
+  const key = saved ?? DEFAULT_DRAFT_SHORTCUT;
+  // Preserve pre-existing capture assignments on upgrade.
+  return key && !draftBindingProblem(key) && !conflictsWithCapture(key, capture)
+    ? key
+    : null;
 }
 
 export function screenshotShortcutProblem(

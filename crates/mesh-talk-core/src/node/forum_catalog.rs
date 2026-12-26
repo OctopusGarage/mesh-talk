@@ -56,6 +56,14 @@ impl ForumCatalog {
         readers.waiting.clear();
     }
 
+    pub(super) fn clear_expected_authors(&self) {
+        self.readers
+            .lock()
+            .expect("forum catalog lock")
+            .expected_authors
+            .clear();
+    }
+
     pub(super) fn generation(&self) -> u64 {
         self.generation.load(Ordering::Acquire)
     }
@@ -142,29 +150,42 @@ impl Node {
         loop {
             self.forum_catalog.changed.notified().await;
             let (epoch, devices) = self.forum_catalog.take_due();
-            for device in devices {
-                if self.runtime_work.is_closed() {
-                    return;
-                }
-                if self.forum_catalog.sharing_epoch() != epoch {
-                    break;
-                }
-                // One outbound socket at a time. Socket admission and every
-                // application-frame commit recheck scope, privacy and authority.
-                let _ = tokio::time::timeout(Duration::from_secs(3), async {
-                    let (link, mut channel) = self.forum_open(&device, true).await?;
-                    if self.forum_catalog.sharing_epoch() != epoch {
-                        return Ok(());
+            let Some(lease) = self.feature_lease(super::OptionalFeature::Forum) else {
+                continue;
+            };
+            super::feature_registry::serve(lease, async {
+                for device in devices {
+                    if self.runtime_work.is_closed() {
+                        return;
                     }
-                    link.send(
-                        self,
-                        &mut channel,
-                        mesh_talk_protocol::forum::INDEX_CHANGED,
-                        true,
-                    )
-                    .await
-                })
-                .await;
+                    if !self.feature_enabled(super::OptionalFeature::Forum)
+                        || self.forum_catalog.sharing_epoch() != epoch
+                    {
+                        break;
+                    }
+                    // One outbound socket at a time. Socket admission and every
+                    // application-frame commit recheck scope, privacy and authority.
+                    let _ = tokio::time::timeout(Duration::from_secs(3), async {
+                        let (link, mut channel) = self.forum_open(&device, true).await?;
+                        if !self.feature_enabled(super::OptionalFeature::Forum)
+                            || self.forum_catalog.sharing_epoch() != epoch
+                        {
+                            return Ok(());
+                        }
+                        link.send(
+                            self,
+                            &mut channel,
+                            mesh_talk_protocol::forum::INDEX_CHANGED,
+                            true,
+                        )
+                        .await
+                    })
+                    .await;
+                }
+            })
+            .await;
+            if self.runtime_work.is_closed() {
+                return;
             }
         }
     }

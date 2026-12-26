@@ -6,7 +6,7 @@ features and their operating contracts are documented in the
 
 ## Security and privacy
 
-Use the [security and privacy requirements](security-requirements.md) to
+Use the [security and privacy requirements](requirements/security-requirements.md) to
 evaluate address exposure to group members, relay-only delivery across all
 paths, and separate identities for different groups. Start by measuring what
 each observer can learn during discovery, messaging, file recovery and calls.
@@ -15,7 +15,7 @@ stricter modes. Anonymity remains a research goal.
 
 ## Network assistance and discovery follow-up
 
-Build on the [device controls](settings.md#network-preferences-and-effective-behavior).
+Build on the [device controls](features/settings.md#network-preferences-and-effective-behavior).
 Show active assistance by type, with bytes sent for others separately from
 personal traffic. Offer a time-limited pause from the tray. Preserve saved
 preferences across restart, sleep and account switches, and never resume a
@@ -48,6 +48,10 @@ volunteering local storage.
 Evaluate the reported WebView memory use and loading feel on macOS, Windows
 and Linux. Web is an optional comparison. Keep three options open: tune the
 existing Tauri UI, add another client backed by the shared core, or migrate.
+
+The [shared runtime design](architecture/shared-runtime-design.md#implementation-sequence-and-release-gates)
+starts by extracting UI-independent Rust application code in the current
+process. A GPUI prototype can test that boundary before a framework decision.
 
 - **Baseline:** Use equivalent release builds, data and workflows. Measure
   usable startup, process-tree memory, idle CPU and energy, and responsiveness
@@ -88,30 +92,38 @@ latency and resource use. Cross-language bindings are a later decision.
 
 **Status:** Deferred product requirement. Let users install and update optional
 features independently while keeping the chat download small. Start with the
-[plugin requirements and acceptance criteria](plugin-requirements.md).
+[plugin requirements and acceptance criteria](requirements/plugin-requirements.md).
 Measure savings after including the host runtime and test interoperability
 with peers that lack a plugin. Coordinate the App SDK with the
 [replaceable client proposal](#replaceable-clients-and-community-marketplace).
 
 ## Replaceable clients and community marketplace
 
-**Status:** Future product design. The official app and independently built
-apps should use a common Mesh Talk backend service. Developers should be able
-to build a complete Mesh Talk app with their own interface and workflows using
-a public Mesh Talk App SDK. The SDK should expose Mesh Talk operations while
-the backend owns their shared behavior. The underlying Mesh Foundation SDK
-supplies [protocol and storage primitives](sdk-business-boundary.md).
+**Status:** Future product design. See the
+[independent background service and multi-client requirements](requirements/background-service-requirements.md)
+for priorities and acceptance scenarios. Let users quit the desktop client
+while communication and approved tasks continue, or run a headless service
+for terminal clients and AI agents. Developers should be able to connect a
+custom client to that service or embed the engine in a standalone app.
 
-- **Client and integration boundaries:** Define how custom frontends, CLI and
-  TUI clients, skills and MCP integrations access the common backend. Specify
-  the supported operations, permissions and version compatibility. The backend
-  deployment model and SDK language bindings remain open.
-- **Acceptance:** Choose a concrete second client. From a fresh project, use
-  the documented App SDK to build a custom interface that exchanges messages
-  with the official app without importing its UI or reimplementing backend
-  behavior. Define the workflows needed to demonstrate coverage for a full app.
-- **Frontend marketplace:** Define how authors contribute custom clients and
-  how those clients are reviewed and distributed.
+The [target architecture and staged implementation](architecture/shared-runtime-design.md)
+propose one runtime owner per local device profile. Authorized interfaces can
+run together and leave approved work running after they exit. Independent
+projects can ship the same UI alone or bundled with the official runtime.
+The design covers installation, upgrades, permissions and the checks required
+before enabling shared profiles across clients.
+
+For a future community marketplace, define how authors contribute custom
+clients and how those clients are reviewed and distributed.
+
+## Third-party messaging clients and bridges
+
+**Status:** Future product design. Let users receive and reply to selected
+Mesh Talk conversations from apps they already use, such as Feishu or
+Telegram. A self-hosted bridge could use an authorized same-account node
+or run as a linked device with access to LAN or public post offices.
+See [personal messaging bridge requirements](requirements/messaging-bridge-requirements.md)
+for deployment options, disclosure controls and acceptance scenarios.
 
 ## Forum post and comment forwarding
 
@@ -150,28 +162,49 @@ The personal feed helps people share updates with selected contacts. The [forum]
   through the profile or synchronization paths, and that delivery and withdrawal
   states reflect what recipients can still access.
 
+## Shared clients and post offices
+
+Follow the [shared architecture and implementation checkpoints](architecture/shared-client-office-architecture.md).
+Remove office dependencies on PWA internals, migrate the browser to TypeScript
+and portable Rust, then converge LAN and public office decisions across native
+and Worker deployments. Add duplex WSS, outbound bridging, live signaling,
+push and cross-device credential recovery in stages. Use fresh installations
+and the current protocol across all release targets.
+
 ## Mobile PWA and paired communication nodes
 
-**Status:** Proposed for further discussion and physical-device feasibility testing.
-The first milestone covers linked devices and two-way text DMs.
+**Status:** Development preview on Cloudflare. The paired desktop sends
+ordinary account messages. The interoperability fixture uses the current
+native binary for both peers. Physical mobile and desktop UI acceptance
+remains separate. The first milestone
+covers phone enrollment through a same-account node, two-way text DMs, offline
+queueing and optional post-office custody. See the [pairing steps](help/topics/link-devices.md#pair-a-phone-with-the-browser-gateway-preview)
+and [public office setup](network/post-office-federation.md). The development PWA uses
+the same production office as the public shell. Use `make pwa-dev-deploy`
+for the Cloudflare prerelease site. Both sites publish the same PWA build
+for a given revision. Keep the existing development origin
+stable. Verify the installed Safari app in its default configuration before release.
 
-Host the installable shell on GitHub Pages at `/mesh-talk/pwa/`. Cache it for
-offline launch and keep the app origin stable across gateway changes. Review
-who can publish under that origin before storing device keys there: browser
-storage isolation applies to the entire origin.
+Publish the installable shell at `/mesh-talk/pwa/` on a stable HTTPS origin per
+channel. Switching origins requires separate enrollment. A hosting provider
+does not determine the channel or the messaging route. Cache the shell for
+offline launch and review who can publish scripts on the entire origin.
+
+After PC-to-PC control, evaluate the [PWA as a remote controller](requirements/remote-control-requirements.md#later-pwa-controller).
+Phone pairing and messaging grants do not authorize remote desktop access.
 
 ### Device identity and HTTPS access
 
 An authorized account device approves the phone as a linked device with its
-own keys. The phone encrypts and decrypts messages locally. Pairing with a
-gateway is a separate grant: a one-time QR invitation identifies the expected
-node and endpoint. Verify the node on reconnect, protect local keys, and
+own keys. The [account messaging grant](decisions.md#one-phone-enrollment-across-same-account-desktops)
+follows the phone across enabled desktops. A one-time invitation identifies
+the first node and endpoint. Verify the node on reconnect, protect local keys, and
 support re-linking and revoking the lost device after browser storage loss.
 
 Use one HTTPS interface for capability discovery, authenticated submission,
 incremental retrieval and receipts. Support cross-origin requests from the
-PWA origin. Users can keep multiple bindings, select a preferred node and
-choose whether failover may send traffic through the public service.
+PWA origin. Choose automatically among authorized bindings for each operation. Respect
+the user's public-network consent. A manual preference is optional.
 
 | Entry point | Reachability and responsibilities |
 | --- | --- |
@@ -179,10 +212,80 @@ choose whether failover may send traffic through the public service.
 | Reachable post office | Enable browser access explicitly. Accept opaque mail under the existing custody policy while the user's desktop is offline. |
 | Cloudflare public post office | Provide a stable public HTTPS endpoint, an independent node identity and a durable mailbox. Accept custody while the user's devices and native peers are offline, then exchange mail when a permitted route returns. |
 
+### Interchangeable phone access nodes
+
+**Partial.** The paired computer supplies verified contacts and avatar revisions.
+The phone can replicate encrypted snapshots through approved offices and
+renew foreground leases outside chat. See [limits and scope](network/post-office-federation.md#phone-directory-replicas).
+Enabled desktop gateways share the signed phone grant. Incremental contact subscriptions remain open. A public office can accept
+mail independently, but native directory lookups currently use a bridge.
+
+Offer the same phone operations through the paired computer, LAN offices
+and self-hosted public offices. Discover versioned capabilities after verifying
+the node. Intersect them with grants, network policy, freshness and reachability.
+Choose a healthy path per operation, reuse it while healthy and retry another
+eligible path on failure. A denial must never expand access. Never infer a
+feature from a hostname, hosting vendor or successful health check.
+
+- Reuse account DM submission, receipts, incremental retrieval and encrypted
+  sent-history copies. A receipt from another path settles the same event.
+  Recover missing copies when a disconnected node returns.
+- Replicate a versioned, account-encrypted contact snapshot and signed changes
+  including removals. A mailbox grant alone cannot read the contact list.
+  Keep offline contacts. Verify account profile revisions at the endpoint,
+  fetch only changed visible avatar blobs by digest and retain the last
+  verified version on failure. Offices store opaque copies. Do not expose a
+  global address book or let a device label overwrite the account profile.
+- Give each foreground unlocked phone a short-lived signed device lease,
+  including while viewing the inbox, contacts or settings. Renew independently
+  of the selected chat. Coalesce renewals across tabs and relay through
+  authorized directories without extending the original expiry. Bound presence
+  work by active bindings, never one heartbeat per contact. Combine valid
+  observations by account on phones and desktops. A phone alone counts as
+  online. Expire devices independently and reject revoked or replayed leases.
+  Missing directory coverage means unknown. Mailbox access, background push
+  and last-seen contact data are not proof of online presence.
+- Subscribe to scoped changes while visible. On resume, reconnect or a
+  missed signal, compare versions before fetching deltas. Keep independent
+  cursors per source and avoid periodic full-list scans and avatar downloads.
+- Keep account enrollment and device revocation under account authority.
+  Bind background Web Push separately to an authorized push-capable public
+  office for this release. Forward opaque wake signals to it after durable
+  changes even when chat uses a LAN path. Switching the chat route must not
+  move the subscription or require a second grant. Failure of the push
+  service must leave foreground chat operational.
+
+Verify each node alone after provisioning and replication, then switch paths
+mid-message. Stop the paired PC, leave only the phone inbox open and verify
+peer-visible presence, contact changes, avatar replacement and two-way chat.
+Repeat with two linked devices, suspended and revoked phones, stale replicas,
+out-of-order updates and interrupted bridges. Check unknown versus offline,
+no duplicates, bounded idle traffic and unchanged notification consent.
+
+### Delivery to desktop recipients
+
+The phone chooses an account from its paired account's contacts. Live device
+announcements can help the native node choose a route. Losing an announcement
+must not remove a conversation.
+Keep browser authentication and HTTP at the chosen entry node.
+
+For the same-account desktop, reuse native account DM enqueue, delivery,
+receipts and authorized conversation history. Bind a stable phone request ID
+to the logical message across retries and lost responses. The trusted paired
+desktop is an endpoint of its own account. Never grant this role to an office.
+Both LAN and public offices retain opaque mail. An office must support custody
+without the sender's desktop. Test delivery through an existing native mailbox
+with that desktop still off, separately from delayed forwarding on its return.
+
+Verify one phone message in the ordinary account conversation, a reply from
+the standard composer and retry without duplicates. The recipient uses the
+current desktop binary and has no phone pairing grant. Distinguish custody
+from delivery.
+
 ### Public service and custody
 
 Deploy the Cloudflare service independently. Reuse the existing [post-office
-contracts](post-office-federation.md) for envelopes, deduplication, retention,
+contracts](network/post-office-federation.md) for envelopes, deduplication, retention,
 capacity and receipts. Add per-account admission and quotas, revocable device
 credentials and rate limits. Revoking one account must terminate its active
 access while other accounts continue operating. Clients retain authority over
@@ -201,6 +304,34 @@ ID across bindings, deduplicate received events and keep a cursor per gateway.
 A fallback gateway can return only mail it has obtained. Show local queueing,
 durable post-office custody and authenticated recipient delivery separately.
 Resume foreground sync after suspension. Consider lock-screen push separately.
+
+### Independent sent history for linked devices
+
+The phone can now publish new sent texts to its paired computer through
+a [separately granted mailbox](network/post-office-federation.md#paired-computer-history).
+Other linked computers use native account sync after that computer imports.
+Direct publication remains the fallback for deployments without this grant.
+Extend independent retrieval to additional certified devices and verifiable
+contact repair. Each signed, encrypted account copy must preserve the same
+logical ID, conversation, original time and retention rules. Only certified
+devices allowed to sync history may open it. Use the existing account sync
+and mailbox mechanisms. Keep the roster and content out of office metadata.
+Track contact custody, recipient delivery and history import independently.
+A history failure must never retry the contact send or claim a successful import.
+
+Use a scoped mailbox change notification after durable deposit. Treat online
+presence as a wake hint only. On reconnect or a missed notification, resume
+from each device's durable cursor with bounded pages and quotas. Validate
+membership, revocation, history policy, expiration and suppressions at import.
+Acknowledge only after commit. Deduplicate across LAN and public offices,
+direct phone repair and native sibling sync. A contact may return an original
+verifiable encrypted copy for repair, never author our sent history from text.
+
+Test with the phone terminated after both deposits and the paired PC offline.
+Reconnect two eligible devices separately. Require one outgoing row per device
+and one delivery to the contact, including after a lost acknowledgement,
+replayed notifications and office restart. Reject revoked devices and forged
+copies. Verify no idle history polling and no resurrection of deleted messages.
 
 ### Feasibility and acceptance
 
@@ -226,31 +357,18 @@ delivery unverified.
 
 ## Built-in Tailscale for cross-network connectivity
 
-**Status:** Deferred for evaluation. Revisit when deployment evidence shows
-that installing or managing a separate VPN client blocks cross-network use.
+**Status:** Deferred.
 
-Evaluate an optional, app-managed Tailscale node for users on different
-networks who can join an approved tailnet. The intended outcome is that two
-Mesh Talk installations can discover each other, authenticate and exchange a
-message with a recipient receipt without a separately installed VPN client.
+Let users opt in to linking two devices on different networks by QR code or
+pairing link, without installing a VPN or creating a Tailscale account.
+After sign-in, linked devices should reconnect automatically and sync messages.
+Prefer a direct connection and fall back to an encrypted relay when needed.
 
-- **Baseline.** [Routed discovery](routed-network-discovery.md) already uses
-  reachable endpoints from an existing Tailscale or EasyTier client. A
-  reachable post office can provide encrypted delivery and offline custody.
-  Compare the built-in option against those paths and identify where users
-  lose time or fail during first delivery.
-- **Network ownership.** Decide who enrolls and revokes embedded nodes, which
-  tailnet and access policies apply, and who operates coordination and relay
-  infrastructure. Keep enrollment opt-in and retain Mesh Talk's own peer
-  authentication. Evaluate direct UDP connectivity and relay fallback under
-  restrictive NAT or blocked UDP. Tailscale relays live traffic. Post offices
-  provide offline custody. See [Tailscale connection types](https://tailscale.com/docs/reference/connection-types).
-- **Evidence for a decision.** Compare time and setup steps to first confirmed
-  delivery on clean devices across separate networks. If an opt-in prototype
-  is warranted, test network changes, sleep and resume, revocation, and relay
-  fallback. Measure installer size, startup and idle resource use. Evaluate
-  WebRTC call media and large-file throughput separately if either motivates
-  the requirement.
+Evaluate [Tailcat](https://github.com/tailscale/tailcat) as used by
+[Rex Pairing](https://www.superlogical.com/rex/docs/security/privacy).
+Keep device authorization in Mesh Talk. Verify delivery with a recipient
+receipt even when direct connections are blocked, and confirm that revoked
+devices cannot reconnect.
 
 ## Group voice quality, automatic selection and capacity
 
@@ -284,7 +402,7 @@ distributed audio for larger groups. Keep the one-call override available.
 
 **Status:** Long-term evaluation. Start by measuring whether a large transfer
 on a shared uplink disrupts a call or delays chat. Preserve the separate
-[delivery requirements](communication-channels.md#choose-by-delivery-requirements)
+[delivery requirements](architecture/communication-channels.md#choose-by-delivery-requirements)
 for messages, attachments, signaling and live media.
 
 1. **Establish a baseline.** Run a call alone, a large attachment alone, then
@@ -328,7 +446,7 @@ are released when their owners have no remaining work.
 
 ### Preview before full transfer and playback while downloading
 
-The [partial media path](attachment-transfer.md#preview-an-incomplete-attachment)
+The [partial media path](architecture/attachment-transfer.md#preview-an-incomplete-attachment)
 supports direct author thumbnails and seekable video reads from signed chunks.
 The remaining acceptance work covers native decoders and physical networks. Measure time to first recognizable image and first playable
 frame separately from verified export. Include cold history, remount, a slow
@@ -351,44 +469,66 @@ sender, and a recipient with no local copy.
 
 ## Remote computer control
 
-**Status:** Future exploration. Explore whether Mesh Talk should let users
-remotely view and control a computer they own or have permission to access.
-Consider Tailscale-style private networking, Cloudflare Tunnel, and self-hosted
-relays as connectivity options to evaluate.
+**Status:** Experimental viewing supports one-time approval and
+[pre-authorized viewing](requirements/remote-control-requirements.md#prepare-a-computer-before-leaving)
+between linked desktops. [Experimental Mac and Windows control](requirements/remote-control-requirements.md#experimental-desktop-input)
+adds explicit keyboard and pointer permission for one display per visit.
+A macOS, Windows or Linux desktop can request control of a linked Mac or Windows PC.
+Linux hosts remain view-only.
+Physical LAN and cross-network acceptance remain open. Require explicit host authorization,
+visible session state and immediate local stop. Let the owner approve a
+specific PC before leaving home and reconnect without local confirmation.
 
-Brainstorm the use cases and first deliverable when the project is ready to
-revisit this direction. Use the project's existing connectivity, device trust,
-and supported platforms at that time to decide whether to start with access to
-one's own devices or also support attended remote assistance. Define host
-consent, session permissions, visible session state, and how the host can end
-or revoke access before selecting a connectivity approach.
+Desktop users can select a [trusted STUN and TURN issuer](network/post-office-federation.md#one-to-one-call-deployment).
+Verify mapped direct paths and automatic TURN selection across independent
+public networks. The [Linux installer](post-office-release.md#linux-office-with-coturn)
+provisions both services. Desktop setup can consult two trusted offices.
+The foreground viewer can recover from up to three interruptions with
+fresh authorization after each established visit. The initial media route
+sets the requested video budget. Prepared access supports adjustable grant
+and visit limits and explicit text exchange during control. Picker grants end
+when capture stops. [Saved access and monitor switching](requirements/remote-control-requirements.md#saved-access-and-monitor-switching)
+use a separate local policy with fresh native capture on macOS 14+ and Windows.
+Physical restart and mixed-DPI acceptance remain open. The native host honors
+local access windows and keep-awake settings. Best-effort scheduled wake
+is Linux-only. Linux host input remains a separate capability.
+
+The experimental desktop path uses direct or native post-office signaling and
+can use TURN for media. The dual-NAT fixture covers media across isolated
+gateways. Real public dual-NAT acceptance remains outstanding outside this
+implementation milestone. Track Cloudflare public-office signaling, optional
+[built-in Tailscale](#built-in-tailscale-for-cross-network-connectivity) and
+the [PWA controller](requirements/remote-control-requirements.md#later-pwa-controller) as
+separate routes and clients with their own acceptance evidence.
 
 ## Decentralized shared storage for groups
 
-[Group files](mesh-drive.md#group-files) supports explicit replication between
+[Group files](features/mesh-drive.md#group-files) supports explicit replication between
 members. A current member can retain and serve a separate copy while the
 uploader is offline. A unified cross-host catalog, coordinated deletion
 and delegated group hosting without a member device remain open.
 
+## Music playback on Mesh Drive
+
+**Status:** Proposed optional application. Start with offline desktop playback
+of local and personal Drive files. Add streaming from authorized devices,
+explicit offline saves and shared playlists in later stages. Use Music to
+validate [independent installation](requirements/plugin-requirements.md) while keeping
+chat usable without the player. See the [Mesh Music requirements and
+acceptance scenarios](requirements/music-player-requirements.md).
+
 ## Private Markdown notes across linked devices
 
-**Status:** Future exploration. Explore letting users create, edit and read
-private Markdown notes in Mesh Talk and access them from linked devices on
-the same account. Notes are private by default. Let authors explicitly share
-individual notes with selected people for read-only viewing.
-
-Revisit the use cases and first deliverable through brainstorming based on
-the project's linked-device trust, account synchronization and storage
-capabilities at that time. Define how notes sync after offline edits, how
-concurrent edits and deletions are handled, and what happens when a device
-is unlinked. For shared notes, decide how recipients are selected, whether
-they see a snapshot or later edits, and how access revocation affects copies
-already available offline. Decide which Markdown editing, rendering and
-import or export features belong in the first version.
+**Status:** [Desktop implementation](architecture/multi-device-sync-design.md#desktop-private-notes)
+with offline Markdown editing, search, preview, pinning, trash, import and
+export, linked-device conflict handling and explicit text snapshots.
+Validate native file downloads, restart and recovery on physical desktops.
+Mobile editing, larger collections and marker reclamation remain open.
+Live sharing would require separate recipient access and revocation rules.
 
 ## Contribution incentives and resource priority
 
-The [first version](settings.md#declared-group-sharing) trusts the latest
+The [first version](features/settings.md#declared-group-sharing) trusts the latest
 explicit sharing choice in each group. A member can declare willingness and
 provide no service. Keep this distinction visible and preserve saved choices
 when introducing stronger evidence. No contribution history is collected.
@@ -421,7 +561,7 @@ compete for upload capacity on this device.
 
 ### Future scheduling and admission options
 
-Under [Network assistance](settings.md#network-preferences-and-effective-behavior),
+Under [Network assistance](features/settings.md#network-preferences-and-effective-behavior),
 evaluate a separate preference for verified help on this device. Apply it to optional
 outgoing assistance. Preserve the master switch, service permissions, membership,
 privacy, network cost and capacity checks. Denied requests stay denied.

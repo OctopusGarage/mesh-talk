@@ -166,6 +166,13 @@ impl Node {
             self.initiate_device_locally_if(&peer.public, &mut authorize)
                 .await?;
         }
+        if payload.starts_with(relayed::VIEW_PREFIX)
+            && (relayed::RelayScope::parse(payload).is_none()
+                || !self.certified_sibling(&peer.public)
+                || peer.public == self.identity.public())
+        {
+            return Err(NodeError::Authorization("Linked device required".into()));
+        }
         if !self.known_account_allowed(&peer.public) {
             return Err(NodeError::Session(SessionError::Transport(
                 crate::transport::TransportError::AdmissionDenied,
@@ -204,6 +211,15 @@ impl Node {
         let mut channel = channel
             .map_err(SessionError::Transport)
             .map_err(NodeError::Session)?;
+        if payload.starts_with(relayed::VIEW_PREFIX)
+            && !self.call_sender_allowed(
+                channel.peer_identity(),
+                channel.peer_announcement(),
+                payload,
+            )
+        {
+            return Err(NodeError::Authorization("Linked device required".into()));
+        }
         let frame = CallSignal {
             payload: payload.to_vec(),
         }
@@ -234,6 +250,10 @@ impl Node {
         proof: Option<&Announce>,
         payload: &[u8],
     ) -> bool {
+        if payload.starts_with(relayed::VIEW_PREFIX) {
+            return relayed::RelayScope::parse(payload)
+                .is_some_and(|scope| scope.admits(self, sender, proof));
+        }
         if self.personal_peer_allowed(sender, proof) {
             return true;
         }

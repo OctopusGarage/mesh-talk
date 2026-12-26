@@ -77,9 +77,65 @@ impl TurnSite {
 use crate::discovery::Announce;
 use crate::identity::account::Account;
 
+// An attachment can invalidate the inventory before negotiation or during
+// the conditional exchange. Both peers must keep serving in either case.
+fn inventory_changed(error: &IndexedRelayError) -> bool {
+    matches!(
+        error,
+        IndexedRelayError::PreparationPending | IndexedRelayError::Store(LogError::StaleCursor)
+    )
+}
+
+async fn sync_fixture_inventory(
+    linked: bool,
+    mut exchange: impl AsyncFnMut() -> Result<usize, IndexedRelayError>,
+) -> Result<usize, IndexedRelayError> {
+    for _ in 0..2 {
+        match exchange().await {
+            Err(ref error) if linked && inventory_changed(error) => continue,
+            result => return result,
+        }
+    }
+    exchange().await
+}
+
+#[tokio::test]
+async fn relay_call_fixture_retries_only_transient_inventory_misses() {
+    let mut attempts = 0;
+    let result = sync_fixture_inventory(true, async || {
+        attempts += 1;
+        if attempts == 1 {
+            return Err(IndexedRelayError::PreparationPending);
+        }
+        if attempts == 2 {
+            return Err(IndexedRelayError::Store(LogError::StaleCursor));
+        }
+        Ok(7)
+    })
+    .await;
+    assert_eq!(result.unwrap(), 7);
+    assert_eq!(attempts, 3);
+    for (linked, pending, expected) in [(true, true, 3), (false, true, 1), (true, false, 1)] {
+        let mut attempts = 0;
+        let result = sync_fixture_inventory(linked, async || {
+            attempts += 1;
+            Err(if pending {
+                IndexedRelayError::PreparationPending
+            } else {
+                IndexedRelayError::UnsupportedVersion
+            })
+        })
+        .await;
+        assert!(result.is_err());
+        assert_eq!(attempts, expected);
+    }
+}
+
 async fn listen(
     endpoint: IndexedRelayEndpoint,
     identity: Arc<DeviceIdentity>,
+    concurrent_delivery: bool,
+    linked: bool,
 ) -> (SocketAddr, tokio::task::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -93,7 +149,15 @@ async fn listen(
                     let identity = identity.clone();
                     sessions.spawn(async move {
                         let channel = SecureChannel::accept(socket,&identity).await.unwrap();
-                        endpoint.serve_connection_checked(channel,Some(&identity)).await.unwrap();
+                        // Direct delivery can win and cancel the competing upload.
+                        // Keep the test office alive for subsequent authenticated calls.
+                        match endpoint.serve_tcp_connection_checked(channel,&identity).await {
+                            Err(IndexedRelayError::Transport(crate::transport::TransportError::Io(io)))
+                                if concurrent_delivery && io.kind() == std::io::ErrorKind::UnexpectedEof => {}
+                            // The requester owns bounded retries for inventory churn.
+                            Err(ref error) if linked && inventory_changed(error) => {}
+                            result => result.unwrap(),
+                        }
                     });
                 }
                 Some(done) = sessions.join_next() => done.unwrap(),
@@ -119,7 +183,16 @@ fn participant_with_office(
     office_proof: Announce,
     addr: SocketAddr,
 ) -> (Arc<Node>, Arc<Mutex<crate::discovery::Roster>>, Announce) {
-    let account = Account::generate();
+    participant_for_account(path, id, office_proof, addr, Account::generate())
+}
+
+fn participant_for_account(
+    path: &std::path::Path,
+    id: DeviceIdentity,
+    office_proof: Announce,
+    addr: SocketAddr,
+    account: Account,
+) -> (Arc<Node>, Arc<Mutex<crate::discovery::Roster>>, Announce) {
     let own = Announce::new_with_account(&id, &account, "participant", 1);
     let roster = Arc::new(Mutex::new(crate::discovery::Roster::default()));
     roster
@@ -164,7 +237,7 @@ async fn turn_issuer_discovered_during_call_setup_can_issue_the_first_credential
         root.path(),
         &device,
     );
-    let (addr, server) = listen(endpoint, issuer.clone()).await;
+    let (addr, server) = listen(endpoint, issuer.clone(), false, false).await;
     let client = tempfile::tempdir().unwrap();
     let (node, roster, _) = participant(client.path(), device, &DeviceIdentity::generate(), addr);
     let office_id = issuer.user_id();
@@ -198,13 +271,14 @@ pub(super) async fn with_sites(
     turn: Option<[TurnSite; 2]>,
     run: impl AsyncFnOnce([Arc<Node>; 2], [String; 2]),
 ) {
-    with_site_services(network_mode, turn, false, run).await;
+    with_site_services(network_mode, turn, false, false, run).await;
 }
 
-async fn with_site_services(
+pub(super) async fn with_site_services(
     network_mode: bool,
     turn: Option<[TurnSite; 2]>,
     conference: bool,
+    transit: bool,
     run: impl AsyncFnOnce([Arc<Node>; 2], [String; 2]),
 ) {
     let west = Arc::new(DeviceIdentity::generate());
@@ -236,8 +310,24 @@ async fn with_site_services(
     };
     let west_device = DeviceIdentity::generate();
     let east_device = DeviceIdentity::generate();
-    let mut west_endpoint = make(wstore, &west, &east);
-    let mut east_endpoint = make(estore, &east, &west);
+    let middle = Arc::new(DeviceIdentity::generate());
+    let mut west_endpoint = make(wstore, &west, if transit { &middle } else { &east });
+    let mut east_endpoint = make(estore, &east, if transit { &middle } else { &west });
+    let hub = if transit {
+        let (root, store) = office(DeviceIdentity::generate());
+        prepare(&store);
+        let mut endpoint = make(store, &middle, &west);
+        if !network_mode {
+            endpoint.trust = Some(IndexedRelayTrust::Pinned(Arc::new(HashSet::from([
+                west.user_id(),
+                east.user_id(),
+            ]))));
+        }
+        let (addr, task) = listen(endpoint.clone(), middle.clone(), false, false).await;
+        Some((root, endpoint, addr, task))
+    } else {
+        None
+    };
     if conference {
         for (endpoint, root, device) in [
             (&mut west_endpoint, &west_root, &west_device),
@@ -253,12 +343,46 @@ async fn with_site_services(
         west_endpoint = a.install(west_endpoint, west_root.path(), &west_device);
         east_endpoint = b.install(east_endpoint, east_root.path(), &east_device);
     }
-    let (waddr, wserver) = listen(west_endpoint.clone(), west.clone()).await;
-    let (eaddr, eserver) = listen(east_endpoint.clone(), east.clone()).await;
+    let linked = browser && std::env::var("MESH_TEST_LINKED_VIEW").as_deref() == Ok("1");
+    let (waddr, wserver) = listen(west_endpoint.clone(), west.clone(), linked, linked).await;
+    let (eaddr, eserver) = listen(east_endpoint.clone(), east.clone(), false, linked).await;
     let client_a = tempfile::tempdir().unwrap();
     let client_b = tempfile::tempdir().unwrap();
-    let (caller, west_roster, west_proof) = participant(client_a.path(), west_device, &west, waddr);
-    let (callee, east_roster, east_proof) = participant(client_b.path(), east_device, &east, eaddr);
+    let (left, right) = if linked {
+        let account = Account::generate();
+        let other = Account::from_secret_bytes_with_created_at(
+            account.secret_bytes(),
+            account.created_at_ms(),
+        )
+        .unwrap();
+        let a = Announce::new_post_office_with_account(
+            &west,
+            &Account::generate(),
+            "office",
+            waddr.port(),
+        );
+        let b = Announce::new_post_office_with_account(
+            &east,
+            &Account::generate(),
+            "office",
+            eaddr.port(),
+        );
+        (
+            participant_for_account(client_a.path(), west_device, a, waddr, account),
+            participant_for_account(client_b.path(), east_device, b, eaddr, other),
+        )
+    } else {
+        (
+            participant(client_a.path(), west_device, &west, waddr),
+            participant(client_b.path(), east_device, &east, eaddr),
+        )
+    };
+    let (caller, west_roster, west_proof) = left;
+    let (callee, east_roster, east_proof) = right;
+    if linked {
+        caller.link_view_fixture_peer(&callee);
+        callee.link_view_fixture_peer(&caller);
+    }
     if browser {
         // Let both real consent epochs age beyond the clock-skew guard.
         tokio::time::sleep(Duration::from_secs(5)).await;
@@ -278,14 +402,34 @@ async fn with_site_services(
         }
         caller.refresh_bridge_directory().await;
         callee.refresh_bridge_directory().await;
-        west_endpoint
-            .sync_with_relay_checked(eaddr, &west, &east.public())
+        // This fixture runs no daemon digest worker. A concurrent attachment
+        // can dirty either inventory, including during the first exchange.
+        let links = if let Some((_, hub, addr, _)) = &hub {
+            vec![
+                (hub, &middle, waddr, &west_endpoint, &west),
+                (hub, &middle, eaddr, &east_endpoint, &east),
+                (&west_endpoint, &west, *addr, hub, &middle),
+                (&east_endpoint, &east, *addr, hub, &middle),
+            ]
+        } else {
+            vec![
+                (&west_endpoint, &west, eaddr, &east_endpoint, &east),
+                (&east_endpoint, &east, waddr, &west_endpoint, &west),
+            ]
+        };
+        for (source, identity, addr, target, peer) in links {
+            sync_fixture_inventory(linked, async || {
+                if linked {
+                    prepare(&source.office);
+                    prepare(&target.office);
+                }
+                source
+                    .sync_with_relay_checked(addr, identity, &peer.public())
+                    .await
+            })
             .await
             .unwrap();
-        east_endpoint
-            .sync_with_relay_checked(waddr, &east, &west.public())
-            .await
-            .unwrap();
+        }
         caller.refresh_bridge_directory().await;
         callee.refresh_bridge_directory().await;
     };
@@ -320,6 +464,10 @@ async fn with_site_services(
     } else {
         work.await;
     }
+    if let Some((_, _, _, task)) = hub {
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+    }
     wserver.abort();
     eserver.abort();
     assert!(wserver.await.unwrap_err().is_cancelled());
@@ -329,6 +477,7 @@ async fn with_site_services(
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Request {
+    CheckLinkedTraffic,
     CreateGroup,
     Member {
         site: usize,
@@ -377,6 +526,11 @@ async fn serve_browser(nodes: [Arc<Node>; 2], offices: [String; 2]) {
     let mut input = BufReader::new(tokio::io::stdin()).lines();
     while let Some(line) = input.next_line().await.unwrap() {
         match serde_json::from_str::<Request>(&line).unwrap() {
+            Request::CheckLinkedTraffic => {
+                assert_eq!(nodes[0].account_id(), nodes[1].account_id());
+                Box::pin(nodes[0].check_linked_view_traffic()).await;
+                reply(json!(true));
+            }
             Request::CreateGroup => {
                 let group = nodes[0].install_voice_group_for_test(&nodes[1], true);
                 reply(json!(hex::encode(group.as_bytes())));
@@ -441,7 +595,7 @@ mod live_offices;
 #[tokio::test]
 async fn conference_offices_discover_enrolled_local_sites_and_cascade_to_a_directory_only_member() {
     use crate::node::{ConferenceHost, ConferenceMode, ConferenceScope};
-    with_site_services(false, None, true, async |[west, east], [w, e]| {
+    with_site_services(false, None, true, false, async |[west, east], [w, e]| {
         let group = west.install_voice_group_for_test(&east, true);
         assert_eq!(west.conference_offices(group, None).await, vec![w.clone()]);
         assert_eq!(east.conference_offices(group, None).await, vec![e.clone()]);

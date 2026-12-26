@@ -197,24 +197,41 @@ function extend(
 }
 
 export function CallWhiteboardCanvas({
+  pendingLabel,
+  unsent,
+  onUnsentStroke,
   svgRef,
   peerName,
   readOnly = false,
 }: {
+  pendingLabel?: { value: string; change: (value: string) => void };
   readOnly?: boolean;
+  unsent?: WhiteboardDrawing | null;
+  onUnsentStroke?: (pending: WhiteboardDrawing | null) => void;
   peerName?: string;
   svgRef: RefObject<SVGSVGElement | null>;
 }) {
   const { t } = useTranslation();
-  const [tool, setTool] = useState<Tool>("pen");
+  const [tool, setTool] = useState<Tool>(pendingLabel?.value ? "text" : "pen");
   const [color, setColor] = useState(() =>
     useCallWhiteboard.getState().localAuthor === "caller"
       ? "#1e4d99"
       : "#913557",
   );
-  const [label, setLabel] = useState("");
+  const [label, updateLabel] = useState(pendingLabel?.value ?? "");
+  const setLabel = (text: string) => {
+    pendingLabel?.change(text);
+    updateLabel(text);
+  };
   const [failed, setFailed] = useState(false);
   const [draft, setDraft] = useState<WhiteboardDrawing | null>(null);
+
+  const submitDrawing = (drawing: WhiteboardDrawing) => {
+    const ok = useCallWhiteboard.getState().commit(drawing);
+    setFailed(!ok);
+    onUnsentStroke?.(ok ? null : drawing);
+  };
+  const textPointer = useRef<number | null>(null);
   const drag = useRef<{ id: number; drawing: WhiteboardDrawing } | null>(null);
   const frame = useRef<number | null>(null);
   const surface = useRef<HTMLDivElement>(null);
@@ -264,11 +281,19 @@ export function CallWhiteboardCanvas({
 
   const start = (event: PointerEvent<HTMLDivElement>) => {
     setFocused(false);
-    if (event.button !== 0 || drag.current) return;
+    if (
+      unsent ||
+      event.button !== 0 ||
+      drag.current ||
+      textPointer.current !== null
+    )
+      return;
     const p = position(event);
     if (!p) return;
     if (tool === "text") {
-      placeText(p);
+      if (!label.trim()) return;
+      event.currentTarget.setPointerCapture(event.pointerId);
+      textPointer.current = event.pointerId;
       return;
     }
     const drawing = {
@@ -277,6 +302,7 @@ export function CallWhiteboardCanvas({
       width: 5,
       points: tool === "arrow" ? [p, p] : [p],
     };
+    event.currentTarget.focus({ preventScroll: true });
     event.currentTarget.setPointerCapture(event.pointerId);
     drag.current = { id: event.pointerId, drawing };
     setDraft(drawing);
@@ -297,6 +323,12 @@ export function CallWhiteboardCanvas({
     });
   };
   const finish = (event: PointerEvent<HTMLDivElement>, commit: boolean) => {
+    if (textPointer.current === event.pointerId) {
+      textPointer.current = null;
+      const point = position(event);
+      if (commit && point && tool === "text" && !readOnly) placeText(point);
+      return;
+    }
     const gesture = drag.current;
     if (!gesture || gesture.id !== event.pointerId) return;
     drag.current = null;
@@ -306,7 +338,7 @@ export function CallWhiteboardCanvas({
     const board = useCallWhiteboard.getState();
     board.preview(null);
     const p = position(event);
-    if (commit && p) setFailed(!board.commit(extend(gesture.drawing, p)));
+    if (commit && p) submitDrawing(extend(gesture.drawing, p));
   };
 
   const cancelKeyboard = () => {
@@ -316,6 +348,37 @@ export function CallWhiteboardCanvas({
     useCallWhiteboard.getState().preview(null);
   };
   const keyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (unsent || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229)
+      return;
+    if (textPointer.current !== null) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        const id = textPointer.current;
+        textPointer.current = null;
+        if (e.currentTarget.hasPointerCapture?.(id))
+          e.currentTarget.releasePointerCapture(id);
+      }
+      return;
+    }
+    if (
+      e.key === "Escape" &&
+      drag.current &&
+      drag.current.id !== -1 &&
+      !e.nativeEvent.isComposing
+    ) {
+      e.preventDefault();
+      e.stopPropagation();
+      const id = drag.current.id;
+      drag.current = null;
+      if (frame.current !== null) cancelAnimationFrame(frame.current);
+      frame.current = null;
+      setDraft(null);
+      useCallWhiteboard.getState().preview(null);
+      if (e.currentTarget.hasPointerCapture?.(id))
+        e.currentTarget.releasePointerCapture(id);
+      return;
+    }
     if (
       e.altKey ||
       e.ctrlKey ||
@@ -352,7 +415,7 @@ export function CallWhiteboardCanvas({
         return;
       }
       if (drag.current) {
-        setFailed(!useCallWhiteboard.getState().commit(drag.current.drawing));
+        submitDrawing(drag.current.drawing);
         cancelKeyboard();
       } else {
         const drawing = {
@@ -407,7 +470,7 @@ export function CallWhiteboardCanvas({
                       : undefined;
                   setSelectedMark({ id: o.id, bounds });
                 }}
-                className="max-w-full truncate px-2 py-1 aria-pressed:underline"
+                className="max-w-full whitespace-normal px-2 py-1 text-left [overflow-wrap:anywhere] aria-pressed:underline"
               >
                 {i + 1}.{" "}
                 {o.author === local
@@ -449,6 +512,16 @@ export function CallWhiteboardCanvas({
       <>
         <div className="relative">
           <CallWhiteboardPicture svgRef={svgRef} peerName={peerName} />
+          {unsent && (
+            <svg
+              data-testid="local-only-stroke"
+              aria-hidden="true"
+              viewBox={viewBox}
+              className="pointer-events-none absolute inset-0 h-full w-full"
+            >
+              <Mark drawing={unsent} />
+            </svg>
+          )}
           {highlight && (
             <svg
               aria-hidden="true"
@@ -499,7 +572,7 @@ export function CallWhiteboardCanvas({
             )}
           </svg>
         )}
-        {(remote || draft) && (
+        {(remote || draft || unsent) && (
           <svg
             aria-hidden="true"
             viewBox={viewBox}
@@ -508,6 +581,7 @@ export function CallWhiteboardCanvas({
           >
             {remote && <Mark drawing={remote} />}
             {draft && <Mark drawing={draft} />}
+            {unsent && <Mark drawing={unsent} />}
           </svg>
         )}
       </div>
@@ -562,7 +636,18 @@ export function CallWhiteboardCanvas({
               maxLength={WHITEBOARD_MAX_TEXT}
               onChange={(e) => setLabel(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                if (e.key !== "Escape" || e.nativeEvent.isComposing)
+                  e.stopPropagation();
+                if (
+                  e.key === "Enter" &&
+                  !e.nativeEvent.isComposing &&
+                  e.nativeEvent.keyCode !== 229 &&
+                  !e.repeat &&
+                  !e.altKey &&
+                  !e.ctrlKey &&
+                  !e.metaKey &&
+                  !e.shiftKey
+                ) {
                   e.preventDefault();
                   surface.current?.focus();
                 }
@@ -581,13 +666,40 @@ export function CallWhiteboardCanvas({
         </output>
       )}
       {marksList}
+      {unsent && (
+        <div className="flex flex-wrap gap-2 px-3">
+          <Button
+            size="sm"
+            data-testid="retry-mark"
+            onClick={() => submitDrawing(unsent)}
+          >
+            {t("common.retry")}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              onUnsentStroke?.(null);
+              setFailed(false);
+            }}
+          >
+            {t("whiteboard.discard")}
+          </Button>
+        </div>
+      )}
       {failed && (
         <p role="alert" className="px-3 py-1 text-sm text-destructive">
-          {t(
+          {unsent &&
             objects.filter((o) => o.author === local).length >=
-              WHITEBOARD_AUTHOR_LIMIT
-              ? "whiteboard.full"
-              : "whiteboard.commitError",
+              WHITEBOARD_AUTHOR_LIMIT &&
+            t("whiteboard.full") + " "}
+          {t(
+            unsent
+              ? "whiteboard.unsentStroke"
+              : objects.filter((o) => o.author === local).length >=
+                  WHITEBOARD_AUTHOR_LIMIT
+                ? "whiteboard.full"
+                : "whiteboard.commitError",
           )}
         </p>
       )}

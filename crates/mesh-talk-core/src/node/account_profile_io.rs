@@ -111,18 +111,28 @@ impl Node {
             .get(account_id)
     }
 
+    fn publication_avatar(&self, profile: &AccountProfile) -> ProfilePayload {
+        // The avatar owner reconstructs a signed, avatar-only payload on load
+        // and projection. Equal revisions can disagree during repair.
+        self.account_profiles
+            .current()
+            .filter(|value| {
+                value.updated_at > profile.revision
+                    || (value.updated_at == profile.revision
+                        && value.account_ed25519_pub == profile.account_ed25519_pub
+                        && value.avatar == profile.avatar)
+            })
+            .unwrap_or_else(|| {
+                ProfilePayload::new(&self.account, profile.avatar.clone(), profile.revision)
+            })
+    }
+
     pub(super) fn prepare_account_profile_delivery(
         &self,
         peer: &PeerRecord,
         profile: &AccountProfile,
     ) -> Option<crate::eventlog::event::ConversationId> {
-        let legacy = self
-            .account_profiles
-            .current()
-            .filter(|value| value.updated_at > profile.revision)
-            .unwrap_or_else(|| {
-                ProfilePayload::new(&self.account, profile.avatar.clone(), profile.revision)
-            });
+        let legacy = self.publication_avatar(profile);
         let (conversation, parent) =
             self.prepare_profile_delivery_with_parent(peer, &profile.encode(), None)?;
         self.prepare_profile_delivery_with_parent(peer, &legacy.encode(), Some(parent))?;
@@ -130,6 +140,9 @@ impl Node {
     }
 
     pub fn personal_status(&self, id: &str) -> Result<Option<(StatusText, u64)>, LogError> {
+        if !self.feature_enabled(super::OptionalFeature::Status) {
+            return Ok(None);
+        }
         Ok(self
             .profiles
             .lock()
@@ -151,6 +164,9 @@ impl Node {
         display_name: String,
         value: Option<StatusText>,
     ) -> Result<(), NodeError> {
+        if !self.feature_enabled(super::OptionalFeature::Status) {
+            return Err(NodeError::InvalidInput("Personal status disabled".into()));
+        }
         if value.as_ref().is_some_and(|text| !text.valid()) {
             return Err(NodeError::InvalidInput("Invalid personal status".into()));
         }
@@ -180,8 +196,10 @@ impl Node {
                 .lock()
                 .expect("profiles mutex")
                 .status(&self.account_id())?;
-            if let Some(s) = status.filter(|s| s.publishable(super::node::now_millis()))
-                && self.prepare_profile_delivery(peer, &s.wire()).is_none()
+            if let Some(s) = status.filter(|s| {
+                self.feature_enabled(super::OptionalFeature::Status)
+                    && s.publishable(super::node::now_millis())
+            }) && self.prepare_profile_delivery(peer, &s.wire()).is_none()
             {
                 return Ok(None);
             }

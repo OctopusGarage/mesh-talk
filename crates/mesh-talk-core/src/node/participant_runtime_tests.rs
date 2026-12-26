@@ -252,7 +252,11 @@ fn quiet_file_producer_uses_sparse_repair_deadline() {
         }
         node.maintain_media().unwrap();
     }
-    let (wait, pending) = node.file_pull_schedule(Duration::from_secs(3));
+    let (wait, pending) = node.file_pull_schedule(Duration::from_secs(3), false);
+    assert_eq!(
+        node.file_pull_schedule(Duration::from_secs(3), true),
+        (wait, pending)
+    );
     assert!(
         !pending,
         "empty profile has no transfer or maintenance work"
@@ -330,7 +334,7 @@ async fn file_producer_ignores_presence_renewal_but_wakes_for_new_route() {
 fn cold_file_work_retains_its_prompt_continuation() {
     let dir = tempfile::tempdir().unwrap();
     let node = open(dir.path());
-    let (wait, pending) = node.file_pull_schedule(Duration::from_secs(300));
+    let (wait, pending) = node.file_pull_schedule(Duration::from_secs(300), false);
     assert!(pending, "startup metadata and media work has not completed");
     assert!(wait <= Duration::from_secs(3));
 }
@@ -412,7 +416,15 @@ fn blocked_file_receive_keeps_sparse_repair_instead_of_three_second_polling() {
         c.execute("INSERT INTO file_receive_pending SELECT account,?1,?2,64,next_ticket FROM file_receive_scan", rusqlite::params![[51u8;32].as_slice(),[52u8;32].as_slice()])?;
         Ok(())
     }).unwrap();
-    let (wait, pending) = node.file_pull_schedule(Duration::from_secs(300));
+    let (wait, pending) = node.file_pull_schedule(Duration::from_secs(300), false);
+    assert_eq!(
+        node.file_pull_schedule(Duration::from_secs(300), true),
+        (Duration::from_millis(500), true)
+    );
+    assert_eq!(
+        node.file_pull_schedule(Duration::from_secs(300), false),
+        (wait, pending)
+    );
     assert!(pending, "blocked work must retain its recovery obligation");
     assert!(
         wait >= Duration::from_secs(300),
@@ -833,4 +845,94 @@ async fn routed_inventory_disclosure_change_during_read_remains_pending() {
         changes.has_changed().unwrap(),
         "activation after the visibility read must retain a fresh inventory turn"
     );
+}
+
+#[tokio::test]
+async fn file_producer_retries_accepted_download_on_same_address_recovery() {
+    use super::test_support::node_with_files;
+    use crate::discovery::Announce;
+    use futures_util::FutureExt;
+
+    let source = tempfile::tempdir().unwrap();
+    let target = tempfile::tempdir().unwrap();
+    let sender = open(source.path());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let proof =
+        Announce::new_with_account(&sender.identity, &sender.account, "sender", addr.port());
+    let (receiver, _, _) = node_with_files(
+        target.path(),
+        DeviceIdentity::generate(),
+        Account::generate(),
+        &proof,
+    );
+    let recipient =
+        Announce::new_with_account(&receiver.identity, &receiver.account, "recipient", 9);
+    sender
+        .roster
+        .lock()
+        .unwrap()
+        .update(&recipient, addr.ip(), &sender.user_id());
+    let path = source.path().join("small.bin");
+    let bytes = vec![7; 42_690];
+    std::fs::write(&path, &bytes).unwrap();
+    let (id, file) = sender
+        .enqueue_file_to_account(&receiver.account_id(), &path, crate::file::FileKind::File)
+        .await
+        .unwrap();
+    let card = sender
+        .delivery
+        .lock()
+        .unwrap()
+        .message(id)
+        .unwrap()
+        .destinations[0]
+        .event
+        .clone();
+    receiver
+        .log
+        .lock()
+        .unwrap()
+        .append_durable(card.clone())
+        .unwrap();
+    receiver.process_file_events(card.conversation_id);
+    receiver.decide_attachment(file, true).unwrap();
+    // The same route was known before the failure. Re-observing it must
+    // not depend on adding a new address or a new route source.
+    {
+        let mut roster = receiver.roster.lock().unwrap();
+        roster.take_online_peers();
+        roster.update_authenticated(&proof, addr.ip(), &receiver.user_id());
+        assert!(roster.take_repairs().0.is_empty());
+    }
+    let _ = receiver.file_pull_notify.notified().now_or_never();
+    let mut workers = tokio::task::JoinSet::new();
+    workers.spawn(receiver.clone().run_file_receive_recovery());
+    // Fail the first exchange, leaving the signed offer and its route intact.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        drop(listener.accept().await.unwrap());
+        drop(receiver.file_pull_gate.lock().await);
+    })
+    .await
+    .expect("initial pull stopped");
+    assert!(receiver.files.lock().unwrap().pending_for_test(file));
+    workers.spawn(sender.clone().run_accept_loop(listener));
+    {
+        let mut roster = receiver.roster.lock().unwrap();
+        roster.update_authenticated(&proof, addr.ip(), &receiver.user_id());
+        roster.mark_authenticated(&proof.public(), addr);
+        // Consuming the DM repair must leave the attachment wake intact.
+        assert_eq!(roster.take_repairs().0, vec![proof.public()]);
+    }
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !receiver.file_ready_to_save(file).unwrap() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("same-address recovery must beat even the first three-second retry");
+    let saved = target.path().join("saved.bin");
+    receiver.save_file(file, &saved).unwrap();
+    assert_eq!(std::fs::read(saved).unwrap(), bytes);
+    workers.shutdown().await;
 }

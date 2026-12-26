@@ -223,10 +223,54 @@ impl EventRepository {
         Ok(())
     }
 
+    // Only exact Profile and consent classifications can cross an uninterrupted
+    // run of attachment cleanups. Never use this for traversal, custody or views.
+    pub(crate) fn semantic_hint_epoch_matches(&self, epoch: i64) -> Result<bool, LogError> {
+        let current = self.receive_repair_revision()?;
+        if epoch == current {
+            return Ok(true);
+        }
+        let span = self.attachment_cleanup_span.lock().expect("cleanup span");
+        Ok(span.is_some_and(|(start, end)| end == current && (start..end).contains(&epoch)))
+    }
+
+    // Observe both endpoints under the same writer. Publish only after COMMIT,
+    // without holding the span lock over SQL. A gap, reopen or reordered
+    // publication can only lose reuse. Bare stores have no participant registry.
+    #[track_caller]
+    fn attachment_cleanup_transaction<T>(
+        &self,
+        cleanup: impl FnOnce(&Connection) -> Result<T, LogError>,
+    ) -> Result<T, LogError> {
+        let (result, transition) = self.database.transaction(|c| {
+            let before = self.compaction_revisions_on(c).ok();
+            let result = cleanup(c)?;
+            let transition = before.and_then(|(raw, classified)| {
+                let (next, after) = self.compaction_revisions_on(c).ok()?;
+                (next.checked_sub(raw) == Some(1) && after == classified)
+                    .then_some((raw - classified, next - classified))
+            });
+            Ok((result, transition))
+        })?;
+        if let Some((start, end)) = transition {
+            let mut span = self.attachment_cleanup_span.lock().expect("cleanup span");
+            let floor = span
+                .filter(|&(_, prior)| prior == start)
+                .map_or(start, |(floor, _)| floor);
+            *span = Some((floor, end));
+        }
+        Ok(result)
+    }
+
+    pub(crate) fn drop_small_attachment(&self, file: ConversationId) -> Result<(), LogError> {
+        self.attachment_cleanup_transaction(|c| self.drop_conversation_on(c, &file))?;
+        self.reap_payload_files()
+    }
+
     /// Hide the complete scope before the first bounded deletion. Its durable
     /// job belongs only to an attachment whose caller authorized reclamation.
     pub(crate) fn retire_attachment(&self, file: ConversationId) -> Result<bool, LogError> {
-        self.database.transaction(|c| {
+        self.attachment_cleanup_transaction(|c| {
             if matches!(self.begin_retirement_on(c,&file)?,retirement::RetirementBegin::Absent) {
                 return Ok(false);
             }
@@ -248,7 +292,7 @@ impl EventRepository {
         &self,
         file: ConversationId,
     ) -> Result<bool, LogError> {
-        let complete = self.database.transaction(|c| {
+        let complete = self.attachment_cleanup_transaction(|c| {
             let scope=params![self.domain.0.as_slice(),file.as_bytes().as_slice()];
             let owned:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM attachment_retirements WHERE domain=?1 AND conversation=?2)",scope,|r|r.get(0))?;
             if !owned {return Ok(true)}

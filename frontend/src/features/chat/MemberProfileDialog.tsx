@@ -13,6 +13,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { IdentityCrest } from "@/components/identity";
 import { useChat } from "@/store/chat";
+import { freshCompatibilityIssue } from "@/lib/clientCompatibility";
 import {
   presenceLabel,
   presenceStatus,
@@ -27,17 +28,20 @@ import {
 
 export function MemberProfileDialog({
   target,
+  restoreFocus,
   onOpenChange,
   onMessage,
 }: {
   target: MemberProfileTarget | null;
   onOpenChange: (open: boolean) => void;
+  restoreFocus?: () => void;
   onMessage?: (accountId: string, name: string) => void;
 }) {
   if (!target) return null;
   return (
     <MemberProfileContent
       target={target}
+      restoreFocus={restoreFocus}
       onOpenChange={onOpenChange}
       onMessage={onMessage}
     />
@@ -46,15 +50,18 @@ export function MemberProfileDialog({
 
 function MemberProfileContent({
   target,
+  restoreFocus,
   onOpenChange,
   onMessage,
 }: {
   target: MemberProfileTarget;
   onOpenChange: (open: boolean) => void;
+  restoreFocus?: () => void;
   onMessage?: (accountId: string, name: string) => void;
 }) {
   const { t } = useTranslation();
   const peers = useChat((s) => s.peers);
+  const compatibilityByAccount = useChat((s) => s.compatibilityByAccount ?? {});
   const accounts = useChat((s) => s.accounts);
   const favorites = useChat((s) => s.favorites);
   const members = useChat((s) => s.members);
@@ -86,10 +93,19 @@ function MemberProfileContent({
   const registrationOrigins = memberRegistrationOrigins(presence);
   const name = identity.name;
   const accountId = identity.accountId;
+  const issue = accountId
+    ? freshCompatibilityIssue(compatibilityByAccount[accountId])
+    : undefined;
 
   return (
     <Dialog open onOpenChange={onOpenChange}>
       <DialogContent
+        onCloseAutoFocus={(event) => {
+          if (restoreFocus) {
+            event.preventDefault();
+            restoreFocus();
+          }
+        }}
         className="max-h-[85dvh] max-w-sm overflow-y-auto"
         data-testid="member-profile-dialog"
       >
@@ -102,6 +118,8 @@ function MemberProfileContent({
         <div className="rounded-xl border bg-muted/30 p-4">
           <IdentityCrest
             id={identity.id}
+            editAvatarId={target.isSelf ? undefined : (accountId ?? undefined)}
+            editAvatarLabel={t("avatar.editContact", { name })}
             name={name}
             hideId
             wrapName
@@ -111,6 +129,11 @@ function MemberProfileContent({
           <p className="mt-2 pl-[68px] text-xs text-muted-foreground">
             {presenceLabel(presence, t)}
           </p>
+          {issue && (
+            <p className="mt-1 pl-[68px] text-xs text-muted-foreground">
+              {t(`compatibility.status.${issue.reason}`)}
+            </p>
+          )}
         </div>
 
         {accountId && (

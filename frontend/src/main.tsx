@@ -48,12 +48,28 @@ if (import.meta.env.PROD) {
   });
 }
 
-void i18nReady.then(() => {
-  ReactDOM.createRoot(document.getElementById("root")!).render(
-    <React.StrictMode>
-      <ErrorBoundary>
-        <App />
-      </ErrorBoundary>
-    </React.StrictMode>,
-  );
-});
+void i18nReady.then(
+  () => {
+    ReactDOM.createRoot(document.getElementById("root")!).render(
+      <React.StrictMode>
+        <ErrorBoundary>
+          <App />
+        </ErrorBoundary>
+      </React.StrictMode>,
+    );
+  },
+  () => {
+    ReactDOM.createRoot(document.getElementById("root")!).render(
+      <main role="alert" className="p-6">
+        <p>Mesh Talk could not load its language resources.</p>
+        <button
+          type="button"
+          className="mt-4 rounded border px-4 py-2"
+          onClick={() => window.location.reload()}
+        >
+          Retry
+        </button>
+      </main>,
+    );
+  },
+);

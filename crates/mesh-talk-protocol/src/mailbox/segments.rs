@@ -29,11 +29,7 @@ impl RelayMailbox {
         if size <= MAX_INNER_BYTES as u64 || size > LEGACY_MAX_PLAINTEXT as u64 {
             return Err(MailboxError::TooLarge);
         }
-        if !self.valid_inner_scope(event)
-            || !event.is_canonical()
-            || !event.verify_integrity()
-            || !event.verify_signature()
-        {
+        if !self.valid_inner_scope(event) || !event.verify_signed_event() {
             return Err(MailboxError::InvalidEnvelope);
         }
         let bytes = bincode::serialize(event).map_err(|_| MailboxError::InvalidEnvelope)?;
@@ -85,12 +81,7 @@ impl RelayMailbox {
             .reject_trailing_bytes()
             .deserialize(&[prefix, suffix].concat())
             .map_err(|_| MailboxError::InvalidEnvelope)?;
-        if !self.valid_inner_scope(&event)
-            || event.id != original
-            || !event.is_canonical()
-            || !event.verify_integrity()
-            || !event.verify_signature()
-        {
+        if !self.valid_inner_scope(&event) || event.id != original || !event.verify_signed_event() {
             return Err(MailboxError::InvalidEnvelope);
         }
         Ok(event)

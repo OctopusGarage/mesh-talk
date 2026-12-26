@@ -19,8 +19,27 @@ To install a published build, follow the [release installation guide](../docs/up
 
 ### Rust Toolchain
 
-- Rust compiler and Cargo (latest stable version)
-- Installation: https://www.rust-lang.org/tools/install
+Install [rustup](https://www.rust-lang.org/tools/install) and update the
+[project toolchain](../rust-toolchain.toml) before building. The stable channel
+includes Cargo, rustfmt and Clippy in this checkout. The Linux preflight
+[image](../scripts/pr-platform/Dockerfile) uses Rust 1.100.1. Refresh the image
+tag when updating the preflight baseline.
+
+```sh
+rustup update stable
+rustup show active-toolchain
+rustc -V
+cargo -V
+cargo fmt --version
+cargo clippy --version
+```
+
+If the reported compiler differs from `rustup run stable rustc -V`, check
+the executable search path. A standalone compiler such as Homebrew Rust
+does not follow the rustup toolchain file. Update that installation or put
+the rustup proxies first. For PWA builds also install the target with
+`rustup target add wasm32-unknown-unknown --toolchain stable`. The fuzz
+and sanitizer runners select their own nightly toolchains.
 
 ### Node.js and npm
 
@@ -116,7 +135,7 @@ reachable LAN/Tailscale relay with eligible alternatives; an alternative must ha
 a surviving onward route for cross-site delivery. Independent mailbox-only relays
 do not replicate automatically. Equal bridge relays can reconcile eligible opaque
 mailboxes after explicit enrollment through a shared public trust manifest. See
-[the federation deployment workflow](../docs/post-office-federation.md).
+[the federation deployment workflow](../docs/network/post-office-federation.md).
 
 **Settings → Network & delivery** also exposes independent relay sending/receiving,
 public bridge discovery and physical-LAN-only discovery. Master-off overrides relay
@@ -128,7 +147,7 @@ clear-header uploads. It cannot read the inner event or channel names, but
 its authenticated connections and timing can reveal communication patterns.
 Pending events stored only in the older clear-header format require the
 original sender to retry through an opaque mailbox or deliver directly.
-See [relay metadata privacy](../docs/post-office-metadata-privacy.md).
+See [relay metadata privacy](../docs/network/post-office-metadata-privacy.md).
 
 Allow LAN multicast to `224.0.0.167` on UDP 47474. For routed discovery, allow
 UDP to the configured discovery port. Allow inbound TCP on the node’s listener
@@ -157,7 +176,7 @@ would-block failures without progress use a persistent 20 ms to 1 s capped
 backoff with fixed retry state.
 Other errors retain their original cause and fail with accept-operation context.
 Unrelated session completions do not reset an outstanding accept retry, and
-shutdown can cancel it immediately. See [indexed relay resource bounds](../docs/post-office-federation.md#indexed-relay-runtime-and-resource-bounds).
+shutdown can cancel it immediately. See [indexed relay resource bounds](../docs/network/post-office-federation.md#indexed-relay-runtime-and-resource-bounds).
 
 A busy directory can still have a live owner. Locate it with the service manager
 or OS process list and stop it before restarting against the same profile. Keep
@@ -179,7 +198,7 @@ the directory. See the [profile storage contract](../docs/ARCHITECTURE.md#storag
 sudo cp target/release/mesh-talk-node /usr/local/bin/
 ```
 
-For an unattended macOS relay, follow the [macOS boot-service runbook](../docs/post-office-macos-service.md).
+For an unattended macOS relay, follow the [macOS boot-service runbook](../docs/network/post-office-macos-service.md).
 It covers selecting and verifying the binary for Intel or Apple Silicon,
 preparing the relay as the service user and activating the system LaunchDaemon.
 The daemon starts before login and runs the node as the service user.
@@ -189,7 +208,7 @@ The daemon starts before login and runs the node as the service user.
 Copy the `mesh-talk-node.exe` file to a directory in your PATH, or add the target directory to your PATH environment variable.
 For an always-on relay, install it as a `SYSTEM` Scheduled Task with a private
 password file and LAN-scoped firewall rules. See the
-[Windows relay service runbook](../docs/post-office-windows-service.md) for the
+[Windows relay service runbook](../docs/network/post-office-windows-service.md) for the
 tested build, update, health, and cross-machine E2E commands.
 
 ## GUI Version Deployment
@@ -219,7 +238,7 @@ The GUI version of Mesh-Talk provides a desktop application with a graphical int
 Desktop builds start without optional avatar, theme, or sticker packs and animated
 Noto sticker files. Packs can be installed later from the marketplace or local ZIPs.
 No edition flag is required. See
-[`docs/CUSTOMIZATION_PACKS.md`](../docs/CUSTOMIZATION_PACKS.md).
+[`docs/features/CUSTOMIZATION_PACKS.md`](../docs/features/CUSTOMIZATION_PACKS.md).
 
 For development with hot reload, use `make tauri-dev` after setup and keep its
 terminal open. It starts the frontend server and desktop process; install the
@@ -297,7 +316,7 @@ renderer (`brew install librsvg`) alongside Xcode command-line tools. The genera
 reads the product version through the existing Node version owner. Both ARM64 and
 Intel packages include matching native code; Universal source bundles include both.
 Missing tools or incomplete kits stop packaging. See
-[macOS built-in icons](../docs/CUSTOMIZATION_PACKS.md#built-in-defaults-on-macos). Release archive
+[macOS built-in icons](../docs/features/CUSTOMIZATION_PACKS.md#built-in-defaults-on-macos). Release archive
 authentication and notarization have separate requirements.
 
 #### Code Signing (for distribution)
@@ -396,7 +415,7 @@ node --version  # CI uses Node.js 22
 1. Ensure UDP port 47474 (multicast group 224.0.0.167) is not blocked by firewall
 2. For automatic LAN discovery, check that nodes share a local network segment;
    for routed or bridged discovery, check the configured network path and client
-   opt-in in the [topology guide](../docs/network-topologies.md)
+   opt-in in the [topology guide](../docs/network/network-topologies.md)
 3. Verify that the network allows multicast/UDP between hosts. Some guest or
    client-isolated Wi-Fi networks block peer traffic. On macOS, check the app's
    local network access and firewall settings.
@@ -413,7 +432,7 @@ UI preferences use local storage. If an encrypted account store appears corrupt:
    another process is using the profile. Do not remove an account directory as a
    general repair step.
 3. If you have a verified `.mtbackup` archive and its matching recovery key, follow
-   [backup and recovery](../docs/backup-recovery.md) to restore under an unused local
+   [backup and recovery](../docs/features/backup-recovery.md) to restore under an unused local
    username. Restore creates a new device; it does not repair or merge into the
    damaged profile or revoke its identity.
 

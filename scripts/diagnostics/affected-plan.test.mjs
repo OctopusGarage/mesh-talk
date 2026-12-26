@@ -252,6 +252,7 @@ test("shared Cargo configuration selects every workspace crate via owning contra
     "node::node::tests::disabled_profile_sync_defers_sibling_avatar_until_enabled",
     "node::node::tests::own_signed_profile_and_clear_survive_restart_for_new_peers",
     "node::node::tests::setting_an_avatar_propagates_to_a_peer_account_over_loopback",
+    "node::node::tests::setting_an_oversized_avatar_is_rejected",
     "node::node::tests::signed_avatar_reaches_a_peer_through_a_post_office_without_direct_tcp",
     "node::node::tests::signed_avatar_retries_after_relay_publication_is_reenabled",
     "node::opaque_relay::",
@@ -298,7 +299,7 @@ test("business capability references accompany owners without changing mandatory
   const capability = {
     summary: "Keep local intents distinct from accepted events",
     guide: "docs/rules.md",
-    invariants: [{ name: "Exact accepted identity", reference: "CONTEXT.md#acceptance-and-delivery" }],
+    invariants: [{ name: "Exact accepted identity", reference: "GLOSSARY.md#acceptance-and-delivery" }],
   };
   const plan = buildAffectedPlan(["core/profile.rs"], {
     contracts: contracts.map(item => item.id === "profile" ? { ...item, capability } : item),
@@ -308,7 +309,7 @@ test("business capability references accompany owners without changing mandatory
 });
 
 test("capability contracts reject misspellings, missing obligations and nonlocal references", () => {
-  const valid = { summary: "Session authority", guide: "docs/rules.md", invariants: [{ name: "Session generation", reference: "CONTEXT.md#identity-and-access" }] };
+  const valid = { summary: "Session authority", guide: "docs/rules.md", invariants: [{ name: "Session generation", reference: "GLOSSARY.md#identity-and-access" }] };
   for (const capability of [
     { ...valid, typo: true }, { ...valid, summary: "" }, { ...valid, invariants: [] },
     { ...valid, guide: "https://example.com/rules.md" }, { ...valid, guide: "../rules.md" },

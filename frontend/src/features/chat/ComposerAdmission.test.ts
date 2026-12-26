@@ -3,6 +3,8 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import "@/lib/i18n";
+import { useDrafts } from "@/store/drafts";
+import { AttachmentBatchError } from "./attachments/attachmentBatch";
 import { Composer } from "./Composer";
 import { useChat } from "@/store/chat";
 import { packMetadata, usePacks } from "@/store/packs";
@@ -69,6 +71,58 @@ async function edit(text: string) {
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
+it("reaches later multi-word names while leaving URL fragments untouched", async () => {
+  await act(async () =>
+    root.render(
+      createElement(Composer, {
+        onSend: send,
+        placeholder: "Message",
+        mentionNames: [
+          "Alex A",
+          "Alex B",
+          "Alex C",
+          "Alex D",
+          "Alex E",
+          "Alex F",
+          "Alex Chen",
+        ],
+      }),
+    ),
+  );
+  await edit("https://example.com/@al");
+  expect(host.querySelector('[role="listbox"]')).toBeNull();
+  await edit("@Alex ");
+  const input = host.querySelector("textarea")!;
+  const key = (key: string) =>
+    act(async () =>
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+      ),
+    );
+  expect(
+    host.querySelector<HTMLButtonElement>('[role="option"]')!.tabIndex,
+  ).toBe(-1);
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="Next suggestions"]')!
+      .click(),
+  );
+  expect(host.querySelector('[role="option"]')?.textContent).toContain(
+    "Alex Chen",
+  );
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="Previous suggestions"]')!
+      .click(),
+  );
+  await key("ArrowUp");
+  expect(
+    host.querySelector('[role="option"][aria-selected=true]')?.textContent,
+  ).toContain("Alex Chen");
+  await key("Enter");
+  expect(input.value).toBe("@Alex Chen ");
+  expect(send).not.toHaveBeenCalled();
+});
 it("retains the draft when durable admission rejects", async () => {
   const admission = deferred<boolean>();
   send.mockReturnValue(admission.promise);
@@ -92,6 +146,13 @@ it("retains the draft when durable admission rejects", async () => {
   ).toBe(false);
   expect(host.querySelector('[role="alert"]')).not.toBeNull();
   expect(send).toHaveBeenCalledTimes(1);
+  const retry = deferred<boolean>();
+  send.mockReturnValueOnce(retry.promise);
+  await click();
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(host.querySelector('[role="status"]')).not.toBeNull();
+  await act(async () => retry.resolve(true));
+  expect(host.querySelector("textarea")!.value).toBe("");
 });
 it("clears only after durable admission succeeds", async () => {
   const admission = deferred<boolean>();
@@ -112,6 +173,99 @@ it("preserves edited drafts after an earlier admission succeeds", async () => {
   await edit("Keep this new draft.");
   await act(async () => admission.resolve(true));
   expect(host.querySelector("textarea")!.value).toBe("Keep this new draft.");
+});
+it("reports an earlier rejection without replacing new edits", async () => {
+  const admission = deferred<boolean>();
+  send.mockReturnValue(admission.promise);
+  await render();
+  await click();
+  await edit("Keep these edits.");
+  await act(async () => admission.resolve(false));
+  expect(host.querySelector("textarea")!.value).toBe("Keep these edits.");
+  expect(host.querySelector('[role="alert"]')).not.toBeNull();
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>("details button")!.click(),
+  );
+  expect(host.querySelector("textarea")!.value).toBe(
+    "Keep these edits.\nPlease send the document tomorrow.",
+  );
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(send).toHaveBeenCalledOnce();
+});
+it("restores verification before appending a protected rejection to a normal draft", async () => {
+  const old = useDrafts.getState();
+  const onProtectionChange = vi.fn();
+  useDrafts.setState({
+    owner: "me",
+    generation: 3,
+    loaded: true,
+    texts: { first: "new" },
+    protections: {},
+    recovery: new Map([
+      [
+        "first",
+        {
+          files: [],
+          rejected: [{ text: "private", protection: "authenticate" }],
+        },
+      ],
+    ]),
+  });
+  try {
+    await act(async () =>
+      root.render(
+        createElement(Composer, {
+          draftScope: ["me", 3, "first"],
+          onProtectionChange,
+          onSend: send,
+          placeholder: "Message",
+          mentionNames: [],
+        }),
+      ),
+    );
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>("details button")!.click(),
+    );
+    expect(onProtectionChange).toHaveBeenCalledWith("authenticate");
+    expect(send).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.render(null));
+    useDrafts.setState(old, true);
+  }
+});
+it("clears the batch warning when just the offending file is removed", async () => {
+  const upload = vi
+    .fn()
+    .mockRejectedValue(
+      new AttachmentBatchError(
+        new Error("invalid"),
+        0,
+        "protectedMessage.unsupported",
+        1,
+      ),
+    );
+  await act(async () =>
+    root.render(
+      createElement(Composer, {
+        onSend: send,
+        onPasteFiles: upload,
+        placeholder: "Message",
+        mentionNames: [],
+      }),
+    ),
+  );
+  const e = new Event("paste", { bubbles: true, cancelable: true });
+  Object.defineProperty(e, "clipboardData", {
+    value: { files: [new File(["a"], "ok.txt"), new File(["b"], "bad.txt")] },
+  });
+  await act(async () => host.querySelector("textarea")!.dispatchEvent(e));
+  await click();
+  expect(host.querySelector('[role="alert"]')).not.toBeNull();
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('[aria-label*="bad.txt"]')!.click(),
+  );
+  expect(host.textContent).toContain("ok.txt");
+  expect(host.querySelector('[role="alert"]')).toBeNull();
 });
 it("keeps a draft when durable admission throws", async () => {
   send.mockRejectedValueOnce(new Error("policy changed"));
@@ -148,6 +302,68 @@ it("blocks re-admission when a remounted composer inherits a pending conversatio
   expect(host.querySelector("textarea")!.value).toBe(
     "Please send the document tomorrow.",
   );
+});
+it("renders refreshed text and protection together in the mounted owned editor", async () => {
+  const old = useDrafts.getState();
+  useDrafts.setState({
+    owner: "me",
+    generation: 3,
+    loaded: true,
+    texts: { peer: "earlier" },
+    protections: {},
+  });
+  try {
+    await act(async () =>
+      root.render(
+        createElement(Composer, {
+          draftScope: ["me", 3, "peer"],
+          placeholder: "Message",
+          mentionNames: [],
+          onSend: send,
+          onDraftChange: vi.fn(),
+          onProtectionChange: vi.fn(),
+        }),
+      ),
+    );
+    const input = host.querySelector("textarea")!;
+    expect(input.value).toBe("earlier");
+    await act(async () =>
+      useDrafts.setState({
+        texts: { peer: "linked edit" },
+        protections: { peer: "authenticate" },
+      }),
+    );
+    expect(host.querySelector("textarea")).toBe(input);
+    expect(input.value).toBe("linked edit");
+    await click();
+    expect(send).toHaveBeenCalledWith("linked edit", "authenticate");
+  } finally {
+    await act(async () => useDrafts.setState(old, true));
+  }
+});
+it("keeps unsent text until recalled content is explicitly appended", async () => {
+  const update = vi.fn();
+  await act(async () =>
+    root.render(
+      createElement(Composer, {
+        onSend: send,
+        initialDraft: "Unsent",
+        placeholder: "Message",
+        mentionNames: [],
+        onDraftChange: update,
+        prefill: { text: "Recalled", n: 1 },
+      }),
+    ),
+  );
+  expect(host.querySelector("textarea")!.value).toBe("Unsent");
+  expect(update).not.toHaveBeenCalled();
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>("[data-testid=append-recalled]")!
+      .click(),
+  );
+  expect(host.querySelector("textarea")!.value).toBe("Unsent\nRecalled");
+  expect(send).not.toHaveBeenCalled();
 });
 it("does not apply an external clear after its draft guard becomes stale", async () => {
   await act(async () =>
@@ -415,6 +631,45 @@ it("restores code mode and language from the existing draft and clears after acc
   expect(host.querySelector("select")).toBeNull();
 });
 
+it.each([0, 2, 4])(
+  "keeps literal code and language when inserting emoji at %i",
+  async (position) => {
+    const changed = vi.fn();
+    await act(async () =>
+      root.render(
+        createElement(Composer, {
+          onSend: send,
+          onDraftChange: changed,
+          initialDraft: "```rust\nabcd\n```",
+          placeholder: "Message",
+          mentionNames: [],
+        }),
+      ),
+    );
+    const input = host.querySelector("textarea")!;
+    input.setSelectionRange(position, position);
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>('[data-testid="composer-emoji"]')!
+        .click(),
+    );
+    const option = host.querySelector<HTMLButtonElement>(
+      '[data-testid^="emoji-option-"]',
+    )!;
+    const emoji = option.dataset.testid!.slice("emoji-option-".length);
+    await act(async () => option.click());
+    expect(changed).toHaveBeenLastCalledWith(
+      "```rust\n" +
+        "abcd".slice(0, position) +
+        emoji +
+        "abcd".slice(position) +
+        "\n```",
+    );
+    expect(
+      host.querySelector('[data-testid="composer-code-exit"]'),
+    ).not.toBeNull();
+  },
+);
 it("returns to ordinary text without losing the code draft", async () => {
   const changed = vi.fn();
   const code = "  first\n\tsecond\n";
@@ -978,4 +1233,473 @@ it("keeps direct controls mounted but requires a fresh result even after a route
     await act(async () => root.render(null));
     useChat.setState({ peers: previous, runEpoch });
   }
+});
+
+it("does not silently post as ordinary text while a restored reply is unavailable", async () => {
+  const cancel = vi.fn();
+  await act(async () =>
+    root.render(
+      createElement(Composer, {
+        onSend: send,
+        initialDraft: "retained",
+        pendingReplyId: "original",
+        onCancelReply: cancel,
+        placeholder: "Message",
+        mentionNames: [],
+      }),
+    ),
+  );
+  const input = host.querySelector("textarea")!;
+  expect(host.textContent).toContain("Original message unavailable");
+  await click();
+  await act(async () =>
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Enter",
+        bubbles: true,
+        cancelable: true,
+      }),
+    ),
+  );
+  expect(send).not.toHaveBeenCalled();
+  expect(input.value).toBe("retained");
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>(
+        '[data-testid="composer-reply-banner"] button',
+      )!
+      .click(),
+  );
+  expect(cancel).toHaveBeenCalledOnce();
+});
+it("drops only capture failure feedback on editor retirement", async () => {
+  const before = useDrafts.getState();
+  const ordinary = { file: new File(["a"], "kept.txt"), key: 2 };
+  useDrafts.setState({
+    owner: "me",
+    generation: 3,
+    loaded: true,
+    recovery: new Map([
+      [
+        "first",
+        {
+          files: [
+            { file: new File(["b"], "shot.png"), capture: true, key: 1 },
+            ordinary,
+          ],
+          rejected: [],
+          fileFailure: { keys: [1], partial: false },
+        },
+      ],
+    ]),
+  });
+  try {
+    await act(async () =>
+      root.render(
+        createElement(Composer, {
+          draftScope: ["me", 3, "first"],
+          onSend: send,
+          placeholder: "Message",
+          mentionNames: [],
+        }),
+      ),
+    );
+    await act(async () => root.render(null));
+    const row = useDrafts.getState().recovery.get("first");
+    expect(row?.files).toEqual([ordinary]);
+    expect(row?.fileFailure).toBeUndefined();
+  } finally {
+    useDrafts.setState(before, true);
+  }
+});
+it("requires consent to retry an ordinary attachment under a different protection selection", async () => {
+  const upload = vi.fn(async () => {});
+  await act(async () =>
+    root.render(
+      createElement(Composer, {
+        onSend: send,
+        onPasteFiles: upload,
+        initialProtection: "authenticate",
+        retainedPolicy: () => ({ expiryDurationMs: null }),
+        placeholder: "Message",
+        mentionNames: [],
+      }),
+    ),
+  );
+  const event = new Event("paste", { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "clipboardData", {
+    value: { files: [new File(["a"], "a.png", { type: "image/png" })] },
+  });
+  await act(async () => host.querySelector("textarea")!.dispatchEvent(event));
+  await click();
+  expect(upload).not.toHaveBeenCalled();
+  const check = host.querySelector<HTMLInputElement>(
+    '[data-testid="composer-pending-files"] input',
+  )!;
+  expect(document.activeElement).toBe(check);
+  await act(async () => check.click());
+  await click();
+  expect(upload).toHaveBeenCalledOnce();
+});
+it("keeps a late file failure with its original chat until the attachment is dismissed", async () => {
+  const old = useDrafts.getState();
+  useDrafts.setState({
+    owner: "me",
+    generation: 3,
+    loaded: true,
+    recovery: new Map(),
+  });
+  let reject!: (error: Error) => void;
+  const task = new Promise<void>((_, fail) => {
+    reject = fail;
+  });
+  const show = async (key: string) =>
+    act(async () =>
+      root.render(
+        createElement(Composer, {
+          key,
+          draftScope: ["me", 3, key],
+          onSend: send,
+          onPasteFiles: () => task,
+          placeholder: "Message",
+          mentionNames: [],
+        }),
+      ),
+    );
+  try {
+    await show("first");
+    const event = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", {
+      value: { files: [new File(["x"], "one.txt")] },
+    });
+    await act(async () => host.querySelector("textarea")!.dispatchEvent(event));
+    await click();
+    await show("other");
+    await act(async () => reject(new Error("disk full")));
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    await show("first");
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[aria-label*="one.txt"]')!.click(),
+    );
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(useDrafts.getState().recovery.size).toBe(0);
+  } finally {
+    await act(async () => root.render(null));
+    useDrafts.setState(old, true);
+  }
+});
+it("bounds staged files across chats and retires only the handed-off batch after navigation", async () => {
+  const old = useDrafts.getState();
+  useDrafts.setState({
+    owner: "me",
+    generation: 3,
+    loaded: true,
+    recovery: new Map(),
+  });
+  const pending = deferred<void>();
+  const upload = vi.fn(() => pending.promise);
+  const show = async (key: string) =>
+    act(async () =>
+      root.render(
+        createElement(Composer, {
+          key,
+          draftScope: ["me", 3, key],
+          onSend: send,
+          onPasteFiles: upload,
+          placeholder: "Message",
+          mentionNames: [],
+        }),
+      ),
+    );
+  const paste = async (files: File[]) => {
+    const event = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", { value: { files } });
+    await act(async () => host.querySelector("textarea")!.dispatchEvent(event));
+  };
+  try {
+    await show("first");
+    const file = new File(["one"], "one.txt");
+    await paste([file]);
+    await click();
+    await show("other");
+    expect(host.textContent).not.toContain("one.txt");
+    await paste(Array.from({ length: 64 }, () => file));
+    expect(host.textContent).toContain("Paste limit reached");
+    const large = new File([], "big.dat");
+    Object.defineProperty(large, "size", { value: 2 * 1024 ** 3 });
+    await paste([large]);
+    expect(host.textContent).not.toContain("big.dat");
+    await paste([new File(["two"], "two.txt")]);
+    expect(host.textContent).not.toContain("Paste limit reached");
+    await show("first");
+    expect(host.textContent).toContain("one.txt");
+    await click();
+    expect(upload).toHaveBeenCalledOnce();
+    await show("other");
+    await act(async () => pending.resolve());
+    expect(host.textContent).toContain("two.txt");
+    await show("first");
+    expect(host.textContent).not.toContain("one.txt");
+    expect(useDrafts.getState().recovery.size).toBe(1);
+  } finally {
+    await act(async () => root.render(null));
+    useDrafts.setState(old, true);
+  }
+});
+
+it("clears accepted text without losing a file pasted during admission", async () => {
+  const admission = deferred<boolean>();
+  send.mockReturnValueOnce(admission.promise);
+  await act(async () =>
+    root.render(
+      createElement(Composer, {
+        onSend: send,
+        initialDraft: "Accepted text",
+        onPasteFiles: vi.fn(),
+        placeholder: "Message",
+        mentionNames: [],
+      }),
+    ),
+  );
+  await click();
+  const event = new Event("paste", { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "clipboardData", {
+    value: { files: [new File(["x"], "later.txt")] },
+  });
+  await act(async () => host.querySelector("textarea")!.dispatchEvent(event));
+  await act(async () => admission.resolve(true));
+  expect(host.querySelector("textarea")!.value).toBe("");
+  expect(host.textContent).toContain("later.txt");
+});
+it("inserts a pointer-selected mention and never submits on repeated Enter", async () => {
+  await act(async () =>
+    root.render(
+      createElement(Composer, {
+        onSend: send,
+        placeholder: "Message",
+        mentionNames: ["Alex Chen"],
+      }),
+    ),
+  );
+  await edit("@Alex");
+  const input = host.querySelector("textarea")!;
+  const option = host.querySelector<HTMLButtonElement>('[role="option"]')!;
+  const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+  await act(async () => {
+    option.dispatchEvent(down);
+    option.click();
+  });
+  expect(down.defaultPrevented).toBe(true);
+  expect(input.value).toContain("Alex Chen");
+  const repeat = new KeyboardEvent("keydown", {
+    key: "Enter",
+    repeat: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  await act(async () => {
+    input.dispatchEvent(repeat);
+  });
+  expect(repeat.defaultPrevented).toBe(true);
+  expect(send).not.toHaveBeenCalled();
+});
+it("dismisses a rejected send without appending to the newer draft", async () => {
+  const pending = deferred<boolean>();
+  send.mockReturnValue(pending.promise);
+  await render();
+  await click();
+  await edit("new");
+  await act(async () => pending.resolve(false));
+  const previous = host.querySelector<HTMLTextAreaElement>("details textarea")!;
+  previous.focus();
+  expect(previous.selectionEnd).toBe(previous.value.length);
+  const fields = host.querySelectorAll<HTMLButtonElement>("details button");
+  await act(async () => fields[fields.length - 1].click());
+  expect(host.querySelector("textarea")!.value).toBe("new");
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(document.activeElement).toBe(host.querySelector("textarea"));
+});
+it("dismisses a recall without modifying or sending the current draft", async () => {
+  await act(async () =>
+    root.render(
+      createElement(Composer, {
+        onSend: send,
+        placeholder: "Message",
+        mentionNames: [],
+        initialDraft: "existing",
+        prefill: { text: "older", n: 1 },
+      }),
+    ),
+  );
+  const append = host.querySelector<HTMLButtonElement>(
+    "[data-testid=append-recalled]",
+  )!;
+  await act(async () =>
+    (append.nextElementSibling as HTMLButtonElement).click(),
+  );
+  expect(append.isConnected).toBe(false);
+  expect(host.querySelector("textarea")!.value).toBe("existing");
+  expect(send).not.toHaveBeenCalled();
+});
+
+it.each([true, false])(
+  "restores the expression trigger on Escape when visible=%s",
+  async (visible) => {
+    await render();
+    const trigger = host.querySelector<HTMLButtonElement>(
+      '[data-testid="composer-emoji"]',
+    )!;
+    const field = host.querySelector("textarea")!;
+    trigger.getClientRects = () =>
+      (visible ? [new DOMRect(0, 0, 30, 30)] : []) as unknown as DOMRectList;
+    await act(async () => trigger.click());
+    const tab = host.querySelector<HTMLButtonElement>(
+      '[data-testid="composer-emoji-tab"]',
+    )!;
+    tab.focus();
+    await act(async () => {
+      tab.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+    });
+    expect(host.querySelector("#composer-expression-panel")).toBeNull();
+    expect(document.activeElement === (visible ? trigger : field)).toBe(true);
+  },
+);
+it("applies a current detached restore over an unsent draft and appends recalls to an emptied field", async () => {
+  const show = async (n: number, guarded: boolean) =>
+    act(async () =>
+      root.render(
+        createElement(Composer, {
+          placeholder: "Message",
+          mentionNames: [],
+          onSend: send,
+          initialDraft: "old",
+          prefill: {
+            n,
+            text: "saved" + n,
+            applyIf: guarded ? () => true : undefined,
+          },
+        }),
+      ),
+    );
+  await show(1, true);
+  const field = host.querySelector("textarea")!;
+  expect(field.value).toBe("saved1");
+  expect(field.selectionStart).toBe(6);
+  await show(2, false);
+  await edit("");
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[data-testid="append-recalled"]')!
+      .click(),
+  );
+  expect(field.value).toBe("saved2");
+  expect(send).not.toHaveBeenCalled();
+});
+it("retains failed text only for the currently mounted draft scope", async () => {
+  const old = useDrafts.getState();
+  useDrafts.setState({
+    owner: "me",
+    generation: 3,
+    loaded: true,
+    recovery: new Map(),
+  });
+  const show = async (key: string) =>
+    act(async () =>
+      root.render(
+        createElement(Composer, {
+          key,
+          draftScope: ["me", 3, key],
+          initialDraft: "unsent",
+          onSend: send,
+          placeholder: "Message",
+          mentionNames: [],
+        }),
+      ),
+    );
+  try {
+    await show("peer");
+    send.mockReturnValueOnce(false);
+    await click();
+    expect(useDrafts.getState().recovery.get("peer")?.sendFailed).toBe(true);
+    const pending = deferred<boolean>();
+    send.mockReturnValueOnce(pending.promise);
+    await show("other");
+    await click();
+    await show("third");
+    await act(async () => pending.resolve(false));
+    expect(useDrafts.getState().recovery.has("other")).toBe(false);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  } finally {
+    await act(async () => root.render(null));
+    useDrafts.setState(old, true);
+  }
+});
+
+it("clears active suggestions on Escape or range selection without losing the IME draft", async () => {
+  await act(async () =>
+    root.render(
+      createElement(Composer, {
+        placeholder: "Message",
+        mentionNames: Array.from({ length: 7 }, (_, n) => "Alice" + n),
+        onSend: send,
+      }),
+    ),
+  );
+  const field = host.querySelector("textarea")!;
+  field.focus();
+  await act(async () => {
+    field.dispatchEvent(
+      new CompositionEvent("compositionstart", { bubbles: true }),
+    );
+  });
+  await edit("@A");
+  await act(async () => {
+    field.dispatchEvent(
+      new CompositionEvent("compositionend", { bubbles: true }),
+    );
+  });
+  const down = new MouseEvent("mousedown", { cancelable: true, bubbles: true });
+  host.querySelector('[aria-label="Next suggestions"]')!.dispatchEvent(down);
+  expect(down.defaultPrevented).toBe(true);
+  document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+  await act(async () => {
+    field.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
+  });
+  expect(host.querySelector('[role="listbox"]')).toBeNull();
+  await edit("@Al");
+  expect(host.querySelector('[role="listbox"]')).not.toBeNull();
+  await act(async () => {
+    field.focus();
+    field.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    field.setSelectionRange(0, 2);
+    document.dispatchEvent(new Event("selectionchange"));
+    field.dispatchEvent(
+      new KeyboardEvent("keyup", { key: "ArrowLeft", bubbles: true }),
+    );
+  });
+  expect(host.querySelector('[role="listbox"]')).toBeNull();
+  expect(field.value).toBe("@Al");
+});
+it("replaces a plain-text selection with one emoji and keeps the caret after it", async () => {
+  await render();
+  const field = host.querySelector("textarea")!;
+  const old = field.value;
+  field.setSelectionRange(2, 5);
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[data-testid="composer-emoji"]')!
+      .click(),
+  );
+  const option = host.querySelector<HTMLButtonElement>(
+    '[data-testid^="emoji-option-"]',
+  )!;
+  const emoji = option.dataset.testid!.slice("emoji-option-".length);
+  await act(async () => option.click());
+  expect(field.value).toBe(old.slice(0, 2) + emoji + old.slice(5));
+  expect(field.selectionStart).toBe(2 + emoji.length);
 });

@@ -46,6 +46,8 @@ export interface ChatMessage {
   protection?: import("@/lib/types").MessageProtection | null;
   /** Authenticated absolute send-time deadline; null/absent means keep. */
   expiresAtMs?: number | null;
+  custodyAt?: number;
+  deliveryTiming?: { confirmed_at: number; receipt_received_at: number };
   receivedAt?: number;
   receivedVia?: import("@/lib/types").ReceivedVia;
   arrivalKind?: import("@/lib/types").ArrivalKind;
@@ -77,6 +79,7 @@ export interface ChatMessage {
   recalled?: boolean; // true when recalled → render a placeholder, no content
   recalledText?: string | null; // our own recalled text, for "re-edit"
   sticker?: string | null; // animated-sticker id when this message is a sticker
+  forwarded?: import("@/lib/types").HistoryItem["forwarded"];
   file?: {
     transferMode?: import("@/lib/types").AttachmentPayloadMode;
     imageDimensions?: [number, number];

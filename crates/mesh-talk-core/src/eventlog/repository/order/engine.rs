@@ -1,5 +1,24 @@
 use super::*;
 
+// A domain-wide ordinal seek can walk every unrelated conversation before
+// finding one vertex. Bind both scope keys before the cursor, even before ANALYZE.
+pub(super) fn seed_sql(kind: CausalOrder) -> String {
+    format!(
+        "SELECT id,{},parent_count,commit_ordinal
+         FROM retained_events INDEXED BY retained_events_commit
+         WHERE domain=CAST(?1 AS BLOB) AND conversation=CAST(?2 AS BLOB)
+           AND commit_ordinal>CAST(?3 AS INTEGER) AND commit_ordinal<=CAST(?4 AS INTEGER)
+         ORDER BY commit_ordinal LIMIT 1",
+        kind.column()
+    )
+}
+
+pub(super) const TAIL_SQL: &str =
+    "SELECT id,commit_ordinal FROM retained_events INDEXED BY retained_events_commit
+     WHERE domain=CAST(?1 AS BLOB) AND conversation=CAST(?2 AS BLOB)
+       AND commit_ordinal>CAST(?3 AS INTEGER)
+     ORDER BY commit_ordinal LIMIT 1";
+
 impl EventRepository {
     pub(crate) fn order_step(
         &self,
@@ -10,15 +29,20 @@ impl EventRepository {
         if budget.vertices == 0 || budget.edges == 0 || budget.bytes < VERTEX_BYTES {
             return Err(LogError::InvalidPageBudget);
         }
-        self.database
-            .transaction(|c| self.order_step_on(c, conv, kind, budget))
+        self.database.transaction(|c| {
+            let started = std::time::Instant::now();
+            self.order_step_on(c, conv, kind, budget, || {
+                started.elapsed() >= std::time::Duration::from_millis(10)
+            })
+        })
     }
-    fn order_step_on(
+    pub(super) fn order_step_on(
         &self,
         c: &Connection,
         conv: &ConversationId,
         kind: CausalOrder,
         budget: OrderWorkBudget,
+        time_up: impl Fn() -> bool,
     ) -> Result<OrderStep, LogError> {
         let mut step = OrderStep::new();
         if self.ensure_order_on(c, conv, kind)? == OrderReadiness::Ready {
@@ -29,6 +53,14 @@ impl EventRepository {
             .order_job(c, conv, kind)?
             .ok_or_else(|| corrupt("missing private order job"))?;
         loop {
+            // Yield only between committed units of work. Always advance at
+            // least one unit and publish an already complete tail immediately.
+            if step.charged_bytes > 0
+                && !(job.phase == TAIL && job.next_rank == job.count)
+                && time_up()
+            {
+                break;
+            }
             match job.phase {
                 OBSOLETE => {
                     if !step.vertex_room(budget) {
@@ -81,7 +113,7 @@ impl EventRepository {
                     if !step.vertex_room(budget) {
                         break;
                     }
-                    let mut stmt=c.prepare(&format!("SELECT id,{},parent_count,commit_ordinal FROM retained_events WHERE domain=?1 AND conversation=?2 AND commit_ordinal>?3 AND commit_ordinal<=?4 ORDER BY commit_ordinal LIMIT 1",kind.column()))?;
+                    let mut stmt = c.prepare_cached(&seed_sql(kind))?;
                     let mut rows = stmt.query(params![
                         self.domain.0.as_slice(),
                         conv.as_bytes().as_slice(),
@@ -217,7 +249,17 @@ impl EventRepository {
                     if !step.vertex_room(budget) {
                         break;
                     }
-                    let next:Option<(Vec<u8>,i64)>=c.query_row("SELECT id,commit_ordinal FROM retained_events WHERE domain=?1 AND conversation=?2 AND commit_ordinal>?3 ORDER BY commit_ordinal LIMIT 1",params![self.domain.0.as_slice(),conv.as_bytes().as_slice(),job.tail_after],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+                    let next: Option<(Vec<u8>, i64)> = c
+                        .prepare_cached(TAIL_SQL)?
+                        .query_row(
+                            params![
+                                self.domain.0.as_slice(),
+                                conv.as_bytes().as_slice(),
+                                job.tail_after
+                            ],
+                            |r| Ok((r.get(0)?, r.get(1)?)),
+                        )
+                        .optional()?;
                     let Some((id, commit)) = next else {
                         return Err(corrupt("safe tail count disagrees with source"));
                     };

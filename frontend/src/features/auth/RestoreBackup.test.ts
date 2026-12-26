@@ -307,6 +307,8 @@ it("requires verified local preview and valid credentials before restoring, then
   expect(byId("restore-password")).toBeNull();
   await act(async () => mocks.change?.(false));
   await act(async () => mocks.change?.(true));
+  expect(byId("restore-key")).toBeNull();
+  await click("recovery.chooseFile");
   expect(byId<HTMLInputElement>("restore-key").value).toBe("");
   expect(byId("restore-preview")).toBeNull();
 });
@@ -342,6 +344,8 @@ it("lets a compromised-device user start fresh and clears restore secrets", asyn
   expect(onStartFresh).toHaveBeenCalledOnce();
   expect(onRestored).not.toHaveBeenCalled();
   await act(async () => mocks.change?.(true));
+  expect(byId("restore-key")).toBeNull();
+  await click("recovery.chooseFile");
   expect(byId<HTMLInputElement>("restore-key").value).toBe("");
   expect(byId("restore-preview")).toBeNull();
 });
@@ -424,3 +428,91 @@ it.each(["picker", "list", "restore"] as const)(
     expect(onRestored).not.toHaveBeenCalled();
   },
 );
+
+it("releases the verification action after failed cancellation and rejects late progress", async () => {
+  await drive();
+  await input("restore-key", "secret");
+  const pending = deferred<void>();
+  mocks.invoke
+    .mockReturnValueOnce(pending.promise)
+    .mockRejectedValueOnce(new Error("disconnect failed"));
+  await act(async () => byId<HTMLButtonElement>("restore-inspect").click());
+  await click("drive.cancel");
+  expect(host.textContent).toContain("disconnect failed");
+  expect(byId<HTMLButtonElement>("restore-inspect").disabled).toBe(true);
+  expect(byId<HTMLInputElement>("restore-key").value).toBe("secret");
+  await act(async () => pending.resolve());
+  expect(byId<HTMLButtonElement>("restore-inspect").disabled).toBe(false);
+  expect(host.textContent).not.toContain("verified-account");
+  await select("drive-backup", "second");
+  expect(host.textContent).not.toContain("disconnect failed");
+});
+it("drops credentials and preview on authentication change", async () => {
+  await inspectLocal();
+  await credentials();
+  mocks.state.generation++;
+  await render();
+  expect(host.textContent).not.toContain("verified-account");
+  expect(byId("restore-key")).toBeNull();
+  expect(byId("restore-commit")).toBeNull();
+  expect(button("recovery.chooseFile").disabled).toBe(false);
+});
+
+it("requires another verification without erasing typed fields when the same path is chosen", async () => {
+  await inspectLocal();
+  await credentials();
+  await click("archive.mtbackup");
+  expect(byId("restore-commit")).toBeNull();
+  expect(byId<HTMLInputElement>("restore-key").value).toBe("archive-secret");
+  await act(async () => byId<HTMLButtonElement>("restore-inspect").click());
+  expect(byId<HTMLInputElement>("restore-password").value).toBe("new-password");
+});
+it("keeps a reported compromise after correcting the recovery key", async () => {
+  await inspectLocal();
+  await act(async () =>
+    host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click(),
+  );
+  await input("restore-key", "revised");
+  await act(async () => byId<HTMLButtonElement>("restore-inspect").click());
+  expect(host.textContent).toContain("recovery.compromiseWarning");
+  expect(byId("restore-commit")).toBeNull();
+});
+it.each(["key", "account", "date"])(
+  "clears credentials after a change to the verified %s",
+  async (change) => {
+    await inspectLocal();
+    await credentials();
+    if (change === "key") await input("restore-key", "revised");
+    else {
+      await click("archive.mtbackup");
+      mocks.invoke.mockResolvedValueOnce({
+        ...preview,
+        ...(change === "account"
+          ? { account_id: "other" }
+          : { created_at_ms: preview.created_at_ms + 1 }),
+      });
+    }
+    await act(async () => byId<HTMLButtonElement>("restore-inspect").click());
+    expect(byId<HTMLInputElement>("restore-username").value).toBe("");
+    expect(byId<HTMLInputElement>("restore-password").value).toBe("");
+    expect(byId<HTMLButtonElement>("restore-commit").disabled).toBe(true);
+  },
+);
+
+it("keeps an unchanged Drive selection but retires the key after archive replacement", async () => {
+  await drive();
+  await select("drive-backup", "second");
+  await input("restore-key", "secret");
+  await click("drive.load");
+  expect(byId<HTMLInputElement>("restore-key").value).toBe("secret");
+  mocks.invoke.mockResolvedValueOnce([
+    archives[0],
+    { ...archives[1], checksum: "replacement" },
+  ]);
+  await click("drive.load");
+  expect(host.textContent).toContain("recovery.archiveChanged");
+  expect(byId("restore-key")).toBeNull();
+  await select("drive-backup", "second");
+  expect(byId<HTMLInputElement>("restore-key").value).toBe("");
+  expect(byId<HTMLButtonElement>("restore-inspect").disabled).toBe(true);
+});

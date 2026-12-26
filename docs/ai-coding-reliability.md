@@ -6,13 +6,22 @@ failure modes into concrete design questions and executable checks. Compiling,
 adding a timeout or passing a happy-path test does not establish reliability.
 
 This guide owns the cross-cutting review method and reusable failure patterns.
-[Module ownership](module-boundaries.md) owns implementation boundaries;
+[Module ownership](architecture/module-boundaries.md) owns implementation boundaries;
 [architecture](ARCHITECTURE.md), [network contracts](network-design-reference.md)
 and feature guides own behavior and resource limits. The
 [testing workflow](testing-feedback-loop.md) owns commands, selection and gates.
 Link to those owners instead of copying their changing contracts here. When code
 and a contract disagree, resolve the intended behavior rather than documenting
 the regression as the new rule.
+
+For cross-origin gateways, cover early rejection paths with both the allowed
+origin and an unrelated one. A missing CORS header can turn a permission
+denial into an apparent outage and trigger an incorrect route change.
+
+For compatibility claims, exercise the affected path against an independent
+build of the oldest supported peer. Verify the peer's normal send and reply
+entry points, including retries after lost responses. A same-build fixture
+can silently depend on a new recipient protocol.
 
 ## Check public versions at the remote tag boundary
 
@@ -27,7 +36,7 @@ so draft creation and recovery accept the same identities as preflight.
 An attachment card proves the reference was captured. Require independent
 evidence for retained bytes, observed replicas and inclusion in a completed
 backup. Verify a missing source and an equal-size wrong import after clearing
-history. The [Favorites owner](favorites.md#lifetime-and-files) exercises these
+history. The [Favorites owner](features/favorites.md#lifetime-and-files) exercises these
 boundaries in `retained_copy_retries_verify_bytes_enforce_budget_and_survive_migration`.
 
 A saved path is evidence of a specific publication. When a confirmed overwrite
@@ -78,12 +87,61 @@ checks physical reclamation after restart and preserves an unrelated attachment.
 
 ## Validate the data that authorizes a durable cursor
 
+For signed office snapshots, check each retained capability against the
+destination's current role and capacity rules before publishing the cursor.
+Exercise correctly signed, inadmissible rows followed by a valid import
+into the same empty destination in the [custody tests](../services/public-post-office/custody.test.mjs).
+
+When a cursor also excludes pre-consent records, enforce that boundary
+by stable identity if a relay can readmit an event under a later ordinal.
+The [office replay case](../scripts/validation/pwa-native-office-fixture.mjs)
+distinguishes excluded envelopes from legitimate concurrent receipts.
+
+For a crossed first send, verify the peer, conversation, authenticated text
+and account route before replacing an initial session. Commit its cursor,
+pending receipt and replacement outbox entries in one transaction. Exercise
+damaged ciphertext and an established session in
+`browser_and_native_exchange_authenticated_dm_bytes`, then interrupt the first
+replacement deposit and reload both directions in the phone-pair fixture.
+
 A native receipt checkpoint accepts the complete bounded ledger before publishing
 its cursor. Perform validation and staging off the runtime executor. Recheck
 session, cursor range and commit authority at publication. Exercise a valid
 in-range cursor paired with an invalid ledger through the registered IPC, then
 reopen the previous checkpoint. The regression lives in
 `native_profile_commits_markers_and_receipt_ledger_across_runtime_reinstallation`.
+
+## Check service options against the startup path
+
+When adding a headless role with an early return, trace which listeners and
+owners it actually starts. Reject incompatible listener options during argument
+parsing, before opening a keystore or binding a port. Exercise each valid role,
+the conflicting combinations and supported co-hosting in
+`cli_browser_gateway_requires_an_interactive_node`.
+
+Enforce one writer before opening stateful mailbox owners and arming their
+alarms. The startup owner holds the lock through process retirement and
+leaves its file in place. Test replacement against the real executable:
+reject a concurrent process, terminate the writer, then reopen the same
+directory and verify acknowledged custody. The
+[Node office fixture](../services/public-post-office/custody.test.mjs)
+exercises this boundary for self-hosted offices.
+
+When indexing delegated access by resource, retain the identity of each
+granting principal. The native office checks the current bridge grant
+again under the denial writer before publishing a phone directory or
+committing mail. The [custody fixture](../services/public-post-office/custody.test.mjs)
+issues a signed request, withdraws its bridge, then checks refusal before
+and after restart while a separate direct grant continues to work.
+When a role requires a live route, verify it at the storage boundary even
+for duplicate requests. Exercise both read and deposit before phone
+activation. The public custody route tests advance past expiry after a
+bridge read and verify that only the phone can renew the route.
+Choose wake recipients from the committed resource and its active
+subscriptions. The writer's grant alone cannot identify every interested
+reader. The [upstream fixture](../scripts/validation/pwa-office-upstream.mjs)
+deposits through an exact mailbox grant and checks delivery to a different
+account bridge without an inventory refresh.
 
 ## Use on every change
 
@@ -215,6 +273,22 @@ and queued notification tests in [runtime state](../src-tauri/src/chat_commands/
 
 Account security mutations follow the same boundary: hold namespace serialization through preparation and publication, but acquire session and app-lock authority only around the prepared atomic replacement. Never retain the enrollment pending mutex while acquiring namespace or session authority. Same-seed imports retain local recovery consumption; verification metadata must not mutate shared configuration. Regression owners are identity account-security persisted tests and runtime-admission security publication tests.
 
+Collect a bounded page before taking a database guard when a caller supplies
+an iterator. Advancing that iterator can reenter storage. Keep short-circuit
+order for missing, foreign and retiring records. Exercise the page boundary
+and injected read failures as in
+`group_presence_batches_scope_checks_without_skipping_failures`.
+
+When prefetching one-to-many results, bound both selected keys and returned
+rows. Never interpret a truncated set as an absent fact. Recheck the owning
+revision under its lock before consuming a prefetched value, as covered by
+`custody_repair_page_rechecks_mutations_and_never_consumes_partial_sets`.
+
+A mixed-scope selection page must keep a slot for each missing or repeated
+ID. A writer consuming it after the guard ends must check live scope again
+before merging. Exercise retirement between selection and publication in
+`custody_scope_page_preserves_positions_and_rechecks_before_publish`.
+
 ## R02: Thread and scheduler progress
 
 **Failure pattern:** an `async` function performs blocking disk, crypto, OS-provider
@@ -230,7 +304,9 @@ parent chat subscription can rerender its virtualized message viewport for every
 peer-check timestamp even when the rows are unchanged. The mounted
 [conversation idle regression](../frontend/src/features/chat/ConversationViewIdle.test.ts)
 requires live status updates without viewport renders, while new messages and
-conversation replacement remain live.
+conversation replacement remain live. A seeded glyph must finish deriving its
+geometry and tints before rendering. The [mounted avatar test](../frontend/src/components/ui/avatar.test.ts)
+checks the same identity across repeated renders and after a seed change.
 Apply the same semantic boundary to native effects: the mounted
 [chat shell regression](../frontend/src/features/chat/ChatAppIdle.test.ts) requires
 unchanged notification context through peer freshness and ordering changes,
@@ -309,9 +385,21 @@ is exercised by the real maintenance-hold Noise regression in
 alongside stalled-handshake retirement and the single-worker negative control.
 Custom protocol and failed-initial-custody recovery fixtures must retain that
 same independent host and retirement owner, including separate reactors for both
-full-host participants and the synchronous history observer. Desktop diagnostics likewise
+full-host participants and the synchronous history observer. For both
+[failed initial custody cases](../crates/mesh-talk-core/src/node/account_documents/tests.rs),
+finish authenticated channel metadata preparation before creating the message.
+Retire the preparation listeners. Accept and observe the first dial without
+answering Noise, then close that stream after the failed send and before
+handing the same listener to recovery. Verify the real failed send, an absent
+sibling event and empty observations on both devices before automatic recovery.
+Keep History and custody deadlines separate. Desktop diagnostics likewise
 keep caller-thread inventory observations on the observer while each actual
 participant and its network commands retain their own two-worker reactor.
+For normal desktop quit, keep the event loop responsive while the installed
+node and its workers stop. Keep profile installation closed until the process
+exits. Native acceptance must observe both the last required history read and
+a clean process exit; a renderer callback alone cannot prove safe teardown.
+
 Keep real probes, original deadlines and actual shutdown/join evidence; this
 qualifies execution ownership without identifying every historical OS send stall. Manual-probe IPC
 controls own their UDP destination and decode the actual query at the requested
@@ -347,6 +435,12 @@ The [fresh-handshake and own-copy controls](../crates/mesh-talk-core/src/node/de
 exercise recovery of the same accepted message without resending; the latter
 holds both sibling workers after its durable copy completes and requires target
 confirmation while they remain held; unrelated devices cannot share that stall.
+In `two_nodes_exchange_a_channel_message_over_loopback_tcp`, keep the receiver
+on its own peer runtime while the observer drives the sender. Verify the
+receiver retained the exact signed membership and key events and projected
+the owner before clearing the sender's pool. Hold shared TCP
+permits on both sides through the first content notification so that the
+five-second check still exercises reserved send and inbound capacity.
 The sender-restart control closes work admission, joins producers, clears pooled
 sessions and drains admitted reception work before reopening the profile. A
 recipient receipt certifies delivery while that cleanup may still own its lease.
@@ -364,6 +458,20 @@ and retain current policy/revocation fences. The
 actual verifier calls through `Node::certified_sibling` while rejecting forged
 admission/reopen records and substituted exchange keys.
 
+A request that commits an outgoing message outside the desktop composer must
+invalidate the desktop history projection on first acceptance. Keep the
+first delivery attempt with the durable worker when an HTTP request can end
+earlier. The [phone submission test](../crates/mesh-talk-core/src/node/browser_access/account.rs)
+checks the pending claim, visible history and unchanged revision on retry.
+
+Test lease expiry before account fanout separately from retry after sibling
+confirmation. A durable mailbox destination must survive the loss of a live
+route without authorizing a new device from discovery alone. The
+[account reply test](../crates/mesh-talk-core/src/node/delivery_runtime_tests.rs)
+checks the offline device can decrypt each copy and excludes a sessionless
+introduction. The [directory tests](../crates/mesh-talk-core/src/node/peer_directory.rs)
+cover presence renewal, restart and conflicting account roots.
+
 Async discovery observers must use the existing owned asynchronous peer-cache
 snapshot and preserve persistence errors. The synchronous desktop convenience
 snapshot writes storage and converts errors to an empty roster; polling it can
@@ -379,11 +487,50 @@ probe must identify the source device and account within the existing deadline.
 A real cache-path failure must preserve the cache API's error chain rather than time out. This
 control proves error visibility, not the cause of an earlier hosted timeout.
 
+When a discovery test distinguishes a cached endpoint from a new explicit
+target, give each receiver its own bound UDP port. Verify the signed device
+and exact socket address before testing route policy. The [invisible restart
+test](../crates/mesh-talk-core/src/node/runtime_privacy_tests.rs) checks the
+persisted loopback route without live presence before testing refusal and
+subsequent delivery.
+
 Bounded background traffic can still starve interactive work through a shared
 kernel send queue. Keep Linux subnet sweeps off the discovery listener. Verify
 the source port separation with
 `fallback_sweep_leaves_linux_routed_sender_independent` and exercise a routed
 query during a sweep on a sparse LAN. Retain per-packet visibility checks.
+
+Freeze coverage for a watched pass. A shared retry cursor can move during an
+await and cannot prove that a captured set was visited. Test a partial last
+batch with a competing cursor writer in
+`watched_drain_freezes_start_and_never_wraps_a_partial_batch_twice`.
+When a relay invalidates a subset, map the sorted scope order back to exact
+peer positions. Retain the absolute repair deadline across notifications and
+require a new baseline on local or membership changes. Exercise both mailbox
+forms, replacement stores and the highest mask bit in
+`watch_deltas_preserve_scope_owners_and_never_extend_full_repair`.
+An async timeout cannot preempt synchronous preparation within a poll.
+Before starting network work, check whether that preparation consumed a
+previously live idle deadline. Preserve the earlier timer owner and test
+both local expiry and a slow remote response with `drain_budget_tests`.
+When a suspended future and its timer are both ready, check the deadline
+before polling work that can dispatch another request. Exercise the late
+poll explicitly with a paused clock and preserve any earlier renewal.
+Include first and retry GETs after local binding checks. Verify zero remote
+body reads on expiry and one on recovery in
+`incremental_receive_batches_retained_prefix_and_fetches_new_tail`.
+
+Distinguish a consumed cleanup budget from remaining work. A producer may
+need to yield after its final mutation even when the maintenance consumer
+can go idle. Check exact budget boundaries and rollback of the retirement
+marker with `selection_retirement_wakes_local_cleanup_without_network_source_change`
+and `selection_retirement_recovers_when_cleanup_rolls_back`.
+
+Separate an idle deadline from a fairness cap when validated work can span
+multiple exchanges. Report accepted progress at its owner before any later
+await, including when a batch replaces individual reads. Exercise both
+deadlines with `drain_budget_tests` and contrast an entirely retained page
+with an empty delta in `incremental_receive_batches_retained_prefix_and_fetches_new_tail`.
 
 An empty discovery snapshot admits no blocking cache task. A relay drain with
 no relay candidates must return before consulting historical peer proofs. A
@@ -403,6 +550,51 @@ Their held-read regression checks that both a transient app lock and same-owner
 replacement can proceed while the batch is held and can fence its result.
 
 ## R03: Actual work owns its lifetime
+
+A pooled connection can outlive its last page. Keep the selection pinned
+while a cursor still needs it. After the final reply, test that a second
+consumer can check out the same qualified work before disconnect, as in
+`exhausted_recent_page_returns_warm_range_before_disconnect`.
+
+A hold shortcut survives focus moving from its trigger to the active control.
+The input owner should observe key release and actual window deactivation.
+A capturing window blur listener also sees descendant focus changes and can
+cancel its own operation. Exercise the focus transfer, continued work and
+release in a real browser. Retire the gesture when capture ends, including at
+a deadline. A delayed key release must never stop review, retries or a later
+take. When checking recording restoration, capture the first preview duration
+and record a distinguishably longer replacement. The live timer shows whole
+seconds while file metadata rounds elapsed time, so a timer observation cannot
+predict the saved duration. Verify restoration after a failed send too.
+See [voice input](../frontend/e2e/voice-message.spec.ts).
+
+For bridge cursor handoff, stop the subscription, local polls and retry
+chains together. Wait for the admitted storage and network work to retire
+before reporting that the replacement may start. Guard cursor publication
+when a custody reply can outlive its session. The
+[public office custody suite](../services/public-post-office/custody.test.mjs)
+holds an acknowledged deposit through shutdown and checks the original
+event ID and cursor after restart.
+
+Separate successful completion from cancellation when intermediate events
+can be coalesced. Apply the final value on success. On cancellation, release
+only resources still owned by that operation without replaying stale state.
+For linked input, pair `normal_and_interrupted_drags_release_once` with both
+[non-posting native fixtures](requirements/remote-control-requirements.md#experimental-desktop-input).
+Check a different final position, a partial post and a local cursor move.
+Acquire and verify local pointer capture before committing a remote press.
+Exercise [capture refusal and cleanup](../frontend/src/features/chat/linkedInputEvents.test.ts)
+and check the host input log in the direct media fixture. A failed capture
+must leave no unmatched press even when the release happens elsewhere.
+
+Verify each native termination entry before global resource cleanup. The
+desktop exit owner must join storage users while the main loop can still
+dispatch callbacks. A final exit notification is too late to start an async
+join. Pair `competing_exit_requests_join_one_stop_and_hold_the_profile_fence`
+with [the native window fixture](../src-tauri/examples/native-window-reopen-eval.rs)
+using a disposable absolute root, `--hidden --native-quit`. Require
+`native quit waiting for runtime reader` before `native quit reached Exit`
+and verify the process status.
 
 A native range operation can consult an implicit handle cursor even when it
 accepts an explicit offset. Reserve the cursor across submission and actual
@@ -522,6 +714,12 @@ out a future is not evidence that external side effects stopped. Retain mutation
 serialization and cleanup responsibility until real completion; bound admission
 so repeated user retries cannot accumulate detached work.
 
+In a retirement test, keep the parent alive while checking admission for a
+blocked child. Closing admission can end a dispatch loop on its next spawn
+and cancel its children. The [account network regression](../crates/mesh-talk-core/src/node/account_sync/selection_tests.rs)
+drives the parent until the peer receives a request, holds the parent while
+drain must wait, then drops it and requires drain to finish.
+
 A permit declared inside a blocking closure drops before the closure's remaining
 captures. When those captures retain Node or storage handles, waking retirement
 at that point can make close-before-reopen fail. Use the existing blocking work
@@ -555,9 +753,16 @@ hints separately from retiring actual work and its permits.
 where promised, retained serialization, eventual cleanup and absence of stale
 publication. Include repeated cancellation and a successful noncancelled case.
 See [shared login tests](../src-tauri/src/shared_account_login/tests.rs) and the
-runtime lifecycle boundaries in [module ownership](module-boundaries.md).
+runtime lifecycle boundaries in [module ownership](architecture/module-boundaries.md).
 
 ## R04: Deadlines cover the whole operation
+
+For optional request fields, test omission through the form, host and actual
+wire format. If a service requires a value, keep discovery and the confirmation
+probe inside one setup deadline. Never replay user content to infer defaults.
+The translation host covers both paths in
+`translation::relay::tests::optional_model_is_resolved_only_during_setup`,
+with the blank-field flow in `frontend/e2e/minimum-window.spec.ts`.
 
 **Failure pattern:** each route or phase has a timeout, but queueing, admission,
 serial alternatives or retries make the complete user operation effectively
@@ -566,8 +771,13 @@ unbounded. A generic timeout error also triggers the wrong retry/recovery path.
 Use the existing owning budget for the whole logical operation, including permit
 waits and all alternatives; carry its remaining time into subordinate work where
 needed. Distinguish observation deadlines, admission refusal and transport failure.
+A mutation may retry immediately only when its owner establishes that admission
+ended before staging or commit, or provides an idempotency guarantee. Preserve
+the same scope and bound consecutive attempts. The [desktop reception tests](../frontend/src/store/chat.test.ts)
+cover delayed admission, no premature ACK, replacement errors and logout.
+
 Scope a failed integrity check to the independently verifiable range.
-For [Drive repair](mesh-drive.md#resumable-repair), retry a holder only after
+For [Drive repair](features/mesh-drive.md#resumable-repair), retry a holder only after
 the verified offset advances. Transport failure retires the holder for the
 operation. The [storage loopback](../crates/mesh-talk-core/src/node/drive/stores.rs)
 checks both complementary corruption and exhaustion at one offset, including
@@ -578,6 +788,33 @@ reset the overall budget on every attempt or increase it just to hide a hang.
 The [linked-adoption admission regression](../src-tauri/src/runtime_admission.rs)
 holds the initial node lock through the deadline and checks that releasing it
 cannot launch the expired request.
+
+For a permission that depends on a refreshed snapshot, keep one deadline
+across coalesced reads. Reject late results even if a suspended renderer
+processes the reply before the timer. Release the dependent permission on
+timeout while keeping the native read counted until it settles. The
+[linked view tests](../frontend/src/store/linkedView.test.ts) cover a stalled
+refresh during sharing and an invalidation that requires a second read.
+
+Before opening a system permission prompt, check the live session and the
+exact displayed snapshot in the user gesture. Invalidate the snapshot
+synchronously so a click before React commits cannot reuse it. The
+[remote access settings tests](../frontend/src/features/chat/settings/NotificationSettings.test.ts)
+exercise that click, a delayed read and explicit recovery.
+
+For time-limited permissions, check wall time and monotonic elapsed time
+at the point of use. A suspended clock or a system time correction can make
+either measure alone undercount elapsed time. The
+[linked view tests](../frontend/src/store/linkedView.test.ts) advance each
+clock independently before a delayed timer and check rollback at admission.
+
+For a renewable heartbeat, test silence **before** a message refreshes the
+deadline. Recheck queued actions at dispatch. Accept each pong only once
+for an outstanding ping. The [foreground heartbeat tests](../services/public-post-office/custody.test.mjs)
+advance the monotonic clock ahead of the timer queue and close the listener
+from inside a readiness callback. The [linked control tests](../frontend/src/store/linkedControl.test.ts)
+deliver a recent challenge reply after silence but before the next tick,
+and vary wall and monotonic time independently while input waits.
 
 Immediate best-effort sends must reuse the bounded delivery exchange owner;
 wrapping only the background retry leaves the public send waiting indefinitely
@@ -601,6 +838,37 @@ losers, release their permits, and recheck the exact captured demand before
 retiring it. A fixed outer deadline must not silently override a progress-aware
 transfer budget. The [group file custody regression](../crates/mesh-talk-core/src/node/group_file_delivery_tests.rs)
 stalls an alternative relay while a healthy relay confirms the requested data.
+When live source checks straddle network waits, separate immutable decoding
+from current availability. Exercise same-length body corruption, binding
+replacement, recovery and a new attempt in
+`group_file_attempt_rechecks_bytes_without_redecoding_unchanged_chunk_manifests`.
+When two committed withdrawal markers share a profile, read both against
+the same host and event in a single snapshot. Never reuse the result across
+a network wait or substitute it for logical alias resolution. Test each
+marker independently on a warm attempt and reject cross-host matches in
+`group_file_warm_offer_rechecks_both_local_marks_in_one_read`.
+Before advancing a batch cursor, allow time to finish the next unit and
+acknowledge the batch under the original deadline. A short batch can still
+have pending work. Preserve its continuation separately from the actual
+completion count. In the [relay tests](../crates/mesh-talk-core/src/postoffice/federation/indexed/reusable.rs),
+`slow_mailbox_finishes_before_resuming_on_the_same_socket` checks a delayed
+reply, the next selected mailbox and the return to idle.
+For a batched transfer, count inventory exchanges and payload frames separately.
+When a selection crosses a network wait, distinguish the evidence required
+to transfer selected data from the evidence required to certify convergence.
+Inject an append between selection and staging. Verify the exact durable IDs,
+reject an expanded selection, and require fresh confirmation before skipping
+the next comparison. The [federation regressions](../crates/mesh-talk-core/src/postoffice/federation/indexed/conditional/tail.rs)
+exercise both boundaries.
+Losing a final acknowledgement can leave two valid local checkpoints at
+different revisions. Exercise that asymmetric state on a populated store.
+When the responder retains a prior comparison, bind its exact stamp pair to
+its own checkpoint, validate the entire intervening range and bound eviction.
+Measure write amplification as well as eventual delivery with
+`missed_equality_ack_keeps_the_last_shared_append_base`.
+Disconnect the receiver after a committed prefix, then check exact missing IDs,
+order and reservation release on reconnect in
+`budgeted_federation_reconciles_chunk_frames_in_bounded_bursts_after_disconnect`.
 For durable range transfers, let new payload work advance through bounded
 network and checkpoint operations. Bound ordinary and parked control waits
 separately from final verification and receipt delivery. A repeated range or
@@ -635,6 +903,14 @@ expired preflight has no partial durable mutation. Examples live in
 [privacy runtime tests](../crates/mesh-talk-core/src/node/privacy_runtime_tests.rs)
 and [group invitation tests](../crates/mesh-talk-core/src/node/account_group/tests.rs).
 
+Keep required verification inside the operation's deadline. A renderer
+probe that repeats the same network work before submission bypasses that
+budget. Exercise a dropped handshake followed by a successful retry in
+`new_account_group_retries_a_dropped_handshake_without_claiming_an_old_client`.
+The [creation dialog tests](../frontend/src/features/chat/CreateChannelDialog.test.ts)
+check that a batch failure preserves the selection without assigning blame
+to every participant.
+
 For request/reply negotiation over periodically refreshed routes, budget each
 delivery leg and remote processing separately from media stall detection.
 Exercise a valid reply after both refresh waits. The group voice fanout browser
@@ -642,23 +918,104 @@ scenario checks that two listeners bind to the resulting downstream grant.
 
 ## R05: Bounded work must also make progress
 
+When racing transfers, identify what each success proves before cancelling
+the other work. A storage acknowledgement can arrive before the transfer
+most likely to reach the recipient. In the delivery worker,
+`relay_custody_preserves_only_an_inflight_origin_for_a_bounded_turn`
+checks both early cancellation and the upper limit on retaining a stalled
+transfer. Preserve the outer deadline and prohibit new work after success.
+
+When prioritizing an item outside a page, advance the resume cursor only
+through the contiguous prefix. The mailbox regression
+`cancelled_early_target_keeps_the_first_ordinary_history_row_pending`
+interrupts the transfer immediately after the early upload and verifies
+that the entire original selection remains recoverable.
+
+Check both the member eligibility time and the parent worker wake time.
+A short local deferral can inherit another group's long failure backoff.
+`group_recovery_pressure_deadline_survives_unrelated_failure_backoff`
+checks the earlier wake, repeat pressure and retirement on a clean pass.
+
+For pipelined requests, bind each reply to its position and exact scope.
+Retire the stream after a partial or mismatched response. The mailbox test
+`cold_publication_bounds_tcp_probe_windows_and_repairs_missing_rows`
+replays a reply and checks recovery on a fresh connection.
+
+Normalize storage markers before using counters for scheduling. A pending
+test notification uses a negative marker until the first send. The
+[office alert test](../services/public-post-office/custody.test.mjs) checks
+the first retry delay and the terminal attempt count through the storage adapter.
+
+Check the serialized size at the narrowest delivery boundary, including
+text encoding, signatures and envelopes. For replaceable signed state, test
+that a previously stored oversized record cannot block a later valid update.
+The avatar loopback regression exercises both publication and peer receipt.
+
 When a preflight check can stop a producer, verify that recovery does not
 depend on the refused operation reaching a later admission gate. Exercise the
 boundary with no further writes from that producer, including reopen and an
 idle check after recovery. The indexed relay regression
 `full_attachment_budget_recovers_before_another_append` covers this case.
 
+When independent queues share worker slots and retry timestamps, check each
+queue can wake without entries in the others. A failed explicit group file
+copy can remain eligible with optional attachment history disabled.
+`explicit_data_retry_wakes_without_a_sibling_attachment_page` checks the
+earliest deadline across pages, admission at expiry and return to idle.
+
 A recovery deadline must survive unrelated demand changes on a shared timer.
-[Desktop identity recovery](scheduled-work.md#desktop-identity-recovery) exercises
+[Desktop identity recovery](architecture/scheduled-work.md#desktop-identity-recovery) exercises
 this with continuous group updates in `repairs failed boot despite group churn`
 and checks transient pressure and revocation in `bounds running identity recovery`
 in [chat tests](../frontend/src/store/chat.test.ts).
 
+For WebRTC setup, a slow interface can keep ICE gathering after a usable
+relay candidate arrives. The foreground call owner may send the authorized
+candidate within the original deadline. Require a candidate and verify the
+selected pair, advancing audio in both directions and track cleanup with
+TURN blocked in `scripts/validation/pwa-live-call.mjs` using `PWA_TEST_TURN=1`.
+
+In isolated browser LANs, prove the [gateway path](../frontend/e2e/helpers/turn-network.ts)
+with translated flows and return packets on both sides. A route in the client
+and a listening TURN process do not prove that an internal bridge passes
+traffic. Compare the zero-flow direct attempt with the relay-only call.
+
 ### Admission and retry deadlines
+
+When a fixture drives recovery without its scheduler, count eligible
+attempts and include any wait in the original deadline. In
+`group_chain_waits_for_sharing_and_recovers_after_bridge_partition`, a
+restored listener at the same address can retain its retry deadline.
+Observe the upstream member's remaining delay for the current route
+before driving another pull. Preserve the partition and require both
+original messages downstream after recovery. Keep the restored listener
+runnable during local projection work. Check that both messages reached
+the bridge and neither reached either downstream peer before restoring it.
+
+A rate limit per retry can still cause repeated network reads for an unchanged
+rejection. Check actual body reads through the backoff ceiling and interrupt the
+longest wait with changed policy. The mailbox regression
+`incremental_receive_paces_unchanged_rejection_without_consuming_pending`
+keeps the ID pending and tests both the reset and the next short deadline.
+
+For multi-step deliveries, separate readiness for the next frame from
+completion of the whole attempt. Preserve failures across a successful dial
+and intermediate frames on unchanged routes. Exercise fail, reconnect, clean
+frame and fail again with a synthetic clock. Check both immediate continuation
+and increasing delay in `file_scheduler_preserves_candidates_and_clean_same_phase_boundaries`.
 
 When an online transition is consumed once, retain the selected device and scan
 cursor across transient local errors. Exercise recovery with the original device
 still online and two pending items. Reconnecting the fixture can hide lost work.
+
+When a read refreshes an expiry timer, apply the same live-entry filter to
+the rendered rows and the next deadline. Storage may return an expired row
+again. [Drive access](../frontend/src/features/chat/drive/DriveAccess.tsx)
+checks both pages at one observation time. Its [regression](../frontend/src/features/chat/drive/DriveActions.test.ts)
+returns unchanged stale rows across expiry and asserts the read count after
+returning to idle. When a deadline and foreground activation coincide, handle
+expiry once before admitting a refresh. Test both events together and cancel
+queued callbacks on retirement, as in [Drive scheduling](../frontend/src/features/chat/drive/driveScheduling.test.ts).
 
 An expired retry deadline is not runnable work while all actual slots are occupied
 or its required source is unavailable. Wait for capacity release, a relevant
@@ -670,6 +1027,22 @@ retain real held connections, pending retries, storage recovery and a fixed repa
 that continuous irrelevant observations cannot postpone. The [badge writer tests](../frontend/src/lib/badgeSync.test.ts)
 check both the native call limit and the absence of scheduled retries while every
 slot is occupied. A bound on call count alone can conceal periodic empty wakes.
+
+Test capacity isolation with competing sockets still open. A separate FIFO
+cannot guarantee progress when active owners already hold all permits.
+SessionPool owns the class permit through actual socket and reception release.
+Exercise simultaneous send, mailbox and inbound admission in
+`background_saturation_preserves_send_mail_and_inbound_until_socket_drop`
+and stalled direct delivery in
+`immediate_delivery_uploads_while_authenticated_direct_sync_is_stalled`.
+Keep retained retries and idle reuse from inheriting reserved capacity.
+Derive saturation from the classes eligible for the operation. An inbound
+listener uses common and inbound permits even when directional headroom
+remains. Pair `saturated_idle_authenticated_inbound_sessions_do_not_block_a_fresh_control_peer`
+with `linked_view_checks_the_noise_account_before_sending_an_offer` to
+exercise idle retirement and chat admission during a live handshake.
+Drop each rejected test channel before starting an independent rejection
+case. A receive error alone does not release its local socket permits.
 
 Select serialized admission budgets with the caller's error and deadline contract.
 Bounded delivery can explicitly wait through one valid slow authentication owner,
@@ -683,17 +1056,45 @@ account document/history controls require retained digests, pending demand and
 recovery without a false sync error. The same module retains bounded saturation,
 cancellation and priority-fairness controls.
 
+Classify a disconnect consistently at request, receive and cursor recovery.
+The [GroupControl tests](../crates/mesh-talk-core/src/node/account_documents/sync.rs)
+cover host-aborted sockets, retained page deadlines and rejection of malformed
+input. A local abort says nothing about optional protocol support. Keep
+authorization and terminal page validation in force across interruptions.
+
 When an owner streams retained history through a smaller transport envelope,
 handle permanently unrepresentable records separately from retryable storage
 errors. The mailbox-only DM recovery test starts with an oversized parent held only by its sender. It requires
 relay custody, recovery of the exact signed parent, and recipient confirmation
 for both messages.
 
-The participant relay owner distinguishes local resource deferral and a stale
-store cursor from relay failure. These outcomes preserve the relay's existing
-health and stay under the operation's retry pacing. Route failures still
-activate the relay cooldown. The [candidate ranking regression](../crates/mesh-talk-core/src/node/delivery_runtime.rs)
-requires a measured healthy relay to stay eligible after either local deferral.
+The participant relay owner distinguishes local resource deferral, a stale
+store cursor and local channel admission denial from relay failure. These
+outcomes preserve relay health and stay under the operation's retry pacing.
+Route failures still activate the relay cooldown. The
+[candidate ranking regression](../crates/mesh-talk-core/src/node/delivery_runtime.rs)
+requires a measured healthy relay to stay eligible after each local deferral.
+Preserve typed admission errors through the caller that records relay health.
+Exercise `delivery_pull_local_socket_pressure` through the actual pull
+and custody paths. Exhaust local peer sockets and check that work stays
+pending. Release the sockets and verify immediate retry. Change the privacy
+generation while a custody reply is in flight. Reject the obsolete reply,
+keep the message pending and allow a fresh operation on the same relay.
+A remote authentication failure must still trigger the cooldown.
+
+For a live direct send, occupy every socket for the exact device while
+leaving global capacity available. Release one after the first local
+admission failure. Require the original send to reach the peer without
+another discovery event. The `live_payload_resumes_after_same_peer_capacity_returns`
+loopback test separates remote storage from recipient confirmation.
+Also hold the sockets beyond the bounded wait. Clear queued presence
+events and release capacity after both dial scopes have failed. Require
+the claimed original to arrive without a new send or discovery edge in
+`claimed_live_payload_recovers_after_peer_wait_expires_without_new_presence`.
+A wake cannot restore a consumed queue entry by itself.
+Exercise both claimants. An immediate flush can win the same claim as the
+worker. Verify the handoff with `immediate_flush_returns_busy_payload_to_worker_once`
+before treating worker-only saturation coverage as sufficient.
 
 Distinct direct receipt and message-history scopes need independent polling
 inside their existing delivery owner; shared opaque-mailbox pulls remain serial. Serial receipt-first ordering merely
@@ -753,7 +1154,58 @@ Keep record custody distinct from complete file-byte availability in UI details.
 For mixed-kind indexed pages, bound each covering range before merging so a
 small status page cannot sort the whole retained history.
 
+### Independent cursors on a shared worker
+
+When one cursor requests another turn, check whether each sibling cursor still
+has work. Measure the reads of a settled sibling across multiple pages.
+A worker that continues past a failed head must revisit the skipped prefix
+before marking the scan complete. Account maintenance covers this with
+`failed_profile_page_cannot_acknowledge_a_partial_pass`.
+
 ### Missed wakes and incomplete observations
+
+When readiness shares a wake with ordinary changes, retain the dependency's
+publication epoch across the attempt. Recheck it on failure and on the wake.
+Release only a matching wait, including after a wake raced completion.
+Keep unrelated retry counters intact. Alternate real failures and readiness
+changes through saturation and check the cumulative pacing with
+`preparation_churn_does_not_erase_pressure_or_spin`. Exercise
+the original deadline and unrelated changes with
+`committed_preparation_releases_only_its_own_wait` and
+`local_preparation_wait_is_cleared_before_transport`.
+
+Separate participant continuity from current route evidence. Exercise short
+lease gaps with and without an intervening observation, a fresh directory
+masking direct loss, and a first lease that expires before work is consumed.
+Use `online_retry_edges_` to verify that coalescing preserves pending work
+without letting stale evidence authorize it.
+When multiple workers depend on route repair, preserve independent wakeups.
+Exercise a failed transfer followed by recovery at the same address before
+the first retry timer. Verify the saved bytes as in
+`file_producer_retries_accepted_download_on_same_address_recovery`.
+Compare the prior public deadline with current private evidence before
+installing a refreshed public lease. The sibling availability tests pair
+`refreshed_same_endpoint_after_public_expiry_pulls_without_tick` with
+`continuous_same_endpoint_heartbeats_do_not_restart_history_after_original_lease`
+to cover recovery and steady-state work on the same address.
+
+When discovery precedes a usable route, exercise the delivery worker after
+consuming the directory edge. Require an authenticated receipt on the later
+direct path without another presence transition. Scope storage hints to the
+holder that supplied them. See `online_retry_direct_route_after_consumed_directory_edge`
+and the [delivery owner](architecture/scheduled-work.md).
+
+
+A watch can observe only the scopes captured at subscription. When a verified
+directory introduction adds a mailbox, wake the receiver after the eligibility
+change commits, even if the relay address is unchanged. Exercise the first
+introduction, renewal and re-entry after expiry in
+`directory_renewals_only_wake_delivery_for_usable_changes`.
+
+Offline recovery must work after ephemeral presence expires. Derive the
+receive set from durable authority and invalidate it on membership or policy
+change. Exercise a cold receiver with no sender announcement, no direct
+repair and no upload rights in the `phone_mailbox_without_presence_` tests.
 
 When replacing fast polling with sparse recovery, preserve the progress that the
 old poll accidentally supplied. A completed record is not active demand, but a
@@ -764,6 +1216,12 @@ retains that demand and publishes completion to the existing timer owner. Its
 [coordinator controls](../frontend/src/store/accountGroupOperations.test.ts)
 exercise terminal quietness, activation, pagination, capacity release and lost-wake
 recovery without dropping receipts or bypassing session authority.
+
+For a queue of boxed receive attempts, move the peer record into the drain
+and attach its completion key with a future combinator. Awaiting a large
+abortable drain inside another async block can exceed the Clippy frame limit
+even when the queue boxes that block. Run workspace Clippy with warnings
+denied and keep cancellation and connection replacement in the watch tests.
 
 For change-driven receive, subscribe before observing the predicate and retain
 that observation until all captured work is handled. A notification invalidates
@@ -777,6 +1235,13 @@ cover quiet preparation, prompt arrival and local policy invalidation; the
 [watch protocol tests](../crates/mesh-talk-core/src/node/session/mailbox_watch.rs)
 cover timeout, reconnection predicates, EOF and bounded capacity. Keep their
 acceptance limits distinct from measured native CPU and power.
+
+For grants based on a mutable roster, observe changes before the first read
+and recheck after local approval. A failed membership check during a visit
+must retire the owning grant. Keep delayed revocation scoped to its original
+owner. The [prepared view](../frontend/src/store/preparedView.ts) and
+[grant regressions](../frontend/src/store/linkedView.test.ts) cover changes
+during reads and prompts, admission failure and replacement.
 
 When a state publication reschedules an actual-deadline timer, already-due work
 must not depend on another timer tick after the original callback is cancelled.
@@ -801,11 +1266,33 @@ continue ready targets and local pages, and invalidate waits on meaningful
 changes without claiming completion. The custody owner in
 [channel recovery](../crates/mesh-talk-core/src/node/channels.rs) exercises failed
 peer backoff, independent group pagination and prompt new-generation recovery.
+Apply the same deadline to targeted and fallback entry points. The
+`group_recovery_closed_exchange_paces_repeat_wakes_and_allows_reconnect`
+loopback test checks both against one closed session and a new network generation.
+Exercise shared wire prefixes through the real listener dispatch, including
+the second request on a retained connection. A codec-only fixture bypasses
+other handlers that can intercept a valid frame. The range owner checks
+`production_pull_finish_is_acknowledged_and_stream_remains_reusable` with
+the attachment owner's `frame_offer_round_trips`.
+Keep the retry budget with the logical operation across checkouts. Prove a
+replay-safe protocol boundary before replacing a closed stream. An empty apply
+count alone cannot establish that the peer has done no work. Exercise closure
+after checkout in `group_recovery_reused_close_tries_one_fresh_exchange`.
+Keep jitter within both retry bounds even at saturation, as checked by
+`capped_retry_spreads_keys_without_shortening_fixed_cooldowns`.
+Local admission timeouts can still trigger immediate duplicate work. Keep
+a finite local pause separate from negative route evidence and verify both
+repeat wakes and fresh-route admission with
+`group_recovery_local_pressure_defers_repeat_wakes_without_losing_route_change`.
 A failed or incomplete cycle must not erase its scheduling observation merely
 because it cannot acknowledge success. Ordinary unchanged notifications still
 respect its retained retry deadline, before routing or eligibility preparation;
 fresh semantic inputs and failed observations remain live. Explicit drivers and
-event-only owners cannot park behind a timer that does not exist. File scheduler
+event-only owners cannot park behind a timer that does not exist.
+When admission consumes a ready entry, a wake alone cannot resume that work.
+Exercise claim, completion and selection of the exact event, including exhaustion
+of its continuation budget, as in `claimed_destination_more_returns_exact_event_to_admission`.
+File scheduler
 admission likewise checks retained relay/consent holds before route and consent
 preparation; its owning scan handles expiry and accepted-consent release. The
 `file_scheduler_cooldown_skips_route_work_until_scan_releases_hold` regression in
@@ -813,6 +1300,22 @@ preparation; its owning scan handles expiry and accepted-consent release. The
 actual route preparation during holds, repeated queued and running selections,
 and fresh admission after release. An empty queue ignores unrelated roster
 changes; durable demand and its missed-wake repair still wake the owner.
+For consent reads around network exchanges, count statement steps separately
+from connection admissions. Exercise a second writer, a manifest switch and
+account adoption after warming the exact lookup. Keep the owner check and
+any volatile fallback live. See
+`relay_decision_reuses_only_one_unchanged_manifest_and_follows_other_writers`.
+Count database callbacks as well as worker starts during backoff. Capture
+the file generation before the consent read and carry it across completion.
+A changed generation or failed observation must force fresh evidence.
+`failed_file_routes_release_capacity_and_do_not_retry_on_unrelated_wakes`
+checks the read boundary, deadline, refusal and new endpoint.
+For clean file continuations, remove the scheduling hint before worker
+handoff. Verify that unchanged reservations skip redundant reads while
+the worker still observes refusal. Cover the scheduler with
+`file_scheduler_continuation_rechecks_changed_inputs_and_live_refusal`
+and live authority with
+`retained_relay_file_exchange_rechecks_signed_consent_and_relay_role`.
 A successful ownership check over installed rows can survive deletion and
 matching insertions under the same store lock. Every insertion must extend or
 invalidate that proof; reopening starts with an unqualified store. Pending WAL
@@ -828,6 +1331,11 @@ original repair deadline; exact peer observations are scheduling hints, not gran
 The deferred
 channel regression in [account maintenance](../crates/mesh-talk-core/src/node/channel_account_maintenance.rs)
 counts entry into actual eligibility work, with due, changed-input and timer-disabled controls.
+Also count admission before that check. A queue can stay empty between
+expensive observations under sustained input. Exercise spaced notifications
+and eventual delivery without another wake, as in
+`account_maintenance_paces_followup_without_sliding_under_churn` in
+[the channel owner](../crates/mesh-talk-core/src/node/channels.rs).
 A domain-wide paging upper is not a mailbox revision. Unrelated mailbox appends
 must not invalidate settled work when its exact mailbox binding/revision and
 local source remain unchanged; retain rollback rejection and the original
@@ -868,7 +1376,14 @@ checkpoint owner and verifies continuation before the deadline expires.
 Carry fairness through the last shared admission queue. The session pool's
 `short_receive_keeps_one_ordinary_turn_ahead_under_tcp_pressure` fills every
 outbound slot, queues competing callers and releases one slot at a time.
-Check cancellation and timeout before reusing the full budget. For independent
+Check cancellation and timeout before reusing the full budget. Exercise the
+caller too. The privacy runtime's `tcp_pressure_` tests require a real
+recipient handshake past queued ordinary work and bound a three-address
+dial under saturation. A different endpoint may bypass a route gate but
+cannot replenish the same exhausted socket pool. Include the outer deadline
+in wake pacing. The group recovery whole-attempt timeout regression stalls a
+real encrypted probe, checks socket retirement and an immediate duplicate
+wake, then restores eligibility through a network change. For independent
 mailbox scopes, keep verified results when another projection is stale and
 withhold quietness until the scan is complete. The group file test
 `mailbox_discovery_keeps_current_groups_when_another_projection_is_stale`
@@ -927,6 +1442,24 @@ cannot quiet a peer's other queued destinations. The
 [delivery runtime](../crates/mesh-talk-core/src/node/delivery_runtime.rs) owns
 peer failure pacing separately from bounded exact-destination quiet hints;
 its real relay-replacement regression keeps both prequeued events eligible.
+For account fanout, preserve each unconfirmed device’s retry across another
+device’s receipt. Exercise both ordinary journal replay and compacted state
+in the [delivery store regression](../crates/mesh-talk-core/src/node/delivery_store_tests.rs).
+Apply the same scope to failures. In group recovery, a failed member keeps its
+own retry eligible while a quiet member waits for fresh work or full repair.
+The [mixed-member regression](../crates/mesh-talk-core/src/node/channels.rs)
+counts actual exchanges and fetches a fresh signed update after reconnect.
+Test the negative edge through the same production notification source.
+In `group_recovery_unrelated_routes_leave_quiet_groups_parked`, wait for
+the owner to consume a stranger's announcement and return to its idle wait,
+then prove that an actual member still reaches a loopback listener.
+Preserve an event's group key through coalescing. A narrow successful turn
+must leave other retries and their deadlines intact. A failed one must not
+hide a previously armed full repair. The control metadata tests cover both
+outcomes and receiver lag.
+When scoping a route wake, follow each destination selected by the sender.
+Test an unrelated device, a real recipient and a shared relay separately.
+A transport retry must leave healthy groups parked and preserve pending work.
 
 Local admission pressure is a deferral, not remote failure or successful
 progress. Preserve learned failures while releasing only the exact reservation;
@@ -984,6 +1517,12 @@ bounded hints, mapped endpoints, cancellation and late reservation retirement.
 Repeated expected background failures should use bounded diagnostic aggregation;
 reporting must neither change retry state nor require an idle reporting timer.
 
+When several tasks share a storage site, count completed work by the
+initiating task and preserve an explicit unknown bucket. Never infer ownership
+from the most expensive call sites. Exercise nested scopes and untracked
+spawns in `node::runtime_work::blocking_result_tests` and check independent
+wait and work totals in `storage::work_summary::tests`.
+
 Idempotent retirement requires an unchanged-value predicate at the SQL owner.
 Setting an indexed status to its current value can dirty pages, even if a later
 cache compares page-write counts correctly. Restrict retirement to active rows;
@@ -1031,7 +1570,7 @@ after cache eviction by counting actual relay requests. See the
 When inventory order differs from dependency order, admit dependencies already
 present in the bounded response before their dependants. Exercise a reversed
 parent/child pair through the admission gate, including inverted signed clocks.
-The [bounded synchronization guide](bounded-sync.md#stored-ranges-and-repair)
+The [bounded synchronization guide](architecture/bounded-sync.md#stored-ranges-and-repair)
 owns the range-page contract and external-parent recovery.
 
 A deferred cursor with no remote continuation still owns local work. Retain it
@@ -1092,12 +1631,27 @@ a cursor is only a replay hint, bound checkpoint frequency while preserving
 fairness across restarts, exact owner fences and retry after checkpoint failure.
 An in-memory cursor must not acknowledge a failed required checkpoint or override
 a newer durable cursor written by another owner.
+Exercise the initial build and incremental update of a paged index separately.
+Measure write commits per input page on both paths. When rows share an identity,
+each replacement decision must observe earlier writes from the same page. The
+[account history regression](../crates/mesh-talk-core/src/node/node_tests.rs)
+checks the commit count after first open and after a batch of new messages.
 
 For page-triggered placement, rotate on actual attempts, including failures.
 Retire unstarted jobs when navigating away, preserving the native operation
 that already owns the slot. The [drive dialog test](../frontend/src/features/chat/drive/DriveDialog.test.ts)
 holds an upload across navigation and checks that a failing first batch
 cannot starve later eligible files.
+
+A failed listing cannot establish an empty collection. Count discovered
+sources separately from returned items. The [Drive network tests](../frontend/src/features/chat/drive/DriveActions.test.ts)
+cover an empty success, failure, watchdog expiry and account replacement.
+Revalidate the same identity on reconnect and drain the retired read before
+admitting a fresh request. When resuming a paged listing, keep the saved
+scroll offset until the anchor is resolved or the reader navigates. A row
+still mounted from the previous listing may disappear during revalidation.
+The prioritized network page regression removes that row across two bounded
+passes and checks the original offset on the same pane.
 
 Observing a completed projection must not manufacture and immediately retire
 durable work on every poll. Qualify quiet reads against the owning source and
@@ -1157,6 +1711,23 @@ a late completion must not cool or release its replacement, including after a
 route changes away and back. Bound retained reservations without evicting active
 or unexpired entries to admit new work. Start failure backoff from completion,
 and distinguish a successful clean protocol step from an unchanged phase name.
+For an immediate decision with no alternate work, test the first poll under
+uncontended admission. Also hold the exact endpoint gate when a cooldown
+already determines the outcome. A speculative dial must defer on its first
+poll without delaying a policy writer or a viable alternate. Recheck after
+any actual wait. A generous wall-clock timeout can hide an extra timer
+wake. Separately exercise the alternate route with a stalled first choice.
+Keep the last completed remote failure separate from reservation deadlines.
+Test that repeated scans, local pressure and cancellation cannot slide a longer
+speculative delay or impose it on protected receive work.
+When a shared retry floor and a longer advisory pause coexist, fill the
+inventory with mixed ages. Verify that reclaiming an expired slot preserves
+longer active pauses when possible, as in
+`historical_churn_reclaims_expired_before_extended_probe_backoff`.
+Also rotate more distinct keys than fit in the active budget. Verify the
+second visit can learn a longer delay and returning dormant keys cannot
+bypass active admission. See
+`historical_rotation_keeps_first_failure_until_extended_pacing_starts`.
 Settled maintenance needs an explicit outcome, distinct from unfinished pages,
 blocked dependencies and failed cleanup. Subscribe before the first pass and
 retire only observations captured before admitted work; changes during that work
@@ -1213,8 +1784,10 @@ identity, current authority and a finite deadline; public invisibility must not
 disable authorized private recovery. A repeated live heartbeat is not new data,
 while expired-to-fresh evidence at the same endpoint is a reconnect. Preserve
 the previous lease deadline and refresh it on unchanged observations too; a
-sampled online boolean alone can miss the intervening expiry. Every semantic
-hash dependency needs a subscribed producer, including policy-only changes.
+sampled online boolean alone can miss the intervening expiry. Count scheduling reader entries
+as well as completed scans. The settled channel custody test checks both on
+unchanged heartbeats. Every semantic hash dependency needs a subscribed
+producer, including policy-only changes.
 The real accept-owner controls in [channel recovery](../crates/mesh-talk-core/src/node/channels.rs)
 cover these edges and metadata progress while actual control I/O remains held.
 Preserve
@@ -1237,13 +1810,44 @@ must not checkpoint a lower watermark. The monotone rotation and failed-write
 regressions in [file consent storage](../crates/mesh-talk-core/src/node/file_consent_store/indexed.rs)
 preserve quiet rotation, restart progress and exact owner fencing.
 
+Scope negative capability evidence to the exchange that produced it. A history
+cooldown must not bypass acknowledgement of a document page. The
+`document_pre_ack_close_preserves_history_and_retries_only_with_session_ready`
+regression in [account document tests](../crates/mesh-talk-core/src/node/account_documents/tests.rs)
+checks two interrupted negotiations, independent history recovery and a signed
+Draft import while the history cooldown is active.
+
+Keep independent retry budgets with their failure owners. In the
+[federation scheduler](../crates/mesh-talk-core/src/bin/mesh-talk-node/federation_runtime.rs),
+`route_failures_do_not_inflate_local_federation_backoff` exercises a failed route,
+local deferrals through an alternate route, the cap and a successful reset.
+
 Retain demand throughout backoff. A future retry deadline makes queued work
 temporarily ineligible; it does not consume that work. Wake the existing scheduler
 at the earliest retained deadline when a worker is available, without relying on
 periodic repair. A queued deadline must not spin while its worker is occupied.
 The `account_history_capacity_backoff_retains_demand_without_periodic_repair`
 regression in [account sync tests](../crates/mesh-talk-core/src/node/account_sync/selection_tests.rs)
-checks real admission contention, retained work and the unchanged backoff.
+checks real admission contention, retained work and the unchanged history backoff.
+When only preferences can transfer on that lane, cover one short local retry,
+sustained pressure and reset on progress with
+`preference_only_admission_has_one_short_retry_until_progress`.
+When a local reservation can consume an entire delivery window, test transient
+and sustained pressure separately. The
+`directory_admission_bounds_inventory_retries_then_preserves_backoff` regression in
+[document sync](../crates/mesh-talk-core/src/node/account_documents/sync.rs)
+holds real authentication capacity, checks the first and repeated deadlines,
+and verifies that the saved page completes after release. Only mandatory group
+inventory gets a second short local admission retry (500 ms after the first
+250 ms delay). Sustained pressure returns to five seconds on the same cursor.
+A wake cannot reset the counter or add a worker.
+
+Distinguish a closed transport before the first inventory header from
+local admission pressure. Exercise a real authenticated Directory request,
+close it before the header and require the same page and digest to survive.
+Verify both recovery and repeated closure with
+`directory_retries_one_headerless_close_before_inventory_cooldown`. Keep the
+mixed-version fallback test and the eight-second sibling delivery bounds.
 
 Keep count, byte, task and concurrency budgets intact. Fair scheduling does not
 guarantee a successful write into a full store, justify eviction of durable intent
@@ -1276,6 +1880,9 @@ checks SQL mutations, committed writes and body reads together.
 When both the scoped queue and its undiscovered commit suffix are empty, check
 the current owner and return through indexed reads. On the next wake, an append
 must enter bounded discovery even when the preceding poll found nothing.
+When source validation spans several pages, exercise changes to scratch
+membership and retirement without a source commit. Assert both the scope
+query count and current membership in the [parent page test](../crates/mesh-talk-core/src/eventlog/repository/selection/preparation.rs).
 Within one operation, traverse a shared bounded source once rather than
 reconstructing its SQL iterator for every candidate peer. Retain only the
 already-bounded candidate metadata; do not collect historical scopes or turn
@@ -1285,6 +1892,30 @@ count real offer/scope queries across multiple peers and retain direct fallback,
 read failure recovery, replica opt-out, membership removal and source rotation.
 
 ### Repeated preparation and finite recovery
+
+Check repeated work at both ends of a continuation. A quiet scheduler can
+still repeat a local scan in the response handler or when dequeuing the
+next page. Count actual work across a batch boundary and inject new input
+to verify recovery. See `group_recovery_continuation_skips_both_local_scans_until_fresh_input`
+in [channel recovery](../crates/mesh-talk-core/src/node/channels.rs).
+
+When bounded retention evicts a body, distinguish it from unseen work while
+the same capacity boundary still excludes it. Exercise repeated inventory,
+then free a slot and prove eligibility returns. Apply visibility before
+offset and page counts. Include a whole hidden page between visible rows.
+See `moments_visible_pages_evictions_and_submission_receipts` in
+[forum tests](../crates/mesh-talk-core/src/node/forum/tests.rs).
+
+Force simultaneous eviction of the heavy owner and optional disk hint when
+testing repeated work. The mailbox regression
+`completed_publication_survives_view_and_checkpoint_eviction` opens a fresh
+authenticated connection after both losses. It checks that a still-qualified
+publication skips history and a changed source resumes selection. A scheduling
+hint must never advance a receive cursor or substitute for custody evidence.
+Exercise mixed capacity as well as complete exhaustion. Alternate two keys
+through the last primary slot, clear the runtime owner and count replay on
+the next authenticated requests. See
+`publication_rotation_uses_spare_reserve_before_replaying_history`.
 
 Compare repeated exact queries with their first preparation too. A metadata-only
 probe cache does not eliminate selection reconstruction in a different request
@@ -1366,6 +1997,8 @@ Keep any bounded sender fingerprint and canonical event in the same transaction;
 recheck the retained original, full identities and required dependency on reuse.
 The [profile publication regression](../crates/mesh-talk-core/src/node/account_profile_io_tests.rs)
 compares actual retained IDs and source revisions across retries and reopen.
+Count avatar signing on the retry path as well. Test matching and conflicting
+bytes at the same revision before reusing a signed projection.
 Measure repeated cryptographic work separately from writes: stable event IDs and
 zero SQL mutations do not prove quiet CPU. A positive intrinsic verification memo
 must bind the complete verification input, including every signature, and be bounded
@@ -1378,7 +2011,13 @@ recovery tests.
 The [announcement owner](../crates/mesh-talk-core/src/discovery/announce.rs) applies
 this rule to complete public proofs, including the account certificate signature.
 A cached intrinsic fact never renews presence, authorizes an account or validates
-a fresh transport challenge. Bound actual retained allocations; oversized inputs,
+a fresh transport challenge. Bind a one-time challenge to its issuing scope
+on consumption as well as on issue. Test two scopes that both admit the same
+device, then a valid request and a replay. The [office custody suite](../services/public-post-office/custody.test.mjs)
+checks the mailbox boundary separately from grant denial. For WebAuthn,
+submit a response for the wrong operation before the intended one. Only the
+matching operation may consume the challenge, before verifying the response.
+Bound actual retained allocations; oversized inputs,
 cache contention and poison preserve the original verification path. Test real
 cryptographic call counts, every changed field and fixed-capacity recovery.
 Apply the same rule to empty selected federation slices: validate session,
@@ -1395,6 +2034,41 @@ payloads alone as unchanged permission. The eight-offer reopen, legacy-marker
 and publication-rollback controls in the
 [consent owner](../crates/mesh-talk-core/src/node/file_consent_store/indexed.rs)
 exercise this boundary.
+A cached SQL statement can still execute on every packet. Measure VM steps
+for repeated unchanged lookups as well as recompilations. In the
+[history validation tests](../crates/mesh-talk-core/src/node/privacy_sync/network.rs),
+exercise independent owner mutations, unavailable tables and recovery
+before relying on a versioned scalar read.
+
+Keep costly permission lookups inside the branch that consumes them.
+The [legacy membership reducer](../crates/mesh-talk-core/src/node/privacy_sync/principal/legacy.rs)
+uses a deferred decision and tests that ordinary rows never request a genesis
+owner proof. Preserve current authorization where required.
+When skipping a run of ordinary headers, the participant still charges every
+rank against both budgets. The repository validates the order before cache
+access and rejects gaps and cutoff crossings. Cover a warm-to-cold transition
+and a membership boundary in the [rank tests](../crates/mesh-talk-core/src/eventlog/repository/order/tests.rs).
+
+For dependent rows, resolve each parent against persisted membership and
+earlier accepted decisions. A prefetched parent may still fail policy. Test
+a missing root, excluded author, narrow edge budget and a full accepted run
+with `participant_network_future_run_obeys_bytes_rows_and_membership_boundary`.
+
+Count view checks at the public operation boundary. Nested preparation can
+reuse an entry check within one synchronous turn only. Preserve observations
+after work and fresh validation after a yield, as covered by
+`range_preparation_reuses_entry_check_and_revalidates_after_work`.
+
+Check for overlapping queries in fallback paths. Once durable hints have
+been checked, restrict the fallback to session progress. Verify repeated
+positive and negative lookups, replacement, and retirement with the
+[mailbox cache tests](../crates/mesh-talk-core/src/node/opaque_receive_cache/checkpoints.rs).
+Always validate the current storage barrier before reusing a sealed mapping.
+When the bucket owner maintains usage counters, compare the final charge
+after eviction with the original charge inside the write transaction. Skip
+only unchanged accounting. Test equal-size replacement, resizing, balanced
+FIFO eviction and rollback of a failed cross-bucket move in the same suite.
+
 Match cache persistence to its actual lifetime. Runtime-only hints should not
 pay durable WAL commits when restart deliberately invalidates their evidence.
 Keep volatile metadata bounded, preserve current-owner checks and prevent cache
@@ -1465,6 +2139,115 @@ on each demand and retain the normal committed-source discovery recovery.
 
 ## R06: Exact authority and stale completions
 
+Separate foreground reconciliation from blocking the visible UI. For desktop
+app lock, only use the unobscured path with loaded, matching settings that
+exclude independent background locking. Hold the native read open in the
+[App tests](../frontend/src/App.test.ts) and [portal scenario](../frontend/e2e/privacy.spec.ts)
+to check focus preservation, protective coverage and failure handling.
+
+When a visible status has a freshness limit, schedule its retirement through
+the owning store even if no new events arrive. Recheck the latest observation
+at expiry and clear the previous identity's state on replacement. The
+[chat tests](../frontend/src/store/chat.test.ts) exercise staggered retries,
+return to idle and account replacement in the same runtime.
+
+Scope an explicit preview request and its decoded content to the same session,
+resource and uninterrupted availability. Require a new click after replacement
+or recovery. The [record preview tests](../frontend/src/features/chat/forwarding/ForwardedRecordPreview.test.ts)
+check the read count as well as dialog visibility.
+
+Retain the initiating feature lease across resource retries. A host guard
+can retire the feature before invoking its commit callback. Recheck inside
+that callback before publishing the staged file. Exercise reactivation at
+publication and disabled access to a single-use link in
+[the Drive loopback test](../crates/mesh-talk-core/src/node/drive/tests.rs)
+(`loopback_lists_only_granted_files_and_rechecks_on_download`).
+
+Clipboard feedback and fallback focus belong to one open surface, one value
+revision and the latest request. Identical text can recur in another message
+or a later reveal. Invalidate success, failure and reset timers on replacement
+or dismissal. Exercise denial after success and late completion after reopening
+in the [recovery key test](../frontend/src/features/recovery/BackupRecoveryKey.test.ts)
+and [phone enrollment fixture](../scripts/e2e-pwa-enrollment.mjs).
+
+Live and cached recipient selection share one admission check. Resolve history,
+route and pending work before replacing the active editor or remembered recipient.
+The [offline selection regression](../scripts/e2e-pwa-enrollment.mjs) checks a
+duplicate click, a failed read and restoration of the controls.
+
+Keep explicit navigation choices authoritative during asynchronous rendering.
+The public language owner in `site/i18n.js` carries the requested URL language
+through reader links while the first dictionary loads. The displayed language
+changes only after validation. Exercise navigation before releasing the response
+with storage blocked, as in the [reader shortcut test](../frontend/e2e/help-website.spec.ts).
+
+A hidden React Activity retains refs and DOM while disconnecting effects.
+During a workspace switch, DesktopWorkspaces must resolve focus by the selected
+destination. A retained pane can still carry its previous active marker during
+layout. The [workspace switching regression](../frontend/e2e/macos-titlebar.spec.ts)
+checks focus and text selection after revisiting Drive and Favorites.
+Use a distinct visit token for work that must end on hide. A boolean that
+becomes true again on return can revive an earlier result. Check the token
+before creating object URLs or continuing native operations. Route native
+drops by visible pane bounds. The [Favorites preview regression](../frontend/e2e/message-favorites.spec.ts)
+releases a pending read after reopening and checks that no URL was created.
+
+A paginated list owns its visible rows. Only an explicit edit decision or
+retirement of the owning runtime should discard an active edit. Preserve the
+original write precondition when a refresh replaces the page. Independently
+remove reader content that loses visibility. The forum regressions in
+[NearbyDialog.test.ts](../frontend/src/features/chat/nearby/NearbyDialog.test.ts)
+exercise both cases.
+
+When a signed projection accompanies an independently valid identity, enforce
+the projection proof at the endpoint that requires it. Exercise removal of
+all projected fields together with their signature. The [phone enrollment
+fixture](../scripts/e2e-pwa-enrollment.mjs) strips the desktop profile and
+checks rejection before restoring the authentic contact list.
+Also sample the list during a refresh. Keep the same view's verified rows
+visible but disabled until the current owner replaces them together.
+Clear them on rejected evidence or view retirement. A stable row count
+after a refresh alone misses transient empty lists during navigation.
+
+Browser permission prompts can outlive their originating session. Before
+attaching a returned media stream, recheck the foreground owner and its
+transport generation. Stop all tracks on a stale result even if the UI
+already closed. The [PWA audio test](../scripts/validation/pwa-live-call.mjs)
+holds a permission result across socket loss and checks both endpoints.
+For a shared socket, distinguish a failed connection from deliberate replacement.
+Only the former schedules reconnect. Check the session and one-use receiver
+again after verification, including the rejection path. The [office socket
+tests](../services/public-post-office/custody.test.mjs) cancel before and after
+acknowledgment and replace a visit during signature verification.
+
+When sibling editors reset with the same session, distinguish their React
+keys by role as well as session identity. The [linked PC settings cases](../frontend/e2e/personal-messages.spec.ts)
+mount both the capture and media check controls, check for duplicate keys
+and verify focus returns to the originating device list button.
+
+When cancellation can overtake asynchronous admission, checking only the
+active slot loses an early cancellation. Have the commit owner remember
+the canceled operation in the same bounded replay set used for admission.
+Release that state with its parent grant. The [native visit tests](../src-tauri/src/linked_input.rs)
+cover both orderings, duplicate cancellation, exhaustion and an unrelated
+active drag. The [controller tests](../frontend/src/store/linkedControl.test.ts)
+check closure before either a successful or rejected reply.
+
+When a grant depends on a live source and a per-session copy, check both
+before committing queued work and before reusing the grant. A missing or
+delayed change notification cannot extend authority. Detach callbacks
+before intentional cleanup and ignore callbacks from a retired copy.
+The [linked viewing tests](../frontend/src/store/linkedView.test.ts) cover
+queued input and replacement visits. The [capture-loss browser case](requirements/remote-control-requirements.md#input-admission-and-verification)
+ends the sending track without an event during a drag.
+
+Separate resource teardown from identifying who ended a visit. A transport
+close can precede an authenticated stop. Release input immediately. The
+prepared host may correct only a retained interruption for the same peer,
+grant and visit. Cover a replacement visit, cleared activity and revocation
+in the linked viewing tests. Check both endpoints in the
+[physical browser fixture](../frontend/e2e/call-media-physical.spec.ts).
+
 Keep the authority of a negotiated account decision independent of the device
 that delivered it. Bind the decision to the exact proposal, make cancellation
 terminal across reordered imports and check the original grant at use. Defer
@@ -1519,6 +2302,10 @@ starting the download. Recheck it before handing bytes to the installer, which
 captures its own commit authority. The [pack manager regression](../frontend/src/components/PackManager.test.ts)
 holds a file read across an account change and verifies both retirement and a
 fresh import.
+When a selected recall needs both the logical ID and aliases, resolve their
+shared binding once. Preserve the requested ID on a miss or foreign scope
+and derive aliases only from a verified bundle. The [file identity tests](../crates/mesh-talk-core/src/node/file_message_identity.rs)
+cover sibling offers and the connection guard count.
 When consolidating repeated database reads, keep reuse inside the current
 synchronous connection owner. Preserve identity/generation error precedence and
 retirement-job integrity before reading capability metadata, and repeat live
@@ -1553,17 +2340,35 @@ languages at minimum width in the [shell audit](../frontend/e2e/ui-audit-shell.s
 collections and give the same frame to `deferredView` for lazy loading. A maximum
 height alone still lets short content move a centered dialog. Reserve space
 before the first read and keep long results scrollable at minimum window size.
+When the opener disappears, give the loading dialog the same scoped focus
+destination as the loaded view. Distinguish explicit cancellation from handing
+off to the loaded view. Hold the import and test Escape before and after loading
+as in [delivery recovery](../frontend/e2e/automatic-delivery.spec.ts).
 Debounce typing independently of opening. Preserve only owner- and query-matched
 rows while refreshing. The [Favorites scenario](../frontend/e2e/message-favorites.spec.ts)
 holds a list invocation at the mock boundary and compares bounds across
 loading, results, empty search and detail. Extend the
 [dialog audit](../frontend/e2e/ui-audit-dialogs.spec.ts) for new collection surfaces.
 
-**Restored focus and hints.** Keep [dialog focus ownership](module-boundaries.md#dialog-focus-ownership)
+Keep a pairing QR and its quiet zone fully visible on first paint and across
+the short-window breakpoint. Check scrollport intersection as well as square
+bounds in the [sidebar pairing regression](../frontend/e2e/audit-fixes.spec.ts).
+
+**Restored focus and hints.** Keep [dialog focus ownership](architecture/module-boundaries.md#dialog-focus-ownership)
 separate from hint activation. In the [dialog tests](../frontend/src/components/ui/dialog.test.ts),
 exercise deferred close with the real trigger and assert both restored focus
 and a closed tooltip. In the [shell audit](../frontend/e2e/ui-audit-shell.spec.ts),
 verify that subsequent hover and keyboard navigation still disclose the hint.
+For native phone dialogs, a tap can leave focus on the document body.
+Focus the actual trigger without scrolling before opening the dialog. Test
+touch and keyboard separately, including browser Back, in the
+[phone enrollment scenario](../scripts/e2e-pwa-enrollment.mjs).
+
+**macOS overlay controls.** Keep interactive targets clear of both the native
+window buttons and the top resize border. The [titlebar regression](../frontend/e2e/macos-titlebar.spec.ts)
+checks the four-point inset and target edges. A DOM hit can still land on
+AppKit's window frame. Check native hit testing separately from DOM geometry
+and report physical dragging separately from drag-region attributes.
 
 <a id="desktop-choice-rows"></a>
 **Desktop choice rows.** Popovers can autofocus a checked radio even when a
@@ -1571,9 +2376,30 @@ pointer opens the menu. A label-level `focus-within` ring then frames the entire
 description. Keep the label clickable and flat. Use the radio or checkmark for
 selection, subtle hover feedback and a visible `:focus-visible` indicator on
 the control itself. Preserve forced colors and native keyboard behavior.
+WebKit can activate a label without focusing the radio. Use the shared Radio
+control so the next arrow key stays in that group, including when the engine
+retains pointer modality. Check focus immediately after the label click.
 In the [composer browser test](../frontend/e2e/composer-layout.spec.ts), check
 computed row borders, shadows and outlines on open, after a label click and
 after arrow navigation. Check focus on the control and Escape restoration too.
+Check the trigger as well as the options. Native select focus can draw an
+outline on automatic focus or after Escape, even when option rows are flat.
+The shared AppSelect and popover styles use a visible fill in normal colors.
+Verify computed outline and shadow on open, Tab and focus restoration in
+the workspace navigation check below.
+When an opening menu focuses a control with a tooltip, suppress automatic
+tooltip activation during focus restoration. Check that one Escape dismisses
+the menu and returns focus without closing the underlying workspace. See the
+[workspace navigation check](../frontend/e2e/ui-audit-shell.spec.ts).
+After an asynchronous retry or reset, verify both keyboard focus and visibility
+inside the scrollable panel. A focused control can remain clipped when focus
+restoration suppresses scrolling. The [minimum window test](../frontend/e2e/minimum-window.spec.ts)
+checks the translation target and service at 760 × 520 with a 20 px root font.
+
+A parked workspace can briefly reconnect an old control before a local read
+recreates it. Restore a stable row key and input range after the read, only
+while the pane still owns focus. The [Forum browser test](../frontend/e2e/nearby-posts.spec.ts)
+checks the search selection after returning from Chat and the separator on collapse.
 
 When multiple buttons open the same choices, anchor the popover to the button
 that opened it. A hidden toolbar trigger has no layout box. The
@@ -1595,16 +2421,30 @@ an unchanged result. Exercise reversed responses and runtime replacement in
 
 A closing popup's delayed cleanup can outlive a newer popup's focus ownership.
 Default restoration may act only while focus is neutral or still belongs to the
-closing content. Reuse the [shared focus owner](module-boundaries.md#dialog-focus-ownership)
+closing content. Reuse the [shared focus owner](architecture/module-boundaries.md#dialog-focus-ownership)
 for dialogs and context menus; preserve consumer cancellation and ordinary trigger
 restoration. The real Radix controls hold old unmount cleanup until a newer
 popover owns focus, then require that popover and its action to remain usable.
+
+When adding a new message body, check every projection that copies selected
+history. Reject an unsupported body before projecting it into empty fields.
+Exercise mixed selections at the canonical source and renderer, as in
+`typed_record_is_never_projected_as_empty_favorite_or_forward` and the
+[Favorites selection tests](../frontend/src/features/chat/favorites/selection.test.ts).
+
+For media that crosses a message size boundary, verify retained bytes and
+rendered geometry separately. Use a source larger than one frame, compare
+recipient bytes to the original and measure the decoded image and its bounds
+before and after zoom. The [forwarding owner](features/message-forwarding.md#merged-record-format)
+pairs `forwarding_to_group_delivers_ordered_text_and_independent_merged_file`
+with `frontend/e2e/forwarding.spec.ts`. Include multi-megabyte input in parser
+tests so validation itself cannot exhaust the call stack.
 
 A routing or capability preview must not become a second admission owner. When
 the canonical reader reports a typed stale projection, preserve its existing
 bounded preparation path before deciding authorization. Any cached local candidate
 still needs full identity and current authority checks at the real commit seam.
-The [forwarding owner](message-forwarding.md#source-admission-and-lifecycle) tests a
+The [forwarding owner](features/message-forwarding.md#source-admission-and-lifecycle) tests a
 signed rename that needs preparation, plus dissolution and same-user/different-key
 controls that must never produce a message or send receipt.
 
@@ -1638,7 +2478,7 @@ newer valid state.
 Scope presentation readiness and failure flags to the resource that produced
 them, too. A component-wide decode failure can suppress a replacement image,
 and a retired load callback can publish stale geometry. The
-[inline media owner](module-boundaries.md#inline-media-presentation) binds both
+[inline media owner](architecture/module-boundaries.md#inline-media-presentation) binds both
 outcomes to the current URL and session; the replacement-source and retired-load
 regressions in [MediaPreview tests](../frontend/src/features/chat/MediaPreview.test.ts)
 exercise recovery and rejection of stale callbacks. A failed derivative
@@ -1648,7 +2488,7 @@ poster, opens the player, dispatches a real player error and retries.
 **Evidence:** pause at the real commit seam; replace the session with the same
 owner, change the relevant policy revision, or remove the source; then resume.
 Assert no stale mutation or plaintext publication, plus a valid positive path.
-The [desktop session owner](module-boundaries.md#2-feature-owners-and-shared-decisions)
+The [desktop session owner](architecture/module-boundaries.md#2-feature-owners-and-shared-decisions)
 and [runtime admission](../src-tauri/src/runtime_admission.rs) define the shared seam.
 
 Bind host-relative directory hints to the authenticated socket. Test a direct
@@ -1673,6 +2513,11 @@ remain unknown; reconcile or retry according to the owning idempotency contract.
 Process a late definite refusal without fabricating a protocol terminal state.
 Do not turn failed readback into an empty successful save or resend an accepted
 message because optional roster, preview or notification work failed.
+For browser device enrollment, read the committed identity back through the
+same path used after restart before enabling pairing. A readable public key
+alone cannot establish that its signing and exchange keys survived storage.
+The [enrollment regression](../scripts/e2e-pwa-enrollment.mjs) reloads a device
+with a missing private key and verifies that pairing stays unavailable.
 Claim local submission ownership synchronously before starting asynchronous
 work. A React state update can render the busy indicator after a second input
 has already arrived. The [composer screenshot regression](../frontend/src/features/chat/ComposerScreenshot.test.ts)
@@ -1760,9 +2605,20 @@ separate cases. Switch sessions during the wait. Assert bounded UI observation,
 no overlapping mutation and correct late settlement. See
 [group operation tests](../frontend/src/store/accountGroupOperations.test.ts),
 [outgoing intent tests](../frontend/src/store/outgoingIntent.test.ts) and
-[coordinated state owners](module-boundaries.md#coordinated-state-owners).
+[coordinated state owners](architecture/module-boundaries.md#coordinated-state-owners).
 
 ## R08: Durable state and failure semantics
+
+When a storage rejection controls a client's next action, preserve its
+typed meaning at the responding boundary. The native browser-office adapter
+maps relay pressure to the [custody quota response](network/post-office-federation.md#browser-access-and-public-post-office).
+Cover the mapping and the storage decision separately. Verify that valid
+growth receives no receipt under pressure and that a duplicate retains its
+previous receipt while the event remains eligible. A normal return from a
+storage transaction can commit even when the response reports rejection.
+Defer dependent writes until admission succeeds. In the public office quota
+test, query bridge inventory after a rejected phone deposit to verify that
+the transaction published no new route.
 
 Separate refresh failure from loss of already published content. The
 [history owner](../frontend/src/store/conversationHistory.ts) retries only
@@ -1782,7 +2638,18 @@ destination write or an existing user export remains separate evidence.
 The [attachment export regression](../crates/mesh-talk-core/src/node/files.rs)
 checks the corrupt-cache recovery and the preserved destination.
 
+A saved chat or an empty inbox does not establish who sent the first encrypted
+message. Derive the initial ratchet direction from actual message progress.
+Authenticate a first inbound event before persisting its receiver state.
+Never reset an active session after a decryption failure. Exercise first contact
+with the second device offline and verify reply and reload in the
+[paired profile regression](../scripts/validation/pwa-phone-pair.mjs).
+
 ### Reset creation intent together
+
+Filtering recipient choices must preserve the selected identity. Keep unset
+and explicit bearer access distinct through submission. See the nonmatching
+link search regression in [DriveActions.test.ts](../frontend/src/features/chat/drive/DriveActions.test.ts).
 
 A creation form owns its audience, title and retention choice together.
 Cancel or restore all three as a unit. Recheck the selected accounts before
@@ -1797,11 +2664,49 @@ acknowledgement and one read from a fresh WebView. Ask what the user would lose,
 what private content could become visible, or what work would repeat if the
 renderer disappeared immediately after reporting success.
 
+Apply nested settings patches to the latest acknowledged fields under the
+native writer. Migration defaults belong to legacy reads. Omitted choices
+in a patch must keep their current values, particularly sharing permissions.
+Exercise disabling, reloading and partially re-enabling through the same
+patch path as the UI. See `optional_features_are_local_and_drive_sharing_stays_paused`
+in [desktop settings](../src-tauri/src/settings.rs).
+
 | What the value represents | Where it belongs | Review question |
 | --- | --- | --- |
 | A user decision, user-created content, installed asset, or progress needed to resume work | The existing Rust domain owner or native profile store, accessed through scoped IPC | Can the native owner restore the action and its dependent data with browser storage empty and account sync disabled? |
 | A disposable copy, such as a refetchable catalog or thumbnail | A bounded renderer cache when caching has a concrete benefit | Which source rebuilds it, how is a stale copy invalidated, and is eviction safe for privacy and correctness? |
 | A temporary interaction, such as an open menu, selection, or current hover | Component or session memory by default | At what point should it reset? If the user expects it back after restart, reassess its lifetime and owner. |
+
+The standalone phone PWA has no native profile IPC. Its local encrypted
+IndexedDB records belong to that installation. Compare a draft revision
+inside the same transaction that consumes it. A stale window must never
+delete a newer edit. If a final draft write fails but enqueue succeeds,
+retire the superseded revision in the enqueue transaction. Invalidate lifecycle
+flushes queued behind that commit for the same edit. Verify a clean
+relaunch and a competing edit. Treat a paused submission separately from
+inbox eligibility. Test a new inbound message before tapping Retry and
+check the original outbox ID and recipient count. For reload tests, wait for the exact committed value
+or anchor and offset. A prior record may already exist. Check the restored
+UI and a second writer in `scripts/e2e-pwa-enrollment.mjs`. When a preview
+changes under an active search, verify both row visibility and the empty
+state after an external create, edit and deletion. Reconstruct
+retry eligibility from the durable queue including any explicit pause.
+Save the send intent before any route probe. Only an unattempted intent
+can switch to its authorized backup. Freeze the desktop route before sending,
+or atomically replace the pending entry with its office envelope and ratchet
+checkpoint. Exercise page loss during route selection as well as response loss.
+A recent-message display window can evict pending rows. Test a hidden
+queued item, a denied submission and a forged response across reloads.
+
+For an offline app shell, a matching cache key or HTTP success does not establish a consistent
+release. The site builder records each asset digest before publication.
+The service worker validates the complete candidate cache before activation
+and preserves the active cache on failure. Exercise a stale asset served
+with HTTP 200 and recovery on the next load in
+`scripts/e2e-pwa-enrollment.mjs`. Never clear device keys to repair the shell.
+Keep the recovery entry and its dependencies outside the failing cache.
+Test a damaged boot module while the worker is still active, a cache miss
+during rollout and an offline return with the original draft and identity.
 
 Choose the scope separately from durability. A “hide on this device” decision
 survives restart in the matching native profile and stays on that device. Use
@@ -1832,6 +2737,30 @@ contract when its behavior changes. See the
 [desktop storage decision](decisions.md#keep-recoverable-desktop-business-state-in-its-native-profile).
 
 ### Stored data compatibility and recovery
+
+Keep unfinished replication independent of the visible history window.
+Transfer ownership from the delivery queue in the same transaction that
+commits the verified receipt. Retire each copy only after its destination
+confirms import. Exercise eviction, restart and a lost acknowledgement in
+the [phone](../scripts/validation/pwa-phone-pair.mjs) and
+[office](../scripts/validation/pwa-native-office-fixture.mjs) fixtures.
+Exercise failures both before and after custody. A verified contact receipt
+can wake the computer mailbox writer after commit. Replay only the matching
+checkpoint, without resending to the contact or acquiring the submission
+lock while holding the conversation lock.
+
+When one stream carries independently encrypted event kinds, verify the
+envelope before dispatch. Advance the shared cursor for authenticated controls
+without consuming a chat key or generating a message receipt. Exercise a
+control before the first encrypted text, a forged signature, an out-of-order
+delivery and a reload in the [phone pair fixture](../scripts/validation/pwa-phone-pair.mjs).
+
+When delivery ownership changes, exercise the old pending queue through
+acceptance, restart and the next send on the original transport. A successful
+handoff does not publish an event to the original author's log. Verify that
+the next event has resolvable parents and that the recipient sees each message
+once. The HTTP-only upgrade case in `scripts/e2e-pwa-enrollment.mjs` covers
+this boundary with the native office enabled.
 
 Treat positional bincode fields and enum discriminants as persisted identifiers,
 including nested records. A default on an inserted field cannot recover an
@@ -1913,6 +2842,10 @@ During a storage migration, an existing destination takes precedence on retry.
 Finish attributable source cleanup even when publication succeeded before a
 lost reply. The [message concealment tests](../frontend/src/store/messageConcealment.test.ts)
 cover interrupted cleanup, owner retirement and a later removal at the destination.
+Render new body types inside the same concealment branch as ordinary text.
+The [bubble visibility regression](../frontend/src/features/chat/MessageBubble.visibility.test.ts)
+checks that hiding removes the trigger and ends a temporary view even when
+its contents are mounted in a dialog portal.
 
 Retire successfully handled controls from derived receive work, including controls
 encoded as ordinary Message events. Define recovery across effect and scheduling
@@ -1958,6 +2891,12 @@ erasure or unknown/corrupt classification. The
 check unchanged dependent file exports and retained manifest/proof/ancestor facts,
 own-view rejection, classifier rollback/retry, corrupt or missing metadata, and
 logical parent retirement before physical deletion.
+For bounded maintenance, persist the cursor and its protected rows together
+at the transaction boundary. Intermediate progress may stay local only
+while the same transaction owns both the source snapshot and staged rows.
+Fail the final cursor save, verify rollback and retry the same page as in
+`profile_scan_checkpoints_once_per_bounded_run`.
+
 An ordinary active participant view must exclude physical Profile compaction
 before capturing its finite cut, including preparation turns that yield before
 the response is sent. Reuse the existing count-only compaction lease; release it
@@ -1970,6 +2909,14 @@ loopback regression covers the real serving path; the participant incremental
 active preparation, idle release, stale checkout and abandoned-view cleanup.
 Privacy and destructive authority changes must still reject an active view.
 
+For a candidate selected by scope, separate the captured source cutoff from
+the live checkout decision. Avoid computing a fresh stamp on release when
+checkout discards it. Keep the release validation and test that the next
+checkout observes live authority even on a hit. Count actual read guards
+separately from optional fingerprints. Change privacy while parked and
+require rejection before any continuation is returned. See the participant range
+regression `range_partial_preparation_survives_reconnection`.
+
 Version the private hash domain when a persisted derived fingerprint changes
 meaning, even if its serialized fields and wire layout remain identical. Changing
 from a full destructive counter to a classified counter can otherwise let an old
@@ -1979,6 +2926,19 @@ The participant network
 regression reconstructs the exact legacy serializer and exercises that collision
 through actual compaction and parent retirement. Invalidate only the obsolete
 completion qualification; preserve compatible receive cursors and pending work.
+
+When maintenance invalidates a global cursor, check whether independently
+verified facts would be downloaded and written again. Scope reuse to the exact
+transaction owner and test a real deletion between two cleanups. The
+`incremental_receive_exact_consent_mapping_survives_reopen` and
+`incremental_receive_processed_profile_transport_mapping_survives_fresh_operation_and_reopen`
+tests check relay body reads and forced recovery across that boundary.
+
+After a completion owner reclaims temporary bytes, replay the original input
+through the transport boundary. Verify that completed output stays available
+without resurrecting the transient input. Then remove the output in the fixture
+and check recovery after rewind. See
+`incremental_receive_completed_media_replay_keeps_repair_epoch_and_restores_missing_bytes`.
 
 Keep presentation availability separate from transport availability. A local
 managed copy can satisfy UI progress/export after signed ciphertext is reclaimed,
@@ -2053,6 +3013,12 @@ progress; semantic evidence must never enter HAVE or custody. The
 [incremental receive regressions](../crates/mesh-talk-core/src/node/opaque_relay/incremental_receive_tests.rs)
 retain the actual checkpoint through reopen instead of deleting it before testing.
 
+A bounded queue may share a global discovery result within one retry pass.
+Keep independent per-item authorization and observation of later commits.
+Exercise an empty tail across multiple items, a full page followed by more
+work and a cursor rewind in `receive_discovery_rechecks_new_commits_rewinds_and_full_pages`
+and `receive_discovery_empty_tail_is_shared_by_eight_conversations`.
+
 Keep retry scheduling distinct from durable progress. A bounded volatile order
 may replace repeated ticket writes, but must reconcile current pending rows,
 retain oversized attempts and publish only after the database operation succeeds.
@@ -2087,6 +3053,13 @@ selection preparation/retirement, transport checkpoint advancement, actual
 authority invalidation and rollback. Optional transport hints have their own
 closed table set; they cannot acquire selection or business-write authority.
 
+Selected reaction queries follow the same rule with a separate six-table
+allowlist. Check account ownership inside both the read and write guards and
+repeat lookup after moving from a read miss to a write. Exercise the warmed
+cursor, a real removal and trigger rejection with
+`reaction_query_writes_stay_local_and_real_appends_wake_receivers` and
+`reaction_query_guard_rejects_cached_and_indirect_source_writes`.
+
 A directed lookup must select its target before hydrating every cached peer or
 consulting unrelated group authority. Preserve live-roster precedence and the
 existing cached-route order; recheck the selected target's policy and keep dial
@@ -2096,6 +3069,10 @@ regressions hold unrelated owners to check lookup isolation, then verify target
 revocation, cached ordering and missing results.
 Progress in one mailbox must not invalidate every settled consent offer merely
 because both happen to share the same encrypted database.
+A full cached page proves only its own range. Test an overlapping cursor
+and one at the last returned row before reusing a cached prefix. The
+[file book regression](../crates/mesh-talk-core/src/node/filebook/indexed.rs)
+also checks invalidation after removal.
 
 Treat derived-index cache retirement as a storage mutation when its destructor
 marks/deletes SQL rows. Fully version-qualified plans must not expire only because
@@ -2124,7 +3101,7 @@ exercise this boundary.
 retry with the same identity, and restart using retained data. Verify acknowledged
 state survives, stale cleanup cannot delete a newer write, and partial outcomes
 are reported honestly. See [development conventions](../specifications/development_conventions.md)
-and the feature-specific owners in [module ownership](module-boundaries.md).
+and the feature-specific owners in [module ownership](architecture/module-boundaries.md).
 
 For policies that depend on whether something has **ever** happened, current
 cardinality is insufficient. Clearing or pruning history must not convert a
@@ -2132,7 +3109,10 @@ previously established conversation into a never-used contact. The transcript
 conversation index owns the sticky historical fact; automatic contact expiry in
 `src-tauri/src/contact_policy/expiry.rs` uses its existence rather than message
 counts or decrypted previews. `ever_history_metadata_survives_clear_for_sent_received_and_files`
-qualifies the sent, received and file-card boundaries. Completed expiry remains
+qualifies the sent, received and file-card boundaries. When reusing a batch
+statement, bind unused positions to NULL and probe the live index each time.
+`ever_history_batches_reuse_plans_without_reusing_keys_or_answers` alternates
+full and partial batches and checks that a prior miss changes after a write. Completed expiry remains
 settled across wall-clock rollback and restart; `expiry_remains_consumed_after_clock_rollback_and_restart`
 qualifies its durable marker independently of the original deadline. A failed index or clock
 read must preserve presentation rather than authorizing expiry.
@@ -2144,11 +3124,85 @@ recursive traversal, decode work, fanout or task creation; a file path crosses i
 allowed namespace; a convenient new IPC endpoint bypasses the existing admission
 or authorization owner.
 
+Check a bounded reader's overflow sentinel before discarding ineligible rows.
+Filtering a truncated prefix cannot establish that the full result is valid.
+The [marketplace tests](../src-tauri/src/marketplace.rs) cover a discarded DNS
+answer at the limit and an extra answer beyond it.
+
+Count packed progress only within the active object's declared layout.
+The attachment reader must ignore padding and trailing bytes, treat missing
+bytes as gaps and reserve terminal progress for verified publication. Exercise
+a partial last byte and a full unpublished checkpoint in
+`raw_progress_ignores_padding_and_waits_for_publication`.
+
+When a paged reader consults a second index, count the secondary lookups
+across a full page and a short tail. The attachment selector checks 257
+missing manifests in nine media index reads. Keep filesystem checks outside
+the database guard and exercise stale and ambiguous locators in
+`indexed_media_presence_checks_files_and_falls_back_for_ambiguous_names`.
+Separate completed migration from integrity repair. An independent change
+in a projection may fill a missing mapping. After a complete scan proves
+every source row has a superseding head, keep the repair deadline and stop
+restarting migration for that projection. Never use migration coverage as
+live delivery evidence. Exercise later history arrival and changed journal
+inputs in `migrated_custody_ignores_projection_churn_but_repairs_and_follows_missing_history`.
+During private replay, derive projections from the verified body before
+dropping it and defer whole-set digests until the last row. Verify that a
+missing history floor still stops startup and a live read sees subsequent
+damage. See `personal_reopen_reads_once_and_preserves_the_archive_cut` and
+`indexed_document_open_batches_locators_and_rechecks_live_bytes`.
+
+When a decision needs both valid rows and evidence that none were unreadable,
+derive both from one guarded traversal before filtering. Count durable body
+reads independently of cache hits and decode counts, as in
+`group_control_repeated_access_reuses_intrinsic_validation`.
+
+For filtered ordered scans, distinguish examined rows from acknowledged work.
+Test an excluded first row, eviction, append and later eligibility of the gap.
+The publication owner must avoid repeating acknowledged rows without losing
+the newly eligible row, as in
+`sparse_history_publication_reuses_only_acknowledged_selections`.
+
+For repeated ordered scans, test a second and third sweep at capacity,
+capacity plus one and a larger working set. An entry bound alone can hide
+a complete miss cycle. For direct mapping, include distinct IDs that
+share a slot, verify full identity after growth and compare against an
+independent result, as in
+`sql_range_reuses_singletons_past_the_first_byte_and_releases_scratch`.
+Check useful reuse alongside invalidation and expiry,
+as in `quiet_consent_repeated_scans_keep_confirmations_without_extending_expiry`
+in the incremental mailbox control owner. For batched SQL, count both
+preflight calls and distinct keys when alternating owners exceed capacity
+by one page, as in `retained_hint_rotation_keeps_alternating_mailboxes_warm` in
+the opaque receive cache.
+
+When reusing a paginated observation, require one valid domain revision
+from the first through the terminal page. A resumed suffix alone cannot
+establish coverage. Test mixed revisions, incomplete markers, failed pages
+and consent changes as in the
+[linked receipt tests](../frontend/src/lib/linkedReadReceipts.test.ts).
+
 Validate at the owning trust boundary before allocation and side effects, using
 existing frame, file, count, depth and byte limits. Preserve exact account/device
 bindings and path/consent checks. Display metadata and frontend validation are
 not authorization. Bound queues and retained retry state as well as active work;
 do not remove backpressure to make a benchmark look faster.
+
+An in-flight operation limit and an outbound transport queue are separate
+bounds. Where the transport exposes queued bytes, check the next encoded frame
+before enqueueing it, including notifications and heartbeats. Retire a saturated
+connection and let the existing reconnect path reconcile committed work. The
+[Node office custody suite](../services/public-post-office/custody.test.mjs)
+checks the queue boundary and continued operation of a healthy connection.
+When a native notification can preserve access, validate its identifier,
+payload size and complete typed value before accepting it. The
+[Windows display fixture](../src-tauri/windows/LinkedInputTests.c) sends
+an unknown state with the same low byte as the allowed state, a short
+payload and a different setting identifier through the observer window.
+
+Enforce a cache budget when a result is published or its active exemption ends.
+The [history cache regressions](../frontend/src/store/conversationHistory.test.ts)
+exercise a delayed page and the last active page becoming inactive.
 
 When distributing temporary media keys, check which recorded envelopes
 become readable if a long-term device key leaks later. Expiry limits delivery
@@ -2181,6 +3235,13 @@ alone does not prove compilation reuse. When the caller already knows the event
 scope, check exact membership through the existing covering index while retaining
 the surrounding custody and expiry checks. The indexed plan and warmed statement
 regressions cover session-scoped and ordinary post-office reads.
+For ordered exact lookups, test a missing key and a continuation with cold
+and skewed statistics. A namespace-only range can scan every unrelated name
+without incrementing SQLite's full-scan counter. Bound VM steps and sorts as
+in `exact_file_page_seeks_past_unrelated_names_without_statistics`. For commit
+cursors, interleave a sparse conversation with a busy one. Test a cutoff
+inside the gap, the next matching record and an exhausted tail, as in
+`sparse_order_seeks_skip_unrelated_commits_before_and_after_analyze`.
 
 An idempotent update can still allocate an entire collection before returning
 unchanged. Perform borrowed no-op, identity and capacity checks before copying;
@@ -2459,6 +3520,16 @@ and actual export cursor before entering a write guard. The
 checks zero `RePrepare` for both upload and direct-network consumers, alongside
 zero commits/body reads and rejection after authority changes. A no-op SQL UPDATE
 is insufficient when installing its guard invalidates unrelated read plans.
+Count connection acquisitions even when all SQL lookups hit revision caches.
+The same regression requires 32 reads for 32 ready history validations.
+Release preparation and file locks before taking the log and database guards.
+Repeat validation after each network wait, including successful custody probes.
+
+For paged publication, exercise the next append after cancellation, resume
+and eviction. A continuation cursor may advance correctly while losing
+evidence that all earlier ranks were acknowledged. Count actual custody
+requests after reopening the completed checkpoint, as in
+`interrupted_publication_keeps_contiguous_dispatch_across_append`.
 
 Reuse compiled static SQL through the existing bounded connection cache rather
 than caching authorization results. Every execution must still bind the current
@@ -2485,6 +3556,11 @@ past the guard or across an await. The post-office
 `network_validation_reads_arrival_once_without_weakening_current_checks`
 regression counts actual SQL executions for absent and populated mailboxes and
 checks current source failure/recovery and changed-arrival invalidation.
+For file consent, the publication owner reads the signed body and action marker
+together under one database guard. Only a matching marker makes a sequence
+authoritative. A missing sequence under that marker must fail closed. Keep
+`consent_publication_reads_each_offer_once_and_rejects_missing_action` with the
+legacy-marker and stale-policy tests.
 
 Suppress unchanged producers before entering those verified reads. A publication
 gate must cover every effective input owner, retain the selected pre-work stamp
@@ -2512,6 +3588,10 @@ count actual EventRepository body fetches/decodes for real committed Text and Fi
 results as well as document reads and signatures; a Rename-only fixture or a
 document-store counter cannot detect repeated event preparation. They also cover
 changed inputs, File retirement, expiry, repair and replacement.
+Measure connection entries separately from body reads. For a bounded
+metadata page, vary each key independently and check missing positions
+so a batched lookup cannot transfer another row's suppression decision.
+See `settled_publication_batches_file_inputs_and_rechecks_each_key`.
 Explicit document reads continue to authenticate durable bytes; this scheduling
 qualification never serves a payload or grants permission.
 
@@ -2545,10 +3625,79 @@ retain the exact setup task and wake tokens for assertions, outside panic output
 
 ### Failure injection and observable outcomes
 
+For independent fanout, hold one authenticated request open until a different
+recipient's durable result is observable. Also cut the first connection and
+check the other recipient's exact payload. An aggregate success or an empty
+queue cannot establish either property. See the small-group relay tests
+under `node::serving::custody_notification_tests::live_channel_relay_`.
+For overlapping sends, stop after a burst and require the last payload
+without another write to wake recovery. Sample each send's custody result
+when its publication ends, even if arrival came first. Exercise cancellation,
+overflow and unrelated recipients in
+`node::channels::fanout_tests::live_channel_relay_`.
+
+For linked profiles, subscribe before sending and check the receiving store
+for the target revision after each wake, within one deadline. A sender's
+best-effort flush cannot prove receiver projection. The [loopback test](../crates/mesh-talk-core/src/node/node_tests.rs)
+`account_profile_linked_device_pair_preserves_metadata_and_requires_card_parent`
+also checks the full signed card and rejects a child without its parent.
+
+When a fixture retires an authenticated probe, distinguish cancellation before
+the first frame byte from a truncated header or payload. Only accept a platform
+abort or reset when the frame reader preserves that distinction. Reject
+wrapped partial-frame errors even when their cause is a permitted raw OS error. Keep normal request
+errors fatal and require a subsequent valid request. The [policy fixture](../crates/mesh-talk-core/src/node/account_sync/selection_tests.rs)
+covers both boundaries in `policy_fixture_` tests.
+
+For a cold handshake expected to carry a signed row, establish the source
+row before launching background exchanges and verify its absence at the
+requester. The [file fixture](../crates/mesh-talk-core/src/node/account_group/tests/files.rs)
+checks the imported role independently of reverse File capability negotiation.
+A failed comparison can retire forward support after role import. Recheck it
+under the reverse hold and request one real pull if missing, within the same
+cold budget. Start requester Wake after the reverse Control page retires
+and before submitting the file. Keep both
+history workers live and retain simultaneous startup in ordinary roundtrips.
+The [reference-only legacy leave](../crates/mesh-talk-core/src/node/account_group/tests/legacy_leave_reference.rs)
+requires current support on both devices before admission. A signed role
+on the requester alone cannot prove the executor has negotiated the reverse
+operation. Keep the original commit deadline and verify the signed leave.
+For [ordered reference forwarding](../crates/mesh-talk-core/src/node/forwarding/tests.rs),
+verify Text and File support in both directions before blocking document
+reads on both peers. Preserve the first-leg-only publication check and
+require committed receipts for every leg after releasing the gate.
+Attach all participating listeners to their runtimes before starting outbound
+work. Observe both directions separately, including the cold state.
+
 For a synchronous notification shared by independent consumers, inject a failing
 listener before a healthy one. The [invalidation tests](../frontend/src/lib/events.test.ts)
 check delivery order and publisher progress; the [activation tests](../frontend/src/lib/recoveryRefresh.test.ts)
 also check the next scheduled wake.
+
+Cross-app selection must preserve the original input owner across the switch
+to a helper panel. Revalidate the source and selection before dispatch, reject
+stale replacements and retain a manual copy path. Check actual panel bounds
+against the editor after resizing. Test short text in a wide field, a scrolled
+end marker and a provider returning editor bounds for a single character.
+Exercise delayed selection publication, shortcut delivery through the menu,
+and cancellation during a passive read. Reserve clipboard exclusion for explicit
+actions. A delayed observation must not suppress a newer user gesture.
+For applications that draw their own highlight, test a missing accessible
+selection and clipboard writes on either side of the key notification.
+Keep showing a local action separate from granting access to inferred text.
+Test that clicking starts only one translation and that dismissing the panel
+during capture prevents late reads from submitting text.
+Keep floating controls separate from their source coordinates. Test
+overlapping windows, late arrivals, display edges and superseded placement
+results without moving the click target while the pointer is pressed.
+Do not treat the editor's trailing edge as the text endpoint. The [composer selection tests](../frontend/src/features/chat/ComposerSelectionAction.test.ts)
+exercise cancellation and stale results. Native acceptance also requires a
+real external editor, denied access and confirmation of the resulting text.
+
+A terminal highlight alone cannot authorize editing. Revalidate the prompt,
+window and caret before a destructive key. Require the expected echoed text
+before the next write. Test delayed echoes, changed clipboard ownership and
+stale focus with intercepted key pairs. Never retry an unconfirmed write.
 
 Native key injection needs an observed matching press and release before another
 key-dependent action. A helper exit or rendered frame does not establish release;
@@ -2625,12 +3774,27 @@ absence of a duplicate producer and preservation of signed-control recovery.
 
 Emit independently captured diagnostics before acquiring optional supplemental
 owners. A busy lock is not corruption, and failure to read a repository page
-must not discard already captured counters. Keep diagnostic hooks opt-in, bounded
-and free of authority changes. For async work, distinguish future construction
+must not discard already captured counters. Keep detailed tracing opt-in. Bound default
+[desktop work summaries](ARCHITECTURE.md#operational-logging-and-diagnostic-exports)
+and keep all observations free of authority changes. For async work, distinguish future construction
 from actual first poll; a dropped unpolled future did no business work. The
 [work-observation controls](../crates/mesh-talk-core/src/node/work_observation.rs)
 exercise held-owner reporting, disabled hooks, cancellation and bounded static
 call-site counts without adding a background task or reporting timer.
+
+Preserve a scheduler's termination reason across observation boundaries.
+A progressing mailbox turn that reaches its fairness limit must retry without
+claiming quietness or a fault. Keep earlier lookup errors visible. Exercise
+both deadline causes with `stalled_peer_and_busy_local_turn_expire_separately`
+and verify the watched result with
+`fairness_yield_interrupts_watch_without_masking_prior_errors`.
+
+Before using a platform counter to make scheduling decisions, verify its
+unit against an independent OS reading for the same PID and interval.
+The [desktop process reader](../src-tauri/src/diagnostics/process_resources.rs)
+owns clock conversion. Exercise non-unit ratios and unavailable counters
+with `cpu_time_respects_host_clock_units` and
+`missing_or_reset_counters_are_not_zero`.
 
 For browser compatibility changes, inspect the actual embedded engine's feature
 support and resolved production CSS. A JavaScript target or installed browser
@@ -2672,7 +3836,10 @@ original read, then releases it only after B's validated prefix and A's exact
 protected resume exist. The same owned sender must receive its actual WakeAck
 after release. Establish its authenticated receiving boundary before arming the
 natural read, so preparation does not wait on transport admission while that
-exact read must remain live. Keep all production hosts, page/terminal assertions
+exact read must remain live. Give the original and resumed reads independent
+server gates. Release the original responder when the scheduler has joined
+its cancelled child, while keeping the protected resume held. Keep all
+production hosts, page/terminal assertions
 and deadlines;
 a queued-frame observation is neither a committed Wake nor permission to skip work.
 Request dispatch time does not identify the source snapshot it will read. A protected
@@ -2691,7 +3858,8 @@ and [cheap CI policy regressions](../scripts/diagnostics/ci-latency.test.mjs)
 protect this boundary; actual compiler fixtures still exercise native behavior.
 For scanner false positives, validate the exact path/value combination with the
 real pinned scanner and retain detecting controls for another path, expression
-and credential-shaped value. Keep exceptions in the [scanner owner](../.gitleaks.toml).
+and credential-shaped value. Derive positive controls from fixed public input
+so random entropy variation cannot change the expected result. Keep exceptions in the [scanner owner](../.gitleaks.toml).
 
 When a CLI wrapper exposes an existing policy selector, forward its literal
 arguments to the authoritative checker and keep unrelated consumer arguments
@@ -2720,6 +3888,63 @@ startup from ordinary ambient startup. This does not prove the cause of a past
 send timeout or qualify production behavior under network pressure.
 
 ### Test selection and browser observations
+
+Keep visible startup controls disabled until their handlers are installed.
+Hold a real startup dependency and check both sides of readiness. The
+[phone enrollment fixture](../scripts/e2e-pwa-enrollment.mjs) pauses device key
+creation, checks the disabled settings button, then opens the dialog with one
+click after releasing the key operation.
+
+For asynchronous browser evidence, await each read and test its resolved
+value. A pending Promise can satisfy a synchronous polling predicate before
+a transaction commits. Keep alternate writers blocked until the expected
+state is visible. The [office history fixture](../scripts/validation/pwa-native-office-fixture.mjs)
+uses [waitForCommit](../scripts/validation/pwa-phone-pair.mjs) to check the
+desktop copy before unlocking phone backfill.
+
+For browser subscriptions, recheck the selected provider and conversation
+after asynchronous lookup and before calling subscribe or unsubscribe.
+Distinguish an unavailable API from a confirmed empty subscription. The
+[mobile provider fixture](../scripts/validation/pwa-mobile.mjs) changes
+the selected office during lookup and counts platform mutations on
+cancellation, denied changes and retry.
+
+For session cache regressions, navigate through views where the feature is
+unavailable. Also [unmount the entire page](../frontend/src/features/chat/useConversationTranslation.test.ts)
+with work in flight and prove that changing the account retires pending writes.
+Hold the refresh response while checking the returning view,
+then count work at dispatch. Eventual visibility can hide a blank interval
+or duplicate request. Keep composer undo scoped to the conversation and draft
+revision, independent of temporary visibility and service availability. Bind
+pending replacements and retries to the original selection as well. Verify that
+moving the selection after a failure retires Retry without sending text. Native
+language installation must never restart an online draft request. See the [translation navigation test](../frontend/e2e/minimum-window.spec.ts).
+
+When a write returns a newer version and a conflict, distinguish learning the
+version from permission to replace it. Verify implicit saves after navigation,
+idle expiry and unrelated edits before exercising the explicit retry. The
+[desktop draft store tests](../frontend/src/store/drafts.test.ts) cover this
+boundary. A staged batch must also report the exact handed-off prefix on
+interruption. Check [attachment intake](../frontend/src/features/chat/attachments/conversationIntake.test.ts)
+across reads, staging and a return to the original conversation.
+
+Test connectivity recovery with the observer absent during the transition
+and with the first request after reconnection failing. Browser online state
+alone cannot prove endpoint readiness. In the [phone enrollment fixture](../scripts/e2e-pwa-enrollment.mjs),
+assert the original queue drains, the draft survives and the recipient sees
+one message without manual intervention.
+
+When injecting a fault into a reply, first observe the matching message at
+the serving endpoint. Sender acceptance can precede delivery. The
+[phone recovery fixture](../scripts/e2e-pwa-enrollment.mjs) waits for the
+gateway's incoming message before corrupting a pull. Keep the browser's
+recovery deadline and duplicate check independent of that prerequisite.
+
+Recipient delivery and sender history replication have separate completion
+evidence. In the [office fixture](../scripts/validation/pwa-native-office-fixture.mjs),
+restore the paired computer after independent office delivery and check its
+authenticated history by logical message ID. Replay must not enqueue another
+contact delivery. Never use a relay cursor as a history acknowledgement.
 
 When startup reads a new Tauri managed state, register it in mock hosts that
 start or restart the runtime through IPC. A successful command response can
@@ -2766,6 +3991,29 @@ can exhaust its budget before any decode or geometry observation. The
 preparation before releasing media and checks an absent row through a snapshot-only
 observer; retain its exact geometry and cache assertions. Keep independent
 negative controls outside the journey's active retention window.
+For temporarily detached elements, avoid single-element assertions that collect
+a full-page accessibility snapshot on each missing match. The
+[tour regression](../frontend/e2e/site-motion.spec.ts) samples all matching
+players in the reel, requires exactly one with the expected source, then checks
+playback and visibility after rapid seeks and a switch.
+
+When navigation changes, review every platform and font reference in the
+[shell matrix](../frontend/e2e/ui-visual-regression.spec.ts), including themes
+that still pass the pixel threshold. Assert the expected navigation mode and
+full visibility of the Drive shortcut and composer before comparing pixels.
+Fix the fixture clock for timestamped sends and verify keyboard retry after
+the screenshot. Keep the comparison thresholds unchanged.
+
+For compact localized controls, page overflow alone misses words split inside
+a button. Check the rendered text range against its button at desktop and
+narrow widths with enlarged text. The [tour language checks](../frontend/e2e/site-language.spec.ts)
+also verify the selected background when whole controls wrap.
+
+For native lazy images, bring the image into the viewport before asserting the
+selected resource. Offscreen prefetch distance varies by browser. Keep the
+[responsive preview checks](../frontend/e2e/site-audit.spec.ts) on real
+candidate URLs and decoded sizes without forcing eager loading.
+
 For staged media, matching final frame sizes can hide a discarded loading
 surface or a blank frame. The [image receipt fixture](../frontend/e2e/image-receiving.spec.ts)
 holds the read and decode separately. Check continuity across both boundaries,
@@ -2793,7 +4041,7 @@ not utility class names: class merging can retain `outline-style: none`. Wait
 within the existing assertion budget for declared color transitions to settle.
 Shared audit helpers must make teardown explicit when a later assertion still
 needs the open menu; preserve default cleanup for other callers. The
-[focus owner](module-boundaries.md#dialog-focus-ownership) retains real keyboard
+[focus owner](architecture/module-boundaries.md#dialog-focus-ownership) retains real keyboard
 navigation and activation controls in both themes.
 Verify the computed vertical overscroll policy on the actual scroller, as in
 the [profile and settings checks](../frontend/e2e/ui-audit-dialogs.spec.ts).
@@ -2803,6 +4051,12 @@ chain. When a shortcut expands a section, reveal it inside the body after layout
 Check that its controls and the dialog close button are simultaneously reachable.
 The [marketplace regression](../frontend/e2e/packs-empty.spec.ts) exercises both
 appearance shortcuts and closes the dialog at narrow width.
+
+When testing visibility-gated playback after navigation, verify the observed
+element reaches its intersection threshold before asserting playback or pause.
+A visible tab can control a diagram outside the viewport. Keep separate checks
+for stopping on exit and resuming on reentry, as in the
+[network flow regression](../frontend/e2e/site-network-flow.spec.ts).
 
 Visibility during an exit animation does not certify an open popup. Check the
 semantic open state and complete the new action; observing the transient shell
@@ -2861,6 +4115,12 @@ children, original watchdogs and verified completion receipts. Confirm the probe
 were used; do not replace the process behavior under test. Check nested budgets
 before treating an outer timeout as evidence that the inner operation hung.
 
+For a restart test that reopens persistent state, keep one executable for
+the lifetime of that profile. A concurrent Cargo build can replace a shared
+debug path with a different KDF profile. The [PWA enrollment fixture](../scripts/e2e-pwa-enrollment.mjs)
+copies the gateway into its private directory before pairing. Only an explicit
+upgrade test should switch binaries during recovery.
+
 Check name, App identity and source SHA alone do not establish execution scope.
 A documentation eligibility decision is not product-test evidence, even when its
 required job succeeds. Consumers must also validate the event, trusted repository,
@@ -2893,6 +4153,12 @@ Zero pending IPC calls does not prove that scheduled startup recovery has finish
 Before measuring idle event handling, drive the real owned startup callback with
 the browser clock and observe its completion; keep the subsequent call-count
 assertions intact. The resource-idle fixture covers this startup boundary.
+For exact search, a transient highlight alone cannot prove navigation. A tall
+preceding row may push the target out of the rendered range during measurement.
+Check that the selected identity reaches the viewport. The
+[viewport tests](../frontend/src/features/chat/useConversationViewport.test.ts)
+exercise a single range correction and verify that reader input cancels it.
+
 For saved reading positions, exhausting bounded animation-frame polling does not
 prove geometry is ready: retain the conversation-owned target and resume on
 geometry changes, cancelling observers on cleanup and reader intent. Keep one
@@ -2919,9 +4185,10 @@ capture. The late-predecessor regression rejects anchoring a later row while the
 first visible image grows. Decode readiness does not imply that deferred display
 geometry has committed: virtualized remounts during a gesture must retain the
 last displayed frame in the existing bounded decode owner, then settle to the
-actual ratio after scrolling. MediaPreview remount regressions cover both pending
-and already-settled geometry. Start geometry deferral at input admission, before
-the virtualizer's movement notification, and retain it through the owning quiet
+actual ratio after scrolling. In MediaPreview tests, assert visibility and activation
+alongside the exact frame before and after settlement. A correct final ratio
+alone can miss a visible resize. Cover pending and already-settled remounts.
+Start geometry deferral at input admission, before the virtualizer's movement notification, and retain it through the owning quiet
 deadline. Keep one replaceable deadline, use current read-visibility rules at
 settlement, and prove zero retained timers after idle, conversation change and
 unmount. Completed disclosure
@@ -2939,7 +4206,10 @@ Capture the historical reading anchor only after the viewport leaves the live ed
 For cold variable-height
 rows, track a shared visible message across consecutive frames in the direction
 of the wheel gesture. Before replacing a reading anchor on a wheel scroll,
-check that the retained row moved in the requested direction. Exercise both
+check that the retained row moved in the requested direction. Also exercise
+a virtual predecessor mounting between scroll events with unchanged list height.
+A resize notification need not arrive before the shifted row is painted.
+Exercise both
 continuous input and resumption after the gesture deadline in the media-scroll
 browser suite. A constant image height alone misses reversals caused by
 the list correcting its estimate for a newly mounted offscreen row. Image layout
@@ -2949,6 +4219,14 @@ behind passing stability assertions. Exercise local optimistic sends, late
 metadata, legacy decode and remount through the inline-media regressions.
 
 ### Fixtures that bypass production paths
+
+For native bridges, test the signed host under its actual library validation
+policy. A standalone loader can succeed while the hardened application rejects
+the same library. For Mac translation, run
+`translation::tests::linked_bridge_matches_system_availability` and verify
+the [direct chat entry point](features/settings.md#desktop-chat-translation)
+in the installed app. Check the executable's weak framework dependencies
+when supporting systems that predate the API.
 
 For synthetic file pastes, verify the file count on the dispatched event and
 that the composer prevented default handling. Firefox can drop the supplied
@@ -2967,6 +4245,14 @@ normal receive decision path. When a case injects a failure after publication,
 assert the intended failure reason or the published output so an earlier consent
 error cannot satisfy the test. The [indexed file export fixtures](../crates/mesh-talk-core/src/node/files.rs)
 exercise both the pending-consent rejection and the accepted export path.
+
+Conversely, consent and a successful video HEAD request establish no byte
+availability. For the [registered window reader](../src-tauri/src/owner_commands.rs),
+subscribe to file changes before checking local readiness and bound the wait.
+Keep the first GET and tail range assertions strict. Pair this with
+[`progressive_reads_are_ephemeral_bound_and_revocable`](../crates/mesh-talk-core/src/node/serving/progressive.rs)
+to prove authenticated remote reads before download, zero receipt progress
+and rejection after revocation.
 
 Raw storage injection in concurrency fixtures must publish through the normal
 owner notification before requiring a peer's unrelated scope to settle. Preserve
@@ -2991,7 +4277,18 @@ Wake. The queued-source fixture joins its exact setup sender, observes the
 receiver's committed revision, and retires the resulting post-Wake child and pair
 before arming the natural hold. A SessionReady or an earlier comparison cannot
 prove that producer-to-consumer boundary; preserve the later publication's own
-exact partial-page evidence.
+exact partial-page evidence. Join the later publication’s authenticated Wake
+under the existing setup deadline in both queued-source variants. Its WakeAck
+cannot substitute for the protected partial page or the exact A resume.
+When A's terminal page leaves the digest unsettled, request one comparison
+after child and pair retirement. Require actual settlement before opening A.
+When the fixture's Wake competes with autonomous sync for the last peer socket,
+only a local peer-slot rejection before transmission can wait once on the pool's
+bounded device-specific signal. Re-enter authenticated admission with the same
+account, epoch and revision under the original deadline. Keep the exact WakeAck
+assertion and surface all other failures. See the
+[boundary sender](../crates/mesh-talk-core/src/node/account_group/tests/selected_same_source_control_latency.rs)
+and [peer-slot tests](../crates/mesh-talk-core/src/node/session_pool.rs).
 Keep bootstrap input evidence scoped to the named corpus. The queued-source B
 padding check requires exact current metadata, consumed operation input, a real
 successful terminal Control page, its exact child lifetime retirement and no
@@ -3008,6 +4305,12 @@ and negotiate exact identities, routes and capabilities in both directions.
 Before that requester creates an operation, reverse whole-Control convergence is
 not an admission input; retain canonical authority and the actual request/result
 assertions instead of waiting on that unrelated digest.
+A prepared inventory can become dirty before or during an exchange.
+In the linked browser fixture without a digest worker, keep both listeners
+alive for `PreparationPending` and `Store(StaleCursor)`. Let the requester
+prepare both offices again.
+Limit each direction to three attempts. Propagate other exchange failures
+immediately. See `relay_call_fixture_retries_only_transient_inventory_misses`.
 Canonical channel presentation and selected metadata fields have separate bounded
 continuations. The two-full-parent control fixture in
 [channel tests](../crates/mesh-talk-core/src/node/channels.rs) completes field-query
@@ -3017,6 +4320,11 @@ live while the real owners converge. Stop refreshes before taking the baseline
 and require each expected peer's lease to cover the full observation window.
 The `accept_owner_slow_setup_keeps_presence_until_idle_only` regression exercises
 that boundary. Preserve the measured source and control-work equality checks.
+
+For browser overflow assertions, compare scroll and client widths on boxes
+with a scroll area. Inline text can have zero client width even when it fits.
+Check each inline fragment against the containing region, including wrapped
+lines, as in the [delivery details scenarios](../frontend/e2e/automatic-delivery.spec.ts).
 
 Concurrent actual-tool fixtures must own output directories, not only source
 and temporary data. A second Playwright invocation can otherwise clean a running
@@ -3042,6 +4350,14 @@ Retain the ordinary lease and business deadlines. Start publication only for liv
 hosts, capture no Node/profile owners, and stop and join it before host/profile
 retirement on success or panic. The linked-device reconnect fixture and private
 availability policy/reannouncement control own this boundary.
+For manually driven recovery without discovery, renew signed presence on the
+original live edges before each bounded recovery window. Exclude stopped bridges
+and outsiders. The three-LAN group chain tests check exact message arrival, a
+sharing barrier and partition recovery without creating extra routes.
+In `selected_same_source_control_latency`, renew the same signed endpoints
+before A admission, B preparation and held-page release. The 15-second
+presence lease can expire within the 30-second setup budget. Keep the
+8-second receipt bound and require current Control settlement.
 The
 growing-history fixture measures exact durable originals during continuation,
 then checks the full public
@@ -3078,6 +4394,33 @@ not the shared resumed trace label. Capture that one-shot child before waiting
 for its later projection; retain exact private-receipt evidence before release.
 The paid-pair classifier regression rejects foreground resumes and unprotected
 turns while the real Noise scenarios retain admission and recovery assertions.
+In the [second executor setup](../crates/mesh-talk-core/src/node/account_group/tests/selected_same_source_control_latency.rs),
+a new natural read invalidates prior settlement even when the signed tail matches.
+Once both publisher inputs are consumed and neither pair is outstanding, B can
+request one fresh comparison for that exact invalidated corpus. Keep the original
+setup deadline and require current settlement before releasing the paid read.
+If B holds newer rows, first let A import them. Matching stores after that
+import can authorize the one forward comparison after the previous child
+retires. Only its actual scope completion can certify the new tail.
+For [incoming request preemption](../crates/mesh-talk-core/src/node/account_group/tests/selected_source_request_latency.rs),
+start the reverse Wake publisher after the executor imports the exact request
+inside the held window. Retain Control failures independently of aggregate peer
+status. A pre-header transport close with a pending GroupControl retry
+requires a later validated Control completion on the same peer. Keep other
+failures sticky. Require interrupted profile exchanges to recover independently
+within the existing observation window.
+For the paid pair, arm the requester observer before sending Wake and require
+both the authenticated acknowledgement and scheduler readiness while the
+resume is held. Acknowledgement alone can coexist with a retry deadline.
+In the [held cold message test](../crates/mesh-talk-core/src/node/account_group/tests/messages.rs),
+start the requester Wake worker after cold Control setup. Keep the ordinary
+and private-copy retry variants on the full simultaneous host startup path.
+The interrupted-preparation variant keeps the real owner Wake and starts the
+reverse Wake worker at admission within the original receipt budget.
+When a protected continuation takes the initial demand for a natural read, renew
+that demand at most once after the observed unpaired child retires. An older
+page, missing lifetime, or outstanding pair cannot establish this condition.
+Only an actual live natural read can open the hold.
 When inventory ordering selects a different continuation path, construct canonical
 signed fixture events with noncolliding deterministic identifiers and assert the
 actual persisted key ordering. Distinguish durable commit, completed publication
@@ -3110,8 +4453,9 @@ cannot qualify. Account for additional archive/setup cost and hosted variation.
 The shared union verifier takes the caller-owned partition count; Windows capacity
 changes must not alter the independent eight-part ASan contract. Run both real-tool
 protocol fixtures and their missing/duplicate/failed-receipt controls. ASan
-compilation reuse must bind the source, platform, compiler and archive/manifest
-digests through trusted producer outputs. Reject changed bytes and inventories
+compilation reuse must bind the source, platform, compiler, exact test profile
+and archive/manifest digests through trusted producer outputs. Exercise both
+optimization and codegen-unit drift in the [archive protocol test](../scripts/ci/asan-cli.test.mjs). Reject changed bytes and inventories
 before running archived tests; fresh-consumer controls must prove execution
 without producer build outputs. Successful executable exit does not prove that
 failure diagnostics survived relocation. Preserve the selected runtime and debug
@@ -3142,13 +4486,21 @@ and [actual photo/file journeys](../frontend/e2e/file-send-progress.spec.ts)
 qualify both unobscured media and continued measured file progress. Keep compact
 expression preview/fallback/decode geometry consistent and preserve incoming
 consent, unavailable, retry and protected/read-only access through the existing
-[inline-media owner](module-boundaries.md#inline-media-presentation).
+[inline-media owner](architecture/module-boundaries.md#inline-media-presentation).
 
 When projecting device decisions to an account, require agreement across
 external destinations. Keep mixed outcomes visible by device. An early offer
 acknowledgment or a complete progress counter cannot settle the payload.
 The [direct delivery regressions](../crates/mesh-talk-core/src/node/delivery_runtime_tests.rs)
 exercise split decisions and an early card acknowledgment.
+
+For group attachments, distinguish verified local export from the sender's
+last signed observation. A refresh without a route can retain acceptance
+without live progress. The [LAN attachment regression](../crates/mesh-talk-core/src/node/group_file_delivery_tests.rs)
+uses inbound-only servers when driving file turns explicitly. Starting a full
+participant loop per listener also starts delivery and recovery workers, even
+on a replacement port. Check cached decline or acceptance while unreachable
+and require signed completion in both modes without another download.
 
 Attachment save status follows the last successful local outcome. A receipt never proves current filesystem availability. The [shared reveal action](../frontend/src/lib/attachmentSave.ts) checks the exact destination at activation, distinguishes missing paths from access failures and rechecks ownership after confirmation. Cover deletion, remount, cancellation and a racing replacement in [save tests](../frontend/src/lib/attachmentSave.test.ts) and the registered download command. A verified saved path takes precedence over an earlier automatic-write error, including recovery through Save as. Both the conversation card and received-files view use that precedence. The [download recovery browser fixture](../frontend/e2e/download-remembered.spec.ts) covers explicit retry and saving to a different destination.
 
@@ -3169,7 +4521,7 @@ all named state transitions. Recovery-batch navigation needs distinct partial
 and terminal deliveries plus concurrent live and duplicate signals; repeated
 extra rows only multiply traced render work. Keep the separate large-history
 window case and deterministic announcement-coalescing/deduplication tests in
-[conversation reception](group-conversation-reception.md).
+[conversation reception](features/group-conversation-reception.md).
 
 When capture and playback capabilities differ, assert each direction independently.
 The [call media scenarios](../frontend/e2e/call-media.spec.ts) require the participant
@@ -3204,6 +4556,14 @@ measured-window completion. A server task parked after client EOF is not a live
 hold; observe transport retirement and join it on cancellation. The owner is
 `group_inventory_publication_progresses_while_unrelated_peer_sync_is_held` in
 `account_documents/tests.rs`, selected by core-account-group validation.
+
+A clean recovery round covers the peers it selected. Another live neighbor
+can still be cooling down. Before measuring notification-only group gossip,
+require a completed authenticated exchange with each adjacent peer and let
+route-specific backoff expire inside setup. Keep the roster fixed and periodic
+repair disabled after sending. See `gossip_setup_requires_both_directions_at_each_bridge`
+and `background_group_gossip_reaches_end_of_chain_without_sender_or_roster_changes`
+in [group chain tests](../crates/mesh-talk-core/src/node/group_chain_tests.rs).
 
 Give connection setup and capability negotiation their own bounded watchdog.
 Start a progress deadline only after the required stalled operation is admitted,
@@ -3249,6 +4609,9 @@ A periodic probe can miss readiness between its last check and the deadline.
 Use [R05](#r05-bounded-work-must-also-make-progress)'s waiter protocol to recheck
 the actual condition on a transition, retaining the original deadline and bounded
 fallback. A snapshot taken after timeout is diagnostic evidence, not success.
+Separate dev-server transforms from interaction deadlines. For screenshot
+staging, prepare only the encoder module on the test server. Keep the real
+browser worker, clipboard gesture, image preview and original deadline.
 Screenshot dismissal acceptance uses a browser-local MutationObserver under its
 original five-second monotonic deadline, instead of driver-side count polling.
 The [screenshot confirmation observer](../frontend/e2e/helpers/screenshot-confirmation.ts)
@@ -3294,6 +4657,20 @@ guard. The [account self-control fixture](../crates/mesh-talk-core/src/node/chan
 checks chat list visibility on both devices within the same public convergence
 deadline as role and history. A ready list result must immediately match the
 expected visibility, including after an ordinary departure.
+The [channel sticker fixture](../crates/mesh-talk-core/src/node/sticker_media_tests.rs)
+requires both members in the receiver's signed channel state before the send.
+Observe this setup independently of offer arrival and verified byte recovery.
+The [native contact-policy fixture](../src-tauri/src/contact_policy/native_mesh_tests.rs)
+observes the member and departed roles before issuing each deletion command
+once. A stale read can defer observation, but an IPC failure remains fatal.
+If departure reports a stale projection, require current membership before
+retrying within the same deadline. A current departed role prevents replay.
+For contact hiding, [empty-contact expiry](../src-tauri/src/contact_policy/expiry.rs)
+and [incoming delivery status](../src-tauri/src/owner_commands.rs), a signed
+route alone cannot prove a working DM session. Reconcile an empty manifest
+within the discovery deadline, verify expiry and status fixtures still have
+no history, then send once and observe incoming history without a repair pull.
+Query the exact received message ID and require no outgoing delivery claim.
 Keep real checkpoint invalidation/reacquisition and automatic/manual
 departure recovery controls alongside the linked-device reconnect and
 classification tests.
@@ -3320,6 +4697,13 @@ Timeout diagnostics retain pending/error results instead of unwrapping another
 history query and masking the primary failure.
 
 ### Connection state and fixture preconditions
+
+For a cached contact, establish fresh presence for the exact device before
+testing an outbound handshake. Keep offline and cold-start phases free of
+synthetic online state. When the peer must stay hidden, let it initiate the
+connection to a visible listener and verify the receiver's roster stays empty.
+Pair the [private sibling authentication test](../crates/mesh-talk-core/src/node/channel_account_maintenance.rs)
+with the [offline dial rejection test](../crates/mesh-talk-core/src/node/privacy_routing.rs).
 
 An offline fixture that needs prompt connection failure must own and observe
 actual transport closure; reserving a TCP port does not guarantee refusal or
@@ -3389,8 +4773,11 @@ that the independent plaintext projection is visible. Observe that projection
 within the same existing functional deadline and retain unrelated protocol holds
 through its business assertions. Preserve completed setup evidence for unchanged
 peers and corpus; invalidate it before an actual topology withdrawal, rather than
-discarding a completed comparison after reannouncing the same routes. The
-held-directory custody and reference self-control fixtures own these boundaries.
+discarding a completed comparison after reannouncing the same routes.
+Arm both Directory and custody holds before the first route is visible.
+A startup comparison can finish before publication, so installing the custody
+hold at send time can miss the only request. The held-directory custody and
+reference self-control fixtures own these boundaries.
 A best-effort retry turn can return `None` after deferral or an exchange error;
 keep the existing recovery owner and functional convergence budget while
 preserving shared-negative, journal-migration and distinct-member count oracles.
@@ -3458,6 +4845,11 @@ readiness separate from the measured held-work progress condition.
 
 ### Bounded diagnostics and reproducible evidence
 
+When extending sparse host work counters, check the [relay review reader](../scripts/diagnostics/relay-review.mjs)
+against the emitting labels. Exercise a mixed success and failure window in
+[its tests](../scripts/diagnostics/relay-review.test.mjs) so an omitted phase cannot
+silently look like zero observations. Keep arbitrary log fields out of exports.
+
 When projecting a document into a short UI summary, bound the source at
 ingress, select the intended section, then apply the display budget to
 complete items. Test a preamble longer than the entire display budget,
@@ -3489,6 +4881,13 @@ through an actual nested execution. When an assertion parses a child test report
 select its reporter explicitly; terminal detection must not change the machine
 contract between TAP and human-readable output.
 
+Isolate disposable discovery identities as well as their storage. A shared
+announcement can trigger real peers to publish profiles and persist records.
+Use a separate discovery port across restarts and secondary relays. When testing
+an installed relay, observe only its signed announcements on the shared group
+without replying. The LAN fixture and `passive_relay_requires_signed_pinned_role_and_never_replies`
+cover both sides of this boundary.
+
 Executable process fixtures must copy their image and assert independent file
 identity; a hard link aliases the live harness outside the child process owner.
 The process-owner and release-reuse fixtures share bounded filesystem cleanup
@@ -3517,13 +4916,21 @@ a consumer before its generated inputs exist. The [source build owner](../specif
 and `standards-wiring.test.mjs` cover dependency preparation and local CLI dispatch;
 real development launch and package generation remain separate acceptance evidence.
 
+On macOS, run [native updater tests](../src-tauri/src/updates/native.rs) through
+the physical executable path. When a checkout shares a symlinked Cargo target,
+set `CARGO_TARGET_DIR="$(realpath target)"` for the validation command. Tauri
+rejects symlinked executable paths during installer preparation, before signature
+verification. Keep that protection enabled. Check
+`signed_updates_reject_tampering_relabelled_versions_and_untrusted_keys` and
+`updates::native::native_https_tests::` with the same binary and target directory.
+
 For native installation, verify the final user-facing launcher entry, bundle
 identity and icon after replacement; a directly launched binary can hide stale
 shortcuts or duplicate legacy identities. Structural signature validity also
 does not establish entitlement authorization at process launch. A feature whose
 availability depends on bundled native resources must be exercised through the
 standard packaging entry point. A separately assembled fixture can pass while
-ordinary downloads omit the feature. The [macOS icon owner](CUSTOMIZATION_PACKS.md#built-in-defaults-on-macos)
+ordinary downloads omit the feature. The [macOS icon owner](features/CUSTOMIZATION_PACKS.md#built-in-defaults-on-macos)
 requires the common Tauri hook, complete launcher/plug-in resources and matching
 native/updater kit identity; `macos-icon-package.test.mjs` and the release asset
 fixtures reject signed hosts that omit the kit. The

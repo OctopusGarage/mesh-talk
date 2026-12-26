@@ -12,18 +12,6 @@ fn native_keyboard_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     }
     tauri::plugin::Builder::new("native-contact-keyboard")
         .setup(|app, _| {
-            let chrome_handle = app.clone();
-            app.listen("native-contact-chrome", move |event| {
-                let nonce = event.payload().to_owned();
-                let result_handle = chrome_handle.clone();
-                let _ = chrome_handle.run_on_main_thread(move || {
-                    let result = native_chrome_bounds();
-                    let _ = result_handle.emit(
-                        "native-contact-chrome-result",
-                        serde_json::json!({"nonce": nonce, "result": result}),
-                    );
-                });
-            });
             let handle = app.clone();
             app.listen("native-contact-key", move |event| {
                 let Ok(request) = serde_json::from_str::<KeyRequest>(event.payload()) else {
@@ -80,15 +68,48 @@ fn native_focus_state() -> serde_json::Value {
     })
 }
 
+#[cfg(target_os = "macos")]
+fn native_chrome_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    use tauri::{Emitter, Listener};
+    tauri::plugin::Builder::new("native-contact-chrome")
+        .setup(|app, _| {
+            let chrome_handle = app.clone();
+            app.listen("native-contact-chrome", move |event| {
+                let nonce = event.payload().to_owned();
+                let result_handle = chrome_handle.clone();
+                let _ = chrome_handle.run_on_main_thread(move || {
+                    let result = native_chrome_bounds(&result_handle);
+                    let _ = result_handle.emit(
+                        "native-contact-chrome-result",
+                        serde_json::json!({"nonce": nonce, "result": result}),
+                    );
+                });
+            });
+            Ok(())
+        })
+        .build()
+}
+
 /// Real AppKit standard-button rectangles in content-view logical coordinates,
 /// with a top-left origin matching the native webview's DOM viewport.
 #[cfg(target_os = "macos")]
-fn native_chrome_bounds() -> Result<serde_json::Value, String> {
+fn native_chrome_bounds(handle: &tauri::AppHandle) -> Result<serde_json::Value, String> {
     use objc2::MainThreadMarker;
     use objc2_app_kit::{NSApplication, NSWindowButton};
     let main = MainThreadMarker::new().ok_or("Chrome observation requires main thread")?;
     let app = NSApplication::sharedApplication(main);
-    let window = app.keyWindow().ok_or("Owned app has no key window")?;
+    use tauri::Manager;
+    // A hidden window cannot be located via keyWindow. Match the Tauri owner
+    // against AppKit's retained windows without activating or showing it.
+    let owned = handle
+        .get_webview_window("main")
+        .ok_or("Owned main webview missing")?;
+    let pointer = owned.ns_window().map_err(|error| error.to_string())?;
+    let window = app
+        .windows()
+        .iter()
+        .find(|candidate| std::ptr::eq(&**candidate, pointer.cast()))
+        .ok_or("Owned window missing from AppKit")?;
     let content = window
         .contentView()
         .ok_or("Owned window has no content view")?;
@@ -111,7 +132,7 @@ fn native_chrome_bounds() -> Result<serde_json::Value, String> {
         buttons.push(serde_json::json!({"x":rect.origin.x,"y":top,"right":rect.origin.x+rect.size.width,"bottom":top+rect.size.height}));
     }
     Ok(
-        serde_json::json!({"source":"AppKit standardWindowButton converted to contentView", "buttons":buttons}),
+        serde_json::json!({"source":"AppKit standardWindowButton converted to contentView", "buttons":buttons,"visible":window.isVisible(),"key":window.isKeyWindow(),"active":app.isActive(),"width":content.bounds().size.width,"height":height}),
     )
 }
 
@@ -209,6 +230,8 @@ fn main() {
                 .build(),
         );
         let builder = builder.plugin(tauri_plugin_wdio_webdriver::init_with_port(port));
+        #[cfg(target_os = "macos")]
+        let builder = builder.plugin(native_chrome_plugin());
         #[cfg(target_os = "macos")]
         let builder = if _hidden {
             builder

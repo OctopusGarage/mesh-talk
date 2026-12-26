@@ -17,12 +17,25 @@ pub(super) struct Binding {
     pub(super) cutoff: i64,
     epoch: i64,
 }
+struct ViewValidation {
+    source: CommittedSource,
+    logical_job: Option<[u8; 16]>,
+}
+
+/// Only history stamps need a conversation binding alongside authority.
+/// Ordinary observations and existing view validation do no extra scope work.
+pub(crate) enum AuthorityRead<'a> {
+    Current,
+    History(&'a ConversationId),
+    View(&'a NetworkView, Option<order::OrderGeneration>),
+}
+
 /// Retains the profile lease even while the owning store is unlocked/dropped.
 pub(crate) struct NetworkView {
     pub(super) binding: Binding,
     pub(crate) history_binding: HistorySyncBinding,
     metadata: SyncMetadata,
-    validated_source: std::sync::Mutex<Option<CommittedSource>>,
+    validated_source: std::sync::Mutex<Option<ViewValidation>>,
     lease: RepositoryOwner,
 }
 #[derive(Clone, Debug)]
@@ -104,26 +117,32 @@ impl EventRepository {
         &self,
         conversation: &ConversationId,
     ) -> Result<HistorySyncBinding, LogError> {
-        self.database.read(|c| {
-            // A history stamp observes this scope before and after the runtime
-            // policy. Keep only the last committed scalar binding in this owner.
-            let source = self.committed_source_on(c)?;
-            if let Some(source) = source
-                && let Ok(last) = self.history_binding.try_lock()
-                && let Some((recorded, binding)) = last.as_ref()
-                && *recorded == source
-                && binding.conversation == *conversation
-            {
-                return Ok(binding.clone());
-            }
-            let binding = self.history_sync_binding_on(c, conversation)?;
-            if let Some(source) = source
-                && let Ok(mut last) = self.history_binding.try_lock()
-            {
-                *last = Some((source, binding.clone()));
-            }
-            Ok(binding)
-        })
+        self.database
+            .read(|c| self.cached_history_binding_on(c, conversation, self.committed_source_on(c)?))
+    }
+
+    // The caller supplies the committed source from this same read guard.
+    pub(super) fn cached_history_binding_on(
+        &self,
+        c: &Connection,
+        conversation: &ConversationId,
+        source: Option<CommittedSource>,
+    ) -> Result<HistorySyncBinding, LogError> {
+        if let Some(source) = source
+            && let Ok(last) = self.history_binding.try_lock()
+            && let Some((recorded, binding)) = last.as_ref()
+            && *recorded == source
+            && binding.conversation == *conversation
+        {
+            return Ok(binding.clone());
+        }
+        let binding = self.history_sync_binding_on(c, conversation)?;
+        if let Some(source) = source
+            && let Ok(mut last) = self.history_binding.try_lock()
+        {
+            *last = Some((source, binding.clone()));
+        }
+        Ok(binding)
     }
 
     fn history_sync_binding_on(
@@ -155,6 +174,55 @@ impl EventRepository {
         let epoch: Option<i64> = c.prepare_cached("SELECT destructive_epoch FROM event_conversations WHERE domain=?1 AND conversation=?2")?.query_row(params![self.domain.0.as_slice(),conv.as_bytes().as_slice()],|r|r.get(0)).optional()?;
         nonnegative(epoch.unwrap_or(0))
     }
+    /// Reuse only repository facts observed on this view's leased connection.
+    /// Participant policy, per-rank cutoffs and selection ownership remain live.
+    pub(super) fn validate_committed_view_on(
+        &self,
+        c: &Connection,
+        view: &NetworkView,
+        logical_job: Option<[u8; 16]>,
+    ) -> Result<(), LogError> {
+        self.validated_view_source_on(c, view, logical_job)
+            .map(|_| ())
+    }
+
+    pub(super) fn validated_view_source_on(
+        &self,
+        c: &Connection,
+        view: &NetworkView,
+        logical_job: Option<[u8; 16]>,
+    ) -> Result<Option<CommittedSource>, LogError> {
+        let source = if std::ptr::eq(&*self.database, &*view.lease)
+            && self.domain == view.binding.domain
+            && self.store_uuid == view.binding.store_uuid
+        {
+            self.committed_source_on(c)?
+        } else {
+            None
+        };
+        if let Some(source) = source
+            && let Ok(last) = view.validated_source.try_lock()
+            && let Some(last) = last.as_ref()
+            && last.source == source
+            && (logical_job.is_none() || last.logical_job == logical_job)
+        {
+            return Ok(Some(source));
+        }
+        self.validate_network_on(c, view)?;
+        if let Some(job) = logical_job {
+            self.require_selection_order_on(c, view, job)?;
+        }
+        if let Some(source) = source
+            && let Ok(mut last) = view.validated_source.try_lock()
+        {
+            *last = Some(ViewValidation {
+                source,
+                logical_job,
+            });
+        }
+        Ok(source)
+    }
+
     pub(crate) fn validate_network_on(
         &self,
         c: &Connection,
@@ -475,30 +543,8 @@ impl NetworkSyncStore for EventRepository {
         self.database.read(|c| self.network_metadata_on(c, view))
     }
     fn validate_view(&self, view: &NetworkView) -> Result<(), LogError> {
-        self.database.read(|c| {
-            // The view owns its original lease. A different connection cannot
-            // reuse its observation, even if it reopened the same store UUID.
-            if !std::ptr::eq(&*self.database, &*view.lease)
-                || self.domain != view.binding.domain
-                || self.store_uuid != view.binding.store_uuid
-            {
-                return self.validate_network_on(c, view);
-            }
-            let source = self.committed_source_on(c)?;
-            if source.is_some()
-                && view
-                    .validated_source
-                    .try_lock()
-                    .is_ok_and(|last| *last == source)
-            {
-                return Ok(());
-            }
-            self.validate_network_on(c, view)?;
-            if let Ok(mut last) = view.validated_source.try_lock() {
-                *last = source;
-            }
-            Ok(())
-        })
+        self.database
+            .read(|c| self.validate_committed_view_on(c, view, None))
     }
     fn have_page(
         &self,

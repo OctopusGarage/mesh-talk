@@ -56,6 +56,7 @@ it("keeps a failed rename editable and saves only this device’s identity", asy
     root.render(createElement(DeviceName, { ...scope, saved })),
   );
   await act(async () => host.querySelector("button")!.click());
+  expect(document.activeElement).toBe(host.querySelector("input"));
   await type(" Desk ");
   await act(async () =>
     host.querySelector<HTMLInputElement>('[type="checkbox"]')!.click(),
@@ -73,9 +74,33 @@ it("keeps a failed rename editable and saves only this device’s identity", asy
     ...scope,
     action: { kind: "rename", value },
   });
+  expect(document.activeElement).toBe(host.querySelector("button"));
   expect(saved).toHaveBeenCalledWith("Desk");
   expect(host.textContent).toContain("Desk");
 });
+it("waits for a retired limit write before reloading the same device", async () => {
+  let finish!: (value: number) => void;
+  invoke
+    .mockResolvedValueOnce(50)
+    .mockImplementationOnce(
+      () =>
+        new Promise<number>((resolve) => {
+          finish = resolve;
+        }),
+    )
+    .mockResolvedValueOnce(10);
+  const show = () =>
+    act(async () => root.render(createElement(PersonalDownloadLimit, scope)));
+  await show();
+  await choose("10");
+  await act(async () => root.render(null));
+  await show();
+  expect(invoke).toHaveBeenCalledTimes(2);
+  await act(async () => finish(10));
+  expect(invoke).toHaveBeenCalledTimes(3);
+  expect(host.querySelector("select")?.value).toBe("10");
+});
+
 it("saves only the download threshold and validates custom sizes", async () => {
   invoke.mockImplementation(async (_, { action }) =>
     action.kind === "downloadLimit" ? 50 : action.mib,
@@ -86,6 +111,15 @@ it("saves only the download threshold and validates custom sizes", async () => {
   await choose("custom");
   await type("0");
   expect(host.querySelector("button")!.disabled).toBe(true);
+  await choose("0");
+  await choose("custom");
+  await act(async () => host.querySelectorAll("button")[1].click());
+  await choose("custom");
+  expect(host.querySelector("input")!.value).toBe("50");
+  await type("37");
+  await choose("10");
+  await choose("custom");
+  expect(host.querySelector("input")!.value).toBe("37");
   await type("25");
   await act(async () => host.querySelector("button")!.click());
   for (const [choice, mib] of [
@@ -113,6 +147,7 @@ it("retries profile reads and discards a canceled edit without publishing it", a
   await act(async () => host.querySelector("button")!.click());
   await type("Private draft");
   await act(async () => host.querySelector("button")!.click());
+  expect(document.activeElement).toBe(host.querySelector("button"));
   expect(host.textContent).toContain("Laptop");
   expect(invoke).toHaveBeenCalledTimes(2);
 });

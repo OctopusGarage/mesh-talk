@@ -183,6 +183,16 @@ printf '%s\n' "$MANAGED_LINE" | awk -v bytes="$3" '
   }
 });
 
+test("hidden Mac evaluation observes the owned window without keyboard activation", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const source = await readFile(new URL("../../src-tauri/examples/native-contact-eval.rs", import.meta.url), "utf8");
+  const chrome = source.slice(source.indexOf("fn native_chrome_plugin"), source.indexOf("fn dispatch_native_key"));
+  assert.match(chrome, /get_webview_window\("main"\)/);
+  assert.match(chrome, /standardWindowButton/);
+  assert.doesNotMatch(chrome, /\.keyWindow\(|set_focus|makeKeyAndOrderFront|activateIgnoringOtherApps|dispatch_native_key/);
+  assert.match(source, /plugin\(native_chrome_plugin\(\)\);[\s\S]*if _hidden \{\s*builder\s*\} else \{\s*builder.plugin\(native_keyboard_plugin\(\)\)/);
+});
+
 test("AppKit accepts every native control key emitted by the fixture", async () => {
   const { nativeControlKeyName } = await import("./native-core-scenarios.mjs");
   const { readFile } = await import("node:fs/promises");

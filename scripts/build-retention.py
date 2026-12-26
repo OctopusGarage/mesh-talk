@@ -19,6 +19,7 @@ import sys
 import time
 import tomllib
 import uuid
+import zipfile
 
 
 REPOSITORY = "https://github.com/OctopusGarage/mesh-talk"
@@ -443,6 +444,38 @@ def custom_cargo_output(root, command):
     return False
 
 
+def check_macos_install(root, app, records):
+    """Compare a local candidate with the checkout intended for installation."""
+    commit = (records / "commit").read_text().strip()
+    head = git(root, "rev-parse", "HEAD")
+    if commit != head:
+        raise ValueError(f"Candidate source {commit} differs from checkout {head}")
+    checksum = (records / "sha").read_text().split()
+    with (app / "Contents/MacOS/mesh-talk").open("rb") as binary:
+        digest = hashlib.file_digest(binary, "sha256").hexdigest()
+    if not checksum or checksum[0] != digest:
+        raise ValueError("Candidate executable differs from the recorded build")
+
+
+def archive_macos_app(source, destination):
+    """Keep rollback copies out of Launch Services, including in hidden folders."""
+    if destination.exists() or destination.is_symlink():
+        raise FileExistsError(destination)
+    subprocess.run(
+        [
+            "/usr/bin/ditto", "-c", "-k", "--keepParent", "--sequesterRsrc",
+            "--zlibCompressionLevel", "0", source, destination,
+        ],
+        check=True,
+    )
+    try:
+        with zipfile.ZipFile(destination) as archive_file:
+            if not archive_file.namelist() or archive_file.testzip() is not None:
+                raise ValueError(f"Damaged app archive: {destination}")
+    except zipfile.BadZipFile as error:
+        raise ValueError(f"Invalid app archive: {destination}") from error
+
+
 def archive(root, state, mode, started):
     target = root / "target"
     if not safe_directory(target, root):
@@ -498,7 +531,13 @@ def archive(root, state, mode, started):
                 raise ValueError(f"Unsafe release path: {path}")
             destination = staging / relative
             destination.parent.mkdir(parents=True, exist_ok=True)
-            if path.is_dir():
+            if sys.platform == "darwin" and path.suffix == ".app" and path.is_dir():
+                # A release may already include a separately signed .app.zip.
+                rollback = destination.with_suffix(".app.rollback.zip")
+                if any(item == rollback.relative_to(staging) for _, item in outputs):
+                    raise ValueError(f"Bundle output conflicts with {rollback.name}")
+                archive_macos_app(path, rollback)
+            elif path.is_dir():
                 shutil.copytree(path, destination, symlinks=True)
             else:
                 shutil.copy2(path, destination)
@@ -587,7 +626,12 @@ def run_build(args, state):
         raise ValueError("run requires a command after --")
     with managed_cancellation(), lock(state, name=worktree_lock_name(args.root)):
         started = time.time()
-        result = subprocess.run(command, cwd=args.root)
+        env = os.environ.copy()
+        if sys.platform == "darwin" and not env.get("CI"):
+            env.setdefault(
+                "RUSTC_WORKSPACE_WRAPPER", str(Path(__file__).resolve().with_name("limit-rustc.py"))
+            )
+        result = subprocess.run(command, cwd=args.root, env=env)
         mark_build_use(args.root)
         if result.returncode:
             return (
@@ -620,6 +664,9 @@ def main():
         "--root", type=Path, default=Path(__file__).resolve().parent.parent
     )
     subparsers = parser.add_subparsers(dest="action", required=True)
+    install = subparsers.add_parser("check-macos-install")
+    install.add_argument("--app", type=Path, required=True)
+    install.add_argument("--records", type=Path, required=True)
     for name in ("clean", "run"):
         sub = subparsers.add_parser(name)
         sub.add_argument("--checkout", type=Path, action="append", default=[])
@@ -647,6 +694,9 @@ def main():
     args.root = args.root.expanduser().resolve()
     if not project(args.root):
         parser.error("--root must be a verified Mesh Talk checkout")
+    if args.action == "check-macos-install":
+        check_macos_install(args.root, args.app, args.records)
+        return 0
     if (
         not math.isfinite(args.budget_gb)
         or args.budget_gb < 0

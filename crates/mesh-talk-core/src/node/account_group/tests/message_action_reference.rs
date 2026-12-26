@@ -185,21 +185,17 @@ pub(super) async fn accept_reference_control_page(
         }
         Err(error) => {
             let capacity_busy = crate::node::account_sync::local_sync_capacity_busy(&error);
-            let page_interrupted = matches!(&error,
-                crate::node::NodeError::Session(
-                    crate::node::session::SessionError::Transport(
-                        crate::transport::TransportError::Io(io)
-                    )
-                ) if io.kind() == std::io::ErrorKind::UnexpectedEof
-            ) && cursor.pending
-                && !cursor.up_to_date
-                && cursor.error.is_none()
-                && !cursor.requires_upgrade
-                && target.certified_sibling(&peer.public)
-                && peer.public == source.identity.public();
+            let page_interrupted =
+                crate::node::account_documents::sync::group_transport_closed(&error)
+                    && cursor.pending
+                    && !cursor.up_to_date
+                    && cursor.error.is_none()
+                    && !cursor.requires_upgrade
+                    && target.certified_sibling(&peer.public)
+                    && peer.public == source.identity.public();
             assert!(
                 capacity_busy || page_interrupted,
-                "only local admission backpressure or authenticated pending GroupControl EOF is retryable: {error}"
+                "only local admission backpressure or authenticated pending GroupControl disconnect is retryable: {error}"
             );
             if page_interrupted {
                 *interruptions += 1;
@@ -258,22 +254,137 @@ fn reference_control_protocol_ready(
         && super::has_account_group_operation_support(target, source, kind)
 }
 
-struct ColdReferenceTrace<'a> {
+// Keep each phase independently: repeated page polls must not evict the
+// publication or wake that preceded them. No payloads or IDs enter this map.
+#[derive(Debug, Default)]
+struct OperationProgress(std::collections::BTreeMap<&'static str, (u64, u128, String)>);
+
+impl OperationProgress {
+    fn observe(&mut self, phase: &'static str, elapsed: u128, detail: String) {
+        let entry = self.0.entry(phase).or_default();
+        *entry = (entry.0 + 1, elapsed, detail);
+    }
+}
+
+pub(super) struct OperationTrace<'a> {
+    target: &'a Node,
+    previous: Option<Arc<crate::node::account_session::AccountClientTestHook>>,
+    installed: Arc<crate::node::account_session::AccountClientTestHook>,
+    progress: Arc<Mutex<OperationProgress>>,
+}
+
+impl<'a> OperationTrace<'a> {
+    pub(super) fn install(target: &'a Node, source: &Node, clock: std::time::Instant) -> Self {
+        let progress = Arc::new(Mutex::new(OperationProgress::default()));
+        let mut owner = target.account_client_test_hook.lock().unwrap();
+        let previous = owner.clone();
+        let installed: Arc<crate::node::account_session::AccountClientTestHook> = Arc::new({
+            let local = target.identity.public();
+            let sibling = source.identity.public();
+            let previous = previous.clone();
+            let progress = progress.clone();
+            move |peer, event| {
+                let record = |phase, detail| {
+                    progress
+                        .lock()
+                        .unwrap()
+                        .observe(phase, clock.elapsed().as_millis(), detail);
+                };
+                if peer == local {
+                    if event.starts_with("operation_local_published revision=") {
+                        record("published", String::new());
+                    }
+                } else if peer == sibling {
+                    for phase in ["wake_send_begin", "wake_received", "wake_send_ack"] {
+                        if event
+                            .strip_prefix(phase)
+                            .is_some_and(|r| r.starts_with(" revision="))
+                        {
+                            record(phase, String::new());
+                        }
+                    }
+                    if let Some(encoded) = event.strip_prefix("control_request_body=")
+                        && let Ok(body) = hex::decode(encoded)
+                        && let Some(request) =
+                            crate::node::account_documents::wire::DocumentRequest::decode(&body)
+                    {
+                        let probe = request.operation.as_ref();
+                        record(
+                            "operation_request",
+                            format!(
+                                "probe={} after={} digest_zero={}",
+                                probe.is_some(),
+                                probe.is_some_and(|p| p.after.is_some()),
+                                probe.is_none_or(|p| p.known_digest == [0; 32])
+                            ),
+                        );
+                    }
+                    if event.contains("scope=Control") {
+                        for phase in ["page_begin", "page_end"] {
+                            if event.starts_with(phase) {
+                                record(phase, String::new());
+                            }
+                        }
+                    }
+                }
+                if let Some(previous) = &previous {
+                    previous(peer, event);
+                }
+            }
+        });
+        *owner = Some(installed.clone());
+        Self {
+            target,
+            previous,
+            installed,
+            progress,
+        }
+    }
+
+    pub(super) fn report(&self, label: &str) {
+        let progress = self.progress.lock().unwrap().0.clone();
+        eprintln!("{label} operation phases (count, last_ms, detail)={progress:?}");
+    }
+}
+
+impl Drop for OperationTrace<'_> {
+    fn drop(&mut self) {
+        let mut owner = self.target.account_client_test_hook.lock().unwrap();
+        if owner
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, &self.installed))
+        {
+            *owner = self.previous.take();
+        }
+    }
+}
+
+pub(super) struct ColdReferenceTrace<'a> {
     target: &'a Node,
     previous: Option<Arc<crate::node::account_session::AccountClientTestHook>>,
     installed: Arc<crate::node::account_session::AccountClientTestHook>,
     events: Arc<Mutex<std::collections::VecDeque<String>>>,
+    control: Arc<Mutex<std::collections::VecDeque<String>>>,
 }
 impl<'a> ColdReferenceTrace<'a> {
-    fn install(target: &'a Node, source: &Node) -> Self {
+    pub(super) fn install(target: &'a Node, source: &Node) -> Self {
         let events = Arc::new(Mutex::new(std::collections::VecDeque::new()));
+        let control = Arc::new(Mutex::new(std::collections::VecDeque::new()));
         let mut owner = target.account_client_test_hook.lock().unwrap();
         let previous = owner.clone();
         let installed: Arc<crate::node::account_session::AccountClientTestHook> = Arc::new({
             let exact = source.identity.public();
             let previous = previous.clone();
             let events = events.clone();
+            let control = control.clone();
             move |peer, event| {
+                if peer == exact && event.starts_with("page_") && event.contains("scope=Control") {
+                    let mut pages = control.lock().unwrap();
+                    if pages.len() == 16 {
+                        pages.pop_front();
+                    }
+                    pages.push_back(event.chars().take(256).collect());
+                }
                 if peer == exact
                     && (event.starts_with("negotiation_")
                         || event.starts_with("dial_")
@@ -300,6 +411,7 @@ impl<'a> ColdReferenceTrace<'a> {
             previous,
             installed,
             events,
+            control,
         }
     }
 }
@@ -314,6 +426,10 @@ impl Drop for ColdReferenceTrace<'_> {
         }
         drop(owner);
         let events = self.events.lock().unwrap().clone();
+        if std::thread::panicking() {
+            let pages = self.control.lock().unwrap().clone();
+            eprintln!("cold Control pages: {pages:?}");
+        }
         eprintln!("cold reference Control phases: {events:?}");
     }
 }
@@ -960,6 +1076,9 @@ async fn reference_message_action(recall: bool) {
                 );
             }
         }
+        // Stabilize the signed discovery proofs used by finite public sync
+        // views before the hosts start their own delivery work.
+        left.cached_peer_snapshot_async().await.unwrap();
     }
     let trace: ActionTrace = Arc::new(std::sync::Mutex::new((
         std::collections::VecDeque::new(),
@@ -1274,6 +1393,11 @@ async fn reference_message_action(recall: bool) {
             }
         }
     }
+    // Introducing D changes the proof set on both sides of the later pull.
+    // Finish all roster updates before yielding to the active hosts.
+    for node in nodes {
+        node.cached_peer_snapshot_async().await.unwrap();
+    }
     sibling.publish_account_group_access(&mut None);
     let kind = if recall {
         AccountGroupOperationKind::Recall
@@ -1377,6 +1501,8 @@ async fn reference_message_action(recall: bool) {
             format!("admitted turn={turn}"),
         );
         let mut observed_phases = [false; 3];
+        let receipt_deadline =
+            tokio::time::Instant::now() + super::FUNCTIONAL_ACCOUNT_CONVERGENCE_BUDGET;
         wait_action_fixture_diagnosed(
             || {
                 for (index, label, ready) in [
@@ -1466,6 +1592,16 @@ async fn reference_message_action(recall: bool) {
             private_effect.author.ed25519_pub(),
             &selected.identity.public().ed25519_pub
         );
+        assert!(
+            selected
+                .log
+                .lock()
+                .unwrap()
+                .get(&effect_id)
+                .unwrap()
+                .is_some(),
+            "the selected executor must retain the committed public effect before the pull"
+        );
         if recall {
             assert!(
                 reference
@@ -1541,13 +1677,21 @@ async fn reference_message_action(recall: bool) {
         effect_ids.push(effect_id);
         assert_eq!(status.id, id);
         assert_eq!(status.committed_events, vec![effect_id]);
-        let effect = external
-            .log
-            .lock()
-            .unwrap()
-            .get(&effect_id)
-            .unwrap()
-            .unwrap();
+        // A successful round can race the executor's existing fanout. Observe
+        // durable receipt of this exact effect within the same turn budget,
+        // without another pull or copying the private result into the log.
+        let effect = tokio::time::timeout_at(receipt_deadline, async {
+            loop {
+                if let Some(effect) = external.log.lock().unwrap().get(&effect_id).unwrap() {
+                    break effect;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| {
+            panic!("external member did not receive the signed effect for turn {turn}")
+        });
         assert!(effect.verify_integrity() && effect.verify_signature());
         assert_eq!(
             effect.kind,

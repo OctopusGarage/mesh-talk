@@ -284,7 +284,7 @@ export async function produceDelta({
         throw error;
       }
       authenticated.push({ release, payload });
-      if (authenticated.length === 2) break;
+      if (authenticated.length === (tag.includes("-nightly.") ? 2 : 5)) break;
     }
     if (!authenticated.length) return [];
     const names = deltaNames(full, candidates[0].tag_name);
@@ -347,7 +347,8 @@ export async function produceDelta({
     }
     // Sign the exact final catalog and measure real signature lengths. Filtering
     // can only shrink the catalog; repeat until every retained offer qualifies.
-    const path = join(temporary, names.catalog);
+    const extended = full + ".delta-extended.json";
+    const path = join(temporary, extended);
     while (catalog.bases.length) {
       writeFileSync(path, JSON.stringify(catalog));
       assert.ok(statSync(path).size <= 65536, "catalog exceeds limit");
@@ -364,7 +365,16 @@ export async function produceDelta({
     }
     if (!catalog.bases.length) return [];
     run(helper, ["verify", path, path + ".sig", publicKey, tag.slice(1)]);
+    // Legacy clients reject a third base before they can fall back.
+    const legacy = join(temporary, names.catalog);
+    writeFileSync(
+      legacy,
+      JSON.stringify({ ...catalog, bases: catalog.bases.slice(0, 2) }),
+    );
+    sign(legacy, tag.slice(1));
+    run(helper, ["verify", legacy, legacy + ".sig", publicKey, tag.slice(1)]);
     const emitted = [
+      ...(catalog.bases.length > 2 ? [extended, extended + ".sig"] : []),
       names.target,
       names.target + ".sig",
       names.catalog,

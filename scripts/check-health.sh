@@ -256,8 +256,8 @@ fi
 # Secret scan (gitleaks) — mirrors CI. Warn-skip if not installed.
 print_status "success" "Scanning for secrets (gitleaks)..."
 if command_exists gitleaks; then
-    if ! gitleaks git . --config .gitleaks.toml --redact -v --log-opts="--full-history HEAD" >/dev/null 2>&1; then
-        print_status "error" "gitleaks found a potential secret (see .gitleaks.toml to allowlist)."
+    if ! bash scripts/ci-gitleaks.sh --local >/dev/null 2>&1; then
+        print_status "error" "Secret scan failed. Inspect redacted findings and revoke confirmed credentials."
         exit 1
     fi
 else

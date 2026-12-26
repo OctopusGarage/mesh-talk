@@ -120,10 +120,32 @@ it("clears a pending probe when its controlled dialog closes externally", async 
         ),
     );
     expect(mocks.probe).toHaveBeenCalledWith("192.0.2.1:47474");
+    expect(container.querySelector("input")?.readOnly).toBe(true);
     await render(false);
     await act(async () => finish());
     await render(true);
     expect(container.textContent).not.toContain("offlineConnect.manualSent");
+    for (const [message, key] of [
+      ["routed discovery is disabled", "probeBlocked"],
+      ["invalid input", "probeInvalid"],
+      ["timed out", "probeFailed"],
+    ]) {
+      mocks.probe.mockRejectedValueOnce(new Error(message));
+      await act(async () =>
+        changeEndpoint?.({
+          target: { value: "host.example" },
+        } as ChangeEvent<HTMLInputElement>),
+      );
+      await act(async () =>
+        container
+          .querySelector("form")
+          ?.dispatchEvent(
+            new Event("submit", { bubbles: true, cancelable: true }),
+          ),
+      );
+      expect(container.textContent).toContain("offlineConnect." + key);
+      expect(container.querySelector("input")?.readOnly).toBe(false);
+    }
   } finally {
     await act(async () => root.unmount());
   }

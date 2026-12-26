@@ -15,7 +15,11 @@ const locales = [
 type Locale = (typeof locales)[number];
 const storageKey = "mesh-talk-site-language";
 const subtitle =
-  "Mesh-Talk is an open-source, decentralized LAN messenger for macOS, Windows and Linux. Send end-to-end encrypted direct messages, group chats and files on a reachable LAN without internet or a central server. Connect across subnets and offices through existing routes.";
+  "Mesh-Talk is an open-source, decentralized LAN messenger for macOS, Windows and Linux. Chat without a central server, even when the internet goes down.";
+const encryption =
+  "Direct messages, group chats and file transfers are end-to-end encrypted by default.";
+const routing =
+  "Devices must be able to reach each other on the LAN. Across subnets or offices, Mesh-Talk uses existing network routes.";
 let hosted: Awaited<ReturnType<typeof servePublicSite>>;
 
 async function dictionary(locale: Locale): Promise<Record<string, string>> {
@@ -45,6 +49,12 @@ async function expectLanguage(page: Page, locale: Locale) {
     strings["Decentralized. Encrypted."],
   );
   await expect(page.locator(".hero__sub")).toHaveText(strings[subtitle]);
+  await expect(page.locator(".hero__details strong")).toHaveText(
+    strings[encryption],
+  );
+  await expect(page.locator(".hero__details span")).toHaveText(
+    strings[routing],
+  );
   await expect(page.locator("#marketplace h2")).toContainText(
     strings["Themes, avatars"],
   );
@@ -105,6 +115,68 @@ for (const locale of locales) {
     ).toBe(true);
     await chooser.selectOption(locale);
     await expectLanguage(page, locale);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    for (const [width, scale] of [
+      [1280, 100],
+      [320, 100],
+      [320, 200],
+    ]) {
+      await page.setViewportSize({ width, height: 800 });
+      const failures = await page.evaluate(async (size) => {
+        document.documentElement.style.fontSize = size + "%";
+        await document.fonts.ready;
+        const issues: string[] = [];
+        const row = document.querySelector<HTMLElement>(".scenes")!;
+        for (const clip of [
+          "calls",
+          "files",
+          "devices",
+          "offline",
+          "privacy",
+          "temporary",
+        ]) {
+          document
+            .querySelector<HTMLButtonElement>(`[data-clip="${clip}"]`)!
+            .click();
+          const buttons = row.querySelectorAll("button:not([hidden])");
+          if (buttons.length !== (clip === "calls" ? 3 : 2))
+            issues.push(clip + " missing chapters");
+          for (const button of buttons) {
+            const box = button.getBoundingClientRect();
+            const range = document.createRange();
+            range.selectNodeContents(button);
+            const label = range.getBoundingClientRect();
+            if (
+              range.getClientRects().length !== 1 ||
+              label.left < box.left - 1 ||
+              label.right > box.right + 1 ||
+              box.height < 44 ||
+              box.left < -1 ||
+              box.right > innerWidth + 1
+            )
+              issues.push(clip + " / " + button.textContent);
+          }
+          const active = row.querySelector("[aria-current]")!;
+          const mark = getComputedStyle(row, "::before");
+          if (mark.content === "none") {
+            if (getComputedStyle(active).boxShadow === "none")
+              issues.push(clip + " missing highlight");
+          } else {
+            const box = active.getBoundingClientRect();
+            const left =
+              row.getBoundingClientRect().left +
+              new DOMMatrixReadOnly(mark.transform).m41;
+            if (
+              Math.abs(left - box.left) > 1 ||
+              Math.abs(parseFloat(mark.width) - box.width) > 1
+            )
+              issues.push(clip + " misaligned highlight");
+          }
+        }
+        return issues;
+      }, scale);
+      expect(failures, `${locale} at ${width}px and ${scale}%`).toEqual([]);
+    }
   });
 }
 
@@ -402,6 +474,7 @@ test("blocked storage still supports URL language and internal navigation", asyn
   const guide = page.locator('.nav__links a[href*="help/index.html"]');
   const guideUrl = new URL((await guide.getAttribute("href"))!, page.url());
   expect(guideUrl.searchParams.get("lang")).toBe("yue");
+  await page.locator(".resources summary").click();
   await page.locator('.nav__links a[href="#faq"]').click();
   expect(new URL(page.url()).hash).toBe("#faq");
   expect(new URL(page.url()).searchParams.get("lang")).toBe("yue");

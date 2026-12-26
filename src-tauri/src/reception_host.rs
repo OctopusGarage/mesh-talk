@@ -374,7 +374,7 @@ pub(crate) async fn owner_reception_page(
         receipts.extend(handle.take_call_signals(16,256*1024)?.into_iter().map(|signal|Receipt::Call(crate::events::CallSignalEvent{from:signal.from,payload:String::from_utf8_lossy(&signal.payload).into_owned()})));
         receipts.extend(delivery.progress.values().map(|(_,event)|Receipt::Progress(event.clone())));
         let domains = delivery.gate.domains;
-        let kinds = ["state", "roster", "delivery", "files", "documents", "sync_status", "read_receipts"].into_iter().zip(domains).filter_map(|(kind, version)| (version != 0).then_some(kind)).collect::<Vec<_>>();
+        let kinds = ["state", "roster", "delivery", "files", "documents", "sync_status", "read_receipts", "private_delivery"].into_iter().zip(domains).filter_map(|(kind, version)| (version != 0).then_some(kind)).collect::<Vec<_>>();
         if !kinds.is_empty() { receipts.push(Receipt::State { kinds }); }
         let token=format!("{:032x}",rand::random::<u128>());
         let after:Cursor=page.after.into();let next:Cursor=page.next.into();
@@ -554,7 +554,7 @@ mod tests {
         assert_eq!(wakes.load(Ordering::SeqCst), 1);
         let guard = state.0.lock().unwrap();
         let gate = &guard.as_ref().unwrap().gate;
-        assert_eq!(gate.domains, [0; 7]);
+        assert_eq!(gate.domains, [0; 8]);
         assert_eq!(gate.generation, 3);
     }
 
@@ -574,7 +574,12 @@ mod tests {
             .gate
             .domains
             .fill(0);
-        for kind in ["documents", "sync_status", "read_receipts"] {
+        for kind in [
+            "documents",
+            "sync_status",
+            "read_receipts",
+            "private_delivery",
+        ] {
             crate::events::emit_node_state_changed(
                 app.handle(),
                 crate::events::NodeStateChangedEvent {
@@ -594,6 +599,7 @@ mod tests {
         assert!(domains.get(4).is_some_and(|revision| *revision != 0));
         assert!(domains.get(5).is_some_and(|revision| *revision != 0));
         assert!(domains.get(6).is_some_and(|revision| *revision != 0));
+        assert_ne!(domains[7], 0);
         crate::events::emit_node_state_changed(
             app.handle(),
             crate::events::NodeStateChangedEvent {
@@ -626,7 +632,7 @@ mod tests {
         }
         {
             let mut guard = state.0.lock().unwrap();
-            guard.as_mut().unwrap().gate.domains = [0; 7];
+            guard.as_mut().unwrap().gate.domains = [0; 8];
         }
         for n in 0..10_000 {
             crate::events::emit_node_state_changed(
@@ -652,7 +658,7 @@ mod tests {
         let domains = state.0.lock().unwrap().as_ref().unwrap().gate.domains;
         assert_eq!(domains[0], 0);
         assert_ne!(domains[1], 0);
-        assert_eq!(domains[2..], [0, 0, 0, 0, 0]);
+        assert_eq!(domains[2..], [0, 0, 0, 0, 0, 0]);
         assert_eq!(wakes.load(Ordering::Relaxed), 1);
         assert_eq!(old_pushes.load(Ordering::Relaxed), 0);
         assert_eq!(state.0.lock().unwrap().as_ref().unwrap().progress.len(), 64);

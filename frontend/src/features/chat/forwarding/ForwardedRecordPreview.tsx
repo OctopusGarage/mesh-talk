@@ -1,5 +1,6 @@
+import { ForwardedImage } from "./ForwardedCollectionPreview";
 import { useEffect, useState } from "react";
-import { FileText, ChevronRight } from "lucide-react";
+import { MessagesSquare, ChevronRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
   Dialog,
@@ -22,7 +23,6 @@ import { suggestedImageName } from "@/lib/attachmentSave";
 import { humanSize } from "@/lib/format";
 import { captureChatOwnership, useChat } from "@/store/chat";
 import { useAuth } from "@/store/auth";
-import { useFileStatus } from "@/store/fileAvailability";
 
 /** Object URLs belong to this mounted transcript, never to the source conversation. */
 function RecordAttachment({
@@ -65,19 +65,14 @@ function RecordAttachment({
     setUrl(value);
     return () => URL.revokeObjectURL(value);
   }, [file]);
-  const image = /^(image\/(png|jpeg|gif|webp))$/.test(file.mime);
+  const image = /^(image\/(png|jpeg|gif|webp|bmp|avif|heic|heif))$/.test(
+    file.mime,
+  );
   const video = /^(video\/(mp4|webm|quicktime))$/.test(file.mime);
   const audio = /^(audio\/(mpeg|mp4|ogg|wav|webm))$/.test(file.mime);
   return (
     <div className="mt-2 min-w-0">
-      {url && image && (
-        <img
-          src={url}
-          alt={file.name}
-          loading="lazy"
-          className="max-h-96 max-w-full rounded-md object-contain"
-        />
-      )}
+      {url && image && <ForwardedImage url={url} name={file.name} />}
       {url && video && (
         <video
           src={url}
@@ -113,39 +108,53 @@ function RecordAttachment({
 /** The enclosing file bubble retains consent/save/reveal; this adds a typed read-only view. */
 export function ForwardedRecordPreview({
   fileConv,
-  name,
+  ready = true,
   size,
 }: {
   fileConv: string;
+  ready?: boolean;
   name: string;
   size: number;
   mime?: string;
 }) {
-  const { t } = useTranslation();
-  const status = useFileStatus(fileConv);
   const authScope = useAuth((state) => `${state.user?.id}:${state.generation}`);
+  const runtimeReady = useChat((state) => state.ready);
   const runtimeScope = useChat(
-    (state) => `${state.runEpoch}:${state.identityEpoch}:${state.ready}`,
+    (state) => `${state.runEpoch}:${state.identityEpoch}`,
   );
-  const scope = `${authScope}:${runtimeScope}`;
+  const available = ready && runtimeReady;
+  // An open dialog and its decoded bytes belong only to this file and session.
+  return (
+    <RecordDialog
+      key={JSON.stringify([authScope, runtimeScope, fileConv, available, size])}
+      fileConv={fileConv}
+      ready={available}
+      size={size}
+    />
+  );
+}
+
+function RecordDialog({
+  fileConv,
+  ready,
+  size,
+}: {
+  fileConv: string;
+  ready: boolean;
+  size: number;
+}) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
-  const [loaded, setLoaded] = useState<{
-    scope: string;
-    fileConv: string;
-    record: ForwardedRecord;
-  } | null>(null);
+  const [record, setRecord] = useState<ForwardedRecord | null>(null);
   const [error, setError] = useState(false);
-  const record =
-    loaded?.scope === scope && loaded.fileConv === fileConv
-      ? loaded.record
-      : null;
-  const ready = !!status?.ready && size <= FORWARDED_RECORD_MAX_BYTES;
+  const sizeAllowed = ready && size <= FORWARDED_RECORD_MAX_BYTES;
   useEffect(() => {
-    if (!open || !ready) return;
+    if (!open || !sizeAllowed) return;
     let active = true;
     const lease = captureChatOwnership();
+    if (!lease.owner || !lease.current()) return;
     setError(false);
-    setLoaded(null);
+    setRecord(null);
     void (async () => {
       let bytes: ArrayBuffer;
       try {
@@ -156,39 +165,51 @@ export function ForwardedRecordPreview({
       }
       if (!active || !lease.current()) return;
       const parsed = decodeForwardedRecord(bytes);
-      setLoaded({ scope, fileConv, record: parsed });
+      setRecord(parsed);
     })().catch(() => {
       if (active && lease.current()) setError(true);
     });
     return () => {
       active = false;
     };
-  }, [open, ready, fileConv, scope]);
+  }, [open, sizeAllowed, fileConv]);
   return (
-    <Dialog open={open && ready} onOpenChange={setOpen}>
+    <Dialog
+      open={open && sizeAllowed}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) setRecord(null);
+      }}
+    >
       <DialogTrigger asChild>
         <button
           type="button"
-          disabled={!ready}
+          disabled={!sizeAllowed}
           data-testid="forwarded-record-open"
-          className="mt-2 flex w-full min-w-0 items-center gap-3 rounded-lg border bg-muted/40 p-3 text-left hover:bg-muted disabled:opacity-60"
-          title={!ready ? t("messageForwarding.recordUnavailable") : undefined}
+          className="mt-2 flex w-[min(20rem,calc(100vw-6rem))] min-w-0 items-center gap-3 rounded-xl border border-primary/20 bg-[#f1ddd1] p-3 text-left shadow-sm transition-colors hover:bg-[#ead1c3] disabled:opacity-60"
+          title={
+            !sizeAllowed ? t("messageForwarding.recordUnavailable") : undefined
+          }
         >
-          <FileText className="h-5 w-5 shrink-0 text-muted-foreground" />
+          <MessagesSquare className="h-6 w-6 shrink-0 text-primary" />
           <span className="min-w-0 flex-1">
             <span className="block text-sm font-medium">
-              {t("messageForwarding.openRecord")}
+              {t("messageForwarding.recordTitle")}
             </span>
             <span className="block truncate text-xs text-muted-foreground">
-              {name}
+              {t(
+                ready
+                  ? "messageForwarding.mergedCardHint"
+                  : "messageForwarding.recordLoading",
+              )}
             </span>
           </span>
           <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
         </button>
       </DialogTrigger>
       <DialogContent
-        frame="browser"
-        className="min-w-0 overflow-x-hidden"
+        frame="workspace"
+        className="min-w-0 max-w-[min(90vw,80rem)] overflow-x-hidden"
         data-testid="forwarded-record-viewer"
       >
         <DialogHeader>

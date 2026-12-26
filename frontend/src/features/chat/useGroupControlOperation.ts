@@ -8,7 +8,10 @@ import {
 } from "@/store/accountGroupOperations";
 
 /** Dialog state only: the existing native-backed ticket owns durable operation state. */
-export function useGroupControlOperation(group: string | null) {
+export function useGroupControlOperation(
+  group: string | null,
+  { observeLeave = true } = {},
+) {
   const owner = useAuth((s) => s.user?.id);
   const generation = useAuth((s) => s.generation);
   const account = useChat((s) => s.myAccountId);
@@ -44,7 +47,7 @@ export function useGroupControlOperation(group: string | null) {
   const ticket = useChat((s) =>
     localId
       ? s.groupOperations?.[localId]
-      : owner && account && group
+      : observeLeave && owner && account && group
         ? unresolvedGroupLeave(
             Object.values(s.groupOperations ?? {}),
             account,

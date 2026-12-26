@@ -18,6 +18,8 @@ pub struct OutgoingMessageRequest {
     pub text: Vec<u8>,
     pub reply_to: Option<EventId>,
     pub expires_at_ms: Option<u64>,
+    /// Optional pre-framed message body. None preserves the legacy text path.
+    pub body: Option<Vec<u8>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,6 +36,7 @@ impl OutgoingMessageRequest {
             &self.text,
             self.reply_to,
             self.expires_at_ms,
+            &self.body,
         ))
         .expect("message request encoding");
         Sha256::digest(content).into()
@@ -82,7 +85,9 @@ impl Node {
         }
         super::expiry_policy::validate_outgoing(request.expires_at_ms)?;
         let wrapped = crate::expiry::wrap(
-            &MessageBody::new(request.text.clone(), request.reply_to).encode(),
+            &request.body.clone().unwrap_or_else(|| {
+                MessageBody::new(request.text.clone(), request.reply_to).encode()
+            }),
             request.expires_at_ms,
         );
         let record = RequestRecord {
@@ -281,8 +286,10 @@ impl Node {
             .state(&channel)
             .map(|s| s.members().to_vec());
         if let Some(members) = members {
-            self.distribute_channel_message(channel, &members, message_id)
-                .await;
+            super::session_pool::live_chat(
+                self.distribute_channel_message(channel, &members, message_id),
+            )
+            .await;
         }
     }
 

@@ -254,24 +254,39 @@ impl Node {
         }
         let body = AccountSessionRequest::from_frame(&request)
             .ok_or_else(|| NodeError::Channel("invalid reusable account request".into()))?;
-        let optional_request = match &body {
-            AccountSessionRequest::AttachmentChecked { .. }
-            | AccountSessionRequest::FileMessageIdentities { .. } => true,
+        // A history negotiation failure says nothing about the current
+        // document responder. Every page needs its own matching SessionReady.
+        // Release the decoded cursor and asset probe before any network await.
+        let document = match &body {
             AccountSessionRequest::Documents { body } => {
-                super::account_documents::wire::DocumentRequest::decode(body)
-                    .is_some_and(|request| request.version > 1)
+                let request = super::account_documents::wire::DocumentRequest::decode(body)
+                    .ok_or_else(|| NodeError::Channel("invalid account document request".into()))?;
+                Some((request.version, request.domain))
             }
-            _ => false,
+            _ => None,
         };
-        let authentication_priority = match &body {
-            AccountSessionRequest::Documents { body }
-                if super::account_documents::wire::DocumentRequest::decode(body).is_some_and(
-                    |request| request.domain == super::AccountDocumentDomain::GroupControl,
-                ) =>
-            {
-                super::session_pool::AuthenticationPriority::Control
-            }
-            _ => super::session_pool::AuthenticationPriority::Ordinary,
+        let retry_document = document.is_some_and(|(version, domain)| {
+            version == 1
+                || matches!(
+                    domain,
+                    super::AccountDocumentDomain::GroupInventory
+                        | super::AccountDocumentDomain::DeviceHostname
+                        | super::AccountDocumentDomain::ChannelCustody
+                )
+        });
+        let session_only = document.is_some()
+            || matches!(
+                &body,
+                AccountSessionRequest::AttachmentChecked { .. }
+                    | AccountSessionRequest::FileMessageIdentities { .. }
+            );
+        let authentication_priority = if matches!(
+            document,
+            Some((_, super::AccountDocumentDomain::GroupControl))
+        ) {
+            super::session_pool::AuthenticationPriority::Control
+        } else {
+            super::session_pool::AuthenticationPriority::Ordinary
         };
         for fresh in [false, true] {
             *phase = "checkout";
@@ -308,7 +323,7 @@ impl Node {
                     .map_err(|error| transport(TransportError::Io(error)))?,
                 &peer.public,
             );
-            if !reused && !self.sessions.account_capability_due(&key) {
+            if document.is_none() && !reused && !self.sessions.account_capability_due(&key) {
                 *phase = "request_write";
                 send(&mut channel, version, &request)
                     .await
@@ -361,13 +376,17 @@ impl Node {
                         reusable: true,
                     });
                 }
-                Err(error) if retryable_transport_error(&error) && reused => {
-                    // A liveness check can race a remote close. Start a fresh
-                    // negotiation once, dropping any partially consumed stream.
+                Err(error)
+                    if retryable_transport_error(&error)
+                        && (reused || (retry_document && !fresh)) =>
+                {
+                    // A single pre-ack close cannot distinguish a busy responder
+                    // from an unsupported directory or custody page. Spend at most
+                    // one replacement dial, including stale pooled streams.
                     drop(channel);
                 }
                 Err(error) if retryable_transport_error(&error) => {
-                    if optional_request {
+                    if session_only {
                         // An unknown appended request says nothing about the
                         // peer's support for the older reusable session owner.
                         return Err(transport(error));

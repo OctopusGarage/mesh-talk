@@ -15,6 +15,9 @@
 //!
 //! The desktop app and the `mesh-talk-node` CLI are thin layers over this crate.
 
+// The tracked delivery future nests the live-chat and receipt races. Give
+// rustc enough depth to prove Send without repeatedly overflowing at 128.
+#![recursion_limit = "256"]
 // Pragmatic, intentional lint allowances (the substantive clippy lints stay on):
 //  - module_inception: test modules are `mod tests` inside `*/tests.rs`.
 //  - too_many_arguments: a few constructors; refactor tracked separately.
@@ -29,6 +32,7 @@
     clippy::manual_flatten
 )]
 
+pub mod browser_gateway;
 pub mod channel;
 pub mod discovery;
 pub mod dm;
@@ -36,6 +40,7 @@ pub mod eventlog;
 pub(crate) mod expiry;
 pub mod file;
 pub mod identity;
+pub mod lan_https;
 pub mod node;
 pub mod postoffice;
 mod protection;

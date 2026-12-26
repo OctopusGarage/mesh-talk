@@ -89,6 +89,15 @@ const renderHide = () =>
     );
   });
 
+it("prevents hide and restore while the account identity is unavailable", async () => {
+  state.chat.myAccountId = "";
+  await renderHide();
+  expect(button("hide-contact-confirm").disabled).toBe(true);
+  await act(async () => root.render(createElement(HiddenContactsDialog)));
+  await act(async () => button("manage-hidden-contacts").click());
+  expect(button("restore-contact-bob").disabled).toBe(true);
+  expect(state.policy.change).not.toHaveBeenCalled();
+});
 it("passes the captured account when hiding a contact", async () => {
   await renderHide();
   await act(async () => button("hide-contact-confirm").click());
@@ -103,7 +112,11 @@ it("passes the captured account when hiding a contact", async () => {
 it("passes the captured account when restoring a contact", async () => {
   await act(async () => root.render(createElement(HiddenContactsDialog)));
   await act(async () => button("manage-hidden-contacts").click());
+  button("restore-contact-bob").focus();
   await act(async () => button("restore-contact-bob").click());
+  expect(document.activeElement).toBe(
+    document.querySelector('[data-testid="hidden-contacts-search"]'),
+  );
   expect(state.policy.change).toHaveBeenCalledWith(
     "alice",
     "bob",

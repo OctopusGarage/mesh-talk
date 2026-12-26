@@ -1,6 +1,6 @@
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter, Listener, Manager};
 
 const MENU_SHOW: &str = "show";
 const MENU_HIDE: &str = "hide";
@@ -14,6 +14,36 @@ pub const TRAY_ID: &str = "mesh-talk-tray";
 
 struct TrayMenuState<R: tauri::Runtime> {
     unread: MenuItem<R>,
+    navigation: std::sync::Mutex<Navigation>,
+    actions: [(&'static str, &'static str, MenuItem<R>); 6],
+}
+
+// Update the receipt owner before attempting restoration. Never hold this
+// lock over a window, menu or WebView operation.
+#[derive(Default)]
+struct Navigation {
+    ticket: u64,
+    pending: Option<usize>,
+}
+impl Navigation {
+    fn begin(&mut self) -> (u64, Option<usize>) {
+        self.ticket = self.ticket.wrapping_add(1);
+        (self.ticket, self.pending.take())
+    }
+    fn mark(&mut self, ticket: u64, index: usize) -> bool {
+        if ticket != self.ticket {
+            return false;
+        }
+        self.pending = Some(index);
+        true
+    }
+    fn acknowledge(&mut self, ticket: u64, index: usize) -> bool {
+        if self.ticket != ticket || self.pending != Some(index) {
+            return false;
+        }
+        self.pending = None;
+        true
+    }
 }
 
 fn unread_tray_labels(count: u32) -> (String, String) {
@@ -71,6 +101,40 @@ pub(crate) fn application_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry
     Ok(menu)
 }
 
+// A failed restore cannot rely on a visible WebView to offer recovery.
+// Keep the same actionable menu item and leave the unread counter alone.
+fn action_label(label: &str, succeeded: bool) -> String {
+    if succeeded {
+        label.to_owned()
+    } else {
+        format!("{label} — Failed, retry")
+    }
+}
+
+fn show_action_result(app: &AppHandle, action: &str, succeeded: bool) {
+    if let Some(menu) = app.try_state::<TrayMenuState<tauri::Wry>>()
+        && let Some((_, label, item)) = menu.actions.iter().find(|(id, _, _)| *id == action)
+    {
+        let _ = item.set_text(action_label(label, succeeded));
+    }
+}
+
+fn restore_from_tray(app: &AppHandle) -> tauri::Result<()> {
+    // Startup tolerates a missing window. An explicit tray action needs a live destination.
+    crate::window_visibility::restore_main(app)?;
+    app.get_webview_window("main")
+        .map(|_| ())
+        .ok_or(tauri::Error::WindowNotFound)
+}
+
+pub(crate) fn hide_main(app: &AppHandle) {
+    let hidden = app
+        .get_webview_window("main")
+        .is_some_and(|view| crate::window_visibility::hide(&view.as_ref().window()).is_ok());
+    show_action_result(app, MENU_HIDE, hidden);
+    let _ = app.emit("main-window-hide-result", hidden);
+}
+
 /// Create the main tray icon and its native, keyboard-accessible menu.
 pub fn create_system_tray(app: &AppHandle) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, MENU_SHOW, "Open Mesh-Talk", true, None::<&str>)?;
@@ -110,21 +174,48 @@ pub fn create_system_tray(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             MENU_QUIT => app.exit(0),
-            MENU_HIDE => {
-                if let Some(window) = app.get_webview_window("main").map(|w| w.as_ref().window()) {
-                    let _ = crate::window_visibility::hide(&window);
-                }
-            }
+            MENU_HIDE => hide_main(app),
             MENU_SHOW => {
-                if let Err(error) = crate::window_visibility::restore_main(app) {
+                if let Err(error) = restore_from_tray(app) {
                     log::warn!("Cannot restore main window from tray: {error}");
+                    show_action_result(app, MENU_SHOW, false);
+                } else {
+                    show_action_result(app, MENU_SHOW, true);
                 }
             }
             MENU_DIAGNOSTICS | MENU_SETTINGS | MENU_ABOUT | MENU_HELP => {
-                if let Err(error) = crate::window_visibility::restore_main(app) {
+                let action: &str = event.id.as_ref();
+                let menu = app.state::<TrayMenuState<tauri::Wry>>();
+                let Some(index) = menu.actions.iter().position(|(id, _, _)| *id == action) else {
+                    return;
+                };
+                let (ticket, previous) = menu
+                    .navigation
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .begin();
+                if let Some(previous) = previous {
+                    let (_, label, item) = &menu.actions[previous];
+                    let _ = item.set_text(*label);
+                }
+                if let Err(error) = restore_from_tray(app) {
                     log::warn!("Cannot restore main window for tray navigation: {error}");
-                } else {
-                    let _ = app.emit("tray-navigate", event.id.as_ref());
+                    show_action_result(app, action, false);
+                } else if menu
+                    .navigation
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .mark(ticket, index)
+                {
+                    let (_, label, item) = &menu.actions[index];
+                    let _ = item.set_text(format!("{label} — Retry if unopened"));
+                    if app.emit("tray-navigate", (action, ticket)).is_err() {
+                        menu.navigation
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .acknowledge(ticket, index);
+                        show_action_result(app, action, false);
+                    }
                 }
             }
             _ => {}
@@ -145,7 +236,39 @@ pub fn create_system_tray(app: &AppHandle) -> tauri::Result<()> {
     }
 
     builder.tooltip("Mesh-Talk").build(app)?;
-    app.manage(TrayMenuState { unread });
+    app.manage(TrayMenuState {
+        unread,
+        navigation: std::sync::Mutex::new(Navigation::default()),
+        actions: [
+            (MENU_SHOW, "Open Mesh-Talk", show),
+            (MENU_HIDE, "Hide", hide),
+            (MENU_SETTINGS, "Settings…", settings),
+            (MENU_HELP, "Mesh-Talk Help…", help),
+            (MENU_ABOUT, "About Mesh-Talk", about),
+            (MENU_DIAGNOSTICS, "Connection Diagnostics…", diagnostics),
+        ],
+    });
+    let handle = app.clone();
+    app.listen("tray-handled", move |event| {
+        let Ok((action, ticket)) = serde_json::from_str::<(String, u64)>(event.payload()) else {
+            return;
+        };
+        let app = handle.clone();
+        let _ = handle.run_on_main_thread(move || {
+            let menu = app.state::<TrayMenuState<tauri::Wry>>();
+            let Some(index) = menu.actions.iter().position(|(id, _, _)| *id == action) else {
+                return;
+            };
+            let acknowledged = menu
+                .navigation
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .acknowledge(ticket, index);
+            if acknowledged {
+                show_action_result(&app, &action, true);
+            }
+        });
+    });
     Ok(())
 }
 
@@ -153,21 +276,51 @@ pub fn create_system_tray(app: &AppHandle) -> tauri::Result<()> {
 fn toggle_window_visibility(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main").map(|w| w.as_ref().window()) {
         match window.is_visible() {
-            Ok(true) if !window.is_minimized().unwrap_or(false) => {
-                let _ = crate::window_visibility::hide(&window);
+            Ok(true) if matches!(window.is_minimized(), Ok(false)) => {
+                hide_main(app);
             }
             _ => {
-                if let Err(error) = crate::window_visibility::restore_main(app) {
+                if let Err(error) = restore_from_tray(app) {
                     log::warn!("Cannot restore main window on tray click: {error}");
+                    show_action_result(app, MENU_SHOW, false);
+                } else {
+                    show_action_result(app, MENU_SHOW, true);
                 }
             }
         }
+    } else {
+        show_action_result(app, MENU_SHOW, false);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{unread_menu_label, unread_tray_labels};
+
+    #[test]
+    fn a_failed_restore_supersedes_even_a_same_destination_receipt() {
+        let mut requests = super::Navigation::default();
+        let (old, _) = requests.begin();
+        assert!(requests.mark(old, 2));
+        let (failed, previous) = requests.begin();
+        assert_eq!(previous, Some(2));
+        assert!(!requests.acknowledge(old, 2));
+        assert!(!requests.acknowledge(failed, 2));
+        let (retry, _) = requests.begin();
+        assert!(requests.mark(retry, 2));
+        assert!(!requests.acknowledge(retry, 3));
+        assert!(requests.acknowledge(retry, 2));
+        assert!(!requests.acknowledge(retry, 2));
+    }
+
+    #[test]
+    fn failed_action_keeps_its_destination_and_clears_on_retry() {
+        assert_eq!(
+            super::action_label("Settings…", false),
+            "Settings… — Failed, retry"
+        );
+        assert_eq!(super::action_label("Settings…", true), "Settings…");
+    }
 
     #[test]
     fn unread_menu_has_a_clear_empty_state_and_singular_count() {

@@ -390,9 +390,34 @@ fn saved_versions_survive_cache_clear_restart_and_withdrawal() {
             .as_deref(),
         Some("first")
     );
+    // Fill the reader budget before installing the larger saved revision.
+    let filler = signing::sign(&author, &cert, [40; 16], 1, 42, Some("filler")).unwrap();
     store
-        .cache(&peer, &issuer, &second, Some("second"))
+        .cache(&peer, &issuer, &filler, Some("filler"))
         .unwrap();
+    store
+        .write(|db| {
+            db.execute(
+                "UPDATE nearby_forum_reader SET charge=16777216-
+            (SELECT charge FROM nearby_forum_reader WHERE id=?1) WHERE id=?2",
+                params![id, filler.post_id],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    store
+        .reconcile_saved(&peer, &issuer, &second, Some("second"), &[])
+        .unwrap();
+    assert!(store.reader_cache_bytes().unwrap() <= 16 * 1024 * 1024);
+    assert_eq!(
+        store
+            .saved_post(&account_id, id)
+            .unwrap()
+            .unwrap()
+            .body
+            .as_deref(),
+        Some("second")
+    );
     reader.close_profile().unwrap();
     let reader = open(root.path());
     let store = &reader.forum_store;
@@ -596,6 +621,35 @@ fn signed_image_cache_promotes_only_complete_versions_and_reclaims_last_referenc
         .cache_complete_body(&peer, &account, &one, &first, std::slice::from_ref(&image))
         .unwrap();
     store.bookmark(&author.user_id(), id).unwrap();
+    assert!(
+        store
+            .set_saved_note(&cert.account_id(), id, "", "first")
+            .unwrap()
+    );
+    assert!(
+        !store
+            .set_saved_note(&cert.account_id(), id, "", "obsolete")
+            .unwrap()
+    );
+    for expected in [
+        ("", Some((1, hex::encode(one.digest)))),
+        ("first", Some((2, hex::encode(one.digest)))),
+        ("first", Some((1, hex::encode(two.digest)))),
+    ] {
+        assert!(
+            !store
+                .remove_saved_if(&cert.account_id(), id, Some(expected))
+                .unwrap()
+        );
+    }
+    assert_eq!(
+        store
+            .saved_post(&cert.account_id(), id)
+            .unwrap()
+            .unwrap()
+            .note,
+        "first"
+    );
     store
         .cache_summaries(&peer, &account, std::slice::from_ref(&two))
         .unwrap();
@@ -626,7 +680,15 @@ fn signed_image_cache_promotes_only_complete_versions_and_reclaims_last_referenc
     assert_eq!(saved(), second);
     store.clear_reader_cache().unwrap();
     assert_eq!(store.replica_images(&saved()).unwrap(), vec![image]);
-    store.remove_saved(&cert.account_id(), id).unwrap();
+    assert!(
+        store
+            .remove_saved_if(
+                &cert.account_id(),
+                id,
+                Some(("first", Some((2, hex::encode(two.digest)))))
+            )
+            .unwrap()
+    );
     assert!(store.replica_images(&second).is_err());
 }
 
@@ -665,4 +727,151 @@ fn legacy_literal_envelope_stays_plain_in_reader_and_favorite_after_index_advanc
         .unwrap();
     assert!(!cached.markdown);
     assert_eq!(cached.body.as_deref(), Some(body.as_str()));
+}
+
+#[test]
+fn forum_workspace_reopens_and_orders_before_paging() {
+    let root = tempfile::tempdir().unwrap();
+    let node = open(root.path());
+    node.nearby_replace_draft(None, Some(r#"{"text":"private"}"#))
+        .unwrap();
+    assert!(node.nearby_replace_draft(None, Some("{}")).is_err());
+    assert!(
+        node.nearby_replace_draft(None, Some(&"a".repeat(660000)))
+            .is_err()
+    );
+    let author = DeviceIdentity::generate();
+    let peer = author.public().ed25519_pub;
+    let cert = Account::generate().certify(&peer);
+    let entries = (1..=130)
+        .map(|id| {
+            signing::sign(
+                &author,
+                &cert,
+                [id; 16],
+                1,
+                131 - u64::from(id),
+                Some("entry"),
+            )
+            .unwrap()
+        })
+        .collect::<Vec<_>>();
+    let mut expected = entries.clone();
+    expected.sort_by_key(|s| std::cmp::Reverse((s.updated_at_ms, s.post_id)));
+    for batch in entries.chunks(32) {
+        node.forum_store
+            .cache_summaries(&peer, &cert.account_ed25519_pub, batch)
+            .unwrap();
+    }
+    node.nearby_write(None, None, Some("mine")).unwrap();
+    node.nearby_mark_read(&cert.account_id(), [1; 16], 1)
+        .unwrap();
+    node.close_profile().unwrap();
+    let reopened = open(root.path());
+    let workspace = reopened.nearby_workspace().unwrap();
+    assert_eq!(workspace.draft.as_deref(), Some(r#"{"text":"private"}"#));
+    assert_eq!(
+        workspace.seen,
+        vec![(cert.account_id(), hex::encode([1; 16]), 1)]
+    );
+    let store = &reopened.forum_store;
+    let (first, more) = store.board_page(0, true, Some(&cert.account_id())).unwrap();
+    assert!(more);
+    assert_eq!(first.len(), 128);
+    assert_eq!(first[0].summary.post_id, expected[0].post_id);
+    let (last, more) = store
+        .board_page(128, true, Some(&cert.account_id()))
+        .unwrap();
+    assert!(!more);
+    assert_eq!(last.len(), 2);
+    assert_eq!(last[0].summary.post_id, expected[128].post_id);
+    let id = expected[128].post_id;
+    let (anchor, more) = store
+        .board_selection(0, true, Some(&cert.account_id()), Some(id))
+        .unwrap();
+    assert!(!more);
+    assert_eq!(anchor.len(), 1);
+    assert_eq!(anchor[0].summary.post_id, id);
+    assert!(
+        store
+            .board_selection(0, true, Some("another"), Some(id))
+            .unwrap()
+            .0
+            .is_empty()
+    );
+    assert!(
+        store
+            .board_page(0, true, None)
+            .unwrap()
+            .0
+            .iter()
+            .any(|p| p.owned)
+    );
+    reopened
+        .nearby_replace_draft(workspace.draft.as_deref(), None)
+        .unwrap();
+    assert!(reopened.nearby_workspace().unwrap().draft.is_none());
+}
+
+#[test]
+fn forum_workspace_migrates_sharing_and_evicts_oldest_read_marker() {
+    let root = tempfile::tempdir().unwrap();
+    let node = open(root.path());
+    let store = &node.forum_store;
+    assert!(!store.hosting().unwrap());
+    store.set_sharing_scope(ForumSharingScope::Lan).unwrap();
+    node.nearby_write(None, None, Some("legacy")).unwrap();
+    store
+        .write(|db| {
+            db.execute_batch(
+                "DROP TABLE nearby_forum_hosting;
+            UPDATE nearby_forum_original SET forum_updated=NULL,publisher=NULL,local_signer=NULL;",
+            )?;
+            workspace::initialize(db)?;
+            db.execute(
+                "WITH RECURSIVE ids(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n<2048)
+            INSERT INTO nearby_forum_seen(account,device,author,id,revision)
+            SELECT ?1,?2,printf('author%d',n),zeroblob(16),1 FROM ids",
+                params![store.account, store.device],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    assert!(store.hosting().unwrap());
+    store.set_hosting(false).unwrap();
+    assert_eq!(store.page_for_reader(None, true).unwrap().len(), 1);
+    store.mark_read("author1", [0; 16], 2).unwrap();
+    store.mark_read("new", [1; 16], 1).unwrap();
+    let (_, seen) = store.workspace().unwrap();
+    assert_eq!(seen.len(), 2048);
+    assert_eq!(seen[0].0, "author3");
+    assert_eq!(seen[2046].2, 2);
+    assert_eq!(seen[2047].0, "new");
+}
+
+#[test]
+fn forum_disabling_carry_bounds_inactive_records() {
+    let root = tempfile::tempdir().unwrap();
+    let node = open(root.path());
+    let store = &node.forum_store;
+    store.write(|db| {
+        let mut stmt = db.prepare("INSERT INTO nearby_forum_carry(account,device,author,id,enabled) VALUES(?1,?2,?3,?4,?5)")?;
+        for n in 0u128..=2048 {
+            stmt.execute(params![store.account,store.device,[7u8;32],n.to_be_bytes(),n==2048])?;
+        }
+        Ok(())
+    }).unwrap();
+    store
+        .disable_carry(&[7; 32], 2048u128.to_be_bytes())
+        .unwrap();
+    let counts: (i64, i64) = store
+        .read(|db| {
+            Ok(db.query_row(
+                "SELECT count(*),sum(enabled) FROM nearby_forum_carry",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(counts, (2048, 0));
 }

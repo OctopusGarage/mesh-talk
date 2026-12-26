@@ -10,6 +10,7 @@
 //! messages, and files as they arrive.
 
 use clap::Parser;
+use mesh_talk_core::browser_gateway;
 use mesh_talk_core::discovery::{Announce, PeerRecord, Roster, UserId};
 use mesh_talk_core::identity::device::DeviceIdentity;
 use mesh_talk_core::node::{
@@ -36,6 +37,14 @@ mod federation_runtime;
 mod file_saves;
 #[path = "mesh-talk-node/network_config.rs"]
 mod network_config;
+#[path = "mesh-talk-node/office_http.rs"]
+mod office_http;
+#[path = "mesh-talk-node/office_lan.rs"]
+mod office_lan;
+#[path = "mesh-talk-node/office_snapshot.rs"]
+mod office_snapshot;
+#[path = "mesh-talk-node/office_upstream.rs"]
+mod office_upstream;
 #[path = "mesh-talk-node/reception.rs"]
 mod reception;
 #[path = "mesh-talk-node/relay_runtime.rs"]
@@ -51,6 +60,30 @@ use federation_runtime::run_federation_loop;
     about = "Mesh-Talk node (serverless E2E LAN DM)"
 )]
 struct Args {
+    /// Loopback browser API port. Publish with a trusted HTTPS reverse proxy.
+    #[arg(long, requires = "pwa_url", conflicts_with_all = ["post_office", "drive_only"])]
+    pwa_port: Option<u16>,
+    /// Public HTTPS origin forwarding to the loopback browser API.
+    #[arg(long, requires = "pwa_port", value_parser = browser_gateway::https_origin)]
+    pwa_url: Option<url::Url>,
+    /// Comma-separated exact HTTPS PWA origins (at most eight).
+    #[arg(long, default_value = "https://octopusgarage.github.io")]
+    pwa_origin: browser_gateway::PwaOrigins,
+    /// Loopback HTTPS-proxied opaque mailbox API for a dedicated post office.
+    #[arg(long, requires_all = ["office_http_grants","post_office"])]
+    office_http_port: Option<u16>,
+    /// JSON array of account policies and restricted mailbox grants.
+    #[arg(long, requires = "office_http_port")]
+    office_http_grants: Option<std::path::PathBuf>,
+    /// Use independently scoped custody for public browser accounts.
+    #[arg(long, requires = "office_http_port")]
+    office_http_public: bool,
+    /// Private one-line VAPID JSON for native public mailbox alerts.
+    #[arg(long, requires = "office_http_public")]
+    office_push_file: Option<std::path::PathBuf>,
+    /// Approved upstream settings file. Repeat for up to four distinct public offices.
+    #[arg(long, requires = "post_office")]
+    office_upstream: Vec<std::path::PathBuf>,
     /// Path to the encrypted identity keystore (created if absent).
     #[arg(long)]
     keystore: String,
@@ -77,6 +110,9 @@ struct Args {
     /// UDP discovery port: desktop 47474, post office 47478. Custom ports need explicit probes.
     #[arg(long, default_value_t = DEFAULT_DISCOVERY_PORT, default_value_if("post_office", "true", "47478"))]
     discovery_port: u16,
+    /// Passively observe one installed relay (full device ID@UDP port) during isolated LAN tests.
+    #[arg(long, conflicts_with_all = ["post_office", "drive_only"], value_parser = parse_observed_relay)]
+    observe_lan_relay: Option<(String, u16)>,
     /// Also discover and announce on the LAN's shared port when the relay's
     /// routed discovery port differs (for example, when a desktop app shares the host).
     #[arg(long, requires = "post_office", value_parser = clap::value_parser!(u16).range(1..))]
@@ -112,15 +148,6 @@ struct Args {
     /// Serve an opt-in bridge directory alongside the post-office mailbox.
     #[arg(long, requires = "post_office")]
     bridge: bool,
-    /// Existing routed endpoint of another bridge post office (UDP discovery).
-    #[arg(long, requires_all = ["post_office", "bridge", "bridge_peer_id"])]
-    bridge_peer: Option<SocketAddr>,
-    /// Exact 32-character Mesh Talk fingerprint of --bridge-peer.
-    #[arg(long, requires = "bridge_peer", value_parser = parse_fingerprint)]
-    bridge_peer_id: Option<String>,
-    /// Local TCP port for the pinned hub gateway (0 = OS-assigned).
-    #[arg(long, requires = "bridge_peer")]
-    bridge_proxy_port: Option<u16>,
     /// Equal federation relay seed: <full-fingerprint>@<routed-ip>:<discovery-udp-port>.
     /// Repeat the same peer list on every relay; LAN addresses are discovered automatically.
     #[arg(long = "federation-peer", requires_all = ["post_office", "bridge"])]
@@ -129,7 +156,7 @@ struct Args {
     #[arg(long, requires_all = ["post_office", "bridge"], conflicts_with = "federation_peers")]
     federation_config: Option<std::path::PathBuf>,
     /// Public operator-approved network policy. Enables automatic member discovery.
-    #[arg(long, requires_all = ["post_office", "relay_membership"], conflicts_with_all = ["federation_config", "federation_peers", "bridge_peer"])]
+    #[arg(long, requires_all = ["post_office", "relay_membership"], conflicts_with_all = ["federation_config", "federation_peers"])]
     relay_network: Option<std::path::PathBuf>,
     /// Authority-signed membership bound to this relay's persistent device identity.
     #[arg(long, requires = "relay_network")]
@@ -168,6 +195,40 @@ async fn send_account_command(node: &Arc<Node>, input: &str) -> Result<(), Strin
 enum ResolveError {
     NotFound,
     Ambiguous(usize),
+}
+
+fn parse_observed_relay(value: &str) -> Result<(String, u16), String> {
+    let (id, port) = value.split_once('@').ok_or("expected device ID@port")?;
+    Ok((
+        parse_fingerprint(id)?,
+        port.parse::<std::num::NonZeroU16>()
+            .map_err(|_| "invalid relay port")?
+            .get(),
+    ))
+}
+
+fn relay_observer_socket(port: u16) -> std::io::Result<tokio::net::UdpSocket> {
+    #[cfg(unix)]
+    {
+        use mesh_talk_core::transport::net::{
+            DISCOVERY_MULTICAST_GROUP, join_discovery_group_all_ifaces,
+        };
+        use socket2::{Domain, Socket, Type};
+        // A wildcard bind could steal unicast discovery replies from the desktop.
+        let socket = Socket::new(Domain::IPV4, Type::DGRAM, None)?;
+        socket.set_reuse_address(true)?;
+        socket.set_reuse_port(true)?;
+        socket.bind(&std::net::SocketAddr::from((DISCOVERY_MULTICAST_GROUP, port)).into())?;
+        socket.set_nonblocking(true)?;
+        let socket = tokio::net::UdpSocket::from_std(socket.into())?;
+        join_discovery_group_all_ifaces(&socket);
+        Ok(socket)
+    }
+    #[cfg(not(unix))]
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        format!("multicast-only observation on port {port} requires Unix"),
+    ))
 }
 
 /// Resolve a `/msg` recipient by a `user_id` PREFIX against a roster snapshot.
@@ -287,9 +348,12 @@ impl NodeLogger {
     }
 }
 
+fn trace_work_enabled() -> bool {
+    std::env::var_os("MESH_TALK_TRACE_WORK").as_deref() == Some(std::ffi::OsStr::new("1"))
+}
+
 fn initialize_node_logger() {
-    let trace_work =
-        std::env::var_os("MESH_TALK_TRACE_WORK").as_deref() == Some(std::ffi::OsStr::new("1"));
+    let trace_work = trace_work_enabled();
     let managed = service_output::managed();
     if !managed && !trace_work {
         return;
@@ -335,17 +399,52 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("office-snapshot")) {
+        office_snapshot::run_cli(std::env::args_os().skip(1))?;
+        return Ok(());
+    }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("federation")) {
         return federation_config::run_cli();
     }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("network")) {
         return network_config::run_cli();
     }
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("lan-certificates")) {
+        #[derive(Parser)]
+        #[command(
+            about = "Create a new private directory of per-host TLS identities with one shared LAN CA"
+        )]
+        struct Certificates {
+            directory: std::path::PathBuf,
+            #[arg(num_args=2..=8,required=true)]
+            hosts: Vec<String>,
+        }
+        let args = Certificates::parse_from(std::env::args_os().skip(1));
+        mesh_talk_core::lan_https::provision_group(&args.directory, &args.hosts)?;
+        return Ok(());
+    }
     let mut args = Args::parse();
     if args.post_office {
         service_output::initialize(args.service_log_dir.take());
     }
     initialize_node_logger();
+    let observer = args
+        .observe_lan_relay
+        .take()
+        .map(|(id, port)| {
+            if matches!(
+                args.discovery_port,
+                0 | DEFAULT_DISCOVERY_PORT | POST_OFFICE_DISCOVERY_PORT
+            ) || args.discovery_port == port
+            {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "relay observation requires an isolated discovery port",
+                ));
+            }
+            Ok((relay_observer_socket(port)?, id))
+        })
+        .transpose()?;
     args.apply_discovery_defaults();
     if let Some(path) = args.federation_config.as_deref() {
         args.federation_peers = federation_config::load(path)?;
@@ -376,7 +475,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let data_dir_lock = ProfileStorageLease::acquire(&data_dir)?;
 
     if args.post_office {
-        return run_post_office(args, network_configuration, data_dir_lock).await;
+        return Box::pin(run_post_office(args, network_configuration, data_dir_lock)).await;
     }
     let password = args
         .password
@@ -453,13 +552,60 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut participant = PreparedParticipant::prepare(
         Arc::clone(&node),
         listener,
-        visibility,
+        visibility.clone(),
         ParticipantConfig {
             discovery_port: args.discovery_port,
             candidate_source: None,
         },
     )?
     .launch(&args.name);
+
+    if let Some((socket, id)) = observer {
+        participant.register_host_task(tokio::spawn(
+            mesh_talk_core::discovery::service::observe_lan_relay(
+                socket,
+                roster.clone(),
+                user_id.clone(),
+                visibility,
+                id,
+            ),
+        ));
+    }
+
+    let mut browser_access = None;
+    if let Some(port) = args.pwa_port {
+        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
+        let access = Arc::new(mesh_talk_core::node::BrowserAccess::open(
+            node.clone(),
+            &args
+                .pwa_url
+                .as_ref()
+                .ok_or("missing phone gateway URL")?
+                .origin()
+                .ascii_serialization(),
+        )?);
+        browser_access = Some(access.clone());
+        let router = browser_gateway::router(access, args.pwa_origin.clone());
+        emit(&format!(
+            "browser gateway listening on {}",
+            listener.local_addr()?
+        ));
+        let (shutdown, stopped) = tokio::sync::oneshot::channel();
+        participant.register_graceful_host_task(
+            shutdown,
+            tokio::spawn(async move {
+                if axum::serve(listener, router)
+                    .with_graceful_shutdown(async {
+                        let _ = stopped.await;
+                    })
+                    .await
+                    .is_err()
+                {
+                    emit("browser gateway stopped after a listener error");
+                }
+            }),
+        );
+    }
 
     // Enroll both fixed consumers before either can retire a shared prefix.
     let output_cursor =
@@ -496,6 +642,31 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         let line = line.trim();
         if line == "/quit" {
             break Ok(());
+        } else if let Some(id) = line.strip_prefix("/pwa-revoke ") {
+            if let (Some(access), Some(device)) =
+                (&browser_access, canonical_verified_peer(id.trim()))
+            {
+                match access.revoke(&device).await {
+                    Ok(true) => emit("browser gateway access revoked"),
+                    Ok(false) => emit("no browser grant for this device"),
+                    Err(_) => emit("could not persist browser grant revocation"),
+                }
+            } else {
+                emit("usage: /pwa-revoke <full-device-fingerprint> on an enabled gateway");
+            }
+        } else if line == "/pwa-invite" {
+            if let Some(url) = args.pwa_url.as_ref().filter(|_| !service_output::managed()) {
+                let invitation = serde_json::json!({
+                    "version": 1,
+                    "gateway": url.origin().ascii_serialization(),
+                    "source": announce.public(),
+                    "account": announce.account_cert.as_ref().expect("own signed account").account_ed25519_pub,
+                    "code": node.start_browser_linking(),
+                });
+                emit(&invitation.to_string());
+            } else {
+                emit("browser pairing requires an interactive gateway");
+            }
         } else if line == "/peers" {
             let peers = match node.cached_peer_snapshot_async().await {
                 Ok(peers) => peers,
@@ -712,11 +883,17 @@ async fn run_post_office(
         .parent()
         .unwrap_or_else(|| std::path::Path::new("."))
         .join("relay.log");
-    let store = IndexedPostOffice::open_with_lease(lease, &relay_path, password, identity)?;
+    let mut store = IndexedPostOffice::open_with_lease(lease, &relay_path, password, identity)?;
+    if service_output::take_activity_request() {
+        store.enable_activity_observation();
+    }
+    let public_custody = args
+        .office_http_public
+        .then(|| store.enable_public_custody())
+        .transpose()?;
     // Install real service signals before announcing readiness or spawning work.
     let signals = relay_runtime::ShutdownSignals::install()?;
     let mut background = relay_runtime::BackgroundTasks::default();
-
     // Discovery: advertise ourselves (and harmlessly track peers) on the shared socket.
     let roster: Arc<Mutex<Roster>> = Arc::new(Mutex::new(Roster::default()));
     let socket = Arc::new(discovery_socket(args.discovery_port)?);
@@ -754,31 +931,10 @@ async fn run_post_office(
         )?);
     }
 
-    let gateway = if let (Some(remote), Some(peer_id)) = (args.bridge_peer, args.bridge_peer_id) {
-        let proof = Arc::new(Mutex::new(None));
-        let (stop, rx) = tokio::sync::watch::channel(false);
-        let task = tokio::spawn(
-            mesh_talk_core::postoffice::gateway::run_bridge_gateway_on_port_until(
-                Arc::clone(&proof),
-                tcp_port,
-                remote,
-                peer_id,
-                args.bridge_proxy_port,
-                rx,
-            ),
-        );
-        background.gateway = Some((stop, task));
-        Some(proof)
-    } else {
-        None
-    };
-
     let federation_enabled =
         network.is_some() || args.federation_config.is_some() || !args.federation_peers.is_empty();
-    let directory = if federation_enabled || gateway.is_some() || args.bridge {
-        let directory = gateway
-            .map(FederationDirectory::with_gateway)
-            .unwrap_or_default();
+    let directory = if federation_enabled || args.bridge {
+        let directory = FederationDirectory::new();
         directory.set_office_name(&args.name);
         directory.set_office_public(transport_identity.public());
         Some(directory)
@@ -796,12 +952,92 @@ async fn run_post_office(
         })
     });
     let endpoint = IndexedRelayEndpoint::new(store.clone(), directory.clone(), trust);
-    let endpoint = match args.drive_config.as_deref() {
-        Some(path) => endpoint.with_drive_config(path)?,
-        None => endpoint,
-    };
     let endpoint = match args.turn_issuer_config.as_deref() {
         Some(path) => endpoint.with_turn_issuer(path)?,
+        None => endpoint,
+    };
+    let mut lan_listener = None;
+    let mut upstreams = args.office_upstream.clone();
+    let local_office = if let (Some(port), Some(grants)) =
+        (args.office_http_port, args.office_http_grants.as_ref())
+    {
+        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
+        let (router, office) = office_http::router(
+            store.clone(),
+            DeviceIdentity::from_secret_bytes(ed, x),
+            grants,
+            directory.clone(),
+            args.pwa_origin.clone(),
+            None,
+            public_custody,
+        )?;
+        if let Some(issuer) = endpoint.turn_issuer() {
+            office.turn.get_or_init(|| issuer);
+        }
+        if let Some(path) = &args.office_push_file {
+            office.configure_push(path)?;
+        }
+        let sender = office.clone();
+        let (stop, mut receiver) = tokio::sync::watch::channel(false);
+        let mut push_stop = receiver.clone();
+        background.office_http = Some((
+            stop,
+            tokio::spawn(async move {
+                let server = async move {
+                    let _ = axum::serve(listener, router)
+                        .with_graceful_shutdown(async move {
+                            let _ = receiver.wait_for(|stop| *stop).await;
+                        })
+                        .await;
+                };
+                tokio::pin!(server);
+                tokio::select! {
+                    _=&mut server=>return,
+                    _=sender.run_push()=>{},
+                    _=push_stop.wait_for(|stop|*stop)=>{},
+                }
+                server.await;
+            }),
+        ));
+        Some(office)
+    } else {
+        match office_lan::attach(
+            &mut background,
+            std::path::Path::new(&args.keystore),
+            store.clone(),
+            DeviceIdentity::from_secret_bytes(ed, x),
+            directory.clone(),
+        )
+        .await
+        {
+            Ok(office) => office.map(|(office, listener, configured)| {
+                upstreams.extend(configured);
+                office
+                    .lan_directory
+                    .get_or_init(|| mesh_talk_core::node::LanOfficeDirectory::new(roster.clone()));
+                lan_listener = Some(listener);
+                office
+            }),
+            Err(_) => {
+                // A stale interface after DHCP changes must not take federation offline.
+                emit("operation=lan_office_start state=unavailable");
+                None
+            }
+        }
+    };
+    if !upstreams.is_empty() {
+        let connectors =
+            office_upstream::OfficeConnector::open_all(&upstreams, ed, x, &store, local_office)?;
+        let (stop, rx) = tokio::sync::watch::channel(false);
+        background.upstream_stop = Some(stop);
+        for connector in connectors {
+            background.office_upstreams.spawn(connector.run(rx.clone()));
+        }
+    }
+
+    let endpoint = endpoint.with_lan_listener(lan_listener);
+    let endpoint = match args.drive_config.as_deref() {
+        Some(path) => endpoint.with_drive_config(path)?,
         None => endpoint,
     };
     let endpoint = match args.voice_fanout_config.as_deref() {
@@ -1259,6 +1495,66 @@ mod tests {
     }
 
     #[test]
+    fn cli_browser_gateway_requires_an_interactive_node() {
+        let base = [
+            "mesh-talk-node",
+            "--keystore",
+            "node.keystore",
+            "--password",
+            "pw",
+            "--name",
+            "node",
+        ];
+        let gateway = [
+            "--pwa-port",
+            "8877",
+            "--pwa-url",
+            "https://mesh.example.org",
+        ];
+        let drive = ["--drive-only", "drive.json"];
+        assert!(Args::try_parse_from(base.into_iter().chain(drive)).is_ok());
+        assert!(Args::try_parse_from(base.into_iter().chain(gateway)).is_ok());
+        for role in [&drive[..], &["--post-office"][..]] {
+            let error =
+                Args::try_parse_from(base.into_iter().chain(gateway).chain(role.iter().copied()))
+                    .expect_err("a headless service cannot start the interactive browser gateway");
+            assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
+        }
+        let office = [
+            "--post-office",
+            "--drive-config",
+            "drive.json",
+            "--office-http-port",
+            "8878",
+            "--office-http-grants",
+            "grants.json",
+        ];
+        assert!(Args::try_parse_from(base.into_iter().chain(office)).is_ok());
+        for origin in ["https://app.test,https://preview.test", "https://app.test"] {
+            let parsed = Args::try_parse_from(
+                base.into_iter()
+                    .chain(office)
+                    .chain(["--pwa-origin", origin]),
+            )
+            .unwrap();
+            assert!(parsed.pwa_origin.iter_origins().eq(origin.split(',')));
+        }
+        for origin in [
+            "https://app.test,https://*.test",
+            "https://app.test,https://app.test",
+        ] {
+            assert!(
+                Args::try_parse_from(
+                    base.into_iter()
+                        .chain(office)
+                        .chain(["--pwa-origin", origin])
+                )
+                .is_err()
+            );
+        }
+    }
+
+    #[test]
     fn cli_discovery_defaults_follow_service_role_and_allow_explicit_fixture_ports() {
         let base = [
             "mesh-talk-node",
@@ -1269,6 +1565,22 @@ mod tests {
             "--name",
             "node",
         ];
+        let pin = "0123456789abcdef0123456789abcdef";
+        let target = format!("{pin}@47474");
+        let observer = [
+            "--observe-lan-relay",
+            target.as_str(),
+            "--discovery-port",
+            "51000",
+        ];
+        let fixture = Args::try_parse_from(base.into_iter().chain(observer)).unwrap();
+        assert_eq!(fixture.observe_lan_relay, Some((pin.to_owned(), 47474)));
+        assert!(
+            Args::try_parse_from(base.into_iter().chain(observer).chain(["--post-office"]))
+                .is_err()
+        );
+        assert!(parse_observed_relay("abcd@47474").is_err());
+        assert!(parse_observed_relay(&format!("{pin}@0")).is_err());
         let desktop = Args::try_parse_from(base).unwrap();
         assert_eq!(desktop.discovery_port, 47474);
         assert_eq!(desktop.lan_announce_port, None);
@@ -1323,7 +1635,7 @@ mod tests {
     }
 
     #[test]
-    fn multi_site_flags_require_a_valid_hub_and_gateway_pair() {
+    fn preferred_relay_requires_discovery_and_tcp_proxy_flags_are_rejected() {
         let client = [
             "mesh-talk-node",
             "--keystore",
@@ -1354,7 +1666,10 @@ mod tests {
             "--bridge-proxy-port",
             "0",
         ];
-        assert!(Args::try_parse_from(gateway).is_ok());
+        assert_eq!(
+            Args::try_parse_from(gateway).unwrap_err().kind(),
+            clap::error::ErrorKind::UnknownArgument
+        );
     }
 
     #[test]

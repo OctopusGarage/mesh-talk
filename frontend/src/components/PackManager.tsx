@@ -1,5 +1,6 @@
+import { matchesListing, verifiedArchive } from "@/lib/marketplaceInstall";
 import { useMarketplaceBrowser } from "./usePackMarketplaces";
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useEffect, useRef, useState } from "react";
 import { Download, FolderOpen, Trash2 } from "lucide-react";
 import { isTauri } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -9,8 +10,6 @@ import { useTheme } from "@/lib/theme";
 import { MAX_PACK_ZIP_BYTES } from "@/lib/pack";
 import {
   MARKET_BASE,
-  digest,
-  downloadMarketplacePack,
   officialMarketplace,
   type CatalogEntry,
   type MarketplaceSource,
@@ -20,6 +19,11 @@ import {
   MarketplaceSourceStatus,
 } from "./MarketplaceSourceControls";
 import { captureRuntimeOwner } from "@/store/ownership";
+import { readWithDeadline } from "@/lib/readDeadline";
+
+function marketKey(item: CatalogEntry, source: MarketplaceSource) {
+  return `${source.url}/${item.file}`;
+}
 
 export function PackManager({
   kind,
@@ -53,8 +57,13 @@ export function PackManager({
     () => () => request.current?.abort(),
     [scope?.owner, scope?.account, scope?.session],
   );
+  const [installing, setInstalling] = useState("");
+  const [completed, setCompleted] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState("");
+  const [removing, setRemoving] = useState<(typeof packs)[number]>();
+  const [error, setError] = useState<string | { key: string; message: string }>(
+    "",
+  );
   const errorMessage = (cause: unknown) =>
     cause instanceof PackIdConflictError
       ? t("packs.idConflict")
@@ -70,14 +79,7 @@ export function PackManager({
   ) => {
     if (!current()) return;
     const requirePack: NonNullable<Parameters<typeof install>[1]> = (pack) => {
-      if (
-        listing &&
-        (pack.id !== listing.id ||
-          pack.name !== listing.name ||
-          (listing.version !== undefined && pack.version !== listing.version) ||
-          pack.kind !== listing.kind ||
-          (pack.kind === "avatar" && pack.category !== listing.category))
-      ) {
+      if (listing && !matchesListing(pack, listing)) {
         throw new Error(t("packs.listingMismatch"));
       }
       if (
@@ -97,14 +99,18 @@ export function PackManager({
   const localInstall = async (file?: File) => {
     if (!file) return;
     const { current } = captureRuntimeOwner();
+    setCompleted("");
+    setInstalling(file.name);
     setBusy("local");
     try {
       if (file.size > MAX_PACK_ZIP_BYTES)
         throw new Error("Pack ZIP is too large");
       await installBytes(new Uint8Array(await file.arrayBuffer()), current);
+      if (current()) setCompleted(file.name);
     } catch (cause) {
       if (current()) setError(errorMessage(cause));
     } finally {
+      setInstalling("");
       setBusy(null);
       if (fileRef.current) fileRef.current.value = "";
     }
@@ -120,16 +126,25 @@ export function PackManager({
       runtime.current() &&
       !controller.signal.aborted &&
       registry.current(source);
-    const key = `${source.url}/${item.file}`;
+    const activeRuntime = () => runtime.current() && !controller.signal.aborted;
+    const key = marketKey(item, source);
     // Load durable metadata before authorizing replacement, including a pack
     // installed while this manager was closed.
     const store = usePacks.getState();
     request.current = controller;
+    setCompleted("");
+    setInstalling(item.name);
     setBusy(key);
     setError("");
     try {
-      await store.load();
-      if (!current()) return;
+      await readWithDeadline(() => store.load(), 15_000);
+      // Account retirement or dialog teardown is an intentional cancellation.
+      // A source disappearing while the operation is in flight is actionable,
+      // though. Previously both cases returned silently, leaving the user with
+      // a click that appeared to do nothing.
+      if (!activeRuntime()) return;
+      if (!registry.current(source))
+        throw new Error(t("packs.marketUnavailable"));
       const latest = usePacks.getState();
       const token = latest.contentToken(item.id);
       const installed = latest.packs.some((pack) => pack.id === item.id);
@@ -151,31 +166,47 @@ export function PackManager({
         return;
       }
       setReplacement(undefined);
-      const bytes = await downloadMarketplacePack(
+      const bytes = await verifiedArchive(
         source,
-        item.file,
+        item,
         controller.signal,
+        current,
+        t("packs.checksumFailed"),
       );
-      if (!current()) return;
-      if (
-        bytes.byteLength !== item.bytes ||
-        (await digest(bytes)) !== item.sha256
-      )
-        throw new Error(t("packs.checksumFailed"));
+      if (!bytes) {
+        if (activeRuntime() && !registry.current(source))
+          throw new Error(t("packs.marketUnavailable"));
+        return;
+      }
+      if (current()) setInstalling(item.name);
       await installBytes(bytes, current, item, {
         expected: token,
         origin: { url: source.url, sha256: item.sha256 },
         current,
         allowSourceChange: changesSource,
       });
+      if (current()) setCompleted(item.name);
     } catch (cause) {
-      if (current()) setError(errorMessage(cause));
+      if (activeRuntime()) {
+        setError({ key, message: errorMessage(cause) });
+      }
     } finally {
+      setInstalling("");
       setBusy(null);
     }
   };
 
+  const removeTrigger = useRef<HTMLButtonElement | null>(null);
+  const importTrigger = useRef<HTMLButtonElement | null>(null);
+  useLayoutEffect(() => {
+    if (removing || busy !== null || !removeTrigger.current) return;
+    const trigger = removeTrigger.current;
+    removeTrigger.current = null;
+    if (document.activeElement === document.body)
+      (trigger.isConnected ? trigger : importTrigger.current)?.focus();
+  }, [removing, busy]);
   const uninstall = async (id: string) => {
+    setCompleted("");
     setBusy(id);
     try {
       await remove(id);
@@ -196,8 +227,15 @@ export function PackManager({
           item.kind === kind &&
           (kind !== "avatar" || item.category === category),
       )
-      .map((item) => ({ item, source })),
+      .map((item) => ({ item, source, key: marketKey(item, source) })),
   );
+  const marketError = typeof error === "string" ? undefined : error;
+  const generalError =
+    typeof error === "string"
+      ? error
+      : available.some(({ key }) => key === error.key)
+        ? ""
+        : error.message;
   const sourceName = (source: MarketplaceSource) =>
     source.id === officialMarketplace.id
       ? t("packs.marketOfficial")
@@ -212,6 +250,8 @@ export function PackManager({
           <input
             ref={fileRef}
             type="file"
+            tabIndex={-1}
+            disabled={busy !== null}
             accept=".zip,application/zip"
             className="sr-only"
             aria-label={t("packs.importZip")}
@@ -220,6 +260,7 @@ export function PackManager({
           <button
             type="button"
             disabled={busy !== null}
+            ref={importTrigger}
             onClick={() => fileRef.current?.click()}
             className="inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-xs font-medium hover:bg-accent disabled:opacity-50"
           >
@@ -230,6 +271,11 @@ export function PackManager({
       </div>
       {packs.length > 0 && (
         <div className="space-y-1" aria-label={t("packs.installed")}>
+          {kind === "theme" && (
+            <p className="text-xs text-muted-foreground">
+              {t("packs.applyThemeHint")}
+            </p>
+          )}
           {packs.map((pack) => (
             <div
               key={pack.id}
@@ -242,12 +288,41 @@ export function PackManager({
               <button
                 type="button"
                 disabled={busy !== null}
-                onClick={() => void uninstall(pack.id)}
+                onClick={(event) => {
+                  removeTrigger.current = event.currentTarget;
+                  setRemoving(pack);
+                }}
                 aria-label={`${t("packs.remove")} ${pack.name}`}
                 className="shrink-0 rounded p-1 text-muted-foreground hover:bg-accent hover:text-destructive disabled:opacity-50"
               >
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
+              {removing === pack && (
+                <div
+                  role="group"
+                  aria-label={pack.name}
+                  className="flex flex-wrap gap-2"
+                >
+                  <button
+                    type="button"
+                    autoFocus
+                    onClick={() => setRemoving(undefined)}
+                  >
+                    {t("common.cancel")}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy !== null}
+                    onClick={() => {
+                      setRemoving(undefined);
+                      void uninstall(pack.id);
+                    }}
+                    className="text-destructive"
+                  >
+                    {t("packs.confirmRemoveSource")} · {pack.name}
+                  </button>
+                </div>
+              )}
             </div>
           ))}
         </div>
@@ -262,6 +337,17 @@ export function PackManager({
         </p>
       )}
       <MarketplaceSourceControls browser={browser} disabled={busy !== null} />
+      {kind === "theme" &&
+        !refreshing &&
+        !available.length &&
+        browser.visible.length > 0 &&
+        browser.visible.every(
+          (source) => catalog(source).checkedAt && !catalog(source).failed,
+        ) && (
+          <p role="status" className="text-xs text-muted-foreground">
+            {t("packs.emptyThemes")}
+          </p>
+        )}
       {available.length > 0 && (
         <div
           className="space-y-1"
@@ -271,8 +357,7 @@ export function PackManager({
           <p className="text-xs font-medium text-muted-foreground">
             {t("packs.marketplace")}
           </p>
-          {available.map(({ item, source }) => {
-            const key = `${source.url}/${item.file}`;
+          {available.map(({ item, source, key }) => {
             const confirming = replacement?.key === key;
             const installed = packs.find((pack) => pack.id === item.id);
             const changesSource =
@@ -305,6 +390,14 @@ export function PackManager({
                       {t("packs.rightsPending")}
                     </span>
                   )}
+                  {marketError?.key === key && (
+                    <span
+                      role="alert"
+                      className="block break-words text-destructive"
+                    >
+                      {marketError.message}
+                    </span>
+                  )}
                 </span>
                 <button
                   type="button"
@@ -313,15 +406,17 @@ export function PackManager({
                   className="inline-flex max-w-36 items-center justify-center gap-1.5 rounded-md border px-2.5 py-1.5 font-medium text-foreground hover:bg-accent disabled:opacity-50"
                 >
                   <Download className="h-3.5 w-3.5" />
-                  {confirming
-                    ? t("packs.marketConfirmReplacement")
-                    : changesSource
-                      ? t("packs.marketReplaceFromSource")
-                      : installed
-                        ? item.version && installed.version === item.version
-                          ? t("packs.reinstall")
-                          : t("packs.replace")
-                        : t("packs.install")}
+                  {busy === key
+                    ? t("packs.installing")
+                    : confirming
+                      ? t("packs.marketConfirmReplacement")
+                      : changesSource
+                        ? t("packs.marketReplaceFromSource")
+                        : installed
+                          ? item.version && installed.version === item.version
+                            ? t("packs.reinstall")
+                            : t("packs.replace")
+                          : t("packs.install")}
                 </button>
                 {confirming && (
                   <div className="col-span-full min-w-0">
@@ -347,9 +442,15 @@ export function PackManager({
         </div>
       )}
       <MarketplaceSourceStatus browser={browser} />
-      {error && (
+      {(installing || completed) && (
+        <p role="status" className="break-all text-sm">
+          {t(installing ? "packs.installing" : "packs.installed")} ·{" "}
+          {installing || completed}
+        </p>
+      )}
+      {generalError && (
         <p role="alert" className="text-xs text-destructive">
-          {error}
+          {generalError}
         </p>
       )}
       <a
@@ -366,7 +467,7 @@ export function PackManager({
         }}
         className="inline-block text-xs text-primary underline"
       >
-        {t("packs.browseMarket")}
+        {t("packs.openMarketWebsite")}
       </a>
     </div>
   );

@@ -235,8 +235,8 @@ missing spec-level declaration.
 Windows uses the same `windows-latest` runner as the full suite; Chromium context
 settings match the standalone portable configuration. The collector reopens evidence on Linux with
 an explicit expected source platform, rather than trusting a producer verdict.
-Linux and desktop shards call one reusable `ui-shards.yml` implementation: four
-Linux, sixteen macOS and four Windows runners. Linux coverage depends on its own shards
+Linux and desktop shards call one reusable `ui-shards.yml` implementation: five
+Linux, eight macOS and four Windows runners. Linux coverage depends on its own shards
 and Health, so late desktop scheduling cannot delay that merge. Portable collection
 and final UI acceptance still require both complete groups. One optional job
 renders all three HTML reports outside acceptance.
@@ -394,7 +394,7 @@ Hold the real deferred close-focus callback, remove the old dialog, open the nex
 menu through a real click, and release the callback. The new menu must retain its
 focus and open state. Waiting for an animation alone would hide this production
 handoff bug. Preserve ordinary/nested close restoration and custom handlers;
-[the shared dialog owner](module-boundaries.md#dialog-focus-ownership) defines the
+[the shared dialog owner](architecture/module-boundaries.md#dialog-focus-ownership) defines the
 contract. Observe expanded/open menu attributes in navigation helpers.
 
 ## Validation stages and agent responsibilities
@@ -475,7 +475,7 @@ For every new requirement, the implementation owner follows this sequence:
    observable acceptance criteria, including applicable failure, permission,
    persistence and lifetime behavior. Clarify the rule in its owning guide when
    its meaning changes; preserve the canonical glossary.
-   Select applicable [maintenance inventory](maintenance-checklist.md) items for
+   Select applicable [maintenance inventory](development/maintenance-checklist.md) items for
    documentation, generated exports, external publications and other consumers;
    record evidence, justified exclusions and owned follow-ups in the PR.
 2. Preview `make verify-plan` against the actual diff. Review consumers and
@@ -549,7 +549,7 @@ checks before adding retries or global obligations. A policy change needs an
 explicit rationale and review; this process does not automatically rewrite rules,
 relax thresholds or infer a speedup or zero omissions from a small sample.
 
-Private account-action fixtures follow the [account/device ownership contract](module-boundaries.md#account-and-device-ownership): source commit, durable requester adoption and public member receipt are separate observations. The generic History-off/signed-provenance functional fixture uses a thirty-second watchdog around source and requester commitment, exact effect IDs and durable private projections. This is a functional completion bound, not an eight-second business latency guarantee. Ordinary Text/Sticker, Policy/Dissolve, owner Rename and file-result provenance fixtures share this existing owner: each submitted turn has one bound covering its private commitment and required public projection, including any deliberate persistence-fault repair. A matching file retry has its own invocation bound. These fixtures do not claim an eight-second admission-to-receipt SLA. Dedicated request/result and held-traffic performance fixtures retain their independent eight-second assertions. Verify public receipt afterward through the existing authenticated sync owner, retaining original signature, author, sealed payload and reduction assertions. Never install an event or decrypted body directly to make receipt pass. Dedicated automatic-fanout fixtures retain coverage for scheduling, backpressure, delayed work and real member delivery.
+Private account-action fixtures follow the [account/device ownership contract](architecture/module-boundaries.md#account-and-device-ownership): source commit, durable requester adoption and public member receipt are separate observations. The generic History-off/signed-provenance functional fixture uses a thirty-second watchdog around source and requester commitment, exact effect IDs and durable private projections. This is a functional completion bound, not an eight-second business latency guarantee. Ordinary Text/Sticker, Policy/Dissolve, owner Rename and file-result provenance fixtures share this existing owner: each submitted turn has one bound covering its private commitment and required public projection, including any deliberate persistence-fault repair. A matching file retry has its own invocation bound. These fixtures do not claim an eight-second admission-to-receipt SLA. Dedicated request/result and held-traffic performance fixtures retain their independent eight-second assertions. Verify public receipt afterward through the existing authenticated sync owner, retaining original signature, author, sealed payload and reduction assertions. Never install an event or decrypted body directly to make receipt pass. Dedicated automatic-fanout fixtures retain coverage for scheduling, backpressure, delayed work and real member delivery.
 
 Selected-source fixtures retain the eight-second foreground receipt assertion.
 The two-executor fixture keeps A's repeated public status polling. B's timed
@@ -1066,6 +1066,11 @@ automatically enables ignored tests or launches workspace/E2E suites. Each Node
 diagnostic must run passing tests; every selected Vitest file must report at
 least one passing assertion. Output separates Cargo compilation/inventory from
 test execution time; existing stage logs retain queue time and overall duration.
+
+When the public post-office custody test is selected, affected validation rebuilds
+the shared WASM bindings before running tests. On a new checkout, install the
+service dependencies with `npm ci --prefix services/public-post-office` and the
+locked toolchain with `npm run setup:wasm --prefix packages/web-protocol`.
 
 For parallel agents, assign one module owner and its focused plan to each agent.
 After combining their changes, one integration owner reruns the combined plan
@@ -2123,7 +2128,7 @@ have distinct inputs; do not treat their outputs as interchangeable. Cargo
 cache is introduced. nextest can improve execution scheduling but not compilation;
 sccache trades away rustc incremental support and cannot cache every link target.
 
-Check eviction as well as cache hits. [Local build retention](build-retention.md)
+Check eviction as well as cache hits. [Local build retention](development/build-retention.md)
 keeps recently used compiler caches during automatic post-command cleanup, with
 a bounded idle window, so an over-budget machine does not immediately discard a
 fresh build after each task. Explicit/scheduled cleanup retains its budget policy;
@@ -2423,7 +2428,7 @@ MESH_PR_NATIVE_REPORTS='["target/hidden-contacts-native/report.json"]' \
 ```
 
 Linux needs the display/session prerequisites documented in
-[platform validation](platform-validation.md) and the native CI workflow. The
+[platform validation](development/platform-validation.md) and the native CI workflow. The
 current native harness runs its complete acceptance scenario set; there is no
 claim that it supports per-scenario filtering. It runs only when the selected
 boundary requires it. Keep reports and all referenced JSON, PNG and log files

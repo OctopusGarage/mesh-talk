@@ -17,6 +17,7 @@ use tokio::sync::Semaphore;
 
 mod mailbox_watch;
 mod progressive;
+pub(super) use progressive::THUMBNAIL;
 
 type ChunkClaims = std::sync::Mutex<std::collections::HashSet<(Author, u32)>>;
 type PendingChunks = std::sync::Mutex<
@@ -84,6 +85,7 @@ struct AttachmentPullStatus {
 }
 
 struct ChunkClaim<'a> {
+    _flight: Option<super::content_flights::Flight<'a>>,
     claims: &'a ChunkClaims,
     key: (Author, u32),
 }
@@ -104,7 +106,7 @@ const MAX_SERVE_ROUNDS: usize = 10_000;
 const SERVE_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 /// Leave one shared TCP slot available to outbound progress. Excess inbound
 /// streams wait in the OS queue; the Node's shared pool also counts handshakes.
-pub(super) const MAX_CONCURRENT_CONNS: usize = super::session_pool::MAX_DIRECTION_CONNECTIONS;
+pub(super) const MAX_CONCURRENT_CONNS: usize = super::session_pool::INBOUND_CAPACITY;
 
 /// Accepted payloads outlive a failed or cancelled connection future. The
 /// connection owns one admission through actual blocking cleanup; Drop never
@@ -213,6 +215,41 @@ struct DrainKey {
     account: Option<String>,
     post_office: bool,
     generation: u64,
+}
+
+// Ordinary peers retain their existing exchange rights. A certificate alone
+// adds only a receive scope for the account's federated history mailbox.
+#[derive(Clone, PartialEq)]
+struct DrainPeer {
+    public: crate::identity::device::PublicIdentity,
+    history_only: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DrainBatchOutcome {
+    Complete,
+    Failed,
+    Yielded,
+}
+
+impl DrainBatchOutcome {
+    fn interrupted_by_limit(prior_success: bool) -> Self {
+        // A later fairness yield must not obscure an earlier lookup error.
+        if prior_success {
+            Self::Yielded
+        } else {
+            Self::Failed
+        }
+    }
+
+    fn watch_interruption(self) -> Option<usize> {
+        use super::work_observation::reason;
+        match self {
+            Self::Complete => None,
+            Self::Failed => Some(reason::RECEIVE_DRAIN_FAILED),
+            Self::Yielded => Some(reason::RECEIVE_DRAIN_YIELDED),
+        }
+    }
 }
 
 impl Node {
@@ -390,18 +427,25 @@ impl Node {
         if peer.post_office {
             return Err(SessionError::UnexpectedMessage);
         }
+        let mut exchange = super::session_pool::SyncExchange::default();
+        let (channel, origin) = exchange.dial(self, peer).await?;
+        self.reconcile_direct(peer, conv, exchange, channel, origin)
+            .await
+    }
+
+    // A profile dial without an eligible signed pair has sent no frames.
+    // Reconcile on that same channel with its original closed-session retry budget.
+    pub(super) async fn reconcile_direct(
+        self: &Arc<Self>,
+        peer: &PeerRecord,
+        conv: ConversationId,
+        mut exchange: super::session_pool::SyncExchange,
+        mut channel: SecureChannel<TcpStream>,
+        mut origin: super::session_pool::SyncOrigin,
+    ) -> Result<(), SessionError> {
         let is_dm =
             conv == super::conversation::dm_conversation_id(&self.identity.public(), &peer.public);
-        for fresh in [false, true] {
-            let (mut channel, reused) = if fresh {
-                self.privacy_dial(peer.addr, &peer.public)
-                    .await
-                    .map(|channel| (channel, false))
-            } else {
-                self.privacy_sync_dial_with_reuse(peer.addr, &peer.public)
-                    .await
-            }
-            .map_err(SessionError::Transport)?;
+        loop {
             let store = self.sync_store(channel.peer_identity());
             let _reception = self
                 .request_reception_scope(&store, &channel)
@@ -436,13 +480,16 @@ impl Node {
                     self.recycle_sync_channel(channel);
                     return Ok(());
                 }
-                Err(error) if reused && super::session_pool::retryable_sync_error(&error) => {}
+                Err(error) if exchange.retry_closed(origin, &error) => {}
                 Err(error) => return Err(error),
             }
             // A peer can close immediately after the idle liveness check.
             // Signed idempotent reconciliation safely retries a fresh session.
+            drop(_reception);
+            drop(store);
+            drop(channel);
+            (channel, origin) = exchange.dial(self, peer).await?;
         }
-        Err(SessionError::UnexpectedMessage)
     }
 
     /// Replicate `conv` to eligible post offices. `Ok(true)` means a required
@@ -646,7 +693,7 @@ impl Node {
                         store.revision() != before
                     };
                     if changed {
-                        self.delivery_status_notify.notify_waiters();
+                        self.note_delivery_change();
                     }
                 }
                 self.recycle_sync_channel(channel);
@@ -692,8 +739,19 @@ impl Node {
             listener,
             #[cfg(test)]
             true,
+            #[cfg(test)]
+            None,
         ))
         .await;
+    }
+
+    #[cfg(test)]
+    pub(in crate::node) async fn run_accept_loop_with_wake_gate(
+        self: Arc<Self>,
+        listener: TcpListener,
+        start: tokio::sync::oneshot::Receiver<()>,
+    ) {
+        Box::pin(self.run_accept_loop_inner(listener, true, Some(start))).await;
     }
 
     #[cfg(test)]
@@ -701,7 +759,7 @@ impl Node {
         self: Arc<Self>,
         listener: TcpListener,
     ) {
-        Box::pin(self.run_accept_loop_inner(listener, false)).await;
+        Box::pin(self.run_accept_loop_inner(listener, false, None)).await;
     }
 
     /// Direct protocol fixtures retain the bounded production connection owner
@@ -719,6 +777,7 @@ impl Node {
         self: Arc<Self>,
         listener: TcpListener,
         #[cfg(test)] account_periodic_repair: bool,
+        #[cfg(test)] wake_gate: Option<tokio::sync::oneshot::Receiver<()>>,
     ) {
         #[cfg(test)]
         let account_history = {
@@ -733,6 +792,16 @@ impl Node {
         };
         #[cfg(not(test))]
         let account_history = Arc::clone(&self).run_account_history_loop();
+        let account_wake = Arc::clone(&self).run_account_wake_loop();
+        #[cfg(test)]
+        let account_wake = async move {
+            if let Some(start) = wake_gate
+                && start.await.is_err()
+            {
+                return;
+            }
+            account_wake.await;
+        };
         let changes = self
             .roster
             .lock()
@@ -745,17 +814,21 @@ impl Node {
         let Some(accept_work) = self.runtime_work.admit() else {
             return;
         };
+        use crate::storage::work_summary::DbOwner;
         let mut inbound = tokio::task::JoinSet::new();
-        inbound.spawn(accept_work.track(Arc::clone(&self).accept_connections(listener)));
+        inbound.spawn(
+            accept_work
+                .track(DbOwner::Inbound.scope(Arc::clone(&self).accept_connections(listener))),
+        );
         tokio::select! {
-            _ = Arc::clone(&self).run_profile_compaction_loop() => {}
-            _ = Arc::clone(&self).run_delivery_loop() => {}
-            _ = Arc::clone(&self).run_channel_recovery_loop(changes) => {}
-            _ = account_history => {}
+            _ = DbOwner::Profile.scope(Arc::clone(&self).run_profile_compaction_loop()) => {}
+            _ = DbOwner::Delivery.scope(Arc::clone(&self).run_delivery_loop()) => {}
+            _ = DbOwner::Recovery.scope(Arc::clone(&self).run_channel_recovery_loop(changes)) => {}
+            _ = DbOwner::Account.scope(account_history) => {}
             _ = self.run_forum_saved_sync() => {}
             _ = self.run_forum_catalog_notifications() => {}
-            _ = Arc::clone(&self).run_account_wake_loop() => {}
-            _ = Arc::clone(&self).run_expiry_loop() => {}
+            _ = DbOwner::Account.scope(account_wake) => {}
+            _ = DbOwner::Expiry.scope(Arc::clone(&self).run_expiry_loop()) => {}
             result = inbound.join_next() => {
                 if let Some(Err(error)) = result {
                     if error.is_panic() {
@@ -1031,63 +1104,76 @@ impl Node {
         if is_relay && !self.relay_allowed(channel.peer_identity()) {
             return;
         }
-        if let Some(request) = first.strip_prefix(super::account_sync::personal_pull::PREFIX) {
-            if !is_relay {
-                let _ = Box::pin(self.serve_personal_pull(channel, request)).await;
-            }
-            return;
-        }
-        if let Some(request) = first.strip_prefix(super::direct_file::PREFIX) {
-            if !is_relay {
-                Box::pin(self.receive_direct_file(channel, request)).await;
-            }
-            return;
-        }
-        if first.starts_with(super::account_sync::forum::PROBE) {
-            let _ = tokio::time::timeout(
-                SERVE_IDLE_TIMEOUT,
-                self.serve_forum_replica(&mut channel, &first),
-            )
-            .await;
-            return;
-        }
-        if first == mesh_talk_protocol::forum::INDEX_CHANGED {
-            self.receive_forum_catalog_hint(&channel);
-            return;
-        }
-        if first == mesh_talk_protocol::forum::MOMENTS_PROBE {
-            self.serve_moments(&mut channel).await;
-            return;
-        }
-        if first == mesh_talk_protocol::forum::PROBE || first == mesh_talk_protocol::forum::PROBE_V2
-        {
-            self.serve_forum(&mut channel, first == mesh_talk_protocol::forum::PROBE_V2)
+        use super::service_router::ServiceRequest;
+        if let Some(service) = ServiceRequest::decode(&first) {
+            let Some(admission) = service.admit(is_relay, |feature| self.feature_lease(feature))
+            else {
+                return;
+            };
+            admission
+                .run(async {
+                    match service {
+                        ServiceRequest::Browser { submit, body } => {
+                            let _ = tokio::time::timeout(SERVE_IDLE_TIMEOUT, async {
+                                let receipt = {
+                                    let _guard = self.privacy.gate.read().await;
+                                    channel.peer_announcement().and_then(|gateway| {
+                                        if submit {
+                                            self.receive_browser_message(gateway, body)
+                                        } else {
+                                            self.browser_reply(gateway, body)
+                                        }
+                                    })
+                                };
+                                if let Some(receipt) = receipt {
+                                    let _ = channel.send(&receipt).await;
+                                }
+                            })
+                            .await;
+                        }
+                        ServiceRequest::Thumbnail => {
+                            let _ = tokio::time::timeout(SERVE_IDLE_TIMEOUT, async {
+                                if let Some(bytes) = self.thumbnail_response(&store, &first).await {
+                                    let _ = channel.send(&bytes).await;
+                                }
+                            })
+                            .await;
+                        }
+                        ServiceRequest::ImageProbe => {
+                            let _ = channel.send(super::files::IMAGE_FRAME_SUPPORTED).await;
+                        }
+
+                        ServiceRequest::PersonalPull(request) => {
+                            let _ = Box::pin(self.serve_personal_pull(channel, request)).await;
+                        }
+                        ServiceRequest::LiveFile(request) => {
+                            Box::pin(self.receive_direct_file(channel, request)).await;
+                        }
+                        ServiceRequest::ForumReplica => {
+                            let _ = tokio::time::timeout(
+                                SERVE_IDLE_TIMEOUT,
+                                self.serve_forum_replica(&mut channel, &first),
+                            )
+                            .await;
+                        }
+                        ServiceRequest::ForumHint => {
+                            self.receive_forum_catalog_hint(&channel);
+                        }
+                        ServiceRequest::Moments => self.serve_moments(&mut channel).await,
+                        ServiceRequest::Forum { v2 } => self.serve_forum(&mut channel, v2).await,
+                        ServiceRequest::Drive(request) => {
+                            self.serve_drive(&mut channel, request).await
+                        }
+                        ServiceRequest::PeerMailbox => {
+                            let _ = tokio::time::timeout(
+                                SERVE_IDLE_TIMEOUT,
+                                self.serve_peer_mailbox(&mut channel, &first),
+                            )
+                            .await;
+                        }
+                    }
+                })
                 .await;
-            return;
-        }
-        if let Some(request) = first.strip_prefix(super::drive::PREFIX) {
-            self.serve_drive(&mut channel, request).await;
-            return;
-        }
-        if first.starts_with(mesh_talk_protocol::mailbox::peer::PREFIX) {
-            let _ = tokio::time::timeout(
-                SERVE_IDLE_TIMEOUT,
-                self.serve_peer_mailbox(&mut channel, &first),
-            )
-            .await;
-            return;
-        }
-        if first.starts_with(progressive::THUMBNAIL) {
-            let _ = tokio::time::timeout(SERVE_IDLE_TIMEOUT, async {
-                if let Some(bytes) = self.thumbnail_response(&store, &first).await {
-                    let _ = channel.send(&bytes).await;
-                }
-            })
-            .await;
-            return;
-        }
-        if first == super::files::IMAGE_FRAME_PROBE {
-            let _ = channel.send(super::files::IMAGE_FRAME_SUPPORTED).await;
             return;
         }
         if let Some(request) = super::channel_account_bootstrap::AccountGroupRequest::decode(&first)
@@ -1115,140 +1201,136 @@ impl Node {
                 .await;
             return;
         }
-        if let Some((
-            super::account_sync_wire::AccountSyncVersion::V2,
-            super::account_sync_wire::AccountHistoryFrame::SessionRequest {
-                request_id,
-                request,
-            },
-        )) = super::account_sync_wire::AccountHistoryFrame::decode_versioned(&first)
-        {
-            self.serve_account_session(channel, request_id, request)
-                .await;
-            return;
-        }
-        if let Some((
-            version,
-            super::account_sync_wire::AccountHistoryFrame::Wake {
-                account_id,
-                epoch,
-                revision,
-            },
-        )) = super::account_sync_wire::AccountHistoryFrame::decode_versioned(&first)
-        {
-            self.serve_account_wake(&mut channel, version, &account_id, epoch, revision)
-                .await;
-            return;
-        }
-        if let Some((
-            super::account_sync_wire::AccountSyncVersion::V2,
-            super::account_sync_wire::AccountHistoryFrame::DocumentsRequest { body },
-        )) = super::account_sync_wire::AccountHistoryFrame::decode_versioned(&first)
-        {
-            if let Some(request) = super::account_documents::wire::DocumentRequest::decode(&body) {
-                self.serve_account_documents(&mut channel, request).await;
+        match super::account_sync_wire::AccountHistoryFrame::decode_versioned(&first) {
+            Some((
+                super::account_sync_wire::AccountSyncVersion::V2,
+                super::account_sync_wire::AccountHistoryFrame::SessionRequest {
+                    request_id,
+                    request,
+                },
+            )) => {
+                self.serve_account_session(channel, request_id, request)
+                    .await;
+                return;
             }
-            return;
-        }
-        if let Some((
-            super::account_sync_wire::AccountSyncVersion::V2,
-            super::account_sync_wire::AccountHistoryFrame::FavoritesRequest {
-                version: 1,
-                account_id,
-                after,
-                known_digest,
-                ..
-            },
-        )) = super::account_sync_wire::AccountHistoryFrame::decode_versioned(&first)
-        {
-            self.serve_message_favorites(&mut channel, &account_id, after, known_digest)
-                .await;
-            return;
-        }
-        if let Some((
-            super::account_sync_wire::AccountSyncVersion::V2,
-            super::account_sync_wire::AccountHistoryFrame::FavoriteAttachmentRequest {
-                version: 1,
-                account_id,
-                file_conv,
-            },
-        )) = super::account_sync_wire::AccountHistoryFrame::decode_versioned(&first)
-        {
-            self.serve_favorite_attachment(
-                &mut channel,
-                &account_id,
-                crate::eventlog::event::ConversationId::new(file_conv),
-            )
-            .await;
-            return;
-        }
-        if let Some((
-            version,
-            super::account_sync_wire::AccountHistoryFrame::Request {
-                account_id,
-                cursor,
-                known_digest,
-                wanted,
-                ..
-            },
-        )) = super::account_sync_wire::AccountHistoryFrame::decode_versioned(&first)
-        {
-            self.serve_account_history(
-                &mut channel,
+            Some((
                 version,
-                &account_id,
-                cursor,
-                known_digest,
-                wanted,
-            )
-            .await;
-            return;
-        }
-        if let Some((
-            super::account_sync_wire::AccountSyncVersion::V2,
-            super::account_sync_wire::AccountHistoryFrame::FileMessageIdentitiesRequest {
-                account_id,
-                requests,
-            },
-        )) = super::account_sync_wire::AccountHistoryFrame::decode_versioned(&first)
-        {
-            self.serve_account_file_message_identities(&mut channel, &account_id, requests)
+                super::account_sync_wire::AccountHistoryFrame::Wake {
+                    account_id,
+                    epoch,
+                    revision,
+                },
+            )) => {
+                self.serve_account_wake(&mut channel, version, &account_id, epoch, revision)
+                    .await;
+                return;
+            }
+            Some((
+                super::account_sync_wire::AccountSyncVersion::V2,
+                super::account_sync_wire::AccountHistoryFrame::DocumentsRequest { body },
+            )) => {
+                if let Some(request) =
+                    super::account_documents::wire::DocumentRequest::decode(&body)
+                {
+                    self.serve_account_documents(&mut channel, request).await;
+                }
+                return;
+            }
+            Some((
+                super::account_sync_wire::AccountSyncVersion::V2,
+                super::account_sync_wire::AccountHistoryFrame::FavoritesRequest {
+                    version: 1,
+                    account_id,
+                    after,
+                    known_digest,
+                    ..
+                },
+            )) => {
+                self.serve_message_favorites(&mut channel, &account_id, after, known_digest)
+                    .await;
+                return;
+            }
+            Some((
+                super::account_sync_wire::AccountSyncVersion::V2,
+                super::account_sync_wire::AccountHistoryFrame::FavoriteAttachmentRequest {
+                    version: 1,
+                    account_id,
+                    file_conv,
+                },
+            )) => {
+                self.serve_favorite_attachment(
+                    &mut channel,
+                    &account_id,
+                    crate::eventlog::event::ConversationId::new(file_conv),
+                )
                 .await;
-            return;
-        }
-        if let Some((
-            super::account_sync_wire::AccountSyncVersion::V2,
-            super::account_sync_wire::AccountHistoryFrame::AttachmentRequestChecked {
-                account_id,
-                file_conv,
-            },
-        )) = super::account_sync_wire::AccountHistoryFrame::decode_versioned(&first)
-        {
-            self.serve_account_attachment_checked(
-                &mut channel,
-                &account_id,
-                crate::eventlog::event::ConversationId::new(file_conv),
-            )
-            .await;
-            return;
-        }
-        if let Some((
-            version,
-            super::account_sync_wire::AccountHistoryFrame::AttachmentRequest {
-                account_id,
-                file_conv,
-                ..
-            },
-        )) = super::account_sync_wire::AccountHistoryFrame::decode_versioned(&first)
-        {
-            self.serve_account_attachment(
-                &mut channel,
+                return;
+            }
+            Some((
                 version,
-                &account_id,
-                crate::eventlog::event::ConversationId::new(file_conv),
-            )
-            .await;
-            return;
+                super::account_sync_wire::AccountHistoryFrame::Request {
+                    account_id,
+                    cursor,
+                    known_digest,
+                    wanted,
+                    ..
+                },
+            )) => {
+                self.serve_account_history(
+                    &mut channel,
+                    version,
+                    &account_id,
+                    cursor,
+                    known_digest,
+                    wanted,
+                )
+                .await;
+                return;
+            }
+            Some((
+                super::account_sync_wire::AccountSyncVersion::V2,
+                super::account_sync_wire::AccountHistoryFrame::FileMessageIdentitiesRequest {
+                    account_id,
+                    requests,
+                },
+            )) => {
+                self.serve_account_file_message_identities(&mut channel, &account_id, requests)
+                    .await;
+                return;
+            }
+            Some((
+                super::account_sync_wire::AccountSyncVersion::V2,
+                super::account_sync_wire::AccountHistoryFrame::AttachmentRequestChecked {
+                    account_id,
+                    file_conv,
+                },
+            )) => {
+                self.serve_account_attachment_checked(
+                    &mut channel,
+                    &account_id,
+                    crate::eventlog::event::ConversationId::new(file_conv),
+                )
+                .await;
+                return;
+            }
+            Some((
+                version,
+                super::account_sync_wire::AccountHistoryFrame::AttachmentRequest {
+                    account_id,
+                    file_conv,
+                    ..
+                },
+            )) => {
+                self.serve_account_attachment(
+                    &mut channel,
+                    version,
+                    &account_id,
+                    crate::eventlog::event::ConversationId::new(file_conv),
+                )
+                .await;
+                return;
+            }
+            _ => {}
         }
         // A call signal (SDP/bye): surface it live (bound to the authenticated peer) and
         // close — it is ephemeral and never enters the sync/event-log path.
@@ -1272,7 +1354,7 @@ impl Node {
         // sends one Request then stalls would pin this task (and its connection permit) forever.
         let mut range_state = super::session::range_sync::Service::default();
         let mut recent_state = super::session::recent_history::Service::default();
-        if first.starts_with(b"MRF1") {
+        if super::session::raw_file::may_open(&first) {
             let _ = self.serve_direct_attachment(&mut channel, &first).await;
             return;
         }
@@ -1335,7 +1417,7 @@ impl Node {
             else {
                 break;
             };
-            if bytes.starts_with(b"MRF1") {
+            if super::session::raw_file::may_open(&bytes) {
                 let _ = self.serve_direct_attachment(&mut channel, &bytes).await;
                 break;
             }
@@ -1567,26 +1649,33 @@ impl Node {
         self.process_file_events_reception(conv, "live");
     }
 
-    fn discover_file_receives(&self) -> Result<(), NodeError> {
+    /// Return whether the next conversation can advance another discovery page.
+    fn discover_file_receives(&self) -> Result<bool, NodeError> {
+        const PAGE: usize = 128;
+        #[cfg(test)]
+        file_recovery_tests::DISCOVERY_PASSES.set(file_recovery_tests::DISCOVERY_PASSES.get() + 1);
         let files = self.files.lock().expect("files lock").clone();
-        let after = files.receive_after()?;
+        let (after, pending) = files.receive_scan()?;
+        if !pending {
+            return Ok(false);
+        }
         let headers = self
             .log
             .lock()
             .expect("log lock")
             .repository()?
-            .committed_headers_page(after, 128)?;
+            .committed_headers_page(after, PAGE)?;
         files.discover_receives(
             after,
             &headers,
             Author::from_ed25519(self.identity.public().ed25519_pub),
         )?;
-        Ok(())
+        Ok(headers.len() == PAGE)
     }
 
     pub(in crate::node) fn retry_file_receives(&self) {
         let result = (|| -> Result<(), NodeError> {
-            self.discover_file_receives()?;
+            let mut more = self.discover_file_receives()?;
             if let Some(channel) = self.pending_channel_file() {
                 self.process_channel_file_reception(channel, "catch_up")?;
             }
@@ -1595,8 +1684,17 @@ impl Node {
                 .lock()
                 .expect("files lock")
                 .receive_conversations()?;
+            // Share only this pass's empty tail. A full page retains the
+            // previous work allowance. Live calls, subsequent turns and the
+            // producer's scheduling check observe new commits independently.
             for conversation in conversations {
-                self.process_file_events_reception(conversation, "catch_up");
+                let result = (|| {
+                    if more {
+                        more = self.discover_file_receives()?;
+                    }
+                    self.process_discovered_file_events(conversation, "catch_up")
+                })();
+                Self::report_file_reception(result);
             }
             Ok(())
         })();
@@ -1610,7 +1708,11 @@ impl Node {
         conv: ConversationId,
         context: &'static str,
     ) {
-        if let Err(error) = self.process_file_events_reception_turn(conv, context) {
+        Self::report_file_reception(self.process_file_events_reception_turn(conv, context));
+    }
+
+    fn report_file_reception(result: Result<(), NodeError>) {
+        if let Err(error) = result {
             log::warn!("process_file_events_reception deferred after storage failure: {error}");
         }
     }
@@ -1620,8 +1722,16 @@ impl Node {
         conv: ConversationId,
         context: &'static str,
     ) -> Result<(), NodeError> {
+        self.discover_file_receives()?;
+        self.process_discovered_file_events(conv, context)
+    }
+
+    fn process_discovered_file_events(
+        &self,
+        conv: ConversationId,
+        context: &'static str,
+    ) -> Result<(), NodeError> {
         (|| -> Result<(), NodeError> {
-            self.discover_file_receives()?;
             let is_channel = self
                 .channels
                 .lock()
@@ -2720,7 +2830,11 @@ impl Node {
             if !claims.lock().expect("chunk claims lock").insert(key) {
                 continue;
             }
-            let claim = ChunkClaim { claims, key };
+            let claim = ChunkClaim {
+                claims,
+                key,
+                _flight: self.signed_downloads.track(file, author, index),
+            };
 
             if self
                 .log
@@ -2838,9 +2952,7 @@ impl Node {
             // predecessor arrives, then apply normal admission unchanged.
             if let [parent] = event.parents.as_slice()
                 && !self.log.lock().expect("log lock").has(parent)?
-                && event.is_canonical()
-                && event.verify_integrity()
-                && event.verify_signature()
+                && event.verify_signed_event()
                 && self.attachment_chunk_author_allowed(file, author.ed25519_pub())?
             {
                 round
@@ -2858,11 +2970,7 @@ impl Node {
                     }
                     self.retry_round_file_chunks(file, round)?;
                 }
-                Err(LogError::MissingParents(_))
-                    if event.is_canonical()
-                        && event.verify_integrity()
-                        && event.verify_signature() =>
-                {
+                Err(LogError::MissingParents(_)) if event.verify_signed_event() => {
                     round
                         .pending
                         .lock()
@@ -3854,7 +3962,9 @@ impl Node {
     /// Receive producer owned by the participant runtime task set. A healthy
     /// relay keeps its own cadence while one alternative makes bounded progress.
     pub(in crate::node) async fn run_post_office_drains(self: Arc<Self>) {
-        self.run_watched_post_office_drains().await;
+        crate::storage::work_summary::DbOwner::Mailbox
+            .scope(self.run_watched_post_office_drains())
+            .await;
     }
 
     pub(super) fn post_office_drain_candidates(&self) -> Vec<PeerRecord> {
@@ -3898,7 +4008,20 @@ impl Node {
             .await;
     }
 
-    fn post_office_drain_peers(&self) -> (Vec<crate::discovery::Announce>, bool) {
+    // Use the same measured route as relay ordering. Cold watches need room
+    // for authentication, negotiation and observation before a sample exists.
+    fn mailbox_exchange_budget(&self, po: &PeerRecord) -> std::time::Duration {
+        use std::time::Duration;
+        self.sessions
+            .routing_cost(&po.public, self.relay_cost_endpoint(po))
+            .unwrap_or(Duration::from_secs(if po.has_lan_route() { 5 } else { 15 }))
+            .clamp(
+                super::delivery_runtime::RELAY_EXCHANGE_TIMEOUT,
+                Duration::from_secs(30),
+            )
+    }
+
+    fn post_office_drain_peers(&self) -> (Vec<DrainPeer>, bool) {
         let proofs = self.historical_peer_proofs();
         let mut peers: Vec<_> = proofs
             .iter()
@@ -3907,46 +4030,79 @@ impl Node {
                     && self.personal_peer_allowed(&proof.public(), Some(proof))
                     && self.verified_dm_pull_peer(&proof.public().user_id())
             })
-            .cloned()
+            .map(|proof| DrainPeer {
+                public: proof.public(),
+                history_only: false,
+            })
             .collect();
         let (groups, pending) = self.group_mailbox_peers(&proofs);
-        peers.extend(groups);
-        peers.sort_unstable_by_key(|peer| peer.public().user_id());
-        peers.dedup_by_key(|peer| peer.public().user_id());
+        peers.extend(groups.into_iter().map(|proof| DrainPeer {
+            public: proof.public(),
+            history_only: false,
+        }));
+        if self.bridge_directory_allowed() && self.device_sync_policy().history {
+            let own = self.identity.public();
+            peers.extend(
+                self.linked_devices()
+                    .into_iter()
+                    .filter(|device| device.public != own)
+                    .map(|device| DrainPeer {
+                        public: device.public,
+                        history_only: true,
+                    }),
+            );
+        }
+        peers.sort_unstable_by_key(|peer| (peer.public.user_id(), peer.history_only));
+        peers.dedup_by(|a, b| a.public == b.public);
         (peers, pending)
     }
 
-    async fn drain_one_post_office(
+    fn drain_batches(
         &self,
-        po: &PeerRecord,
-        peers: &[crate::discovery::Announce],
-    ) -> bool {
-        self.drain_one_post_office_with_channel(po, peers, None)
+        relay_id: &str,
+        count: usize,
+    ) -> impl Iterator<Item = std::ops::Range<usize>> + use<> {
+        let start = self
+            .relay_drain_cursor
+            .lock()
+            .expect("relay cursor lock not poisoned")
+            .get(relay_id)
+            .copied()
+            .unwrap_or(0)
+            % count.max(1);
+        const BATCH: usize = 8;
+        (0..count)
+            .step_by(BATCH)
+            .map(move |offset| start + offset..start + (offset + BATCH).min(count))
+    }
+
+    async fn drain_one_post_office(&self, po: &PeerRecord, peers: &[DrainPeer]) -> bool {
+        let Some(batch) = self.drain_batches(&po.public.user_id(), peers.len()).next() else {
+            return false;
+        };
+        self.drain_one_post_office_with_channel(po, peers, batch, None, false)
             .await
+            == DrainBatchOutcome::Complete
     }
 
     async fn drain_one_post_office_with_channel(
         &self,
         po: &PeerRecord,
-        peers: &[crate::discovery::Announce],
+        peers: &[DrainPeer],
+        batch: impl Iterator<Item = usize> + Send,
         mut channel: Option<SecureChannel<TcpStream>>,
-    ) -> bool {
+        background: bool,
+    ) -> DrainBatchOutcome {
+        use super::opaque_relay::{DrainBudget, DrainExpiry};
         if !self.relay_receive_allowed(&po.public) || !self.relay_retry_due(&po.public) {
             self.observe_mailbox_work(super::work_observation::reason::DRAIN_RECEIVE_GATE, None);
-            return false;
+            return DrainBatchOutcome::Failed;
         }
         let relay_id = po.public.user_id();
-        let start = self
-            .relay_drain_cursor
-            .lock()
-            .expect("relay cursor lock not poisoned")
-            .get(&relay_id)
-            .copied()
-            .unwrap_or(0);
         let mut success = true;
         let mut exchange_error = None;
-        for offset in 0..peers.len().min(8) {
-            let index = start.wrapping_add(offset) % peers.len();
+        for turn in batch {
+            let index = turn % peers.len();
             // Record the turn before awaiting. Neither a huge mailbox
             // nor a silent relay can pin all later mailbox scopes.
             {
@@ -3963,8 +4119,8 @@ impl Node {
                 cursors.insert(relay_id.clone(), index.wrapping_add(1));
             }
             let peer = &peers[index];
-            if !self.verified_dm_pull_peer(&peer.public().user_id()) {
-                match self.group_member(&peer.public()) {
+            if !peer.history_only && !self.verified_dm_pull_peer(&peer.public.user_id()) {
+                match self.group_member(&peer.public) {
                     Ok(true) => {}
                     Ok(false) => continue,
                     Err(error) => {
@@ -3981,13 +4137,15 @@ impl Node {
                     }
                 }
             }
+            let budget = DrainBudget::new(self.mailbox_exchange_budget(po));
+            use crate::storage::work_summary::{DrainFailure, DrainPhase, drain_phase};
             let attempt = async {
                 if channel.is_none() {
                     channel = Some(
                         self.privacy_sync_dial_with_admission(
                             po.addr,
                             &po.public,
-                            super::session_pool::AuthenticationAdmission::Receive,
+                            super::session_pool::AuthenticationAdmission::Mailbox,
                         )
                         .await
                         .map(|(channel, _)| channel)
@@ -3995,33 +4153,63 @@ impl Node {
                     );
                 }
                 if !self.relay_receive_allowed(&po.public) {
-                    return Err(super::session::SessionError::UnexpectedMessage);
+                    return Err(super::session::SessionError::ResourceUnavailable);
                 }
-                self.opaque_relay_round(channel.as_mut().unwrap(), &peer.public(), None)
-                    .await
-                    .map(|_| ())
+                if peer.history_only {
+                    budget.set_phase(DrainPhase::History);
+                    return self
+                        .receive_sibling_history(channel.as_mut().unwrap(), &peer.public)
+                        .await;
+                }
+                if background {
+                    self.drain_opaque_relay(channel.as_mut().unwrap(), &peer.public, &budget)
+                        .await
+                } else {
+                    budget.set_phase(DrainPhase::Foreground);
+                    self.opaque_relay_round(channel.as_mut().unwrap(), &peer.public, None)
+                        .await
+                        .map(|_| ())
+                }
             };
-            let result =
-                tokio::time::timeout(super::delivery_runtime::RELAY_EXCHANGE_TIMEOUT, attempt)
-                    .await;
+            let result = budget.run(attempt).await;
             let reason = match &result {
                 Ok(Ok(())) => None,
-                Ok(Err(super::session::SessionError::NoProgress)) => {
-                    Some(super::work_observation::reason::DRAIN_NO_PROGRESS)
+                Ok(Err(error)) => {
+                    if matches!(error, super::session::SessionError::ResourceUnavailable) {
+                        drain_phase(DrainFailure::Resource, budget.phase());
+                    }
+                    Some(super::work_observation::reason::drain_error(error))
                 }
-                Ok(Err(super::session::SessionError::Transport(_))) => {
-                    Some(super::work_observation::reason::DRAIN_TRANSPORT_FAILED)
+                Err(DrainExpiry::LocalTurn) => {
+                    drain_phase(DrainFailure::Resource, DrainPhase::Turn);
+                    exchange_error = Some(super::session::SessionError::ResourceUnavailable);
+                    self.observe_mailbox_work(
+                        super::work_observation::reason::DRAIN_RESOURCE,
+                        None,
+                    );
+                    success = false;
+                    channel = None;
+                    break;
                 }
-                Ok(Err(super::session::SessionError::Store(_))) => {
-                    Some(super::work_observation::reason::DRAIN_STORE_FAILED)
+                Err(DrainExpiry::Stalled) => {
+                    use crate::storage::work_summary::{Activity, activity};
+                    // The dial publishes a channel only after authentication.
+                    // Inspect it before the failure path discards the stream.
+                    activity(if channel.is_none() {
+                        Activity::TimeoutDial
+                    } else if peer.history_only {
+                        Activity::TimeoutHistory
+                    } else {
+                        drain_phase(DrainFailure::Stall, budget.phase());
+                        Activity::TimeoutExchange
+                    });
+                    Some(super::work_observation::reason::DRAIN_TIMEOUT)
                 }
-                Ok(Err(
-                    super::session::SessionError::Serialization(_)
-                    | super::session::SessionError::UnexpectedMessage
-                    | super::session::SessionError::ResourceUnavailable
-                    | super::session::SessionError::ShortCustodyUnsupported,
-                )) => Some(super::work_observation::reason::DRAIN_PROTOCOL_FAILED),
-                Err(_) => Some(super::work_observation::reason::DRAIN_TIMEOUT),
+                Err(DrainExpiry::Yield) => {
+                    // Our fairness cap expired with live progress. Discard the
+                    // partial stream without cooling down unrelated relay sends.
+                    return DrainBatchOutcome::interrupted_by_limit(success);
+                }
             };
             if let Some(reason) = reason {
                 self.observe_mailbox_work(reason, None);
@@ -4036,10 +4224,14 @@ impl Node {
         if let Some(channel) = channel {
             self.recycle_sync_channel(channel);
         }
-        self.record_relay_attempt_result(
+        if self.record_relay_attempt_result(
             &po.public,
             exchange_error.as_ref().map_or(Ok(success), Err),
-        )
+        ) {
+            DrainBatchOutcome::Complete
+        } else {
+            DrainBatchOutcome::Failed
+        }
     }
 
     /// Decrypt (via the Double Ratchet) and emit any not-yet-emitted, non-self
@@ -4635,6 +4827,43 @@ mod post_office_drain_schedule_tests {
     }
 
     #[test]
+    fn phone_mailbox_without_presence_requires_certified_membership_and_history() {
+        use crate::node::{SyncCategory, account_devices::AccountDevice};
+        let dir = tempfile::tempdir().unwrap();
+        let pc = node(dir.path());
+        let phone = DeviceIdentity::generate().public();
+        pc.set_post_office_enabled(true);
+        pc.set_bridge_discovery_enabled(true);
+        let before = pc.post_office_drain_peers().0.len();
+        assert!(!pc.verified_dm_pull_peer(&phone.user_id()));
+        assert!(pc.historical_author(&phone.ed25519_pub).is_none());
+        pc.account_devices
+            .lock()
+            .unwrap()
+            .insert(AccountDevice {
+                certificate: pc.account.certify(&phone.ed25519_pub),
+                public: phone.clone(),
+            })
+            .unwrap();
+        assert_eq!(pc.post_office_drain_peers().0.len(), before + 1);
+        assert!(
+            pc.post_office_drain_peers()
+                .0
+                .iter()
+                .any(|p| p.history_only && p.public == phone)
+        );
+        pc.set_bridge_discovery_enabled(false);
+        assert_eq!(pc.post_office_drain_peers().0.len(), before);
+        pc.set_bridge_discovery_enabled(true);
+        pc.set_device_sync_category(SyncCategory::History, false)
+            .unwrap();
+        assert_eq!(pc.post_office_drain_peers().0.len(), before);
+        pc.set_device_sync_category(SyncCategory::History, true)
+            .unwrap();
+        assert_eq!(pc.post_office_drain_peers().0.len(), before + 1);
+    }
+
+    #[test]
     fn empty_dirty_drain_retains_deadline_while_active_scope_retries() {
         let dir = tempfile::tempdir().unwrap();
         let node = node(dir.path());
@@ -4764,6 +4993,137 @@ mod post_office_drain_schedule_tests {
 mod file_recovery_tests {
     use crate::discovery::Announce;
     use crate::identity::{account::Account, device::DeviceIdentity};
+
+    std::thread_local! {
+        pub(super) static DISCOVERY_PASSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    fn recovery_node(path: &std::path::Path) -> std::sync::Arc<crate::node::Node> {
+        let peer = Announce::new_with_account(
+            &DeviceIdentity::generate(),
+            &Account::generate(),
+            "peer",
+            9,
+        );
+        crate::node::test_support::node_with_files(
+            path,
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &peer,
+        )
+        .0
+    }
+
+    #[test]
+    fn receive_discovery_empty_tail_uses_one_read() {
+        use crate::storage::database::observations::READ_GUARDS;
+        let dir = tempfile::tempdir().unwrap();
+        let node = recovery_node(dir.path());
+        node.discover_file_receives().unwrap();
+        let before = READ_GUARDS.get();
+        for _ in 0..16 {
+            node.discover_file_receives().unwrap();
+        }
+        assert_eq!(READ_GUARDS.get() - before, 16);
+    }
+
+    #[test]
+    fn receive_discovery_empty_tail_is_shared_by_eight_conversations() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = recovery_node(dir.path());
+        node.discover_file_receives().unwrap();
+        node.storage.database().transaction(|c| {
+            for index in 1..=8u8 {
+                c.execute("INSERT INTO file_receive_pending SELECT account,?1,?2,64,next_ticket+?3 FROM file_receive_scan",
+                    rusqlite::params![[index;32].as_slice(),[index+8;32].as_slice(),index])?;
+            }
+            Ok(())
+        }).unwrap();
+        assert_eq!(
+            node.files
+                .lock()
+                .unwrap()
+                .receive_conversations()
+                .unwrap()
+                .len(),
+            8
+        );
+        DISCOVERY_PASSES.set(0);
+        node.retry_file_receives();
+        assert!(
+            node.files
+                .lock()
+                .unwrap()
+                .receive_conversations()
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(DISCOVERY_PASSES.get(), 1);
+    }
+
+    #[test]
+    fn receive_discovery_rechecks_new_commits_rewinds_and_full_pages() {
+        use crate::eventlog::{ConversationId, Event, EventKind};
+        let dir = tempfile::tempdir().unwrap();
+        let node = recovery_node(dir.path());
+        let files = node.files.lock().unwrap().clone();
+        let sender = DeviceIdentity::generate();
+        let conversation = ConversationId::new([23; 32]);
+        let append = |sequence| {
+            node.log
+                .lock()
+                .unwrap()
+                .append_durable(Event::new(
+                    &sender,
+                    conversation,
+                    sequence,
+                    vec![],
+                    sequence,
+                    0,
+                    EventKind::Message,
+                    vec![1],
+                ))
+                .unwrap();
+        };
+        node.retry_file_receives();
+        assert!(!files.receive_scan().unwrap().1);
+        for sequence in 1..=129 {
+            append(sequence);
+        }
+        node.storage.database().transaction(|c| {
+            c.execute("INSERT INTO file_receive_pending SELECT account,?1,?2,64,next_ticket FROM file_receive_scan",
+                      rusqlite::params![[51u8;32].as_slice(),[52u8;32].as_slice()])?;
+            Ok(())
+        }).unwrap();
+        DISCOVERY_PASSES.set(0);
+        node.retry_file_receives();
+        assert_eq!(DISCOVERY_PASSES.get(), 2);
+        let (after, pending) = files.receive_scan().unwrap();
+        assert!(after.is_some() && !pending);
+        append(130);
+        assert!(files.receive_scan().unwrap().1);
+        node.process_file_events_reception(conversation, "live");
+        let (end, pending) = files.receive_scan().unwrap();
+        assert!(end > after && !pending);
+        node.storage
+            .database()
+            .transaction(|c| {
+                c.execute("UPDATE file_receive_scan SET after_commit=?1", [after])?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(files.receive_scan().unwrap().1);
+        node.retry_file_receives();
+        assert_eq!(files.receive_scan().unwrap(), (end, false));
+        node.storage
+            .database()
+            .transaction(|c| {
+                c.execute("DELETE FROM file_receive_scan", [])?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(node.discover_file_receives().is_err());
+    }
 
     #[tokio::test]
     async fn successive_small_attachments_advance_and_resume_yielded_bulk() {
@@ -5489,6 +5849,7 @@ mod file_recovery_tests {
 #[cfg(test)]
 mod inbound_idle_capacity_tests {
     use super::*;
+    use crate::node::session_pool::{INBOUND_CAPACITY, MAX_TCP_CONNECTIONS};
     use crate::{
         discovery::Announce,
         identity::{account::Account, device::DeviceIdentity},
@@ -5760,7 +6121,9 @@ mod inbound_idle_capacity_tests {
         let dir = tempfile::tempdir().unwrap();
         let account = Account::generate();
         let source_identity = DeviceIdentity::generate();
-        let identities: Vec<_> = (0..8).map(|_| DeviceIdentity::generate()).collect();
+        let identities: Vec<_> = (0..=INBOUND_CAPACITY)
+            .map(|_| DeviceIdentity::generate())
+            .collect();
         let first_proof = Announce::new_with_account(&identities[0], &account, "First", 9);
         let source_path = dir.path().join("source");
         std::fs::create_dir_all(&source_path).unwrap();
@@ -5822,7 +6185,7 @@ mod inbound_idle_capacity_tests {
     }
 
     #[tokio::test]
-    async fn seven_idle_authenticated_inbound_sessions_do_not_block_a_fresh_control_peer() {
+    async fn saturated_idle_authenticated_inbound_sessions_do_not_block_a_fresh_control_peer() {
         let Fixture {
             _dir,
             source,
@@ -5834,7 +6197,7 @@ mod inbound_idle_capacity_tests {
         let serving = source.clone();
         // Exercise the production accept owner without unrelated periodic workers.
         let server = tokio::spawn(async move { serving.accept_connections(listener).await });
-        for client in clients.iter().take(7) {
+        for client in clients.iter().take(INBOUND_CAPACITY) {
             let peer = client.routing_peer(&source.user_id()).unwrap();
             let mut exchange = client
                 .begin_account_exchange(
@@ -5864,19 +6227,20 @@ mod inbound_idle_capacity_tests {
         }
         let before = source.sessions.test_capacity_snapshot();
         assert_eq!(
-            before.0, 1,
+            before.0,
+            MAX_TCP_CONNECTIONS - INBOUND_CAPACITY,
             "completed channels and the accept reservation retain shared accounting"
         );
         assert_eq!(
             before.1, 0,
-            "inbound channels and accept reservation retain the seven-slot bound"
+            "every eligible inbound slot is occupied, including the pending accept"
         );
         assert_eq!(
             before.3,
             Some(0),
             "source has no outbound cached channel to evict"
         );
-        let fresh = &clients[7];
+        let fresh = &clients[INBOUND_CAPACITY];
         let peer = fresh.routing_peer(&source.user_id()).unwrap();
         let mut cursor = super::super::account_documents::sync::DocumentSyncCursor::control();
         let result = tokio::time::timeout(
@@ -5919,8 +6283,11 @@ mod inbound_idle_capacity_tests {
             control_key,
             expected,
         } = fixture().await;
-        let active: std::collections::HashSet<_> =
-            clients.iter().take(7).map(|node| node.user_id()).collect();
+        let active: std::collections::HashSet<_> = clients
+            .iter()
+            .take(INBOUND_CAPACITY)
+            .map(|node| node.user_id())
+            .collect();
         let arrived = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let release = Arc::new(tokio::sync::Semaphore::new(0));
         let seen = arrived.clone();
@@ -5943,7 +6310,7 @@ mod inbound_idle_capacity_tests {
         let serving = source.clone();
         let server = tokio::spawn(async move { serving.accept_connections(listener).await });
         let mut requests = Vec::new();
-        for client in clients.iter().take(7) {
+        for client in clients.iter().take(INBOUND_CAPACITY) {
             let client = Arc::clone(client);
             let peer = client.routing_peer(&source.user_id()).unwrap();
             requests.push(tokio::spawn(async move {
@@ -5953,15 +6320,16 @@ mod inbound_idle_capacity_tests {
             }));
         }
         tokio::time::timeout(Duration::from_secs(8), async {
-            while arrived.load(std::sync::atomic::Ordering::SeqCst) != 7 {
+            while arrived.load(std::sync::atomic::Ordering::SeqCst) != INBOUND_CAPACITY {
                 tokio::task::yield_now().await;
             }
         })
         .await
-        .expect("seven real responses must reach their terminal write gate");
+        .expect("all admitted responses must reach their terminal write gate");
         let before = source.sessions.test_capacity_snapshot();
         assert_eq!(before.1, 0);
-        let fresh = clients[7].clone();
+        assert_eq!(before.0, MAX_TCP_CONNECTIONS - INBOUND_CAPACITY);
+        let fresh = clients[INBOUND_CAPACITY].clone();
         let peer = fresh.routing_peer(&source.user_id()).unwrap();
         let final_request = tokio::spawn(async move {
             let mut cursor = super::super::account_documents::sync::DocumentSyncCursor::control();
@@ -5980,7 +6348,7 @@ mod inbound_idle_capacity_tests {
             .iter()
             .filter(|request| !request.is_finished())
             .count();
-        release.add_permits(7);
+        release.add_permits(INBOUND_CAPACITY - 1);
         let mut completed = Vec::new();
         for request in requests {
             completed.push(request.await.unwrap());
@@ -6003,12 +6371,13 @@ mod inbound_idle_capacity_tests {
             "only a completed idle response may make room for the new Control"
         );
         assert_eq!(
-            remaining, 6,
+            remaining,
+            INBOUND_CAPACITY - 1,
             "all other active responses must remain admitted and untouched"
         );
         assert!(completed.into_iter().all(|result| result.is_ok()));
         assert_eq!(
-            clients[7].account_document_meta(&control_key),
+            clients[INBOUND_CAPACITY].account_document_meta(&control_key),
             Some(expected)
         );
     }
@@ -6106,6 +6475,109 @@ mod custody_notification_tests {
             );
         }
         assert!(listener.accept().now_or_never().is_none());
+    }
+
+    #[tokio::test]
+    async fn live_channel_relay_failure_does_not_skip_another_recipient() {
+        independent_channel_mailboxes(false).await;
+    }
+
+    #[tokio::test]
+    async fn live_channel_relay_stall_does_not_block_another_recipient() {
+        independent_channel_mailboxes(true).await;
+    }
+
+    async fn independent_channel_mailboxes(stall: bool) {
+        use crate::node::{postbox::serve_relay_connection, transport::secure_accept};
+        let dir = tempfile::tempdir().unwrap();
+        let first = DeviceIdentity::generate();
+        let second = DeviceIdentity::generate();
+        let proof = Announce::new_with_account(&first, &Account::generate(), "first", 1);
+        let (source, _, _) = node_with_files(
+            &dir.path().join("source"),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &proof,
+        );
+        source.roster.lock().unwrap().forget(&proof.public());
+        let recipients = [first.public(), second.public()];
+        let group = source
+            .create_channel("independent mailboxes", recipients.to_vec())
+            .await
+            .unwrap();
+        let id = source
+            .enqueue_channel_message_reply_expiring_if(
+                group,
+                b"one message",
+                None,
+                None,
+                |commit| commit(),
+            )
+            .unwrap();
+        let original = source.log.lock().unwrap().get(&id).unwrap().unwrap();
+        let identity = DeviceIdentity::generate();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let office = Announce::new_post_office(&identity, "office", address.port());
+        source
+            .roster
+            .lock()
+            .unwrap()
+            .update(&office, address.ip(), &source.user_id());
+        let secret = identity.secret_bytes();
+        let relay = Arc::new(Mutex::new(
+            crate::postoffice::PostOffice::open(
+                &dir.path().join("office"),
+                "pw",
+                DeviceIdentity::from_secret_bytes(secret.0, secret.1),
+            )
+            .unwrap(),
+        ));
+        let wrappers = recipients.each_ref().map(|peer| {
+            crate::postoffice::opaque::RelayMailbox::new(&source.identity, peer, &identity.public())
+                .unwrap()
+                .wrap(&original)
+                .unwrap()
+                .id
+        });
+        let serve = async {
+            let mut broken = secure_accept(listener.accept().await.unwrap().0, &identity)
+                .await
+                .unwrap();
+            broken.recv().await.unwrap();
+            let mut gate = Some(broken);
+            if !stall {
+                drop(gate.take());
+            }
+            let healthy = secure_accept(listener.accept().await.unwrap().0, &identity)
+                .await
+                .unwrap();
+            let release = async {
+                if let Some(broken) = gate {
+                    // Only evidence on the healthy connection may release the stall.
+                    while !wrappers.iter().any(|id| relay.lock().unwrap().has(id)) {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                    drop(broken);
+                }
+            };
+            tokio::join!(serve_relay_connection(healthy, relay.clone()), release);
+        };
+        tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::select! {
+                _ = Box::pin(serve) => panic!("the healthy relay connection ended early"),
+                _ = Box::pin(source.distribute_channel_message(group, &recipients, id)) => {}
+            }
+        })
+        .await
+        .unwrap();
+        source.sessions.clear();
+        let store = relay.lock().unwrap();
+        assert_eq!(
+            wrappers.iter().filter(|wrapper| store.has(wrapper)).count(),
+            1,
+            "closing one authenticated request must leave the other recipient's encrypted message on the office"
+        );
     }
 
     #[tokio::test]

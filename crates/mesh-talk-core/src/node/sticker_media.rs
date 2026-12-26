@@ -375,9 +375,7 @@ impl Node {
                 || event.author.ed25519_pub() != &peer.ed25519_pub
                 || event.conversation_id
                     != super::conversation::dm_conversation_id(&self.identity.public(), peer)
-                || !event.is_canonical()
-                || !event.verify_integrity()
-                || !event.verify_signature()
+                || !event.verify_signed_event()
             {
                 return Ok(None);
             }
@@ -427,9 +425,7 @@ impl Node {
                 return Ok(None);
             };
             header.ciphertext = ciphertext;
-            if !header.is_canonical()
-                || !header.verify_integrity()
-                || !header.verify_signature()
+            if !header.verify_signed_event()
                 || !crate::file::open_chunk_for(&manifest, index as u32, &header.ciphertext)
                     .is_ok_and(|opened| opened.as_slice() == chunk)
             {

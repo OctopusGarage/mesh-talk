@@ -136,6 +136,7 @@ async fn retired_language_preferences_do_not_block_account_or_integration_sends(
         text: text.to_vec(),
         reply_to: None,
         expires_at_ms: None,
+        body: None,
     };
     assert!(
         node.enqueue_message_once_if(&request, |accept| accept())

@@ -31,7 +31,7 @@ env:
   CARGO_PROFILE_DEV_DEBUG: line-tables-only
   CARGO_PROFILE_TEST_DEBUG: line-tables-only
   # Upgrade through a reviewed PR with all eight native instrumentation controls.
-  MESH_ASAN_TOOLCHAIN: nightly-2026-11-07
+  MESH_ASAN_TOOLCHAIN: nightly-2026-11-29
   RUSTFLAGS: "-Zsanitizer=address"
   RUSTDOCFLAGS: "-Zsanitizer=address"
   ASAN_OPTIONS: "detect_leaks=1"
@@ -126,6 +126,26 @@ jobs:
           fallback: none
       - name: Verify pinned ASan archive protocol
         run: node --test scripts/ci/asan-cli.test.mjs
+      - name: Reserve swap for ASan compilation
+        shell: bash
+        run: |
+          node scripts/ci/runner-storage.mjs --measure
+          free_swap_kib=$(awk '$1 == "SwapFree:" {print $2}' /proc/meminfo)
+          free_disk_kib=$(df -Pk / | awk 'NR == 2 {print $4}')
+          # Leave at least 32 GiB for compilation and archive staging.
+          reserve_gib=0
+          if (( free_disk_kib >= 56 * 1024 * 1024 )); then
+            reserve_gib=24
+          elif (( free_disk_kib >= 40 * 1024 * 1024 )); then
+            reserve_gib=8
+          fi
+          if (( free_swap_kib < reserve_gib * 1024 * 1024 )); then
+            swap_file=$(sudo mktemp /asan-swap.XXXXXXXX)
+            sudo dd if=/dev/zero of="$swap_file" bs=1M count=$((reserve_gib * 1024)) status=none
+            sudo mkswap "$swap_file"
+            sudo swapon "$swap_file"
+          fi
+          free -h
       - name: Compile and seal the ASan core archive once
         id: build
         env:

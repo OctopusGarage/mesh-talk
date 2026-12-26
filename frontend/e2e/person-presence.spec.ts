@@ -22,7 +22,7 @@ test("idle discovery shows its status without continuously animating the sidebar
   await page.getByTestId("login-submit").click();
 
   const status = page.getByTestId("connection-status");
-  await expect(status).toHaveText("Searching this network");
+  await expect(status).toHaveText("Searching…");
   await expect
     .poll(() =>
       status.evaluate(
@@ -552,8 +552,8 @@ test("expired presence reconnects without green status or an offline prompt, the
     "aria-description",
     "Slow connection",
   );
-  await expect(page.getByTestId("connection-status")).toContainText(
-    "Slow connection",
+  await expect(page.getByTestId("connection-status")).toHaveText(
+    "Reconnecting…",
   );
   await expect(
     page.getByTestId(`contact-profile-${BOB}`).getByRole("status"),
@@ -587,9 +587,7 @@ test("expired presence reconnects without green status or an offline prompt, the
     "aria-description",
     "Online",
   );
-  await expect(page.getByTestId("connection-status")).toContainText(
-    "Ready to find people",
-  );
+  await expect(page.getByTestId("connection-status")).toHaveCount(0);
 });
 
 test("cross-network presence stays online for two minutes with one concise quality label", async ({
@@ -631,9 +629,7 @@ test("cross-network presence stays online for two minutes with one concise quali
     "aria-description",
     /^Online/,
   );
-  await expect(page.getByTestId("connection-status")).not.toContainText(
-    "Searching",
-  );
+  await expect(page.getByTestId("connection-status")).toHaveCount(0);
   await expect(page.getByTestId("stranded-prompt")).toHaveCount(0);
   await page.clock.fastForward(86_000);
   await expect(page.getByTestId("conversation-member-profile")).toHaveAttribute(

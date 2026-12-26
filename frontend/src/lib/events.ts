@@ -20,7 +20,7 @@ export function subscribeNodeEvents(handlers: {
   onReceptionWake?: (scope: ReceptionScope) => void;
   onIntegrationMessageAccepted?: (e: IntegrationMessageAcceptedEvent) => void;
   onStateChanged?: (e: NodeStateChangedEvent) => void;
-  onMessageAlert?: () => void;
+  onMessageAlert?: (mention: boolean) => void;
   onDm?: (e: DmReceivedEvent) => void;
   onChannelChanged?: (e: ChannelChangedEvent) => void;
   onChannelMessage?: (e: ChannelMessageEvent) => void;
@@ -37,7 +37,11 @@ export function subscribeNodeEvents(handlers: {
 }): () => void {
   const unlisteners: Promise<UnlistenFn>[] = [];
   if (handlers.onMessageAlert)
-    unlisteners.push(listen("message-alert", handlers.onMessageAlert));
+    unlisteners.push(
+      listen<boolean>("message-alert", (e) =>
+        handlers.onMessageAlert!(e.payload === true),
+      ),
+    );
   if (handlers.onRosterChanged)
     unlisteners.push(
       listen<ReceptionScope>("node-roster-changed", (e) =>
@@ -126,5 +130,17 @@ export function subscribeNodeEvents(handlers: {
   }
   return () => {
     for (const u of unlisteners) u.then((fn) => fn()).catch(() => {});
+  };
+}
+
+// A native change invalidates the visible view. It never carries a grant.
+export function watchDevicePermissions(refresh: () => void) {
+  let current = true;
+  const subscription = listen("device-permissions-changed", () => {
+    if (current) refresh();
+  }).catch(() => undefined);
+  return () => {
+    current = false;
+    void subscription.then((stop) => stop?.());
   };
 }

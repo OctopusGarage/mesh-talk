@@ -17,9 +17,19 @@ pub use dropped_image::*;
 pub(crate) struct NearbyView(
     watch::Sender<Option<(SessionLease, String)>>,
     dropped_image::DroppedImages,
+    // One pending activation shared by Forum and Moments. Never held across await.
+    std::sync::Arc<std::sync::Mutex<Option<(SessionLease, String)>>>,
 );
 
 impl NearbyView {
+    fn reserve(&self, lease: &SessionLease, view: &str) -> Result<(), CommandError> {
+        if view.is_empty() || view.len() > 128 {
+            return Err(CommandError::InvalidInput("invalid forum view".into()));
+        }
+        *self.2.lock().unwrap_or_else(|e| e.into_inner()) = Some((lease.clone(), view.to_owned()));
+        Ok(())
+    }
+
     fn subscribe(
         &self,
         lease: &SessionLease,
@@ -31,6 +41,11 @@ impl NearbyView {
         }
         let key = Some((lease.clone(), view.to_owned()));
         if open {
+            let mut pending = self.2.lock().unwrap_or_else(|e| e.into_inner());
+            if *pending != key {
+                return Err(closed());
+            }
+            *pending = None;
             self.0.send_if_modified(|current| {
                 if current == &key {
                     return false;
@@ -47,6 +62,13 @@ impl NearbyView {
         Ok(receiver)
     }
     fn close(&self, lease: &SessionLease, view: &str) {
+        let mut pending = self.2.lock().unwrap_or_else(|e| e.into_inner());
+        if pending
+            .as_ref()
+            .is_some_and(|(s, id)| s == lease && id == view)
+        {
+            *pending = None;
+        }
         self.0.send_if_modified(|current| {
             if current
                 .as_ref()
@@ -75,11 +97,80 @@ fn post_id(value: &str) -> Result<[u8; 16], CommandError> {
 
 #[derive(Serialize)]
 pub struct Board {
+    hosting: bool,
     sharing: bool,
     scope: ForumSharingScope,
     peers: Vec<String>,
     posts: Vec<NearbyPost>,
     more: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    workspace: Option<mesh_talk_core::node::NearbyWorkspace>,
+}
+
+#[derive(serde::Deserialize, Default)]
+pub struct BoardQuery {
+    post: Option<String>,
+    recent: bool,
+    author: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PersonalChange {
+    Carry {
+        device: String,
+        id: String,
+        revision: u64,
+        enabled: bool,
+    },
+    Draft {
+        previous: Option<String>,
+        draft: Option<String>,
+    },
+    Read {
+        author: String,
+        id: String,
+        revision: u64,
+    },
+}
+
+#[tauri::command]
+pub async fn nearby_personal(
+    app: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+    owner: String,
+    view: String,
+    change: PersonalChange,
+) -> Result<(), CommandError> {
+    let admission = RuntimeAdmission::capture(&app, &state, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
+        .await?;
+    let lifetime = app.nearby_view.subscribe(admission.lease(), &view, false)?;
+    admission
+        .blocking(move |runtime, _| {
+            if lifetime.has_changed().unwrap_or(true) {
+                return Err(closed());
+            }
+            let node = runtime.handle();
+            match change {
+                PersonalChange::Carry {
+                    device,
+                    id,
+                    revision,
+                    enabled,
+                } => node.nearby_choose_carry(&device, post_id(&id)?, revision, enabled)?,
+                PersonalChange::Draft { previous, draft } => {
+                    node.nearby_replace_draft(previous.as_deref(), draft.as_deref())?
+                }
+                PersonalChange::Read {
+                    author,
+                    id,
+                    revision,
+                } => node.nearby_mark_read(&author, post_id(&id)?, revision)?,
+            }
+            Ok(())
+        })
+        .await
 }
 
 #[tauri::command]
@@ -90,8 +181,19 @@ pub async fn nearby_board(
     view: String,
     open: Option<bool>,
     offset: Option<usize>,
+    query: Option<BoardQuery>,
 ) -> Result<Board, CommandError> {
     let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
+    if open.unwrap_or(false) {
+        app.session()
+            .matching(admission.lease(), |_| {
+                app.nearby_view.reserve(admission.lease(), &view)
+            })
+            .map_err(CommandError::Authorization)??;
+    }
+    let admission = admission
+        .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
+        .await?;
     let lifetime = app
         .session()
         .matching(admission.lease(), |_| {
@@ -105,8 +207,19 @@ pub async fn nearby_board(
                 return Err(closed());
             }
             let node = runtime.handle();
-            let (posts, more) = node.nearby_page(offset.unwrap_or(0))?;
+            let query = query.unwrap_or_default();
+            let (posts, more) = node.nearby_board_selection(
+                offset.unwrap_or(0),
+                query.recent,
+                query.author.as_deref(),
+                query.post.as_deref().map(post_id).transpose()?,
+            )?;
             let board = Board {
+                hosting: node.nearby_hosting()?,
+                workspace: open
+                    .unwrap_or(false)
+                    .then(|| node.nearby_workspace())
+                    .transpose()?,
                 sharing: node.nearby_sharing()?,
                 scope: node.nearby_sharing_scope()?,
                 peers: node.forum_peers(),
@@ -134,6 +247,7 @@ pub async fn nearby_close(
 }
 
 struct ViewLifetime {
+    feature: watch::Receiver<bool>,
     view: watch::Receiver<Option<(SessionLease, String)>>,
     lock: watch::Receiver<()>,
     session: watch::Receiver<()>,
@@ -149,6 +263,7 @@ impl ViewLifetime {
             view: app.nearby_view.subscribe(admission.lease(), view, false)?,
             lock: app.app_lock().subscribe_authorization()?,
             session: app.session().subscribe_changes(),
+            feature: admission.feature_lease().ok_or_else(closed)?,
         })
     }
     async fn during<T>(
@@ -156,6 +271,7 @@ impl ViewLifetime {
         operation: impl std::future::Future<Output = Result<T, CommandError>>,
     ) -> Result<T, CommandError> {
         tokio::select! { biased;
+            _=self.feature.changed()=>Err(closed()),
             _=self.view.changed()=>Err(closed()),
             _=self.lock.changed()=>Err(closed()),
             _=self.session.changed()=>Err(closed()),
@@ -178,7 +294,9 @@ pub async fn nearby_refresh(
     device: String,
     before: Option<i64>,
 ) -> Result<Page, CommandError> {
-    let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
+    let admission = RuntimeAdmission::capture(&app, &state, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
+        .await?;
     let mut lifetime = ViewLifetime::capture(&app, &admission, &view)?;
     admission
         .detached(move |runtime, admission| {
@@ -213,7 +331,9 @@ pub async fn nearby_read(
     id: String,
 ) -> Result<NearbyEntry, CommandError> {
     let id = post_id(&id)?;
-    let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
+    let admission = RuntimeAdmission::capture(&app, &state, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
+        .await?;
     let mut lifetime = ViewLifetime::capture(&app, &admission, &view)?;
     admission
         .detached(move |runtime, admission| {
@@ -257,6 +377,8 @@ pub async fn nearby_share(
     enabled: bool,
 ) -> Result<(), CommandError> {
     RuntimeAdmission::capture(&app, &state, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
+        .await?
         .detached(move |runtime, admission| {
             Box::pin(async move {
                 runtime
@@ -269,6 +391,30 @@ pub async fn nearby_share(
             })
         })
         .await
+}
+
+fn decode_forum_images(images: Option<Vec<String>>) -> Result<Vec<Vec<u8>>, CommandError> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use mesh_talk_core::node::{
+        FORUM_MAX_IMAGE_BYTES as MAX_IMAGE_BYTES, FORUM_MAX_IMAGES as MAX_IMAGES,
+    };
+    let images = images.unwrap_or_default();
+    if images.len() > MAX_IMAGES
+        || images
+            .iter()
+            .any(|b| b.len() > 4 * MAX_IMAGE_BYTES.div_ceil(3))
+    {
+        return Err(CommandError::InvalidInput("Image limit exceeded".into()));
+    }
+    let bytes = images
+        .iter()
+        .map(|s| {
+            STANDARD
+                .decode(s)
+                .map_err(|_| CommandError::InvalidInput("Invalid image encoding".into()))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(bytes)
 }
 
 #[tauri::command]
@@ -284,27 +430,10 @@ pub async fn nearby_write(
 ) -> Result<(), CommandError> {
     let id = id.as_deref().map(post_id).transpose()?;
     RuntimeAdmission::capture(&app, &state, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
+        .await?
         .blocking(move |runtime, _| {
-            use base64::{Engine, engine::general_purpose::STANDARD};
-            use mesh_talk_core::node::{
-                FORUM_MAX_IMAGE_BYTES as MAX_IMAGE_BYTES, FORUM_MAX_IMAGES as MAX_IMAGES,
-            };
-            let images = images.unwrap_or_default();
-            if images.len() > MAX_IMAGES
-                || images
-                    .iter()
-                    .any(|b| b.len() > 4 * MAX_IMAGE_BYTES.div_ceil(3))
-            {
-                return Err(CommandError::InvalidInput("Image limit exceeded".into()));
-            }
-            let bytes = images
-                .iter()
-                .map(|s| {
-                    STANDARD
-                        .decode(s)
-                        .map_err(|_| CommandError::InvalidInput("Invalid image encoding".into()))
-                })
-                .collect::<Result<Vec<_>, _>>()?;
+            let bytes = decode_forum_images(images)?;
             Ok(runtime.handle().nearby_write_format(
                 id,
                 revision,
@@ -326,7 +455,25 @@ pub async fn nearby_bookmark(
 ) -> Result<(), CommandError> {
     let id = post_id(&id)?;
     RuntimeAdmission::capture(&app, &state, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
+        .await?
         .blocking(move |runtime, _| Ok(runtime.handle().nearby_bookmark(&device, id)?))
+        .await
+}
+
+#[tauri::command]
+pub async fn nearby_stop_saved_carry(
+    app: tauri::State<'_, AppState>,
+    state: tauri::State<'_, NodeState>,
+    owner: String,
+    author: String,
+    id: String,
+) -> Result<(), CommandError> {
+    let id = post_id(&id)?;
+    RuntimeAdmission::capture(&app, &state, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
+        .await?
+        .blocking(move |runtime, _| Ok(runtime.handle().nearby_stop_saved_carry(&author, id)?))
         .await
 }
 
@@ -337,10 +484,21 @@ pub async fn nearby_remove_bookmark(
     owner: String,
     author: String,
     id: String,
-) -> Result<(), CommandError> {
+    expected_note: String,
+    expected_copy: Option<(u64, String)>,
+) -> Result<bool, CommandError> {
     let id = post_id(&id)?;
     RuntimeAdmission::capture(&app, &state, &owner)?
-        .blocking(move |runtime, _| Ok(runtime.handle().nearby_remove_bookmark(&author, id)?))
+        .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
+        .await?
+        .blocking(move |runtime, _| {
+            Ok(runtime.handle().nearby_compare_remove_bookmark(
+                &author,
+                id,
+                &expected_note,
+                expected_copy,
+            )?)
+        })
         .await
 }
 
@@ -351,12 +509,17 @@ pub async fn nearby_set_saved_note(
     owner: String,
     author: String,
     id: String,
+    expected: String,
     note: String,
-) -> Result<(), CommandError> {
+) -> Result<bool, CommandError> {
     let id = post_id(&id)?;
     RuntimeAdmission::capture(&app, &state, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
+        .await?
         .blocking(move |runtime, _| {
-            Ok(runtime.handle().nearby_set_saved_note(&author, id, &note)?)
+            Ok(runtime
+                .handle()
+                .nearby_compare_saved_note(&author, id, &expected, &note)?)
         })
         .await
 }
@@ -368,6 +531,8 @@ pub async fn nearby_cache_bytes(
     owner: String,
 ) -> Result<i64, CommandError> {
     RuntimeAdmission::capture(&app, &state, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
+        .await?
         .blocking(move |runtime, _| Ok(runtime.handle().nearby_cache_bytes()?))
         .await
 }
@@ -379,6 +544,8 @@ pub async fn nearby_clear_cache(
     owner: String,
 ) -> Result<(), CommandError> {
     RuntimeAdmission::capture(&app, &state, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
+        .await?
         .blocking(move |runtime, _| Ok(runtime.handle().nearby_clear_cache()?))
         .await
 }
@@ -391,6 +558,8 @@ pub async fn nearby_favorites(
     offset: usize,
 ) -> Result<(Vec<NearbyFavorite>, bool), CommandError> {
     RuntimeAdmission::capture(&app, &state, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
+        .await?
         .blocking(move |runtime, _| Ok(runtime.handle().nearby_favorites(offset)?))
         .await
 }
@@ -405,6 +574,8 @@ pub async fn nearby_favorite(
 ) -> Result<Option<NearbyFavorite>, CommandError> {
     let id = post_id(&id)?;
     RuntimeAdmission::capture(&app, &state, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
+        .await?
         .blocking(move |runtime, _| Ok(runtime.handle().nearby_favorite(&author, id)?))
         .await
 }
@@ -418,6 +589,8 @@ pub async fn nearby_conflicts(
 ) -> Result<Vec<NearbyConflict>, CommandError> {
     let id = post_id(&id)?;
     RuntimeAdmission::capture(&app, &state, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
+        .await?
         .blocking(move |runtime, _| Ok(runtime.handle().nearby_conflicts(id)?))
         .await
 }
@@ -432,6 +605,8 @@ pub async fn nearby_conflict_images(
 ) -> Result<Vec<String>, CommandError> {
     let id = post_id(&id)?;
     RuntimeAdmission::capture(&app, &state, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
+        .await?
         .blocking(move |runtime, _| Ok(runtime.handle().nearby_conflict_images(id, &head)?))
         .await
 }
@@ -445,15 +620,19 @@ pub async fn nearby_resolve(
     heads: Vec<String>,
     body: String,
     markdown: Option<bool>,
+    images: Option<Vec<String>>,
 ) -> Result<(), CommandError> {
     let id = post_id(&id)?;
     RuntimeAdmission::capture(&app, &state, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
+        .await?
         .blocking(move |runtime, _| {
-            Ok(runtime.handle().nearby_resolve_content(
+            Ok(runtime.handle().nearby_resolve_with_images(
                 id,
                 heads,
                 &body,
                 markdown.unwrap_or(false),
+                &decode_forum_images(images)?,
             )?)
         })
         .await
@@ -465,10 +644,22 @@ pub async fn nearby_scope(
     state: tauri::State<'_, NodeState>,
     owner: String,
     scope: ForumSharingScope,
+    hosting: Option<bool>,
 ) -> Result<(), CommandError> {
     RuntimeAdmission::capture(&app, &state, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
+        .await?
         .detached(move |runtime, admission| {
             Box::pin(async move {
+                if let Some(enabled) = hosting {
+                    runtime
+                        .handle()
+                        .nearby_set_hosting_if(enabled, |commit| {
+                            admission.authorize_accept(runtime, commit)
+                        })
+                        .await?;
+                    return Ok(());
+                }
                 runtime
                     .handle()
                     .nearby_set_sharing_scope_if(scope, |commit| {
@@ -521,13 +712,23 @@ mod tests {
         lock_signal.send_replace(());
         assert!(grant.consume(&lease, "first", &path).is_err());
         let views = NearbyView::default();
+        views.reserve(&lease, "first").unwrap();
         let lock = crate::app_lock::AppLock::default();
+        let (_feature, feature) = watch::channel(true);
         let mut lifetime = ViewLifetime {
+            feature,
             view: views.subscribe(&lease, "first", true).unwrap(),
             lock: lock.subscribe_authorization().unwrap(),
             session: session.subscribe_changes(),
         };
+        views.reserve(&lease, "delayed").unwrap();
+        views.reserve(&lease, "second").unwrap();
         let replacement = views.subscribe(&lease, "second", true).unwrap();
+        assert!(views.subscribe(&lease, "delayed", true).is_err());
+        views.reserve(&lease, "cancelled").unwrap();
+        views.close(&lease, "cancelled");
+        assert!(views.subscribe(&lease, "cancelled", true).is_err());
+        assert!(!replacement.has_changed().unwrap());
         views.close(&lease, "first");
         assert!(matches!(
             lifetime
@@ -550,10 +751,18 @@ pub async fn nearby_watch(
     view: String,
     updates: tauri::ipc::Channel<Option<String>>,
 ) -> Result<(), CommandError> {
-    let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
+    let admission = RuntimeAdmission::capture(&app, &state, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Forum)
+        .await?;
     let mut lifetime = ViewLifetime::capture(&app, &admission, &view)?;
     let mut changes = admission
-        .blocking(|runtime, _| Ok(runtime.handle().subscribe_forum_catalog_changes()))
+        .blocking(|runtime, _| {
+            Ok(runtime
+                .handle()
+                .forum_reader()
+                .ok_or_else(closed)?
+                .subscribe())
+        })
         .await?;
     lifetime
         .during(async move {
@@ -576,10 +785,13 @@ pub struct MomentFeed {
     posts: Vec<mesh_talk_core::node::Moment>,
     peers: Vec<String>,
     readers: usize,
+    recipients: Vec<(String, String)>,
+    audience: String,
     more: bool,
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)] // Preserve the existing flat IPC fields.
 pub async fn moment_feed(
     app: tauri::State<'_, AppState>,
     state: tauri::State<'_, NodeState>,
@@ -588,8 +800,19 @@ pub async fn moment_feed(
     open: bool,
     offset: usize,
     author: Option<String>,
+    include_peers: Option<bool>,
 ) -> Result<MomentFeed, CommandError> {
     let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
+    if open {
+        app.session()
+            .matching(admission.lease(), |_| {
+                app.nearby_view.reserve(admission.lease(), &view)
+            })
+            .map_err(CommandError::Authorization)??;
+    }
+    let admission = admission
+        .for_feature(mesh_talk_core::node::OptionalFeature::Moments)
+        .await?;
     let lifetime = app
         .session()
         .matching(admission.lease(), |_| {
@@ -603,15 +826,21 @@ pub async fn moment_feed(
             }
             let node = runtime.handle();
             let (posts, more) = node.moment_page(offset, author.as_deref())?;
+            let (recipients, audience) = node.moment_audience();
             Ok(MomentFeed {
                 posts,
                 more,
-                peers: if offset == 0 {
-                    node.forum_peers()
+                peers: if offset == 0
+                    && author.as_deref() != Some("me")
+                    && include_peers.unwrap_or(true)
+                {
+                    node.moment_peers()
                 } else {
                     vec![]
                 },
-                readers: node.moment_reader_count(),
+                readers: recipients.len(),
+                recipients,
+                audience,
             })
         })
         .await
@@ -625,8 +854,12 @@ pub async fn moment_write(
     view: String,
     body: Option<mesh_talk_core::node::MomentBody>,
     remove: Option<String>,
-) -> Result<(), CommandError> {
-    let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
+    audience: Option<String>,
+    request: Option<String>,
+) -> Result<&'static str, CommandError> {
+    let admission = RuntimeAdmission::capture(&app, &state, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Moments)
+        .await?;
     let lifetime = ViewLifetime::capture(&app, &admission, &view)?;
     admission
         .blocking(move |runtime, _| {
@@ -634,12 +867,16 @@ pub async fn moment_write(
                 return Err(closed());
             }
             let node = runtime.handle();
-            match (body, remove) {
-                (Some(body), None) => node.publish_moment(body)?,
-                (None, Some(id)) => node.delete_moment(&id)?,
-                _ => return Err(CommandError::InvalidInput("invalid moment action".into())),
+            match (body, remove, audience, request) {
+                (Some(body), None, Some(expected), Some(request)) => {
+                    Ok(node.submit_moment(body, &expected, &request)?)
+                }
+                (None, Some(id), _, _) => {
+                    node.delete_moment(&id)?;
+                    Ok("deleted")
+                }
+                _ => Err(CommandError::InvalidInput("invalid moment action".into())),
             }
-            Ok(())
         })
         .await
 }
@@ -651,18 +888,19 @@ pub async fn moment_refresh(
     owner: String,
     view: String,
     device: String,
-) -> Result<(), CommandError> {
-    let admission = RuntimeAdmission::capture(&app, &state, &owner)?;
+) -> Result<(bool, bool), CommandError> {
+    let admission = RuntimeAdmission::capture(&app, &state, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Moments)
+        .await?;
     let mut lifetime = ViewLifetime::capture(&app, &admission, &view)?;
     admission
         .detached(move |runtime, admission| {
             Box::pin(async move {
-                lifetime
-                    .during(async {
-                        runtime.handle().refresh_moments(&device).await?;
-                        admission.checked(runtime, || Ok(()))
-                    })
-                    .await
+                Box::pin(lifetime.during(async {
+                    let outcome = runtime.handle().refresh_moments(&device).await?;
+                    admission.checked(runtime, || Ok(outcome))
+                }))
+                .await
             })
         })
         .await

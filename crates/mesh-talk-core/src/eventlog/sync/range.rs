@@ -133,7 +133,14 @@ impl<C> RangeBuild<C> {
     /// SQL page caches belong to the shared encrypted pager, not this lease.
     /// Memory-backend reservations remain conservatively charged to the owner.
     pub(crate) fn retained_heap_bytes(&self) -> usize {
-        std::mem::size_of::<Self>() + std::mem::size_of::<OwnedIndex>() + self.owned.reservation.0
+        std::mem::size_of::<Self>()
+            + std::mem::size_of::<OwnedIndex>()
+            + self.owned.reservation.0
+            + self
+                .owned
+                .sql
+                .as_ref()
+                .map_or(0, sql::SqlIndex::scratch_bytes)
     }
 
     pub(crate) fn bind_sql(&mut self, index: sql::SqlIndex) -> Result<(), LogError> {
@@ -160,6 +167,37 @@ impl<C> RangeBuild<C> {
         self.ready
             .then(|| RangeSnapshot(self.owned.clone(), self.token))
     }
+    pub(crate) fn is_pristine(&self) -> bool {
+        !self.ready
+            && !self.resetting
+            && self.cursor.is_none()
+            && self.owned.sql.is_none()
+            && self.owned.revision() == 0
+    }
+
+    /// Lease a complete outgoing subset for a pristine receiver. Never retain
+    /// the Arc in the receiver build: the next append needs exclusive access.
+    pub(crate) fn borrow_complete_source(
+        &self,
+        source: RangeSnapshot,
+        selection: [u8; 16],
+        selected: u64,
+    ) -> Result<Option<RangeSnapshot>, LogError> {
+        if !self.is_pristine()
+            || selected == 0
+            || !source
+                .0
+                .sql
+                .as_ref()
+                .is_some_and(|sql| sql.is_source_for(selection))
+            || source.index().revision() != selected
+            || source.index().summary(index::Prefix::root())?.count as u64 != selected
+        {
+            return Ok(None);
+        }
+        Ok(Some(RangeSnapshot(source.0, self.token)))
+    }
+
     pub fn advance(
         &mut self,
         expected: Option<u64>,
@@ -184,6 +222,10 @@ impl<C> RangeBuild<C> {
             .is_err_and(|error| !is_index_capacity_error(error))
         {
             if self.owned.sql.is_some() {
+                if !self.resetting {
+                    use crate::storage::work_summary::{Activity, activity};
+                    activity(Activity::RangeReset);
+                }
                 self.resetting = true;
                 self.ready = false;
                 self.cursor = None;
@@ -245,6 +287,7 @@ impl<C> RangeBuild<C> {
                             .iter()
                             .map(|id| *id.as_bytes())
                             .collect::<Vec<_>>(),
+                        next.next.is_some(),
                     )?;
                 } else {
                     owned.reservation.grow_by(next.items.len())?;

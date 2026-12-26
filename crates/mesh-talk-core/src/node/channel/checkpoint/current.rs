@@ -1,5 +1,7 @@
 //! Current metadata access never materializes historical applied/authorized IDs.
 pub(crate) const PUBLISHED_PROJECTION_SQL: &str = "SELECT source_job,source_revision,next_rank FROM channel_current WHERE channel=CAST(?1 AS BLOB) AND owner_account=CAST(?2 AS BLOB)";
+pub(super) const CHECK_SOURCE_SQL: &str = "SELECT EXISTS(SELECT 1 FROM channel_current WHERE channel=CAST(?1 AS BLOB) AND source_job=CAST(?2 AS BLOB) AND source_revision=CAST(?3 AS INTEGER) AND owner_account=CAST(?4 AS BLOB))";
+pub(super) const CONTROL_RANK_SQL: &str = "SELECT rank FROM channel_event_authority INDEXED BY channel_authority_kind WHERE job=CAST(?1 AS BLOB) AND channel=CAST(?2 AS BLOB) AND kind=CAST(?3 AS INTEGER) ORDER BY rank DESC LIMIT 1";
 use super::*;
 #[cfg(test)]
 thread_local! {
@@ -37,6 +39,27 @@ impl ChannelCheckpointStore {
         self.profile.database().read(|c| {
             self.check_account_on(c)?;
             self.has_local_channel_checkpoint_on(c, channel)
+        })
+    }
+
+    /// A DM identifier can also name a group. Only classify a direct offer
+    /// after both negative observations on the same participant connection.
+    /// This is a routing hint, never a grant of receive permission.
+    pub(in crate::node) fn direct_offer_only(
+        &self,
+        repository: &crate::eventlog::repository::EventRepository,
+        scope: ConversationId,
+    ) -> Result<bool, LogError> {
+        let database = self.profile.database();
+        if !repository.uses_database(database) {
+            return Err(LogError::StaleCursor);
+        }
+        database.read(|c| {
+            if repository.has_kind_on(c, &scope, crate::eventlog::EventKind::MembershipChange)? {
+                return Ok(false);
+            }
+            self.check_account_on(c)?;
+            Ok(!self.has_local_channel_checkpoint_on(c, scope)?)
         })
     }
 
@@ -145,26 +168,33 @@ impl ChannelCheckpointStore {
         &self,
         channel: ConversationId,
     ) -> Result<Option<super::super::ChannelMembershipProjection>, LogError> {
-        let binding: Option<(Vec<u8>, i64, i64)> = self.profile.database().read(|c| {
+        let binding = self.profile.database().read(|c| {
             self.check_account_on(c)?;
-            c.prepare_cached(PUBLISHED_PROJECTION_SQL)?
+            let Some((job, revision, count)) = c
+                .prepare_cached(PUBLISHED_PROJECTION_SQL)?
                 .query_row(
                     params![channel.as_bytes().as_slice(), self.account.as_slice()],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    |r| {
+                        Ok((
+                            r.get::<_, Vec<u8>>(0)?,
+                            r.get::<_, i64>(1)?,
+                            r.get::<_, i64>(2)?,
+                        ))
+                    },
                 )
-                .optional()
-                .map_err(Into::into)
+                .optional()?
+            else {
+                return Ok(None);
+            };
+            let job: [u8; 16] = job
+                .try_into()
+                .map_err(|_| invalid("invalid channel current job"))?;
+            replay::require_source_on(c, channel, job, revision)?;
+            Ok(Some((job, revision, count)))
         })?;
         let Some((job, revision, count)) = binding else {
             return Ok(None);
         };
-        let job: [u8; 16] = job
-            .try_into()
-            .map_err(|_| invalid("invalid channel current job"))?;
-        self.profile.database().read(|c| {
-            self.check_account_on(c)?;
-            replay::require_source_on(c, channel, job, revision)
-        })?;
         #[cfg(test)]
         PROJECTION_HYDRATIONS.with(|count| count.set(count.get() + 1));
         let (reducer, next) = super::super::projection_facts::ProjectionFacts::load(
@@ -383,9 +413,29 @@ impl ChannelCheckpointStore {
     ) -> Result<Option<ChannelSource>, LogError> {
         self.profile.database().read(|c| {
             self.check_account_on(c)?;
-            let row: Option<(Vec<u8>,i64)> = c.query_row("SELECT source_job,source_revision FROM channel_current WHERE channel=?1 AND owner_account=?2",params![channel.as_bytes().as_slice(),self.account.as_slice()],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
-            let source = row.map(|(job,revision)|Ok::<_,LogError>(ChannelSource {channel,job:job.try_into().map_err(|_|invalid("invalid channel source generation"))?,revision,account:self.account,generation:self.generation})).transpose()?;
-            if let Some(source)=&source {self.check_source_on(c,source)?;}
+            let row: Option<(Vec<u8>, i64)> = c
+                .prepare_cached(PUBLISHED_PROJECTION_SQL)?
+                .query_row(
+                    params![channel.as_bytes().as_slice(), self.account.as_slice()],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            let source = row
+                .map(|(job, revision)| {
+                    Ok::<_, LogError>(ChannelSource {
+                        channel,
+                        job: job
+                            .try_into()
+                            .map_err(|_| invalid("invalid channel source generation"))?,
+                        revision,
+                        account: self.account,
+                        generation: self.generation,
+                    })
+                })
+                .transpose()?;
+            if let Some(source) = &source {
+                self.check_source_on(c, source)?;
+            }
             Ok(source)
         })
     }
@@ -398,7 +448,15 @@ impl ChannelCheckpointStore {
         if source.account != self.account || source.generation != self.generation {
             return Err(LogError::StaleCursor);
         }
-        let current:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM channel_current WHERE channel=?1 AND source_job=?2 AND source_revision=?3 AND owner_account=?4)",params![source.channel.as_bytes().as_slice(),source.job.as_slice(),source.revision,self.account.as_slice()],|r|r.get(0))?;
+        let current: bool = c.prepare_cached(CHECK_SOURCE_SQL)?.query_row(
+            params![
+                source.channel.as_bytes().as_slice(),
+                source.job.as_slice(),
+                source.revision,
+                self.account.as_slice()
+            ],
+            |r| r.get(0),
+        )?;
         if !current {
             return Err(LogError::StaleCursor);
         }
@@ -412,15 +470,44 @@ impl ChannelCheckpointStore {
     /// Ordinary messages do not invalidate current policy/permission summaries.
     /// Every control that can change membership or history does invalidate them.
     pub(in crate::node) fn control_stamp(&self, source: &ChannelSource) -> Result<i64, LogError> {
+        self.profile
+            .database()
+            .read(|c| self.control_stamp_on(c, source))
+    }
+
+    pub(super) fn control_stamp_on(
+        &self,
+        c: &Connection,
+        source: &ChannelSource,
+    ) -> Result<i64, LogError> {
         use crate::eventlog::event::EventKind::*;
-        self.profile.database().read(|c| {
-            self.check_source_on(c,source)?;
-            let mut stamp=-1;
-            for kind in [MembershipChange,ChannelRename,ChannelDissolve,ChannelOwnerTransfer,ChannelLeave,ChannelAccept,ChannelHistoryPolicy,ChannelJoinHistory,ChannelAccountAuthority,ChannelDeviceInheritance] {
-                let rank:Option<i64>=c.query_row("SELECT rank FROM channel_event_authority INDEXED BY channel_authority_kind WHERE job=?1 AND channel=?2 AND kind=?3 ORDER BY rank DESC LIMIT 1",params![source.job.as_slice(),source.channel.as_bytes().as_slice(),kind as i64],|r|r.get(0)).optional()?;
-                stamp=stamp.max(rank.unwrap_or(-1));
-            }
-            Ok(stamp)
-        })
+        self.check_source_on(c, source)?;
+        let mut rank_for_kind = c.prepare_cached(CONTROL_RANK_SQL)?;
+        let mut stamp = -1;
+        for kind in [
+            MembershipChange,
+            ChannelRename,
+            ChannelDissolve,
+            ChannelOwnerTransfer,
+            ChannelLeave,
+            ChannelAccept,
+            ChannelHistoryPolicy,
+            ChannelJoinHistory,
+            ChannelAccountAuthority,
+            ChannelDeviceInheritance,
+        ] {
+            let rank: Option<i64> = rank_for_kind
+                .query_row(
+                    params![
+                        source.job.as_slice(),
+                        source.channel.as_bytes().as_slice(),
+                        kind as i64
+                    ],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            stamp = stamp.max(rank.unwrap_or(-1));
+        }
+        Ok(stamp)
     }
 }

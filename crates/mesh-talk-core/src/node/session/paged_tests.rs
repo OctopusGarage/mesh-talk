@@ -2227,6 +2227,7 @@ async fn indexed_relay_and_legacy_real_tcp_converge_both_directions_with_budget(
         log.append(legacy_extra.clone()).unwrap();
         let sql = Arc::new(Mutex::new(crate::postoffice::IndexedPostOffice {
             state: state.clone(),
+            public_custody: None,
         }));
         let legacy = Arc::new(Mutex::new(log));
         eprintln!(
@@ -3823,6 +3824,40 @@ async fn cached_partial_view_finishes_preparation_before_use() {
 }
 
 #[tokio::test]
+async fn durable_have_observer_distinguishes_send_failure_from_missing_response() {
+    for fail_send in [false, true] {
+        let peer = DeviceIdentity::generate();
+        let signer = DeviceIdentity::generate();
+        let (a, b) = tokio::io::duplex(65536);
+        let (client, server) = tokio::join!(
+            SecureChannel::connect(a, &peer, None),
+            SecureChannel::accept(b, &signer)
+        );
+        let mut client = client.unwrap();
+        let mut server = Some(server.unwrap());
+        if fail_send {
+            drop(server.take());
+        }
+        let sent = std::cell::Cell::new(false);
+        let request = request_durable_have_observed(
+            &mut client,
+            ConversationId::new([1; 32]),
+            EventId::new([2; 32]),
+            || sent.set(true),
+        );
+        let close = async {
+            if let Some(mut server) = server {
+                server.recv().await.unwrap();
+                assert!(sent.get());
+            }
+        };
+        let (result, ()) = tokio::join!(request, close);
+        assert!(result.is_err());
+        assert_eq!(sent.get(), !fail_send);
+    }
+}
+
+#[tokio::test]
 async fn cached_partial_view_answers_exact_custody_over_authenticated_channel() {
     let (_dir, mut store, signer, scope) = tiny_fixture();
     let event = Event::new(&signer, scope, 1, vec![], 1, 0, EventKind::Message, vec![1]);
@@ -3942,4 +3977,116 @@ async fn independent_custody_refreshes_retained_range_cut_after_incoming_append(
             .durable_have_in_view(&refreshed, &scope, &second.id)
             .unwrap()
     );
+    // The refreshed selection can now answer a second independent request.
+    // Under one store lease the exact stamps still bracket live validation.
+    // Repeating qualification after checkout would cost three extra reads.
+    assert!(adapter.retain_custody_view(refreshed).unwrap().is_none());
+    use crate::storage::database::observations::READ_GUARDS;
+    let guards = READ_GUARDS.get();
+    let (stamps, checks) = owner.lock().unwrap().qualification_counts();
+    let warm = backend::open_prepared_view(&adapter, &scope).await.unwrap();
+    let (after_stamps, after_checks) = owner.lock().unwrap().qualification_counts();
+    assert_eq!((after_stamps - stamps, after_checks - checks), (2, 1));
+    assert_eq!(
+        READ_GUARDS.get() - guards,
+        5,
+        "two pairs of observations plus one live view check"
+    );
+    assert_eq!(owner.lock().unwrap().metadata(&warm).unwrap().count, 2);
+}
+
+#[tokio::test]
+async fn budgeted_federation_reconciles_chunk_frames_in_bounded_bursts_after_disconnect() {
+    let (_src, source, signer, conversation) = tiny_fixture();
+    let (_dst, destination, peer, _) = tiny_fixture();
+    let mut ids = Vec::new();
+    for seq in 1..=10 {
+        let event = Event::new(
+            &signer,
+            conversation,
+            seq,
+            ids.last().copied().into_iter().collect(),
+            seq,
+            0,
+            EventKind::Message,
+            vec![3; 48 * 1024],
+        );
+        source.repo.append(&event).unwrap();
+        ids.push(event.id);
+    }
+    let source = Mutex::new(source.repo);
+    let destination = Mutex::new(destination.repo);
+    let budget = RemoteHaveBudget::default();
+    for disconnect in [true, false] {
+        let (a, b) = tokio::io::duplex(128 * 1024);
+        let (client, server) = tokio::join!(
+            SecureChannel::connect(a, &signer, None),
+            SecureChannel::accept(b, &peer)
+        );
+        let send = async {
+            let mut client = client.unwrap();
+            request_round_budgeted(&mut client, &source, conversation, &budget).await
+        };
+        let receive = async {
+            let mut server = server.unwrap();
+            let mut groups = Vec::new();
+            let mut imported = Vec::new();
+            while let Ok(bytes) = server.recv().await {
+                match decode(&bytes).unwrap() {
+                    SyncWire::Request(_)
+                    | SyncWire::RequestV2(_)
+                    | SyncWire::RequestV3(_)
+                    | SyncWire::RequestV4(_)
+                    | SyncWire::RequestV5(_) => groups.push(0),
+                    SyncWire::Followup(frame)
+                    | SyncWire::FollowupV2(frame)
+                    | SyncWire::FollowupV3(frame)
+                    | SyncWire::FollowupV4(frame)
+                    | SyncWire::FollowupV5(frame)
+                        if !frame.events.is_empty() =>
+                    {
+                        assert_eq!(frame.events.len(), 1);
+                        *groups.last_mut().unwrap() += 1;
+                        imported.push(frame.events[0].id);
+                    }
+                    _ => {}
+                }
+                serve_wire_bytes_budgeted(&mut server, &destination, &bytes, &budget)
+                    .await
+                    .unwrap();
+                if disconnect && imported.len() == 2 {
+                    break;
+                }
+            }
+            (groups, imported)
+        };
+        let (result, (groups, imported)) = Box::pin(tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            async { tokio::join!(send, receive) },
+        ))
+        .await
+        .expect("federation round stalled");
+        eprintln!("disconnect={disconnect}, outgoing frames per request {groups:?}");
+        if disconnect {
+            assert!(result.is_err());
+            assert_eq!(imported, ids[..2]);
+        } else {
+            result.unwrap();
+            assert_eq!(imported, ids[2..]);
+            assert_eq!(
+                groups
+                    .iter()
+                    .copied()
+                    .filter(|&n| n > 0)
+                    .collect::<Vec<_>>(),
+                [4, 4]
+            );
+            assert!(groups.len() <= 3);
+        }
+        let reservations: Vec<_> = (0..4).map(|_| budget.try_admit().unwrap()).collect();
+        drop(reservations);
+    }
+    for id in ids {
+        assert!(destination.lock().unwrap().has(&id).unwrap());
+    }
 }

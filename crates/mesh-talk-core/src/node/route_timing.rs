@@ -59,29 +59,22 @@ struct Estimate {
     control_updated: u64,
 }
 
-struct Sample {
-    mean_ms: f64,
-    variation_ms: f64,
-}
-
-impl Sample {
-    fn observe(slot: &mut Option<Self>, elapsed: Duration) {
-        let sample = elapsed.as_secs_f64().max(0.001) * 1000.0;
-        if let Some(e) = slot {
-            e.variation_ms = 0.75 * e.variation_ms + 0.25 * (sample - e.mean_ms).abs();
-            e.mean_ms = 0.875 * e.mean_ms + 0.125 * sample;
+impl Estimate {
+    // A new authentication can reveal a slower path before the next complete
+    // control exchange. Once that exchange succeeds, prefer its direct sample.
+    fn newer_authentication_cost(&self) -> Duration {
+        if self.authentication_updated > self.control_updated {
+            self.authentication
+                .as_ref()
+                .map_or(Duration::ZERO, Sample::margin)
+                * 3
         } else {
-            *slot = Some(Self {
-                mean_ms: sample,
-                variation_ms: sample / 2.0,
-            });
+            Duration::ZERO
         }
     }
-
-    fn margin(&self) -> Duration {
-        Duration::from_secs_f64((self.mean_ms + 4.0 * self.variation_ms) / 1000.0)
-    }
 }
+
+pub(super) use mesh_connect::timing::Latency as Sample;
 
 /// Performance hints only: these estimates never authorize a route or identity.
 #[derive(Default)]
@@ -106,14 +99,25 @@ impl RouteTimings {
         let measured = e
             .control
             .as_ref()
-            .map(Sample::margin)
-            .or_else(|| e.authentication.as_ref().map(|sample| sample.margin() * 3));
+            .map_or(Duration::ZERO, Sample::margin)
+            .max(e.newer_authentication_cost());
         let penalty = (e.backoff * 3).max(e.control_backoff);
-        match measured {
-            Some(cost) => Some(cost.max(penalty)),
-            None if !penalty.is_zero() => Some(penalty),
-            None => None,
+        let cost = measured.max(penalty);
+        (!cost.is_zero()).then_some(cost)
+    }
+
+    /// A failure penalty can demote a route, but cannot buy it extra time.
+    pub(super) fn successful_cost(
+        &self,
+        device: &str,
+        address: SocketAddr,
+        now: Instant,
+    ) -> Option<Duration> {
+        let e = self.entries.get(&(device.to_owned(), address))?;
+        if !e.backoff.is_zero() || !e.control_backoff.is_zero() {
+            return None;
         }
+        self.routing_cost(device, address, now)
     }
 
     pub(super) fn control_timed_out(&mut self, device: &str, address: SocketAddr) {
@@ -144,14 +148,7 @@ impl RouteTimings {
             .get(&(device.to_owned(), address))
             .map_or(MIN_CONTROL_DEADLINE, |e| {
                 // An exchange includes authentication and multiple sync/control round trips.
-                let authentication = if e.authentication_updated > e.control_updated {
-                    e.authentication
-                        .as_ref()
-                        .map_or(Duration::ZERO, Sample::margin)
-                        * 3
-                } else {
-                    Duration::ZERO
-                };
+                let authentication = e.newer_authentication_cost();
                 let control = e.control.as_ref().map_or(Duration::ZERO, Sample::margin);
                 authentication
                     .max(e.backoff * 3)
@@ -223,6 +220,25 @@ mod tests {
         "127.0.0.1:47479".parse().unwrap()
     }
     #[test]
+    fn origin_grace_ignores_failures_and_stale_observations() {
+        let mut t = RouteTimings::default();
+        let cost = |t: &RouteTimings| t.successful_cost("office", route(), Instant::now());
+        assert_eq!(cost(&t), None);
+        t.timed_out("office", route());
+        assert_eq!(cost(&t), None);
+        t.succeeded("office", route(), Duration::from_millis(300));
+        assert!(cost(&t).is_some());
+        t.control_timed_out("office", route());
+        assert_eq!(cost(&t), None);
+        t.control_succeeded("office", route(), Duration::from_secs(2));
+        assert!(cost(&t).unwrap() >= Duration::from_secs(2));
+        assert_eq!(
+            t.successful_cost("office", route(), Instant::now() + Duration::from_secs(121)),
+            None
+        );
+    }
+
+    #[test]
     fn routing_cost_uses_unclamped_recent_samples_and_failure_penalties() {
         let mut timings = RouteTimings::default();
         let now = std::time::Instant::now();
@@ -244,6 +260,20 @@ mod tests {
         );
         timings.clear();
         assert!(timings.routing_cost("slow", route(), now).is_none());
+    }
+
+    #[test]
+    fn routing_cost_keeps_slow_control_evidence_after_a_fast_dial() {
+        let mut timings = RouteTimings::default();
+        timings.control_succeeded("relay", route(), Duration::from_secs(4));
+        let before = timings
+            .routing_cost("relay", route(), Instant::now())
+            .unwrap();
+        timings.succeeded("relay", route(), Duration::from_millis(25));
+        assert_eq!(
+            timings.routing_cost("relay", route(), Instant::now()),
+            Some(before)
+        );
     }
 
     #[test]

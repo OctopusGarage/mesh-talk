@@ -160,3 +160,21 @@ it("does not publish a replaced navigation's delayed summary", async () => {
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(f.state.reactions["account:friend"]).toEqual([]);
 });
+it("paces long pending projections and stops when the owner changes", async () => {
+  vi.useFakeTimers();
+  try {
+    const f = fixture();
+    summaries.mockResolvedValue({ items: [], next: "p:work", pending: true });
+    requestConversationReactions(f.set, f.get, conversation, [id(1)]);
+    await vi.advanceTimersByTimeAsync(1000);
+    const calls = summaries.mock.calls.length;
+    f.state.activeRequest++;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(summaries).toHaveBeenCalledTimes(calls);
+    expect(calls).toBeGreaterThan(1);
+    expect(calls).toBeLessThanOrEqual(12);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});

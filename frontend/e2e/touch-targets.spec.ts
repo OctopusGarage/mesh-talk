@@ -157,6 +157,10 @@ test("form inputs and selects keep 44px touch targets", async ({
   await name.fill("Touch test");
   await expect(name).toHaveValue("Touch test");
   await channel.getByRole("button", { name: "Cancel" }).click();
+  await page
+    .getByRole("dialog", { name: "Discard unsaved changes?" })
+    .getByRole("button", { name: "Discard changes" })
+    .click();
 
   // Finish the modal's exit and deferred trigger focus restoration before
   // opening a popover that would otherwise be dismissed by that old focus.

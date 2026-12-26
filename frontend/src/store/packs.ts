@@ -16,6 +16,12 @@ const BUNDLED_IDS = (import.meta.env.VITE_BUNDLED_PACK_IDS as string)
   .filter(Boolean);
 const bundledOrder = new Map(BUNDLED_IDS.map((id, index) => [id, index]));
 export const isBundledPack = (id: string) => bundledOrder.has(id);
+export class PackChangedError extends Error {}
+export class PackRefreshError extends Error {
+  constructor(readonly retry: () => Promise<void>) {
+    super("Pack installed but the library could not refresh.");
+  }
+}
 export class PackIdConflictError extends Error {
   constructor() {
     super("A different library type already uses this pack ID.");
@@ -116,7 +122,7 @@ function catalogRow(row: StoredPack): PackCatalogRow {
 }
 function catalogContentToken(
   id: string,
-  row: PackCatalogRow | undefined,
+  row: PackCatalogRow | StoredPack | undefined,
   publicVersion: string | undefined,
 ): string {
   return JSON.stringify(
@@ -137,6 +143,7 @@ export interface PackStorage {
   publicPacks(): Promise<CustomizationPack[]>;
   legacyPacks(): Promise<CustomizationPack[]>;
   list(scope: PackScope): Promise<StoredPack[]>;
+  pendingIds?(scope: PackScope): Promise<string[]>;
   pending?(scope: PackScope): Promise<StoredPack[]>;
   get?(scope: PackScope, id: string): Promise<StoredPack | undefined>;
   update(
@@ -156,7 +163,10 @@ interface PacksState {
     id: string,
     current?: () => boolean,
   ): Promise<CustomizationPack | undefined>;
-  prepareTheme(id: string): Promise<boolean>;
+  prepareTheme(
+    id: string,
+    intent?: "select" | "restore" | (() => boolean),
+  ): Promise<boolean>;
   linkedVersion(id: string): DocumentVersion | null;
   contentToken(id: string): string;
   marketplaceOrigin(id: string): PackMarketplaceOrigin | undefined;
@@ -563,7 +573,7 @@ export function createPacksStore(
         : io.publicPacks().then((packs) => packs.map(packMetadata));
       publicLoading = publicRead;
       const selectedRead = selectedThemeId
-        ? get().prepareTheme(selectedThemeId)
+        ? get().prepareTheme(selectedThemeId, "restore")
         : Promise.resolve();
       const [bundled, rows] = await Promise.all([
         publicRead,
@@ -608,7 +618,8 @@ export function createPacksStore(
         loaded: true,
       });
       const themeId = selectedThemeId ?? desiredThemeId;
-      if (!selectedThemeId && themeId) await get().prepareTheme(themeId);
+      if (!selectedThemeId && themeId)
+        await get().prepareTheme(themeId, "restore");
       await selectedRead;
     };
     return {
@@ -648,7 +659,7 @@ export function createPacksStore(
         if (loading) return loading;
         if (get().loaded) {
           if (selectedThemeId && get().preparedThemeId !== selectedThemeId)
-            await get().prepareTheme(selectedThemeId);
+            await get().prepareTheme(selectedThemeId, "restore");
           return;
         }
         const task = reload(selectedThemeId);
@@ -682,12 +693,8 @@ export function createPacksStore(
         if (wasLoaded && !descriptor) return undefined;
         // No inactive cache: callers own only the visible payload. Every read is
         // fenced against deletion/replacement as well as account retirement.
-        const key = JSON.stringify([
-          epoch,
-          id,
-          revision,
-          get().contentToken(id),
-        ]);
+        const expected = get().contentToken(id);
+        const key = JSON.stringify([epoch, id, revision, expected]);
         const demand = () => lease.current() && (!current || current());
         const existing = reads.get(key);
         if (existing) {
@@ -722,6 +729,13 @@ export function createPacksStore(
             : io.publicGet
               ? await io.publicGet(id)
               : (await io.publicPacks()).find((pack) => pack.id === id);
+          // A different window can replace the durable row before the
+          // catalog notification reaches this window. Never mix generations.
+          if (
+            wasLoaded &&
+            catalogContentToken(id, row, pack?.version) !== expected
+          )
+            return undefined;
           return lease.current() &&
             revisions.get(id) === revision &&
             (!wasLoaded ||
@@ -739,7 +753,7 @@ export function createPacksStore(
           if (reads.get(key) === flight) reads.delete(key);
         }
       },
-      async prepareTheme(id) {
+      async prepareTheme(id, intent = "select") {
         const lease = capture();
         desiredThemeId = id;
         const revision = revisions.get(id);
@@ -749,10 +763,12 @@ export function createPacksStore(
           revision,
           get().contentToken(id),
         ]);
-        if (themeLoading?.key === key) return themeLoading.task;
+        if (typeof intent !== "function" && themeLoading?.key === key)
+          return themeLoading.task;
         const request = ++themeRequest;
         const task = (async () => {
-          const pack = ["dark", "light", "oled"].includes(id)
+          const builtin = ["dark", "light", "oled"].includes(id);
+          const pack = builtin
             ? undefined
             : await get().readPack(
                 id,
@@ -764,17 +780,32 @@ export function createPacksStore(
             revisions.get(id) !== revision
           )
             return false;
+          // Startup must settle missing/tombstoned preferences. A user selection
+          // needs an actual payload before it may replace the current theme.
+          const available =
+            builtin || (pack?.kind === "theme" && pack.id === id);
+          if (typeof intent === "function" && !intent()) return false;
+          if (!available && intent !== "restore") return false;
           set({
-            selectedTheme: pack?.kind === "theme" ? pack : undefined,
+            selectedTheme:
+              available && pack?.kind === "theme" ? pack : undefined,
             preparedThemeId: id,
           });
-          return true;
+          return available;
         })();
         themeLoading = { key, task };
         try {
           return await task;
         } finally {
-          if (themeLoading?.task === task) themeLoading = undefined;
+          if (themeLoading?.task === task) {
+            themeLoading = undefined;
+            if (
+              intent !== "restore" &&
+              lease.current() &&
+              request === themeRequest
+            )
+              desiredThemeId = get().preparedThemeId ?? undefined;
+          }
         }
       },
       async install(bytes, requirePack, marketplace) {
@@ -801,7 +832,7 @@ export function createPacksStore(
                 catalogContentToken(pack.id, previous, bundled?.version) !==
                   marketplace.expected)
             )
-              throw new Error(
+              throw new PackChangedError(
                 "Installed pack or marketplace changed. Review and try again.",
               );
             const installed = previous ? previous.pack : bundled;
@@ -826,8 +857,25 @@ export function createPacksStore(
             };
           });
           lease.requireCurrent();
-          await reload();
+          try {
+            await reload();
+          } catch {
+            lease.requireCurrent();
+            rowsSnapshot.delete(pack.id);
+            set({
+              loaded: false,
+              packs: get().packs.filter((row) => row.id !== pack.id),
+            });
+            throw new PackRefreshError(async () => {
+              lease.requireCurrent();
+              await reload();
+            });
+          }
           return pack;
+        } catch (error) {
+          if (error instanceof PackChangedError && lease.current())
+            set({ loaded: false });
+          throw error;
         } finally {
           if (busy.get(pack.id) === token) {
             busy.delete(pack.id);
@@ -869,17 +917,23 @@ export function createPacksStore(
       async forEachPending(visit, current = () => true) {
         const lease = capture();
         if (!lease.scope) return;
-        // Select only compact metadata first. A failed publication can be caught
-        // by its visitor so a failed first ID never pins later pending edits.
-        const entries = io.catalog
-          ? await io.catalog(lease.scope)
-          : (await io.list(lease.scope)).map(catalogRow);
-        for (const entry of entries) {
+        // Snapshot IDs only. Recheck the row before publishing because
+        // another window can acknowledge or replace it during the sweep.
+        const ids = io.pendingIds
+          ? await io.pendingIds(lease.scope)
+          : (
+              await (io.catalog
+                ? io.catalog(lease.scope)
+                : io.list(lease.scope))
+            )
+              .filter((entry) => entry.pending)
+              .map((entry) => entry.id);
+        for (const id of ids) {
           if (!lease.current() || !current()) return;
-          if (!entry.pending || busy.has(entry.id)) continue;
+          if (busy.has(id)) continue;
           const row = io.get
-            ? await io.get(lease.scope, entry.id)
-            : (await io.list(lease.scope)).find((row) => row.id === entry.id);
+            ? await io.get(lease.scope, id)
+            : (await io.list(lease.scope)).find((row) => row.id === id);
           if (!lease.current()) return;
           if (current() && row?.pending && !busy.has(row.id)) await visit(row);
         }

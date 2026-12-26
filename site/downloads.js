@@ -41,7 +41,7 @@
       targets: { x86_64: "x64", aarch64: "ARM64" },
     },
   };
-  const primary = document.querySelector("[data-download-primary]");
+  const actions = document.querySelectorAll(".package-action a");
   const status = document.querySelector("#release-status");
   const retry = document.querySelector("#release-retry");
   const notes = document.querySelector("#release-notes");
@@ -102,8 +102,25 @@
       new CustomEvent("mesh-platform-detected", { detail: detected }),
     );
 
+  function selectedKey() {
+    const arch = choices[selectedPlatform] ??
+      (selectedPlatform === detected ? architecture : null);
+    return arch ? `${selectedPlatform}_${arch}` : null;
+  }
+
   function refreshPrimary() {
+    const key = selectedKey();
+    for (const link of document.querySelectorAll(".package-link"))
+      markArchitecture(link, key);
+    for (const primary of actions) renderAction(primary);
+  }
+
+  function renderAction(primary) {
+    const summary = primary.parentElement.querySelector(".package-summary");
+    summary.hidden = true;
+    primary.removeAttribute("data-requested");
     primary.removeAttribute("data-package");
+    primary.removeAttribute("data-installer");
     primary.href = "#download";
     put(
       primary,
@@ -112,15 +129,20 @@
         : "Choose a desktop download",
       { platform: platforms[selectedPlatform]?.name },
     );
-    const selectedArch =
-      choices[selectedPlatform] ??
-      (selectedPlatform === detected ? architecture : null);
-    const key = `${selectedPlatform}_${selectedArch}`;
+    const key = selectedKey();
     const asset = packages.get(key);
     if (asset && !(asset.os === "linux" && asset.individual.length)) {
       const installer = asset.individual.find((item) => item.format === "EXE");
+      summary.hidden = false;
+      put(summary, "Stable {version} · {label} · {format} · {size} MB", {
+        version: releaseTag.slice(1),
+        label: asset.label,
+        format: installer?.format ?? "ZIP",
+        size: ((installer?.size ?? asset.size) / 1_000_000).toFixed(1),
+      });
       primary.href = installer?.browser_download_url ?? asset.url;
-      if (!installer) primary.dataset.package = key;
+      if (installer) primary.dataset.installer = key;
+      else primary.dataset.package = key;
       putAttribute(primary, "aria-label", "Download for {platform}", {
         platform: platforms[selectedPlatform].name,
       });
@@ -164,12 +186,26 @@
   }
   detectArchitecture();
 
+  // Mirror stableParts in scripts/release/version.mjs. Public hotfix tags
+  // retain the positive revision in both the release path and the asset name.
+  function isStableTag(tag) {
+    if (typeof tag !== "string" || !tag.startsWith("v")) return false;
+    const fields = tag.slice(1).split(".");
+    return (
+      (fields.length === 3 || fields.length === 4) &&
+      fields.every((field, i) =>
+        (i === 3 ? /^[1-9]\d*$/ : /^(0|[1-9]\d*)$/).test(field) &&
+        Number.isSafeInteger(Number(field)),
+      )
+    );
+  }
+
   function parseRelease(data) {
     if (
       !data ||
       data.draft !== false ||
       data.prerelease !== false ||
-      !/^v\d+\.\d+\.\d+$/.test(data.tag_name) ||
+      !isStableTag(data.tag_name) ||
       !Array.isArray(data.assets)
     )
       throw Error("Invalid Stable release");
@@ -228,11 +264,18 @@
     return { tag, packages: result };
   }
 
+  function markArchitecture(link, key) {
+    const match = (link.dataset.package ?? link.dataset.installer) === key;
+    link.toggleAttribute("data-match", match);
+    put(link.querySelector("small"), match ? "Selected architecture" : "");
+  }
+
   function packageLink(key, asset, standalone = null) {
     const link = document.createElement("a");
     link.className = "package-link";
     link.href = standalone?.browser_download_url ?? asset.url;
-    if (!standalone) link.dataset.package = key;
+    if (standalone) link.dataset.installer = key;
+    else link.dataset.package = key;
     const label = document.createElement("strong");
     put(label, "Download for {label}", { label: asset.label });
     const detail = document.createElement("span");
@@ -240,7 +283,8 @@
       format: standalone?.format,
       size: ((standalone?.size ?? asset.size) / 1_000_000).toFixed(1),
     });
-    link.append(label, detail);
+    link.append(label, detail, document.createElement("small"));
+    markArchitecture(link, selectedKey());
     return link;
   }
 
@@ -314,11 +358,16 @@
     requested = false,
     choose = false,
     asset = null,
+    installer = null,
   ) {
     if (!canShowDialog) return;
     document.querySelectorAll("[data-install-guide]").forEach((guide) => {
       guide.hidden = guide.dataset.installGuide !== os;
     });
+    for (const step of dialog.querySelectorAll("[data-archive-only]"))
+      step.hidden = !!installer;
+    for (const step of dialog.querySelectorAll("[data-format]"))
+      step.hidden = !step.dataset.format.split(" ").includes(installer?.format);
     put(dialog.querySelector("#install-title"), platforms[os].title);
     put(
       dialog.querySelector("#install-download-status"),
@@ -346,7 +395,14 @@
         );
     const info = dialog.querySelector("[data-download-info]");
     info.hidden = !asset;
-    if (asset)
+    if (installer)
+      put(info, "Stable {version} · {label} · {format} · {size} MB", {
+        version: releaseTag.slice(1),
+        label: asset.label,
+        format: installer.format,
+        size: (installer.size / 1_000_000).toFixed(1),
+      });
+    else if (asset)
       put(info, "Stable {version} · {platform} · {label} · {size} MB ZIP", {
         version: releaseTag.slice(1),
         platform: platforms[os].name,
@@ -356,8 +412,11 @@
     const again = dialog.querySelector("[data-download-again]");
     again.hidden = !asset;
     if (asset) {
-      again.href = asset.url;
-      again.dataset.package = `${asset.os}_${choices[asset.os]}`;
+      again.href = installer?.browser_download_url ?? asset.url;
+      delete again.dataset.package;
+      delete again.dataset.installer;
+      again.dataset[installer ? "installer" : "package"] =
+        `${asset.os}_${choices[asset.os]}`;
     }
     if (!dialog.open) {
       opener = source;
@@ -368,6 +427,12 @@
     }
   }
 
+  if (detected && canShowDialog) {
+    const guide = document.querySelector("[data-platform-guide]");
+    put(guide, platforms[detected].title);
+    guide.hidden = false;
+    guide.onclick = () => showGuide(detected, guide);
+  }
   document.querySelectorAll("[data-install]").forEach((button) => {
     button.hidden = !canShowDialog;
     button.addEventListener("click", () =>
@@ -375,7 +440,7 @@
     );
   });
   document.addEventListener("click", (event) => {
-    const link = event.target.closest("a[data-package]");
+    const link = event.target.closest("a[data-package], a[data-installer]");
     if (
       !link ||
       event.button !== 0 ||
@@ -385,26 +450,33 @@
       event.altKey
     )
       return;
-    const asset = packages.get(link.dataset.package);
+    const key = link.dataset.package ?? link.dataset.installer;
+    const asset = packages.get(key);
     if (asset) {
-      remember(link.dataset.package, asset);
-      showGuide(asset.os, link, true, false, asset);
+      const installer = asset.individual.find((item) => item.browser_download_url === link.href);
+      if (!installer && asset.url !== link.href) return;
+      remember(key, asset);
+      showGuide(asset.os, link, true, false, asset, installer);
+      if (installer && link.matches(".package-action a")) {
+        put(link.parentElement.querySelector(".package-summary"), "Download requested");
+        link.setAttribute("data-requested", "");
+      }
     }
-    // Keep the native link action: GitHub serves the ZIP as an attachment. The
+    // Preserve the native attachment request for archives and individual packages. The
     // page never buffers the archive or claims download/verification completed.
   });
-  primary.addEventListener("click", (event) => {
-    if (
-      primary.getAttribute("href") !== "#download" ||
-      !selectedPlatform ||
-      !canShowDialog ||
-      event.button !== 0 ||
-      event.metaKey ||
-      event.ctrlKey ||
-      event.shiftKey ||
-      event.altKey
-    )
-      return;
+  for (const primary of actions) {
+    primary.addEventListener("click", handleDownload);
+    primary.addEventListener("blur", () => {
+      if (primary.hasAttribute("data-requested")) renderAction(primary);
+    });
+  }
+
+  function handleDownload(event) {
+    const primary = event.currentTarget;
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (primary.getAttribute("href") !== "#download") return;
+    if (!selectedPlatform || !canShowDialog) return;
     if (
       [...packages.values()].some(
         (asset) => asset.os === selectedPlatform && asset.individual.length,
@@ -415,8 +487,11 @@
       return;
     event.preventDefault();
     showGuide(selectedPlatform, primary, false, true);
+  }
+  dialog.addEventListener("close", () => {
+    if (opener?.hasAttribute("data-requested")) renderAction(opener);
+    opener?.focus({ preventScroll: true });
   });
-  dialog.addEventListener("close", () => opener?.focus());
   dialog.addEventListener("click", (event) => {
     if (event.target !== dialog) return;
     const rect = dialog.getBoundingClientRect();

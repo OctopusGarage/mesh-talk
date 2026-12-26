@@ -1,3 +1,4 @@
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -70,9 +71,9 @@ export function LegalNotices() {
   return (
     <div className="min-w-0 space-y-4 text-sm">
       <details className="rounded-md border p-3">
-        <summary className="cursor-pointer font-medium">
+        <DisclosureSummary className="cursor-pointer font-medium">
           {t("about.projectLicense")}
-        </summary>
+        </DisclosureSummary>
         <pre className="mt-3 max-h-[24vh] overflow-y-auto whitespace-pre-wrap break-words font-sans text-xs leading-relaxed">
           {catalog.project}
         </pre>
@@ -109,20 +110,14 @@ export function LegalNotices() {
                 {entry.name}{" "}
                 <small className="text-muted-foreground">{entry.version}</small>
               </span>
-              <small className="max-w-[40%] text-right text-muted-foreground">
+              <small className="min-w-0 max-w-[40%] [overflow-wrap:anywhere] text-right text-muted-foreground">
                 {entry.license}
               </small>
             </button>
             {expanded === entry && (
               <div className="space-y-2 pb-3 pl-5">
                 {entry.source && /^https?:\/\//.test(entry.source) && (
-                  <button
-                    type="button"
-                    className="break-all text-left text-xs underline"
-                    onClick={() => void openUrl(entry.source!).catch(() => {})}
-                  >
-                    {entry.source}
-                  </button>
+                  <NoticeSource url={entry.source} />
                 )}
                 {entry.texts.map((id) => (
                   <pre
@@ -138,5 +133,39 @@ export function LegalNotices() {
         ))}
       </ul>
     </div>
+  );
+}
+
+function NoticeSource({ url }: { url: string }) {
+  const { t } = useTranslation();
+  const [failed, setFailed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        className="break-all text-left text-xs underline"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          setFailed(false);
+          try {
+            await openUrl(url);
+          } catch {
+            setFailed(true);
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        {failed ? t("common.retry") : url}
+      </button>
+      {failed && (
+        <p role="alert" className="text-xs text-destructive">
+          {t("about.sourceFailed")}{" "}
+          <span className="select-text break-all">{url}</span>
+        </p>
+      )}
+    </>
   );
 }

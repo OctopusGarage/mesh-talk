@@ -1,9 +1,14 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { cp, readdir, readFile, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { publishBlog } from "./blog.mjs";
 import { publishLanding } from "./landing.mjs";
-import { cp, readFile, writeFile } from "node:fs/promises";
 import { basename, resolve, join, sep } from "node:path";
+import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { escapeHtml } from "./render.mjs";
+import { manualLinks, publishReferences } from "./reference.mjs";
 import { buildHelp } from "./build.mjs";
 import { isDiagramPage, publishDiagrams } from "./publish-diagrams.mjs";
 import { repositoryRoot } from "./load.mjs";
@@ -16,6 +21,7 @@ import {
 
 export async function buildPublicSite({
   root = repositoryRoot,
+  bindings = join(root, "packages/web-protocol/generated"),
   out,
   url = "https://octopusgarage.github.io/mesh-talk/",
 } = {}) {
@@ -29,9 +35,23 @@ export async function buildPublicSite({
     destination.startsWith(source + sep)
   )
     throw Error("Output must not overwrite site sources");
+  const bindingAssets = new Map();
+  for (const name of ["mesh_talk_protocol.js", "mesh_talk_protocol_bg.wasm"]) {
+    try {
+      bindingAssets.set(name, await readFile(join(bindings, name)));
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      throw Error(
+        "Missing PWA protocol binding. Run npm run build:wasm --prefix packages/web-protocol.",
+        { cause: error },
+      );
+    }
+  }
   const data = await buildHelp({
     root,
     out: join(destination, "help"),
+    projectBase: base,
+    transformBody: (body) => manualLinks(body, base),
     url: new URL("help/", base).href,
   });
   const overview = data.topics.find((topic) => topic.id === "about-mesh-talk");
@@ -48,6 +68,102 @@ export async function buildPublicSite({
           path.endsWith(".gitattributes"))
       ),
   });
+  const pwa = join(destination, "pwa");
+  // Keep classic scripts (shell and decoder worker) and ESM at their
+  // installed URLs. Derive the precache from this build, never stale output.
+  const compiler = createRequire(import.meta.url).resolve("typescript/bin/tsc", {
+    paths: [import.meta.dirname, join(root, "frontend")],
+  });
+  // Service workers run without DOM globals. Compile each environment
+  // separately and include only the files emitted by these invocations.
+  const emitted = [];
+  for (const config of ["tsconfig.json", "tsconfig.worker.json"]) {
+    const { stdout } = await promisify(execFile)(process.execPath, [
+      compiler, "--project", join(root, "pwa", config), "--outDir", pwa,
+      "--listEmittedFiles", "--pretty", "false",
+    ]).catch((error) => {
+      throw Error(error.stdout || error.message, { cause: error });
+    });
+    const outputs = stdout.split(/\r?\n/).filter(line => line.startsWith("TSFILE: "))
+      .map(line => line.slice(8));
+    if (!outputs.length) throw Error("No TypeScript outputs from " + config);
+    emitted.push(...outputs);
+  }
+  const files = await readdir(join(source, "pwa"));
+  // Copy protocol modules directly into the installed scope before hashing.
+  // Static files and TypeScript outputs may not shadow the package owner.
+  for (const file of ["wire.js", "mailbox.js", "http.js", "office-request.js", "event.js", "envelope.js"]) {
+    if (files.includes(file)) throw Error("Unexpected PWA protocol entry " + file);
+    const sourceName = file === "envelope.js" ? "wasm-envelope.js" : file;
+    await cp(join(root, "packages/web-protocol", sourceName), join(pwa, file));
+    files.push(file);
+  }
+  // Project only shared UI labels from the desktop catalogs. Keep the source
+  // HTML readable and usable in isolation, without shipping desktop dictionaries.
+  const catalogs = await Promise.all(["en", "zh-Hans"].map(async (lang) =>
+    JSON.parse(await readFile(join(root, "frontend/src/locales", lang + ".json"), "utf8")),
+  ));
+  const entry = join(pwa, "index.html");
+  const localized = (await readFile(entry, "utf8")).replace(
+    /data-common="([a-zA-Z]+)\.([a-zA-Z]+)"\s+data-zh="[^"]+"\s*>[^<]+</g,
+    (_, group, key) => {
+      const words = catalogs.map((dict) => dict[group]?.[key]);
+      if (words.some((word) => typeof word !== "string" || !word.trim() || word.includes("{")))
+        throw Error("Missing PWA label " + group + "." + key);
+      return 'data-zh="' + escapeHtml(words[1]) + '">' + escapeHtml(words[0]) + "<";
+    },
+  );
+  if (localized.includes('data-common=')) throw Error("Unresolved shared PWA label");
+  await writeFile(entry, localized);
+  // Self-host the decoder and its license. No runtime CDN or frame uploads.
+  // Pages installs tools/help. The native E2E cohort installs frontend.
+  // Both lockfiles pin the same decoder already used by desktop QR reading.
+  const decoder = pathToFileURL(createRequire(import.meta.url).resolve("jsqr", {
+    paths: [import.meta.dirname, join(root, "frontend")],
+  }));
+  // The pinned classic decoder has no multiline strings. Preserve line
+  // boundaries, comments and license while saving 57 KiB of offline space.
+  const script = await readFile(decoder, "utf8");
+  if (script.includes("`") || /\\[\r\n\u2028\u2029]/.test(script))
+    throw Error("Review multiline literals before compacting a new QR decoder");
+  await writeFile(join(pwa, "jsqr.js"), script.replace(/^[ \t]+/gm, ""));
+  await cp(new URL("../LICENSE", decoder), join(pwa, "jsqr-license.txt"));
+  const hash = createHash("sha256");
+  const integrity = {};
+  files.push("jsqr.js", "jsqr-license.txt");
+  for (const path of emitted) {
+    const name = basename(path);
+    if (resolve(path) !== join(pwa, name) || !name.endsWith(".js") || files.includes(name))
+      throw Error("Unexpected PWA output " + path);
+    // Remove indentation only when it cannot be part of a multiline
+    // string. Preserve line boundaries for automatic semicolon insertion.
+    const output = await readFile(path, "utf8");
+    if (!output.includes("`") && !/\\[\r\n\u2028\u2029]/.test(output))
+      await writeFile(path, output.replace(/^[ \t]+/gm, ""));
+    files.push(name);
+  }
+  for (const [file, bytes] of bindingAssets) {
+    await writeFile(join(pwa, file), bytes);
+    files.push(file);
+  }
+  for (const name of files.sort()) {
+    const bytes = await readFile(join(pwa, name));
+    hash.update(name).update(bytes);
+    // Keep recovery independent of a broken worker cache and app imports.
+    if (!["sw.js", "recover.html", "recover.js"].includes(name)) {
+      integrity[name === "index.html" ? "./" : name] =
+        createHash("sha256").update(bytes).digest("hex");
+    }
+  }
+  const workerPath = join(pwa, "sw.js");
+  const worker = await readFile(workerPath, "utf8");
+  await writeFile(
+    workerPath,
+    worker
+      .replace("__SHELL_REVISION__", hash.digest("hex"))
+      .replace('"__SHELL_FILES__"', JSON.stringify(integrity)),
+  );
+
   await publishDiagrams(diagramSource, join(destination, "architecture"));
   const galleryPath = join(destination, "architecture/index.html");
   const gallery = await readFile(galleryPath, "utf8");
@@ -92,6 +208,7 @@ export async function buildPublicSite({
   const marker = "<!-- PUBLIC_SITE_METADATA -->";
   if (!html.includes(marker))
     throw Error("Missing public site metadata marker");
+  const references = await publishReferences(root, destination, base, data);
   const blog = await publishBlog(destination, base);
   const landing = await publishLanding(html, base, destination, schema);
   const helpBase = new URL("help/", base);
@@ -103,7 +220,7 @@ export async function buildPublicSite({
   const helpIndex = await readFile(join(destination, "help/llms.txt"), "utf8");
   await writeFile(
     join(destination, "llms.txt"),
-    `# Mesh-Talk\n\n> ${overview.summary}\n\n${documentationScope(data.version)}\n\n## Project\n\n- [Overview](${new URL("index.md", base)})\n- [Website](${base})\n- [Source repository](https://github.com/OctopusGarage/mesh-talk)\n- [Published releases](https://github.com/OctopusGarage/mesh-talk/releases)\n- [Read-only documentation MCP setup](https://github.com/OctopusGarage/mesh-talk/blob/main/tools/help/README.md)\n\n## Blog\n\n${blog.index}\n\n## Common tasks\n\n- [Chat without internet](${helpBase}offline-office.md)\n- [Connect across existing networks](${helpBase}routed-networks.md)\n- [Recover group messages](${helpBase}channels.md)\n- [Store encrypted messages for later](${helpBase}post-offices.md)\n- [Resume a file transfer](${helpBase}send-files.md)\n- [Architecture diagrams](${base}architecture/index.html)\n\n## Public manual\n\n${helpIndex.slice(helpIndex.indexOf("- [Markdown index]"))}`,
+    `# Mesh-Talk\n\n> ${overview.summary}\n\n${documentationScope(data.version)}\n\n## Project\n\n- [Overview](${new URL("index.md", base)})\n- [Website](${base})\n- [Source repository](https://github.com/OctopusGarage/mesh-talk)\n- [Published releases](https://github.com/OctopusGarage/mesh-talk/releases)\n- [Read-only documentation MCP setup](${new URL("reference/public-help.html", base)})\n\n## Blog\n\n${blog.index}\n\n## Common tasks\n\n- [Chat without internet](${helpBase}offline-office.md)\n- [Connect across existing networks](${helpBase}routed-networks.md)\n- [Recover group messages](${helpBase}channels.md)\n- [Store encrypted messages for later](${helpBase}post-offices.md)\n- [Resume a file transfer](${helpBase}send-files.md)\n- [Architecture diagrams](${base}architecture/index.html)\n\n## Public manual\n\n${helpIndex.slice(helpIndex.indexOf("- [Markdown index]"))}`,
   );
   await cp(
     join(destination, "help/llms-full.txt"),
@@ -112,6 +229,7 @@ export async function buildPublicSite({
   await writeFile(
     join(destination, "sitemap.xml"),
     sitemap([
+      ...references,
       ...landing,
       ...blog.urls,
       new URL("help/index.html", base),

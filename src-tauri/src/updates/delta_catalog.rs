@@ -59,6 +59,12 @@ pub(super) fn catalog_name(tag: &str, os: &str, arch: &str) -> Option<String> {
     Some(format!("{}.delta.json", payload_name(tag, os, arch)?))
 }
 
+pub(super) fn patch_name(tag: &str, os: &str, arch: &str, source: &str) -> Option<String> {
+    let platform = super::package_name(tag, os, arch)?;
+    let stem = platform.strip_prefix("mesh-talk_")?.strip_suffix(".zip")?;
+    Some(format!("mesh-talk-patch_{stem}_from-{source}.zst"))
+}
+
 pub(super) fn worthwhile(full: u64, patch: u64, overhead: u64) -> bool {
     let total = u128::from(patch) + u128::from(overhead);
     total + 1024 * 1024 <= u128::from(full) && total * 4 <= u128::from(full) * 3
@@ -91,15 +97,10 @@ impl Catalog {
             || !catalog.fallback.valid()
             || !catalog.target.valid()
             || catalog.bases.is_empty()
-            || catalog.bases.len() > 2
+            || catalog.bases.len() > if identity.is_nightly() { 2 } else { 5 }
         {
             return Err(invalid());
         }
-        let platform = super::package_name(tag, os, arch).ok_or_else(invalid)?;
-        let stem = platform
-            .strip_prefix("mesh-talk_")
-            .and_then(|s| s.strip_suffix(".zip"))
-            .ok_or_else(invalid)?;
         let mut seen = std::collections::HashSet::new();
         for base in &catalog.bases {
             let base_identity = ReleaseIdentity::parse(&base.tag)?;
@@ -114,7 +115,7 @@ impl Catalog {
                 || !seen.insert(&base.tag)
                 || !base_artifact.valid()
                 || !base.patch.valid()
-                || base.patch.name != format!("mesh-talk-patch_{stem}_from-{}.zst", base.tag)
+                || base.patch.name != patch_name(tag, os, arch, &base.tag).ok_or_else(invalid)?
             {
                 return Err(invalid());
             }

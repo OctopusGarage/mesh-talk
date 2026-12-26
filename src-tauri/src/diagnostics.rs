@@ -8,6 +8,7 @@ use serde::Serialize;
 use crate::state::{AppState, SessionLease};
 
 mod process_resources;
+pub(crate) use process_resources::host_work_totals;
 
 /// Authority for diagnostics work that can finish after the IPC entry check.
 pub(crate) struct DiagnosticsAuthority {

@@ -9,7 +9,7 @@ headless CLI (`mesh-talk-node`) uses the same core without the GUI. See
 [documentation guidelines](docs/DOCUMENTATION_GUIDELINES.md) when changing
 user-facing copy or guides.
 
-Use the [change alignment checklist](docs/maintenance-checklist.md) to identify
+Use the [change alignment checklist](docs/development/maintenance-checklist.md) to identify
 the help, site, AI exports, interfaces, release artifacts and other consumers
 affected by a change. Record applicable items, evidence and unresolved follow-ups
 in the PR rather than maintaining separate copies of product facts.
@@ -52,7 +52,7 @@ cargo run -p mesh-talk-core --bin mesh-talk-node -- \
 
 Use the [testing guidelines](specifications/testing_guidelines.md) for unit test placement
 and focused commands. Backend E2E exercises real node processes over UDP and TCP.
-Playwright drives React with mocked Tauri IPC. Use the [platform guide](docs/platform-validation.md)
+Playwright drives React with mocked Tauri IPC. Use the [platform guide](docs/development/platform-validation.md)
 for native WebView checks and the [fuzz guide](fuzz/README.md) for decoder testing.
 
 The [testing feedback loop](docs/testing-feedback-loop.md) explains when to run
@@ -82,11 +82,11 @@ Quick local equivalents are wrapped in the **`/audit`** Claude command.
 
 ## Architecture
 
-Use the [canonical glossary](CONTEXT.md) and [DDD conventions](docs/domain-design.md)
+Use the [canonical glossary](GLOSSARY.md) and [DDD conventions](docs/architecture/domain-design.md)
 for domain terms, identity kinds and identifier translations. See
-[module ownership](docs/module-boundaries.md) for layering and
+[module ownership](docs/architecture/module-boundaries.md) for layering and
 [`AGENTS.md`](AGENTS.md) for repository conventions. The frontend invokes Tauri
-commands and subscribes to host events. Follow the [event-driven design guide](docs/event-driven-design.md)
+commands and subscribes to host events. Follow the [event-driven design guide](docs/architecture/event-driven-design.md)
 when adding a listener and the [network design reference](docs/network-design-reference.md)
 when changing discovery or transport.
 
@@ -116,9 +116,9 @@ Managed builds and tests share a five-build archive limit and a 40 GiB compiler
 cache budget across registered checkouts/worktrees. Preview with
 `make clean-builds-dry-run`; apply with `make clean-builds`. The coordinated policy
 protects active builds and preserves binaries, bundles and application data.
-See [build retention](docs/build-retention.md) for configuration and the macOS
+See [build retention](docs/development/build-retention.md) for configuration and the macOS
 cleanup schedule installed by `make dev`. `MT_TARGET_CLEAN=0` disables cleanup.
 
 ## Sharing customization packs
 
-See [`docs/CUSTOMIZATION_PACKS.md`](docs/CUSTOMIZATION_PACKS.md) for the avatar, theme, and sticker ZIP format, build/check commands, and the marketplace submission process. Use the [pack submission issue form](https://github.com/OctopusGarage/marketplace/issues/new?template=pack_submission.yml) to propose a pack; a pull request is needed to publish it in the curated catalog.
+See [`docs/features/CUSTOMIZATION_PACKS.md`](docs/features/CUSTOMIZATION_PACKS.md) for the avatar, theme, and sticker ZIP format, build/check commands, and the marketplace submission process. Use the [pack submission issue form](https://github.com/OctopusGarage/marketplace/issues/new?template=pack_submission.yml) to propose a pack; a pull request is needed to publish it in the curated catalog.

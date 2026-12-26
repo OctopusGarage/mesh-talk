@@ -78,6 +78,35 @@ impl Node {
             .filter(|proof| proof.public() == *device)
             .and_then(|proof| proof.account_id())
     }
+    /// Recheck the live channel against current routing and device authority.
+    /// This binds an account only. Each caller must still authorize its own operation.
+    pub(in crate::node) fn authenticated_peer_account(
+        &self,
+        ch: &crate::transport::SecureChannel<tokio::net::TcpStream>,
+    ) -> Option<String> {
+        let public = ch.peer_identity();
+        let peer = self.routing_peer(&public.user_id())?;
+        if !ch.io_admitted()
+            || peer.public != *public
+            || peer.post_office
+            || !self.personal_peer_allowed(public, ch.peer_announcement())
+        {
+            return None;
+        }
+        if let Some(a) = ch.peer_announcement()
+            && a.participant_certificate(public)?.account_id() != *peer.account_id.as_ref()?
+        {
+            return None;
+        }
+        if peer.account_id.as_deref() == Some(self.account_id().as_str())
+            && !self.certified_sibling(public)
+        {
+            return None;
+        }
+        peer.account_id
+            .filter(|a| self.account_id_for_device(public).as_ref() == Some(a))
+    }
+
     /// Identity resolution has no endpoint requirement. Configured nodes use the
     /// durable signed binding; legacy SDK nodes retain only bounded memory history.
     pub(in crate::node) fn historical_peer_proofs(&self) -> Vec<crate::discovery::Announce> {
@@ -268,6 +297,25 @@ impl Node {
             .next()
     }
 
+    // A current directory observation makes the device online without
+    // making any of its historical IPs fresh direct endpoints.
+    #[cfg(test)]
+    pub(in crate::node) fn observe_directory_for_test(&self, proof: &crate::discovery::Announce) {
+        let relay = "127.0.0.1:9".parse().unwrap();
+        let mut roster = self.roster.lock().unwrap();
+        assert!(
+            roster
+                .update_relayed(proof, relay, &self.user_id())
+                .accepted()
+        );
+        roster.set_directory_expiry(
+            &proof.user_id,
+            relay,
+            Instant::now() + Duration::from_secs(15),
+            1,
+        );
+    }
+
     #[cfg(test)]
     pub(in crate::node) async fn probe_private_routes(self: &Arc<Self>) {
         self.probe_private_routes_with_budget(super::transport::HANDSHAKE_TIMEOUT)
@@ -281,21 +329,12 @@ impl Node {
         let mut roster = self.subscribe_roster_changes();
         let mut forced = false;
         loop {
-            // Preserve start-to-start pacing for a populated cache. With no
-            // endpoints, roster changes or the first durable private route own
-            // the next turn. Neither a steady empty roster nor a sleeping
-            // timer should queue discovery persistence work.
+            // Cache-only contacts cannot become eligible by waiting. Park
+            // until discovery, a route insertion or a network change.
             tick.reset();
-            let repair = self
+            let (active, repair) = self
                 .probe_private_routes_round(super::transport::HANDSHAKE_TIMEOUT, forced)
                 .await;
-            let active = self
-                .privacy
-                .state
-                .read()
-                .expect("privacy lock not poisoned")
-                .as_ref()
-                .is_some_and(|state| !state.routes.is_empty());
             forced = tokio::select! {
                 _ = tick.tick(), if active => false,
                 _ = self.privacy.route_probe_work.notified(), if !active => false,
@@ -329,13 +368,14 @@ impl Node {
         self: &Arc<Self>,
         budget: Duration,
         forced: bool,
-    ) -> Option<Instant> {
+    ) -> (bool, Option<Instant>) {
         #[cfg(test)]
         self.trace_account_client(&self.identity.public(), || {
             "private_route_probe_round".into()
         });
         let mut repair: Option<Instant> = None;
-        if self.cached_peer_snapshot_async().await.is_err() {
+        let retry_snapshot = self.cached_peer_snapshot_async().await.is_err();
+        if retry_snapshot {
             log::warn!("verified discovery cache update failed");
         }
         let mut peers = self.cached_routing_peers();
@@ -343,9 +383,13 @@ impl Node {
         // entries are route hints, not independent probe destinations: spawning
         // once per address lets one moved device consume every outbound slot.
         let mut devices = HashSet::new();
-        peers.retain(|peer| devices.insert(peer.public.user_id()));
+        let observed = Instant::now();
+        peers.retain(|peer| {
+            devices.insert(peer.public.user_id())
+                && (peer.post_office || self.has_live_presence(&peer.public, observed))
+        });
         if peers.is_empty() {
-            return None;
+            return (retry_snapshot, None);
         }
         // Advance only launched or deliberately deferred devices. Cancellation
         // must not skip the suffix that this round never examined.
@@ -413,6 +457,36 @@ impl Node {
                         .generation
                         .load(std::sync::atomic::Ordering::Acquire);
                     let network = *self.network_changes.borrow();
+                    // A rotated, cooled prefix must not queue a child or
+                    // consume a launch slot ahead of a fresh suffix.
+                    let now = Instant::now();
+                    if !forced
+                        && !routes.is_empty()
+                        && routes.iter().all(|address| {
+                            let endpoint = self.peer_endpoint_key(*address, &peer.public);
+                            self.sessions.slow_route_paused(&endpoint, network, now)
+                                || (self
+                                    .sessions
+                                    .historical_probe_deferred(&endpoint, network, now)
+                                    && (all_historical
+                                        || self.historical_route_candidate(
+                                            *address,
+                                            &peer.public,
+                                            now,
+                                        )))
+                        })
+                    {
+                        if all_historical {
+                            crate::storage::work_summary::activity(
+                                crate::storage::work_summary::Activity::HistoricalSkip,
+                            );
+                        }
+                        self.privacy
+                            .route_probe_cursor
+                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        advanced += 1;
+                        continue;
+                    }
                     let reservation = self
                         .privacy
                         .route_probe_retries
@@ -459,7 +533,10 @@ impl Node {
                     let node = self.clone();
                     reserved.push((key, token));
                     probes.spawn(work.track(async move {
-                        let result = node.privacy_dial(peer.addr, &peer.public).await.map(|_| ());
+                        let result = node
+                            .private_probe_dial(peer.addr, &peer.public, forced)
+                            .await
+                            .map(|_| ());
                         (key, token, position, result)
                     }));
                 }
@@ -512,7 +589,54 @@ impl Node {
                 .expect("probe retry lock")
                 .complete(&key, token, false, Instant::now());
         }
-        repair
+        if self
+            .privacy
+            .state
+            .read()
+            .expect("privacy lock")
+            .as_ref()
+            .is_some_and(|state| state.routes.prune_due())
+            && let Some(work) = self.runtime_work.admit()
+        {
+            let node = self.clone();
+            let _ = work
+                .spawn_blocking(move || {
+                    let mut guard = node.privacy.state.write().expect("privacy lock");
+                    let Some(state) = guard.as_mut() else {
+                        return;
+                    };
+                    let epoch = (
+                        node.privacy
+                            .generation
+                            .load(std::sync::atomic::Ordering::Acquire),
+                        *node.network_changes.borrow(),
+                    );
+                    let own = state.own.account_id();
+                    let changed = state
+                        .routes
+                        .prune_failed(epoch, |public| {
+                            let proof = state
+                                .proofs
+                                .by_author(&public.ed25519_pub)
+                                .filter(|a| a.public() == *public)?;
+                            let account = proof.account_id()?;
+                            Some((
+                                proof.tcp_port,
+                                own.as_ref() == Some(&account) || state.policy.allows(&account),
+                            ))
+                        })
+                        .unwrap_or_else(|_| {
+                            log::warn!("private route cache cleanup failed");
+                            false
+                        });
+                    drop(guard);
+                    if changed {
+                        node.storage.database().maintenance_waker().notify();
+                    }
+                })
+                .await;
+        }
+        (true, repair)
     }
 }
 
@@ -550,8 +674,164 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
+        tokio::time::advance(Duration::from_secs(35)).await;
+        tokio::task::yield_now().await;
+        assert!(
+            rounds.try_recv().is_err(),
+            "unknown cached peer must park the worker"
+        );
         worker.abort();
         assert!(worker.await.unwrap_err().is_cancelled());
+    }
+
+    #[tokio::test]
+    async fn offline_contact_blocks_cached_dials_until_new_presence() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = routing_point_node(dir.path());
+        let peer = crate::identity::device::DeviceIdentity::generate();
+        let account = crate::identity::account::Account::generate();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let proof =
+            crate::discovery::Announce::new_with_account(&peer, &account, "peer", addr.port());
+        let public = proof.public();
+        {
+            let mut guard = node.privacy.state.write().unwrap();
+            let state = guard.as_mut().unwrap();
+            state.proofs.record(&proof).unwrap();
+            state.routes.record(&public, addr.ip()).unwrap();
+            state
+                .policy
+                .grant(
+                    &proof.account_id().unwrap(),
+                    "peer",
+                    super::super::PermissionSource::Manual,
+                )
+                .unwrap();
+        }
+        for phase in 0..3 {
+            if phase == 1 {
+                node.observe_directory_for_test(&proof);
+                node.roster.lock().unwrap().set_directory_expiry(
+                    &proof.user_id,
+                    "127.0.0.1:9".parse().unwrap(),
+                    Instant::now(),
+                    1,
+                );
+            } else if phase == 2 {
+                node.roster.lock().unwrap().forget(&public);
+            }
+            assert!(!node.has_live_presence(&public, Instant::now()));
+            tokio::time::timeout(Duration::from_secs(1), async {
+                node.probe_private_routes_round(Duration::from_secs(1), false)
+                    .await;
+                assert!(node.private_probe_dial(addr, &public, true).await.is_err());
+                assert!(node.privacy_dial(addr, &public).await.is_err());
+                assert!(
+                    node.privacy_dial_with_admission(
+                        addr,
+                        &public,
+                        super::super::session_pool::AuthenticationAdmission::RecipientDelivery
+                    )
+                    .await
+                    .is_err()
+                );
+            })
+            .await
+            .unwrap();
+            assert!(
+                tokio::time::timeout(Duration::from_millis(50), listener.accept())
+                    .await
+                    .is_err()
+            );
+        }
+        node.roster
+            .lock()
+            .unwrap()
+            .update(&proof, addr.ip(), &node.user_id());
+        assert!(node.has_live_presence(&public, Instant::now()));
+        tokio::select! {
+            _ = node.privacy_dial(addr,&public) => panic!("expected a new connection"),
+            accepted = listener.accept() => { accepted.unwrap(); },
+            _ = tokio::time::sleep(Duration::from_secs(2)) => panic!("no recovery"),
+        }
+    }
+
+    #[tokio::test]
+    async fn scheduled_private_probe_prunes_repeated_refusal_but_preserves_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = routing_point_node(dir.path());
+        let peer = crate::identity::device::DeviceIdentity::generate();
+        let account = crate::identity::account::Account::generate();
+        // A bound, non-listening socket can silently drop SYNs on macOS.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
+        let proof =
+            crate::discovery::Announce::new_with_account(&peer, &account, "peer", addr.port());
+        {
+            let mut guard = node.privacy.state.write().unwrap();
+            let state = guard.as_mut().unwrap();
+            state.proofs.record(&proof).unwrap();
+            state.routes.record(&peer.public(), addr.ip()).unwrap();
+            let epoch = (
+                node.privacy
+                    .generation
+                    .load(std::sync::atomic::Ordering::Acquire),
+                *node.network_changes.borrow(),
+            );
+            state
+                .routes
+                .failed_probe(&peer.public(), addr.ip(), addr.port(), epoch);
+        }
+        node.observe_directory_for_test(&proof);
+        // A slow current route can become historical while still paused.
+        // Do not reserve a device retry or consume its second refusal.
+        let endpoint = node.peer_endpoint_key(addr, &peer.public());
+        let network = *node.network_changes.borrow();
+        node.sessions
+            .note_slow_route(&endpoint, network, Instant::now());
+        node.probe_private_routes_round(Duration::from_secs(2), false)
+            .await;
+        let public = peer.public();
+        let generation = node
+            .privacy
+            .generation
+            .load(std::sync::atomic::Ordering::Acquire);
+        assert!(
+            node.privacy
+                .route_probe_retries
+                .lock()
+                .unwrap()
+                .remaining(
+                    &(public.ed25519_pub, public.x25519_pub),
+                    &(generation, network, vec![addr]),
+                    Instant::now()
+                )
+                .is_none()
+        );
+        assert!(
+            node.privacy
+                .state
+                .read()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .routes
+                .contains(&public, addr.ip())
+        );
+        // Clear only the session pool hint. The route owner still holds its
+        // first refusal, so a real dial must now reach the pruning threshold.
+        node.sessions
+            .authentication_succeeded(&public, addr, Duration::from_millis(10));
+        // Windows can take over two seconds to refuse a closed loopback port.
+        // Let the historical TCP budget expire inside the production round.
+        node.probe_private_routes_round(super::super::transport::HANDSHAKE_TIMEOUT, false)
+            .await;
+        let guard = node.privacy.state.read().unwrap();
+        let state = guard.as_ref().unwrap();
+        assert!(state.routes.is_empty());
+        assert_eq!(state.proofs.account_for(&peer.public()), proof.account_id());
     }
 
     fn routing_point_node(path: &std::path::Path) -> Arc<Node> {

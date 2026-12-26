@@ -77,9 +77,7 @@ fn validate_common(
             || invitation.lamport.checked_add(offset as u64) != Some(event.lamport)
             || event.wall_clock != invitation.wall_clock
             || (offset > 0 && event.parents != [events[offset - 1].id])
-            || !event.is_canonical()
-            || !event.verify_integrity()
-            || !event.verify_signature()
+            || !event.verify_signed_event()
             || !crate::node::session::event_fits_frame(event)
         {
             return Err(invalid("invalid signed invitation event chain"));

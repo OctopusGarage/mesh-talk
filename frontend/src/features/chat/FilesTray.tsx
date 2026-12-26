@@ -52,6 +52,13 @@ const NO_FAILURES: ReturnType<
 const NO_STATUSES: ReturnType<typeof useFileAvailability.getState>["statuses"] =
   {};
 
+const filters = [
+  "allFiles",
+  "pendingFiles",
+  "failedFiles",
+  "savedFiles",
+] as const;
+
 export function FilesTray({
   navigation = false,
   compact = false,
@@ -76,13 +83,35 @@ export function FilesTray({
       ),
     [incoming, localUser, concealed],
   );
+  const [filter, setFilter] = useState<(typeof filters)[number]>("allFiles");
+  const searchInput = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
+  const clearFilters = () => {
+    setQuery("");
+    setFilter("allFiles");
+    searchInput.current?.focus();
+  };
   const automaticSaving = useAutomaticDownloads((s) =>
     open ? s.saving : null,
   );
   const downloadFailures = useAutomaticDownloads((s) =>
     open ? s.failures : NO_FAILURES,
   );
+  const trayGeneration = useRef(0);
+  const [saveFailures, setSaveFailures] = useState<Record<string, string>>({});
+  const session = useAuth((s) => s.generation);
+  const [failureOwner, setFailureOwner] = useState(session);
+  if (session !== failureOwner) {
+    setFailureOwner(session);
+    setSaveFailures({});
+  }
+  const forgetFailure = (id: string) =>
+    setSaveFailures((previous) => {
+      if (!(id in previous)) return previous;
+      const next = { ...previous };
+      delete next[id];
+      return next;
+    });
   const [savingFile, setSavingFile] = useState<string | null>(null);
   const visibleFiles = useMemo(() => {
     if (!open) return [];
@@ -110,9 +139,36 @@ export function FilesTray({
       .map((fileConv) => watchFileAvailability(fileConv));
     return () => stop.forEach((unwatch) => unwatch());
   }, [open, visibleFileKeys]);
+  // Watch the whole search result so changes can move rows into the active filter.
+  const pendingFiles = visibleFiles.filter(
+    ({ fileConv }) =>
+      !savedPaths[fileConv] &&
+      !statuses[fileConv]?.unavailable &&
+      !statuses[fileConv]?.ready &&
+      statuses[fileConv]?.consent === "pending",
+  );
+  const failedFiles = visibleFiles.filter(
+    ({ fileConv }) =>
+      !savedPaths[fileConv] &&
+      !!(downloadFailures[fileConv] || saveFailures[fileConv]),
+  );
+  const savedFiles = visibleFiles.filter(
+    ({ fileConv }) => !!savedPaths[fileConv],
+  );
+  const groups = {
+    allFiles: visibleFiles,
+    pendingFiles,
+    failedFiles,
+    savedFiles,
+  };
+  const results = groups[filter];
   const dismissFile = useChat((s) => s.dismissFile);
-  const setError = useChat((s) => s.setError);
-  const decide = createAttachmentDecision({
+  const [actionError, setActionError] = useState<string | null>(null);
+  const presentation = trayGeneration.current;
+  const setError = (message: string) => {
+    if (presentation === trayGeneration.current) setActionError(message);
+  };
+  const submitDecision = createAttachmentDecision({
     captureOwnership: captureChatOwnership,
     decideAttachment: chat.decideAttachment,
     refreshAvailability: refreshFileAvailability,
@@ -120,6 +176,18 @@ export function FilesTray({
     reportError: (error) =>
       setError(t("files.approvalFailed", { error: errorMessage(error) })),
   });
+
+  const [deciding, setDeciding] = useState(false);
+  async function decide(fileConv: string, accept: boolean) {
+    if (deciding) return;
+    setActionError(null);
+    setDeciding(true);
+    try {
+      await submitDecision(fileConv, accept);
+    } finally {
+      setDeciding(false);
+    }
+  }
 
   // Remembered default download folder ("" = use the OS Downloads folder). Loaded on open, kept as
   // a primitive (memory: zustand selectors returning fresh objects can black-screen).
@@ -159,6 +227,7 @@ export function FilesTray({
     const lease = captureChatOwnership();
     if (!lease.current()) return;
     try {
+      setActionError(null);
       const dir = await openDialog({
         directory: true,
         defaultPath: downloadDir || undefined,
@@ -216,29 +285,31 @@ export function FilesTray({
       !useFileAvailability.getState().statuses[fileConv]?.ready
     )
       return;
+    searchInput.current?.focus();
     try {
       setSavingFile(fileConv);
-      await saveAttachment({ fileConv, name, mime, size, media }, lease, {
-        mode: "as",
-      });
+      const saved = await saveAttachment(
+        { fileConv, name, mime, size, media },
+        lease,
+        {
+          mode: "as",
+        },
+      );
+      if (saved && lease.current()) forgetFailure(fileConv);
     } catch (e) {
       if (lease.current() && markUnavailableFileError(fileConv, e)) return;
-      if (lease.current()) handleSaveError(e);
+      if (
+        lease.current() &&
+        useChat
+          .getState()
+          .incomingFiles.some((file) => file.fileConv === fileConv)
+      ) {
+        const reason = errorMessage(e);
+        setSaveFailures((previous) => ({ ...previous, [fileConv]: reason }));
+      }
     } finally {
       setSavingFile(null);
     }
-  };
-
-  // A save failure handler that recognizes the already-downloaded case: chunks are pruned
-  // after a successful save, so a later save attempt fails with "file incomplete" — that
-  // means it was already downloaded (and reclaimed), not a real error.
-  const handleSaveError = (e: unknown) => {
-    const msg = errorMessage(e);
-    setError(
-      /incomplete/i.test(msg)
-        ? t("files.alreadyDownloaded")
-        : t("files.couldntSave", { error: msg }),
-    );
   };
 
   const reveal = (file: Parameters<typeof revealSavedAttachment>[0]) =>
@@ -247,7 +318,18 @@ export function FilesTray({
     );
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) {
+          setQuery("");
+          trayGeneration.current++;
+          setActionError(null);
+          setFilter("allFiles");
+        }
+      }}
+    >
       <DialogTrigger asChild>
         <Button
           variant="ghost"
@@ -297,6 +379,7 @@ export function FilesTray({
               aria-hidden="true"
             />
             <Input
+              ref={searchInput}
               data-testid="files-search"
               type="search"
               autoComplete="off"
@@ -311,11 +394,15 @@ export function FilesTray({
           <button
             type="button"
             onClick={() => void chooseDir()}
-            title={t("files.chooseFolder")}
-            className="flex min-h-9 min-w-0 max-w-full items-center gap-2 rounded-md px-2 text-xs text-muted-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            title={
+              folderLoaded && downloadDir
+                ? downloadDir
+                : t("files.chooseFolder")
+            }
+            className="group flex min-h-9 min-w-0 max-w-full items-center gap-2 rounded-md px-2 text-xs text-muted-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <FolderOpen className="h-4 w-4 shrink-0" />
-            <span className="max-w-44 truncate">
+            <span className="max-w-44 truncate [overflow-wrap:anywhere] group-focus-visible:whitespace-normal">
               {folderError
                 ? t("files.folderUnknown")
                 : folderLoaded
@@ -361,6 +448,47 @@ export function FilesTray({
             {folderOpenError}
           </div>
         )}
+        {actionError && (
+          <div
+            role="alert"
+            className="flex items-center justify-between gap-2 border-b px-6 py-2 text-xs text-destructive"
+          >
+            <span className="max-h-20 overflow-auto [overflow-wrap:anywhere]">
+              {actionError}
+            </span>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setActionError(null)}
+            >
+              {t("common.dismiss")}
+            </Button>
+          </div>
+        )}
+        {files.length > 0 && (
+          <div className="flex flex-wrap gap-1 border-b px-6 py-2">
+            {filters.map((name) => (
+              <Button
+                key={name}
+                variant={filter === name ? "secondary" : "ghost"}
+                size="sm"
+                aria-pressed={filter === name}
+                onClick={() => setFilter(name)}
+                className="gap-2 text-xs"
+              >
+                {t(`files.${name}`)}{" "}
+                <span className="tabular-nums text-muted-foreground">
+                  {groups[name].length}
+                </span>
+              </Button>
+            ))}
+            {results.length > 0 && (query || filter !== "allFiles") && (
+              <Button size="sm" variant="link" onClick={clearFilters}>
+                {t("common.clear")}
+              </Button>
+            )}
+          </div>
+        )}
         {files.length === 0 ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-8 text-center">
             <Download className="h-8 w-8 text-muted-foreground/40" />
@@ -368,13 +496,16 @@ export function FilesTray({
               {t("files.nothingReceived")}
             </p>
           </div>
-        ) : visibleFiles.length === 0 ? (
+        ) : results.length === 0 ? (
           <div className="flex flex-1 items-center justify-center px-6 py-8 text-center text-sm text-muted-foreground">
-            {t("files.noMatches")}
+            <span role="status">{t("files.noMatches")}</span>
+            <Button variant="link" size="sm" onClick={clearFilters}>
+              {t("common.clear")}
+            </Button>
           </div>
         ) : (
           <div className="min-h-0 overflow-y-auto px-4 py-2">
-            {visibleFiles.map((f) => (
+            {results.map((f) => (
               <div
                 key={f.fileConv}
                 className="rounded-lg px-2 py-3 hover:bg-accent/50"
@@ -400,7 +531,7 @@ export function FilesTray({
                     </div>
                     {savedPaths[f.fileConv] && (
                       <div
-                        className="truncate text-[11px] text-muted-foreground"
+                        className="select-text text-[11px] text-muted-foreground [overflow-wrap:anywhere]"
                         title={savedPaths[f.fileConv]}
                       >
                         {t("files.savedTo", { path: savedPaths[f.fileConv] })}
@@ -416,12 +547,19 @@ export function FilesTray({
                       title={t("files.savedTo", {
                         path: savedPaths[f.fileConv],
                       })}
-                      onClick={() => void reveal(f)}
+                      onClick={() => {
+                        setActionError(null);
+                        void reveal(f);
+                      }}
                     >
                       <FolderOpen className="h-3.5 w-3.5" />
                       {t("files.reveal")}
                     </Button>
-                  ) : f.media || manualRecovery(f.fileConv) ? (
+                  ) : statuses[f.fileConv]?.unavailable ||
+                    statuses[f.fileConv]?.consent === "pending" ||
+                    statuses[f.fileConv]?.consent ===
+                      "declined" ? null : f.media ||
+                    manualRecovery(f.fileConv) ? (
                     <Button
                       size="sm"
                       variant="secondary"
@@ -444,7 +582,11 @@ export function FilesTray({
                         savingFile !== null ||
                         automaticSaving === f.fileConv
                       }
-                      onClick={() => retryAutomaticDownload(f.fileConv)}
+                      onClick={() => {
+                        if (filter === "failedFiles")
+                          searchInput.current?.focus();
+                        retryAutomaticDownload(f.fileConv);
+                      }}
                     >
                       {t(
                         downloadFailures[f.fileConv]
@@ -454,7 +596,11 @@ export function FilesTray({
                     </Button>
                   )}
                   <button
-                    onClick={() => dismissFile(f.fileConv)}
+                    onClick={() => {
+                      searchInput.current?.focus();
+                      forgetFailure(f.fileConv);
+                      dismissFile(f.fileConv);
+                    }}
                     type="button"
                     title={t("common.dismiss")}
                     aria-label={t("common.dismiss")}
@@ -463,16 +609,20 @@ export function FilesTray({
                     <X className="h-3.5 w-3.5" />
                   </button>
                 </div>
-                {!savedPaths[f.fileConv] && downloadFailures[f.fileConv] && (
-                  <div
-                    role="alert"
-                    className="mt-1 pl-6 text-xs text-destructive"
-                  >
-                    {t("files.couldntSave", {
-                      error: downloadFailures[f.fileConv],
-                    })}
-                  </div>
-                )}
+                {!savedPaths[f.fileConv] &&
+                  (saveFailures[f.fileConv] ||
+                    downloadFailures[f.fileConv]) && (
+                    <div
+                      role="alert"
+                      className="mt-1 pl-6 text-xs text-destructive"
+                    >
+                      {t("files.couldntSave", {
+                        error:
+                          saveFailures[f.fileConv] ||
+                          downloadFailures[f.fileConv],
+                      })}
+                    </div>
+                  )}
                 {!savedPaths[f.fileConv] && downloadFailures[f.fileConv] && (
                   <button
                     type="button"
@@ -497,22 +647,37 @@ export function FilesTray({
                   <ReceiveProgress status={statuses[f.fileConv]} />
                 )}
                 {!savedPaths[f.fileConv] &&
-                  (statuses[f.fileConv]?.consent === "pending" ||
-                    statuses[f.fileConv]?.consent === "declined") && (
-                    <div className="mt-2 flex gap-2 pl-6">
-                      <Button
-                        size="sm"
-                        onClick={() => void decide(f.fileConv, true)}
-                      >
-                        {t("files.approve")}
-                      </Button>
-                      {statuses[f.fileConv]?.consent === "pending" && (
+                  !statuses[f.fileConv]?.ready &&
+                  !statuses[f.fileConv]?.unavailable &&
+                  statuses[f.fileConv]?.consent && (
+                    <div className="mt-2 flex flex-wrap gap-2 pl-6">
+                      {statuses[f.fileConv]?.consent !== "accepted" && (
                         <Button
+                          disabled={deciding}
+                          size="sm"
+                          onClick={() => {
+                            searchInput.current?.focus();
+                            void decide(f.fileConv, true);
+                          }}
+                        >
+                          {t("files.approve")}
+                        </Button>
+                      )}
+                      {statuses[f.fileConv]?.consent !== "declined" && (
+                        <Button
+                          disabled={deciding}
                           size="sm"
                           variant="outline"
-                          onClick={() => void decide(f.fileConv, false)}
+                          onClick={() => {
+                            searchInput.current?.focus();
+                            void decide(f.fileConv, false);
+                          }}
                         >
-                          {t("files.decline")}
+                          {t(
+                            statuses[f.fileConv]?.consent === "pending"
+                              ? "files.decline"
+                              : "files.stopReceiving",
+                          )}
                         </Button>
                       )}
                     </div>

@@ -83,7 +83,9 @@ it("exposes a failed demand read and retries without changing the library", asyn
   usePacks.setState({
     packs: [{ id: "one", kind: "avatar" } as CustomizationPack],
   });
-  fixture.read.mockRejectedValueOnce(new Error("temporary read failure"));
+  fixture.read
+    .mockRejectedValueOnce(new Error("temporary read failure"))
+    .mockRejectedValueOnce(new Error("permanent read failure"));
   let request!: ReturnType<typeof usePackRequest>;
   function RequestProbe() {
     request = usePackRequest("one");
@@ -97,6 +99,31 @@ it("exposes a failed demand read and retries without changing the library", asyn
   expect(container.textContent).toBe("failed");
   fixture.read.mockResolvedValueOnce({ id: "one", name: "Recovered" });
   await act(async () => request.retry());
+  expect(container.textContent).toBe("Recovered");
+  expect(fixture.read).toHaveBeenCalledTimes(3);
+  await act(async () => retryRoot.unmount());
+  vi.unstubAllGlobals();
+});
+
+it("retries one transient native failure before showing the load error", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const retryRoot = createRoot(container);
+  usePacks.setState({
+    packs: [{ id: "one", kind: "avatar" } as CustomizationPack],
+  });
+  fixture.read
+    .mockRejectedValueOnce(new Error("temporary read failure"))
+    .mockResolvedValueOnce({ id: "one", name: "Recovered" });
+  let request!: ReturnType<typeof usePackRequest>;
+  function RequestProbe() {
+    request = usePackRequest("one");
+    return createElement(
+      "span",
+      null,
+      request.error ? "failed" : (request.pack?.name ?? "loading"),
+    );
+  }
+  await act(async () => retryRoot.render(createElement(RequestProbe)));
   expect(container.textContent).toBe("Recovered");
   expect(fixture.read).toHaveBeenCalledTimes(2);
   await act(async () => retryRoot.unmount());
@@ -119,8 +146,11 @@ it("projects only a remembered theme preview while visible", async () => {
     crest: "crest-image",
   });
   let preview!: ReturnType<typeof useThemePreview>;
+  let choice = "remembered";
+  const paints: (string | undefined)[] = [];
   function PreviewProbe({ visible }: { visible: boolean }) {
-    preview = useThemePreview("one", "remembered", visible);
+    preview = useThemePreview("one", choice, visible);
+    paints.push(preview.value);
     return createElement("span", null, preview.value ?? "swatch");
   }
   await act(async () =>
@@ -132,6 +162,14 @@ it("projects only a remembered theme preview while visible", async () => {
   );
   expect(preview.value).toBe("selected-image");
   expect(typeof preview.value).toBe("string");
+  paints.length = 0;
+  choice = "first";
+  fixture.read.mockImplementationOnce(() => new Promise(() => {}));
+  await act(async () =>
+    previewRoot.render(createElement(PreviewProbe, { visible: true })),
+  );
+  expect(paints).not.toContain("selected-image");
+  expect(preview.loading).toBe(true);
   await act(async () =>
     previewRoot.render(createElement(PreviewProbe, { visible: false })),
   );

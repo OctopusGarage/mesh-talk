@@ -236,6 +236,26 @@ impl TranscriptRepository {
     }
 }
 
+// One plan per power-of-two batch width, bounded by the 128-key page.
+// Only SQL text is shared. Each execution still observes current profile rows.
+pub(super) fn history_lookup_sql(count: usize) -> &'static str {
+    static SQL: std::sync::LazyLock<[String; 8]> = std::sync::LazyLock::new(|| {
+        std::array::from_fn(|power| {
+            let keys = std::iter::repeat_n("(?)", 1 << power)
+                .collect::<Vec<_>>()
+                .join(",");
+            format!(
+                "WITH wanted(id) AS (VALUES {keys})
+                 SELECT id FROM wanted WHERE id IS NOT NULL AND EXISTS (
+                   SELECT 1 FROM transcript_conversations
+                   WHERE kind IN (1,2,3) AND conversation=wanted.id
+                 )"
+            )
+        })
+    });
+    &SQL[count.next_power_of_two().trailing_zeros() as usize]
+}
+
 /// Sticky fact: clearing rows updates these summaries but never removes their
 /// existence. Bounded indexed metadata only; no plaintext bodies are hydrated.
 pub(in crate::node) fn ever_history_conversations(
@@ -249,12 +269,20 @@ pub(in crate::node) fn ever_history_conversations(
         return Ok(Default::default());
     }
     profile.database().read(|connection| {
-        let placeholders = std::iter::repeat_n("?", conversations.len()).collect::<Vec<_>>().join(",");
-        let sql = format!("SELECT DISTINCT conversation FROM transcript_conversations WHERE kind IN (1,2,3) AND conversation IN ({placeholders})");
-        let mut statement = connection.prepare(&sql)?;
-        let mut rows = statement.query(rusqlite::params_from_iter(conversations.iter().map(|id|id.as_bytes().as_slice())))?;
+        let count = conversations.len();
+        let mut statement = connection.prepare_cached(history_lookup_sql(count))?;
+        // Bind every position on reuse. NULL cannot match a conversation key.
+        let keys = conversations
+            .iter()
+            .map(|id| Some(id.as_bytes().as_slice()))
+            .chain(std::iter::repeat_n(None, count.next_power_of_two() - count));
+        let mut rows = statement.query(rusqlite::params_from_iter(keys))?;
+        // EXISTS stops at the first matching store. The result set handles
+        // repeated input keys without a temporary DISTINCT index.
         let mut result = std::collections::HashSet::new();
-        while let Some(row)=rows.next()? { result.insert(ConversationId::new(blob(row,0)?)); }
+        while let Some(row) = rows.next()? {
+            result.insert(ConversationId::new(blob(row, 0)?));
+        }
         Ok(result)
     })
 }

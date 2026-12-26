@@ -19,7 +19,7 @@ Tokens live in `src/index.css`; Tailwind maps them in `tailwind.config.js`. The 
 
 ## Type, density and shape
 
-The operating system UI font is the body font. Locally bundled Space Grotesk gives brand names, conversation titles and dialog headings a distinct voice without changing message readability. Monospace is reserved for fingerprints, safety numbers, IDs, ports and numeric progress. Message text is 14px with approximately 1.55 line height. Navigation labels are 13px; secondary text and timestamps are 11–12px with adequate contrast. Section labels are small, tracked capitals. Dialog titles and important empty-state headings are 16–18px. The sign-in product name is 24px.
+The operating system UI font is the body font. Locally bundled Space Grotesk gives brand names, conversation titles and dialog headings a distinct voice without changing message readability. Monospace is reserved for fingerprints, safety numbers, IDs, ports and numeric progress. Message text defaults to 0.9375rem (15px at the standard browser size) with 1.5 line height. The preview uses the same scale, with 1rem and 1.125rem for larger choices. The composer keeps a stable 0.9375rem size. Use 17px conversation titles, 14px conversation names and 12px previews and timestamps. Navigation labels and settings descriptions are 13px. Keep explanatory text regular and reserve heavier weights for headings and active or unread names. Leave font smoothing to the platform. Section labels are small, tracked capitals. Dialog titles and important empty-state headings are 16–18px. The sign-in product name is 24px.
 
 Spacing follows a 4px unit. A conversation row has a 56px minimum height: its label opens the conversation, while a contact avatar opens that person's profile. Outer surfaces use a 10px radius, with smaller controls nested inside. The selected row has a quiet fill and a 2px signal edge; color alone is not the sole locator because its position and selected state are also exposed semantically.
 
@@ -113,11 +113,25 @@ Message rows show actual reaction chips only. Keep the complete reaction summary
 in the message context menu, including read-only inspection. Empty or loading
 projections never add an inline action or placeholder beneath each message.
 
+### Desktop controls
+
+Use AppSelect for single-choice fields and DisclosureSummary for text disclosures.
+Keep the underlying form control and details element responsible for activation.
+The arrow toward the reading direction expands a disclosure and the opposite
+arrow collapses it. Keep focus on the summary. Use the platform shortcut label
+alongside the action, with the binding exposed separately to assistive technology.
+Use the accent surface and its paired foreground for focus on menu rows,
+disclosures and single-choice triggers. Keep the row free of focus outlines
+and ring shadows. When the current category already uses that fill, distinguish
+keyboard focus from selection. Preserve system outlines in forced colors.
+Checkboxes and radios keep their own focus indicator and use the system renderer
+in forced colors. A pressed row changes color without shifting adjacent content.
+
 ### Interaction motion
 
-The shared JS curve is cubic-bezier(0.22, 1, 0.36, 1). Floating surfaces enter in 125–150ms and exit in 100ms through Radix presence. Pointer-selected tabs move a measured background in 170ms; keyboard selection updates immediately. Trigger resize observations keep the background aligned when labels change inside a fixed-size list. Only the absolute background interpolates its dimensions; neighboring controls retain their layout. Hidden or unmeasured tabs retain the ordinary selected background. Reaction press feedback affects only the emoji under a fine pointer, never synchronized counts or message layout.
+The shared JS curve is cubic-bezier(0.22, 1, 0.36, 1). Floating surfaces enter in 125–150ms and exit in 100ms through Radix presence. Pointer-selected tabs move a measured background in 170ms; keyboard selection updates immediately. Trigger resize observations keep the background aligned when labels change inside a fixed-size list. Only the absolute background interpolates its dimensions; neighboring controls retain their layout. Hidden or unmeasured tabs retain the ordinary selected background. Workspace and settings markers travel between visible destinations on pointer selection. Keyboard focus updates immediately. Reaction press feedback affects the emoji. A changed count settles in 150ms, and the delivery check appears only on a transition from awaiting to delivered for the same message. Neither effect replays when history mounts.
 
-Measured file progress interpolates transforms over 100ms with linear timing. Its presentation fades out over 120ms when the authoritative transfer becomes inactive or delivered; byte completion alone remains confirmation pending. Media retains its existing 220ms shared-element transition, with 80ms reduced-motion feedback. Welcome content enters once per mount in a bounded 280ms sequence, then stays still. Confirmed device linking may show a brief check entrance; errors never receive a success mark. No motion delays protocol actions, invents progress, or animates historical message entry.
+Measured file progress interpolates transforms over 100ms with linear timing. Its presentation fades out over 120ms when the authoritative transfer becomes inactive or delivered; byte completion alone remains confirmation pending. Image previews expand from a visible decoded thumbnail in 220ms. Closing may reverse that movement while the backdrop fades. An unavailable or clipped thumbnail and a zoomed or panned image fall back to opacity. During a timed reveal of a locally concealed image, recognized text is selectable and read-only so automatic concealment cannot discard corrections. Reduced motion uses an 80ms fade. Pan and zoom stay on a separate inner surface. Welcome content enters once per mount in a bounded 280ms sequence, then stays still. Confirmed device linking may show a brief check entrance; errors never receive a success mark. No motion delays protocol actions, invents progress, or animates historical message entry.
 
 Live-message entrance requires explicit live arrival evidence or a local pending intent with a client ID. Conversation, account and runtime scopes invalidate prior eligibility before rendering; history, search context and reading older messages suppress entrances. Eligibility survives deferred virtual row mounting and is consumed by the first committed row mount.
 

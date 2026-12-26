@@ -1,3 +1,4 @@
+import { Radio } from "@/components/ui/radio";
 import { ArrowDown } from "lucide-react";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -30,21 +31,39 @@ const previewMessages = [
 ] as const;
 
 type Props = Pick<SettingsController, "update"> & {
+  layoutErrors?: SettingsController["layoutErrors"];
+  layoutEdits?: SettingsController["layoutEdits"];
+  confirmedLayout?: SettingsController["confirmedLayout"];
+  latestLayout?: SettingsController["latestLayout"];
   settings: NonNullable<SettingsController["settings"]>;
 };
 
-type LayoutEdit = {
+export type LayoutEdit = {
   field: keyof ChatLayout;
   patch: Partial<ChatLayout>;
 };
 
-export function ChatLayoutSettings({ settings, update }: Props) {
+export function ChatLayoutSettings({
+  settings,
+  update,
+  layoutErrors,
+  layoutEdits,
+  confirmedLayout,
+  latestLayout,
+}: Props) {
   const { t } = useTranslation();
+  const jump = useRef<HTMLButtonElement>(null);
   const preview = useRef<HTMLElement>(null);
-  const [pending, setPending] = useState<LayoutEdit[]>([]);
+  const localSaved = useState<Record<string, LayoutEdit>>({});
+  const localLatest = useRef<Record<string, LayoutEdit>>({});
+  const [saved, setSaved] = confirmedLayout ?? localSaved;
+  const latest = latestLayout ?? localLatest;
+  const localEdits = useState<LayoutEdit[]>([]);
+  const [pending, setPending] = layoutEdits ?? localEdits;
+  const confirmed = readChatLayout(settings);
   const layout = pending.reduce(
     (result, edit) => ({ ...result, ...edit.patch }),
-    readChatLayout(settings),
+    confirmed,
   );
   const mineOnRight = layout.chat_message_side === "right";
   const choose = async <K extends keyof ChatLayout>(
@@ -52,12 +71,20 @@ export function ChatLayoutSettings({ settings, update }: Props) {
     value: ChatLayout[K],
   ) => {
     const edit = { field, patch: { [field]: value } };
+    latest.current[field] = edit;
+    setSaved((previous) => {
+      const next = { ...previous };
+      delete next[field];
+      return next;
+    });
     setPending((previous) => [
       ...previous.filter((item) => item.field !== field),
       edit,
     ]);
     try {
-      await update(edit.patch, "appearance");
+      const accepted = await update(edit.patch, "appearance");
+      if (accepted && latest.current[field] === edit)
+        setSaved((previous) => ({ ...previous, [field]: edit }));
     } finally {
       setPending((previous) => previous.filter((item) => item !== edit));
     }
@@ -68,7 +95,7 @@ export function ChatLayoutSettings({ settings, update }: Props) {
       id="setting-chat-layout"
       tabIndex={-1}
       aria-labelledby="chat-layout-heading"
-      className="@container space-y-4 rounded-xl border bg-card p-4 text-card-foreground"
+      className="@container min-w-0 [overflow-wrap:anywhere] space-y-4 rounded-xl border bg-card p-4 text-card-foreground"
     >
       <div>
         <div className="flex items-center justify-between gap-2">
@@ -80,8 +107,9 @@ export function ChatLayoutSettings({ settings, update }: Props) {
           </h3>
           <button
             type="button"
+            ref={jump}
             aria-controls="chat-layout-preview"
-            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-primary hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring @min-[25rem]:hidden"
+            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[13px] font-medium text-primary hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
             onClick={() => {
               preview.current?.focus({ preventScroll: true });
               preview.current?.scrollIntoView({ block: "nearest" });
@@ -91,7 +119,7 @@ export function ChatLayoutSettings({ settings, update }: Props) {
             <ArrowDown aria-hidden="true" className="size-3.5" />
           </button>
         </div>
-        <p className="mt-1 text-xs leading-5 text-muted-foreground">
+        <p className="mt-1 text-[13px] leading-5 text-muted-foreground">
           {t("settings.chatLayout.scope")}
         </p>
       </div>
@@ -99,28 +127,60 @@ export function ChatLayoutSettings({ settings, update }: Props) {
         <div className="min-w-0 space-y-4">
           {groups.map(({ field, label, choices }) => (
             <fieldset key={field} className="min-w-0">
-              <legend className="mb-1.5 text-sm font-medium">
+              <legend className="mb-1.5 max-w-full text-sm font-medium">
                 {t(`settings.chatLayout.${label}`)}
               </legend>
               <div className="inline-flex max-w-full flex-wrap gap-1 rounded-lg bg-muted p-1">
                 {choices.map((value) => (
                   <label
                     key={value}
-                    className="relative max-w-full cursor-pointer"
+                    className="flex max-w-full cursor-pointer items-center gap-1 rounded-md px-2 py-1 has-checked:bg-background"
                   >
-                    <input
-                      type="radio"
-                      className="peer absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                    <Radio
+                      className="peer size-3.5 shrink-0 cursor-pointer accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                       name={field}
+                      aria-describedby={`feedback-${field}`}
                       value={value}
                       checked={layout[field] === value}
                       onChange={() => void choose(field, value)}
                     />
-                    <span className="block break-words rounded-md px-3 py-1.5 text-xs font-medium text-muted-foreground peer-checked:bg-background peer-checked:text-foreground peer-checked:shadow-sm peer-focus-visible:outline-2 peer-focus-visible:outline-ring">
+                    <span className="min-w-0 break-words text-[13px] font-medium text-muted-foreground peer-checked:text-foreground">
                       {t(`settings.chatLayout.${value}`)}
                     </span>
                   </label>
                 ))}
+              </div>
+              <div id={`feedback-${field}`}>
+                {layoutErrors?.[label] && (
+                  <p
+                    role="alert"
+                    className="mt-1 text-[13px] text-destructive [overflow-wrap:anywhere]"
+                  >
+                    {t("settings.saveFailed", {
+                      error: layoutErrors[label].detail,
+                    })}
+                  </p>
+                )}
+                {saved[field]?.patch[field] === confirmed[field] && (
+                  <p
+                    role="status"
+                    className="mt-1 text-[13px] text-muted-foreground [overflow-wrap:anywhere]"
+                  >
+                    {t("settings.saved")} ·{" "}
+                    {t(`settings.chatLayout.${confirmed[field]}`)}
+                  </p>
+                )}
+                {pending.some((edit) => edit.field === field) && (
+                  <p
+                    role="status"
+                    className="mt-1 text-[13px] text-muted-foreground [overflow-wrap:anywhere]"
+                  >
+                    {t("settings.layoutPending", {
+                      pending: t(`settings.chatLayout.${layout[field]}`),
+                      current: t(`settings.chatLayout.${confirmed[field]}`),
+                    })}
+                  </p>
+                )}
               </div>
             </fieldset>
           ))}
@@ -134,13 +194,20 @@ export function ChatLayoutSettings({ settings, update }: Props) {
         >
           <figcaption
             id="chat-preview-caption"
-            className="mb-3 text-xs font-medium text-muted-foreground"
+            className="mb-3 text-[13px] font-medium text-muted-foreground"
           >
             {t("settings.chatLayout.preview")}
           </figcaption>
+          <button
+            type="button"
+            className="mb-2 text-[13px] text-primary underline"
+            onClick={() => jump.current?.focus()}
+          >
+            {t("common.back")} · {t("settings.chatLayout.title")}
+          </button>
           <div
             className={cn(
-              "flex flex-col leading-[1.55]",
+              "flex flex-col leading-normal",
               layout.chat_message_spacing === "compact" ? "gap-1" : "gap-3",
               chatTextClass[layout.chat_text_size],
             )}
@@ -155,7 +222,7 @@ export function ChatLayoutSettings({ settings, update }: Props) {
                     onRight ? "self-end items-end" : "self-start items-start",
                   )}
                 >
-                  <span className="px-1 text-xs font-medium text-muted-foreground">
+                  <span className="px-1 text-[13px] font-medium text-muted-foreground">
                     {t(`settings.chatLayout.${sender}`)}
                   </span>
                   <p

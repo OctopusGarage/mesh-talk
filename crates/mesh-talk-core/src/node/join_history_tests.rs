@@ -328,6 +328,7 @@ fn join_history_time_and_count_bounds() {
             recalled: false,
             recalled_text: None,
             sticker: None,
+            forwarded: None,
             expires_at_ms: None,
         })
         .collect::<Vec<_>>();
@@ -358,6 +359,7 @@ fn join_history_protected_rows_do_not_consume_count_or_byte_budgets() {
         recalled: false,
         recalled_text: None,
         sticker: None,
+        forwarded: None,
         expires_at_ms: None,
     };
     for mode in [
@@ -1186,6 +1188,7 @@ fn join_history_snapshot_budget_counts_sticker_metadata_and_skips_large_rows() {
         recalled: false,
         recalled_text: None,
         sticker: None,
+        forwarded: None,
         expires_at_ms: None,
     };
     let mut oversized = row.clone();

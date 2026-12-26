@@ -267,3 +267,53 @@ it("ignores an old probe response after a replacement enrollment has found its s
   expect(dialog()!.textContent).toContain("Current source");
   expect(dialog()!.textContent).not.toContain("Retired source");
 });
+
+it("restarts a failed ticket with the entered addresses and requires renewed consent after rejection", async () => {
+  native.beginDeviceEnrollment.mockRejectedValueOnce(new Error("offline"));
+  await open();
+  expect(dialog()!.textContent).toContain("offline");
+  await input("#enrollment-targets", "192.0.2.5:47474");
+  await act(async () =>
+    dialog()!
+      .querySelector<HTMLButtonElement>("[data-testid=enrollment-scan]")!
+      .click(),
+  );
+  expect(native.probeDeviceEnrollment).toHaveBeenCalledWith("attempt", [
+    "192.0.2.5:47474",
+  ]);
+  await prepare();
+  native.completeDeviceEnrollment.mockRejectedValueOnce(new Error("denied"));
+  await act(async () => submit().click());
+  expect(
+    dialog()!.querySelector<HTMLInputElement>("#enrollment-code")!.value,
+  ).toBe("");
+  expect(
+    dialog()!.querySelector<HTMLInputElement>("#enrollment-consent")!.checked,
+  ).toBe(false);
+  expect(submit().disabled).toBe(true);
+});
+
+it.each([true, false])(
+  "retires completion UI when signed-out enrollment unmounts (accepted=%s)",
+  async (accepted) => {
+    let settle!: (result: boolean) => void;
+    const enroll = vi
+      .spyOn(useAuth.getState(), "enrollDevice")
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          settle = resolve;
+        }),
+      );
+    try {
+      await open();
+      await prepare();
+      await act(async () => submit().click());
+      await act(async () => root.render(null));
+      await act(async () => settle(accepted));
+      expect(dialog()).toBeNull();
+      expect(enroll).toHaveBeenCalledOnce();
+    } finally {
+      enroll.mockRestore();
+    }
+  },
+);

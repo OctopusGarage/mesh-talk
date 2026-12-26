@@ -14,6 +14,7 @@ function usePackProjection<T>(
   const [result, setResult] = useState<{
     scope: typeof scope;
     entry: typeof entry;
+    project: typeof project;
     value?: T;
     error?: boolean;
   }>();
@@ -37,27 +38,47 @@ function usePackProjection<T>(
           current &&
           usePacks.getState().scope === scope &&
           usePacks.getState().packs.find((p) => p.id === id) === entry
-        )
+        ) {
+          if (!pack && attempt === 0) {
+            // A scope or catalog generation can retire a native read after it
+            // was admitted. Retry that stale result once instead of presenting
+            // it as a corrupt or missing pack.
+            setAttempt(1);
+            return;
+          }
           setResult(
             pack
-              ? { scope, entry, value: project(pack) }
-              : { scope, entry, error: true },
+              ? { scope, entry, project, value: project(pack) }
+              : { scope, entry, project, error: true },
           );
+        }
       })
-      .catch(() => {
+      .catch((error) => {
         if (
           current &&
           usePacks.getState().scope === scope &&
           usePacks.getState().packs.find((p) => p.id === id) === entry
-        )
-          setResult({ scope, entry, error: true });
+        ) {
+          if (attempt === 0) {
+            // Native reads can fail transiently while the first-demand artwork
+            // index is being committed. Treat that the same as a retired read
+            // and give the current catalog generation one fresh attempt.
+            setAttempt(1);
+            return;
+          }
+          console.error(`Could not load customization pack ${id}`, error);
+          setResult({ scope, entry, project, error: true });
+        }
       });
     return () => {
       current = false;
     };
   }, [scope, entry, id, active, project, attempt]);
   const settled =
-    active && result?.scope === scope && result?.entry === entry
+    active &&
+    result?.scope === scope &&
+    result?.entry === entry &&
+    result?.project === project
       ? result
       : undefined;
   return {

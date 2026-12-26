@@ -33,12 +33,18 @@ export function DeleteContactDialog({
     };
   }, []);
   const ready = useChat((s) => s.ready);
+  const accountReady = useChat(
+    (s) => !!s.myAccountId.trim() && s.myAccountId !== account,
+  );
   const save = async () => {
     const lease = scope.current;
     if (!lease.current()) return;
     setBusy(true);
     setFailed(false);
-    const ok = await useChat.getState().deleteContact(account, clearHistory);
+    const ok = await useChat
+      .getState()
+      .deleteContact(account, clearHistory)
+      .catch(() => false);
     if (!live.current || !lease.current()) return;
     setBusy(false);
     if (ok) onClose();
@@ -48,11 +54,13 @@ export function DeleteContactDialog({
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open && !busy) onClose();
       }}
     >
       <DialogContent
         data-testid="delete-contact-dialog"
+        aria-busy={busy}
+        className={busy ? "[&>button:last-child]:hidden" : undefined}
         onOpenAutoFocus={(e) => {
           e.preventDefault();
           document.getElementById("delete-contact-cancel")?.focus();
@@ -84,6 +92,9 @@ export function DeleteContactDialog({
             </span>
           </span>
         </label>
+        {!accountReady && (
+          <p role="status">{t("contactVisibility.initializing")}</p>
+        )}
         {failed && (
           <p role="alert" className="text-sm text-destructive">
             {t("contactDeletion.error")}
@@ -94,14 +105,15 @@ export function DeleteContactDialog({
             id="delete-contact-cancel"
             data-testid="delete-contact-cancel"
             variant="outline"
+            disabled={busy}
             onClick={onClose}
           >
-            {t(busy ? "common.close" : "common.cancel")}
+            {t("common.cancel")}
           </Button>
           <Button
             data-testid="delete-contact-confirm"
             variant="destructive"
-            disabled={busy || !ready}
+            disabled={busy || !ready || !accountReady}
             onClick={() => void save()}
           >
             {t(busy ? "common.loading" : "contactDeletion.delete")}

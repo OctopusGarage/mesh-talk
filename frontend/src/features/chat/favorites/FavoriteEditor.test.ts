@@ -2,13 +2,14 @@
 import { act, createElement, Profiler } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import "@/lib/i18n";
+import i18n from "@/lib/i18n";
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
 const owner = vi.hoisted(() => ({
   current: true,
   save: vi.fn(),
+  edit: vi.fn(),
   invoke: vi.fn(),
 }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: owner.invoke }));
@@ -26,7 +27,7 @@ vi.mock("@/store/packs", () => ({
 }));
 vi.mock("@/store/messageFavorites", () => ({
   useMessageFavorites: {
-    getState: () => ({ edit: vi.fn(), save: owner.save }),
+    getState: () => ({ edit: owner.edit, save: owner.save }),
   },
 }));
 import { FavoriteEditor, type FavoriteDraft } from "./FavoriteEditor";
@@ -117,6 +118,114 @@ it("withholds original content when its explicit deadline passes in an open edit
   } finally {
     await act(async () => root.unmount());
     container.remove();
+  }
+});
+it("restores the save action after a rejected write", async () => {
+  const root = createRoot(document.createElement("div"));
+  owner.save.mockRejectedValueOnce(new Error("save unavailable"));
+  try {
+    await act(async () =>
+      root.render(
+        createElement(FavoriteEditor, {
+          draft: {
+            source: { ...draft.source, message_ids: ["m1", "m2"] },
+            messages: [
+              ...draft.messages,
+              { ...draft.messages[0], id: "m2", text: "second" },
+            ],
+          },
+          onClose: vi.fn(),
+        }),
+      ),
+    );
+    const notes = Array.from(
+      document.querySelectorAll<HTMLTextAreaElement>(
+        '[data-testid^="favorite-note-"]',
+      ),
+    );
+    expect(notes).toHaveLength(2);
+    for (const [i, note] of notes.entries()) {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(
+          HTMLTextAreaElement.prototype,
+          "value",
+        )!.set!.call(note, "note " + i);
+        note.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    }
+    const save = document.querySelector<HTMLButtonElement>(
+      '[data-testid="favorite-save"]',
+    )!;
+    await act(async () => {
+      save.focus();
+      save.click();
+    });
+    expect(document.body.textContent).toContain("save unavailable");
+    expect(document.activeElement).toBe(save);
+    expect(
+      Array.from(
+        document.querySelectorAll<HTMLTextAreaElement>(
+          '[data-testid^="favorite-note-"]',
+        ),
+        (note) => note.value,
+      ),
+    ).toEqual(["note 0", "note 1"]);
+    expect(save.disabled).toBe(false);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+it("requires explicit replacement after finding different notes at save time", async () => {
+  const root = createRoot(document.createElement("div"));
+  const saved = {
+    metadata: {
+      title: "Existing title",
+      description: "Saved description",
+      notes: { m1: "Existing remark" },
+    },
+    revision: 7,
+  };
+  owner.save.mockResolvedValueOnce(saved);
+  try {
+    await act(async () =>
+      root.render(createElement(FavoriteEditor, { draft, onClose: vi.fn() })),
+    );
+    const button = document.querySelector<HTMLButtonElement>(
+      '[data-testid="favorite-save"]',
+    )!;
+    const input = document.querySelector<HTMLInputElement>(
+      '[data-testid="favorite-title"]',
+    )!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(input, "My new title");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => button.click());
+    expect(button.disabled).toBe(true);
+    expect(input.value).toBe("My new title");
+    expect(document.body.textContent).toContain("Existing remark");
+    expect(document.body.textContent).toContain("Saved description");
+    await act(async () =>
+      input.form!.dispatchEvent(
+        new Event("submit", { bubbles: true, cancelable: true }),
+      ),
+    );
+    expect(owner.edit).not.toHaveBeenCalled();
+    await act(async () =>
+      input
+        .form!.querySelector<HTMLInputElement>('input[type="checkbox"]')!
+        .click(),
+    );
+    await act(async () => button.click());
+    expect(owner.edit).toHaveBeenCalledWith(
+      saved,
+      expect.objectContaining({ title: "My new title" }),
+    );
+  } finally {
+    await act(async () => root.unmount());
   }
 });
 it("prefills overall and per-message remarks when editing an existing exact selection", async () => {
@@ -388,6 +497,80 @@ it("limits status requests to the visible files of a large selection", async () 
     expect(owner.invoke).toHaveBeenCalledTimes(40);
     expect(receipt.textContent).toContain("file-99.zip");
     expect(receipt.textContent).not.toContain("file-0.zip");
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("requires confirmation for unsaved metadata and restores edits after cancelling discard", async () => {
+  const root = createRoot(document.createElement("div"));
+  const onClose = vi.fn();
+  const click = (text: string) =>
+    act(async () =>
+      [...document.querySelectorAll("button")]
+        .reverse()
+        .find((b) => b.textContent === text)!
+        .click(),
+    );
+  try {
+    await act(async () =>
+      root.render(createElement(FavoriteEditor, { draft, onClose })),
+    );
+    const title = document.querySelector<HTMLInputElement>("form input")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(title, "edited");
+      title.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click(i18n.t("common.cancel"));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain(i18n.t("notes.discardPrompt"));
+    await click(i18n.t("common.cancel"));
+    expect(title.value).toBe("edited");
+    await act(async () => {
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    await click(i18n.t("notes.discard"));
+    expect(onClose).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("returns focus to Save on a rejected write and closes an unchanged form without a discard prompt", async () => {
+  owner.save.mockRejectedValueOnce(Error("write unavailable"));
+  const root = createRoot(document.createElement("div"));
+  const onClose = vi.fn();
+  try {
+    await act(async () =>
+      root.render(createElement(FavoriteEditor, { draft, onClose })),
+    );
+    const save = document.querySelector<HTMLButtonElement>(
+      '[data-testid="favorite-save"]',
+    )!;
+    await act(async () => {
+      (document.activeElement as HTMLElement)?.blur();
+      save.click();
+    });
+    expect(document.body.textContent).toContain("write unavailable");
+    expect(document.activeElement).toBe(save);
+    await act(async () =>
+      [...document.querySelectorAll("button")]
+        .find((b) => b.textContent === i18n.t("common.cancel"))!
+        .click(),
+    );
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(document.body.textContent).not.toContain(
+      i18n.t("notes.discardPrompt"),
+    );
   } finally {
     await act(async () => root.unmount());
   }

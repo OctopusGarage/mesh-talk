@@ -17,11 +17,13 @@ import "./help.css";
 export function HelpDialog({
   open,
   onOpenChange,
+  onCloseAutoFocus,
   onNavigate,
   trigger,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onCloseAutoFocus?: (event: Event) => void;
   onNavigate?: (topicId: string) => void;
   trigger?: ReactNode;
 }) {
@@ -61,6 +63,7 @@ export function HelpDialog({
         }}
         onCloseAutoFocus={(event) => {
           if (navigating.current) event.preventDefault();
+          else onCloseAutoFocus?.(event);
         }}
       >
         <DialogHeader>

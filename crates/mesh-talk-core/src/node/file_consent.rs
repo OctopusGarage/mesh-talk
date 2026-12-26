@@ -268,24 +268,37 @@ impl Node {
         };
         let mut controls = Vec::new();
         let scope = super::conversation::dm_conversation_id(&self.identity.public(), sender);
-        for &(file, manifest) in offers {
-            #[cfg(test)]
-            offered_observations::check();
-            let parent = self
+        // Select at most eight scopes under one log guard. Release it before
+        // group and delivery work. The incoming offer still loads the live
+        // event or rechecks its retention after group completion handling.
+        let single;
+        let page;
+        let parents = if let [(_, manifest)] = offers {
+            single = self
                 .log
                 .lock()
                 .expect("log lock")
-                .event_conversation(&manifest)?;
+                .event_conversation(manifest)?;
+            std::slice::from_ref(&single)
+        } else {
+            let ids: Vec<_> = offers.iter().map(|&(_, manifest)| manifest).collect();
+            page = self
+                .log
+                .lock()
+                .expect("log lock")
+                .event_conversation_page(&ids)?;
+            page.as_slice()
+        };
+        for (&(file, manifest), &parent) in offers.iter().zip(parents) {
+            #[cfg(test)]
+            offered_observations::check();
             let direct_only = if parent == Some(scope) && self.known_account_allowed(sender) {
                 // Conversation IDs are not disjoint DM/group types. Use the
                 // receive scheduler's conservative metadata classification;
                 // mixed scopes retain full group authorization/completion.
                 let log = self.log.lock().expect("log lock");
-                !log.repository()?
-                    .has_kind(&scope, EventKind::MembershipChange)?
-                    && !self
-                        .channel_checkpoints
-                        .has_local_channel_checkpoint(scope)?
+                self.channel_checkpoints
+                    .direct_offer_only(log.repository()?, scope)?
             } else {
                 false
             };
@@ -303,7 +316,7 @@ impl Node {
             if let Some((event, row)) = group_offer.as_ref() {
                 self.retain_group_file_completion(event, row)?;
             }
-            let Some((class, account, _, _)) = self.incoming_offer_with_retained_event(
+            let Some(((class, account, _, _), parsed)) = self.incoming_offer_with_retained_event(
                 file,
                 Some(manifest),
                 Some(sender),
@@ -312,13 +325,11 @@ impl Node {
             else {
                 continue;
             };
-            let parsed = self.files.lock().expect("files lock").manifest(file)?;
-            let plain_ready = parsed
-                .filter(|value| value.uses_verified_ranges())
-                .is_some_and(|value| {
-                    super::raw_receive_store::NodeRawReceiveStore::new(self.storage.clone())
-                        .completed_replica_available(&self.raw_receive_claims, &value)
-                });
+            // Use the same authenticated binding as the receive classification.
+            let plain_ready = parsed.uses_verified_ranges()
+                && super::raw_receive_store::NodeRawReceiveStore::new(self.storage.clone())
+                    .completed_replica_available(&self.raw_receive_claims, &parsed);
+            drop(parsed);
             let delivery = self.delivery.lock().expect("delivery lock not poisoned");
             if self
                 .delivery_suspended
@@ -330,8 +341,9 @@ impl Node {
                 .attachment_consent
                 .lock()
                 .expect("consent lock not poisoned");
-            let generation = policy.generation()?;
-            let explicit = policy.file_decision_snapshot(file)?;
+            let snapshot = policy.publication_policy(file)?;
+            let generation = snapshot.generation;
+            let explicit = snapshot.explicit;
             let action_sequence = explicit.map_or(0, |(_, sequence)| sequence);
             let decision =
                 policy.resolve(class, explicit.map(|(accepted, _)| accepted), &account)?;
@@ -367,21 +379,20 @@ impl Node {
                     decision,
                     completion,
                 };
-                let previous = store.published_control_with_decision(manifest)?;
-                let previous_action = store.published_action_sequence(manifest)?;
+                let previous = store.published_control_snapshot(manifest)?;
                 if decision == ReceiveDecision::Pending && previous.is_none() && !include_pending {
                     controls.push(ConsentControlOutcome::PendingNoPublishedControl(
                         file, manifest,
                     ));
                     continue;
                 }
-                let event = if let Some((event, _)) = previous.as_ref().filter(|(_, decision)| {
-                    previous_action == Some(action_sequence) && *decision == payload
+                let event = if let Some(row) = previous.as_ref().filter(|row| {
+                    row.action_sequence == Some(action_sequence) && row.decision == payload
                 }) {
-                    event.clone()
+                    row.event.clone()
                 } else {
                     let revision = previous
-                        .map_or(Some(1), |(event, _)| event.seq.checked_add(1))
+                        .map_or(Some(1), |row| row.event.seq.checked_add(1))
                         .ok_or_else(|| {
                             LogError::Serialization("file consent revision exhausted".into())
                         })?;
@@ -634,6 +645,7 @@ impl Node {
         Ok(previous.is_none())
     }
 
+    #[track_caller]
     pub(in crate::node) fn outgoing_file_consent_status(
         &self,
         card: EventId,
@@ -696,6 +708,41 @@ fn status(decision: ReceiveDecision) -> crate::eventlog::sync::FileConsentStatus
 mod tests {
     use super::*;
     use crate::node::file_consent_store::FileConsentStore;
+
+    #[tokio::test]
+    async fn consent_scope_page_rejects_a_failed_tail_before_processing_any_offer() {
+        use crate::{discovery::Announce, identity::account::Account};
+        let dir = tempfile::tempdir().unwrap();
+        let sender = DeviceIdentity::generate();
+        let proof = Announce::new_with_account(&sender, &Account::generate(), "Sender", 47475);
+        let (node, _, _) = crate::node::test_support::node_with_files(
+            dir.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &proof,
+        );
+        node.cached_peer_snapshot_async().await.unwrap();
+        let offers = std::array::from_fn::<_, 8, _>(|i| {
+            (
+                ConversationId::new([i as u8; 32]),
+                EventId::new([i as u8; 32]),
+            )
+        });
+        node.log.lock().unwrap().fail_read_for(Some(offers[7].1));
+        offered_observations::reset();
+        assert!(
+            node.prepare_file_consent_controls(&sender.public(), &offers, false)
+                .is_err()
+        );
+        assert_eq!(offered_observations::count(), 0);
+        node.log.lock().unwrap().fail_read_for(None);
+        assert!(
+            node.prepare_file_consent_controls(&sender.public(), &offers, false)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(offered_observations::count(), offers.len());
+    }
 
     fn payload(recipient: &DeviceIdentity) -> Decision {
         Decision {

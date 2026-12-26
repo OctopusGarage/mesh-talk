@@ -188,6 +188,17 @@ fn clean_legacy_probe_retirement(error: &crate::transport::TransportError) -> bo
             && error.to_string() == "transport closed at frame boundary")
 }
 
+// The SDK maps an abort after any header or payload byte to InvalidData.
+// Windows can report WSAECONNABORTED and macOS can report ECONNRESET
+// instead of EOF on the initial read of a retired authenticated policy probe.
+// Only the policy fixture allows these raw errors before the first frame.
+fn retired_policy_probe(error: &crate::transport::TransportError) -> bool {
+    clean_legacy_probe_retirement(error)
+        || matches!(error, crate::transport::TransportError::Io(error)
+            if (cfg!(windows) && error.raw_os_error() == Some(10053))
+                || (cfg!(target_os = "macos") && error.raw_os_error() == Some(54)))
+}
+
 fn retired_legacy_handshake(error: &crate::transport::TransportError) -> bool {
     clean_legacy_probe_retirement(error)
         || matches!(error, crate::transport::TransportError::Io(error)
@@ -209,7 +220,7 @@ async fn accept_legacy_account_request_inner(
         };
         let bytes = match channel.recv().await {
             Ok(bytes) => bytes,
-            Err(error) if allow_retired_probe && clean_legacy_probe_retirement(&error) => continue,
+            Err(error) if allow_retired_probe && retired_policy_probe(&error) => continue,
             Err(error) => panic!("legacy fixture failed before its first request: {error}"),
         };
         if matches!(
@@ -279,6 +290,7 @@ async fn policy_fixture_retirement_rejects_truncated_frame_headers_and_payloads(
             .await
             .unwrap_err();
         assert!(!clean_legacy_probe_retirement(&error));
+        assert!(!retired_policy_probe(&error));
         assert!(!retired_legacy_handshake(&error));
     }
     let error = crate::transport::TransportError::Io(std::io::Error::new(
@@ -287,6 +299,42 @@ async fn policy_fixture_retirement_rejects_truncated_frame_headers_and_payloads(
     ));
     assert!(!clean_legacy_probe_retirement(&error));
     assert!(!retired_legacy_handshake(&error));
+}
+
+#[test]
+fn policy_fixture_preserves_partial_frame_errors_on_windows_abort() {
+    use crate::transport::TransportError;
+    use std::io::{Error, ErrorKind};
+    let aborted = || Error::from_raw_os_error(10053);
+    assert_eq!(
+        retired_policy_probe(&TransportError::Io(aborted())),
+        cfg!(windows)
+    );
+    assert!(!retired_policy_probe(&TransportError::Io(Error::new(
+        ErrorKind::InvalidData,
+        aborted(),
+    ))));
+    assert!(!retired_policy_probe(&TransportError::Io(Error::from(
+        ErrorKind::ConnectionAborted,
+    ))));
+}
+
+#[test]
+fn policy_fixture_accepts_macos_reset_only_at_the_first_frame_boundary() {
+    use crate::transport::TransportError;
+    use std::io::{Error, ErrorKind};
+    let reset = || Error::from_raw_os_error(54);
+    assert_eq!(
+        retired_policy_probe(&TransportError::Io(reset())),
+        cfg!(target_os = "macos")
+    );
+    assert!(!retired_policy_probe(&TransportError::Io(Error::new(
+        ErrorKind::InvalidData,
+        reset(),
+    ))));
+    assert!(!retired_policy_probe(&TransportError::Io(Error::from(
+        ErrorKind::ConnectionReset,
+    ))));
 }
 
 #[test]
@@ -2125,6 +2173,31 @@ async fn account_history_capacity_backoff_retains_demand_without_periodic_repair
 }
 
 #[test]
+fn preference_only_admission_has_one_short_retry_until_progress() {
+    let mut cursor = PeerCursor::default();
+    let mut policy = DeviceSyncPolicy {
+        history: false,
+        appearance: true,
+        ..DeviceSyncPolicy::default()
+    };
+    let short = Duration::from_millis(500);
+    let normal = Duration::from_secs(5);
+    assert_eq!(cursor.history_admission_delay(policy), short);
+    for _ in 0..3 {
+        assert_eq!(cursor.history_admission_delay(policy), normal);
+    }
+    assert_eq!(cursor.history_failures, 0);
+    assert!(cursor.complete_page(None, [1; 32]));
+    policy.history = true;
+    assert_eq!(cursor.history_admission_delay(policy), normal);
+    policy.history = false;
+    policy.appearance = false;
+    assert_eq!(cursor.history_admission_delay(policy), normal);
+    policy.appearance = true;
+    assert_eq!(cursor.history_admission_delay(policy), short);
+}
+
+#[test]
 fn growing_archive_continuation_keeps_progress_without_claiming_up_to_date() {
     let mut state = PeerCursor::default();
     assert!(!state.complete_page(
@@ -2147,6 +2220,66 @@ fn growing_archive_continuation_keeps_progress_without_claiming_up_to_date() {
     assert!(state.next.is_none());
     assert_eq!(state.known_digest, [0; 32]);
     assert!(state.complete_page(None, [3; 32]));
+}
+
+#[tokio::test]
+async fn phone_history_unchanged_digest_skips_page_selection_but_not_continuations() {
+    let (_dir, source, receiver) = sibling_nodes();
+    let peer = receiver.identity.public();
+    for n in 0..=RECORDS_PER_PAGE {
+        source
+            .enqueue_to_account(&source.account_id(), format!("text-{n}").as_bytes(), None)
+            .await
+            .unwrap();
+    }
+    let select = |cursor, preferences: &[AccountPreference], known| {
+        source
+            .prepare_account_page(
+                &peer,
+                cursor,
+                true,
+                false,
+                AccountSyncVersion::V2,
+                Some((preferences, known)),
+            )
+            .unwrap()
+    };
+    let (records, next, known, _) = select(None, &[], [0; 32]);
+    assert_eq!(records.len(), RECORDS_PER_PAGE);
+    assert!(next.is_some());
+    let selections = || source.account_archive_cache.lock().unwrap().page_selections;
+    let before = selections();
+    for _ in 0..100 {
+        let (rows, cursor, digest, _) = select(None, &[], known);
+        assert!(rows.is_empty() && cursor.is_none());
+        assert_eq!(digest, known);
+    }
+    assert_eq!(selections(), before);
+    assert_eq!(select(next, &[], known).0.len(), 1);
+    let preference = AccountPreference {
+        category: SyncCategory::Appearance,
+        key: "theme".into(),
+        value: Some("dark".into()),
+        revision: 1,
+        device_id: source.user_id(),
+    };
+    let (rows, _, changed, _) = select(None, &[preference], known);
+    assert_ne!(changed, known);
+    assert_eq!(rows.len(), RECORDS_PER_PAGE);
+    source
+        .enqueue_to_account(&source.account_id(), b"more", None)
+        .await
+        .unwrap();
+    assert_ne!(select(None, &[], known).2, known);
+    source
+        .sentlog
+        .lock()
+        .unwrap()
+        .remove_where(|_| true)
+        .unwrap();
+    let (rows, _, empty, _) = select(None, &[], known);
+    assert_ne!(empty, known);
+    assert!(rows.is_empty());
 }
 
 #[tokio::test]
@@ -2968,32 +3101,103 @@ async fn account_history_worker_reaches_original_archive_while_source_keeps_appe
     outcome.expect("append-only source changes must preserve forward cursor progress");
 }
 
+// Cold history and document exchanges can hit the five-second admission
+// backoff. Establish an idle pair before starting the publication deadline.
+// Neither host has periodic account repair to mask a missed wake.
+async fn idle_publication_pair(
+    source: &Arc<Node>,
+    receiver: &Arc<Node>,
+) -> tokio::task::JoinSet<()> {
+    let source_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let receiver_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    sibling_peer(receiver, source, source_listener.local_addr().unwrap());
+    sibling_peer(source, receiver, receiver_listener.local_addr().unwrap());
+    let mut servers = tokio::task::JoinSet::new();
+    // Exercise one publication direction. A second cold history consumer
+    // would race the measured receiver for the same account admission slots.
+    servers.spawn(
+        source
+            .clone()
+            .run_inbound_connections_for_test(source_listener),
+    );
+    servers.spawn(
+        receiver
+            .clone()
+            .run_inbound_connections_for_test(receiver_listener),
+    );
+    servers.spawn(source.clone().run_account_wake_loop());
+    servers.spawn(receiver.clone().run_account_history_loop_with_tick(None));
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while !receiver.device_sync_status().iter().any(|status| {
+            status.phase == SyncPhase::UpToDate && status.document_phase == SyncPhase::UpToDate
+        }) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("cold sibling setup must settle before testing publication");
+    servers
+}
+
+#[tokio::test]
+async fn phone_history_reaches_an_idle_sibling_before_periodic_repair() {
+    use crate::node::{
+        BackfillRecord, DmEnvelope, MessageBody, conversation::account_conversation_id,
+    };
+    let (_dir, source, receiver) = sibling_nodes();
+    let own = source.account_id();
+    let other = Account::generate().account_id();
+    let row = BackfillRecord {
+        from: own.clone(),
+        conv: *account_conversation_id(&own, &other).as_bytes(),
+        event_id: [43; 32],
+        wall_clock: crate::node::node::now_millis(),
+        plaintext: DmEnvelope::new(
+            own,
+            other.clone(),
+            [43; 32],
+            MessageBody::new(b"phone copy".to_vec(), None).encode(),
+        )
+        .encode(),
+    };
+    let mut servers = idle_publication_pair(&source, &receiver).await;
+    let before = source.account_wake_token_for_test();
+    let outcome = tokio::time::timeout(Duration::from_secs(5), async {
+        source
+            .publish_phone_history(std::slice::from_ref(&row))
+            .unwrap();
+        source.publish_phone_history(&[row]).unwrap();
+        let published = source.account_wake_token_for_test();
+        assert_eq!(published.1, before.1 + 1);
+        loop {
+            let rows = receiver.account_history(&other, 8).unwrap();
+            if !rows.is_empty() && receiver.received_wake_for_test(&source, published) {
+                assert_eq!(rows.len(), 1);
+                assert!(rows[0].from_me);
+                assert_eq!(rows[0].text, b"phone copy");
+                assert_eq!(rows[0].id.as_bytes(), &[43; 32]);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    servers.shutdown().await;
+    outcome.expect(
+        "phone history publication must wake the certified sibling within five seconds without periodic repair",
+    );
+}
+
 #[tokio::test]
 async fn account_preference_local_edit_wakes_sibling_before_periodic_retry() {
-    use tokio::net::TcpListener;
     let (_dir, source, receiver) = sibling_nodes();
     for node in [&source, &receiver] {
         node.set_device_sync_category(SyncCategory::Appearance, true)
             .unwrap();
     }
-    let source_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let receiver_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    sibling_peer(&receiver, &source, source_listener.local_addr().unwrap());
-    sibling_peer(&source, &receiver, receiver_listener.local_addr().unwrap());
-    let source_server = tokio::spawn(source.clone().run_accept_loop(source_listener));
-    let receiver_server = tokio::spawn(receiver.clone().run_accept_loop(receiver_listener));
+    let mut servers = idle_publication_pair(&source, &receiver).await;
+    let before = source.account_wake_token_for_test();
     let outcome = tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            if [&source, &receiver].iter().all(|node| {
-                node.device_sync_status()
-                    .iter()
-                    .any(|status| status.phase == SyncPhase::UpToDate)
-            }) {
-                break;
-            }
-            tokio::task::yield_now().await;
-        }
-        tokio::time::sleep(Duration::from_millis(200)).await;
         source
             .set_account_preference(
                 SyncCategory::Appearance,
@@ -3001,24 +3205,24 @@ async fn account_preference_local_edit_wakes_sibling_before_periodic_retry() {
                 Some("dark".into()),
             )
             .unwrap();
+        let published = source.account_wake_token_for_test();
+        assert!(published.1 > before.1);
         loop {
-            if receiver
-                .account_preferences(SyncCategory::Appearance)
-                .iter()
-                .any(|record| record.value.as_deref() == Some("dark"))
+            if receiver.received_wake_for_test(&source, published)
+                && receiver
+                    .account_preferences(SyncCategory::Appearance)
+                    .iter()
+                    .any(|record| record.value.as_deref() == Some("dark"))
             {
                 break;
             }
-            tokio::task::yield_now().await;
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
     .await;
-    source_server.abort();
-    receiver_server.abort();
-    let _ = source_server.await;
-    let _ = receiver_server.await;
+    servers.shutdown().await;
     outcome.expect(
-        "local preference publication must wake the certified sibling before its ten-second retry",
+        "local preference publication must wake the certified sibling within five seconds without periodic repair",
     );
 }
 
@@ -3200,15 +3404,20 @@ async fn account_network_children_retain_retirement_admission_until_cancelled() 
             started.send(()).unwrap();
             std::future::pending::<()>().await;
         });
-        let worker = if wake {
-            tokio::spawn(local.clone().run_account_wake_loop())
-        } else {
-            tokio::spawn(local.clone().run_account_history_loop())
-        };
-        tokio::time::timeout(Duration::from_secs(2), ready)
-            .await
-            .unwrap()
-            .unwrap();
+        // Drive the parent only until the peer has a request. If it keeps
+        // dispatching after close, a refused admission can end the loop and
+        // drop its JoinSet before we observe the still-blocked child.
+        let mut worker = Box::pin(async {
+            if wake {
+                local.clone().run_account_wake_loop().await;
+            } else {
+                local.clone().run_account_history_loop().await;
+            }
+        });
+        tokio::select! {
+            () = &mut worker => panic!("account worker stopped before request (wake={wake})"),
+            result = tokio::time::timeout(Duration::from_secs(2), ready) => result.unwrap().unwrap(),
+        }
         local.runtime_work.close();
         assert!(
             tokio::time::timeout(Duration::from_millis(30), local.runtime_work.drain())
@@ -3216,8 +3425,7 @@ async fn account_network_children_retain_retirement_admission_until_cancelled() 
                 .is_err(),
             "an admitted account network child must remain visible to retirement (wake={wake})"
         );
-        worker.abort();
-        let _ = worker.await;
+        drop(worker);
         tokio::time::timeout(Duration::from_secs(2), local.runtime_work.drain())
             .await
             .unwrap();
@@ -3770,6 +3978,9 @@ async fn mandatory_account_wake_case(hold_inventory: bool) {
         }
     }));
     let mut appearance_enable_phases = Vec::new();
+    // Optional categories are disabled. Record the authenticated mandatory
+    // comparisons by direction, independently of the bounded diagnostic ring.
+    let settled_scopes = Arc::new(std::sync::Mutex::new([[false; 2]; 2]));
     let mut previous_hooks = Vec::new();
     for (index, (node, peer)) in [(&source, &receiver), (&receiver, &source)]
         .into_iter()
@@ -3782,6 +3993,7 @@ async fn mandatory_account_wake_case(hold_inventory: bool) {
         let publication_phases = publication_phases.clone();
         let phases = phases.clone();
         let history_phases = history_phases.clone();
+        let settled_scopes = settled_scopes.clone();
         *node.account_client_test_hook.lock().unwrap() = Some(Arc::new(move |actual, phase| {
             if actual == own && phase.starts_with("inventory_publication_") {
                 let mut publications = publication_phases.lock().unwrap();
@@ -3791,6 +4003,14 @@ async fn mandatory_account_wake_case(hold_inventory: bool) {
                 publications.push_back((started.elapsed().as_millis(), index, phase.clone()));
             }
             if actual == expected {
+                let scope = match phase.as_str() {
+                    "document_scope_settled scope=Control" => Some(0),
+                    "document_scope_settled scope=Directory" => Some(1),
+                    _ => None,
+                };
+                if let Some(scope) = scope {
+                    settled_scopes.lock().unwrap()[index][scope] = true;
+                }
                 let observed = if phase.starts_with("page_begin ")
                     || phase.starts_with("page_end ")
                     || phase.starts_with("document_scope_")
@@ -3828,16 +4048,24 @@ async fn mandatory_account_wake_case(hold_inventory: bool) {
             }
         }));
     }
-    let source_server = tokio::spawn(
-        source
-            .clone()
-            .run_accept_loop_without_account_repair(source_listener),
-    );
-    let receiver_server = tokio::spawn(
-        receiver
-            .clone()
-            .run_accept_loop_without_account_repair(receiver_listener),
-    );
+    // Independent devices must not share a pair of workers: a blocking
+    // publication on one can otherwise delay the other's socket retirement
+    // and push Directory admission into a full five-second retry.
+    use crate::node::test_support::IndependentPeerRuntime;
+    let mut source_server = IndependentPeerRuntime::start_multithreaded_with(
+        source.clone(),
+        source_listener,
+        Node::run_accept_loop_without_account_repair,
+    )
+    .await;
+    let mut receiver_server = IndependentPeerRuntime::start_multithreaded_with(
+        receiver.clone(),
+        receiver_listener,
+        Node::run_accept_loop_without_account_repair,
+    )
+    .await;
+    source_server.launch();
+    receiver_server.launch();
     let mut phase = "initial_reciprocal_documents";
     let mut mandatory = (false, false);
     let mut observed_channel = None;
@@ -3852,14 +4080,10 @@ async fn mandatory_account_wake_case(hold_inventory: bool) {
         // Cold reciprocal authentication/document setup is a prerequisite,
         // not part of either subsequent publication's wake observation.
         tokio::time::timeout(Duration::from_secs(30), async {
-            loop {
-                if [&source, &receiver].iter().all(|node| {
-                    node.device_sync_status()
-                        .iter()
-                        .any(|status| status.document_phase == SyncPhase::UpToDate)
-                }) {
-                    break;
-                }
+            // A startup wake can begin a new comparison before the other
+            // direction settles. The peers and pre-trigger corpus are unchanged,
+            // so a later refresh cannot erase an already completed comparison.
+            while *settled_scopes.lock().unwrap() != [[true; 2]; 2] {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
             if hold_inventory {
@@ -4233,12 +4457,8 @@ async fn mandatory_account_wake_case(hold_inventory: bool) {
     inventory_release.close();
     source.runtime_work.close();
     receiver.runtime_work.close();
-    source_server.abort();
-    receiver_server.abort();
-    let _ = source_server.await;
-    let _ = receiver_server.await;
     let drained = tokio::time::timeout(Duration::from_secs(5), async {
-        tokio::join!(source.runtime_work.drain(), receiver.runtime_work.drain());
+        tokio::join!(source_server.stop(), receiver_server.stop());
     })
     .await;
     *source.account_session_test_hook.lock().unwrap() = previous_session;
@@ -4337,86 +4557,126 @@ async fn account_wake_failed_route_cooldown_does_not_suppress_a_new_endpoint() {
 
 #[tokio::test]
 async fn linked_account_profile_keeps_one_nickname_bio_and_avatar_over_loopback() {
-    let (_directory, source, joining) = sibling_nodes();
+    use crate::node::test_support::IndependentPeerRuntime;
+    use futures_util::FutureExt;
+
+    let (directory, source, joining) = sibling_nodes();
     let source_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let joining_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let to_source = sibling_peer(&joining, &source, source_listener.local_addr().unwrap());
     let to_joining = sibling_peer(&source, &joining, joining_listener.local_addr().unwrap());
-    let source_task = tokio::spawn(Arc::clone(&source).run_accept_loop(source_listener));
-    let joining_task = tokio::spawn(Arc::clone(&joining).run_accept_loop(joining_listener));
-    source
-        .save_account_profile_if(
-            "Kept nickname".into(),
-            "Personal signature".into(),
-            |commit| commit(),
+    for (node, path, port) in [
+        (&source, "source", to_source.addr.port()),
+        (&joining, "receiver", to_joining.addr.port()),
+    ] {
+        node.configure_privacy(
+            &directory.path().join(path),
+            "pw",
+            &node.signed_announce("source", port),
+            Arc::new(crate::discovery::DiscoveryVisibility::new(true)),
         )
-        .await
         .unwrap();
-    source
-        .set_avatar(Some(b"account-avatar".to_vec()))
-        .await
-        .unwrap();
-    tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            if joining.account_profile(&source.account_id()).unwrap()
-                == source.account_profile(&source.account_id()).unwrap()
+    }
+    let mut source_host =
+        IndependentPeerRuntime::start_multithreaded(source.clone(), source_listener).await;
+    let mut joining_host =
+        IndependentPeerRuntime::start_multithreaded(joining.clone(), joining_listener).await;
+    source_host.launch();
+    joining_host.launch();
+    let result = std::panic::AssertUnwindSafe(async {
+        // Establish the two live account hosts before measuring profile edits.
+        // Leave all production traffic and the five-second delivery bounds intact.
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while ![(&source, &joining), (&joining, &source)]
+                .iter()
+                .all(|(node, peer)| {
+                    node.device_sync_status().iter().any(|status| {
+                        status.device_id == peer.user_id()
+                            && status.document_phase == SyncPhase::UpToDate
+                    })
+                })
             {
-                break;
+                tokio::time::sleep(Duration::from_millis(20)).await;
             }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .expect("joining device receives the complete signed account profile");
-    joining
-        .set_account_display_name("Edited from joined device")
-        .unwrap();
-    let conversation = joining
-        .prepare_current_profile_delivery(&to_source)
-        .unwrap()
-        .unwrap();
-    joining
-        .deliver_direct(&to_source, conversation)
+        })
         .await
-        .unwrap();
-    let card = joining
-        .account_profile(&joining.account_id())
-        .unwrap()
-        .unwrap();
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while source
-            .account_profile(&source.account_id())
+        .expect("both linked hosts must finish authenticated document setup");
+        source
+            .save_account_profile_if(
+                "Kept nickname".into(),
+                "Personal signature".into(),
+                |commit| commit(),
+            )
+            .await
+            .unwrap();
+        source
+            .set_avatar(Some(b"account-avatar".to_vec()))
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if joining.account_profile(&source.account_id()).unwrap()
+                    == source.account_profile(&source.account_id()).unwrap()
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("joining device receives the complete signed account profile");
+        joining
+            .set_account_display_name("Edited from joined device")
+            .unwrap();
+        let conversation = joining
+            .prepare_current_profile_delivery(&to_source)
             .unwrap()
-            .as_ref()
-            != Some(&card)
-        {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .expect("nickname edit converges back to the kept account device");
-    assert_eq!(card.display_name, "Edited from joined device");
-    assert_eq!(card.bio, "Personal signature");
-    assert_eq!(card.avatar, Some(b"account-avatar".to_vec()));
-    assert_eq!(card.created_at_ms, source.account.created_at_ms());
-    assert!(card.verify());
-    // The original device also publishes exactly the accepted account claim.
-    let conversation = source
-        .prepare_current_profile_delivery(&to_joining)
-        .unwrap()
-        .unwrap();
-    source
-        .deliver_direct(&to_joining, conversation)
+            .unwrap();
+        joining
+            .deliver_direct(&to_source, conversation)
+            .await
+            .unwrap();
+        let card = joining
+            .account_profile(&joining.account_id())
+            .unwrap()
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while source
+                .account_profile(&source.account_id())
+                .unwrap()
+                .as_ref()
+                != Some(&card)
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
         .await
-        .unwrap();
-    assert_eq!(
-        source.account_profile(&source.account_id()).unwrap(),
-        joining.account_profile(&joining.account_id()).unwrap()
-    );
-    source_task.abort();
-    joining_task.abort();
-    let _ = source_task.await;
-    let _ = joining_task.await;
+        .expect("nickname edit converges back to the kept account device");
+        assert_eq!(card.display_name, "Edited from joined device");
+        assert_eq!(card.bio, "Personal signature");
+        assert_eq!(card.avatar, Some(b"account-avatar".to_vec()));
+        assert_eq!(card.created_at_ms, source.account.created_at_ms());
+        assert!(card.verify());
+        // The original device also publishes exactly the accepted account claim.
+        let conversation = source
+            .prepare_current_profile_delivery(&to_joining)
+            .unwrap()
+            .unwrap();
+        source
+            .deliver_direct(&to_joining, conversation)
+            .await
+            .unwrap();
+        assert_eq!(
+            source.account_profile(&source.account_id()).unwrap(),
+            joining.account_profile(&joining.account_id()).unwrap()
+        );
+    })
+    .catch_unwind()
+    .await;
+    tokio::join!(source_host.stop(), joining_host.stop());
+    if let Err(error) = result {
+        std::panic::resume_unwind(error);
+    }
 }
 
 #[tokio::test]
@@ -6992,11 +7252,14 @@ async fn initial_attachment_selection_failure_retries_locally_without_history_re
 
 #[tokio::test]
 async fn bounded_attachment_handoff_keeps_exact_total_and_rotates_past_page() {
+    use crate::node::media_store::PRESENCE_READS;
     let (_dir, source, _receiver, _) = manifest_only_attachment_fixture(257).await;
+    PRESENCE_READS.set(0);
     let first = source
         .select_sibling_attachment_page(None, HashSet::new(), false)
         .unwrap();
     assert_eq!(first.total, 257);
+    assert_eq!(PRESENCE_READS.get(), 9, "eight pages and one tail lookup");
     assert_eq!(first.files.len(), 256);
     let next = source
         .select_sibling_attachment_page(first.after, HashSet::new(), false)
@@ -7476,4 +7739,62 @@ async fn personal_pull_verifies_both_transports_and_refuses_recalled_cards() {
         }
     }
     server.abort();
+}
+
+#[tokio::test]
+async fn account_sync_crossed_phone_copy_replays_once_on_worker_start() {
+    use crate::eventlog::event::{Event, EventKind};
+    use crate::node::{
+        conversation::dm_conversation_id, dm_envelope::DmEnvelope, message::MessageBody,
+    };
+    let (_dir, a, b) = sibling_nodes();
+    let (pc, phone) = if a.user_id() < b.user_id() {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    let contact = "d".repeat(32);
+    let conv = dm_conversation_id(&pc.identity.public(), &phone.identity.public());
+    pc.dm_ratchet
+        .lock()
+        .unwrap()
+        .encrypt(&pc.identity, &phone.identity.public(), b"prior")
+        .unwrap();
+    let body = DmEnvelope::new(
+        pc.account_id(),
+        contact.clone(),
+        [7; 32],
+        MessageBody::new(b"sent on phone".to_vec(), None).encode(),
+    )
+    .encode();
+    let wire = phone
+        .dm_ratchet
+        .lock()
+        .unwrap()
+        .encrypt(&phone.identity, &pc.identity.public(), &body)
+        .unwrap();
+    let event = Event::new(
+        &phone.identity,
+        conv,
+        1,
+        vec![],
+        1,
+        100,
+        EventKind::Message,
+        wire,
+    );
+    pc.log.lock().unwrap().append_durable(event).unwrap();
+    drop(phone);
+    let worker = tokio::spawn(pc.clone().run_account_history_loop());
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while pc.account_history(&contact, 10).unwrap().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("reopen retained copy without a new network event");
+    worker.abort();
+    let _ = worker.await;
+    pc.emit_new_messages(conv);
+    assert_eq!(pc.account_history(&contact, 10).unwrap().len(), 1);
 }

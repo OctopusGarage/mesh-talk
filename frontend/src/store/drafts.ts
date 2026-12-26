@@ -10,14 +10,41 @@ interface DraftAdmissionResult {
   accepted: boolean;
   applyClear?: () => boolean;
 }
+// Renderer-only. Never serialize file handles, unaccepted text or in-flight work.
+export interface ComposerRecovery {
+  files: { file: File; key: number; capture?: boolean }[];
+  rejected: { text: string; protection?: MessageProtection }[];
+  sendFailed?: boolean;
+  transfer?: symbol;
+  fileFailure?: {
+    reason?: import("@/features/chat/attachments/attachmentBatch").AttachmentBatchError["reason"];
+    partial: boolean;
+    keys: number[];
+  };
+}
+export function retainRejected(
+  old: ComposerRecovery["rejected"],
+  text: string,
+  protection?: MessageProtection,
+) {
+  return old.length >= 4 ||
+    old.some((copy) => copy.text === text && copy.protection === protection)
+    ? old
+    : [...old, { text, protection }];
+}
+export const emptyRecovery: ComposerRecovery = { files: [], rejected: [] };
 interface DraftState {
+  recovery: ReadonlyMap<string, ComposerRecovery>;
+  updateRecovery: (
+    ...args: [...Scope, edit: (previous: ComposerRecovery) => ComposerRecovery]
+  ) => void;
   owner: string | null;
   generation: number;
   texts: Record<string, string>;
   protections: Record<string, MessageProtection>;
   pending: Record<string, boolean>;
   loaded: boolean;
-  error: "load" | "save" | null;
+  error: "load" | "save" | "conflict" | null;
   start: (
     owner: string,
     generation: number,
@@ -30,6 +57,7 @@ interface DraftState {
   setProtection: (
     ...args: [...Scope, protection: MessageProtection | undefined]
   ) => void;
+  captureRevision: (...args: Scope) => () => boolean;
   touch: (...args: Scope) => void;
   captureProtection: (...args: Scope) => {
     protection?: MessageProtection;
@@ -38,15 +66,19 @@ interface DraftState {
   admit: (
     ...args: [...Scope, text: string, submit: () => Promise<boolean>]
   ) => Promise<DraftAdmissionResult> | null;
-  flush: () => Promise<void>;
+  flush: (resolve?: "keep-local") => Promise<void>;
 }
 
 /** Owns durable text/policy and transient admission; none of its callbacks cross sessions. */
 export function createDraftStore(api: Pick<typeof draftsApi, "load" | "save">) {
   let epoch = 0;
   let session = "";
+  const admissions = new Map<string, { edited: boolean }>();
+  const conflicts = new Set<string>();
   let dirty = false;
   let revisions: Record<string, number> = {};
+  // File edits invalidate editor callbacks but never cancel a queued text write.
+  let writeRevisions: Record<string, number> = {};
   let versions: Record<string, DraftVersion> = {};
   let dirtyKeys = new Set<string>();
   let accountId: string | undefined;
@@ -64,8 +96,9 @@ export function createDraftStore(api: Pick<typeof draftsApi, "load" | "save">) {
         state.loaded && state.owner === owner && state.generation === generation
       );
     };
-    const touch = (key: string) => {
+    const touch = (key: string, persisted = true) => {
       revisions[key] = (revisions[key] ?? 0) + 1;
+      if (persisted) writeRevisions[key] = revisions[key];
     };
     const captureRevision = (
       owner: string,
@@ -83,7 +116,16 @@ export function createDraftStore(api: Pick<typeof draftsApi, "load" | "save">) {
       const unchanged = captureRevision(owner, generation, key);
       return () => unchanged() && !get().texts[key] && !get().protections[key];
     };
+    const clearRejection = (owner: string, generation: number, key: string) => {
+      if (get().recovery.get(key)?.sendFailed)
+        get().updateRecovery(owner, generation, key, (old) => ({
+          ...old,
+          sendFailed: false,
+        }));
+    };
     const locallyChanged = (key: string) => {
+      const admission = admissions.get(key);
+      if (admission) admission.edited = true;
       touch(key);
       dirtyKeys.add(key);
     };
@@ -94,6 +136,23 @@ export function createDraftStore(api: Pick<typeof draftsApi, "load" | "save">) {
       if (immediate) void get().flush();
     };
     return {
+      recovery: new Map(),
+      updateRecovery: (owner, generation, key, edit) => {
+        if (!current(owner, generation)) return;
+        const previous = get().recovery.get(key) ?? emptyRecovery;
+        const next = edit(previous);
+        if (previous === next) return;
+        const recovery = new Map(get().recovery);
+        if (
+          next.files.length ||
+          next.rejected.length ||
+          next.sendFailed ||
+          next.transfer
+        )
+          recovery.set(key, next);
+        else recovery.delete(key);
+        set({ recovery });
+      },
       owner: null,
       generation: 0,
       texts: {},
@@ -104,8 +163,17 @@ export function createDraftStore(api: Pick<typeof draftsApi, "load" | "save">) {
       discard: (owner, generation, key) => {
         if (get().owner !== owner || get().generation !== generation) return;
         touch(key);
+        admissions.delete(key);
         dirtyKeys.delete(key);
+        if (
+          conflicts.delete(key) &&
+          !conflicts.size &&
+          get().error === "conflict"
+        )
+          set({ error: null });
         const { texts, protections, pending } = get();
+        const recovery = new Map(get().recovery);
+        recovery.delete(key);
         const nextTexts = { ...texts };
         delete nextTexts[key];
         const nextProtections = { ...protections };
@@ -113,6 +181,7 @@ export function createDraftStore(api: Pick<typeof draftsApi, "load" | "save">) {
         const nextPending = { ...pending };
         delete nextPending[key];
         set({
+          recovery,
           texts: nextTexts,
           protections: nextProtections,
           pending: nextPending,
@@ -120,15 +189,19 @@ export function createDraftStore(api: Pick<typeof draftsApi, "load" | "save">) {
       },
       reset: () => {
         epoch++;
+        admissions.clear();
+        conflicts.clear();
         cancelTimers();
         dirty = false;
         revisions = {};
+        writeRevisions = {};
         versions = {};
         dirtyKeys = new Set();
         accountId = undefined;
         session = "";
         writes = Promise.resolve();
         set({
+          recovery: new Map(),
           owner: null,
           texts: {},
           protections: {},
@@ -171,6 +244,7 @@ export function createDraftStore(api: Pick<typeof draftsApi, "load" | "save">) {
         const run = epoch;
         const request = ++refreshRequest;
         const readRevisions = { ...revisions };
+        const dirtyAtRead = [...dirtyKeys];
         const owner = get().owner;
         if (!owner || !get().loaded) return;
         try {
@@ -188,6 +262,7 @@ export function createDraftStore(api: Pick<typeof draftsApi, "load" | "save">) {
           const protections = { ...(snapshot.protections ?? {}) };
           const nextVersions = { ...(snapshot.versions ?? {}) };
           for (const key of new Set([
+            ...dirtyAtRead,
             ...dirtyKeys,
             ...Object.keys(get().pending),
             ...Object.keys(revisions).filter(
@@ -211,8 +286,20 @@ export function createDraftStore(api: Pick<typeof draftsApi, "load" | "save">) {
             if (
               get().texts[key] !== texts[key] ||
               get().protections[key] !== protections[key]
-            )
+            ) {
+              // Linked changes retire the inline error, but the rejected
+              // local copy still belongs to this conversation and policy.
+              const failed = get().texts[key]?.trim();
+              const policy = get().protections[key];
+              if (failed && get().recovery.get(key)?.sendFailed)
+                get().updateRecovery(owner, get().generation, key, (old) => ({
+                  ...old,
+                  sendFailed: false,
+                  rejected: retainRejected(old.rejected, failed, policy),
+                }));
+              else clearRejection(owner, get().generation, key);
               touch(key);
+            }
           }
           versions = nextVersions;
           set({ texts, protections });
@@ -223,6 +310,7 @@ export function createDraftStore(api: Pick<typeof draftsApi, "load" | "save">) {
       edit: (owner, generation, key, text) => {
         if (!current(owner, generation) || (get().texts[key] ?? "") === text)
           return;
+        clearRejection(owner, generation, key);
         const texts = { ...get().texts };
         if (text) texts[key] = text;
         else delete texts[key];
@@ -243,8 +331,9 @@ export function createDraftStore(api: Pick<typeof draftsApi, "load" | "save">) {
         set({ protections });
         changed(!protection);
       },
+      captureRevision,
       touch: (owner, generation, key) => {
-        if (current(owner, generation)) touch(key);
+        if (current(owner, generation)) touch(key, false);
       },
       captureProtection: (owner, generation, key) => {
         const unchanged = captureRevision(owner, generation, key);
@@ -276,17 +365,39 @@ export function createDraftStore(api: Pick<typeof draftsApi, "load" | "save">) {
           return null;
         const run = epoch;
         const revision = revisions[key] ?? 0;
+        const protection = get().protections[key];
+        const ticket = { edited: false };
+        admissions.set(key, ticket);
+        clearRejection(owner, generation, key);
         set({ pending: { ...get().pending, [key]: true } });
         const finish = (accepted: boolean): DraftAdmissionResult => {
           if (epoch !== run || !current(owner, generation)) return { accepted };
+          if (admissions.get(key) !== ticket) return { accepted };
+          admissions.delete(key);
           const pending = { ...get().pending };
           delete pending[key];
-          const cleared = accepted && (revisions[key] ?? 0) === revision;
+          if (
+            !accepted &&
+            (get().texts[key]?.trim() !== text.trim() ||
+              get().protections[key] !== protection)
+          ) {
+            get().updateRecovery(owner, generation, key, (old) => ({
+              ...old,
+              rejected: retainRejected(old.rejected, text.trim(), protection),
+            }));
+          } else if (!accepted && !ticket.edited)
+            get().updateRecovery(owner, generation, key, (old) => ({
+              ...old,
+              sendFailed: true,
+            }));
+          // Adding a file invalidates the captured image policy but does not
+          // turn already accepted text into a new unsent message.
+          const cleared = accepted && !ticket.edited;
           if (cleared) {
             const texts = { ...get().texts };
             const protections = { ...get().protections };
             delete texts[key];
-            delete protections[key];
+            if ((revisions[key] ?? 0) === revision) delete protections[key];
             locallyChanged(key);
             set({ texts, protections, pending });
             changed(true);
@@ -304,22 +415,33 @@ export function createDraftStore(api: Pick<typeof draftsApi, "load" | "save">) {
           return Promise.resolve(finish(false));
         }
       },
-      flush: () => {
+      flush: (resolve) => {
         cancelTimers();
         const { owner, texts, protections, loaded } = get();
-        if (!dirty || !owner || !loaded) return writes;
+        if (
+          (!dirty && !(resolve === "keep-local" && conflicts.size)) ||
+          !owner ||
+          !loaded
+        )
+          return writes;
         dirty = false;
         const run = epoch;
         const savedSession = session;
         const savedAccount = accountId;
-        const keys = [...dirtyKeys];
-        const savedRevisions = { ...revisions };
+        if (resolve === "keep-local") conflicts.clear();
+        const keys = [...dirtyKeys].filter((key) => !conflicts.has(key));
+        const savedRevisions = { ...writeRevisions };
         writes = writes.then(async () => {
           if (epoch !== run) return;
           const currentKeys = keys.filter(
-            (key) => revisions[key] === savedRevisions[key],
+            (key) =>
+              !conflicts.has(key) &&
+              writeRevisions[key] === savedRevisions[key],
           );
-          if (!currentKeys.length) return;
+          if (!currentKeys.length) {
+            if (conflicts.size) dirty = true;
+            return;
+          }
           try {
             const changes: Record<string, DraftChange> = Object.fromEntries(
               currentKeys.map((key) => [
@@ -348,21 +470,23 @@ export function createDraftStore(api: Pick<typeof draftsApi, "load" | "save">) {
                 );
             if (epoch === run) {
               if (snapshot?.versions)
-                for (const key of keys) {
+                for (const key of currentKeys) {
                   if (snapshot.versions[key])
                     versions[key] = snapshot.versions[key];
                   else delete versions[key];
                 }
-              const conflicts = new Set(snapshot?.conflicts ?? []);
-              for (const key of keys)
+              for (const key of snapshot?.conflicts ?? [])
+                if (dirtyKeys.has(key) && currentKeys.includes(key))
+                  conflicts.add(key);
+              for (const key of currentKeys)
                 if (
                   !conflicts.has(key) &&
-                  revisions[key] === savedRevisions[key]
+                  writeRevisions[key] === savedRevisions[key]
                 )
                   dirtyKeys.delete(key);
               if (conflicts.size) {
                 dirty = true;
-                set({ error: "save" });
+                set({ error: "conflict" });
                 return;
               }
               if (get().texts === texts && get().protections === protections)
@@ -372,7 +496,7 @@ export function createDraftStore(api: Pick<typeof draftsApi, "load" | "save">) {
           } catch {
             if (epoch === run) {
               dirty = true;
-              set({ error: "save" });
+              set({ error: conflicts.size ? "conflict" : "save" });
             }
           }
         });

@@ -18,7 +18,7 @@ export const contactPolicy = {
     owner: string,
     expectedAccount: string,
     account: string,
-    clearHistory = true,
+    clearHistory = false,
   ) =>
     invoke<HiddenContactsSnapshot>("delete_contact", {
       owner,

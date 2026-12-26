@@ -36,6 +36,7 @@ pub struct RelayStorageObservation {
 #[derive(Clone)]
 pub struct IndexedPostOffice {
     pub(crate) state: Arc<IndexedRelayState>,
+    pub(crate) public_custody: Option<super::public_custody::PublicCustody>,
 }
 impl IndexedPostOffice {
     /// Optional cumulative ingest outcomes in fixed order: appended, duplicate,
@@ -44,6 +45,21 @@ impl IndexedPostOffice {
     pub fn ingest_observation(&self) -> Option<[u64; 5]> {
         self.state.ingest_observation()
     }
+    /// Enables scalar counters only during exclusive startup, before sharing the office.
+    /// Never resets counters that an existing observer may have sampled.
+    pub fn enable_activity_observation(&mut self) -> bool {
+        let Some(state) = Arc::get_mut(&mut self.state) else {
+            return false;
+        };
+        state.counters.get_or_insert_with(Box::default);
+        true
+    }
+
+    /// Approximate process-local totals. No storage access or protocol authority.
+    pub fn activity_observation(&self) -> Option<super::diagnostics::RelayActivity> {
+        self.state.counters.as_ref().map(|c| c.snapshot())
+    }
+
     /// Samples durable metadata without advancing expiry or committing changes.
     pub fn storage_observation(&self) -> Result<RelayStorageObservation, LogError> {
         self.state.storage_observation()
@@ -53,26 +69,89 @@ impl IndexedPostOffice {
         lease: ProfileStorageLease,
         path: &Path,
         password: &str,
-        identity: DeviceIdentity,
+        identity: impl std::borrow::Borrow<DeviceIdentity>,
     ) -> Result<Self, LogError> {
         let profile = ProfileStorage::open_relay(
             lease,
-            &identity.public(),
+            &identity.borrow().public(),
             path,
             password,
             super::network::unix_now(),
         )?;
+        let public_custody = super::public_custody::PublicCustody::existing(profile.clone())?;
         Ok(Self {
+            public_custody,
             state: Arc::new(IndexedRelayState::from_profile(
                 profile,
                 RelayAdmission::OpaqueOnly,
             )?),
         })
     }
+    /// Provision the opt-in public data plane with the already held profile lease.
+    pub fn enable_public_custody(
+        &mut self,
+    ) -> Result<super::public_custody::PublicCustody, LogError> {
+        let custody = match self.public_custody.as_ref() {
+            Some(custody) => custody.clone(),
+            None => super::public_custody::PublicCustody::open(self.state.profile().clone())?,
+        };
+        self.public_custody = Some(custody.clone());
+        Ok(custody)
+    }
+    pub fn browser_mail_receipt(
+        &self,
+        scope: &ConversationId,
+        id: &EventId,
+    ) -> Result<Option<(i64, u64)>, LogError> {
+        self.state.browser_mail_receipt(scope, id)
+    }
+
+    pub fn browser_mail_page(
+        &self,
+        scope: &ConversationId,
+        after: i64,
+    ) -> Result<super::browser_mail_page::BrowserMailPage, LogError> {
+        self.state.browser_mail_page(scope, after)
+    }
+
+    /// Open the outbound connector's inbound checkpoint in the leased relay profile.
+    pub fn office_ingress(
+        &self,
+        peer: [u8; 32],
+        account: [u8; 32],
+        mailbox: [u8; 32],
+    ) -> Result<super::office_ingress::OfficeIngress, LogError> {
+        super::office_ingress::OfficeIngress::open(
+            self.state.profile().clone(),
+            peer,
+            account,
+            mailbox,
+        )
+    }
+
+    pub fn import_office_mail(
+        &self,
+        upstream: &super::office_ingress::OfficeIngress,
+        event: &Event,
+        previous: i64,
+        cursor: i64,
+    ) -> Result<(), LogError> {
+        self.state
+            .record_upstream(upstream, event, previous, cursor)
+    }
+
+    /// Process-local hint for outbound preparation waiters. Every exchange
+    /// still checks current durable readiness before opening a connection.
+    pub fn preparation_epoch(&self) -> u64 {
+        self.state
+            .preparation_epoch
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
     pub fn subscribe_changes(&self) -> tokio::sync::watch::Receiver<u64> {
         self.state.subscribe_changes()
     }
-    pub(crate) fn mailbox_watch_snapshot(
+    pub fn mailbox_watch_snapshot(
         &self,
         scopes: &[ConversationId],
     ) -> Result<Vec<MailboxWatchToken>, LogError> {

@@ -3,6 +3,14 @@
 use super::*;
 use crate::eventlog::sync::network::{PreparationBudget, PreparationStep};
 
+const PROJECTION_REVISIONS: &str = "SELECT e.source_revision,
+    CASE WHEN d.domain IS NULL THEN 0 ELSE d.revision END
+    FROM event_domains e LEFT JOIN participant_destructive_revisions d ON d.domain=e.domain
+    WHERE e.domain=CAST(?1 AS BLOB)";
+
+const CUSTODY_KINDS: &str = "SELECT kind = ?3, ordinal FROM participant_kind_revisions
+    WHERE domain=?1 AND conversation=?2 AND kind IN (?3,?4)";
+
 pub(super) const DDL: &str = "
 CREATE TABLE IF NOT EXISTS participant_kind_scan(
  domain BLOB PRIMARY KEY CHECK(length(domain)=16),ordinal INTEGER NOT NULL CHECK(ordinal>=-1)
@@ -36,17 +44,43 @@ CREATE TRIGGER IF NOT EXISTS participant_kind_revision_insert AFTER INSERT ON re
  UPDATE participant_kind_scan SET ordinal=NEW.commit_ordinal WHERE domain=NEW.domain AND ordinal=NEW.commit_ordinal-1;
 END;";
 impl EventRepository {
+    /// Scheduling only. Display and account maintenance require the raw
+    /// destructive revision, including classified profile compactions.
+    pub(crate) fn projection_revisions(&self) -> Result<(i64, i64), LogError> {
+        self.database.read(|c| {
+            let committed = self.committed_source_on(c)?;
+            if let Some(current) = committed
+                && let Ok(last) = self.projection_revisions.try_lock()
+                && let Some((source, pair)) = *last
+                && current == source
+            {
+                return Ok(pair);
+            }
+            let (source, destructive) = c
+                .prepare_cached(PROJECTION_REVISIONS)?
+                .query_row([self.domain.0.as_slice()], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })?;
+            let pair = (nonnegative(source)?, nonnegative(destructive)?);
+            if let Some(current) = committed
+                && let Ok(mut last) = self.projection_revisions.try_lock()
+            {
+                *last = Some((current, pair));
+            }
+            Ok(pair)
+        })
+    }
+
     /// A file's authorization can depend on another conversation. The source
     /// owner advances this stamp at logical retirement or destructive rewrite,
     /// before physical deletion; ordinary appends leave finite views usable.
     pub(crate) fn destructive_policy_revision(&self) -> Result<i64, LogError> {
         self.database.read(|c| {
             let revision: Option<i64> = c
-                .query_row(
+                .prepare_cached(
                     "SELECT revision FROM participant_destructive_revisions WHERE domain=?1",
-                    [self.domain.0.as_slice()],
-                    |row| row.get(0),
-                )
+                )?
+                .query_row([self.domain.0.as_slice()], |row| row.get(0))
                 .optional()?;
             nonnegative(revision.unwrap_or(0))
         })
@@ -94,12 +128,41 @@ impl EventRepository {
         )?;
         Ok(())
     }
-    fn compaction_revisions_on(&self, c: &Connection) -> Result<(i64, i64), LogError> {
+    pub(in crate::eventlog::repository) fn compaction_revisions_on(
+        &self,
+        c: &Connection,
+    ) -> Result<(i64, i64), LogError> {
         // One SQLite snapshot observes both sides of the partition, including
         // concurrent publication. Legacy databases start with no classified row.
         let (destructive, classified): (i64, i64) = c.prepare_cached(
             "SELECT coalesce((SELECT revision FROM participant_destructive_revisions WHERE domain=CAST(?1 AS BLOB)),0),coalesce((SELECT counter FROM participant_semantic_compaction_revisions WHERE domain=CAST(?1 AS BLOB)),0)",
         )?.query_row([self.domain.0.as_slice()], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Self::check_compaction_revisions(destructive, classified)
+    }
+
+    /// A pending mailbox retry depends on both revisions at the same snapshot.
+    pub(crate) fn mailbox_revisions(&self) -> Result<(i64, i64), LogError> {
+        self.database.read(|c| {
+            let (raw, classified, source): (i64, i64, i64) = c
+                .prepare_cached(
+                    "SELECT coalesce(d.revision,0),coalesce(p.counter,0),e.source_revision
+                 FROM event_domains e
+                 LEFT JOIN participant_destructive_revisions d ON d.domain=e.domain
+                 LEFT JOIN participant_semantic_compaction_revisions p ON p.domain=e.domain
+                 WHERE e.domain=CAST(?1 AS BLOB)",
+                )?
+                .query_row([self.domain.0.as_slice()], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                })?;
+            let (raw, classified) = Self::check_compaction_revisions(raw, classified)?;
+            Ok((raw - classified, nonnegative(source)?))
+        })
+    }
+
+    fn check_compaction_revisions(
+        destructive: i64,
+        classified: i64,
+    ) -> Result<(i64, i64), LogError> {
         nonnegative(destructive)?;
         nonnegative(classified)?;
         if classified > destructive {
@@ -188,20 +251,73 @@ impl EventRepository {
     pub(crate) fn network_authority_revisions(
         &self,
     ) -> Result<(i64, i64, Option<[i64; 32]>), LogError> {
-        self.database.read(|c| self.authority_revisions_on(c))
+        self.database
+            .read(|c| self.authority_revisions_on(c, self.committed_source_on(c)?))
+    }
+
+    /// Read a companion revision under this same connection and commit stamp.
+    /// The observer must check database identity and use only the supplied
+    /// connection. It cannot acquire another owner lock or reenter storage.
+    #[track_caller]
+    pub(crate) fn network_authority_revisions_with<T>(
+        &self,
+        read: network::AuthorityRead<'_>,
+        observe: impl FnOnce(
+            &EncryptedDatabase,
+            &Connection,
+            Option<CommittedSource>,
+        ) -> Result<T, LogError>,
+    ) -> Result<
+        (
+            NetworkAuthorityRevisions,
+            T,
+            Option<network::HistorySyncBinding>,
+        ),
+        LogError,
+    > {
+        self.database.read(|c| {
+            let committed = if let network::AuthorityRead::View(view, generation) = read {
+                let source = self.validated_view_source_on(c, view, None)?;
+                if let Some(captured) = generation {
+                    let current = self.published_order_on(
+                        c,
+                        &view.binding.conversation,
+                        order::CausalOrder::Logical,
+                        source,
+                    )?;
+                    if !current.is_some_and(|order| {
+                        order.job == captured.job && order.count >= captured.count
+                    }) {
+                        return Err(LogError::StaleCursor);
+                    }
+                }
+                source
+            } else {
+                self.committed_source_on(c)?
+            };
+            let authority = self.authority_revisions_on(c, committed)?;
+            let companion = observe(&self.database, c, committed)?;
+            let binding = match read {
+                network::AuthorityRead::History(conversation) if authority.2.is_some() => {
+                    Some(self.cached_history_binding_on(c, conversation, committed)?)
+                }
+                _ => None,
+            };
+            Ok((authority, companion, binding))
+        })
     }
 
     fn authority_revisions_on(
         &self,
         c: &Connection,
+        committed: Option<CommittedSource>,
     ) -> Result<NetworkAuthorityRevisions, LogError> {
-        let committed = self.committed_source_on(c)?;
         if let Some(committed) = committed
             && let Ok(last) = self.network_revisions.try_lock()
-            && let Some((source, revisions)) = *last
-            && source == committed
+            && let Some(snapshot) = last.as_ref()
+            && snapshot.committed == committed
         {
-            return Ok(revisions);
+            return Ok(snapshot.revisions);
         }
         let source = self.source_revision_on(c)?;
         let (destructive, classified) = self.compaction_revisions_on(c)?;
@@ -213,7 +329,11 @@ impl EventRepository {
         if let Some(committed) = committed
             && let Ok(mut last) = self.network_revisions.try_lock()
         {
-            *last = Some((committed, revisions));
+            *last = Some(NetworkRevisionSnapshot {
+                committed,
+                revisions,
+                custody: None,
+            });
         }
         Ok(revisions)
     }
@@ -229,16 +349,24 @@ impl EventRepository {
             return self.network_authority_revisions();
         }
         self.database.read(|c| {
-            let (source, destructive, mut controls) = self.authority_revisions_on(c)?;
+            let committed = self.committed_source_on(c)?;
+            let (source, destructive, mut controls) = self.authority_revisions_on(c, committed)?;
             if let Some(kinds) = &mut controls {
                 let message = EventKind::Message as usize;
                 let manifest = EventKind::FileManifest as usize;
+                if let Some(version) = committed
+                    && let Ok(last) = self.network_revisions.try_lock()
+                    && let Some(snapshot) = last.as_ref()
+                    && snapshot.committed == version
+                    && let Some((ids, maxima)) = &snapshot.custody
+                    && ids.as_ref() == groups
+                {
+                    [kinds[message], kinds[manifest]] = *maxima;
+                    return Ok((source, destructive, controls));
+                }
                 kinds[message] = -1;
                 kinds[manifest] = -1;
-                let mut statement = c.prepare_cached(
-                    "SELECT kind = ?3, ordinal FROM participant_kind_revisions
-                     WHERE domain=?1 AND conversation=?2 AND kind IN (?3,?4)",
-                )?;
+                let mut statement = c.prepare_cached(CUSTODY_KINDS)?;
                 for group in groups {
                     let mut rows = statement.query(params![
                         self.domain.0.as_slice(),
@@ -255,6 +383,13 @@ impl EventRepository {
                         let ordinal = nonnegative(row.get(1)?)?;
                         kinds[kind] = kinds[kind].max(ordinal);
                     }
+                }
+                if let Some(version) = committed
+                    && let Ok(mut last) = self.network_revisions.try_lock()
+                    && let Some(snapshot) = last.as_mut()
+                    && snapshot.committed == version
+                {
+                    snapshot.custody = Some((groups.into(), [kinds[message], kinds[manifest]]));
                 }
             }
             Ok((source, destructive, controls))
@@ -329,6 +464,51 @@ mod tests {
     };
 
     #[test]
+    fn idle_projection_revisions_skip_unchanged_sql_and_follow_append_and_retirement() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = database(&directory);
+        let repository = EventRepository::new(db.clone(), EventDomainId([1; 16])).unwrap();
+        repository.initialize_selections().unwrap();
+        let steps = || {
+            db.read(|c| {
+                Ok(c.prepare_cached(PROJECTION_REVISIONS)?
+                    .get_status(rusqlite::StatementStatus::VmStep))
+            })
+            .unwrap()
+        };
+        let check = || {
+            let expected = (
+                repository.source_revision().unwrap(),
+                repository.destructive_policy_revision().unwrap(),
+            );
+            assert_eq!(repository.projection_revisions().unwrap(), expected);
+            let before = steps();
+            assert!(before > 0);
+            for _ in 0..32 {
+                assert_eq!(repository.projection_revisions().unwrap(), expected);
+            }
+            assert_eq!(steps(), before);
+            expected
+        };
+        let empty = check();
+        let first = event(
+            &DeviceIdentity::generate(),
+            1,
+            vec![],
+            1,
+            EventKind::Message,
+        );
+        repository.append(&first).unwrap();
+        let appended = check();
+        assert!(appended.0 > empty.0);
+        assert_eq!(appended.1, empty.1);
+        repository
+            .drop_conversation(&first.conversation_id)
+            .unwrap();
+        assert!(check().1 > appended.1);
+    }
+
+    #[test]
     fn idle_resource_kind_metadata_terminal_is_read_only_and_appends_advance() {
         let directory = tempfile::tempdir().unwrap();
         let db = database(&directory);
@@ -378,6 +558,27 @@ mod tests {
         let work = |groups: &[ConversationId]| repository.custody_work_revisions(groups).unwrap().2;
         assert_eq!(work(&[other]).unwrap()[message_slot], -1);
         assert!(work(&[appended.conversation_id]).unwrap()[message_slot] >= 0);
+        let steps = || {
+            db.read(|c| {
+                Ok(c.prepare_cached(CUSTODY_KINDS)?
+                    .get_status(rusqlite::StatementStatus::VmStep))
+            })
+            .unwrap()
+        };
+        let before = steps();
+        assert!(before > 0);
+        for _ in 0..16 {
+            assert!(work(&[appended.conversation_id]).unwrap()[message_slot] >= 0);
+            assert_eq!(repository.network_authority_revisions().unwrap(), revisions);
+        }
+        assert_eq!(
+            steps(),
+            before,
+            "unchanged groups repeated the custody scan"
+        );
+        assert_eq!(work(&[other]).unwrap()[message_slot], -1);
+        assert!(steps() > before);
+        assert_eq!(repository.network_authority_revisions().unwrap(), revisions);
         let many: Vec<_> = (2..=18)
             .map(|byte| ConversationId::new([byte; 32]))
             .collect();
@@ -483,11 +684,21 @@ mod tests {
         let identity = DeviceIdentity::generate();
         let first = event(&identity, 1, vec![], 1, EventKind::Message);
         let repair = repository.receive_repair_revision().unwrap();
+        let check_binding = || {
+            let expected = (
+                repository.receive_repair_revision().unwrap(),
+                repository.source_revision().unwrap(),
+            );
+            assert_eq!(repository.mailbox_revisions().unwrap(), expected);
+        };
+        check_binding();
         repository.append(&first).unwrap();
+        check_binding();
         assert_eq!(repository.receive_repair_revision().unwrap(), repair);
         repository
             .drop_conversation(&first.conversation_id)
             .unwrap();
+        check_binding();
         let erased = repository.receive_repair_revision().unwrap();
         assert!(
             erased > repair,
@@ -709,6 +920,7 @@ mod tests {
                 })
                 .unwrap();
             assert!(repository.receive_repair_revision().is_err());
+            assert!(repository.mailbox_revisions().is_err());
             assert!(
                 repository
                     .database
@@ -748,6 +960,7 @@ mod tests {
                 })
                 .unwrap();
             assert!(repository.receive_repair_revision().is_err());
+            assert!(repository.mailbox_revisions().is_err());
             assert!(
                 repository
                     .database

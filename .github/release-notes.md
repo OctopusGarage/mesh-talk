@@ -142,7 +142,7 @@ an owner-only password file. See the [post-office package and container guide](h
 Follow the [deployment guide](https://github.com/__REPOSITORY__/blob/__TAG__/specifications/deployment_guide.md#running-the-node)
 to configure a dedicated profile, password file and listening ports. The relay
 stores encrypted event wrappers and can observe routing metadata and timing.
-[Review relay privacy](https://github.com/__REPOSITORY__/blob/__TAG__/docs/post-office-metadata-privacy.md).
+[Review relay privacy](https://github.com/__REPOSITORY__/blob/__TAG__/docs/network/post-office-metadata-privacy.md).
 
 </details>
 

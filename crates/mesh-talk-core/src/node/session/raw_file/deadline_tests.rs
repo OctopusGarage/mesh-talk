@@ -143,7 +143,7 @@ impl Exchange {
                 &mut self.channel,
                 &mut receiver,
                 &target,
-                &self.manifest,
+                transfer_layout(&self.manifest).unwrap(),
                 index,
                 hash,
             )

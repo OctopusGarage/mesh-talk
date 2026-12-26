@@ -162,13 +162,15 @@ pub(in crate::node) struct DocumentSyncCursor {
     // The legacy digest remains access-only, even when the peer ignores the
     // optional operation probe. Its digest and continuation have a separate scope.
     operation_digest: [u8; 32],
+    notes_supported: bool,
     call_history_supported: bool,
     recall_supported: bool,
     personal_supported: bool,
     personal_upgrade: bool,
     personal_required: bool,
     pub(in crate::node) retry_at: Option<Instant>,
-    admission_deferred: bool,
+    admission_deferrals: u8,
+    page_close_retried: bool,
     page_completed: bool,
     last_failure_at: Option<Instant>,
     // A failed initial Control negotiation owns no continuation or page bytes.
@@ -183,7 +185,6 @@ pub(in crate::node) struct DocumentSyncCursor {
     pub(super) remotely_disabled: u16,
     visited: u16,
     settled: u16,
-    supported: bool,
     control_retry_at: Option<Instant>,
     control_upgrade: bool,
     custody_retry_at: Option<Instant>,
@@ -203,13 +204,15 @@ impl Default for DocumentSyncCursor {
             after: None,
             digests: [[0; 32]; super::DOMAIN_COUNT],
             operation_digest: [0; 32],
+            notes_supported: false,
             call_history_supported: false,
             recall_supported: false,
             personal_supported: false,
             personal_upgrade: false,
             personal_required: false,
             retry_at: None,
-            admission_deferred: false,
+            admission_deferrals: 0,
+            page_close_retried: false,
             page_completed: false,
             last_failure_at: None,
             failed_control_negotiation_started_at: None,
@@ -221,7 +224,6 @@ impl Default for DocumentSyncCursor {
             remotely_disabled: 0,
             visited: 0,
             settled: 0,
-            supported: false,
             control_retry_at: None,
             control_upgrade: false,
             custody_retry_at: None,
@@ -274,7 +276,7 @@ impl DocumentSyncCursor {
             DOMAINS[self.domain],
             self.pending,
             self.after.is_some(),
-            self.admission_deferred,
+            self.admission_deferred(),
             self.retry_at.map_or(0, |retry| retry
                 .saturating_duration_since(Instant::now())
                 .as_millis()),
@@ -292,7 +294,7 @@ impl DocumentSyncCursor {
     /// Start one new comparison sweep after an external wake. A partial page or
     /// cycle must finish first; its owner retains one coalesced follow-up wake.
     pub(in crate::node) fn begin_refresh(&mut self) -> bool {
-        if self.pending || self.after.is_some() || self.admission_deferred {
+        if self.pending || self.after.is_some() || self.admission_deferred() {
             return false;
         }
         self.visited = 0;
@@ -306,7 +308,7 @@ impl DocumentSyncCursor {
             || self.domain != AccountDocumentDomain::GroupControl as usize
             || self.after.is_some()
             || self.pending
-            || self.admission_deferred
+            || self.admission_deferred()
             || self.group_retry_at.is_some()
             || self.error_domain != Some(AccountDocumentDomain::GroupControl)
             || self
@@ -343,7 +345,7 @@ impl DocumentSyncCursor {
         debug_assert!(self.scope == DocumentSyncScope::Control);
         self.after.is_none()
             && !self.pending
-            && !self.admission_deferred
+            && !self.admission_deferred()
             && self.error.is_none()
             && self.visited & self.scope.mask() == self.scope.mask()
     }
@@ -375,7 +377,7 @@ impl DocumentSyncCursor {
     }
 
     pub(in crate::node) fn admission_deferred(&self) -> bool {
-        self.admission_deferred
+        self.admission_deferrals != 0
     }
 
     #[cfg(test)]
@@ -435,10 +437,9 @@ impl DocumentSyncCursor {
         self.settled &= !(1 << AccountDocumentDomain::GroupControl as usize);
         self.pending = true;
         self.up_to_date = false;
-        if !received_header {
-            // An older source may not understand v5. Its v4 inventory can
-            // still progress, without inventing authenticated upgrade evidence.
-            self.domain = 7;
+        if !received_header && self.scope != DocumentSyncScope::Control {
+            // Only a mixed scope can make progress on another domain.
+            self.domain = AccountDocumentDomain::GroupInventory as usize;
         }
     }
     fn group_supported(&mut self) {
@@ -480,6 +481,23 @@ impl DocumentSyncCursor {
         self.domain = 6;
         self.pending = true;
         self.up_to_date = false;
+    }
+    // One lost session before the first header is weak evidence of a legacy
+    // peer. Preserve the exact page on isolated lanes, not mixed-version probes.
+    fn retry_page_close(&mut self, version: u8) -> bool {
+        if self.page_close_retried
+            || !matches!(
+                (self.scope, version),
+                (DocumentSyncScope::Optional, 2 | 3) | (DocumentSyncScope::Directory, 4)
+            )
+        {
+            return false;
+        }
+        self.page_close_retried = true;
+        self.pending = true;
+        self.up_to_date = false;
+        self.retry_at = Some(Instant::now() + Duration::from_millis(250));
+        true
     }
     fn custody_unavailable(&mut self) {
         self.last_failure_at = Some(Instant::now());
@@ -574,6 +592,7 @@ const DOMAINS: [AccountDocumentDomain; super::DOMAIN_COUNT] = [
     AccountDocumentDomain::GroupActivity,
     AccountDocumentDomain::CallHistory,
     AccountDocumentDomain::RecallAgreement,
+    AccountDocumentDomain::PrivateNote,
 ];
 fn category(domain: AccountDocumentDomain) -> SyncCategory {
     match domain {
@@ -585,6 +604,7 @@ fn category(domain: AccountDocumentDomain) -> SyncCategory {
         | AccountDocumentDomain::ChannelCustody
         | AccountDocumentDomain::GroupInventory
         | AccountDocumentDomain::GroupControl
+        | AccountDocumentDomain::PrivateNote
         | AccountDocumentDomain::CallHistory
         | AccountDocumentDomain::GroupActivity => SyncCategory::History,
         _ => SyncCategory::Appearance,
@@ -604,11 +624,21 @@ fn document_enabled(domain: AccountDocumentDomain, policy: super::super::DeviceS
 fn failure() -> NodeError {
     NodeError::Channel("invalid account document exchange".into())
 }
-fn transport_closed(error: &NodeError) -> bool {
-    matches!(error,
-        NodeError::Session(super::super::session::SessionError::Transport(TransportError::Io(error)))
-        if matches!(error.kind(),std::io::ErrorKind::UnexpectedEof
-            |std::io::ErrorKind::ConnectionReset|std::io::ErrorKind::BrokenPipe))
+fn page_closed(domain: AccountDocumentDomain, error: &TransportError) -> bool {
+    use std::io::ErrorKind;
+    matches!(error, TransportError::Io(io) if
+        matches!(io.kind(), ErrorKind::UnexpectedEof | ErrorKind::ConnectionReset | ErrorKind::BrokenPipe)
+        // A Windows abort interrupts Control, but must not downgrade optional domains.
+        || (domain == AccountDocumentDomain::GroupControl && io.kind() == ErrorKind::ConnectionAborted))
+}
+
+fn exchange_closed(domain: AccountDocumentDomain, error: &NodeError) -> bool {
+    matches!(error, NodeError::Session(super::super::session::SessionError::Transport(io))
+        if page_closed(domain, io))
+}
+
+pub(in crate::node) fn group_transport_closed(error: &NodeError) -> bool {
+    exchange_closed(AccountDocumentDomain::GroupControl, error)
 }
 impl Node {
     pub(in crate::node) async fn serve_account_documents(
@@ -657,7 +687,7 @@ impl Node {
             legacy_leave: probe.legacy_leave,
             personal: probe.personal,
         });
-        let Ok((items, digest, recall_agreement)) = self
+        let Ok((items, digest, recall_agreement, private_notes)) = self
             .account_blocking(move |node| {
                 let store = node.account_documents.lock().expect("documents mutex");
                 let digest = if enabled {
@@ -690,7 +720,12 @@ impl Node {
                         include_personal,
                     )
                 };
-                Ok((rows, digest, store.has_recall_agreements()))
+                Ok((
+                    rows,
+                    digest,
+                    store.has_recall_agreements(),
+                    policy.history && store.has_private_notes(),
+                ))
             })
             .await
         else {
@@ -834,6 +869,7 @@ impl Node {
                 }
             }
             let body = serde_json::to_vec(&DocumentComplete {
+                private_notes,
                 call_history: true,
                 recall_agreement,
                 domain,
@@ -932,7 +968,7 @@ impl Node {
         if cursor.retry_at.is_some_and(|at| Instant::now() < at) {
             return Ok(());
         }
-        cursor.admission_deferred = false;
+        let prior_deferrals = std::mem::take(&mut cursor.admission_deferrals);
         cursor.failed_control_negotiation_started_at = None;
         cursor.error = None;
         cursor.error_domain = None;
@@ -994,6 +1030,8 @@ impl Node {
                 || cursor.call_history_supported)
                 && (DOMAINS[cursor.domain] != AccountDocumentDomain::RecallAgreement
                     || cursor.recall_supported)
+                && (DOMAINS[cursor.domain] != AccountDocumentDomain::PrivateNote
+                    || cursor.notes_supported)
                 && document_enabled(DOMAINS[cursor.domain], policy)
             {
                 eligible = true;
@@ -1013,7 +1051,13 @@ impl Node {
         let operation_digest = cursor.operation_digest;
         let had_continuation = cursor.after.is_some();
         let attempted_at = Instant::now();
+        let retried_close = cursor.page_close_retried;
         let result = self.pull_document_exchange(peer, cursor).await;
+        if result.is_ok() {
+            cursor.page_close_retried = false;
+        } else if !retried_close && cursor.page_close_retried {
+            return result;
+        }
         if result
             .as_ref()
             .is_err_and(super::super::account_sync::local_sync_capacity_busy)
@@ -1021,10 +1065,26 @@ impl Node {
             // No bytes were exchanged: preserve the page, digest, and verified
             // peer capabilities. Release the worker and retry on a later tick.
             cursor.pending = false;
-            cursor.admission_deferred = true;
+            cursor.admission_deferrals = prior_deferrals.saturating_add(1);
             cursor.operation_digest = operation_digest;
             cursor.up_to_date = false;
-            cursor.retry_at = Some(Instant::now() + Duration::from_secs(5));
+            // A fresh inventory can race consecutive authentication reservations.
+            // Keep one extra due turn for this mandatory page only. Continuous
+            // pressure still backs off, even if another wake arrives.
+            let delay = match (cursor.scope, attempted_domain, prior_deferrals) {
+                (
+                    DocumentSyncScope::Control
+                    | DocumentSyncScope::Directory
+                    | DocumentSyncScope::Optional,
+                    _,
+                    0,
+                ) => Duration::from_millis(250),
+                (DocumentSyncScope::Directory, AccountDocumentDomain::GroupInventory, 1) => {
+                    Duration::from_millis(500)
+                }
+                _ => Duration::from_secs(5),
+            };
+            cursor.retry_at = Some(Instant::now() + delay);
             return result;
         }
         if result.is_err() {
@@ -1041,7 +1101,7 @@ impl Node {
             }
         }
         if attempted_domain == AccountDocumentDomain::GroupControl
-            && result.as_ref().is_err_and(transport_closed)
+            && result.as_ref().is_err_and(group_transport_closed)
         {
             cursor.pending = true;
             cursor.up_to_date = false;
@@ -1050,10 +1110,12 @@ impl Node {
             // Source publication can invalidate a selected page. Retry that
             // page promptly; malformed frames/nonces keep the ordinary error
             // path and are never treated as a transport interruption.
-            cursor.retry_at = cursor
-                .group_retry_at
-                .is_none()
-                .then(|| Instant::now() + Duration::from_millis(100));
+            // The single-domain worker queues by retry_at. Without that
+            // deadline it can consume the pending turn before Control is due.
+            cursor.retry_at = match cursor.group_retry_at {
+                Some(due) => (cursor.scope == DocumentSyncScope::Control).then_some(due),
+                None => Some(Instant::now() + Duration::from_millis(100)),
+            };
             cursor.error = None;
             cursor.error_domain = None;
             return result;
@@ -1178,6 +1240,7 @@ impl Node {
         };
         let request = DocumentRequest {
             version: match domain {
+                AccountDocumentDomain::PrivateNote => 9,
                 AccountDocumentDomain::RecallAgreement => 8,
                 AccountDocumentDomain::PublicProfile | AccountDocumentDomain::GroupActivity => 6,
                 AccountDocumentDomain::DeviceHostname => 5,
@@ -1226,9 +1289,15 @@ impl Node {
                 if request.version == 7 {
                     cursor.personal_supported = false;
                 }
-                if request.version >= 2
-                    && matches!(&error,NodeError::Session(super::super::session::SessionError::Transport(TransportError::Io(e))) if matches!(e.kind(),std::io::ErrorKind::UnexpectedEof|std::io::ErrorKind::ConnectionReset|std::io::ErrorKind::BrokenPipe))
+                // Notes require a prior advertisement. A closed page is a
+                // transfer failure and says nothing about DM control support.
+                if domain != AccountDocumentDomain::PrivateNote
+                    && request.version >= 2
+                    && exchange_closed(domain, &error)
                 {
+                    if cursor.retry_page_close(request.version) {
+                        return Err(error);
+                    }
                     if request.version == 6 {
                         cursor.presentation_unavailable();
                     } else if domain == AccountDocumentDomain::GroupControl {
@@ -1246,7 +1315,6 @@ impl Node {
                 return Err(error);
             }
         };
-        cursor.supported |= channel.reusable();
         if domain == AccountDocumentDomain::GroupControl
             && (channel.peer_identity() != &peer.public
                 || !self.certified_sibling(&peer.public)
@@ -1282,8 +1350,14 @@ impl Node {
                     if request.version == 7 {
                         cursor.personal_supported = false;
                     }
-                    let pre_reply_close = matches!(&error,TransportError::Io(e) if matches!(e.kind(),std::io::ErrorKind::UnexpectedEof|std::io::ErrorKind::ConnectionReset|std::io::ErrorKind::BrokenPipe));
-                    if request.version >= 2 && pre_reply_close {
+                    let pre_reply_close = page_closed(domain, &error);
+                    if domain != AccountDocumentDomain::PrivateNote
+                        && request.version >= 2
+                        && pre_reply_close
+                    {
+                        if records == 0 && cursor.retry_page_close(request.version) {
+                            return Err(failure());
+                        }
                         if request.version == 6 {
                             if records == 0 {
                                 cursor.presentation_unavailable();
@@ -1323,10 +1397,6 @@ impl Node {
                         } else {
                             cursor.controls_unavailable();
                         }
-                    } else if !cursor.supported && pre_reply_close {
-                        cursor.requires_upgrade = true;
-                        cursor.retry_at = Some(Instant::now() + Duration::from_secs(300));
-                        cursor.error = Some("peer requires account document upgrade".into());
                     }
                     return Err(failure());
                 }
@@ -1338,7 +1408,6 @@ impl Node {
             };
             match frame {
                 AccountHistoryFrame::DocumentHeader { body } => {
-                    cursor.supported = true;
                     if domain == AccountDocumentDomain::DeviceHostname {
                         cursor.hostname_retry_at = None;
                     }
@@ -1426,7 +1495,6 @@ impl Node {
                     }
                 }
                 AccountHistoryFrame::DocumentsComplete { body } => {
-                    cursor.supported = true;
                     if domain == AccountDocumentDomain::DeviceHostname {
                         cursor.hostname_retry_at = None;
                     }
@@ -1468,6 +1536,7 @@ impl Node {
                     {
                         return Err(failure());
                     }
+                    cursor.notes_supported = complete.private_notes;
                     cursor.call_history_supported = complete.call_history;
                     // An empty directory needs no additional exchange. A later
                     // publication wakes the existing mandatory refresh owner.
@@ -1705,6 +1774,9 @@ impl Node {
                     if !cursor.recall_supported {
                         supported_mask &= !(1 << AccountDocumentDomain::RecallAgreement as usize);
                     }
+                    if !cursor.notes_supported {
+                        supported_mask &= !(1 << AccountDocumentDomain::PrivateNote as usize);
+                    }
                     if !cursor.call_history_supported {
                         supported_mask &= !(1 << AccountDocumentDomain::CallHistory as usize);
                     }
@@ -1823,7 +1895,7 @@ impl Node {
                     node.note_account_history_change();
                 }
                 if private_control {
-                    node.delivery_status_notify.notify_waiters();
+                    node.note_delivery_change();
                     node.note_account_history_change();
                 }
             }
@@ -1895,9 +1967,9 @@ mod status_tests {
         assert_eq!(fresh.group_upgrade, original.group_upgrade);
         let mut complete = DocumentSyncCursor::control_test_page(None);
         assert!(complete.control_comparison_complete());
-        complete.admission_deferred = true;
+        complete.admission_deferrals = 1;
         assert!(!complete.control_comparison_complete());
-        complete.admission_deferred = false;
+        complete.admission_deferrals = 0;
         complete.error = Some("test transport failure".into());
         assert!(!complete.control_comparison_complete());
     }
@@ -2033,7 +2105,7 @@ mod group_control_tests {
                     })
                 }
                 1 => protected.pending = true,
-                2 => protected.admission_deferred = true,
+                2 => protected.admission_deferrals = 1,
                 3 => protected.group_retry_at = Some(failed + Duration::from_secs(300)),
                 4 => protected.failed_control_negotiation_started_at = None,
                 5 => protected.scope = DocumentSyncScope::Directory,
@@ -2049,6 +2121,128 @@ mod group_control_tests {
                 "partial/upgrade/admission/authentication failures retain their exact checkpoint"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn directory_retries_one_headerless_close_before_inventory_cooldown() {
+        for recover in [false, true] {
+            let mut fixture = UpgradeFixture::inbound_only().await;
+            let mut cursor = DocumentSyncCursor::directory();
+            let domain = cursor.domain;
+            cursor.digests[domain] = [7; 32];
+            for turn in 0..2 {
+                if turn == 1 && recover {
+                    fixture
+                        .target
+                        .pull_account_documents_page(&fixture.peer, &mut cursor)
+                        .await
+                        .unwrap();
+                    assert!(cursor.page_completed && !cursor.inventory_upgrade);
+                    break;
+                }
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let mut peer = fixture.peer.clone();
+                peer.addr = listener.local_addr().unwrap();
+                let before = Instant::now();
+                let (result, body) = tokio::join!(
+                    fixture
+                        .target
+                        .pull_account_documents_page(&peer, &mut cursor),
+                    async {
+                        let (_, body) = receive_document_request(&fixture.source, listener).await;
+                        body
+                    }
+                );
+                assert!(result.is_err());
+                let request: DocumentRequest = serde_json::from_slice(&body).unwrap();
+                assert_eq!(request.domain, AccountDocumentDomain::GroupInventory);
+                assert_eq!(request.version, 4);
+                if turn == 0 {
+                    assert!(cursor.pending && !cursor.inventory_upgrade);
+                    assert_eq!(cursor.domain, domain);
+                    assert_eq!(cursor.digests[domain], [7; 32]);
+                    let delay = Duration::from_millis(250);
+                    assert!(
+                        (before + delay..=Instant::now() + delay)
+                            .contains(&cursor.retry_at.unwrap())
+                    );
+                    assert!(!cursor.begin_refresh());
+                    cursor.retry_at = Some(Instant::now());
+                } else {
+                    assert!(cursor.inventory_upgrade);
+                    assert!(
+                        cursor.inventory_retry_at.unwrap() >= before + Duration::from_secs(300)
+                    );
+                }
+            }
+            fixture.stop_provider().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn directory_admission_bounds_inventory_retries_then_preserves_backoff() {
+        let mut fixture = UpgradeFixture::new().await;
+        let target = &fixture.target;
+        let peer = &fixture.peer;
+        let held = target
+            .sessions
+            .authentication_admission(target.peer_endpoint_key(peer.addr, &peer.public))
+            .await
+            .unwrap();
+        let mut cursor = DocumentSyncCursor::control();
+        let before = Instant::now();
+        let error = target
+            .pull_account_documents_page(peer, &mut cursor)
+            .await
+            .unwrap_err();
+        assert!(super::super::super::account_sync::local_sync_capacity_busy(
+            &error
+        ));
+        let delay = Duration::from_millis(250);
+        assert!((before + delay..=Instant::now() + delay).contains(&cursor.retry_at.unwrap()));
+        assert!(!cursor.begin_refresh());
+        let mut cursors = [
+            DocumentSyncCursor::directory(),
+            DocumentSyncCursor::optional(),
+        ];
+        for cursor in &mut cursors {
+            let domain = cursor.domain;
+            cursor.digests[domain] = [7; 32];
+            let second = if cursor.scope == DocumentSyncScope::Directory {
+                500
+            } else {
+                5000
+            };
+            for millis in [250, second, 5000, 5000] {
+                let before = Instant::now();
+                let error = target
+                    .pull_account_documents_page(peer, cursor)
+                    .await
+                    .unwrap_err();
+                assert!(super::super::super::account_sync::local_sync_capacity_busy(
+                    &error
+                ));
+                let delay = Duration::from_millis(millis);
+                let deadline = cursor.retry_at.unwrap();
+                assert!((before + delay..=Instant::now() + delay).contains(&deadline));
+                assert_eq!(cursor.domain, domain);
+                assert_eq!(cursor.digests[domain], [7; 32]);
+                assert!(!cursor.begin_refresh());
+                assert!(!cursor.pending);
+                // Exercise the next due turn without sleeping through sustained pressure.
+                cursor.retry_at = Some(Instant::now());
+            }
+        }
+        drop(held);
+        for cursor in &mut cursors {
+            target
+                .pull_account_documents_page(peer, cursor)
+                .await
+                .unwrap();
+            assert!(!cursor.admission_deferred());
+            assert!(cursor.page_completed);
+        }
+        fixture.stop_provider().await;
     }
 
     #[tokio::test]
@@ -3377,7 +3571,7 @@ mod group_control_tests {
             cursor.visited,
             cursor.up_to_date,
             cursor.error.is_some(),
-            cursor.admission_deferred,
+            cursor.admission_deferred(),
             cursor.retry_at.is_some(),
             cursor.group_upgrade,
             cursor.personal_upgrade,
@@ -4429,6 +4623,52 @@ mod group_control_tests {
                 },
             );
     }
+    #[test]
+    fn group_control_abort_is_an_interruption_without_optional_downgrade() {
+        use std::io::ErrorKind;
+        let abort = TransportError::Io(ErrorKind::ConnectionAborted.into());
+        assert!(page_closed(AccountDocumentDomain::GroupControl, &abort));
+        assert!(!page_closed(AccountDocumentDomain::PublicProfile, &abort));
+        for error in [
+            TransportError::AdmissionDenied,
+            TransportError::Io(ErrorKind::InvalidData.into()),
+            TransportError::Io(ErrorKind::TimedOut.into()),
+        ] {
+            assert!(!page_closed(AccountDocumentDomain::GroupControl, &error));
+        }
+    }
+
+    #[tokio::test]
+    async fn control_only_headerless_close_keeps_the_worker_deadline() {
+        let mut fixture = UpgradeFixture::new().await;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut peer = fixture.peer.clone();
+        peer.addr = listener.local_addr().unwrap();
+        let source = fixture.source.clone();
+        let server = tokio::spawn(async move {
+            drop(receive_document_request(&source, listener).await);
+        });
+        let mut cursor = DocumentSyncCursor::control();
+        let error = fixture
+            .target
+            .pull_account_documents_page(&peer, &mut cursor)
+            .await
+            .unwrap_err();
+        server.await.unwrap();
+        assert!(group_transport_closed(&error));
+        assert!(cursor.pending && !cursor.up_to_date);
+        let due = cursor.group_retry_at.expect("interrupted before a header");
+        assert_eq!(cursor.retry_at, Some(due));
+        tokio::time::sleep_until(tokio::time::Instant::from_std(due)).await;
+        fixture
+            .target
+            .pull_account_documents_page(&fixture.peer, &mut cursor)
+            .await
+            .unwrap();
+        assert!(cursor.control_page_completed());
+        fixture.servers.shutdown().await;
+    }
+
     #[tokio::test]
     async fn authenticated_group_eof_backoff_keeps_pending_work_out_of_runnable_queue() {
         use crate::node::account_sync::{mandatory_retry_deadline, take_ready_mandatory_peer};
@@ -4460,7 +4700,7 @@ mod group_control_tests {
             .pull_account_documents_page(&peer, &mut cursor)
             .await
             .unwrap_err();
-        assert!(transport_closed(&error));
+        assert!(group_transport_closed(&error));
         server.await.unwrap();
         let deadline = cursor
             .retry_at
@@ -4524,6 +4764,7 @@ mod group_control_tests {
             release_rx.await.unwrap();
             if !close {
                 let complete = DocumentComplete {
+                    private_notes: true,
                     call_history: true,
                     recall_agreement: true,
                     enabled: true,

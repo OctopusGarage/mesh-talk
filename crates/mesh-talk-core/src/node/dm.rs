@@ -408,6 +408,7 @@ impl Node {
         request: Option<super::delivery_store::RequestRecord>,
         mut authorize: impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
     ) -> Result<EventId, NodeError> {
+        let started = std::time::Instant::now();
         authorize(&mut || Ok(()))?;
         let self_target = target == self.account_id();
         let dests = self.account_fanout_targets(target);
@@ -443,6 +444,11 @@ impl Node {
             )?);
             Ok(())
         })?;
+        if accepted.is_some() {
+            crate::transport::diagnostics::record_message(|m| {
+                m.local_acceptance.observe(started.elapsed())
+            });
+        }
         accepted.ok_or_else(|| {
             NodeError::Authorization("authorization did not execute acceptance".into())
         })
@@ -614,10 +620,7 @@ impl Node {
         };
         let mut store = self.delivery.lock().expect("delivery lock not poisoned");
         self.recover_delivery(&mut store).map_err(NodeError::Log)?;
-        store
-            .check_capacity(dests.len(), plaintext.len() as u64)
-            .map_err(NodeError::Log)?;
-        let bindings: Vec<_> = dests
+        let mut bindings: Vec<_> = dests
             .into_iter()
             .map(|peer| {
                 let proof_account = self
@@ -629,9 +632,38 @@ impl Node {
                         "account fanout binding changed before acceptance".into(),
                     ));
                 }
-                Ok((peer, proof_account))
+                Ok((peer.public, proof_account))
             })
             .collect::<Result<_, NodeError>>()?;
+        if let Some(account) = target.as_deref().filter(|a| *a != self.account_id()) {
+            // Post-office routes expire without leaving a dialable IP. A
+            // previous DM session can still receive a mailbox copy, even
+            // when the desktop confirms before the next phone lease.
+            let candidates = self
+                .privacy
+                .state
+                .read()
+                .expect("privacy")
+                .as_ref()
+                .map(|state| state.proofs.mailbox_candidates(account))
+                .unwrap_or_default();
+            for (device, browser) in candidates {
+                if bindings.iter().any(|(known, _)| known == &device)
+                    || !self.known_account_allowed(&device)
+                    || !self.personal_peer_allowed(&device, None)
+                    || (!browser
+                        && !self
+                            .dm_ratchet
+                            .lock()
+                            .expect("ratchet")
+                            .has_session(&device))
+                {
+                    continue;
+                }
+                bindings.push((device, Some(account.to_owned())));
+            }
+        }
+        store.check_capacity(bindings.len(), plaintext.len() as u64)?;
         let ratchet = self.dm_ratchet.lock().expect("ratchet lock not poisoned");
         let log = self.log.lock().expect("log lock not poisoned");
         let own = self.identity.public();
@@ -641,9 +673,9 @@ impl Node {
         let mut destinations = Vec::with_capacity(bindings.len());
         let mut prepared = Vec::with_capacity(bindings.len());
         for (peer, proof_account) in bindings {
-            let conv = dm_conversation_id(&own, &peer.public);
+            let conv = dm_conversation_id(&own, &peer);
             let (wire, transition) = ratchet
-                .prepare_encrypt(&self.identity, &peer.public, &plaintext)
+                .prepare_encrypt(&self.identity, &peer, &plaintext)
                 .map_err(NodeError::Log)?;
             let (parents, lamport) = log.prepare(&conv).map_err(NodeError::Log)?;
             let seq = log.next_sequence(&conv, &author).map_err(NodeError::Log)?;
@@ -665,7 +697,7 @@ impl Node {
             let eligible =
                 proof_account.is_some() && proof_account.as_deref() != Some(account.as_str());
             destinations.push(DeliveryDestination {
-                device: peer.public,
+                device: peer,
                 account: proof_account,
                 event,
                 receipt_eligible: eligible,

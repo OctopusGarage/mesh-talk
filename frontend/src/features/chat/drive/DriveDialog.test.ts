@@ -3,10 +3,12 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import i18n from "@/lib/i18n";
+import { useSettings } from "@/store/settings";
 import { useChat } from "@/store/chat";
 import { DriveDialog } from "./DriveDialog";
 
 beforeEach(() => {
+  useSettings.getState().installLocal({});
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 });
 afterEach(() => {
@@ -81,7 +83,7 @@ it("opens on demand and never shows stale personal entries over a remote listing
     const stage = i18n.t("earlyAccess.preview");
     expect(host.querySelector("button")?.textContent).not.toContain(stage);
     expect(
-      host.querySelector('button svg[data-stage="preview"]'),
+      document.querySelector('[role="dialog"] h2 svg[data-stage="preview"]'),
     ).not.toBeNull();
     const dialog = document.querySelector('[role="dialog"]');
     expect(dialog).not.toBeNull();
@@ -138,7 +140,18 @@ it("opens on demand and never shows stale personal entries over a remote listing
         .querySelector<HTMLButtonElement>("button[aria-pressed]")!
         .click(),
     );
-    await click("meshDrive.pin");
+    const summary = Array.from(document.querySelectorAll("summary")).find(
+      (el) => el.textContent?.includes(i18n.t("meshDrive.pin")),
+    )!;
+    expect(summary.textContent).toContain("Design");
+    const calls = bridge.invoke.mock.calls.length;
+    await act(async () => summary.click());
+    await act(async () => summary.click());
+    expect(bridge.invoke).toHaveBeenCalledTimes(calls);
+    await act(async () => summary.click());
+    const confirm = summary.parentElement!.querySelector("button")!;
+    expect(confirm.textContent).toContain("Design");
+    await act(async () => confirm.click());
     expect(bridge.invoke).toHaveBeenCalledWith("owner_drive_remote", {
       owner: "me",
       source: "account",
@@ -244,9 +257,13 @@ it("requires a second click to forget a trashed file's receipt without sending a
   document.body.append(host);
   const root = createRoot(host);
   const changed = vi.fn();
-  bridge.invoke
-    .mockReset()
-    .mockResolvedValue({ access: [["office-id", null]], more: false });
+  bridge.invoke.mockReset().mockResolvedValue({
+    access: [
+      ["office-id", Number.MAX_SAFE_INTEGER],
+      ["office-id", null],
+    ],
+    more: false,
+  });
   try {
     await act(async () =>
       root.render(
@@ -268,7 +285,23 @@ it("requires a second click to forget a trashed file's receipt without sending a
     await act(async () => forget());
     expect(host.textContent).toContain(i18n.t("meshDrive.forgetWarning"));
     expect(bridge.invoke).toHaveBeenCalledTimes(1);
-    await act(async () => forget());
+    bridge.invoke.mockRejectedValueOnce(new Error("Save failed"));
+    await act(async () =>
+      Array.from(
+        host.querySelectorAll<HTMLButtonElement>('[role="alert"] button'),
+      )
+        .find((b) => b.textContent === i18n.t("common.remove"))!
+        .click(),
+    );
+    expect(changed).not.toHaveBeenCalled();
+    const retry = Array.from(host.querySelectorAll("button")).find(
+      (b) => b.textContent === i18n.t("common.retry"),
+    )!;
+    await act(async () => {
+      retry.click();
+      retry.click();
+    });
+    expect(bridge.invoke).toHaveBeenCalledTimes(3);
     expect(bridge.invoke).toHaveBeenLastCalledWith("owner_drive", {
       owner: "me",
       action: {
@@ -441,7 +474,12 @@ it("issues a single-use link for the selected recipient and clears it on close",
   document.body.append(host);
   const root = createRoot(host);
   const secret = "meshdrive://publisher/file#sensitive";
-  bridge.invoke.mockResolvedValue({ link: secret });
+  bridge.invoke
+    .mockResolvedValueOnce({
+      access: [["public:lan", Number.MAX_SAFE_INTEGER]],
+      more: false,
+    })
+    .mockResolvedValue({ link: secret });
   const { DriveLinks } = await import("./DriveLinks");
   const { Dialog } = await import("@/components/ui/dialog");
   try {
@@ -466,6 +504,7 @@ it("issues a single-use link for the selected recipient and clears it on close",
     const search = document.querySelector<HTMLInputElement>(
       'input[type="search"]',
     )!;
+    expect(document.body.textContent).toContain(i18n.t("meshDrive.publicLan"));
     for (const isComposing of [true, false]) {
       expect(
         search.dispatchEvent(
@@ -590,5 +629,76 @@ it("keeps storage node addresses distinct from group hosting in every language",
   for (const { meshDrive } of Object.values(locales)) {
     expect(meshDrive.storeAddress).toContain("@");
     expect(meshDrive.pin).not.toBe(meshDrive.storeAddress);
+  }
+});
+
+it("retains a pending move through a failed listing and only moves the selected revision on confirmation", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const source = {
+    id: "original",
+    revision: 7,
+    name: "note.txt",
+    size: 9,
+    folder: false,
+  };
+  const page = { entries: [source], more: false, bytes: 9 };
+  bridge.invoke.mockReset().mockResolvedValue(page);
+  const button = (label: string) =>
+    Array.from(document.querySelectorAll("button")).find(
+      (b) => b.textContent === label,
+    )!;
+  try {
+    await act(async () =>
+      root.render(
+        createElement(DriveDialog, {
+          owner: "profile",
+          accounts: [],
+          channels: [],
+        }),
+      ),
+    );
+    await act(async () => {
+      host.querySelector("button")!.click();
+      await import("./DriveContents");
+    });
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>("button[aria-pressed]")!
+        .click(),
+    );
+    bridge.invoke.mockRejectedValueOnce(new Error("listing interrupted"));
+    await act(async () => button(i18n.t("meshDrive.move")).click());
+    expect(document.body.textContent).toContain("listing interrupted");
+    vi.useFakeTimers();
+    try {
+      let finish!: (result: typeof page) => void;
+      bridge.invoke.mockReturnValueOnce(
+        new Promise<typeof page>((resolve) => {
+          finish = resolve;
+        }),
+      );
+      await act(async () => button(i18n.t("common.retry")).click());
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10001);
+      });
+      expect(button(i18n.t("common.retry"))).toBeDefined();
+      await act(async () => button(i18n.t("common.retry")).click());
+      await act(async () =>
+        finish({ ...page, entries: [{ ...source, name: "stale.txt" }] }),
+      );
+      expect(document.body.textContent).not.toContain("stale.txt");
+    } finally {
+      vi.useRealTimers();
+    }
+    const moves = () =>
+      bridge.invoke.mock.calls.filter(([, p]) => p.action.op === "move");
+    expect(moves()).toHaveLength(0);
+    await act(async () => button(i18n.t("meshDrive.here")).click());
+    expect(moves()).toHaveLength(1);
+    expect(moves()[0][1].action).toMatchObject({ id: "original", revision: 7 });
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
   }
 });

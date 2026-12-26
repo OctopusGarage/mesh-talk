@@ -73,12 +73,62 @@ use page::{ChannelRecord, FileCardRecord, HistoryPageAssembler, HistoryRecord};
 #[cfg(test)]
 use page::{PageBuilder, PendingRecord};
 
+fn account_history_digest(history_digest: [u8; 32], preferences: &[AccountPreference]) -> [u8; 32] {
+    let mut digest_hasher = Sha256::new();
+    digest_hasher.update(b"mesh-talk-account-sync-v2");
+    digest_hasher.update(history_digest);
+    for record in preferences {
+        digest_hasher.update([matches!(record.category, SyncCategory::Contacts) as u8]);
+        digest_hasher.update((record.key.len() as u32).to_be_bytes());
+        digest_hasher.update(record.key.as_bytes());
+        digest_hasher.update(record.revision.to_be_bytes());
+        digest_hasher.update(record.device_id.as_bytes());
+        if let Some(value) = &record.value {
+            digest_hasher.update([1]);
+            digest_hasher.update((value.len() as u32).to_be_bytes());
+            digest_hasher.update(value.as_bytes());
+        } else {
+            digest_hasher.update([0]);
+        }
+    }
+    digest_hasher.finalize().into()
+}
+
 const RECORDS_PER_PAGE: usize = 16;
 const READ_TIMEOUT: Duration = Duration::from_secs(15);
 const RETRY_INTERVAL: Duration = Duration::from_secs(10);
 const RECONCILE_INTERVAL: Duration = Duration::from_secs(300);
 const ATTACHMENT_AVAILABILITY_TTL: Duration = Duration::from_secs(60);
 const MAX_UNAVAILABLE_ATTACHMENTS: usize = 256;
+
+fn attachment_retry_delay(failures: &mut u8) -> Duration {
+    let delay = (RETRY_INTERVAL * (1 << (*failures).min(5))).min(RECONCILE_INTERVAL);
+    *failures = failures.saturating_add(1);
+    delay
+}
+
+fn group_data_retry_delay(error: &NodeError, failures: &mut u8) -> Duration {
+    // A dropped stream can be replaced once before ordinary failure backoff.
+    // Count that attempt even when the replacement also closes.
+    if *failures == 0 && optional_attachment_closed(error) {
+        *failures = 1;
+        return Duration::from_millis(500);
+    }
+    attachment_retry_delay(failures)
+}
+
+// Local contention is not a failed transfer. Keep the expired deadline
+// until completion so sustained pressure cannot renew the early retry.
+fn defer_group_data_admission(
+    retry: &mut HashMap<String, std::time::Instant>,
+    worker: String,
+    now: std::time::Instant,
+) {
+    retry
+        .entry(worker)
+        .and_modify(|deadline| *deadline = now + RETRY_INTERVAL)
+        .or_insert(now + Duration::from_millis(500));
+}
 
 /// Deferred synchronization peers retain their place until their retry deadline;
 /// another ready peer can proceed without consuming the deferred demand.
@@ -127,6 +177,7 @@ pub struct DeviceSyncStatus {
 struct PeerCursor {
     history_retry_at: Option<std::time::Instant>,
     history_failures: u8,
+    preference_retry_spent: bool,
     forum_pending: bool,
     favorite_next: Option<String>,
     favorite_digest: [u8; 32],
@@ -390,9 +441,20 @@ pub(in crate::node) fn local_sync_capacity_busy(error: &NodeError) -> bool {
 }
 
 impl PeerCursor {
+    fn history_admission_delay(&mut self, policy: DeviceSyncPolicy) -> Duration {
+        // A preference-only sweep has no message pages. Give transient local
+        // admission pressure one short turn without accelerating bulk history.
+        if !policy.history && policy.appearance && !self.preference_retry_spent {
+            self.preference_retry_spent = true;
+            return Duration::from_millis(500);
+        }
+        Duration::from_secs(5)
+    }
+
     /// Continue forward through a changing archive. A changed sweep gets one
     /// fresh sweep afterward to collect new IDs behind the exclusive cursor.
     fn complete_page(&mut self, next: Option<HistoryCursor>, digest: [u8; 32]) -> bool {
+        self.preference_retry_spent = false;
         match next {
             Some(next) => {
                 if self.next.is_none() {
@@ -797,6 +859,9 @@ impl Node {
         self.account_sync_notify.notify_one();
         self.note_ui_change();
         self.note_account_local_change();
+        if changed && category == SyncCategory::History {
+            self.post_office_receive_notify.notify_one();
+        }
         if category == SyncCategory::History && enabled {
             let conversations = self
                 .log
@@ -929,11 +994,11 @@ impl Node {
             (matches!(a.category, SyncCategory::Contacts), a.key.as_str())
                 .cmp(&(matches!(b.category, SyncCategory::Contacts), b.key.as_str()))
         });
-        let (records, next_cursor, history_digest, controls) =
+        let ((records, next_cursor, digest, controls), preferences) =
             if (offered.history && wanted.history) || (offered.attachments && wanted.attachments) {
                 let result = self
                     .account_blocking(move |node| {
-                        node.prepare_account_export(
+                        let page = node.prepare_account_page(
                             &peer,
                             cursor,
                             offered.history && wanted.history,
@@ -942,7 +1007,9 @@ impl Node {
                                 offered.attachments && wanted.attachments,
                             ),
                             version,
-                        )
+                            Some((&preferences, known_digest)),
+                        )?;
+                        Ok((page, preferences))
                     })
                     .await;
                 let Ok(page) = result else {
@@ -962,30 +1029,15 @@ impl Node {
                 page
             } else {
                 (
-                    Vec::new(),
-                    None,
-                    archive::empty_history_digest(),
-                    self.private_dm_control_revision(),
+                    (
+                        Vec::new(),
+                        None,
+                        account_history_digest(archive::empty_history_digest(), &preferences),
+                        self.private_dm_control_revision(),
+                    ),
+                    preferences,
                 )
             };
-        let mut digest_hasher = Sha256::new();
-        digest_hasher.update(b"mesh-talk-account-sync-v2");
-        digest_hasher.update(history_digest);
-        for record in &preferences {
-            digest_hasher.update([matches!(record.category, SyncCategory::Contacts) as u8]);
-            digest_hasher.update((record.key.len() as u32).to_be_bytes());
-            digest_hasher.update(record.key.as_bytes());
-            digest_hasher.update(record.revision.to_be_bytes());
-            digest_hasher.update(record.device_id.as_bytes());
-            if let Some(value) = &record.value {
-                digest_hasher.update([1]);
-                digest_hasher.update((value.len() as u32).to_be_bytes());
-                digest_hasher.update(value.as_bytes());
-            } else {
-                digest_hasher.update([0]);
-            }
-        }
-        let digest: [u8; 32] = digest_hasher.finalize().into();
         if cursor.is_none() && known_digest == digest {
             return self
                 .send_account_history_frame(
@@ -1885,8 +1937,7 @@ impl Node {
         {
             return false;
         }
-        let mut hasher = Sha256::new();
-        let mut total = 0u64;
+        let mut verifier = mesh_blob::BlobStreamVerifier::new(manifest.size());
         let mut buffer = vec![0u8; MAX_CHUNK];
         loop {
             let Ok(read) = source.read(&mut buffer).await else {
@@ -1901,8 +1952,9 @@ impl Node {
             {
                 return false;
             }
-            total += read as u64;
-            hasher.update(&buffer[..read]);
+            if verifier.push(&buffer[..read]).is_err() {
+                return false;
+            }
             if self
                 .send_account_content_frame(
                     channel,
@@ -1920,9 +1972,7 @@ impl Node {
                 return false;
             }
         }
-        let actual: [u8; 32] = hasher.finalize().into();
-        if total == manifest.size()
-            && actual == manifest.checksum()
+        if verifier.finish(&manifest.checksum()).is_ok()
             && self
                 .select_attachment_for_sibling(file_conv, channel.peer_identity(), Some(&selected))
                 .is_ok_and(|value| value.is_some())
@@ -2029,8 +2079,7 @@ impl Node {
             .await?;
         let mut staging: Option<tempfile::TempDir> = None;
         let mut output: Option<tokio::fs::File> = None;
-        let mut hasher = Sha256::new();
-        let mut received = 0u64;
+        let mut verifier = mesh_blob::BlobStreamVerifier::new(manifest.size());
         loop {
             let bytes = tokio::time::timeout(READ_TIMEOUT, channel.recv())
                 .await
@@ -2135,11 +2184,9 @@ impl Node {
                     if bytes.is_empty() || bytes.len() > MAX_CHUNK {
                         return Err(NodeError::File("invalid attachment chunk".into()));
                     }
-                    received = received.saturating_add(bytes.len() as u64);
-                    if received > manifest.size() {
+                    if verifier.push(&bytes).is_err() {
                         return Err(NodeError::File("attachment exceeds manifest size".into()));
                     }
-                    hasher.update(&bytes);
                     use tokio::io::AsyncWriteExt;
                     output
                         .as_mut()
@@ -2149,8 +2196,7 @@ impl Node {
                         .map_err(|e| NodeError::File(format!("attachment staging: {e}")))?;
                 }
                 AccountHistoryFrame::AttachmentComplete if output.is_some() => {
-                    let actual: [u8; 32] = hasher.finalize().into();
-                    if received != manifest.size() || actual != manifest.checksum() {
+                    if verifier.finish(&manifest.checksum()).is_err() {
                         return Err(NodeError::File("attachment checksum mismatch".into()));
                     }
                     output
@@ -2880,6 +2926,21 @@ impl Node {
     }
 
     pub(in crate::node) async fn run_account_history_loop(self: Arc<Self>) {
+        // A prior version may have durably received the wrapper and advanced
+        // the office cursor before decrypting a crossed phone copy. Retry one
+        // indexed pending page per certified sibling on participant startup.
+        if self.device_sync_policy().history {
+            let own = self.identity.public();
+            for device in self.linked_devices() {
+                if device.public != own {
+                    self.emit_new_messages(super::conversation::dm_conversation_id(
+                        &own,
+                        &device.public,
+                    ));
+                    tokio::task::yield_now().await;
+                }
+            }
+        }
         let mut tick = tokio::time::interval(RECONCILE_INTERVAL);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         self.run_account_history_loop_with_tick(Some(tick)).await;
@@ -2910,7 +2971,7 @@ impl Node {
             let now = std::time::Instant::now();
             tracker.observe(
                 peers.into_iter().map(|peer| {
-                    let deadline = peer.presence_deadline(now);
+                    let deadline = peer.scheduling_deadline(now);
                     let routes = peer
                         .routes
                         .iter()
@@ -2946,7 +3007,10 @@ impl Node {
             let mut peers: Vec<_> = peers
                 .into_iter()
                 .map(|peer| {
-                    let online = peer.presence_deadline(now).is_some_and(|at| at > now);
+                    // A routed peer can still be presented as online after
+                    // its shorter public sync lease has expired.
+                    let online = peer.scheduling_deadline(now).is_some_and(|at| at > now);
+                    let fresh = peer.presence_deadline(now).is_some();
                     let routes = peer.scheduling_endpoints();
                     (
                         peer.public,
@@ -2955,6 +3019,7 @@ impl Node {
                         peer.post_office,
                         routes,
                         online,
+                        fresh,
                     )
                 })
                 .collect();
@@ -2968,7 +3033,7 @@ impl Node {
             wake::WakeIdentity,
             (
                 Vec<std::net::SocketAddr>,
-                std::time::Instant,
+                availability::AvailabilityWindow,
                 availability::Scope,
             ),
         > = HashMap::new();
@@ -3741,9 +3806,9 @@ impl Node {
                 .chain(refill_retry)
                 .chain(unavailable_retry)
                 .min();
-            let publication_deadline = local_maintenance
+            let maintenance_deadline = local_maintenance
                 .as_ref()
-                .and_then(local_maintenance::LocalMaintenance::publication_deadline);
+                .and_then(local_maintenance::LocalMaintenance::maintenance_deadline);
             #[cfg(test)]
             self.trace_account_client(&self.identity.public(), || {
                 format!(
@@ -3756,7 +3821,7 @@ impl Node {
                     match result {
                         Some(Ok(Some(turn))) => {
                             maintenance_requested |= turn.more_inventory;
-                            local_maintenance = Some(turn.state);
+                            let maintenance = local_maintenance.insert(turn.state);
                             #[cfg(test)]
                             self.trace_account_client(&self.identity.public(), ||
                                 "operation_owner phase=local_turn_completed".into());
@@ -3768,7 +3833,7 @@ impl Node {
                                 // Selection is read-only. Reserve against current
                                 // capacity; skipped work remains in the journal
                                 // behind its rotating cursor for an ordinary turn.
-                                let jobs = local_maintenance::reserve_data(
+                                let jobs = maintenance.reserve_data(
                                     turn.work, ATTACHMENT_WORKERS - attachments.len(),
                                     &mut active_attachments, &retry_attachment,
                                     std::time::Instant::now(), |job| job.worker_key(),
@@ -3826,7 +3891,7 @@ impl Node {
                     }
                 }
                 _ = async {
-                    if let Some(at) = publication_deadline {
+                    if let Some(at) = maintenance_deadline {
                         tokio::time::sleep_until(tokio::time::Instant::from_std(at)).await;
                     } else {
                         std::future::pending::<()>().await;
@@ -3870,21 +3935,25 @@ impl Node {
                         || projection.is_none()
                         || projection != roster_projection;
                     if !semantic_change {
-                        // A steady heartbeat renews freshness, not retry credit.
-                        // Otherwise the previous cached lease would manufacture
-                        // a reconnect despite continuously observed presence.
+                        // Consume a genuine lapse before advancing the cached
+                        // lease. A continuous heartbeat only updates freshness.
                         let scope = self.sibling_availability_scope();
-                        for (identity, (_, deadline, known_scope)) in &mut online_routes {
+                        let now = std::time::Instant::now();
+                        let previous_count = online_routes.len();
+                        online_routes.retain(|identity, (_, window, known_scope)| {
                             let public = PublicIdentity { ed25519_pub: identity.0, x25519_pub: identity.1 };
-                            if *known_scope == scope
-                                && let Some(current) = self.sibling_availability_deadline(&public) {
-                                *deadline = current;
+                            let Some(current) = self.sibling_availability_window(&public) else {
+                                return false;
+                            };
+                            if *known_scope != scope || !current.continues(*window, now) {
+                                return false;
                             }
-                        }
+                            *window = current;
+                            true
+                        });
+                        enqueue_all |= online_routes.len() != previous_count;
                     }
-                    enqueue_all |= semantic_change
-                        || online_routes.values().any(|(_, deadline, _)|
-                            *deadline <= std::time::Instant::now());
+                    enqueue_all |= semantic_change;
                     roster_projection = projection;
                 }
                 // This coalesced watch carries no peer identity; it grants one
@@ -4061,10 +4130,11 @@ impl Node {
                                     // Admission never began an exchange. Retain history and
                                     // favorite cursors and queued demand until its retry deadline.
                                     status.phase = SyncPhase::CatchingUp;
-                                    state.history_retry_at = Some(std::time::Instant::now() + Duration::from_secs(5));
+                                    let delay = state.history_admission_delay(policy);
+                                    state.history_retry_at = Some(std::time::Instant::now() + delay);
                                     #[cfg(test)]
                                     self.trace_account_client(&peer.public, || format!(
-                                        "history_retry_scheduled retry_ms=5000 failures={} outcome={}", state.history_failures,
+                                        "history_retry_scheduled retry_ms={} failures={} outcome={}", delay.as_millis(), state.history_failures,
                                         super::account_session::client_trace_outcome(&Err::<(), _>(error))
                                     ));
                                     continuation = false;
@@ -4220,10 +4290,17 @@ impl Node {
                                 }
                             }
                         } else if file_operation.is_some() {
-                            if result.is_ok() {
-                                retry_attachment.remove(&id);
+                            if let Err(error) = result {
+                                let now = std::time::Instant::now();
+                                if local_sync_capacity_busy(&error) {
+                                    defer_group_data_admission(&mut retry_attachment, id, now);
+                                } else {
+                                    let delay = group_data_retry_delay(&error, attachment_failures.entry(id.clone()).or_default());
+                                    retry_attachment.insert(id, now + delay);
+                                }
                             } else {
-                                retry_attachment.insert(id.clone(), std::time::Instant::now() + RETRY_INTERVAL);
+                                retry_attachment.remove(&id);
+                                attachment_failures.remove(&id);
                             }
                             self.account_sync_notify.notify_one();
                             enqueue_all = true;
@@ -4233,10 +4310,7 @@ impl Node {
                         }
                         if let Err(error) = result {
                             let delay = if local_sync_capacity_busy(&error) { RETRY_INTERVAL } else {
-                                let failures = attachment_failures.entry(id.clone()).or_default();
-                                let delay = Duration::from_secs((10u64 << (*failures).min(5)).min(300));
-                                *failures = failures.saturating_add(1);
-                                delay
+                                attachment_retry_delay(attachment_failures.entry(id.clone()).or_default())
                             };
                             retry_attachment.insert(id.clone(), std::time::Instant::now() + delay);
                             let previous_status = self.account_sync_status.lock().expect("account sync status mutex not poisoned").get(&id).cloned();
@@ -4366,8 +4440,8 @@ impl Node {
                     if id == self.user_id() {
                         continue;
                     }
-                    let Some(availability_deadline) =
-                        self.sibling_availability_deadline(&device.public)
+                    let Some(availability_window) =
+                        self.sibling_availability_window(&device.public)
                     else {
                         let mut status = self
                             .account_sync_status
@@ -4396,14 +4470,15 @@ impl Node {
                         })
                         .unwrap_or_default();
                     let changed = online_routes.get(&identity).is_none_or(
-                        |(known_routes, deadline, scope)| {
-                            *deadline <= std::time::Instant::now()
+                        |(known_routes, previous, scope)| {
+                            !availability_window.continues(*previous, std::time::Instant::now())
                                 || known_routes != &routes
                                 || *scope != self.sibling_availability_scope()
                         },
                     );
                     if changed && let Some(cursor) = cursors.get_mut(&id) {
                         cursor.history_failures = 0;
+                        cursor.preference_retry_spent = false;
                         cursor.history_retry_at = None;
                     }
                     if changed {
@@ -4414,7 +4489,7 @@ impl Node {
                         identity,
                         (
                             routes,
-                            availability_deadline,
+                            availability_window,
                             self.sibling_availability_scope(),
                         ),
                     );

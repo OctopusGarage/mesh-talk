@@ -22,7 +22,7 @@ fn overload() -> SessionError {
     SessionError::ResourceUnavailable
 }
 
-pub(super) struct ReceivedHave {
+pub(in crate::node) struct ReceivedHave {
     ids: HashSet<EventId>,
     comparison_fingerprint: Option<[u8; 32]>,
     // Must outlive both collection conversion and every network await using ids.

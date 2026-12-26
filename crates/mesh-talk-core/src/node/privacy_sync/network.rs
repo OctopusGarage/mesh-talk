@@ -6,7 +6,10 @@ mod recent_history;
 use super::prepared_views::Purpose;
 use super::*;
 use crate::eventlog::{
-    repository::network::{ExportCursor, HaveCursor, NetworkView},
+    repository::network::{
+        AuthorityRead, ExportCursor, HaveCursor, HistorySyncBinding, NetworkView,
+    },
+    repository::order::OrderGeneration,
     sync::{
         FileConsentStatus,
         network::{
@@ -16,6 +19,7 @@ use crate::eventlog::{
     },
 };
 use crate::node::work_observation::reason as query_reason;
+use crate::storage::work_summary::{Activity, activity};
 use std::sync::{Mutex, atomic::Ordering};
 
 pub(in crate::node) struct RetainedSelection {
@@ -24,6 +28,19 @@ pub(in crate::node) struct RetainedSelection {
     inbound: bool,
     pull_only: bool,
     view: ParticipantView,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CustodyCheckout {
+    AllowContinuation,
+    RequireReady,
+}
+
+/// Only the synchronous checkout may use this observation. Never park it
+/// with the selection or carry it through preparation or a network wait.
+struct CheckedOutSelection {
+    retained: RetainedSelection,
+    exact: Option<HistorySyncStamp>,
 }
 
 /// Exact local history and authorization observation, not mailbox completion.
@@ -97,6 +114,7 @@ pub(in crate::node) struct HistoryUploadPage {
 }
 
 pub(in crate::node) struct HistoryUploadIdPage {
+    pub(in crate::node) ranks: Vec<i64>,
     pub(in crate::node) ids: Vec<EventId>,
     pub(in crate::node) next_rank: i64,
     pub(in crate::node) complete: bool,
@@ -163,6 +181,38 @@ pub(in crate::node) struct ParticipantView {
     // Parked derived indexes must release this count-only maintenance lease.
     compaction_lease: Option<super::super::node::ProfileCompactionLease>,
 }
+impl ParticipantView {
+    /// An owned continuation resumes its captured prefix. A completed
+    /// independent answer instead needs an exact current history stamp.
+    fn continues_range(&mut self) -> bool {
+        if self
+            .range_checkpoint
+            .get_mut()
+            .expect("owned checkpoint")
+            .as_ref()
+            .is_some_and(|checkpoint| checkpoint.ordered_cursor().is_some())
+        {
+            return true;
+        }
+        let preparation = self.preparation.get_mut().expect("owned preparation");
+        preparation.history_only()
+            && (!preparation.was_ready()
+                || (!self.recent_ready.load(Ordering::Acquire)
+                    && self
+                        .range
+                        .get_mut()
+                        .expect("owned range")
+                        .snapshot()
+                        .is_none()
+                    && self
+                        .range_receiver
+                        .get_mut()
+                        .expect("owned receiver")
+                        .snapshot()
+                        .is_none()))
+    }
+}
+
 #[derive(Clone)]
 pub(in crate::node) enum ParticipantHaveCursor {
     Retained(HaveCursor),
@@ -204,6 +254,9 @@ impl GuardedSyncStore<'_> {
         // SQL selection retirement and last Arc index reservations run outside
         // the cache lock. Active views/snapshots are never forcibly retired.
         drop(retired);
+        if evicted {
+            activity(Activity::ViewPressure);
+        }
         evicted
     }
     fn park_sync_preparation(
@@ -256,14 +309,19 @@ impl GuardedSyncStore<'_> {
             // retained it and silently restart preparation every turn.
             return Ok(Some(view));
         }
-        let stamp = match self.history_sync_stamp(&view.conversation)? {
-            Some(stamp)
-                if purpose == Purpose::Ordinary || Some(&stamp) == view.metadata_stamp.as_ref() =>
-            {
-                stamp
+        // Ordinary ranges are checked out by scope only. Their captured
+        // metadata stays on the view and checkout observes live authority
+        // under a new compaction lease before it can reuse any progress.
+        let stamp = if purpose == Purpose::Ordinary {
+            None
+        } else {
+            let Some(stamp) = self.history_sync_stamp(&view.conversation)? else {
+                return Ok(Some(view));
+            };
+            if Some(&stamp) != view.metadata_stamp.as_ref() {
+                return Ok(Some(view));
             }
-            None if purpose == Purpose::Ordinary => self.range_live_stamp(&view.conversation)?,
-            _ => return Ok(Some(view)),
+            Some(stamp)
         };
         drop(view.compaction_lease.take());
         preparation
@@ -272,25 +330,56 @@ impl GuardedSyncStore<'_> {
             .ok_or(LogError::StaleCursor)?
             .park();
         let scope = self.prepared_scope(view.conversation, purpose);
-        let retired = self
-            .node
-            .prepared_sync_views
-            .lock()
-            .expect("cache")
-            .insert_range(
-                scope,
-                stamp,
-                bytes,
-                sql_bytes,
-                RetainedSelection {
-                    purpose,
-                    denied: self.denied,
-                    inbound: self.inbound,
-                    pull_only: self.pull_only,
-                    view,
-                },
-                std::time::Instant::now(),
-            );
+        // A concurrent recent-only request may finish after a complete
+        // source index was returned. Never displace that exact cut with an
+        // untouched builder. Checkouts still requalify the parked selection.
+        let recent_only = purpose == Purpose::Ordinary
+            && view.recent_ready.load(Ordering::Acquire)
+            && view.metadata_stamp.is_some()
+            && view
+                .range_checkpoint
+                .get_mut()
+                .expect("owned checkpoint")
+                .is_none()
+            && view.range.get_mut().expect("owned range").is_pristine()
+            && view
+                .range_receiver
+                .get_mut()
+                .expect("owned receiver")
+                .is_pristine();
+        let mut cache = self.node.prepared_sync_views.lock().expect("cache");
+        if recent_only
+            && let Some(parked) = cache.parked_mut(&scope)
+            && parked.view.metadata_stamp == view.metadata_stamp
+            && parked
+                .view
+                .range
+                .get_mut()
+                .expect("parked range")
+                .snapshot()
+                .is_some()
+        {
+            drop(cache);
+            return Ok(None);
+        }
+        let retired = cache.insert_range(
+            scope,
+            stamp,
+            bytes,
+            sql_bytes,
+            RetainedSelection {
+                purpose,
+                denied: self.denied,
+                inbound: self.inbound,
+                pull_only: self.pull_only,
+                view,
+            },
+            std::time::Instant::now(),
+        );
+        drop(cache);
+        if !retired.is_empty() {
+            activity(Activity::ViewDisplaced);
+        }
         drop(retired);
         Ok(None)
     }
@@ -305,6 +394,90 @@ impl GuardedSyncStore<'_> {
             fingerprint: sha2::Sha256::digest(bytes).into(),
         })
     }
+    // Only for pages inside one synchronous, validated operation. The
+    // repository still checks selection ownership and the captured cut per
+    // page. Callers recheck live policy before publishing any result.
+    fn validated_have_page(
+        &self,
+        view: &ParticipantView,
+        after: Option<&ParticipantHaveCursor>,
+        budget: IdPageBudget,
+    ) -> Result<SyncPage<EventId, ParticipantHaveCursor>, LogError> {
+        if let Some(ParticipantHaveCursor::Pending(start)) = after {
+            if *start > view.pending.len() {
+                return Err(LogError::StaleCursor);
+            }
+            let end = start
+                .saturating_add(budget.ids.min(budget.examined))
+                .min(view.pending.len());
+            let result = SyncPage {
+                items: view.pending[*start..end].to_vec(),
+                examined: end - start,
+                next: (end < view.pending.len()).then_some(ParticipantHaveCursor::Pending(end)),
+            };
+            return Ok(result);
+        }
+        let retained_after = match after {
+            Some(ParticipantHaveCursor::Retained(cursor)) => Some(cursor),
+            None => None,
+            Some(ParticipantHaveCursor::Pending(_)) => unreachable!(),
+        };
+        let page = {
+            let preparation = view.preparation.lock().expect("view preparation lock");
+            if !preparation.ready() {
+                return Err(LogError::StaleCursor);
+            }
+            self.node
+                .log
+                .lock()
+                .expect("log lock")
+                .repository()?
+                .selected_have_page(
+                    preparation.selection()?,
+                    &view.repository,
+                    retained_after,
+                    budget,
+                )?
+        };
+        let next = page
+            .next
+            .map(ParticipantHaveCursor::Retained)
+            .or_else(|| (!view.pending.is_empty()).then_some(ParticipantHaveCursor::Pending(0)));
+        Ok(SyncPage {
+            items: page.items,
+            examined: page.examined,
+            next,
+        })
+    }
+
+    fn validated_inventory_page(
+        &self,
+        view: &ParticipantView,
+        after: Option<i64>,
+        budget: IdPageBudget,
+    ) -> Result<SyncPage<EventId, i64>, LogError> {
+        let preparation = view.preparation.lock().expect("view preparation lock");
+        let (ids, next, complete) = self
+            .node
+            .log
+            .lock()
+            .expect("log lock")
+            .repository()?
+            .selected_upload_id_rank_page(
+                preparation.selection()?,
+                &view.repository,
+                after.unwrap_or(-1),
+                i64::MAX as u64,
+                budget,
+                |_| {},
+            )?;
+        Ok(SyncPage {
+            items: ids,
+            next: (!complete).then_some(next),
+            examined: budget.examined,
+        })
+    }
+
     fn requested_prepare(
         &self,
         view: &ParticipantView,
@@ -345,7 +518,9 @@ impl GuardedSyncStore<'_> {
             .expect("view preparation lock")
             .ready()
         {
-            work = self.prepare_view_step(view, budget)?;
+            // The entry check covers this synchronous turn. The preparation
+            // helper still compares the observation and live policy after work.
+            work = self.prepare_validated_view_step(view, budget)?;
             if !work.ready {
                 return Ok((true, work));
             }
@@ -411,17 +586,113 @@ impl GuardedSyncStore<'_> {
             denied: self.denied,
         }
     }
+    fn checkout_custody_view(
+        &mut self,
+        conversation: &ConversationId,
+        mode: CustodyCheckout,
+    ) -> Result<Option<ParticipantView>, LogError> {
+        let retained = self.take_retained_selection(conversation);
+        #[cfg(test)]
+        if let Err(error) = &retained {
+            self.node.trace_account_client(&self.peer, || {
+                format!("history_checkout_failed error={error}")
+            });
+        }
+        let retained = match retained {
+            Ok(retained) => retained,
+            Err(LogError::StaleCursor) => {
+                self.node
+                    .observe_mailbox_work(query_reason::QUERY_VIEW_INVALID, None);
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        };
+        let Some(CheckedOutSelection { retained, exact }) = retained else {
+            self.node
+                .observe_mailbox_work(query_reason::QUERY_VIEW_ABSENT, None);
+            return Ok(None);
+        };
+        let RetainedSelection {
+            purpose,
+            denied,
+            inbound,
+            pull_only,
+            mut view,
+        } = retained;
+        if purpose != Purpose::Ordinary
+            || view.conversation != *conversation
+            || denied != self.denied
+            || inbound != self.inbound
+            || pull_only != self.pull_only
+            || self.node.runtime_work.is_closed()
+        {
+            self.node
+                .observe_mailbox_work(query_reason::QUERY_SCOPE_MISS, None);
+            return Ok(None);
+        }
+        let independent = mode == CustodyCheckout::RequireReady;
+        if independent
+            && !view
+                .preparation
+                .get_mut()
+                .expect("owned preparation")
+                .ready()
+        {
+            return Ok(None);
+        }
+        if independent || !view.continues_range() {
+            let current = match exact {
+                Some(stamp) => Some(stamp),
+                None => self.history_sync_stamp(conversation)?,
+            };
+            if current.is_none() || current.as_ref() != view.metadata_stamp.as_ref() {
+                self.node
+                    .observe_mailbox_work(query_reason::QUERY_STAMP_MISS, None);
+                return Ok(None);
+            }
+        }
+        match self.validate_view(&view) {
+            Ok(()) => {
+                // The first exact stamp was checked after activating the
+                // selection. Observe again after live validation to reject
+                // an append during that check, even for a valid finite cut.
+                if independent
+                    && self.history_sync_stamp(conversation)?.as_ref()
+                        != view.metadata_stamp.as_ref()
+                {
+                    self.node
+                        .observe_mailbox_work(query_reason::QUERY_STAMP_MISS, None);
+                    return Ok(None);
+                }
+                self.node
+                    .observe_mailbox_work(query_reason::QUERY_VIEW_REUSED, None);
+                #[cfg(test)]
+                self.node
+                    .trace_account_client(&self.peer, || "network_view_requalified".into());
+                Ok(Some(view))
+            }
+            Err(LogError::StaleCursor) => {
+                self.node
+                    .observe_mailbox_work(query_reason::QUERY_VIEW_INVALID, None);
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
+    }
     fn take_retained_selection(
         &mut self,
         conversation: &ConversationId,
-    ) -> Result<Option<RetainedSelection>, LogError> {
+    ) -> Result<Option<CheckedOutSelection>, LogError> {
         if !self.use_node_preparation {
             let mut value = self.custody_view.take();
             if let Some(retained) = &mut value {
                 retained.view.compaction_lease =
                     Some(self.node.acquire_profile_compaction_lease()?);
             }
-            return Ok(value);
+            return Ok(value.map(|retained| CheckedOutSelection {
+                retained,
+                exact: None,
+            }));
         }
         self.take_node_prepared_selection(conversation, Purpose::Ordinary)
     }
@@ -429,7 +700,7 @@ impl GuardedSyncStore<'_> {
         &self,
         conversation: &ConversationId,
         purpose: Purpose,
-    ) -> Result<Option<RetainedSelection>, LogError> {
+    ) -> Result<Option<CheckedOutSelection>, LogError> {
         if self.node.runtime_work.is_closed() {
             return Ok(None);
         }
@@ -443,16 +714,24 @@ impl GuardedSyncStore<'_> {
             .expect("prepared sync cache lock")
             .contains_scope(&scope)
         {
+            if purpose == Purpose::Ordinary {
+                activity(Activity::ViewNotCached);
+            }
             return Ok(None);
         }
         // Reacquire before observing the current cut or checking out an idle plan.
         let compaction_lease = (purpose != Purpose::History)
             .then(|| self.node.acquire_profile_compaction_lease())
             .transpose()?;
-        let stamp = match self.history_sync_stamp(conversation)? {
-            Some(stamp) => stamp,
-            None if purpose == Purpose::Ordinary => self.range_live_stamp(conversation)?,
-            None => return Ok(None),
+        // Ordinary checkout selects by scope. Only an exact-key lookup
+        // needs to observe the current binding before taking the candidate.
+        let stamp = if purpose == Purpose::Ordinary {
+            None
+        } else {
+            let Some(stamp) = self.history_sync_stamp(conversation)? else {
+                return Ok(None);
+            };
+            Some(stamp)
         };
         let (value, retired) = {
             let mut cache = self
@@ -463,10 +742,10 @@ impl GuardedSyncStore<'_> {
             if self.node.runtime_work.is_closed() {
                 return Ok(None);
             }
-            if purpose == Purpose::Ordinary {
-                (cache.take_candidate(&scope), Vec::new())
+            if let Some(stamp) = &stamp {
+                cache.take(&scope, stamp)
             } else {
-                cache.take(&scope, &stamp)
+                (cache.take_candidate(&scope), Vec::new())
             }
         };
         drop(retired);
@@ -490,40 +769,31 @@ impl GuardedSyncStore<'_> {
                         .as_mut()
                         .ok_or(LogError::StaleCursor)?,
                 )?;
-            // Ordered repair acknowledges a finite source prefix against this
-            // captured local root. Ordinary appends must not discard its cursor.
-            let ordered_active = value
-                .view
-                .range_checkpoint
-                .lock()
-                .expect("range checkpoint")
-                .as_ref()
-                .is_some_and(|checkpoint| checkpoint.ordered_cursor().is_some());
-            if ordered_active {
-                self.validate_view(&value.view)?;
-                return Ok(Some(value));
-            }
+            // A partial range never consumes the latest binding. Its
+            // caller checks the active view and live policy under the new
+            // lease before returning any progress, even after an append.
+            let unchecked = |retained| CheckedOutSelection {
+                retained,
+                exact: None,
+            };
+            let stamp = match stamp {
+                Some(stamp) => stamp,
+                None if value.view.continues_range() => return Ok(Some(unchecked(value))),
+                None => match self.history_sync_stamp(conversation)? {
+                    Some(stamp) if value.view.metadata_stamp.as_ref() == Some(&stamp) => {
+                        // Ordinary checkout observed this exact cut after activation.
+                        // Fallback stamps and resumed cuts still need a fresh check.
+                        return Ok(Some(CheckedOutSelection {
+                            retained: value,
+                            exact: Some(stamp),
+                        }));
+                    }
+                    Some(stamp) => stamp,
+                    None => self.range_live_stamp(conversation)?,
+                },
+            };
             if value.view.metadata_stamp.as_ref() != Some(&stamp) {
-                let (range_owner, was_ready) = {
-                    let preparation = value.view.preparation.lock().expect("preparation");
-                    (preparation.history_only(), preparation.was_ready())
-                };
-                let index_pending = value.view.range.lock().expect("range").snapshot().is_none()
-                    && value
-                        .view
-                        .range_receiver
-                        .lock()
-                        .expect("receiver")
-                        .snapshot()
-                        .is_none();
-                if range_owner
-                    && (!was_ready
-                        || (index_pending && !value.view.recent_ready.load(Ordering::Acquire)))
-                {
-                    self.validate_view(&value.view)?;
-                    return Ok(Some(value));
-                }
-
+                activity(Activity::ViewChanged);
                 let old_count = value
                     .view
                     .preparation
@@ -532,6 +802,7 @@ impl GuardedSyncStore<'_> {
                     .history_generation()
                     .map(|g| g.count);
                 let Some(old_count) = old_count else {
+                    activity(Activity::ViewIneligible);
                     return Ok(None);
                 };
                 let source_complete = value
@@ -569,6 +840,7 @@ impl GuardedSyncStore<'_> {
                         || receiver_complete
                         || value.view.recent_ready.load(Ordering::Acquire));
                 if !eligible {
+                    activity(Activity::ViewIneligible);
                     return Ok(None);
                 }
                 let old_have_end = value.view.repository.have_end_cursor();
@@ -584,8 +856,10 @@ impl GuardedSyncStore<'_> {
                     export_ready: Mutex::new(true),
                 };
                 if !self.resume_history_upload(&mut upload)? {
+                    activity(Activity::ViewResumeMiss);
                     return Ok(None);
                 }
+                activity(Activity::ViewResumed);
                 if source_complete {
                     upload
                         .view
@@ -623,7 +897,7 @@ impl GuardedSyncStore<'_> {
                 upload.view.metadata_stamp = Some(stamp);
                 value.view = upload.view;
             }
-            Ok(Some(value))
+            Ok(Some(unchecked(value)))
         } else {
             Ok(None)
         }
@@ -731,6 +1005,7 @@ impl GuardedSyncStore<'_> {
         if !*upload.export_ready.lock().expect("upload export lock") {
             return Err(LogError::StaleCursor);
         }
+        let mut ranks = Vec::new();
         let (ids, next_rank, complete) = {
             let preparation = upload
                 .view
@@ -753,10 +1028,12 @@ impl GuardedSyncStore<'_> {
                         .history_generation()
                         .map_or(0, |generation| generation.count),
                     budget,
+                    |rank| ranks.push(rank),
                 )?
         };
         self.validate_history_upload(upload)?;
         Ok(HistoryUploadIdPage {
+            ranks,
             ids,
             next_rank,
             complete,
@@ -843,7 +1120,7 @@ impl GuardedSyncStore<'_> {
     ) -> Result<HistoryUpload, LogError> {
         if !self.denied
             && self.pending_channels.is_empty()
-            && let Some(retained) =
+            && let Some(CheckedOutSelection { retained, .. }) =
                 self.take_node_prepared_selection(conversation, Purpose::History)?
         {
             let RetainedSelection {
@@ -944,6 +1221,7 @@ impl GuardedSyncStore<'_> {
         Ok(())
     }
 
+    #[track_caller]
     pub(in crate::node) fn validate_history_upload(
         &self,
         upload: &HistoryUpload,
@@ -955,31 +1233,46 @@ impl GuardedSyncStore<'_> {
         {
             return Err(LogError::StaleCursor);
         }
-        self.validate_view(&upload.view)?;
-        let captured = upload
-            .view
-            .preparation
-            .lock()
-            .expect("view preparation lock")
-            .history_generation();
-        if let Some(captured) = captured {
-            let current = self
-                .node
-                .log
-                .lock()
-                .expect("log lock")
-                .repository()?
-                .order_generation(
-                    &upload.view.conversation,
-                    crate::eventlog::repository::order::CausalOrder::Logical,
-                )?;
-            if !current.is_some_and(|current| {
-                current.job == captured.job && current.count >= captured.count
-            }) {
-                return Err(LogError::StaleCursor);
-            }
+        let generation = upload.history_generation();
+        self.validate_participant_view(&upload.view, generation)?;
+        // Never hold preparation across log or database acquisition. A concurrent
+        // replacement cannot inherit a check against the old order.
+        if upload.history_generation() != generation {
+            return Err(LogError::StaleCursor);
         }
         Ok(())
+    }
+
+    // Every caller validates this view in the same synchronous turn.
+    // Keep the post-step observation and live policy check here.
+    fn prepare_validated_view_step(
+        &self,
+        view: &ParticipantView,
+        budget: PreparationBudget,
+    ) -> Result<PreparationStep, LogError> {
+        // Keep the observation that was actually validated. Recapturing here
+        // could absorb an authority change between validation and preparation.
+        let before = view.observed.lock().expect("view observation lock").clone();
+        let (step, _phase) = {
+            let mut preparation = view.preparation.lock().expect("view preparation lock");
+            let step = preparation.step(self, view, budget);
+            (step, preparation.progress_phase())
+        };
+        #[cfg(test)]
+        if let Err(error) = &step {
+            self.node.trace_account_client(&self.peer, || {
+                format!("history_preparation_failed phase={_phase} error={error}")
+            });
+        }
+        let step = step?;
+        let after = self.network_observation(&view.conversation)?;
+        if !before.permits_preparation_progress(&after)
+            || !self.policy_unchanged(&view.conversation, &view.policy)
+        {
+            return Err(LogError::StaleCursor);
+        }
+        *view.observed.lock().expect("view observation lock") = after;
+        Ok(step)
     }
 
     pub(in crate::node) fn prepare_history_upload_step(
@@ -1000,7 +1293,9 @@ impl GuardedSyncStore<'_> {
             .lock()
             .expect("upload export lock");
         let mut step = if !ready {
-            let mut step = NetworkSyncStore::prepare_view_step(self, view, budget)?;
+            // validate_history_upload already checked the participant view
+            // and the captured logical order for this turn.
+            let mut step = self.prepare_validated_view_step(view, budget)?;
             // The outgoing parent closure is a separate bounded phase. Never
             // hand off partially computed sibling/share-off flags.
             step.ready = false;
@@ -1154,38 +1449,33 @@ impl GuardedSyncStore<'_> {
         })
     }
 
+    #[track_caller]
     pub(in crate::node) fn history_sync_stamp(
         &self,
         conversation: &ConversationId,
     ) -> Result<Option<HistorySyncStamp>, LogError> {
         use sha2::{Digest, Sha256};
+        #[cfg(test)]
+        HISTORY_STAMPS.set(HISTORY_STAMPS.get() + 1);
         let policy = self.network_policy(conversation)?;
-        let mut observation = self.network_observation(conversation)?;
-        if observation.controls.is_none() {
-            // Backfill belongs to bounded session preparation; a cold index
-            // never supplies evidence that policy history is unchanged.
+        let (mut observation, Some(binding)) =
+            self.observe_network_state(conversation, AuthorityRead::History(conversation))?
+        else {
+            // A cold control index cannot certify unchanged history.
             return Ok(None);
-        }
-        let binding = self
-            .node
-            .log
-            .lock()
-            .expect("log lock")
-            .repository()?
-            .history_sync_binding(conversation)?;
+        };
         // Ordinary appends in another conversation do not affect this source.
         // Global raw controls and unclassified destructive dependencies remain
         // exact fences; this scope's binding retains every physical rewrite.
         observation.source = 0;
-        let mut after = self.network_observation(conversation)?;
+        // Reacquire all owners independently. Only facts from the same
+        // observation share a connection guard, never the two observations.
+        let (mut after, Some(current_binding)) =
+            self.observe_network_state(conversation, AuthorityRead::History(conversation))?
+        else {
+            return Ok(None);
+        };
         after.source = 0;
-        let current_binding = self
-            .node
-            .log
-            .lock()
-            .expect("log lock")
-            .repository()?
-            .history_sync_binding(conversation)?;
         if observation != after
             || binding != current_binding
             || !self.policy_unchanged(conversation, &policy)
@@ -1265,7 +1555,98 @@ impl GuardedSyncStore<'_> {
             && self.node.network_assistance().sharers_only == policy.audience_scopes.is_some()
             && self.replica_paused(policy.audience_scopes.as_deref()) == policy.network_paused
     }
+    #[track_caller]
+    fn validate_participant_view(
+        &self,
+        view: &ParticipantView,
+        generation: Option<OrderGeneration>,
+    ) -> Result<(), LogError> {
+        #[cfg(test)]
+        VIEW_CHECKS.set(VIEW_CHECKS.get() + 1);
+        let (current, _) = self
+            .observe_network_state(
+                &view.conversation,
+                AuthorityRead::View(&view.repository, generation),
+            )
+            .inspect_err(|_error| {
+                self.node
+                    .observe_mailbox_work(query_reason::VIEW_REJECT_REPOSITORY, None);
+                #[cfg(test)]
+                self.node.trace_account_client(&self.peer, || {
+                    format!("history_view_failed stage=repository error={_error}")
+                });
+            })?;
+        // Recheck the live device and sharing policy after any wait for storage.
+        // No connection or log guard is held while consulting runtime owners.
+        if !self.policy_unchanged(&view.conversation, &view.policy) {
+            self.node
+                .observe_mailbox_work(query_reason::VIEW_REJECT_POLICY, None);
+            #[cfg(test)]
+            self.node
+                .trace_account_client(&self.peer, || "history_view_failed stage=policy".into());
+            return Err(LogError::StaleCursor);
+        }
+        let ready = view
+            .preparation
+            .lock()
+            .expect("view preparation lock")
+            .ready();
+        let mut observed = view.observed.lock().expect("view observation lock");
+        let unchanged = if ready {
+            // Ordinary appends preserve the finite cutoff. Raw control changes,
+            // including rejected controls, and all mutable policy owners do not.
+            let mut expected = observed.clone();
+            expected.source = current.source;
+            expected == current
+        } else {
+            observed.permits_preparation_progress(&current)
+        };
+        if !unchanged {
+            let changed = (
+                observed.destructive_policy != current.destructive_policy,
+                observed.roster != current.roster,
+                observed.proofs != current.proofs,
+                observed.file_scopes != current.file_scopes,
+                observed.controls != current.controls,
+                observed.delivery_controls != current.delivery_controls,
+                observed.established != current.established,
+            );
+            drop(observed);
+            for (different, reason) in [
+                (changed.0, query_reason::VIEW_CHANGED_DESTRUCTIVE),
+                (changed.1, query_reason::VIEW_CHANGED_ROSTER),
+                (changed.2, query_reason::VIEW_CHANGED_PROOFS),
+                (changed.3, query_reason::VIEW_CHANGED_FILES),
+                (changed.4, query_reason::VIEW_CHANGED_CONTROLS),
+                (changed.5, query_reason::VIEW_CHANGED_RECEIPTS),
+                (changed.6, query_reason::VIEW_CHANGED_MEMBERS),
+            ] {
+                if different {
+                    self.node.observe_mailbox_work(reason, None);
+                }
+            }
+            #[cfg(test)]
+            self.node.trace_account_client(&self.peer, || {
+                let preparation = view.preparation.lock().expect("preparation");
+                format!("history_view_failed stage=observation ready={ready} scope={} changed(destructive,roster,proofs,files,controls,receipts,established)={changed:?} phase={} generation={:?}", hex::encode(view.conversation.as_bytes()), preparation.progress_phase(), preparation.history_generation().map(|value| (value.source_revision, value.count)))
+            });
+            return Err(LogError::StaleCursor);
+        }
+        *observed = current;
+        Ok(())
+    }
+
     fn network_observation(&self, conversation: &ConversationId) -> Result<Observation, LogError> {
+        self.observe_network_state(conversation, AuthorityRead::Current)
+            .map(|(observation, _)| observation)
+    }
+
+    #[track_caller]
+    fn observe_network_state(
+        &self,
+        conversation: &ConversationId,
+        read: AuthorityRead<'_>,
+    ) -> Result<(Observation, Option<HistorySyncBinding>), LogError> {
         let established = self
             .node
             .channels
@@ -1285,16 +1666,21 @@ impl GuardedSyncStore<'_> {
                 }
                 hash.finalize().into()
             });
-        // Each statement releases its owner guard before acquiring the next.
-        // The before/after observations validate the projection; no combined
-        // owner-lock ordering or lock across repository work is required.
-        let (source, destructive_policy, controls) = self
+        // Capture the published handle and release files before log -> database.
+        // No file lock is acquired inside the shared revision read.
+        let book = self.node.files.lock().expect("files lock").clone();
+        let projection = self.node.privacy.projection_revision.load(Ordering::SeqCst);
+        let ((source, destructive_policy, controls), scopes, binding) = self
             .node
             .log
             .lock()
             .expect("log lock")
             .repository()?
-            .network_authority_revisions()?;
+            .network_authority_revisions_with(read, |database, c, committed| {
+                self.node
+                    .manifest_scopes
+                    .revisions_with_offers_on(&book, database, c, committed)
+            })?;
         let roster = self
             .node
             .roster
@@ -1324,10 +1710,7 @@ impl GuardedSyncStore<'_> {
             .lock()
             .expect("control ids lock")
             .revision();
-        let file_scopes = (
-            self.node.privacy.projection_revision.load(Ordering::SeqCst),
-            self.node.file_scope_revision()?,
-        );
+        let file_scopes = (projection, scopes);
         let controls = controls.map(|mut revisions| {
             for kind in [
                 EventKind::Message,
@@ -1342,16 +1725,19 @@ impl GuardedSyncStore<'_> {
             }
             revisions
         });
-        Ok(Observation {
-            source,
-            destructive_policy,
-            roster,
-            proofs,
-            delivery_controls,
-            file_scopes,
-            controls,
-            established,
-        })
+        Ok((
+            Observation {
+                source,
+                destructive_policy,
+                roster,
+                proofs,
+                delivery_controls,
+                file_scopes,
+                controls,
+                established,
+            },
+            binding,
+        ))
     }
 
     fn pull_comparison_scope(
@@ -1403,6 +1789,19 @@ impl GuardedSyncStore<'_> {
         ids
     }
 }
+#[cfg(test)]
+thread_local! {
+    static HISTORY_STAMPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static VIEW_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+impl GuardedSyncStore<'_> {
+    pub(in crate::node) fn qualification_counts(&self) -> (usize, usize) {
+        (HISTORY_STAMPS.get(), VIEW_CHECKS.get())
+    }
+}
+
 impl NetworkSyncStore for GuardedSyncStore<'_> {
     fn bind_session_peer(&mut self, peer: &PublicIdentity) {
         self.use_node_preparation = peer == &self.peer && !self.node.runtime_work.is_closed();
@@ -1583,89 +1982,13 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
         &mut self,
         conversation: &ConversationId,
     ) -> Result<Option<Self::View>, LogError> {
-        let retained = self.take_retained_selection(conversation);
-        #[cfg(test)]
-        if let Err(error) = &retained {
-            self.node.trace_account_client(&self.peer, || {
-                format!("history_checkout_failed error={error}")
-            });
-        }
-        let retained = match retained {
-            Ok(retained) => retained,
-            Err(LogError::StaleCursor) => {
-                self.node
-                    .observe_mailbox_work(query_reason::QUERY_VIEW_INVALID, None);
-                return Ok(None);
-            }
-            Err(error) => return Err(error),
-        };
-        let Some(retained) = retained else {
-            self.node
-                .observe_mailbox_work(query_reason::QUERY_VIEW_ABSENT, None);
-            return Ok(None);
-        };
-        let RetainedSelection {
-            purpose,
-            denied,
-            inbound,
-            pull_only,
-            view,
-        } = retained;
-        if purpose != Purpose::Ordinary
-            || view.conversation != *conversation
-            || denied != self.denied
-            || inbound != self.inbound
-            || pull_only != self.pull_only
-            || self.node.runtime_work.is_closed()
-        {
-            self.node
-                .observe_mailbox_work(query_reason::QUERY_SCOPE_MISS, None);
-            return Ok(None);
-        }
-        let current = self.history_sync_stamp(conversation)?;
-        let (range_owner, was_ready) = {
-            let preparation = view.preparation.lock().expect("preparation");
-            (preparation.history_only(), preparation.was_ready())
-        };
-        let ordered_active = view
-            .range_checkpoint
-            .lock()
-            .expect("range checkpoint")
-            .as_ref()
-            .is_some_and(|checkpoint| checkpoint.ordered_cursor().is_some());
-        let partial_range = ordered_active
-            || range_owner
-                && (!was_ready
-                    || (!view.recent_ready.load(Ordering::Acquire)
-                        && view.range.lock().expect("range").snapshot().is_none()
-                        && view
-                            .range_receiver
-                            .lock()
-                            .expect("receiver")
-                            .snapshot()
-                            .is_none()));
-        if !partial_range && (current.is_none() || current.as_ref() != view.metadata_stamp.as_ref())
-        {
-            self.node
-                .observe_mailbox_work(query_reason::QUERY_STAMP_MISS, None);
-            return Ok(None);
-        }
-        match self.validate_view(&view) {
-            Ok(()) => {
-                self.node
-                    .observe_mailbox_work(query_reason::QUERY_VIEW_REUSED, None);
-                #[cfg(test)]
-                self.node
-                    .trace_account_client(&self.peer, || "network_view_requalified".into());
-                Ok(Some(view))
-            }
-            Err(LogError::StaleCursor) => {
-                self.node
-                    .observe_mailbox_work(query_reason::QUERY_VIEW_INVALID, None);
-                Ok(None)
-            }
-            Err(error) => Err(error),
-        }
+        self.checkout_custody_view(conversation, CustodyCheckout::AllowContinuation)
+    }
+    fn take_ready_custody_view(
+        &mut self,
+        conversation: &ConversationId,
+    ) -> Result<Option<Self::View>, LogError> {
+        self.checkout_custody_view(conversation, CustodyCheckout::RequireReady)
     }
     fn range_reverse_required(&self) -> bool {
         !self.pull_only
@@ -1676,16 +1999,18 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
     ) -> Result<Option<Self::View>, LogError> {
         if self.use_node_preparation {
             match self.take_node_prepared_selection(conversation, Purpose::LegacyPreparation) {
-                Ok(Some(retained)) => match self.validate_view(&retained.view) {
-                    Ok(()) => {
-                        let current = self.history_sync_stamp(conversation)?;
-                        if current.is_some() && current == retained.view.metadata_stamp {
-                            return Ok(Some(retained.view));
+                Ok(Some(CheckedOutSelection { retained, .. })) => {
+                    match self.validate_view(&retained.view) {
+                        Ok(()) => {
+                            let current = self.history_sync_stamp(conversation)?;
+                            if current.is_some() && current == retained.view.metadata_stamp {
+                                return Ok(Some(retained.view));
+                            }
                         }
+                        Err(LogError::StaleCursor) => {}
+                        Err(error) => return Err(error),
                     }
-                    Err(LogError::StaleCursor) => {}
-                    Err(error) => return Err(error),
-                },
+                }
                 Ok(None) | Err(LogError::StaleCursor) => {}
                 Err(error) => return Err(error),
             }
@@ -1771,103 +2096,10 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
         budget: PreparationBudget,
     ) -> Result<PreparationStep, LogError> {
         self.validate_view(view)?;
-        // Keep the observation that was actually validated. Recapturing here
-        // could absorb an authority change between validation and preparation.
-        let before = view.observed.lock().expect("view observation lock").clone();
-        let (step, _phase) = {
-            let mut preparation = view.preparation.lock().expect("view preparation lock");
-            let step = preparation.step(self, view, budget);
-            (step, preparation.progress_phase())
-        };
-        #[cfg(test)]
-        if let Err(error) = &step {
-            self.node.trace_account_client(&self.peer, || {
-                format!("history_preparation_failed phase={_phase} error={error}")
-            });
-        }
-        let step = step?;
-        let after = self.network_observation(&view.conversation)?;
-        if !before.permits_preparation_progress(&after)
-            || !self.policy_unchanged(&view.conversation, &view.policy)
-        {
-            return Err(LogError::StaleCursor);
-        }
-        *view.observed.lock().expect("view observation lock") = after;
-        Ok(step)
+        self.prepare_validated_view_step(view, budget)
     }
     fn validate_view(&self, view: &Self::View) -> Result<(), LogError> {
-        let binding = NetworkSyncStore::validate_view(
-            self.node.log.lock().expect("log lock").repository()?,
-            &view.repository,
-        );
-        #[cfg(test)]
-        if let Err(error) = &binding {
-            self.node.trace_account_client(&self.peer, || {
-                format!("history_view_failed stage=repository error={error}")
-            });
-        }
-        if binding.is_err() {
-            self.node
-                .observe_mailbox_work(query_reason::VIEW_REJECT_REPOSITORY, None);
-        }
-        binding?;
-        if !self.policy_unchanged(&view.conversation, &view.policy) {
-            self.node
-                .observe_mailbox_work(query_reason::VIEW_REJECT_POLICY, None);
-            #[cfg(test)]
-            self.node
-                .trace_account_client(&self.peer, || "history_view_failed stage=policy".into());
-            return Err(LogError::StaleCursor);
-        }
-        let current = self.network_observation(&view.conversation)?;
-        let ready = view
-            .preparation
-            .lock()
-            .expect("view preparation lock")
-            .ready();
-        let mut observed = view.observed.lock().expect("view observation lock");
-        let unchanged = if ready {
-            // Ordinary appends preserve the finite cutoff. Raw control changes,
-            // including rejected controls, and all mutable policy owners do not.
-            let mut expected = observed.clone();
-            expected.source = current.source;
-            expected == current
-        } else {
-            observed.permits_preparation_progress(&current)
-        };
-        if !unchanged {
-            let changed = (
-                observed.destructive_policy != current.destructive_policy,
-                observed.roster != current.roster,
-                observed.proofs != current.proofs,
-                observed.file_scopes != current.file_scopes,
-                observed.controls != current.controls,
-                observed.delivery_controls != current.delivery_controls,
-                observed.established != current.established,
-            );
-            drop(observed);
-            for (different, reason) in [
-                (changed.0, query_reason::VIEW_CHANGED_DESTRUCTIVE),
-                (changed.1, query_reason::VIEW_CHANGED_ROSTER),
-                (changed.2, query_reason::VIEW_CHANGED_PROOFS),
-                (changed.3, query_reason::VIEW_CHANGED_FILES),
-                (changed.4, query_reason::VIEW_CHANGED_CONTROLS),
-                (changed.5, query_reason::VIEW_CHANGED_RECEIPTS),
-                (changed.6, query_reason::VIEW_CHANGED_MEMBERS),
-            ] {
-                if different {
-                    self.node.observe_mailbox_work(reason, None);
-                }
-            }
-            #[cfg(test)]
-            self.node.trace_account_client(&self.peer, || {
-                let preparation = view.preparation.lock().expect("preparation");
-                format!("history_view_failed stage=observation ready={ready} scope={} changed(destructive,roster,proofs,files,controls,receipts,established)={changed:?} phase={} generation={:?}", hex::encode(view.conversation.as_bytes()), preparation.progress_phase(), preparation.history_generation().map(|value| (value.source_revision, value.count)))
-            });
-            return Err(LogError::StaleCursor);
-        }
-        *observed = current;
-        Ok(())
+        self.validate_participant_view(view, None)
     }
     fn supports_file_chunk_scope(&self, file: &ConversationId) -> Result<bool, LogError> {
         self.node.has_file_scope(*file)
@@ -1884,10 +2116,7 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
         if !self.node.has_file_scope(view.conversation)? {
             return Ok(None);
         }
-        let end = start
-            .checked_add(count)
-            .ok_or(LogError::InvalidPageBudget)?;
-        if !(1..=32).contains(&count) {
+        if !(1..=32).contains(&count) || start.checked_add(count).is_none() {
             return Err(LogError::InvalidPageBudget);
         }
         let available = {
@@ -1898,18 +2127,17 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
             }
             let log = self.node.log.lock().expect("log lock");
             let repository = log.repository()?;
-            (start..end)
-                .map(|index| {
-                    repository
-                        .selected_file_chunk_header(
-                            preparation.selection()?,
-                            &view.repository,
-                            author,
-                            index,
-                        )
-                        .map(|header| header.is_some())
-                })
-                .collect::<Result<Vec<_>, _>>()?
+            repository
+                .selected_file_chunk_headers(
+                    preparation.selection()?,
+                    &view.repository,
+                    author,
+                    start,
+                    count,
+                )?
+                .into_iter()
+                .map(|header| header.is_some())
+                .collect()
         };
         self.validate_view(view)?;
         Ok(Some(available))
@@ -2027,53 +2255,9 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
     ) -> Result<SyncPage<EventId, ParticipantHaveCursor>, LogError> {
         budget.validate()?;
         self.validate_view(view)?;
-        if let Some(ParticipantHaveCursor::Pending(start)) = after {
-            if *start > view.pending.len() {
-                return Err(LogError::StaleCursor);
-            }
-            let end = start
-                .saturating_add(budget.ids.min(budget.examined))
-                .min(view.pending.len());
-            let result = SyncPage {
-                items: view.pending[*start..end].to_vec(),
-                examined: end - start,
-                next: (end < view.pending.len()).then_some(ParticipantHaveCursor::Pending(end)),
-            };
-            self.validate_view(view)?;
-            return Ok(result);
-        }
-        let retained_after = match after {
-            Some(ParticipantHaveCursor::Retained(cursor)) => Some(cursor),
-            None => None,
-            Some(ParticipantHaveCursor::Pending(_)) => unreachable!(),
-        };
-        let page = {
-            let preparation = view.preparation.lock().expect("view preparation lock");
-            if !preparation.ready() {
-                return Err(LogError::StaleCursor);
-            }
-            self.node
-                .log
-                .lock()
-                .expect("log lock")
-                .repository()?
-                .selected_have_page(
-                    preparation.selection()?,
-                    &view.repository,
-                    retained_after,
-                    budget,
-                )?
-        };
-        let next = page
-            .next
-            .map(ParticipantHaveCursor::Retained)
-            .or_else(|| (!view.pending.is_empty()).then_some(ParticipantHaveCursor::Pending(0)));
+        let page = self.validated_have_page(view, after, budget)?;
         self.validate_view(view)?;
-        Ok(SyncPage {
-            items: page.items,
-            examined: page.examined,
-            next,
-        })
+        Ok(page)
     }
     fn reusable_export(
         &self,
@@ -2185,7 +2369,7 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
         anchors: &[EventId],
         budget: ExportPageBudget,
     ) -> Result<Option<(Vec<Event>, i64, bool)>, LogError> {
-        self.validate_view(view)?;
+        // requested_prepare validates even a fully prepared selection.
         let (supported, work) = self.requested_prepare(view, PreparationBudget::default())?;
         if !supported || !work.ready {
             return Ok(None);
@@ -2291,27 +2475,9 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
         if !work.ready {
             return Ok(None);
         }
-        let preparation = view.preparation.lock().expect("view preparation lock");
-        let (ids, next, complete) = self
-            .node
-            .log
-            .lock()
-            .expect("log lock")
-            .repository()?
-            .selected_upload_id_rank_page(
-                preparation.selection()?,
-                &view.repository,
-                after.unwrap_or(-1),
-                i64::MAX as u64,
-                budget,
-            )?;
-        drop(preparation);
+        let page = self.validated_inventory_page(view, after, budget)?;
         self.validate_view(view)?;
-        Ok(Some(SyncPage {
-            items: ids,
-            next: (!complete).then_some(next),
-            examined: budget.examined,
-        }))
+        Ok(Some(page))
     }
     fn recent_page(
         &self,
@@ -2355,8 +2521,7 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
             4
         };
         let result = range.advance_with_page_limit(None, pages, |cursor, budget| {
-            self.requested_inventory_page(view, cursor.copied(), budget)?
-                .ok_or(LogError::StaleCursor)
+            self.validated_inventory_page(view, cursor.copied(), budget)
         });
         drop(range);
         let result = match result {
@@ -2397,14 +2562,36 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
             .expect("view preparation lock")
             .ready()
         {
-            let step = self.prepare_view_step(view, PreparationBudget::default())?;
+            // The receiver already validated before checking its snapshot.
+            let step = self.prepare_validated_view_step(view, PreparationBudget::default())?;
             charged = step.rows != 0 || step.edges != 0 || step.bytes != 0;
             if !step.ready {
                 return Ok(RangeReceiverProgress::More);
             }
         }
-        let _expected = self.metadata(view)?.count;
+        let selected = self.metadata(view)?.count;
+        // Outgoing IDs are unique members of this exact selection. With no
+        // staged invitations, covering every selected row proves equality
+        // with have_page. The converse cannot authorize an export.
+        let source = if view.pending.is_empty() && selected != 0 {
+            view.range.lock().expect("range build").snapshot()
+        } else {
+            None
+        };
         let mut build = view.range_receiver.lock().expect("receiver range build");
+        if let Some(source) = source {
+            let selection = view
+                .preparation
+                .lock()
+                .expect("preparation")
+                .selection()?
+                .runtime_id();
+            if let Some(snapshot) = build.borrow_complete_source(source, selection, selected)? {
+                drop(build);
+                self.validate_view(view)?;
+                return Ok(RangeReceiverProgress::Ready(snapshot));
+            }
+        }
         build.bind_sql(
             view.preparation
                 .lock()
@@ -2414,7 +2601,7 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
         )?;
         let progress =
             build.advance_with_page_limit(None, if charged { 3 } else { 4 }, |cursor, budget| {
-                self.have_page(view, cursor, budget)
+                self.validated_have_page(view, cursor, budget)
             });
         if progress
             .as_ref()
@@ -2807,7 +2994,58 @@ mod tests {
                 RangeProgress::Unsupported => panic!("group must support ranges"),
             }
         }
+        let assert_borrowed = |store: &GuardedSyncStore<'_>, view: &ParticipantView| {
+            use crate::eventlog::sync::range::RangeReceiverProgress;
+            let source = view.range.lock().unwrap().snapshot().unwrap();
+            let RangeReceiverProgress::Ready(receiver) =
+                store.range_receiver_prepare(view).unwrap()
+            else {
+                panic!("a complete outgoing set must avoid rebuilding the same receiver tree");
+            };
+            assert_ne!(receiver.token(), source.token());
+            assert!(std::ptr::addr_eq(receiver.index(), source.index()));
+            let selection = view
+                .preparation
+                .lock()
+                .unwrap()
+                .selection()
+                .unwrap()
+                .runtime_id();
+            let build = view.range_receiver.lock().unwrap();
+            assert!(build.snapshot().is_none());
+            let n = source.index().revision();
+            assert!(
+                build
+                    .borrow_complete_source(source.clone(), selection, n + 1)
+                    .unwrap()
+                    .is_none()
+            );
+            let mut other = selection;
+            other[0] ^= 1;
+            assert!(
+                build
+                    .borrow_complete_source(source, other, n)
+                    .unwrap()
+                    .is_none()
+            );
+            receiver.token()
+        };
+        let before = assert_borrowed(&store, &view);
         assert!(count >= 128);
+        assert!(store.retain_custody_view(view).unwrap().is_none());
+        let (stamps, checks) = store.qualification_counts();
+        let view = store.take_custody_view(&channel).unwrap().unwrap();
+        let (now, validated) = store.qualification_counts();
+        assert_eq!((now - stamps, validated - checks), (1, 1));
+        assert_eq!(assert_borrowed(&store, &view), before);
+        assert!(store.retain_custody_view(view).unwrap().is_none());
+        // Independent requests can reuse a completed node-owned cut, but
+        // require a second exact observation after the participant check.
+        let (stamps, checks) = store.qualification_counts();
+        let view = store.take_ready_custody_view(&channel).unwrap().unwrap();
+        let (now, validated) = store.qualification_counts();
+        assert_eq!((now - stamps, validated - checks), (2, 1));
+        assert_eq!(assert_borrowed(&store, &view), before);
         assert!(store.retain_custody_view(view).unwrap().is_none());
         node.append_event(channel, EventKind::Message, vec![8])
             .unwrap();
@@ -2826,7 +3064,30 @@ mod tests {
                 RangeProgress::Unsupported => panic!("append changed capability"),
             }
         }
+        assert_ne!(before, assert_borrowed(&store, &view));
         assert_eq!(final_count, Some(count + 1));
+
+        // An invitation outside the outgoing selection needs a separate
+        // receiver tree, even when every committed row was exportable.
+        use crate::eventlog::sync::range::RangeReceiverProgress;
+        let mut view = view;
+        let invitation = EventId::new([222; 32]);
+        view.pending.push(invitation);
+        assert!(matches!(
+            store.range_receiver_prepare(&view).unwrap(),
+            RangeReceiverProgress::More
+        ));
+        for _ in 0..32 {
+            if let RangeReceiverProgress::Ready(receiver) =
+                store.range_receiver_prepare(&view).unwrap()
+            {
+                assert!(receiver.index().contains(invitation.as_bytes()).unwrap());
+                let source = view.range.lock().unwrap().snapshot().unwrap();
+                assert!(!source.index().contains(invitation.as_bytes()).unwrap());
+                return;
+            }
+        }
+        panic!("receiver did not finish the pending page");
     }
 
     #[tokio::test]
@@ -2901,6 +3162,7 @@ mod tests {
     #[tokio::test]
     async fn range_partial_preparation_survives_reconnection() {
         use crate::eventlog::sync::range::RangeProgress;
+        use crate::storage::database::observations::READ_GUARDS;
         let directory = tempfile::tempdir().unwrap();
         let peer = DeviceIdentity::generate();
         let proof = Announce::new_with_account(&peer, &Account::generate(), "Peer", 9);
@@ -2920,20 +3182,49 @@ mod tests {
         }
         node.await_channel_metadata(channel).await.unwrap();
         let mut ready = false;
+        let mut revoked = false;
         let mut resumed = false;
         for _ in 0..10000 {
             let owner = node.sync_store(&peer.public());
             let mut store = owner.lock().unwrap();
             store.bind_session_peer(&peer.public());
+            HISTORY_STAMPS.set(0);
+            let guards = READ_GUARDS.get();
+            let checks = VIEW_CHECKS.get();
             let view = match store.take_custody_view(&channel).unwrap() {
                 Some(view) => {
+                    assert_eq!(
+                        (
+                            HISTORY_STAMPS.get(),
+                            VIEW_CHECKS.get() - checks,
+                            READ_GUARDS.get() - guards
+                        ),
+                        (0, 1, 2),
+                        "partial checkout needs selection activation and live authority only"
+                    );
+                    if !revoked {
+                        assert!(store.retain_range_view(view).unwrap().is_none());
+                        node.privacy.generation.fetch_add(1, Ordering::SeqCst);
+                        assert!(
+                            store.take_custody_view(&channel).unwrap().is_none(),
+                            "changing privacy while parked must invalidate the partial view"
+                        );
+                        revoked = true;
+                        continue;
+                    }
                     resumed = true;
                     view
                 }
                 None => store.open_view(&channel).unwrap(),
             };
             let result = store.range_prepare(&view).unwrap();
+            HISTORY_STAMPS.set(0);
             store.retain_range_view(view).unwrap();
+            assert_eq!(
+                HISTORY_STAMPS.get(),
+                0,
+                "parking must not read a discarded history stamp"
+            );
             if matches!(result, RangeProgress::Ready { .. }) {
                 ready = true;
                 break;
@@ -4654,7 +4945,7 @@ mod tests {
 
     #[tokio::test]
     async fn participant_network_file_scope_revisions_follow_each_owner_and_reject_stale_account() {
-        let (_directory, node, _, _, _, _) = dependent_file_authorization_fixture().await;
+        let (_directory, node, peer, _, parent, _) = dependent_file_authorization_fixture().await;
         let database = node.storage.database();
         database
             .transaction(|c| {
@@ -4663,26 +4954,68 @@ mod tests {
             })
             .unwrap();
         let initial = node.file_scope_revision().unwrap();
+        let owner = node.sync_store(&peer.public());
+        let observe = || {
+            owner
+                .lock()
+                .unwrap()
+                .network_observation(&parent)
+                .map(|o| o.file_scopes.1)
+        };
+        assert_eq!(observe().unwrap(), initial);
         use crate::node::filebook::scopes::FILE_SCOPE_REVISIONS_SQL;
+        use crate::storage::profile::participant::event_ownership::CHECK_EVENT_OWNER_SQL;
+        use rusqlite::StatementStatus::{RePrepare, VmStep};
+        let queries = [CHECK_EVENT_OWNER_SQL, FILE_SCOPE_REVISIONS_SQL];
         database
             .read(|c| {
-                c.prepare_cached(FILE_SCOPE_REVISIONS_SQL)?
-                    .reset_status(rusqlite::StatementStatus::RePrepare);
+                for sql in queries {
+                    let query = c.prepare_cached(sql)?;
+                    query.reset_status(RePrepare);
+                    query.reset_status(VmStep);
+                }
+                Ok(())
+            })
+            .unwrap();
+        for _ in 0..32 {
+            assert_eq!(observe().unwrap(), initial);
+            assert_eq!(node.file_scope_revision().unwrap(), initial);
+        }
+        database
+            .read(|c| {
+                for sql in queries {
+                    let query = c.prepare_cached(sql)?;
+                    assert_eq!(query.get_status(RePrepare), 0);
+                    assert_eq!(
+                        query.get_status(VmStep),
+                        0,
+                        "unchanged history probes repeated {sql}"
+                    );
+                }
+                Ok(())
+            })
+            .unwrap();
+        // A warmed pair must not mask a missing owner table. Restoration
+        // allows recovery without reopening the node or trusting an error.
+        database
+            .transaction(|c| {
+                c.execute_batch(
+                    "ALTER TABLE sent_file_scope_revision RENAME TO unavailable_revision",
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(node.file_scope_revision().is_err());
+        assert!(observe().is_err());
+        database
+            .transaction(|c| {
+                c.execute_batch(
+                    "ALTER TABLE unavailable_revision RENAME TO sent_file_scope_revision",
+                )?;
                 Ok(())
             })
             .unwrap();
         assert_eq!(node.file_scope_revision().unwrap(), initial);
-        database
-            .read(|c| {
-                assert_eq!(
-                    c.prepare_cached(FILE_SCOPE_REVISIONS_SQL)?
-                        .get_status(rusqlite::StatementStatus::RePrepare),
-                    0,
-                    "unchanged file authorization must reuse the compiled revision lookup"
-                );
-                Ok(())
-            })
-            .unwrap();
         let account = node.account.public().ed25519_pub;
         node.storage
             .database()
@@ -4713,6 +5046,7 @@ mod tests {
             c.execute("UPDATE participant_event_ownership SET generation=generation+1 WHERE singleton=1", [])?;
             Ok(())
         }).unwrap();
+        assert!(matches!(observe(), Err(LogError::StaleCursor)));
         assert!(matches!(
             node.file_scope_revision(),
             Err(LogError::StaleCursor)

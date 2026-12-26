@@ -95,6 +95,20 @@ for (const viewport of [
   test(`delivery details preserve keyboard focus and fit ${viewport.width}x${viewport.height}`, async ({
     page,
   }, testInfo) => {
+    const holdDiagnostics = viewport.width === 1280;
+    let release!: () => void;
+    if (holdDiagnostics) {
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await page.route(
+        "**/src/features/chat/DiagnosticsDialog.tsx*",
+        async (route) => {
+          await held;
+          await route.continue();
+        },
+      );
+    }
     await page.setViewportSize(viewport);
     await seedThemeBeforeLoad(page, viewport.theme);
     await enterChat(page);
@@ -149,26 +163,37 @@ for (const viewport of [
       ),
     ).toBe(true);
     expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(viewport.width);
-    const layout = await details.evaluate((element) => ({
-      scrollWidth: element.scrollWidth,
-      clientWidth: element.clientWidth,
-      width: element.getBoundingClientRect().width,
-      overflowingChildren: Array.from(element.querySelectorAll("*"))
-        .filter((child) => child.scrollWidth > child.clientWidth)
+    const layout = await details.evaluate((element) => {
+      const bounds = element.getBoundingClientRect();
+      const overflowingChildren = Array.from(element.querySelectorAll("*"))
+        .filter((child) => {
+          // Inline boxes have no clientWidth. Firefox still reports their
+          // scrollWidth, so check each line fragment against the disclosure.
+          if (getComputedStyle(child).display === "inline") {
+            return Array.from(child.getClientRects()).some(
+              (rect) =>
+                rect.left < bounds.left - 0.01 ||
+                rect.right > bounds.right + 0.01,
+            );
+          }
+          return child.scrollWidth > child.clientWidth;
+        })
         .map((child) => ({
           tag: child.tagName,
-          left:
-            child.getBoundingClientRect().left -
-            element.getBoundingClientRect().left,
-          right:
-            child.getBoundingClientRect().right -
-            element.getBoundingClientRect().left,
+          left: child.getBoundingClientRect().left - bounds.left,
+          right: child.getBoundingClientRect().right - bounds.left,
           classes: child.getAttribute("class"),
           scrollWidth: child.scrollWidth,
           clientWidth: child.clientWidth,
           width: child.getBoundingClientRect().width,
-        })),
-    }));
+        }));
+      return {
+        scrollWidth: element.scrollWidth,
+        clientWidth: element.clientWidth,
+        width: bounds.width,
+        overflowingChildren,
+      };
+    });
     expect(layout.scrollWidth, JSON.stringify(layout)).toBeLessThanOrEqual(
       layout.clientWidth,
     );
@@ -212,7 +237,24 @@ for (const viewport of [
     await details
       .getByRole("button", { name: "Open connection diagnostics" })
       .click();
-    const diagnostics = page.getByRole("dialog");
+    if (holdDiagnostics) {
+      try {
+        const loading = page.getByRole("dialog");
+        await expect(
+          loading.getByRole("button", { name: "Cancel" }),
+        ).toBeVisible();
+        await loading.press("Escape");
+        await expect(loading).toBeHidden();
+        await expect(trigger).toBeFocused();
+      } finally {
+        release();
+      }
+      await trigger.press("Enter");
+      await details
+        .getByRole("button", { name: "Open connection diagnostics" })
+        .click();
+    }
+    const diagnostics = page.getByTestId("diagnostics-dialog");
     await expect(diagnostics).toBeVisible();
     await diagnostics.press("Escape");
     await expect(diagnostics).toBeHidden();

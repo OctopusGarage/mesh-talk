@@ -641,6 +641,24 @@ class ReleaseAssetsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "(updater|delta).*match"):
             self.verify()
 
+    def test_extended_catalog_requires_the_same_two_legacy_bases(self):
+        catalog = self.add_delta_assets()
+        path = next(self.root.glob("*.delta.json"))
+        extended = path.with_name(path.name.replace(".delta.json", ".delta-extended.json"))
+        for tag in ("v0.1.3", "v0.1.2"):
+            base = json.loads(json.dumps(catalog["bases"][0]))
+            base["tag"] = tag
+            base["patch"]["name"] = base["patch"]["name"].replace("v0.1.4", tag)
+            (self.root / base["patch"]["name"]).write_bytes(b"patch")
+            catalog["bases"].append(base)
+        extended.write_text(json.dumps(catalog))
+        (self.root / (extended.name + ".sig")).write_bytes(b"signature")
+        from verify_assets import delta_asset_set
+        with self.assertRaisesRegex(ValueError, "inconsistent delta catalogs"):
+            delta_asset_set(self.root, "v0.1.5", "macos_arm64")
+        path.write_text(json.dumps({**catalog, "bases": catalog["bases"][:2]}))
+        self.assertIn(extended.name, delta_asset_set(self.root, "v0.1.5", "macos_arm64"))
+
     def test_optional_delta_set_rejects_partial_extra_and_identity_contradictions(self):
         self.add_delta_assets()
         raw_sig = next(self.root.glob("mesh-talk-update-raw_*.sig"))

@@ -2,6 +2,42 @@
 //! budget; current policy state belongs to the caller, selected identities here.
 use super::*;
 
+// Fixed-key lookups bind typed expressions so STAT4 can reuse the plan
+// across ranks and edges. Keep the indexed columns bare and policy live.
+macro_rules! parents {
+    ($table:literal) => {concat!(
+        "SELECT p.parent,EXISTS(SELECT 1 FROM participant_work.", $table,
+        " a WHERE a.view=CAST(?3 AS BLOB) AND a.id=p.parent) FROM retained_event_parents p ",
+        "WHERE p.domain=CAST(?1 AS BLOB) AND p.child=CAST(?2 AS BLOB) AND p.parent>COALESCE(CAST(?4 AS BLOB),x'') ORDER BY p.parent LIMIT CAST(?5 AS INTEGER)"
+    )};
+}
+fn parents_sql(receipts_only: bool) -> &'static str {
+    if receipts_only {
+        parents!("participant_sync_receipts")
+    } else {
+        parents!("participant_sync_rows")
+    }
+}
+
+const RETAINED_BEFORE_CUTOFF: &str =
+    "SELECT EXISTS(SELECT 1 FROM retained_events WHERE domain=CAST(?1 AS BLOB)
+     AND conversation=CAST(?2 AS BLOB) AND id=CAST(?3 AS BLOB)
+     AND commit_ordinal<CAST(?4 AS INTEGER))";
+
+static RANK_HEADER_SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    let columns = HEADER_COLUMNS
+        .split(',')
+        .map(|name| format!("e.{name}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(
+        "SELECT {columns},e.commit_ordinal,r.rank FROM event_order_rows r LEFT JOIN retained_events e ON e.domain=CAST(?1 AS BLOB) AND e.id=r.id WHERE r.job=CAST(?2 AS BLOB) AND r.rank>=CAST(?3 AS INTEGER) AND r.rank<=CAST(?4 AS INTEGER) ORDER BY r.rank"
+    )
+});
+
+pub(crate) const MAX_RANK_RUN: usize = 32;
+pub(crate) const MAX_MESSAGE_RUN: usize = 16;
+
 pub(crate) struct SelectionRow {
     pub header: EventHeader,
     pub rank: i64,
@@ -31,7 +67,7 @@ impl EventRepository {
         if pending
             && self.database.selection_work_transaction(|c| {
                 cleanup_pending_on(c, self.domain, self.selection_owner, rows)
-            })?
+            })? != Cleanup::Idle
         {
             return Ok(None);
         }
@@ -87,21 +123,61 @@ impl EventRepository {
     ) -> Result<ParentStep, LogError> {
         let limit = crate::eventlog::sync::network::scan_limit(edges)?;
         self.database.read(|c| {
-            self.require_selection_on(c, selection)?;
-            self.validate_network_on(c, view)?;
-            let table=if receipts_only {"participant_work.participant_sync_receipts"} else {"participant_work.participant_sync_rows"};
-            let mut stmt=c.prepare(&format!("SELECT p.parent,EXISTS(SELECT 1 FROM {table} a WHERE a.view=?3 AND a.id=p.parent) FROM retained_event_parents p WHERE p.domain=?1 AND p.child=?2 AND p.parent>COALESCE(?4,x'') ORDER BY p.parent LIMIT ?5"))?;
-            let mut rows=stmt.query(params![self.domain.0.as_slice(),event.as_bytes().as_slice(),selection.id.as_slice(),after.map(|id|*id.as_bytes()),limit])?;
-            let mut result=ParentStep { closed:true, ..Default::default() };
-            while let Some(row)=rows.next()? {
-                if result.examined == edges { return Ok(result); }
-                result.after=Some(EventId::new(blob(row,0)?));
-                result.examined+=1;
-                if !row.get::<_,bool>(1)? && !pending.iter().any(|accepted| accepted.header.id == result.after.expect("examined parent") && (!receipts_only || accepted.receipt)) {result.closed=false; result.complete=true;return Ok(result);}
-            }
-            result.complete=true;
-            Ok(result)
+            self.validate_committed_view_on(c, view, None)?;
+            self.selection_parents_on(
+                c,
+                selection,
+                event,
+                after,
+                (receipts_only, pending),
+                (edges, limit),
+            )
         })
+    }
+
+    fn selection_parents_on(
+        &self,
+        c: &Connection,
+        selection: &Selection,
+        event: EventId,
+        after: Option<EventId>,
+        (receipts_only, pending): (bool, &[SelectionRow]),
+        (edges, limit): (usize, i64),
+    ) -> Result<ParentStep, LogError> {
+        self.require_selection_on(c, selection)?;
+        // Cache only the two statement shapes. Each execution checks
+        // this view and the current transaction's selected parents.
+        let mut stmt = c.prepare_cached(parents_sql(receipts_only))?;
+        let mut rows = stmt.query(params![
+            self.domain.0.as_slice(),
+            event.as_bytes().as_slice(),
+            selection.id.as_slice(),
+            after.map(|id| *id.as_bytes()),
+            limit
+        ])?;
+        let mut result = ParentStep {
+            closed: true,
+            ..Default::default()
+        };
+        while let Some(row) = rows.next()? {
+            if result.examined == edges {
+                return Ok(result);
+            }
+            result.after = Some(EventId::new(blob(row, 0)?));
+            result.examined += 1;
+            if !row.get::<_, bool>(1)?
+                && !pending.iter().any(|accepted| {
+                    accepted.header.id == result.after.expect("examined parent")
+                        && (!receipts_only || accepted.receipt)
+                })
+            {
+                result.closed = false;
+                result.complete = true;
+                return Ok(result);
+            }
+        }
+        result.complete = true;
+        Ok(result)
     }
     pub(crate) fn selected_ids_page(
         &self,
@@ -129,6 +205,7 @@ pub(crate) struct AncestryProgress {
     pub parent_after: Option<EventId>,
 }
 impl EventRepository {
+    #[cfg(test)]
     pub(crate) fn selection_rank_header(
         &self,
         view: &NetworkView,
@@ -136,45 +213,204 @@ impl EventRepository {
         rank: i64,
         require_finite_prefix: bool,
     ) -> Result<Option<EventHeader>, LogError> {
+        Ok(self
+            .selection_rank_run(view, job, rank, 1, require_finite_prefix, |_| false)?
+            .1)
+    }
+
+    /// Consume a bounded run of raw headers. The visitor may only classify
+    /// immutable fields and collect headers. Keep policy and storage calls
+    /// outside the guard. Return the count and first unconsumed header.
+    pub(crate) fn selection_rank_run(
+        &self,
+        view: &NetworkView,
+        job: [u8; 16],
+        start: i64,
+        limit: usize,
+        require_finite_prefix: bool,
+        consume: impl FnMut(EventHeader) -> bool,
+    ) -> Result<(usize, Option<EventHeader>), LogError> {
         self.database.read(|c| {
-            self.validate_network_on(c,view)?;
-            self.require_selection_order_on(c,view,job)?;
-            // This is a cache of raw headers only. Every caller first checks the
-            // live network view and order job, including retirement and capability.
-            const SLOTS: usize = 256;
-            let slot = (rank as usize ^ usize::from(job[0])) % SLOTS;
-            let epoch = self.database.source_epoch();
-            let cached = self.rank_headers.try_lock().ok()
-                .and_then(|slots| slots.get(slot).copied().flatten())
-                .filter(|entry| entry.job == job && entry.rank == rank && entry.source_epoch == epoch);
-            let entry = match cached {
-                Some(entry) => entry,
-                None => {
-                    static SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-                        let columns = HEADER_COLUMNS.split(',').map(|name| format!("e.{name}")).collect::<Vec<_>>().join(",");
-                        format!("SELECT {columns},e.commit_ordinal FROM event_order_rows r JOIN retained_events e ON e.domain=?1 AND e.id=r.id WHERE r.job=?2 AND r.rank=?3")
-                    });
-                    let mut stmt = c.prepare_cached(&SQL)?;
-                    let mut rows = stmt.query(params![self.domain.0.as_slice(), job.as_slice(), rank])?;
-                    let Some(row) = rows.next()? else { return Ok(None); };
-                    #[cfg(test)]
-                    self.network_header_fetches.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let entry = RankedHeader { job, rank, source_epoch: epoch, commit: nonnegative(row.get(12)?)?, header: read_header(row)? };
-                    if let Ok(mut slots) = self.rank_headers.try_lock() {
-                        if slots.is_empty() { slots.resize(SLOTS, None); }
-                        slots[slot] = Some(entry);
+            self.rank_run_on(c, view, job, (start, limit), require_finite_prefix, consume)
+        })
+    }
+
+    /// Read consecutive ordinary messages within one step. An unresolved
+    /// single parent can still be admitted by an earlier row in this run.
+    /// Body-dependent rows and wider DAGs keep the resumable scalar path.
+    /// The predicate is pure and may not acquire locks or reenter storage.
+    pub(crate) fn selection_rank_and_parents(
+        &self,
+        view: &NetworkView,
+        job: [u8; 16],
+        (rank, finite, limit): (i64, bool, usize),
+        selection: &Selection,
+        (pending, edges): (&[SelectionRow], usize),
+        defer_parents: impl Fn(&EventHeader) -> bool,
+    ) -> Result<Vec<(EventHeader, Option<ParentStep>)>, LogError> {
+        if !(1..=MAX_MESSAGE_RUN).contains(&limit) || limit > edges {
+            return Err(LogError::InvalidPageBudget);
+        }
+        self.database.read(|c| {
+            let mut run = Vec::new();
+            let (_, boundary) =
+                self.rank_run_on(c, view, job, (rank, limit), finite, |header| {
+                    if limit == 1
+                        || header.kind != EventKind::Message
+                        || header.parent_count > 1
+                        || defer_parents(&header)
+                    {
+                        return false;
                     }
-                    entry
+                    if run.is_empty() {
+                        run.reserve_exact(limit);
+                    }
+                    run.push((header, None));
+                    true
+                })?;
+            if run.len() < limit && boundary.is_none() {
+                return Err(LogError::StaleCursor);
+            }
+            if run.is_empty() {
+                let header = boundary.ok_or(LogError::StaleCursor)?;
+                let parents = if defer_parents(&header) {
+                    None
+                } else {
+                    let limit = crate::eventlog::sync::network::scan_limit(edges)?;
+                    Some(self.selection_parents_on(
+                        c,
+                        selection,
+                        header.id,
+                        None,
+                        (false, pending),
+                        (edges, limit),
+                    )?)
+                };
+                return Ok(vec![(header, parents)]);
+            }
+            // Membership on disk is stable under this guard. Only the caller
+            // can decide whether a preceding message passes live policy.
+            self.require_selection_on(c, selection)?;
+            let mut stmt = c.prepare_cached(parents_sql(false))?;
+            for (header, parents) in &mut run {
+                let mut step = ParentStep {
+                    complete: true,
+                    closed: true,
+                    ..Default::default()
+                };
+                let mut rows = stmt.query(params![
+                    self.domain.0.as_slice(),
+                    header.id.as_bytes().as_slice(),
+                    selection.id.as_slice(),
+                    Option::<[u8; 32]>::None,
+                    2i64
+                ])?;
+                if let Some(row) = rows.next()? {
+                    let id = EventId::new(blob(row, 0)?);
+                    step.after = Some(id);
+                    step.examined = 1;
+                    step.closed =
+                        row.get::<_, bool>(1)? || pending.iter().any(|row| row.header.id == id);
+                    if rows.next()?.is_some() {
+                        return Err(LogError::StaleCursor);
+                    }
                 }
-            };
-            // An old finite view may refer to the same safe-append order job.
+                if header.parent_count != step.examined {
+                    return Err(LogError::StaleCursor);
+                }
+                *parents = Some(step);
+            }
+            Ok(run)
+        })
+    }
+
+    fn rank_run_on(
+        &self,
+        c: &Connection,
+        view: &NetworkView,
+        job: [u8; 16],
+        (start, limit): (i64, usize),
+        require_finite_prefix: bool,
+        mut skip: impl FnMut(EventHeader) -> bool,
+    ) -> Result<(usize, Option<EventHeader>), LogError> {
+        if start < 0 || !(1..=MAX_RANK_RUN).contains(&limit) {
+            return Err(LogError::InvalidPageBudget);
+        }
+        let end = start
+            .checked_add(limit as i64 - 1)
+            .ok_or(LogError::InvalidPageBudget)?;
+        #[cfg(test)]
+        self.rank_header_reads
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.validate_committed_view_on(c, view, Some(job))?;
+        const SLOTS: usize = 256;
+        let epoch = self.database.source_epoch();
+        // Reuse a contiguous warm prefix. At the first miss, scan the
+        // remaining primary-key interval with one statement and no lookahead.
+        let slot = |rank: i64| (rank as usize ^ usize::from(job[0])) % SLOTS;
+        let mut skipped = |entry: RankedHeader| -> Result<bool, LogError> {
             if require_finite_prefix && entry.commit >= view.binding.cutoff {
                 return Err(LogError::StaleCursor);
             }
-            Ok(Some(entry.header))
-        })
+            Ok(skip(entry.header))
+        };
+        let mut offset = 0;
+        if let Ok(slots) = self.rank_headers.try_lock() {
+            while offset < limit {
+                let rank = start + offset as i64;
+                let Some(entry) = slots.get(slot(rank)).copied().flatten().filter(|entry| {
+                    entry.job == job && entry.rank == rank && entry.source_epoch == epoch
+                }) else {
+                    break;
+                };
+                if !skipped(entry)? {
+                    return Ok((offset, Some(entry.header)));
+                }
+                offset += 1;
+            }
+        }
+        if offset == limit {
+            return Ok((limit, None));
+        }
+        let mut statement = c.prepare_cached(&RANK_HEADER_SQL)?;
+        let mut rows = statement.query(params![
+            self.domain.0.as_slice(),
+            job.as_slice(),
+            start + offset as i64,
+            end
+        ])?;
+        while offset < limit {
+            let Some(row) = rows.next()? else {
+                return Ok((offset, None));
+            };
+            let rank = start + offset as i64;
+            if row.get::<_, i64>(13)? != rank {
+                return Err(LogError::StaleCursor);
+            }
+            #[cfg(test)]
+            self.network_header_fetches
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let entry = RankedHeader {
+                job,
+                rank,
+                source_epoch: epoch,
+                commit: nonnegative(row.get(12)?)?,
+                header: read_header(row)?,
+            };
+            if let Ok(mut slots) = self.rank_headers.try_lock() {
+                if slots.is_empty() {
+                    slots.resize(SLOTS, None);
+                }
+                slots[slot(rank)] = Some(entry);
+            }
+            if !skipped(entry)? {
+                return Ok((offset, Some(entry.header)));
+            }
+            offset += 1;
+        }
+        Ok((limit, None))
     }
-    fn require_selection_order_on(
+    pub(in crate::eventlog::repository) fn require_selection_order_on(
         &self,
         c: &Connection,
         view: &NetworkView,
@@ -354,26 +590,49 @@ impl EventRepository {
         self.database.selection_work_transaction(|c| {
             self.require_selection_on(c, selection)?;
             self.validate_network_on(c, view)?;
-            for row in rows {
-                if row.header.conversation != view.binding.conversation {
-                    return Err(LogError::StaleCursor);
-                }
-                let retained: bool = c.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM retained_events WHERE domain=?1 AND conversation=?2 AND id=?3 AND commit_ordinal<?4)",
-                    params![self.domain.0.as_slice(), view.binding.conversation.as_bytes().as_slice(), row.header.id.as_bytes().as_slice(), view.binding.cutoff],
-                    |r| r.get(0),
+            if !rows.is_empty() {
+                let mut retained_before = c.prepare_cached(RETAINED_BEFORE_CUTOFF)?;
+                let mut insert = c.prepare_cached(
+                    "INSERT OR IGNORE INTO participant_work.participant_sync_rows(view,id,rank,candidate,selected,own) VALUES(?1,?2,?3,?4,?5,?6)",
                 )?;
-                if !retained {
-                    return Err(LogError::StaleCursor);
-                }
-                c.execute("INSERT OR IGNORE INTO participant_work.participant_sync_rows(view,id,rank,candidate,selected,own) VALUES(?1,?2,?3,?4,?5,?6)", params![selection.id.as_slice(), row.header.id.as_bytes().as_slice(), row.rank, row.candidate, row.selected, row.own])?;
-                if row.receipt {
-                    c.execute("INSERT OR IGNORE INTO participant_work.participant_sync_receipts VALUES(?1,?2)", params![selection.id.as_slice(), row.header.id.as_bytes().as_slice()])?;
+                for row in rows {
+                    if row.header.conversation != view.binding.conversation {
+                        return Err(LogError::StaleCursor);
+                    }
+                    let retained: bool = retained_before.query_row(
+                        params![
+                            self.domain.0.as_slice(),
+                            view.binding.conversation.as_bytes().as_slice(),
+                            row.header.id.as_bytes().as_slice(),
+                            view.binding.cutoff,
+                        ],
+                        |r| r.get(0),
+                    )?;
+                    if !retained {
+                        return Err(LogError::StaleCursor);
+                    }
+                    insert.execute(params![
+                        selection.id.as_slice(),
+                        row.header.id.as_bytes().as_slice(),
+                        row.rank,
+                        row.candidate,
+                        row.selected,
+                        row.own,
+                    ])?;
+                    if row.receipt {
+                        c.prepare_cached(
+                            "INSERT OR IGNORE INTO participant_work.participant_sync_receipts VALUES(?1,?2)",
+                        )?.execute(params![selection.id.as_slice(), row.header.id.as_bytes().as_slice()])?;
+                    }
                 }
             }
             // Repeated observation of the same selected page must not publish
             // another durable cursor. Authority/source checks above still run.
-            c.execute("INSERT INTO participant_work.participant_sync_progress VALUES(?1,?2) ON CONFLICT(view) DO UPDATE SET context=excluded.context WHERE participant_work.participant_sync_progress.context IS NOT excluded.context", params![selection.id.as_slice(), context])?;
+            c.prepare_cached(
+                "INSERT INTO participant_work.participant_sync_progress VALUES(?1,?2)
+                 ON CONFLICT(view) DO UPDATE SET context=excluded.context
+                 WHERE participant_work.participant_sync_progress.context IS NOT excluded.context",
+            )?.execute(params![selection.id.as_slice(), context])?;
             Ok(())
         })
     }
@@ -402,6 +661,61 @@ mod tests {
     use crate::eventlog::repository::tests::{database, event};
     use crate::eventlog::sync::network::NetworkSyncStore;
     use crate::identity::device::DeviceIdentity;
+
+    #[test]
+    fn parent_pages_reuse_view_checks_but_observe_membership_and_retirement() {
+        use std::sync::atomic::Ordering;
+
+        let directory = tempfile::tempdir().unwrap();
+        let db = database(&directory);
+        let repo = EventRepository::new(db.clone(), EventDomainId([1; 16])).unwrap();
+        repo.initialize_selections().unwrap();
+        let author = DeviceIdentity::generate();
+        let root = event(&author, 1, vec![], 1, EventKind::Message);
+        let child = event(&author, 2, vec![root.id], 2, EventKind::Message);
+        repo.append(&root).unwrap();
+        repo.append(&child).unwrap();
+        let view = repo.open_view(&root.conversation_id).unwrap();
+        let selection = repo.begin_selection(&view, 4, 128).unwrap().unwrap();
+        let parents = |receipts| {
+            repo.selection_parents_step(&selection, &view, child.id, None, (receipts, &[]), 1)
+        };
+        repo.validate_view(&view).unwrap();
+        repo.scope_queries.store(0, Ordering::Relaxed);
+        for _ in 0..128 {
+            let step = parents(false).unwrap();
+            assert_eq!(step.examined, 1);
+            assert!(!step.closed);
+        }
+        assert_eq!(repo.scope_queries.load(Ordering::Relaxed), 0);
+        db.selection_work_transaction(|c| {
+            c.execute(
+                "INSERT INTO participant_work.participant_sync_rows(view,id,rank,candidate,selected,own)
+                 VALUES(?1,?2,0,1,1,0)",
+                params![selection.id.as_slice(), root.id.as_bytes().as_slice()],
+            )?;
+            Ok(())
+        }).unwrap();
+        assert!(parents(false).unwrap().closed);
+        assert!(!parents(true).unwrap().closed);
+        assert_eq!(repo.scope_queries.load(Ordering::Relaxed), 0);
+
+        let other = repo.begin_selection(&view, 4, 128).unwrap().unwrap();
+        db.selection_work_transaction(|c| {
+            c.execute(
+                "UPDATE participant_work.participant_sync_views SET retired=1 WHERE id=?1",
+                [selection.id.as_slice()],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(matches!(parents(false), Err(LogError::StaleCursor)));
+        repo.begin_retirement(&root.conversation_id).unwrap();
+        assert!(matches!(
+            repo.selection_parents_step(&other, &view, child.id, None, (false, &[]), 1),
+            Err(LogError::StaleCursor | LogError::ConversationRetiring)
+        ));
+    }
 
     #[test]
     fn unchanged_selection_resume_preserves_authority_without_durable_writes() {
@@ -455,4 +769,102 @@ mod tests {
         ));
         assert_eq!(database.read(|c| Ok(c.total_changes())).unwrap(), changes);
     }
+}
+
+#[test]
+fn selection_lookup_plans_reuse_indexed_statements() {
+    use crate::eventlog::repository::{
+        order::CausalOrder,
+        tests::{database, event},
+    };
+    use crate::{eventlog::EventKind, identity::device::DeviceIdentity};
+    use rusqlite::StatementStatus::RePrepare;
+    let directory = tempfile::tempdir().unwrap();
+    let db = database(&directory);
+    let repo = EventRepository::new(db.clone(), EventDomainId([1; 16])).unwrap();
+    repo.initialize_selections().unwrap();
+    let author = DeviceIdentity::generate();
+    let mut parents = vec![];
+    let mut ids = vec![];
+    for seq in 1..=32 {
+        let message = event(&author, seq, parents, seq, EventKind::Message);
+        repo.append(&message).unwrap();
+        parents = vec![message.id];
+        ids.push(message.id);
+    }
+    let conv = crate::eventlog::ConversationId::new([1; 32]);
+    let kind = CausalOrder::Logical;
+    repo.ensure_order(&conv, kind).unwrap();
+    for _ in 0..32 {
+        if repo.order_generation(&conv, kind).unwrap().is_some() {
+            break;
+        }
+        repo.order_step(&conv, kind, Default::default()).unwrap();
+    }
+    let job = repo.order_generation(&conv, kind).unwrap().unwrap().job;
+    db.transaction(|c| {
+        c.execute_batch(
+            "ANALYZE event_order_rows; ANALYZE retained_events; ANALYZE retained_event_parents",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    db.read(|c| {
+        let mut counts = vec![];
+        for (i, sql) in [
+            RANK_HEADER_SQL.as_str(),
+            parents_sql(false),
+            parents_sql(true),
+            RETAINED_BEFORE_CUTOFF,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for rank in 1..ids.len() {
+                let mut stmt = c.prepare_cached(sql)?;
+                let child = ids[rank].as_bytes().as_slice();
+                let domain = repo.domain.0.as_slice();
+                let key = job.as_slice();
+                let position = rank as i64;
+                let header_args = params![domain, key, position, position];
+                let after = (rank % 2 == 0).then_some([0u8; 32]);
+                let limit = position + 1;
+                let edge_args = params![domain, child, key, after, limit];
+                let cutoff = if rank % 2 == 0 { i64::MAX } else { 0 };
+                let retained_args = params![domain, conv.as_bytes().as_slice(), child, cutoff];
+                let args = match i {
+                    0 => header_args,
+                    3 => retained_args,
+                    _ => edge_args,
+                };
+                if rank == 1 {
+                    let mut plan = c.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
+                    let details = plan
+                        .query_map(args, |r| r.get::<_, String>(3))?
+                        .collect::<Result<Vec<_>, _>>()?
+                        .join(" ");
+                    assert!(
+                        details.contains("SEARCH")
+                            && !details.replace("SCAN CONSTANT ROW", "").contains("SCAN")
+                            && !details.contains("TEMP B-TREE"),
+                        "{details}"
+                    );
+                }
+                let mut rows = stmt.query(args)?;
+                let row = rows.next()?.unwrap();
+                if i == 0 {
+                    assert_eq!(read_header(row)?.id, ids[rank]);
+                } else if i == 3 {
+                    assert_eq!(row.get::<_, bool>(0)?, cutoff > 0);
+                } else {
+                    assert_eq!(EventId::new(blob(row, 0)?), ids[rank - 1]);
+                }
+                assert!(rows.next()?.is_none());
+            }
+            counts.push(c.prepare_cached(sql)?.get_status(RePrepare));
+        }
+        assert_eq!(counts, [0; 4]);
+        Ok(())
+    })
+    .unwrap();
 }

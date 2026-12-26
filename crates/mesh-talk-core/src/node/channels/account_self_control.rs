@@ -2421,9 +2421,32 @@ pub(in crate::node) mod tests {
                 }
             }
         }
-        source.publish_account_group_access_for(group);
+        let readiness_started = std::time::Instant::now();
+        let readiness_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
         if let Some(extra) = &extra {
-            extra.publish_account_group_access_for(group);
+            // Both leave executors were seeded directly. Finish their local
+            // projections before the first sibling exchange can observe them.
+            // The requester remains offline and receives no seeded state.
+            for author in [&source, extra] {
+                observe_self_control_by_deadline(
+                    readiness_deadline,
+                    author.await_channel_metadata(group),
+                )
+                .await
+                .expect("local member preparation must fit the cold deadline")
+                .unwrap();
+                author.publish_account_group_access_for(group);
+                assert!(
+                    author.group_control_heads(group).iter().any(|head| {
+                        head.proof.public() == author.identity.public()
+                            && head.valid(&shared.public().ed25519_pub)
+                            && head.access.observation.role == AccountGroupRole::Member
+                    }),
+                    "each leave executor must publish its own signed Member head"
+                );
+            }
+        } else {
+            source.publish_account_group_access_for(group);
         }
         let mut handles = Vec::new();
         let mut reference_listener = None;
@@ -2443,8 +2466,6 @@ pub(in crate::node) mod tests {
         *selected_trace_peer.lock().unwrap() = Some(online.identity.public());
         let offline = offline_index.map(|index| nodes[index].1.clone());
         let offline_public = offline.as_ref().map(|node| node.identity.public());
-        let readiness_started = std::time::Instant::now();
-        let readiness_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
         let archive_source = if pending { &owner } else { &source };
         let archive = observe_self_control_by_deadline(
             readiness_deadline,
@@ -2751,7 +2772,7 @@ pub(in crate::node) mod tests {
             // Finish real signed setup and its comparison debt before arming.
             // A publication Wake may legitimately replace an older active read;
             // that paired replacement cannot witness our natural original.
-            let setup_key = observe_self_control_by_deadline(readiness_deadline, async {
+            let setup_key = Box::pin(observe_self_control_by_deadline(readiness_deadline, async {
                 use crate::node::account_sync_wire::{AccountHistoryFrame, AccountSyncVersion};
                 let key = crate::node::account_documents::sync::seed_legacy_control_page_for_test(
                     &reference,
@@ -2783,7 +2804,7 @@ pub(in crate::node) mod tests {
                     if received == epoch && received_revision == revision));
                 channel.recycle(&reference);
                 key
-            })
+            }))
             .await
             .expect("changed requester input must wake its executor before self-control admission");
             wait_self_control_noise_diagnosed(

@@ -45,6 +45,18 @@ impl ReuseState {
     }
 }
 
+// An idle checkout must leave a full round before the hard lifetime cap.
+// Keep the server's absolute expiry unchanged for older peers.
+fn reuse_until(created: Instant, completed: Instant) -> Instant {
+    (completed + IDLE).min(created + (MAX_AGE - ROUND_TIMEOUT))
+}
+
+/// Only V6 has a scheduler-owned connection to carry a short batch forward.
+pub(super) struct MailboxBudget {
+    pub(super) deadline: tokio::time::Instant,
+    pub(super) deferred: bool,
+}
+
 struct Established {
     channel: SecureChannel<TcpStream>,
     endpoint: Arc<ReuseState>,
@@ -56,17 +68,33 @@ struct Established {
 }
 /// Exclusively owned by one outbound scheduler job or its bounded idle cache.
 #[derive(Default)]
-pub struct FederationConnection(Option<Established>);
+pub struct FederationConnection {
+    socket: Option<Established>,
+    local_wait: Option<u64>,
+    deferred: bool,
+}
 impl FederationConnection {
+    /// Only a local preparation miss can be released by this office's publication.
+    /// A peer may return the same error class over the wire.
+    pub fn local_preparation_wait(&self) -> Option<u64> {
+        self.local_wait
+    }
+
+    /// A successful short V6 batch left selected mailboxes for a paced follow-up.
+    /// This is independent of whether the peer retained the transport.
+    pub fn deferred_mailboxes(&self) -> bool {
+        self.deferred
+    }
+
     pub fn is_connected(&self) -> bool {
-        self.0.is_some()
+        self.socket.is_some()
     }
     pub fn idle_deadline(&self) -> Option<Instant> {
-        self.0.as_ref().map(|s| s.idle_deadline)
+        self.socket.as_ref().map(|s| s.idle_deadline)
     }
     pub fn expire(&mut self, now: Instant) {
         if self.idle_deadline().is_some_and(|due| now >= due) {
-            self.0 = None;
+            self.socket = None;
         }
     }
 }
@@ -81,24 +109,37 @@ impl IndexedRelayEndpoint {
         connection: &mut FederationConnection,
     ) -> Result<usize, IndexedRelayError> {
         let started = Instant::now();
+        connection.deferred = false;
         connection.expire(started);
-        let existing = connection.0.take().filter(|s| {
+        let existing = connection.socket.take().filter(|s| {
             s.addr == addr
                 && s.local == identity.public()
                 && s.channel.peer_identity() == expected
                 && Arc::ptr_eq(&s.endpoint, &self.reuse)
         });
-        self.prepared()?;
+        connection.local_wait = None;
+        let epoch = self.office.preparation_epoch();
+        if let Err(error) = self.prepared() {
+            if matches!(error, IndexedRelayError::PreparationPending) {
+                // No request or membership frame was sent. Keep only the
+                // already matched idle socket, with its original expiry.
+                connection.socket = existing;
+                connection.local_wait = Some(epoch);
+            }
+            return Err(error);
+        }
         let network = self.network();
         let deadline = existing.as_ref().map_or(started + ROUND_TIMEOUT, |s| {
             (started + ROUND_TIMEOUT).min(s.created + MAX_AGE)
         });
+        let resumed = existing.is_some();
+        let mut legacy = false;
         let result = tokio::time::timeout_at(deadline.into(), async {
             if existing.is_none() && !self.reuse.probe(expected, started) {
+                legacy = true;
                 return self.sync_versions(addr, identity, expected, started).await;
             }
             let owner = self.conditional_owner(expected, started)?;
-            let resumed = existing.is_some();
             let mut socket = match existing {
                 Some(mut socket) => {
                     if let Some(network) = network {
@@ -125,6 +166,7 @@ impl IndexedRelayEndpoint {
                     drop(owner);
                     drop(socket);
                     self.reuse.unsupported(expected, started);
+                    legacy = true;
                     return self.sync_versions(addr, identity, expected, started).await;
                 }
                 Err(IndexedRelayError::UnsupportedVersion) => {
@@ -132,19 +174,41 @@ impl IndexedRelayEndpoint {
                 }
                 Err(error) => return Err(error),
             };
+            let mut budget = MailboxBudget {
+                deadline: deadline.into(),
+                deferred: false,
+            };
             let result = self
-                .sync_conditional_on(&mut socket.channel, expected, started, owner)
+                .sync_conditional_on(
+                    &mut socket.channel,
+                    expected,
+                    started,
+                    owner,
+                    Some(&mut budget),
+                )
                 .await?;
+            // Only a validated END/ACK can turn a short batch into a success.
+            connection.deferred = budget.deferred;
             socket.rounds += 1;
-            socket.idle_deadline = (Instant::now() + IDLE).min(socket.created + MAX_AGE);
+            socket.idle_deadline = reuse_until(socket.created, Instant::now());
             if keep && socket.rounds < MAX_ROUNDS && Instant::now() < socket.idle_deadline {
-                connection.0 = Some(socket);
+                connection.socket = Some(socket);
             }
             Ok(result)
         })
         .await
         .map_err(|_| "federation exchange deadline exceeded".to_string())?;
         if result.is_ok() {
+            // A checkout alone is not a hit. Require authorization and a complete round.
+            if let Some(counts) = &self.office.state.counters {
+                crate::postoffice::diagnostics::RelayCounters::increment(if legacy {
+                    &counts.legacy
+                } else if resumed {
+                    &counts.reused
+                } else {
+                    &counts.fresh
+                });
+            }
             self.note_call_route(expected, addr);
         }
         result
@@ -220,8 +284,160 @@ mod tests {
     use tokio::net::TcpListener;
 
     #[tokio::test]
-    async fn repeated_rounds_share_one_handshake_and_deliver_new_mail() {
+    async fn slow_mailbox_finishes_before_resuming_on_the_same_socket() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
         let pair = pair_fixture();
+        let events = Arc::new(std::array::from_fn::<_, 2, _>(|_| {
+            opaque_event(1, &DeviceIdentity::generate(), &DeviceIdentity::generate())
+        }));
+        for event in events.iter() {
+            pair.local
+                .office
+                .state
+                .record(event, unix_now(), None)
+                .unwrap();
+        }
+        prepare(&pair.local.office);
+        let expected = pair.server.public();
+        let remote = pair.remote.clone();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let slow = Arc::new(AtomicBool::new(true));
+        let delaying = slow.clone();
+        let watched = events.clone();
+        let task = tokio::spawn(async move {
+            let (mut tcp, _) = listener.accept().await.unwrap();
+            tcp.set_nodelay(true).unwrap();
+            let (server, relay) = tokio::io::duplex(65536);
+            let (mut responses, mut requests) = tokio::io::split(relay);
+            let (mut reader, mut writer) = tcp.split();
+            let serve = async {
+                let channel = SecureChannel::accept(server, &pair.server).await.unwrap();
+                remote
+                    .serve_connection_checked(channel, None)
+                    .await
+                    .unwrap();
+            };
+            let upload = async {
+                tokio::io::copy(&mut reader, &mut requests).await.unwrap();
+                requests.shutdown().await.unwrap();
+            };
+            let download = async {
+                let mut buf = [0; 8192];
+                let mut delivered = 0;
+                loop {
+                    let n = responses.read(&mut buf).await.unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    // Delay the reply after each new durable mailbox, without
+                    // parsing the encrypted stream or sleeping in real time.
+                    let count = watched
+                        .iter()
+                        .filter(|e| {
+                            remote
+                                .office
+                                .durable_have(&e.conversation_id, &e.id)
+                                .unwrap()
+                        })
+                        .count();
+                    if count > delivered && delaying.load(Ordering::Relaxed) {
+                        tokio::time::pause();
+                        tokio::time::advance(Duration::from_secs(16)).await;
+                        tokio::time::resume();
+                    }
+                    delivered = count;
+                    writer.write_all(&buf[..n]).await.unwrap();
+                }
+            };
+            tokio::join!(serve, upload, download);
+        });
+        let mut connection = FederationConnection::default();
+        for (count, deferred) in [(1, true), (1, false), (0, false)] {
+            let result = pair
+                .local
+                .sync_with_relay_reusing(addr, &pair.client, &expected, &mut connection)
+                .await;
+            assert_eq!(result.unwrap(), count);
+            assert!(connection.is_connected());
+            assert_eq!(connection.deferred_mailboxes(), deferred);
+            if deferred {
+                assert_eq!(
+                    events
+                        .iter()
+                        .filter(|event| pair
+                            .remote
+                            .office
+                            .durable_have(&event.conversation_id, &event.id)
+                            .unwrap())
+                        .count(),
+                    1
+                );
+            }
+            slow.store(false, Ordering::Relaxed);
+            prepare(&pair.remote.office);
+            prepare(&pair.local.office);
+        }
+        for event in events.iter() {
+            assert!(
+                pair.remote
+                    .office
+                    .durable_have(&event.conversation_id, &event.id)
+                    .unwrap()
+            );
+        }
+        drop(connection);
+        task.await.unwrap();
+    }
+
+    #[test]
+    fn idle_checkout_preserves_the_whole_next_round() {
+        let start = Instant::now();
+        let last_start = start + MAX_AGE - ROUND_TIMEOUT;
+        assert_eq!(reuse_until(start, start), start + IDLE);
+        assert_eq!(
+            reuse_until(start, last_start - Duration::from_secs(1)),
+            last_start
+        );
+        assert_eq!(reuse_until(start, last_start), last_start);
+        assert!(reuse_until(start, last_start + Duration::from_secs(1)) <= last_start);
+    }
+
+    #[tokio::test]
+    async fn local_preparation_wait_is_cleared_before_transport() {
+        let pair = pair_fixture();
+        let event = opaque_event(1, &DeviceIdentity::generate(), &DeviceIdentity::generate());
+        pair.local
+            .office
+            .state
+            .record(&event, unix_now(), None)
+            .unwrap();
+        let epoch = pair.local.office.preparation_epoch();
+        let mut connection = FederationConnection::default();
+        let addr = "127.0.0.1:0".parse().unwrap();
+        let result = pair
+            .local
+            .sync_with_relay_reusing(addr, &pair.client, &pair.server.public(), &mut connection)
+            .await;
+        assert!(matches!(result, Err(IndexedRelayError::PreparationPending)));
+        assert_eq!(connection.local_preparation_wait(), Some(epoch));
+        prepare(&pair.local.office);
+        assert_ne!(pair.local.office.preparation_epoch(), epoch);
+        assert!(
+            pair.local
+                .sync_with_relay_reusing(addr, &pair.client, &pair.server.public(), &mut connection)
+                .await
+                .is_err()
+        );
+        assert_eq!(connection.local_preparation_wait(), None);
+    }
+
+    #[tokio::test]
+    async fn repeated_rounds_share_one_handshake_and_deliver_new_mail() {
+        let mut pair = pair_fixture();
+        assert!(pair.local.office.enable_activity_observation());
         let expected = pair.server.public();
         let remote = pair.remote.clone();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -253,6 +469,16 @@ mod tests {
             .state
             .record(&event, unix_now(), None)
             .unwrap();
+        let expiry = connection.idle_deadline().unwrap();
+        for _ in 0..3 {
+            let result = pair
+                .local
+                .sync_with_relay_reusing(addr, &pair.client, &expected, &mut connection)
+                .await;
+            assert!(matches!(result, Err(IndexedRelayError::PreparationPending)));
+            assert!(connection.local_preparation_wait().is_some());
+            assert_eq!(connection.idle_deadline(), Some(expiry));
+        }
         prepare(&pair.local.office);
         assert_eq!(
             pair.local
@@ -267,7 +493,18 @@ mod tests {
                 .durable_have(&event.conversation_id, &event.id)
                 .unwrap()
         );
-        connection.expire(connection.idle_deadline().unwrap());
+        let observed = pair.local.office.activity_observation().unwrap();
+        assert_eq!(
+            (observed.fresh, observed.reused, observed.legacy),
+            (1, 2, 0)
+        );
+        // Model a later completed round without sleeping or backdating the clock.
+        let socket = connection.socket.as_mut().unwrap();
+        let cutoff = socket.created + MAX_AGE - ROUND_TIMEOUT;
+        socket.idle_deadline = reuse_until(socket.created, cutoff - Duration::from_secs(1));
+        connection.expire(cutoff - Duration::from_millis(1));
+        assert!(connection.is_connected());
+        connection.expire(cutoff);
         assert!(!connection.is_connected());
         task.await.unwrap();
     }
@@ -315,7 +552,7 @@ mod tests {
             );
         }
         // Try to start a third round without presenting the approval again.
-        let mut channel = connection.0.take().unwrap().channel;
+        let mut channel = connection.socket.take().unwrap().channel;
         channel.send(REQUEST_V6).await.unwrap();
         assert!(
             task.await
@@ -363,7 +600,8 @@ mod tests {
 
     #[tokio::test]
     async fn accepted_but_interrupted_round_drops_socket_without_downgrade() {
-        let pair = pair_fixture();
+        let mut pair = pair_fixture();
+        assert!(pair.local.office.enable_activity_observation());
         let expected = pair.server.public();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -392,13 +630,18 @@ mod tests {
             );
             assert!(!connection.is_connected());
             assert!(pair.local.reuse.probe(&expected, Instant::now()));
+            assert_eq!(
+                pair.local.office.activity_observation().unwrap(),
+                Default::default()
+            );
         }
         task.await.unwrap();
     }
 
     #[tokio::test]
     async fn pre_acceptance_legacy_close_falls_back_and_remembers_capability() {
-        let pair = pair_fixture();
+        let mut pair = pair_fixture();
+        assert!(pair.local.office.enable_activity_observation());
         let expected = pair.server.public();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -433,5 +676,10 @@ mod tests {
             assert!(!connection.is_connected());
         }
         task.await.unwrap();
+        let observed = pair.local.office.activity_observation().unwrap();
+        assert_eq!(
+            (observed.fresh, observed.reused, observed.legacy),
+            (0, 0, 2)
+        );
     }
 }

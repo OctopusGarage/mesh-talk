@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
+import { PermissionLink } from "./DevicePermissions";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import {
@@ -24,6 +26,7 @@ export function CallConnectionNotice({
   onOpenChange,
   unavailable = false,
   failureKind,
+  video,
   detail,
   onRetry,
   returnFocus,
@@ -31,6 +34,7 @@ export function CallConnectionNotice({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   unavailable?: boolean;
+  video?: boolean;
   failureKind?: CallFailureKind | null;
   detail?: string | null;
   onRetry?: () => void;
@@ -38,9 +42,12 @@ export function CallConnectionNotice({
 }) {
   const { t } = useTranslation();
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
+  useEffect(() => {
+    if (!open) setDiagnosticsOpen(false);
+  }, [open]);
   return (
     <>
-      <Dialog open={open} onOpenChange={onOpenChange}>
+      <Dialog open={open && !diagnosticsOpen} onOpenChange={onOpenChange}>
         <DialogContent
           onCloseAutoFocus={(event) => {
             if (returnFocus && !diagnosticsOpen) {
@@ -61,11 +68,17 @@ export function CallConnectionNotice({
               )}
             </DialogDescription>
           </DialogHeader>
+          {!unavailable && failureKind === "capture" && (
+            <div className="flex flex-wrap gap-2">
+              <PermissionLink target="microphone" />
+              {video && <PermissionLink target="camera" />}
+            </div>
+          )}
           {detail && (
             <details className="min-w-0 text-sm text-muted-foreground">
-              <summary className="cursor-pointer">
+              <DisclosureSummary className="cursor-pointer">
                 {t("call.technicalDetails")}
-              </summary>
+              </DisclosureSummary>
               <p className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap break-words">
                 {detail}
               </p>
@@ -81,7 +94,6 @@ export function CallConnectionNotice({
                 {...DiagnosticsDialog.intent}
                 data-testid="call-check-connection"
                 onClick={() => {
-                  onOpenChange(false);
                   setDiagnosticsOpen(true);
                 }}
               >
@@ -96,14 +108,21 @@ export function CallConnectionNotice({
           </div>
         </DialogContent>
       </Dialog>
-      {diagnosticsOpen && (
+      {open && diagnosticsOpen && (
         <DiagnosticsDialog
           cancelLoad={() => setDiagnosticsOpen(false)}
           open
           onOpenChange={setDiagnosticsOpen}
           initialTab="help"
           onCloseAutoFocus={(event) => {
-            if (returnFocus) {
+            if (open) {
+              event.preventDefault();
+              document
+                .querySelector<HTMLButtonElement>(
+                  '[data-testid="call-check-connection"]',
+                )
+                ?.focus();
+            } else if (returnFocus) {
               event.preventDefault();
               returnFocus();
             }

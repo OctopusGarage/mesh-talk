@@ -47,7 +47,7 @@ async function click(selector: string) {
 }
 async function record(
   code: string,
-  modifiers = { ctrlKey: true, shiftKey: true },
+  modifiers: KeyboardEventInit = { ctrlKey: true, shiftKey: true },
 ) {
   const event = new KeyboardEvent("keydown", {
     bubbles: true,
@@ -65,12 +65,12 @@ async function record(
 it("records a custom binding without starting a screenshot and saves only the candidate", async () => {
   await render();
   await click("#setting-screenshot-capture");
-  expect((await record("KeyB")).defaultPrevented).toBe(true);
+  expect((await record("KeyJ")).defaultPrevented).toBe(true);
   expect(update).toHaveBeenCalledWith(
     {
       screenshot_shortcuts: {
         ...DEFAULT_SCREENSHOT_SHORTCUTS,
-        capture: "CommandOrControl+Shift+KeyB",
+        capture: "CommandOrControl+Shift+KeyJ",
       },
     },
     "shortcuts",
@@ -143,11 +143,19 @@ it("waits for native key ownership to be released before recording an existing g
   await render();
   await click("#setting-screenshot-capture");
   expect(pause).toHaveBeenCalledWith("alice");
+  expect(host.querySelector('[aria-live="polite"]')?.textContent).toContain(
+    "Checking global shortcuts",
+  );
+  expect(host.textContent).not.toContain("Hold Ctrl");
   expect(useSettings.getState().screenshotRecording).toBe(true);
-  await record("KeyB");
+  await record("KeyJ");
   expect(update).not.toHaveBeenCalled();
   await act(async () => release());
-  await record("KeyB");
+  expect(host.querySelector('[aria-live="polite"]')?.textContent).toContain(
+    "Ready to record",
+  );
+  expect(host.textContent).toContain("Hold Ctrl");
+  await record("KeyJ");
   expect(update).toHaveBeenCalledOnce();
   expect(useSettings.getState().screenshotRecording).toBe(false);
 });
@@ -179,4 +187,64 @@ it("reconciles bindings after an abandoned native pause completes late", async (
   expect(sync).not.toHaveBeenCalled();
   await act(async () => release());
   expect(sync).toHaveBeenCalledOnce();
+});
+
+it("records and clears a composer-only shortcut, rejecting capture conflicts", async () => {
+  await render();
+  await click("#setting-draft-translation");
+  await record("KeyY", { ctrlKey: true, shiftKey: false });
+  expect(update).not.toHaveBeenCalled();
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+    "reserved",
+  );
+  await record("KeyX");
+  expect(update).not.toHaveBeenCalled();
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+    "different shortcut",
+  );
+  await record("KeyJ");
+  expect(update).toHaveBeenCalledWith(
+    { draft_translation_shortcut: "CommandOrControl+Shift+KeyJ" },
+    "shortcuts",
+  );
+  await click('[data-testid="clear-draft-translation"]');
+  expect(update).toHaveBeenLastCalledWith(
+    { draft_translation_shortcut: "" },
+    "shortcuts",
+  );
+});
+
+it("keeps Mac hold shortcuts independent from translation", async () => {
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Macintosh");
+  await render();
+  expect(host.querySelector("#setting-speech-language")).toBeNull();
+  await click("#setting-speech-shortcut");
+  await record("KeyL", { metaKey: true, shiftKey: true });
+  expect(update).not.toHaveBeenCalled();
+  await record("KeyJ", { metaKey: true, shiftKey: true });
+  expect(update).toHaveBeenCalledWith(
+    { speech_shortcut: "CommandOrControl+Shift+KeyJ" },
+    "shortcuts",
+  );
+});
+
+it("abandons recording on blur and only restores a shortcut on explicit request", async () => {
+  controller.settings!.draft_translation_shortcut = "";
+  await render();
+  await click("#setting-draft-translation");
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>("#setting-screenshot-hidden")!
+      .focus(),
+  );
+  expect(host.querySelector("[data-shortcut-recording]")).toBeNull();
+  expect(update).not.toHaveBeenCalled();
+  await click(
+    'button[aria-label="' + i18n.t("screenshot.shortcuts.restore") + '"]',
+  );
+  expect(update).toHaveBeenLastCalledWith(
+    { draft_translation_shortcut: "CommandOrControl+Shift+KeyL" },
+    "shortcuts",
+  );
 });

@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { AppSelect } from "@/components/ui/app-select";
+import {
+  useContext,
+  useLayoutEffect,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { captureRuntimeOwner } from "@/store/ownership";
 import { errorMessage } from "@/lib/error";
@@ -7,35 +14,64 @@ import {
   fetchMarketplace,
   marketplaceUrl,
   officialMarketplace,
-  type CatalogEntry,
   type MarketplaceSource,
 } from "@/lib/marketplace";
-import type { MarketplaceBrowser } from "./usePackMarketplaces";
+import {
+  MarketplaceDrafts,
+  type MarketplaceBrowser,
+  type SourceDraft,
+} from "./usePackMarketplaces";
 
-export function MarketplaceSourceControls({
+type SourceProps = { browser: MarketplaceBrowser; disabled?: boolean };
+export function MarketplaceSourceControls(props: SourceProps) {
+  const { scope, section } = props.browser;
+  const draftKey = JSON.stringify([
+    scope?.owner,
+    scope?.account,
+    scope?.session,
+    section,
+  ]);
+  return <ScopedSources key={draftKey} draftKey={draftKey} {...props} />;
+}
+function ScopedSources({
   browser,
   disabled = false,
-}: {
-  browser: MarketplaceBrowser;
-  disabled?: boolean;
-}) {
+  draftKey,
+}: SourceProps & { draftKey: string }) {
   const { registry, refresh, refreshing, scope, filter, setFilter } = browser;
   const { t } = useTranslation();
-  const [manage, setManage] = useState(false);
-  const [link, setLink] = useState("");
-  const [editing, setEditing] = useState<MarketplaceSource>();
-  const [preview, setPreview] = useState<{
-    source: MarketplaceSource;
-    entries: CatalogEntry[];
-    current: () => boolean;
-    replacing?: MarketplaceSource;
-  }>();
+  const [busy, setBusy] = useState<string | null>(null);
+  const manageTrigger = useRef<HTMLButtonElement>(null);
+  const restoreRemove = useRef<string | null>(null);
+  const [removing, setRemoving] = useState<MarketplaceSource>();
+  const drafts = useContext(MarketplaceDrafts);
+  const saved = drafts?.get(draftKey);
+  const [manage, setManage] = useState(!!saved);
+  const [link, setLink] = useState(saved?.link ?? "");
+  const [editing, setEditing] = useState<MarketplaceSource | undefined>(
+    saved?.editing,
+  );
+  const [preview, setPreview] = useState<SourceDraft["preview"]>(() =>
+    saved?.preview?.current() ? saved.preview : undefined,
+  );
+  useLayoutEffect(() => {
+    if (!drafts) return;
+    if (link || editing) drafts.set(draftKey, { link, editing, preview });
+    else drafts.delete(draftKey);
+  }, [drafts, draftKey, link, editing, preview]);
+  useLayoutEffect(() => {
+    if (removing || !restoreRemove.current || busy) return;
+    const id = restoreRemove.current;
+    restoreRemove.current = null;
+    if (document.activeElement === document.body)
+      (document.getElementById(id) ?? manageTrigger.current)?.focus();
+  }, [removing, busy]);
   const request = useRef<AbortController | undefined>(undefined);
   useEffect(
     () => () => request.current?.abort(),
     [scope?.owner, scope?.account, scope?.session],
   );
-  const [busy, setBusy] = useState<string | null>(null);
+
   const [error, setError] = useState("");
   const working = disabled || busy !== null;
   const previewMarketplace = async () => {
@@ -51,7 +87,6 @@ export function MarketplaceSourceControls({
       const existing = registry.find(url);
       if (existing) {
         setFilter(existing.id);
-        setLink("");
         setError(t("packs.marketAlreadyAdded"));
         return;
       }
@@ -80,7 +115,7 @@ export function MarketplaceSourceControls({
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <label>
           {t("packs.marketSource")}{" "}
-          <select
+          <AppSelect
             value={filter}
             disabled={!registry.loaded && !!filter}
             onChange={(event) => setFilter(event.target.value)}
@@ -99,14 +134,18 @@ export function MarketplaceSourceControls({
                   : source.url}
               </option>
             ))}
-          </select>
+          </AppSelect>
         </label>
         {scope && (
           <button
             type="button"
             className="text-primary underline"
             aria-expanded={manage}
-            onClick={() => setManage(!manage)}
+            ref={manageTrigger}
+            onClick={() => {
+              setRemoving(undefined);
+              setManage(!manage);
+            }}
           >
             {t("packs.marketManage")}
           </button>
@@ -133,9 +172,10 @@ export function MarketplaceSourceControls({
                 {source.id !== officialMarketplace.id && (
                   <button
                     type="button"
-                    disabled={working}
+                    disabled={working || !!editing || !!link}
                     className="text-primary underline"
                     onClick={() => {
+                      setRemoving(undefined);
                       setEditing(source);
                       setLink(source.url);
                       setPreview(undefined);
@@ -144,22 +184,62 @@ export function MarketplaceSourceControls({
                     {t("packs.marketChangeLink")}
                   </button>
                 )}
-                {source.id !== officialMarketplace.id && (
-                  <button
-                    type="button"
-                    className="text-destructive underline"
-                    onClick={async () => {
-                      try {
-                        await registry.remove(source);
-                        setFilter("");
-                      } catch (cause) {
-                        setError(errorMessage(cause));
+                {source.id !== officialMarketplace.id &&
+                  (removing?.id === source.id && removing.url === source.url ? (
+                    <>
+                      <button
+                        autoFocus
+                        type="button"
+                        disabled={working}
+                        onClick={() => setRemoving(undefined)}
+                      >
+                        {t("common.cancel")}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={working}
+                        className="text-destructive underline"
+                        onClick={async () => {
+                          const { current } = captureRuntimeOwner();
+                          setBusy("remove");
+                          setError("");
+                          try {
+                            await registry.remove(source);
+                            if (!current()) return;
+                            if (filter === source.id) setFilter("");
+                            if (editing?.id === source.id) {
+                              setEditing(undefined);
+                              setLink("");
+                              setPreview(undefined);
+                            }
+                            setRemoving(undefined);
+                          } catch (cause) {
+                            if (current()) setError(errorMessage(cause));
+                          } finally {
+                            setBusy(null);
+                          }
+                        }}
+                      >
+                        {t("packs.confirmRemoveSource")}
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="text-destructive underline"
+                      disabled={
+                        working ||
+                        (editing?.id === source.id && link !== source.url)
                       }
-                    }}
-                  >
-                    {t("packs.marketRemoveSource")}
-                  </button>
-                )}
+                      id={"market-remove-" + source.id}
+                      onClick={(event) => {
+                        restoreRemove.current = event.currentTarget.id;
+                        setRemoving(source);
+                      }}
+                    >
+                      {t("packs.marketRemoveSource")}
+                    </button>
+                  ))}
               </li>
             ))}
           </ul>
@@ -179,17 +259,19 @@ export function MarketplaceSourceControls({
                 placeholder="https://example.com/catalog.json"
                 value={link}
                 onChange={(event) => {
+                  setError("");
                   setLink(event.target.value);
                   setPreview(undefined);
                 }}
                 disabled={working}
                 className="min-w-0 flex-1 rounded border border-border bg-background px-2 py-1"
               />
-              {editing && (
+              {(editing || !!link) && (
                 <button
                   type="button"
                   disabled={working}
                   onClick={() => {
+                    setError("");
                     setEditing(undefined);
                     setLink("");
                     setPreview(undefined);
@@ -226,9 +308,12 @@ export function MarketplaceSourceControls({
               <button
                 type="button"
                 className="text-primary underline"
+                disabled={working}
                 onClick={async () => {
+                  if (working || !preview.current()) return;
+                  setBusy("save");
+                  setError("");
                   try {
-                    if (!preview.current()) return;
                     await registry.save(preview.source, preview.replacing);
                     if (!preview.current()) return;
                     registry.cache(
@@ -242,7 +327,9 @@ export function MarketplaceSourceControls({
                     setLink("");
                     setEditing(undefined);
                   } catch (cause) {
-                    setError(errorMessage(cause));
+                    if (preview.current()) setError(errorMessage(cause));
+                  } finally {
+                    setBusy(null);
                   }
                 }}
               >

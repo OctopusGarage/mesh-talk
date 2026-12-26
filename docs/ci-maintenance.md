@@ -12,8 +12,8 @@ introduce another workflow, command catalog or acceptance policy.
 | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | Which tests, commands and CI jobs apply?            | [Testing feedback loop](testing-feedback-loop.md), owning `validation.json` contracts and [workflow definitions](../.github/workflows/) |
 | What evidence permits acceptance or release?        | [Quality gates](quality-gates.md) and [version and release lifecycle](updates.md#version-ownership-and-lifecycle)                       |
-| Where does an implementation or shared rule belong? | [Module ownership](module-boundaries.md) and [script entry points](../scripts/README.md)                                                |
-| Which consumers and documentation need updating?    | [Change alignment checklist](maintenance-checklist.md) and [documentation guidelines](DOCUMENTATION_GUIDELINES.md)                      |
+| Where does an implementation or shared rule belong? | [Module ownership](architecture/module-boundaries.md) and [script entry points](../scripts/README.md)                                                |
+| Which consumers and documentation need updating?    | [Change alignment checklist](development/maintenance-checklist.md) and [documentation guidelines](DOCUMENTATION_GUIDELINES.md)                      |
 
 Keep tool versions, matrix sizes, deadlines, cache keys and required-check names
 in their existing executable owners. Keep run histories and investigation output
@@ -29,6 +29,12 @@ the unchanged source, run, compiler/configuration and content bindings. Reject
 missing, ambiguous, future or mismatched evidence; a newer failed producer must
 not be hidden by silently falling back to older successful output. Full inventory
 and upstream-success requirements still apply after a partial rerun.
+
+Set `RUSTUP_TOOLCHAIN` to the producer release during archive execution on each
+platform. The checkout's `rust-toolchain.toml` can override the runner default
+with a different cached stable release. Keep the manifest compiler comparison
+and the [consumer regression](../scripts/diagnostics/ci-latency.test.mjs).
+
 The PR first-failure workflow inspects completed first attempts of CI and
 Sanitizers from this repository. Runner allocation failures remain eligible under
 the existing platform rules. For an unallocated macOS native Host require
@@ -98,7 +104,7 @@ original workflow run directly; they are not auto-triaged by **Main CI recovery*
 Use the [main push timing report](testing-feedback-loop.md) to measure
 first-pass and eventual success separately.
 
-For candidate checks, the main result-reuse matrix (including desktop Chromium) and operator rollout switches, see the [PR merge flow](pr-merge-flow.md).
+For candidate checks, the main result-reuse matrix (including desktop Chromium) and operator rollout switches, see the [PR merge flow](development/pr-merge-flow.md).
 
 ## Make the cost of a change explicit
 
@@ -256,6 +262,11 @@ Each checks the producer artifact ID, manifest digest, clean source, platform,
 paths and bytes before running its own multicast and desktop checks. Windows
 builds independently. Never reuse a Linux session as macOS evidence.
 
+Windows CI allows three Cargo jobs in the native build step only. The cold
+production build reached the 30-minute command limit with both two and three
+jobs. Allow 40 minutes for that Windows CI release command. Retain the
+30-minute frontend and driver command limits and the 60-minute job limit
+including scenario execution and evidence upload.
 Windows CI passes `--ci-driver` only for the native evaluation build. Keep the
 production app and CLI on the original locked release command. The separate
 example build uses optimization level 1 for `mesh-talk` and `mesh-talk-core`,
@@ -549,7 +560,7 @@ while the production-only audit cannot replace the full gate.
 Two executions are redundant only when their requirement, inputs, platform and
 evidence obligations are equivalent. A browser mock, real desktop process,
 encrypted loopback exchange and physical network observation prove different
-things. Keep the [platform evidence boundaries](platform-validation.md).
+things. Keep the [platform evidence boundaries](development/platform-validation.md).
 
 Before merging or deleting a check, map each assertion and downstream consumer
 to its retained owner. Update affected selectors, fixtures, artifact consumers,
@@ -606,7 +617,7 @@ of the optional extended-browser jobs. Each OS uses its own producer conclusion:
 skipped producers omit only their own reports; missing or unknown conclusions
 fail. Failed or cancelled admitted producers still render available diagnostics
 before incomplete evidence fails. The collector checks all platform-specific
-current-attempt shards (sixteen macOS, four Linux/Windows); fixing the upstream
+current-attempt shards (eight macOS, five Linux, four Windows); fixing the upstream
 failure and rerunning the selected producers supplies that evidence, rather than
 omitting those OSes.
 
@@ -693,7 +704,15 @@ publication, then qualify actual required names and skipped work in a real docs 
 A same-repository main-target PR that only modifies the existing regular
 `.gitleaks.toml` selects scanner acceptance. The pinned full-history scanner
 scans every ancestor of the checked-out candidate. Other fetched branch tips are
-independent candidates. The scanner must still detect a generated credential in the historical STUN fixture path.
+independent candidates. Keep each exception tied to one rule, explicit anchored paths and exact values
+with `AND`. The [policy tests](../scripts/diagnostics/ci-gitleaks.test.mjs) reject
+path-wide exclusions. The pinned scanner checks the same synthetic credential separately
+in production, test, documentation, specification and Cargo lockfile paths.
+Since the default scanner excludes npm lockfile paths, the same job also scans
+Cargo and npm lockfile patches through stdin, including deleted files.
+Use `bash scripts/ci-gitleaks.sh --local` with the installed scanner to run both
+history checks. Revoke confirmed credentials before coordinating any history
+cleanup. Keep raw credentials and unredacted reports out of logs and commits.
 The scoped candidate retains source ownership, hygiene, CodeQL and real scan
 checks. Product coverage uses the provider's empty-upload path. A mixed delta,
 fork, deletion, addition or mode change selects full verification.
@@ -722,7 +741,23 @@ owner's explicit placement. Record old and selected paths; a different machine's
 faster result does not prove that disk placement caused a prior failure. Preserve
 durability, ordering and deadlines while qualifying the new hosted environment.
 
-Full Chromium uses sixteen macOS partitions and four each on Linux and Windows.
+Full Chromium uses five Linux partitions, eight macOS and four Windows.
+Linux admits five concurrent single-worker jobs. The additional runner repeats
+installation and report upload. Measure those costs against the slowest shard.
+The Linux Firefox job opts into two workers sharing one Vite server. Keep every
+isolated browser context, per-test trace and the complete core or extended
+inventory. Other portable invocations default to one worker.
+With both Firefox workers fetching lazy Vite modules, allow 30 seconds for
+post-login chat-shell visibility on Linux. Keep the 90-second journey limit,
+zero retries and the original unread badge assertions. For a focused check,
+hold the ChatApp module request for 16 seconds during the foreground delivery
+scenario and verify both workers complete the real badge transitions.
+Before Firefox screenshot cases, prepare the Vite encoder transform with an
+isolated API request. The browser still requests and executes the real worker.
+Keep the five-second staging assertion and clipboard checks intact.
+Linux coverage producers record the same shard total passed to the runner.
+Execute the workflow writer through collection and LCOV merge when changing
+the matrix. Synthetic manifests alone cannot detect a stale producer total.
 Desktop browsers inherit the reusable workflow's four-slot per-OS limit; preserve
 Health and both WebKit execution partitions before the macOS burst. The Ubuntu
 WebKit evidence collector runs alongside Chromium and remains a final acceptance
@@ -757,18 +792,18 @@ counts: tracing modes can produce distinct worker groups and uneven tails.
 Shuffle may reorder work only after shard allocation; verify its actual effect
 before treating it as rebalancing. Preserve required trace evidence and evaluate
 the complete DAG under the global runner quota.
-macOS Chromium uses sixteen partitions with one browser worker each and four admission slots, but allocates
-its complete public CLI inventory by sorted project/file/full-title round robin
+Linux and macOS Chromium allocate the complete public CLI inventory by sorted project/file/full-title round robin
 before Playwright groups worker-scoped trace options. Equal contiguous case counts
-can concentrate expensive trace-enabled journeys in one partition while seven
+can concentrate expensive trace-enabled journeys in one partition while
 others finish much earlier. The existing UI runner discovers the full listing,
 writes a supported `--test-list`, then independently lists that selection and
 requires exact case IDs and titles before execution. Discovery shares the original
 absolute job deadline and fails closed on errors, empty/malformed or duplicate
 identities, or a changed selection. Remove native `--shard` after preselection to
 avoid filtering twice; preserve its original identity in progress and teardown
-receipts and retain all eight current-attempt artifact collectors. Linux and
-Windows retain their existing native allocation. Keep the union/listing regression
+receipts and retain every shard artifact. Give each report blob a distinct shard filename
+because preselection removes the native shard suffix. Windows retains native
+allocation. Keep the union/listing regression
 in `chromium-evidence.test.mjs`, the owner failure controls in `ui-runner.test.mjs`,
 and measure hosted setup, listing, execution and evidence overhead before claiming
 an improvement. Listing conservation establishes selection, not browser acceptance.
@@ -799,8 +834,18 @@ Upgrade this CI toolchain dependency through a reviewed PR with the full native
 Linux union and real clean/use-after-free controls on all eight runners; a local
 stable archive-protocol fixture does not qualify instrumentation or a cache hit.
 
+When the compiler reports a recursion overflow proving `Send` for the tracked
+delivery future, measure type checking separately from LLVM code generation.
+The core crate uses a recursion limit of 256 so the proof can finish without
+repeated overflow. Compare the same pinned nightly, target, instrumentation
+and Cargo profile. Check both the library and test harness for overflow
+warnings and measure the compiler footprint including compressed memory.
+
 The ASan archive identity includes the exact Cargo build arguments. Override
-only the core test package to opt-level 0 during archive creation. Keep the
+only the core test package to opt-level 0 and 256 codegen units during archive
+creation. Smaller LLVM modules target peak memory during instrumentation.
+Measure peak memory and swap on the hosted producer, since local platform
+measurements alone cannot establish the cause of runner loss. Keep the
 instrumented standard library, original dependency profiles, ASan and leak
 detection flags, all eight smoke controls and the complete runnable union.
 Check compilation plus the longest serial partition before accepting a speedup.
@@ -813,6 +858,17 @@ unbounded producer; consumer execution remains serial and every instrumentation
 control and inventory requirement stays intact. Compare actual peak available
 memory, swap and compilation time before revisiting this bound. Memory pressure
 is an observed resource risk, not proof of an earlier runner-disconnection cause.
+On the disposable hosted Ubuntu producer, choose the swap file size after
+cache restoration. With at least 56 GiB free on the root volume, use 24 GiB.
+With 40 to under 56 GiB free, use 8 GiB. Otherwise skip allocation. Skip it
+also when free swap already meets the selected size. This preserves at least
+32 GiB for staging whenever a file is added. Keep existing swap intact and
+retire the root-only file with the VM. No consumer allocates swap.
+At 64 codegen units, even 27 GiB of total swap left only 688 KiB free
+with 52 MiB of available RAM at 630 seconds before runner shutdown. The
+sample recorded no OOM kill. Compare memory pressure, swap use and compile
+duration at 256 units on the hosted producer before revisiting these bounds.
+
 ASan compiles its core library once into an official Nextest archive, then runs
 eight serial partitions. Runners 1–6 use Nextest `hash:ID/6`, excluding the
 twelve exact reserved test names owned by `scripts/ci/asan.mjs`. Runners 7 and 8
@@ -942,6 +998,12 @@ not weaken either partition's failure semantics. The existing required
 `checks (macos-latest)` identity collects on Ubuntu only after actual native,
 producer and aggregate consumer success. Documentation scope independently
 revalidates its cheap required check without manufacturing execution receipts.
+The Linux ignored-test consumer also runs the browser enrollment and two-way
+post-office scenario against the archived, instrumented CLI. That consumer
+installs Chromium and builds the current Worker with the lock-resolved Rust
+binding. The local Workers runtime loads the packaged module. The CLI processes
+exit before the consumer exports its LCOV report.
+
 Linux retains complete instrumented default and ignored coverage through the
 shared archive flow below.
 
@@ -1070,7 +1132,11 @@ other profiles and separate build directories.
 Darwin unpacked line tables depend on compiler objects that official archives do
 not retain. The macOS profile generates only metadata-selected executable dSYM
 bundles in pairs with Apple `dsymutil`. Each pair finishes generation and hashing before the producer admits more binaries. Manifest rows retain the sorted executable order. The producer includes them through official Nextest archive
-extras, keeping the line-table profile unchanged. Require the producer extraction
+extras, keeping the line-table profile unchanged. When Nextest enumerates build
+outputs again, keep the linked dylib and exclude its generated dSYM directory
+and Rust archives from the executable list. The symbol inventory test in
+`scripts/diagnostics/windows-coverage.test.mjs` compares both passes.
+Require the producer extraction
 probe and every consumer to verify the actual expected symbol inventory and
 bytes, since repository configuration can override lower-priority tool extras.
 The archive/manifest hashes bind these symbols. Retain a missing-bundle negative
@@ -1092,10 +1158,15 @@ Concurrency groups do not supply merge-candidate validation. Follow GitHub's
 [concurrency semantics](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
 and the project's [merge-check rules](testing-feedback-loop.md#merge-queues-and-required-merge-checks).
 
-On Linux the four-host selected-source receipt fixture starts at high priority
-and reserves all four default Nextest slots during its Noise exchange. Keep
-its eight-second held-operation, checkpoint recovery and Inventory recovery
-deadlines intact. Verify the exact case in the Linux default shard and check
+On Linux the held sibling receipt, cold reference member send, interrupted
+same-source preparation, hidden-contact delivery, retired file copy, concurrent public
+chunk, reference invitation decline, legacy owner policy and held inventory
+wake fixtures each start at high priority and reserve all
+four default Nextest slots during their Noise exchanges. The held inventory
+wake fixture also reserves all four slots on macOS, where it can otherwise
+overlap the positive wake fixture and a large inventory test. Keep operation,
+checkpoint recovery and Inventory recovery deadlines intact. Verify each
+exact case in its Linux default shard and check
 the complete union. Isolation limits contention without establishing the cause
 of an individual recovery timeout.
 
@@ -1412,7 +1483,7 @@ real desktop acceptance remain separate from generator/compilation checks.
 
 Follow the existing validation stages; do not invent a parallel completion
 process. For changes affecting CI behavior or recurring cost, include the
-following in the normal [alignment review](maintenance-checklist.md#review-and-follow-up-procedure):
+following in the normal [alignment review](development/maintenance-checklist.md#review-and-follow-up-procedure):
 
 - The acceptance boundary and retained owner, including consumers affected by
   deletion, merging, selection or schedule changes.

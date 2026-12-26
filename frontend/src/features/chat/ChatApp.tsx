@@ -1,3 +1,7 @@
+import { stopLinkedView } from "@/store/linkedView";
+import { revokePreparedView } from "@/store/preparedView";
+import { DesktopWorkspaces, type Destination } from "./DesktopWorkspaces";
+import { PreparedViewBanner } from "./settings/PreparedViewSettings";
 import { DirectTransfers } from "./DirectTransfer";
 import { startConcealment } from "@/store/messageConcealment";
 import { errorMessage } from "@/lib/error";
@@ -8,13 +12,23 @@ import {
   startAutomaticDownloads,
   useAutomaticDownloads,
 } from "@/lib/automaticDownloads";
-import { useEffect, useState, useRef } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useState,
+  useRef,
+} from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { CircleAlert, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { AccountProtectionNotice } from "./AccountProtectionNotice";
 import { SidebarContactDialogs } from "./HiddenContactsDialog";
+import type { ForumDraft } from "./nearby/ForumEditor";
+import { restorePageFocus } from "@/components/ui/focus-restoration";
+import { ForumPage } from "./nearby/NearbyDialog";
 import { Sidebar } from "./Sidebar";
+import { SidebarUtilities } from "./sidebar/SidebarUtilities";
 import { ConversationView } from "./ConversationView";
 import { CallDialog } from "./CallDialog";
 import { GroupVoiceControls } from "./GroupVoiceControls";
@@ -32,6 +46,7 @@ import { useDrafts } from "@/store/drafts";
 import { startLinkedReadReceipts } from "@/lib/linkedReadReceipts";
 import { subscribeDocumentInvalidation } from "@/lib/syncInvalidation";
 
+import { PairingFeedbackProvider } from "./LinkDeviceDialog";
 import { DeliveryRecoveryProvider } from "./DeliveryRecoveryProvider";
 
 export function ChatApp() {
@@ -43,17 +58,108 @@ export function ChatApp() {
   useEffect(() => {
     if (owner)
       return startConcealment(owner, (error) =>
-        useChat.setState({ error: errorMessage(error) }),
+        useChat.getState().setError(errorMessage(error)),
       );
   }, [owner, generation]);
   const draftError = useDrafts((s) => s.error);
   const ready = useChat((s) => s.ready);
   const presenceRun = useChat((s) => s.runEpoch);
   const presenceIdentity = useChat((s) => s.identityEpoch);
+  const scope = JSON.stringify([
+    owner,
+    generation,
+    presenceRun,
+    presenceIdentity,
+  ]);
+  const [place, setPlace] = useState<{
+    scope: string;
+    active: Destination;
+    split: boolean;
+  }>();
+  const [focusScope, setFocusScope] = useState<string>();
+  const focused = focusScope === scope && ready;
+  if (focusScope && !focused) setFocusScope(undefined);
+  const [utilitiesHost, setUtilitiesHost] = useState<HTMLDivElement | null>(
+    null,
+  );
+  const [wide, setWide] = useState(false);
+  useLayoutEffect(() => {
+    const shell = recoveryFocus.current;
+    if (!ready || !shell || typeof ResizeObserver === "undefined") return;
+    const rail = shell.querySelector<HTMLElement>(".workspace-navigation");
+    // 400px chat + 420px workspace + separator and percentage rounding.
+    const measure = () =>
+      setWide(shell.clientWidth - (rail?.offsetWidth ?? 0) >= 840);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(shell);
+    if (rail) observer.observe(rail);
+    return () => observer.disconnect();
+  }, [ready, scope]);
+  const features = useSettings((s) => s.local.features);
+  useEffect(() => {
+    if (!features.remoteControl) {
+      stopLinkedView();
+      revokePreparedView();
+    }
+  }, [features.remoteControl]);
+  const available =
+    ready &&
+    place?.scope === scope &&
+    (place.active === "favorites" ||
+      place.active === "chat" ||
+      features[place.active]);
+  if (place && !available) setPlace(undefined);
+  const active = available ? place.active : "chat";
+  const split = !!(active !== "chat" && wide && !focused && place?.split);
+  const go = (active: Destination) =>
+    setPlace((previous) => ({
+      scope,
+      active,
+      split: previous?.scope === scope && previous.split,
+    }));
+  const [forumDraft, setForumDraft] = useState<{
+    scope: string;
+    draft: ForumDraft;
+  } | null>(null);
+  if (forumDraft && forumDraft.scope !== scope) setForumDraft(null);
+  const parkDraft = useCallback(
+    (draft: ForumDraft | null) =>
+      setForumDraft(draft ? { scope, draft } : null),
+    [scope],
+  );
+  const chatHidden = active !== "chat" && !split;
+  const previousWorkspace = useRef(active);
+  useLayoutEffect(() => {
+    if (
+      previousWorkspace.current !== "chat" &&
+      active === "chat" &&
+      document.activeElement === document.body
+    ) {
+      recoveryFocus.current?.focus({ preventScroll: true });
+    }
+    previousWorkspace.current = active;
+  }, [active]);
+  const restoreForum = useRef(false);
+  useEffect(() => {
+    if (active === "chat" && restoreForum.current) {
+      restoreForum.current = false;
+      const target = recoveryFocus.current?.querySelector<HTMLElement>(
+        "[data-forum-shortcut]",
+      );
+      const destination =
+        target ??
+        recoveryFocus.current?.querySelector<HTMLElement>(
+          "[data-navigation-trigger]",
+        );
+      if (destination) restorePageFocus(destination);
+    }
+  }, [active]);
+
   const downloadPersistenceError = useAutomaticDownloads(
     (s) => s.persistenceError,
   );
-  const [mediaWarning, setMediaWarning] = useState(false);
+  const [mediaWarningScope, setMediaWarningScope] = useState<string>();
   // Subscribe to notification meaning, not roster heartbeat object identity.
   const notificationContext = useChat((s) =>
     JSON.stringify([
@@ -138,7 +244,7 @@ export function ChatApp() {
   const fileSendError =
     error?.startsWith("Couldn't send file: ") ||
     error?.startsWith("This attachment ");
-  useEffect(() => {
+  useLayoutEffect(() => {
     useSettings.getState().setOwner(owner ?? null);
     if (owner && ready) void loadSettings();
   }, [loadSettings, owner, generation, ready, presenceRun, presenceIdentity]);
@@ -149,18 +255,19 @@ export function ChatApp() {
     void chatApi
       .mediaMigrationWarning()
       .then((warning) => {
-        if (current) setMediaWarning(warning);
+        if (current) setMediaWarningScope(warning ? scope : undefined);
       })
       .catch(() => {});
     return () => {
       current = false;
     };
-  }, [ready]);
+  }, [ready, scope]);
 
   useEffect(() => {
     const [activePeerDevices, activeChannel] = JSON.parse(
       notificationContext,
     ) as [string[], string | null];
+    if (chatHidden) return;
     void chatApi
       .setNotificationContext(
         activePeerDevices,
@@ -171,7 +278,7 @@ export function ChatApp() {
     return () => {
       void chatApi.setNotificationContext([], null).catch(() => {});
     };
-  }, [notificationContext, generation, i18n.resolvedLanguage]);
+  }, [notificationContext, chatHidden, generation, i18n.resolvedLanguage]);
 
   useEffect(() => {
     if (owner) return startUnreadBadge(owner);
@@ -206,124 +313,178 @@ export function ChatApp() {
   }, [owner, generation, presenceRun, presenceIdentity]);
 
   return (
-    <DeliveryRecoveryProvider fallbackRef={recoveryFocus}>
-      <div className="flex h-full flex-col overflow-hidden">
-        <AccountProtectionNotice key={`${owner}:${generation}`} />
-        <div
-          ref={recoveryFocus}
-          tabIndex={-1}
-          data-testid="chat-shell"
-          className="relative flex min-h-0 flex-1 overflow-hidden"
-        >
-          <SidebarContactDialogs
-            scope={`${owner}:${generation}:${presenceRun}:${presenceIdentity}`}
-          >
-            <Sidebar />
-          </SidebarContactDialogs>
-          <ConversationView />
-          {owner && ready && (
-            <DirectTransfers
-              key={`${owner}:${generation}:${presenceRun}:${presenceIdentity}`}
+    <PairingFeedbackProvider>
+      <DeliveryRecoveryProvider fallbackRef={recoveryFocus}>
+        <div className="flex h-full flex-col overflow-hidden">
+          {owner && ready && features.remoteControl && (
+            <PreparedViewBanner
               owner={owner}
+              key={`${owner}:${generation}:${presenceRun}:${presenceIdentity}`}
             />
           )}
-          <CallDialog />
-          <GroupVoiceControls />
-          <div className="absolute inset-x-4 top-3 z-40 flex flex-col gap-2">
-            {draftError && (
-              <div
-                role="alert"
-                className="rounded-md border border-destructive/40 bg-popover px-4 py-3 text-sm text-foreground shadow-elevation"
-              >
-                {t(
-                  draftError === "load"
-                    ? "drafts.loadFailed"
-                    : "drafts.saveFailed",
-                )}{" "}
-                <button
-                  type="button"
-                  className="underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  onClick={() => {
-                    if (draftError === "load" && owner)
-                      void useDrafts
-                        .getState()
-                        .start(owner, generation, accountId);
-                    else void useDrafts.getState().flush();
+          <AccountProtectionNotice
+            key={`${owner}:${generation}`}
+            onReturnToChat={() =>
+              recoveryFocus.current?.focus({ preventScroll: true })
+            }
+          />
+          <div
+            ref={recoveryFocus}
+            tabIndex={-1}
+            data-testid="chat-shell"
+            className="relative flex min-h-0 flex-1 overflow-hidden"
+          >
+            {/* Hidden Activity suspends sidebar effects. Keep tray dialogs available on single-pane pages. */}
+            <SidebarUtilities key={scope + ":tray"} host={utilitiesHost} />
+            <DesktopWorkspaces
+              key={scope}
+              owner={owner}
+              ready={ready}
+              active={active}
+              go={go}
+              split={split}
+              wide={wide}
+              focused={focused}
+              toggleFocus={() => setFocusScope(focused ? undefined : scope)}
+              toggle={() => setPlace({ scope, active, split: !split })}
+              forum={
+                <ForumPage
+                  embedded
+                  parked={forumDraft?.draft ?? null}
+                  setParked={parkDraft}
+                  onClose={() => {
+                    restoreForum.current = true;
+                    go("chat");
                   }}
-                >
-                  {t("drafts.retry")}
-                </button>
-              </div>
-            )}
-            {downloadPersistenceError && (
-              <div
-                role="alert"
-                className="rounded-md border border-destructive/40 bg-popover px-4 py-3 text-sm text-foreground shadow-elevation"
-              >
-                {t("files.queuePersistenceFailed", {
-                  error: downloadPersistenceError,
-                })}
-              </div>
-            )}
-            {mediaWarning && (
-              <div
-                role="alert"
-                className="rounded-md border border-destructive/40 bg-popover px-4 py-3 text-sm text-foreground shadow-elevation"
-              >
-                {t("settings.mediaMigrationWarning")}
-              </div>
-            )}
-          </div>
-          <AnimatePresence>
-            {error && (
-              <motion.div
-                role="alert"
-                initial={{
-                  opacity: 0,
-                  transform: motionOK ? "translateY(-6px)" : "none",
-                }}
-                animate={{
-                  opacity: 1,
-                  transform: motionOK ? "translateY(0px)" : "none",
-                }}
-                exit={{
-                  opacity: 0,
-                  transform: motionOK ? "translateY(-6px)" : "none",
-                }}
-                transition={{ duration: motionOK ? 0.18 : 0.08, ease }}
-                className="absolute right-4 top-20 z-50 flex max-w-[min(26rem,calc(100vw-2rem))] items-start gap-3 rounded-lg border border-destructive/35 bg-popover px-3 py-3 text-[13px] text-foreground shadow-elevation"
-              >
-                <CircleAlert
-                  className="mt-0.5 h-4 w-4 shrink-0 text-destructive"
-                  aria-hidden="true"
                 />
-                <span className="min-w-0 flex-1">
-                  <strong className="block font-semibold">
-                    {t(
-                      fileSendError
-                        ? "message.fail.unknown"
-                        : "redesign.actionFailed",
-                    )}
-                  </strong>
-                  <span className="mt-0.5 block break-words text-muted-foreground">
-                    {fileSendError
-                      ? error.replace(/^Couldn't send file: /, "")
-                      : error}
-                  </span>
-                </span>
-                <button
-                  type="button"
-                  onClick={clearError}
-                  aria-label={t("conversation.dismissError")}
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [@media(hover:none)]:h-11 [@media(hover:none)]:w-11"
-                >
-                  <X className="h-4 w-4" aria-hidden="true" />
-                </button>
-              </motion.div>
+              }
+            >
+              <SidebarContactDialogs scope={scope}>
+                <Sidebar
+                  utilitiesHost={setUtilitiesHost}
+                  rail
+                  onForum={() => go("forum")}
+                />
+              </SidebarContactDialogs>
+              <ConversationView />
+            </DesktopWorkspaces>
+            {owner && ready && (
+              <DirectTransfers
+                key={`${owner}:${generation}:${presenceRun}:${presenceIdentity}`}
+                owner={owner}
+              />
             )}
-          </AnimatePresence>
+            <CallDialog />
+            <GroupVoiceControls />
+            <div className="absolute inset-x-4 top-3 z-40 flex flex-col gap-2">
+              {draftError && (
+                <div
+                  role="alert"
+                  className="rounded-md border border-destructive/40 bg-popover px-4 py-3 text-sm text-foreground shadow-elevation"
+                >
+                  {t(
+                    draftError === "load"
+                      ? "drafts.loadFailed"
+                      : draftError === "conflict"
+                        ? "drafts.conflict"
+                        : "drafts.saveFailed",
+                  )}{" "}
+                  <button
+                    type="button"
+                    className="underline underline-offset-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    onClick={() => {
+                      if (draftError === "load" && owner)
+                        void useDrafts
+                          .getState()
+                          .start(owner, generation, accountId);
+                      else
+                        void useDrafts
+                          .getState()
+                          .flush(
+                            draftError === "conflict"
+                              ? "keep-local"
+                              : undefined,
+                          );
+                    }}
+                  >
+                    {t(
+                      draftError === "conflict"
+                        ? "drafts.keepLocal"
+                        : "drafts.retry",
+                    )}
+                  </button>
+                </div>
+              )}
+              {downloadPersistenceError && (
+                <div
+                  role="alert"
+                  className="rounded-md border border-destructive/40 bg-popover px-4 py-3 text-sm text-foreground shadow-elevation"
+                >
+                  {t("files.queuePersistenceFailed", {
+                    error: downloadPersistenceError,
+                  })}
+                </div>
+              )}
+              {ready && mediaWarningScope === scope && (
+                <div
+                  role="alert"
+                  className="rounded-md border border-destructive/40 bg-popover px-4 py-3 text-sm text-foreground shadow-elevation"
+                >
+                  {t("settings.mediaMigrationWarning")}
+                </div>
+              )}
+            </div>
+            <AnimatePresence>
+              {error && (
+                <motion.div
+                  role="alert"
+                  initial={{
+                    opacity: 0,
+                    transform: motionOK ? "translateY(-6px)" : "none",
+                  }}
+                  animate={{
+                    opacity: 1,
+                    transform: motionOK ? "translateY(0px)" : "none",
+                  }}
+                  exit={{
+                    opacity: 0,
+                    transform: motionOK ? "translateY(-6px)" : "none",
+                  }}
+                  transition={{ duration: motionOK ? 0.18 : 0.08, ease }}
+                  className="absolute right-4 top-20 z-50 flex max-w-[min(26rem,calc(100vw-2rem))] items-start gap-3 rounded-lg border border-destructive/35 bg-popover px-3 py-3 text-[13px] text-foreground shadow-elevation"
+                >
+                  <CircleAlert
+                    className="mt-0.5 h-4 w-4 shrink-0 text-destructive"
+                    aria-hidden="true"
+                  />
+                  <span className="min-w-0 flex-1">
+                    <strong className="block font-semibold">
+                      {t(
+                        fileSendError
+                          ? "message.fail.unknown"
+                          : "redesign.actionFailed",
+                      )}
+                    </strong>
+                    <span className="mt-0.5 block break-words text-muted-foreground">
+                      {fileSendError
+                        ? error.replace(/^Couldn't send file: /, "")
+                        : error}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={clearError}
+                    aria-label={t("conversation.dismissError")}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [@media(hover:none)]:h-11 [@media(hover:none)]:w-11"
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
         </div>
-      </div>
-    </DeliveryRecoveryProvider>
+      </DeliveryRecoveryProvider>
+    </PairingFeedbackProvider>
   );
 }

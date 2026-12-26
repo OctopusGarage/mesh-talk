@@ -14,6 +14,11 @@ pub(crate) struct RepositoryPolicyView {
     _lease: RepositoryOwner,
 }
 impl EventRepository {
+    pub(crate) fn uses_database(&self, database: &EncryptedDatabase) -> bool {
+        std::ptr::eq(&*self.database, database)
+    }
+
+    #[track_caller]
     pub(crate) fn event_conversation(
         &self,
         id: &EventId,
@@ -24,6 +29,57 @@ impl EventRepository {
                 self.require_active_on(c, &conv)?;
             }
             Ok(conversation)
+        })
+    }
+
+    /// Select scope metadata only. Any later publication must reacquire its
+    /// own live evidence after releasing this connection.
+    #[track_caller]
+    pub(in crate::eventlog) fn event_conversation_page(
+        &self,
+        ids: &[EventId],
+    ) -> Result<Vec<Option<ConversationId>>, LogError> {
+        self.database.read(|c| {
+            let mut active = std::collections::HashSet::with_capacity(ids.len());
+            let mut page = Vec::with_capacity(ids.len());
+            for id in ids {
+                let scope = self.event_conversation_on(c, id)?;
+                if let Some(channel) = scope
+                    && active.insert(channel)
+                {
+                    self.require_active_on(c, &channel)?;
+                }
+                page.push(scope);
+            }
+            Ok(page)
+        })
+    }
+
+    #[track_caller]
+    pub(in crate::eventlog) fn page_in_conversation(
+        &self,
+        expected: ConversationId,
+        ids: &[EventId],
+        #[cfg(test)] check_read: impl Fn(&EventId) -> Result<(), LogError>,
+    ) -> Result<bool, LogError> {
+        self.database.read(|c| {
+            for (index, id) in ids.iter().enumerate() {
+                #[cfg(test)]
+                check_read(id)?;
+                let Some(actual) = self.event_conversation_on(c, id)? else {
+                    return Ok(false);
+                };
+                // The connection excludes retirement throughout this page.
+                // A foreign scope can itself be retiring: propagate that
+                // error before returning a mismatch, as the scalar read does.
+                if index == 0 || actual != expected {
+                    self.require_active_on(c, &actual)?;
+                }
+                if actual != expected {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
         })
     }
 

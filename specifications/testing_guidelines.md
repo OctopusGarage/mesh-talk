@@ -18,6 +18,6 @@ Use the [testing feedback loop](../docs/testing-feedback-loop.md) for changed-fi
 selection, coverage, preflight and CI. Choose the layer that exercises the claim:
 
 - [Quality gates](../docs/quality-gates.md) define the required scenarios and release evidence.
-- [Platform validation](../docs/platform-validation.md) covers native WebView and physical-device checks beyond mocked browser IPC.
+- [Platform validation](../docs/development/platform-validation.md) covers native WebView and physical-device checks beyond mocked browser IPC.
 - [Decoder fuzzing](../fuzz/README.md) covers untrusted protocol input.
 - [Evaluation suites](../docs/evals/README.md) cover delivery and AI workflow contracts. Run `make eval-smoke` for deterministic checks and use the suite guide for model-backed evaluation.

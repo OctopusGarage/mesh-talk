@@ -82,6 +82,8 @@ describe("capture shortcut bindings", () => {
     expect(formatShortcut(null, false)).toBe("");
   });
   it("rejects reserved editing bindings and malformed canonical bindings", () => {
+    expect(bindingProblem("CommandOrControl+KeyB")).toBe("reserved");
+    expect(bindingProblem("CommandOrControl+Shift+KeyB")).toBe("reserved");
     expect(bindingProblem("CommandOrControl+KeyC")).toBe("reserved");
     expect(bindingProblem("CommandOrControl+KeyQ")).toBe("reserved");
     expect(bindingProblem("Alt+F4")).toBe("reserved");

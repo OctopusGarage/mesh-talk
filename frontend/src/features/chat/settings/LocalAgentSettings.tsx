@@ -1,3 +1,5 @@
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
+import { AppSelect } from "@/components/ui/app-select";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Copy, LoaderCircle, Plug } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -15,6 +17,7 @@ import {
 } from "@/lib/api/localAgentAccess";
 import { AgentConversationPicker } from "./AgentConversationPicker";
 import { SettingsRow, SELECT_CLASS } from "./primitives";
+import { SmartAssistantSettings } from "./SmartAssistantSettings";
 import type { SettingsController } from "./useSettingsController";
 
 /** UI for the existing integration owner; it never starts a separate participant. */
@@ -42,6 +45,7 @@ export function LocalAgentSettings({
     lifetime.current = current;
     pending.current = false;
     reading.current = null;
+    setDuration("one_hour");
     setAccess(null);
     return () => {
       current.active = false;
@@ -58,8 +62,10 @@ export function LocalAgentSettings({
     setError(null);
     try {
       const next = await localAgentAccess.get(c.owner);
-      if (current.active && sequence === reads.current && !pending.current)
+      if (current.active && sequence === reads.current && !pending.current) {
+        if (!access) setDuration(next.enabled ? next.lifetime : "one_hour");
         setAccess(next);
+      }
     } catch (cause) {
       if (current.active && sequence === reads.current)
         setError(errorMessage(cause));
@@ -127,7 +133,9 @@ export function LocalAgentSettings({
               const next = await localAgentAccess.get(owner);
               if (current.active) setAccess(next);
             } catch {
-              /* The original failure remains the actionable error. */
+              // Neither the previous permission nor the attempted change
+              // is authoritative until the host can confirm current access.
+              if (current.active) setAccess(null);
             }
             if (current.active) setError(errorMessage(cause));
             throw cause;
@@ -196,13 +204,54 @@ export function LocalAgentSettings({
         policy.owner === c.owner && policy.loaded,
       ),
   );
+  const names = new Map(
+    availableDestinations.map(({ destination, label }) => [
+      destination.kind + ":" + destination.id,
+      label,
+    ]),
+  );
   return (
     <section className="min-w-0 space-y-3" data-testid="local-agent-settings">
+      <SmartAssistantSettings saving={c.saving} />
       <SettingsRow
         id="setting-local-agent-access"
         icon={<Plug className="h-4 w-4" />}
         title={t("agentAccess.title")}
-        desc={t("agentAccess.description")}
+        desc={
+          <>
+            {t("agentAccess.description")} {t("agentAccess.accessChanges")}
+            {access && access.destinations.length > 0 && (
+              <span id="agent-grant-review" className="mt-2 block">
+                {t(
+                  (access.enabled ? access.lifetime : duration) === "persistent"
+                    ? "agentAccess.persistent"
+                    : "agentAccess.oneHour",
+                )}
+                <span
+                  id="agent-grant-scope"
+                  className="block max-h-32 overflow-y-auto break-words"
+                  tabIndex={0}
+                >
+                  {access.destinations.map(({ kind, id }) => {
+                    const key = kind + ":" + id;
+                    return (
+                      <span className="block" key={key}>
+                        {t(
+                          kind === "channel"
+                            ? "agentAccess.group"
+                            : "agentAccess.person",
+                        )}{" "}
+                        ·{" "}
+                        {names.get(key) ??
+                          t("agentAccess.unavailableConversation", { id })}
+                      </span>
+                    );
+                  })}
+                </span>
+              </span>
+            )}
+          </>
+        }
         reason={
           access && !access.enabled && access.destinations.length === 0
             ? t("agentAccess.selectFirst")
@@ -212,6 +261,11 @@ export function LocalAgentSettings({
           <Switch
             id="setting-local-agent-access"
             checked={access?.enabled ?? false}
+            aria-describedby={
+              access && !access.enabled && access.destinations.length
+                ? "agent-grant-review"
+                : undefined
+            }
             disabled={
               busy ||
               !access ||
@@ -230,13 +284,17 @@ export function LocalAgentSettings({
         }
       />
       {loading && !access && (
-        <p role="status" className="py-2 text-xs text-muted-foreground">
+        <p role="status" className="py-2 text-[13px] text-muted-foreground">
           {t("common.loading")}
         </p>
       )}
       {error && (
-        <div role="alert" className="my-2 space-y-2 text-xs text-destructive">
+        <div
+          role="alert"
+          className="my-2 space-y-2 text-[13px] text-destructive"
+        >
           <p className="break-words">{error}</p>
+          {!access && <p>{t("agentAccess.unconfirmed")}</p>}
           <Button
             size="sm"
             variant="outline"
@@ -251,7 +309,7 @@ export function LocalAgentSettings({
       {access && (
         <div className="space-y-3 py-2">
           <p
-            className="flex items-center gap-2 text-xs text-muted-foreground"
+            className="flex items-center gap-2 text-[13px] text-muted-foreground"
             role="status"
             aria-live="polite"
             data-testid="agent-access-status"
@@ -280,7 +338,7 @@ export function LocalAgentSettings({
                 {access.error && (
                   <p
                     role="alert"
-                    className="break-words text-xs text-destructive"
+                    className="break-words text-[13px] text-destructive"
                   >
                     {access.error}
                   </p>
@@ -295,14 +353,14 @@ export function LocalAgentSettings({
                 </Button>
               </div>
             )}
-          <div className="space-y-2 text-xs">
+          <div className="space-y-2 text-[13px]">
             <label
               htmlFor="agent-access-duration"
-              className="block font-medium"
+              className="block text-sm font-medium"
             >
               {t("agentAccess.duration")}
             </label>
-            <select
+            <AppSelect
               id="agent-access-duration"
               className={SELECT_CLASS}
               value={duration}
@@ -314,7 +372,7 @@ export function LocalAgentSettings({
             >
               <option value="one_hour">{t("agentAccess.oneHour")}</option>
               <option value="persistent">{t("agentAccess.persistent")}</option>
-            </select>
+            </AppSelect>
             {access.enabled && (
               <p className="text-muted-foreground">
                 {access.lifetime === "persistent" ? (
@@ -344,6 +402,11 @@ export function LocalAgentSettings({
                 variant="outline"
                 disabled={busy || !access.destinations.length}
                 data-testid="renew-agent-access"
+                aria-describedby={
+                  access.destinations.length
+                    ? "agent-renew-duration agent-grant-scope"
+                    : undefined
+                }
                 onClick={() =>
                   void save(true, access.destinations, {
                     lifetime: duration,
@@ -351,13 +414,30 @@ export function LocalAgentSettings({
                   })
                 }
               >
-                {t("agentAccess.renew")}
+                {t("agentAccess.renew")} ·{" "}
+                <span id="agent-renew-duration">
+                  {t(
+                    duration === "persistent"
+                      ? "agentAccess.persistent"
+                      : "agentAccess.oneHour",
+                  )}
+                </span>
               </Button>
             )}
             <p className="text-muted-foreground">
               {t("agentAccess.durationHint")}
             </p>
           </div>
+          {access.destinations.length > 0 && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() => void save(false, [])}
+            >
+              {t("agentAccess.clearScope")}
+            </Button>
+          )}
           <AgentConversationPicker
             key={c.identity}
             access={{
@@ -369,12 +449,12 @@ export function LocalAgentSettings({
               void save(access.enabled && destinations.length > 0, destinations)
             }
           />
-          <p className="text-xs leading-relaxed text-muted-foreground">
+          <p className="text-[13px] leading-relaxed text-muted-foreground">
             {t("agentAccess.scopeHint")}
           </p>
           <div
             data-testid="agent-access-activity"
-            className="space-y-2 border-t pt-3 text-xs"
+            className="space-y-2 border-t pt-3 text-[13px]"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="font-medium">{t("agentAccess.activityTitle")}</h3>
@@ -442,7 +522,7 @@ export function LocalAgentSettings({
               <h3 id="agent-setup-heading" className="text-[13px] font-medium">
                 {t("agentAccess.setupTitle")}
               </h3>
-              <p className="text-xs leading-relaxed text-muted-foreground">
+              <p className="text-[13px] leading-relaxed text-muted-foreground">
                 {t("agentAccess.setupHint")}
               </p>
               <Button
@@ -463,22 +543,22 @@ export function LocalAgentSettings({
                 {copyState === "copied" ? t("agentAccess.copied") : ""}
               </span>
               {copyState === "failed" && (
-                <p role="alert" className="text-xs text-destructive">
+                <p role="alert" className="text-[13px] text-destructive">
                   {t("agentAccess.copyFailed")}
                 </p>
               )}
               <details
                 data-testid="agent-instructions"
-                className="min-w-0 text-xs"
+                className="min-w-0 text-[13px]"
                 key={access.instructions}
               >
-                <summary className="cursor-pointer rounded-sm py-2 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                <DisclosureSummary className="cursor-pointer rounded-sm py-2 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                   {t("agentAccess.showInstructions")}
-                </summary>
-                <pre className="my-2 whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-md bg-muted p-3 text-xs leading-relaxed">
+                </DisclosureSummary>
+                <pre className="my-2 whitespace-pre-wrap break-words [overflow-wrap:anywhere] rounded-md bg-muted p-3 text-[13px] leading-relaxed">
                   {access.instructions}
                 </pre>
-                <p className="break-words text-xs leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+                <p className="break-words text-[13px] leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
                   {t("agentAccess.fileHint", {
                     path: access.instructions_path,
                   })}

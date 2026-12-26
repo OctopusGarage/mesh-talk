@@ -58,12 +58,25 @@ impl Node {
             ReplicaAction::Release => Request::Release(opaque),
         };
         let transfer = async {
-            guard(&mut || Ok(()))?;
-            let mut channel = self.drive_request("office", office, request).await?;
-            let response = tokio::time::timeout(Duration::from_secs(12), channel.recv())
-                .await
-                .map_err(|_| failed())?
-                .map_err(|_| failed())?;
+            let mut delays = [100, 300, 900].into_iter();
+            let (mut channel, response) = loop {
+                guard(&mut || Ok(()))?;
+                let mut channel = self
+                    .drive_request("office", office, request.clone())
+                    .await?;
+                let response = tokio::time::timeout(Duration::from_secs(12), channel.recv())
+                    .await
+                    .map_err(|_| failed())?
+                    .map_err(|_| failed())?;
+                if !matches!(action, ReplicaAction::Retain) || response != RETAIN_BUSY {
+                    break (channel, response);
+                }
+                drop(channel);
+                let delay = delays.next().ok_or_else(failed)?;
+                let jitter = u64::from(Uuid::new_v4().as_bytes()[0]) % 100;
+                tokio::time::sleep(Duration::from_millis(delay + jitter)).await;
+                guard(&mut || self.drive_object(id, revision).map(|_| ()))?;
+            };
             match action {
                 ReplicaAction::Retain => {
                     let offset = if response == b"ready" {
@@ -112,27 +125,16 @@ impl Node {
                     {
                         return Err(failed());
                     }
-                    let (file, temp) = tempfile::NamedTempFile::new_in(&root)
-                        .map_err(io)?
-                        .into_parts();
-                    let mut output = tokio::fs::File::from_std(file);
-                    let mut left = len;
+                    let mut staged = crate::node::content::StagedWrite::new(&root).map_err(io)?;
+                    let mut reader = crate::node::content::FrameReader::fixed(len, 32768);
                     let mut verify = Verifier::new(&object);
-                    while left > 0 {
-                        let part = channel.recv().await.map_err(|_| failed())?;
-                        if part.len() as u64 != left.min(32768) {
-                            return Err(failed());
-                        }
+                    while let Some(part) = reader.next(&mut channel).await.map_err(|_| failed())? {
                         guard(&mut || Ok(()))?;
-                        output.write_all(&part).await.map_err(io)?;
-                        left -= part.len() as u64;
+                        staged.output.write_all(&part).await.map_err(io)?;
                         verify.push(&part)?;
                     }
                     verify.finish(&object)?;
-                    output.flush().await.map_err(io)?;
-                    output.sync_all().await.map_err(io)?;
-                    drop(output);
-                    let mut temp = Some(temp);
+                    let mut temp = Some(staged.finish().await.map_err(io)?);
                     guard(&mut || {
                         self.drive_object(id, revision)?;
                         temp.take()
@@ -178,42 +180,109 @@ impl Node {
 // passed the same authentication and ordering checks as a repair.
 pub(super) struct Verifier {
     key: mesh_storage::EncryptionKey,
-    remaining: u64,
-    digest: Sha256,
+    stream: mesh_blob::BlobStreamVerifier,
     frame: Vec<u8>,
 }
 impl Verifier {
     pub(super) fn new(object: &Object) -> Self {
         Self {
             key: mesh_storage::EncryptionKey::from_derived_key(object.key),
-            remaining: object.size,
-            digest: Sha256::new(),
-            frame: Vec::with_capacity(300_000),
+            stream: mesh_blob::BlobStreamVerifier::new(object.size),
+            frame: Vec::new(),
         }
     }
-    pub(super) fn push(&mut self, part: &[u8]) -> Result<(), NodeError> {
-        self.frame.extend_from_slice(part);
-        while self.remaining > 0 {
-            let n = self.remaining.min(256 * 1024) as usize;
-            if self.frame.len() < n + 28 {
-                break;
+
+    fn authenticate(
+        key: &mesh_storage::EncryptionKey,
+        stream: &mut mesh_blob::BlobStreamVerifier,
+        frame: &[u8],
+    ) -> Result<(), NodeError> {
+        let nonce = frame[..12].try_into().map_err(|_| failed())?;
+        let plain = mesh_storage::decrypt_data(&frame[12..], &nonce, key).map_err(|_| failed())?;
+        stream.push(&plain).map_err(|_| failed())
+    }
+
+    pub(super) fn push(&mut self, mut part: &[u8]) -> Result<(), NodeError> {
+        while !part.is_empty() {
+            if self.stream.remaining() == 0 {
+                return Err(failed());
             }
-            let nonce = self.frame[..12].try_into().map_err(|_| failed())?;
-            let plain = mesh_storage::decrypt_data(&self.frame[12..n + 28], &nonce, &self.key)
-                .map_err(|_| failed())?;
-            self.digest.update(&plain);
-            self.remaining -= n as u64;
-            self.frame.drain(..n + 28);
+            let size = self.stream.remaining().min(256 << 10) as usize + 28;
+            if self.frame.is_empty() && part.len() >= size {
+                Self::authenticate(&self.key, &mut self.stream, &part[..size])?;
+                part = &part[size..];
+            } else {
+                let take = part.len().min(size - self.frame.len());
+                self.frame.extend_from_slice(&part[..take]);
+                part = &part[take..];
+                if self.frame.len() == size {
+                    Self::authenticate(&self.key, &mut self.stream, &self.frame)?;
+                    self.frame.clear();
+                }
+            }
         }
         Ok(())
     }
+
+    // Range boundaries must coincide with frame boundaries. A late bad
+    // frame must roll back even the valid frames from this same holder.
+    fn accept_segment(&mut self, segment: &[u8]) -> bool {
+        if !self.frame.is_empty() || segment.is_empty() {
+            return false;
+        }
+        let prefix = self.stream.clone();
+        if self.push(segment).is_err() || !self.frame.is_empty() {
+            self.stream = prefix;
+            self.frame.clear();
+            return false;
+        }
+        true
+    }
+
     pub(super) fn finish(self, object: &Object) -> Result<(), NodeError> {
-        if !self.frame.is_empty()
-            || self.remaining != 0
-            || <[u8; 32]>::from(self.digest.finalize()) != object.digest
-        {
+        if !self.frame.is_empty() {
             return Err(failed());
         }
-        Ok(())
+        self.stream
+            .finish(&object.digest)
+            .map(|_| ())
+            .map_err(|_| failed())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retry_preserves_prefix_and_borrows_complete_frames() {
+        let plain = vec![17; (256 << 10) + 19];
+        let object = Object {
+            id: Uuid::new_v4(),
+            size: plain.len() as u64,
+            key: [9; 32],
+            digest: Sha256::digest(&plain).into(),
+        };
+        let key = mesh_storage::EncryptionKey::from_derived_key(object.key);
+        let mut bytes = Vec::new();
+        for chunk in plain.chunks(256 << 10) {
+            let (sealed, nonce) = mesh_storage::encrypt_data(chunk, &key).unwrap();
+            bytes.extend_from_slice(&nonce);
+            bytes.extend_from_slice(&sealed);
+        }
+        let mut verify = Verifier::new(&object);
+        let (first, tail) = bytes.split_at((256 << 10) + 28);
+        assert!(verify.accept_segment(first));
+        assert_eq!(verify.frame.capacity(), 0);
+        assert!(!verify.accept_segment(&tail[..tail.len() - 1]));
+        assert!(!verify.accept_segment(&[tail, &[1]].concat()));
+        assert!(verify.accept_segment(tail));
+        verify.finish(&object).unwrap();
+
+        let mut split = Verifier::new(&object);
+        split.push(&bytes[..5]).unwrap();
+        assert!(!split.accept_segment(first));
+        split.push(&bytes[5..]).unwrap();
+        split.finish(&object).unwrap();
     }
 }

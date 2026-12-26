@@ -1,0 +1,728 @@
+import { capturePhone } from "./pwa-capture.mjs";
+// HTTPS façade over the local Workers runtime. Chromium trusts only the test
+// certificate installed by the enclosing enrollment scenario.
+import { once } from "node:events";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import assert from "node:assert/strict";
+import { createServer } from "node:https";
+import {
+  createHash,
+  randomUUID,
+  sign,
+  verify,
+  createPublicKey,
+} from "node:crypto";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { tmpdir } from "node:os";
+import { createRequire } from "node:module";
+const require = createRequire(
+  new URL("../../services/public-post-office/package.json", import.meta.url),
+);
+const { Miniflare } = require("miniflare");
+
+// Miniflare resolves the same source imports as the deployed worker.
+export async function officeModules() {
+  const modulesRoot = fileURLToPath(new URL("../../", import.meta.url));
+  const path = join(modulesRoot, "services/public-post-office/worker.mjs");
+  const binding = join(
+    modulesRoot,
+    "packages/web-protocol/generated/mesh_talk_protocol_bg.wasm",
+  );
+  if (process.env.PWA_TEST_OFFICE_BUNDLE === "1") {
+    // Exercise the actual cf output, including its hashed module specifier.
+    const dir = join(
+      modulesRoot,
+      "services/public-post-office/.cloudflare/output/v1/workers/default",
+    );
+    const { manifest } = JSON.parse(
+      await readFile(join(dir, "worker.config.json"), "utf8"),
+    );
+    const entries = Object.entries(manifest.modules);
+    assert.equal(entries.length, 1);
+    const [[asset, descriptor]] = entries;
+    assert.equal(descriptor.type, "wasm");
+    assert.match(asset, /^assets\/mesh_talk_protocol_bg-[\w-]+\.wasm$/);
+    const bundle = join(dir, "bundle");
+    assert.deepEqual(
+      await readFile(join(bundle, asset)),
+      await readFile(binding),
+    );
+    return {
+      modulesRoot: bundle,
+      modules: [
+        { type: "ESModule", path: join(bundle, manifest.mainModule) },
+        { type: "CompiledWasm", path: join(bundle, asset) },
+      ],
+    };
+  }
+  const { outputFiles } = await require("esbuild").build({
+    entryPoints: [path],
+    bundle: true,
+    write: false,
+    platform: "browser",
+    format: "esm",
+    external: ["cloudflare:workers", "node:crypto", "*.wasm"],
+  });
+  return {
+    modulesRoot,
+    modules: [
+      { type: "ESModule", path, contents: outputFiles[0].text },
+      { type: "CompiledWasm", path: binding },
+    ],
+  };
+}
+
+export function nativeOfficeAdapter(urlBase) {
+  const { WebSocket } = require("ws");
+  // Keep the same private TLS, disruption and receipt probes for both hosts.
+  return {
+    async dispatchFetch(url, init) {
+      const path = new URL(url).pathname;
+      if (init.method === "POST")
+        return fetch(urlBase + path, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...(init.headers.origin ? { Origin: init.headers.origin } : {}) },
+          body: init.body,
+          signal: AbortSignal.timeout(5000),
+        });
+      const socket = new WebSocket(
+        urlBase.replace("http:", "ws:") + path,
+        init.headers["sec-websocket-protocol"].split(/,\s*/),
+        { origin: init.headers.origin },
+      );
+      socket.once("open", () => socket.pause());
+      socket.accept = () => socket.resume();
+      await once(socket, "open");
+      return { webSocket: socket };
+    },
+  };
+}
+
+export async function prepareOffice(tls, listen) {
+  const endpoint = {
+    requests: 0,
+    unverifiedRequests: 0,
+    deposits: 0,
+    depositIds: [],
+    presenceReads: 0,
+    inventoryReads: 0,
+    presenceReplies: 0,
+  };
+  const keys = await crypto.subtle.generateKey("Ed25519", true, [
+    "sign",
+    "verify",
+  ]);
+  const raw = async (format, key) =>
+    Buffer.from(await crypto.subtle.exportKey(format, key)).toString("hex");
+  const key = await raw("raw", keys.publicKey),
+    secret = await raw("pkcs8", keys.privateKey);
+  const server = createServer(tls, async (req, res) => {
+    try {
+      endpoint.requests++;
+      if (req.method === "POST" && req.url === "/v1/deposit")
+        endpoint.deposits++;
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const body = Buffer.concat(chunks);
+      if (
+        req.method === "POST" &&
+        req.url === "/v1/presence-bridge" &&
+        JSON.parse(body).packet === "{}"
+      )
+        endpoint.presenceReads++;
+      if (
+        req.method === "POST" &&
+        req.url === "/v1/presence-bridge" &&
+        JSON.parse(body).packet === '{"discover":true}'
+      )
+        endpoint.inventoryReads++;
+      if (req.method === "POST" && req.url === "/v1/read" && endpoint.trackRead)
+        endpoint.trackRead(JSON.parse(body).after);
+      if (
+        !endpoint.worker &&
+        (req.url !== "/v1/identity" ||
+          (req.method !== "OPTIONS" &&
+            (req.method !== "POST" ||
+              !/^\{"client":"[0-9a-f]{64}"\}$/.test(body.toString()))))
+      )
+        endpoint.unverifiedRequests++;
+      if (req.method === "POST" && req.url === "/v1/deposit")
+        endpoint.depositIds.push(JSON.parse(body).event.slice(0, 64));
+      // Simulate losing the history upload before custody, including the
+      // manual replay after restart. The recipient mailbox stays reachable.
+      if (
+        endpoint.dropHistoryUploads &&
+        req.method === "POST" &&
+        req.url === "/v1/deposit" &&
+        JSON.parse(body).mailbox === endpoint.historyMailbox
+      ) {
+        endpoint.historyWires.push(JSON.parse(body).event);
+        res.writeHead(503);
+        res.end();
+        return;
+      }
+      const response = await endpoint.worker.dispatchFetch(
+        "https://office.test" + req.url,
+        {
+          method: req.method,
+          headers: req.headers,
+          ...(body.length ? { body } : {}),
+        },
+      );
+      if (
+        response.ok &&
+        req.method === "POST" &&
+        req.url === "/v1/presence-bridge" &&
+        JSON.parse(JSON.parse(body).packet).result
+      )
+        endpoint.presenceReplies++;
+      if (response.ok && req.method === "POST" && req.url === "/v1/deposit")
+        endpoint.trackHttpDeposit?.(JSON.parse(body).event.slice(0, 64));
+      if (
+        response.ok &&
+        req.method === "POST" &&
+        req.url === "/v1/deposit" &&
+        endpoint.historyMailbox &&
+        JSON.parse(body).mailbox === endpoint.historyMailbox
+      ) {
+        const wire = JSON.parse(body).event;
+        endpoint.historyWires.push(wire);
+        if (endpoint.historyWires.length === 1) {
+          await response.arrayBuffer();
+          res.destroy();
+          return;
+        }
+      }
+      res.writeHead(response.status, Object.fromEntries(response.headers));
+      res.end(Buffer.from(await response.arrayBuffer()));
+    } catch {
+      res.writeHead(500);
+      res.end();
+    }
+  });
+  const { WebSocketServer } =
+    await import("../../services/public-post-office/node_modules/ws/wrapper.mjs");
+  const ws = new WebSocketServer({
+    noServer: true,
+    handleProtocols: (protocols) =>
+      protocols.has("mt-mail-v2") ? "mt-mail-v2" : false,
+  });
+  const bridges = new Set();
+  let nextSocket = 0;
+  endpoint.disconnectBridges = () => {
+    const count = bridges.size;
+    for (const socket of bridges) socket.terminate();
+    return count;
+  };
+  server.on("upgrade", async (req, socket, head) => {
+    try {
+      if (endpoint.blockUpgrade) return socket.destroy();
+      const response = await endpoint.worker.dispatchFetch(
+        "https://office.test" + req.url,
+        { headers: req.headers },
+      );
+      if (!response.webSocket) return socket.destroy();
+      ws.handleUpgrade(req, socket, head, (client) => {
+        if (req.url === "/v1/wake") {
+          bridges.add(client);
+          client.once("close", () => bridges.delete(client));
+        }
+        const remote = response.webSocket;
+        const connection = ++nextSocket;
+        let pending;
+        let dropReceipt;
+        client.on("message", (data) => {
+          const message = data.toString();
+          if (message.startsWith("{")) {
+            const frame = JSON.parse(message);
+            pending = {
+              id: frame.id,
+              action: frame.action,
+              mailbox: frame.body.mailbox,
+              device: frame.body.device,
+            };
+            if (
+              frame.action === "presence-bridge" &&
+              frame.body.packet === '{"discover":true}'
+            )
+              endpoint.inventoryReads++;
+            if (frame.action === "read")
+              endpoint.trackSocketRead?.(frame.body.after);
+            if (frame.action === "deposit") {
+              endpoint.trackDeposit?.(frame.body);
+              if (endpoint.dropNextSocketReceipt) {
+                endpoint.dropNextSocketReceipt = false;
+                dropReceipt = frame.id;
+              }
+              endpoint.deposits++;
+              endpoint.depositIds.push(frame.body.event.slice(0, 64));
+            }
+          }
+          remote.send(message);
+        });
+        client.on("close", () => remote.close());
+        client.on("error", () => client.terminate());
+        remote.addEventListener("close", () => client.close());
+        remote.addEventListener("message", ({ data }) => {
+          if (data === "heartbeat-v1") endpoint.subscribed = true;
+          if (
+            pending &&
+            typeof data === "string" &&
+            data.startsWith("{")
+          ) {
+            const reply = JSON.parse(data);
+            if (reply.id === pending.id) {
+              endpoint.trackSocketReply?.({
+                ...pending,
+                connection,
+                status: reply.status,
+              });
+              pending = undefined;
+            }
+            if (reply.id === dropReceipt && [200, 201].includes(reply.status)) {
+              client.terminate();
+              return;
+            }
+          }
+          client.send(data);
+        });
+        remote.accept();
+      });
+    } catch {
+      socket.destroy();
+    }
+  });
+  const office = await listen(server);
+  return Object.assign(endpoint, { office, key, secret });
+}
+async function verifyApplication(page, origin, grant, keys, tls, listen) {
+  const nonce = "cd".repeat(32);
+  let submitted = 0;
+  const local = await listen(
+    createServer(tls, async (req, res) => {
+      const headers = {
+        "access-control-allow-origin": origin,
+        "access-control-allow-methods": "POST",
+        "access-control-allow-headers": "content-type",
+      };
+      function reply(status, body) {
+        res
+          .writeHead(status, { ...headers, "content-type": "application/json" })
+          .end(JSON.stringify(body));
+      }
+      if (req.method === "OPTIONS") return reply(204, {});
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const body = JSON.parse(Buffer.concat(chunks));
+      if (req.url === "/v1/identity")
+        return reply(200, {
+          signature: sign(
+            null,
+            Buffer.from("mesh-talk-public-office-identity-v1\n" + body.client),
+            keys.privateKey,
+          ).toString("hex"),
+        });
+      if (req.url === "/v1/challenge")
+        return reply(body.apply ? 200 : 403, { nonce });
+      assert.equal(req.url, "/v1/apply");
+      const { account, device, mailbox, certificate } = grant;
+      assert.deepEqual(
+        [body.account, body.device, body.mailbox, body.certificate],
+        [account, device, mailbox, certificate],
+      );
+      assert.ok(
+        verify(
+          null,
+          Buffer.from(
+            [
+              "mesh-talk-public-office-v1",
+              "apply",
+              account,
+              device,
+              mailbox,
+              nonce,
+              "0",
+            ].join("\n"),
+          ),
+          createPublicKey({
+            key: Buffer.from("302a300506032b6570032100" + device, "hex"),
+            format: "der",
+            type: "spki",
+          }),
+          Buffer.from(body.signature, "hex"),
+        ),
+      );
+      submitted++;
+      reply(200, { pending: true });
+    }),
+  );
+  // Resolve only this synthetic mDNS hostname to the isolated HTTPS server.
+  await page.evaluate((local) => {
+    const send = window.fetch;
+    window.restoreOfficeFetch = () => {
+      window.fetch = send;
+      delete window.restoreOfficeFetch;
+    };
+    window.fetch = (input, init) => {
+      const url = new URL(input, location.href);
+      return send.call(
+        window,
+        url.origin === "https://desktop.local:8878"
+          ? local + url.pathname
+          : input,
+        init,
+      );
+    };
+  }, local);
+  try {
+    const setup = page.locator(".office-root details");
+    await setup.locator("summary").click();
+    await capturePhone(page, "lan-office-certificate");
+    assert.equal(
+      await setup.locator("a").getAttribute("download"),
+      "Mesh-Talk-desktop.local.cer",
+    );
+    await setup.locator("button").click();
+    await page
+      .locator("#office-status")
+      .filter({ hasText: /Access requested/ })
+      .waitFor();
+    assert.equal(submitted, 1);
+    assert.ok(await page.locator("#deposit").isHidden());
+    await setup.locator("summary").click();
+    console.log(
+      "Passed LAN certificate guidance, signed application and pending access isolation.",
+    );
+  } finally {
+    await page.evaluate(() => window.restoreOfficeFetch());
+  }
+}
+
+export async function verifyOffice(page, origin, tls, listen, native) {
+  await page.locator("#compose:visible").waitFor();
+  await page.locator("#settings").click();
+  const access = page.locator("#sync-access");
+  const bounds = await access.boundingBox();
+  assert.ok(
+    bounds &&
+      bounds.y >= 0 &&
+      bounds.y + bounds.height <= page.viewportSize().height,
+  );
+  await access.click();
+  await page.locator("#copy-grant").waitFor();
+  assert.ok(await page.locator("#office-url").isHidden());
+  const shortcutGrant = JSON.parse(
+    await page.locator("#grant-data").inputValue(),
+  );
+  await access.click();
+  assert.equal(await page.locator("#grant-data").inputValue(), "");
+  await page.locator("#office-settings > summary").click();
+  await capturePhone(page, "suggested");
+  assert.ok(await page.locator("#deposit").isHidden());
+  await page.locator("#manual-office summary").click();
+  await page.locator("#office-url").waitFor();
+  await capturePhone(page, "office-form");
+  await page.getByText("Show mailbox grant details", { exact: true }).click();
+  await page.waitForFunction(
+    () => document.getElementById("grant-data").value.length > 0,
+  );
+  const grant = JSON.parse(await page.locator("#grant-data").inputValue());
+  await capturePhone(page, "grant");
+  await page.locator("#grant-info").click();
+  assert.equal(await page.locator("#grant-data").inputValue(), "");
+  await page.locator("#history-grant").click();
+  await page.waitForFunction(
+    () => document.getElementById("grant-data").value.length > 0,
+  );
+  const historyAccess = JSON.parse(
+    await page.locator("#grant-data").inputValue(),
+  );
+  assert.deepEqual(shortcutGrant, historyAccess);
+  assert.deepEqual({ ...historyAccess, mailbox: grant.mailbox }, grant);
+  await page.locator("#history-grant").click();
+  assert.equal(await page.locator("#grant-data").inputValue(), "");
+  const { office, key, secret } = native.endpoint;
+  assert.equal(
+    native.endpoint.unverifiedRequests,
+    0,
+    "an unverified suggestion must never receive credentials or mail",
+  );
+  const admin = "Bearer " + randomUUID();
+  const root = resolve("services/public-post-office");
+  const source = await officeModules();
+  const dir = await mkdtemp(join(tmpdir(), "mesh-mail-custody-"));
+  const start = () =>
+    new Miniflare({
+      ...source,
+      compatibilityDate: "2026-07-01",
+      durableObjects: { MAIL: { className: "AccountMail", useSQLite: true } },
+      durableObjectsPersist: dir,
+      bindings: {
+        ADMIN_TOKEN_HASH: createHash("sha256").update(admin).digest("hex"),
+        ACCOUNT_KEYS: grant.account,
+        PWA_ORIGIN: "https://primary.example.org," + origin,
+        NODE_SIGNING_PKCS8: secret,
+      },
+    });
+  let worker = (native.endpoint.worker = start());
+  try {
+    // Simulate an unreadable endpoint without sending any grant material.
+    const unavailable = await listen(
+      createServer(tls, (req, res) => req.socket.destroy()),
+    );
+    await page.locator("#office-url").fill(unavailable);
+    await page.locator("#office-key").fill(key);
+    await page
+      .getByText("Verify and save post office", { exact: true })
+      .click();
+    await page.locator("#office-guide a").waitFor();
+    await capturePhone(page, "office-error");
+    assert.equal(
+      await page.locator("#office-guide a").getAttribute("href"),
+      unavailable + "/",
+    );
+    await page.locator("#manual-office summary").click();
+    await verifyApplication(
+      page,
+      origin,
+      grant,
+      native.endpoint.lanKeys,
+      tls,
+      listen,
+    );
+    const suggestion = page.locator("#office-options > button").first();
+    assert.equal(
+      await suggestion.innerText(),
+      "Connect · " + new URL(office).host,
+    );
+    const attempts = Number(process.env.PWA_TEST_DENIAL_ROUNDS ?? 1);
+    assert.ok(Number.isInteger(attempts) && attempts >= 1 && attempts <= 50);
+    for (let attempt = 1; attempt <= attempts; attempt++) {
+      // Distinguish a missing or unexpected mailbox response from a UI failure.
+      const [denial] = await Promise.all([
+        page.waitForResponse(
+          (response) =>
+            response.url() === office + "/v1/challenge" &&
+            response.request().method() === "POST",
+        ),
+        suggestion.click(),
+      ]);
+      assert.equal(
+        denial.status(),
+        403,
+        "Unapproved mailbox must deny the challenge",
+      );
+      // The click clears the previous result synchronously and disables the
+      // control until its own request has finished updating the UI.
+      await page
+        .locator("#office-options > button:first-of-type:enabled")
+        .waitFor();
+      await page
+        .locator("#office-status")
+        .filter({ hasText: /mailbox access.*403/ })
+        .waitFor();
+      assert.ok(await page.locator("#office-guide").isHidden());
+    }
+    console.log("Verified HTTP and visible mailbox denials", attempts);
+    await capturePhone(page, "office-denied");
+    const { stdout } = await promisify(execFile)(process.execPath, [
+      join(root, "office-cli.mjs"),
+      "keygen",
+      join(dir, "bridge-key"),
+    ]);
+    const bridgeGrant = {
+      account: grant.account,
+      mailbox: grant.mailbox,
+      device: stdout.trim(),
+      role: "bridge",
+      acceptPaired: true,
+    };
+    const enroll = await worker.dispatchFetch("https://office.test/v1/grant", {
+      method: "POST",
+      headers: { Authorization: admin },
+      body: JSON.stringify(bridgeGrant),
+    });
+    assert.equal(enroll.status, 200);
+    const historyGrant = { ...bridgeGrant, mailbox: historyAccess.mailbox };
+    assert.notEqual(historyGrant.mailbox, grant.mailbox);
+    if (process.env.PWA_TEST_NATIVE_OFFICE === "1") {
+      const approved = await worker.dispatchFetch(
+        "https://office.test/v1/grant",
+        {
+          method: "POST",
+          headers: { Authorization: admin },
+          body: JSON.stringify(historyGrant),
+        },
+      );
+      assert.equal(approved.status, 200);
+      native.endpoint.historyMailbox = historyGrant.mailbox;
+      native.endpoint.historyWires = [];
+      native.endpoint.dropHistoryUploads =
+        process.env.PWA_TEST_GATEWAY_OUTAGE === "http-only";
+    }
+    // A synthetic .local name must never escape onto the test machine's LAN.
+    await page.evaluate(() => {
+      const send = window.fetch;
+      window.restoreSetup = () => {
+        window.fetch = send;
+        delete window.restoreSetup;
+      };
+      window.fetch = (input, ...args) =>
+        String(input).startsWith("https://desktop.local:8878/")
+          ? Promise.reject(new TypeError("Offline"))
+          : send.call(window, input, ...args);
+    });
+    await page.locator("#verify-all").click();
+    await page.locator("#verify-all:enabled").waitFor();
+    await page.evaluate(() => window.restoreSetup());
+    assert.match(
+      await page.locator("#setup-result").innerText(),
+      /Verified 1.*desktop.local/,
+    );
+    assert.equal(
+      await page.locator("#route-status").innerText(),
+      "Automatic · My computer",
+    );
+    await capturePhone(page, "partial-setup");
+    await page.evaluate(async () => {
+      const { orderedOffices } = await import("./routes.js");
+      const lan = { key: "lan", url: "https://desktop.local:8878" };
+      const remote = { key: "public", url: "https://example.workers.dev" };
+      const full = Array.from({ length: 8 }, (_, i) => ({
+        key: "public-" + i,
+        url: "https://8.8.8." + (i + 1),
+      }));
+      const nearby = Array.from({ length: 8 }, (_, i) => ({
+        key: "local-" + i,
+        url: "https://office" + i + ".local",
+      }));
+      const combined = orderedOffices([...full, ...nearby, ...full]);
+      if (
+        combined.length !== 16 ||
+        combined[0] !== nearby[0] ||
+        orderedOffices(combined, full[7])[0] !== full[7]
+      ) throw Error("A full public list displaced the LAN directory");
+      const offices = orderedOffices([remote, lan, lan]);
+      const preferred = orderedOffices(offices, remote);
+      const saved = JSON.parse(
+        JSON.stringify({ backups: preferred, backup: preferred[0] }),
+      );
+      if (
+        offices.length !== 2 ||
+        offices[0] !== lan ||
+        orderedOffices(saved.backups, saved.backup)[0].key !== remote.key
+      )
+        throw Error("Backup order changed");
+    });
+    await page.locator("#close").click();
+    await page.locator("#details").waitFor({ state: "hidden" });
+    console.log(
+      "Passed paired office setup without entering an office address or signing key.",
+    );
+    if (
+      process.env.PWA_TEST_GATEWAY_OUTAGE === "http-only" &&
+      process.env.PWA_TEST_NATIVE_OFFICE === "1"
+    ) {
+      const queued = await page.evaluate(async () => {
+        const { deliverPending, localPreference, queueText } =
+          await import("./outbox.js");
+        const peer = await localPreference("last-recipient");
+        const key = "route/" + peer.account + "/" + peer.device;
+        const route = await localPreference(key);
+        await localPreference(key, { ...route, office: route.backup });
+        await queueText(
+          peer,
+          "Offline custody via public office",
+          route.backup,
+        );
+        return deliverPending(route.backup, peer);
+      });
+      assert.equal(queued, 1);
+      await page.reload();
+      await page.locator("#compose:visible").waitFor();
+    } else {
+      // Lose the page while the desktop route is being selected. A committed
+      // intent must survive without ever submitting to two delivery owners.
+      await page.evaluate(() => {
+        const send = window.fetch;
+        window.fetch = (url, ...args) => {
+          if (
+            String(url).endsWith("/v1/challenge") &&
+            document.querySelector("#settings").disabled &&
+            document.querySelector("#reply-list li.own:last-child button")
+              ?.textContent === "Offline custody via public office"
+          ) {
+            window.selectingRoute = true;
+            return new Promise(() => {});
+          }
+          return send.call(window, url, ...args);
+        };
+      });
+      await page
+        .locator("#message-text")
+        .fill("Offline custody via public office");
+      await page.getByRole("button", { name: "Send", exact: true }).click();
+      await page.waitForFunction(() => window.selectingRoute);
+      await page
+        .getByText("Offline custody via public office", { exact: true })
+        .waitFor();
+      await page.reload();
+      console.log("Restarted after durable send before gateway selection.");
+    }
+
+    await page
+      .locator("#reply-list li.own")
+      .filter({ hasText: "Held by post office" })
+      .last()
+      .waitFor();
+    await page.locator("#settings").click();
+    await worker.dispose();
+    worker = native.endpoint.worker = start();
+    await page.reload();
+    await page.locator("#compose:visible").waitFor();
+    await page.locator("#settings").click();
+    await page.locator("#office-settings > summary").click();
+    await page.getByText("Check post-office replies", { exact: true }).click();
+    await page.getByText("Post-office check complete.").waitFor();
+    await capturePhone(page, "pull");
+    await page.getByText("Deposit pending messages", { exact: true }).click();
+    await page
+      .getByText("Post office confirmed custody of 1 message(s).")
+      .waitFor();
+    if (native.endpoint.historyWires) {
+      if (native.endpoint.dropHistoryUploads) {
+        native.endpoint.dropHistoryUploads = false;
+        native.endpoint.beforeReceipt = native.endpoint.historyWires.length;
+        assert.ok(native.endpoint.beforeReceipt >= 2);
+      } else assert.equal(native.endpoint.historyWires.length, 2);
+      assert.ok(
+        native.endpoint.historyWires[0] === native.endpoint.historyWires[1],
+        "Lost history response must retry identical ciphertext after reload",
+      );
+    }
+    await capturePhone(page, "deposit");
+    if (process.env.PWA_TEST_NATIVE_OFFICE === "1") {
+      const { verifyNativeOffice } =
+        await import("./pwa-native-office-fixture.mjs");
+      await verifyNativeOffice({
+        page,
+        origin,
+        tls,
+        listen,
+        grant,
+        dir,
+        office,
+        key,
+        bridgeGrant,
+        historyGrant,
+        ...native,
+      });
+    }
+  } finally {
+    await worker.dispose();
+    await rm(dir, { recursive: true, force: true });
+  }
+}

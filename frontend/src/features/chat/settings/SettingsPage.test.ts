@@ -33,9 +33,11 @@ function fixture() {
     enabled: true,
     controller: { identity: "owner:1", settings: {} } as SettingsController,
     onReady,
+    presetDraft: null,
     onDraftChange: vi.fn(),
     onAgentSettings: vi.fn(),
     onNotifications: vi.fn(),
+    onVisibility: vi.fn(),
   };
   return {
     host,

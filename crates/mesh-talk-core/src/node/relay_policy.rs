@@ -23,6 +23,7 @@ impl Node {
                 .clear_receive_repair_leases();
         }
         if changed {
+            self.public_mail_policy_changed();
             self.post_office_receive_notify.notify_one();
             self.storage.database().maintenance_waker().notify();
             self.bridge_notify.notify_one();
@@ -40,6 +41,7 @@ impl Node {
             .swap(receive, Ordering::AcqRel)
             != receive;
         if send_changed || receive_changed {
+            self.public_mail_policy_changed();
             if self.relay_calls_enabled.load(Ordering::Acquire) {
                 self.reset_call_reception_epoch();
                 self.bridge_notify.notify_one();

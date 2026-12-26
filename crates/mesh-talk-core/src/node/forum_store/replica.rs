@@ -315,7 +315,9 @@ impl ForumStore {
     }
 
     fn conflicts_on(&self, db: &Connection, id: [u8; 16]) -> Result<Vec<NearbyConflict>> {
-        if self.original_on(db, id)?.is_none_or(|(s, _)| s.withdrawn) {
+        if self.original_on(db, id)?.is_none_or(|(s, _)| s.withdrawn)
+            || self.heads_on(db, id)?.len() < 2
+        {
             return Ok(Vec::new());
         }
         let mut stmt = db.prepare_cached(
@@ -332,9 +334,9 @@ impl ForumStore {
         })?;
         for row in rows {
             let (hash, body, proof) = row?;
-            let Some(body) = body else {
-                return Ok(Vec::new());
-            };
+            let body = body.ok_or_else(|| {
+                reject("A concurrent post version is unavailable. Refresh before resolving.")
+            })?;
             let op: ForumOperation =
                 bincode::deserialize(&proof).map_err(|e| LogError::Serialization(e.to_string()))?;
             let markdown = mesh_talk_protocol::forum::is_signed_markdown(&op.summary, &body);
@@ -360,13 +362,23 @@ impl ForumStore {
         cert: &DeviceCertificate,
         id: [u8; 16],
         mut expected: Vec<Hash>,
-        body: &str,
-        markdown: bool,
+        (body, markdown, supplied): (&str, bool, &[Vec<u8>]),
     ) -> Result<()> {
-        let images = if markdown {
+        self.check_signer(identity, cert)?;
+        if !markdown && !supplied.is_empty() {
+            return Err(LogError::CorruptId);
+        }
+        // A references-only merge can reuse only the reviewed heads' images.
+        // An explicit attachment set must validate against the entire manifest.
+        let retained = if markdown && supplied.is_empty() {
             self.replica_images(body)?
         } else {
             Vec::new()
+        };
+        let images = if supplied.is_empty() {
+            retained.as_slice()
+        } else {
+            supplied
         };
         self.write(|db| {
             let heads = self.heads_on(db, id)?;
@@ -380,7 +392,7 @@ impl ForumStore {
             if old.withdrawn {
                 return Err(reject("Nearby post was withdrawn"));
             }
-            if markdown {
+            if markdown && supplied.is_empty() {
                 let candidates = self.conflicts_on(db, id)?;
                 let allowed = candidates
                     .iter()
@@ -410,7 +422,7 @@ impl ForumStore {
                 markdown,
             )?;
             if markdown {
-                self.install_replica_images_on(db, body, &images)?;
+                self.install_replica_images_on(db, body, images)?;
             }
             self.append_local(db, identity, &next, Some(body), heads)
         })

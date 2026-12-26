@@ -7,6 +7,54 @@ pub const HEALTH_TARGET: &str = "mesh_talk::relay_health";
 pub const CHANNEL_FANOUT_TARGET: &str = "mesh_talk::channel_fanout_work";
 pub const PHYSICAL_WORK_TARGET: &str = "mesh_talk::relay_physical_work";
 
+/// Successful outbound scheduler rounds and committed mailbox maintenance.
+/// Each field is sampled independently and never participates in scheduling.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RelayActivity {
+    pub fresh: u64,
+    pub reused: u64,
+    pub legacy: u64,
+    pub expired: u64,
+    pub pressure: u64,
+    pub retired: u64,
+}
+
+use std::sync::atomic::{AtomicU64, Ordering};
+
+#[derive(Default)]
+pub(crate) struct RelayCounters {
+    pub ingest: [AtomicU64; 5],
+    pub fresh: AtomicU64,
+    pub reused: AtomicU64,
+    pub legacy: AtomicU64,
+    pub expired: AtomicU64,
+    pub pressure: AtomicU64,
+    pub retired: AtomicU64,
+}
+impl RelayCounters {
+    pub fn increment(counter: &AtomicU64) {
+        let mut current = counter.load(Ordering::Relaxed);
+        while let Err(observed) = counter.compare_exchange_weak(
+            current,
+            current.saturating_add(1),
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        ) {
+            current = observed;
+        }
+    }
+    pub fn snapshot(&self) -> RelayActivity {
+        RelayActivity {
+            fresh: self.fresh.load(Ordering::Relaxed),
+            reused: self.reused.load(Ordering::Relaxed),
+            legacy: self.legacy.load(Ordering::Relaxed),
+            expired: self.expired.load(Ordering::Relaxed),
+            pressure: self.pressure.load(Ordering::Relaxed),
+            retired: self.retired.load(Ordering::Relaxed),
+        }
+    }
+}
+
 pub(crate) fn failure_class(error: &LogError) -> &'static str {
     match error {
         LogError::Database(_) => "database",
@@ -124,17 +172,54 @@ impl FailureSeries {
 #[derive(Default)]
 pub struct FederationSyncHealth(FailureSeries);
 
+fn federation_store_class(error: &LogError) -> &'static str {
+    match error {
+        LogError::StaleCursor => "stale_cursor",
+        LogError::ConversationRetiring => "conversation_retiring",
+        LogError::RelayMailboxUnavailable => "mailbox_unavailable",
+        // Distinguish failures that require different recovery actions. Never
+        // format payloads, identifiers, sequence numbers or dependency text.
+        LogError::AdmissionRejected(_) => "admission_rejected",
+        LogError::MissingParents(_) => "missing_parents",
+        LogError::AuthorEquivocation { .. } => "author_equivocation",
+        LogError::CorruptId | LogError::BadSignature | LogError::NonCanonical => "invalid_event",
+        LogError::RelayEventTooLarge => "event_too_large",
+        LogError::InvalidPageBudget | LogError::PageBudgetTooSmall { .. } => "page_budget",
+        LogError::ClockExhausted
+        | LogError::SequenceExhausted
+        | LogError::RepositoryCounterExhausted => "counter_exhausted",
+        LogError::IncompatibleEventSchema => "incompatible_schema",
+        LogError::Serialization(_) => "serialization",
+        LogError::CorruptFile(_) => "invalid_store",
+        other => failure_class(other),
+    }
+}
+
 impl FederationSyncHealth {
     pub fn observe(&mut self, result: &Result<usize, super::federation::IndexedRelayError>) {
         use super::federation::IndexedRelayError::*;
+        use crate::node::session::SessionError;
         let class = match result {
             Ok(_) => return self.0.recovered("federation_sync"),
             Err(PreparationPending) => return,
-            Err(Store(e)) => failure_class(e),
+            Err(Store(e) | Session(SessionError::Store(e))) => federation_store_class(e),
+            Err(Session(SessionError::NoProgress)) => "no_progress",
+            Err(Session(SessionError::ResourceUnavailable)) => "resource_unavailable",
+            Err(Session(SessionError::Transport(_))) => "transport",
             Err(Session(_)) => "session",
             Err(Transport(_)) => "transport",
             Err(UnsupportedVersion) => "unsupported_version",
-            Err(Protocol(_)) => "protocol",
+            // Legacy wire helpers return strings. Only recognize exact local
+            // sentinels. Never pass through arbitrary protocol error text.
+            Err(Protocol(message)) => match message.as_str() {
+                "established federation socket closed" => "reuse_closed",
+                "conditional federation closed after negotiation" => "conditional_closed",
+                "federation exchange deadline exceeded"
+                | "federation inventory deadline exceeded"
+                | "federation write deadline exceeded"
+                | "relay round deadline exceeded" => "exchange_timeout",
+                _ => "protocol",
+            },
         };
         self.0.failed("federation_sync", class);
     }
@@ -143,6 +228,72 @@ impl FederationSyncHealth {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn federation_health_distinguishes_local_retries_and_closed_connections() {
+        use super::super::federation::IndexedRelayError::*;
+        use crate::node::session::SessionError;
+        for (error, expected) in [
+            (Store(LogError::StaleCursor), "stale_cursor"),
+            (
+                Store(LogError::CorruptFile("private path".into())),
+                "invalid_store",
+            ),
+            (
+                Store(LogError::Serialization("private payload".into())),
+                "serialization",
+            ),
+            (
+                Session(SessionError::Store(LogError::AdmissionRejected(
+                    "private reason".into(),
+                ))),
+                "admission_rejected",
+            ),
+            (Store(LogError::MissingParents(vec![])), "missing_parents"),
+            (
+                Store(LogError::PageBudgetTooSmall { required: 123 }),
+                "page_budget",
+            ),
+            (Store(LogError::RelayEventTooLarge), "event_too_large"),
+            (Store(LogError::RelayCapacityUnavailable), "capacity"),
+            (
+                Session(SessionError::Store(LogError::ConversationRetiring)),
+                "conversation_retiring",
+            ),
+            (
+                Store(LogError::RelayMailboxUnavailable),
+                "mailbox_unavailable",
+            ),
+            (Session(SessionError::NoProgress), "no_progress"),
+            (
+                Session(SessionError::ResourceUnavailable),
+                "resource_unavailable",
+            ),
+            (
+                Protocol("established federation socket closed".into()),
+                "reuse_closed",
+            ),
+            (
+                Protocol("conditional federation closed after negotiation".into()),
+                "conditional_closed",
+            ),
+            (
+                Protocol("federation exchange deadline exceeded".into()),
+                "exchange_timeout",
+            ),
+            (
+                Protocol("established federation socket closed: private".into()),
+                "protocol",
+            ),
+        ] {
+            let mut health = FederationSyncHealth::default();
+            health.observe(&Err(error));
+            health.observe(&Err(PreparationPending));
+            let recovery = health.0.recovery().unwrap();
+            assert_eq!(recovery.class, expected);
+            assert_eq!(recovery.failures, 1);
+        }
+    }
+
     #[test]
     fn federation_recovery_belongs_to_the_peer_that_completed_an_exchange() {
         use super::super::federation::IndexedRelayError;

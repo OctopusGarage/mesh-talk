@@ -5,6 +5,18 @@ import { waitForScreenshotEditorDismissal } from "./helpers/screenshot-confirmat
 // Successful portable scenarios retain evidence in the full Chromium run.
 test.use({ trace: "on" });
 
+// Prepare Vite's worker transform outside the five-second staging assertion.
+// The browser still loads the worker, encodes the crop and writes the clipboard.
+test.beforeAll(async ({ browserName, request }) => {
+  if (browserName !== "firefox") return;
+  const worker = await request.get(
+    "/src/features/chat/screenshot/encode.worker.ts?worker_file&type=module",
+  );
+  await expect(worker).toBeOK();
+  expect(worker.headers()["content-type"]).toContain("javascript");
+  expect(await worker.text()).toContain("convertToBlob");
+});
+
 test.beforeEach(async ({ context, browserName }) => {
   if (browserName === "chromium")
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);

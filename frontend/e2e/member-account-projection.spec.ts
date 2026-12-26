@@ -64,6 +64,9 @@ for (const result of ["pending", "not_admitted"] as const) {
       { result },
     );
     const dialog = page.getByRole("dialog");
+    await page.keyboard.press("Escape");
+    await page.getByTestId("conversation-more").click();
+    await page.getByTestId("group-settings-trigger").click();
     await dialog
       .getByRole("button", { name: "Leave channel", exact: true })
       .click();
@@ -87,13 +90,15 @@ for (const result of ["pending", "not_admitted"] as const) {
       await page.keyboard.press("Escape");
       await page.getByTestId(`conversation-row-${BOB.account}`).click();
       await page.getByTestId(`conversation-row-${CHANNEL.id}`).click();
-      await page.getByTestId("members-trigger").click();
-      await dialog
-        .getByRole("button", { name: "Leave channel", exact: true })
-        .click();
+      await page.getByTestId("conversation-more").click();
+      await page.getByTestId("group-settings-trigger").click();
+      await expect(confirm).toBeDisabled();
       await expect(
-        dialog.getByRole("button", { name: "Leave channel", exact: true }),
-      ).toBeDisabled();
+        dialog.getByRole("status").filter({
+          hasText:
+            "Waiting for one of your linked devices to execute this account action.",
+        }),
+      ).toBeVisible();
     }
     expect(
       await page.evaluate(
@@ -193,19 +198,23 @@ test("linked devices render as one member and native owner-account authority app
   await expect(
     dialog.getByRole("combobox", { name: "History for new members" }),
   ).toHaveCount(0);
-  await expect(dialog.getByTestId("dissolve-channel-trigger")).toBeVisible();
+  await expect(dialog.getByTestId("dissolve-channel-trigger")).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath("members-desktop.png") });
   await page.setViewportSize({ width: 620, height: 700 });
   await page.screenshot({ path: testInfo.outputPath("members-narrow.png") });
-  await dialog.getByTestId("group-settings-trigger").click();
+  await page.keyboard.press("Escape");
+  await page.getByTestId("conversation-more").click();
+  await page.getByTestId("group-settings-trigger").click();
+  await expect(dialog.getByTestId("dissolve-channel-trigger")).toBeVisible();
   await expect(
     dialog.getByRole("heading", { name: "Group settings", exact: true }),
   ).toBeVisible();
   await expect(dialog.locator('[data-testid^="member-devices-"]')).toHaveCount(
     0,
   );
-  await dialog.getByTestId("group-members-back").click();
-  await expect(dialog.getByTestId("group-settings-trigger")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await page.getByTestId("members-trigger").click();
+  await expect(dialog.getByTestId("group-settings-trigger")).toHaveCount(0);
   await expect(
     dialog.getByTestId("member-remove-account-acc_self_aaaa1111"),
   ).toHaveCount(0);
@@ -241,7 +250,7 @@ for (const allowed of [true, false]) {
     await page.getByTestId(`conversation-actions-${CHANNEL.id}`).click();
     await page.getByTestId(`conversation-rename-${CHANNEL.id}`).click();
     await expect(page.getByRole("dialog").getByRole("heading")).toHaveText(
-      allowed ? "Rename channel" : "Rename contact",
+      allowed ? "Rename channel" : "Personal channel alias",
     );
   });
 }

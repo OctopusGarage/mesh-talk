@@ -60,7 +60,7 @@ An approved attachment transfer can resume when the missing bytes are available 
 
 ## Can I keep chat history on two computers without a cloud account?
 
-Yes. Link the computers to the same account and choose whether to synchronize history, file cards and attachment contents. To copy a file, a reachable eligible device must still hold its bytes. Unsent text drafts also synchronize between certified devices when history sync is enabled. Attached files and reply targets are excluded from drafts. See [Conversation drafts](history.md). For recovery after losing a computer, create a manual encrypted backup and keep the recovery key separately. Local-file backups work without cloud storage; configured builds also offer Google Drive. Read [Link devices](link-devices.md) and [Back up and restore](backup.md).
+Yes. Link the computers to the same account and choose whether to synchronize history, file cards and attachment contents. To copy a file, a reachable eligible device must still hold its bytes. Unsent text drafts also synchronize between certified devices when history sync is enabled. Attached files and reply targets are excluded from drafts. See [Conversation drafts](history.md#keep-an-unfinished-message). For recovery after losing a computer, create a manual encrypted backup and keep the recovery key separately. Local-file backups work without cloud storage; configured builds also offer Google Drive. Read [Link devices](link-devices.md) and [Back up and restore](backup.md).
 
 ## What can a team do inside a conversation?
 
@@ -71,9 +71,9 @@ Yes. Link the computers to the same account and choose whether to synchronize hi
 - **Leave a voice note for a colleague.** Record up to 30 seconds, listen back and send the recording as an encrypted attachment. Once downloaded, the recipient can play it offline in a compatible player. See [Send a voice message](send-files.md).
 - **Keep sensitive text and images out of previews.** Choose Verify to view to require authentication each time the recipient reveals the content. It hides again after 30 seconds and can be revealed again. Screenshots are still possible. See [Concealed messages](privacy.md).
 - **Talk live across reachable sites.** Direct voice and video calls and group voice meetings need a live media path. Post offices can deliver meeting invitations, and site TURN services can relay audio. See [Calls](calls.md).
-- **Draw or present during a call.** In a connected one-to-one voice or video call, invite your colleague to a shared whiteboard and export the sketch as a PNG. In a supported one-to-one video call you can also share one application window. See [Calls and whiteboard](calls.md).
-- **Keep notes for yourself or forward a discussion.** Message Yourself saves text and files locally, even with no peers online. Forward eligible messages individually or as a merged, read-only record to a DM or group. Protected messages are excluded. See [Personal files](send-files.md) and [Message forwarding](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/message-forwarding.md).
-- **Show one message to someone without the app.** Preview one ordinary text message and share a temporary browser link on a trusted physical LAN. Anyone who has the link and can reach it can read the text over plaintext HTTP. The link lasts up to 15 minutes and closes on app lock. See [Temporary LAN review](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/lan-review.md).
+- **Draw or present during a call.** In a connected one-to-one voice or video call, invite your colleague to a shared whiteboard and export the sketch as a PNG. In a supported one-to-one video call you can also share one application window. See [Calls and whiteboard](calls.md#sketch-together-on-a-whiteboard).
+- **Keep notes for yourself or forward a discussion.** Message Yourself saves text and files locally, even with no peers online. Forward eligible messages individually or as a merged, read-only record to a DM or group. Protected messages are excluded. See [Personal files](send-files.md) and [Message forwarding](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/features/message-forwarding.md).
+- **Show one message to someone without the app.** Preview one ordinary text message and share a temporary browser link on a trusted physical LAN. Anyone who has the link and can reach it can read the text over plaintext HTTP. The link lasts up to 15 minutes and closes on app lock. See [Temporary LAN review](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/features/lan-review.md).
 
 ## Can developers exchange code snippets on an offline LAN?
 
@@ -82,7 +82,7 @@ Open **Code block** in the composer, optionally choose a language and paste a mu
 ## How can I control who contacts me and which messages interrupt me?
 
 - **Limit unsolicited contact.** Enable **Approved contacts only** for private messages, calls and file invitations on this device. Blocking an account overrides an existing approval. Joined groups keep their separate admission rules. See [Personal communication controls](privacy.md).
-- **Mute a busy group.** Ordinary messages stay unread and searchable without desktop or badge alerts. A mention matching your display name can still notify you, subject to global notification, focus and privacy settings. See [Group notifications](notifications.md).
+- **Mute a busy group.** Ordinary messages stay unread and searchable without desktop or badge alerts. A mention matching your display name can still notify you, subject to global notification, focus and privacy settings. See [Group notifications](notifications.md#mute-a-group).
 - **Send a disappearing message.** Set its expiry before sending. The deadline runs from sending even if the recipient reads it later. Updated clients remove expired content from history; exported files and copies may survive. See [Message expiry](delivery.md).
 
 ## Can a team create its own themes, chat wallpapers and sticker marketplace?
@@ -100,7 +100,7 @@ Mesh-Talk does not embed a language model or send account data to an AI service 
 Yes. Choose the interface according to the task:
 
 - **Ask about the app.** The [documentation MCP](https://github.com/OctopusGarage/mesh-talk/blob/main/tools/help/README.md) searches and reads public help articles. It works without a signed-in desktop account.
-- **Post build alerts or scripted replies.** Run a dedicated headless bot and give the client a grant for specific conversations. The separate [messaging MCP server and CLI](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/bot-integrations.md) can send text or replies and check acceptance using a retry key. Send acceptance alone does not confirm recipient delivery.
+- **Post build alerts or scripted replies.** Run a dedicated headless bot and give the client a grant for specific conversations. The separate [messaging MCP server and CLI](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/features/bot-integrations.md) can send text or replies and check acceptance using a retry key. Send acceptance alone does not confirm recipient delivery.
 - **Send through your desktop account.** Enable [local agent access](local-agent-access.md) for selected contacts or joined groups. The loopback HTTP API works while Mesh-Talk is running and unlocked. Choose one hour or ongoing access and revoke it in Settings.
 
 The AI runs in the external assistant. Sending permission provides no chat history, and incoming messages do not automatically trigger an AI reply.

@@ -1,5 +1,6 @@
+import { AppSelect } from "@/components/ui/app-select";
 import { useAppDisplayName } from "@/lib/appIconTheme";
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import {
   ArrowDownToLine,
@@ -16,13 +17,16 @@ import { useUpdates } from "@/store/updates";
 import { UpdateNotes } from "./UpdateNotes";
 
 function readableSize(bytes: number): string {
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  return `${(bytes / 1_000_000).toFixed(2)} MB`;
 }
 
-export function UpdatePanel() {
+export function UpdatePanel({ compact = false }: { compact?: boolean } = {}) {
   const appName = useAppDisplayName();
   const { t } = useTranslation();
   const {
+    mode,
+    modePending,
+    setMode,
     phase,
     channel,
     currentVersion,
@@ -38,29 +42,58 @@ export function UpdatePanel() {
     startDownload,
     install,
     cancel,
-    setError,
   } = useUpdates();
 
   useEffect(() => {
     void loadChannel();
   }, [loadChannel]);
 
+  const primary = useRef<HTMLButtonElement>(null);
+  const checkButton = useRef<HTMLButtonElement>(null);
+  const currentNotice = useRef<HTMLParagraphElement>(null);
+  const followAction = useRef<"check" | "primary" | null>(null);
+  const rememberFocus = () => {
+    followAction.current =
+      document.activeElement === primary.current ? "primary" : null;
+  };
+  useEffect(() => {
+    if (!followAction.current) return;
+    if (document.activeElement === document.body) {
+      const target =
+        followAction.current === "check"
+          ? (checkButton.current ?? primary.current ?? currentNotice.current)
+          : primary.current;
+      if (!target || target.matches(":disabled")) {
+        if (
+          phase === "installing" ||
+          phase === "restarting" ||
+          phase === "checking" ||
+          canceling
+        )
+          return;
+      } else target.focus({ preventScroll: true });
+    }
+    followAction.current = null;
+  }, [phase, download, canceling]);
+  const [openerError, setOpenerError] = useState("");
+  const opener = useRef(0);
+  const openTarget = async (action: () => Promise<void>) => {
+    const request = ++opener.current;
+    setOpenerError("");
+    try {
+      await action();
+    } catch (cause) {
+      if (request === opener.current) setOpenerError(errorMessage(cause));
+    }
+  };
   const reveal = async () => {
     if (!download) return;
-    try {
-      await revealItemInDir(download.path);
-    } catch (cause) {
-      setError(errorMessage(cause));
-    }
+    await openTarget(() => revealItemInDir(download.path));
   };
 
   const openRelease = async (url = release?.release_url) => {
     if (!url) return;
-    try {
-      await openUrl(url);
-    } catch (cause) {
-      setError(errorMessage(cause));
-    }
+    await openTarget(() => openUrl(url));
   };
 
   const installing = phase === "installing" || phase === "restarting";
@@ -96,76 +129,117 @@ export function UpdatePanel() {
       aria-label={t("about.updates.title")}
       data-testid="update-panel"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold">{t("about.updates.title")}</h3>
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => void check()}
-          disabled={busy}
-          data-testid="check-for-updates"
-        >
-          {phase === "checking" ? (
-            <LoaderCircle
-              className="h-4 w-4 animate-spin motion-reduce:animate-none"
-              aria-hidden="true"
-            />
-          ) : (
-            <RefreshCw className="h-4 w-4" />
-          )}
-          {phase === "checking"
-            ? t("about.updates.checking")
-            : t("about.updates.check")}
-        </Button>
-      </div>
+      {!compact && (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold">
+              {t("about.updates.title")}
+            </h3>
+            <Button
+              size="sm"
+              variant="outline"
+              ref={checkButton}
+              onClick={(e) => {
+                followAction.current =
+                  document.activeElement === e.currentTarget ? "check" : null;
+                void check();
+              }}
+              disabled={busy || download?.installable}
+              data-testid="check-for-updates"
+            >
+              {phase === "checking" ? (
+                <LoaderCircle
+                  className="h-4 w-4 animate-spin motion-reduce:animate-none"
+                  aria-hidden="true"
+                />
+              ) : (
+                <RefreshCw className="h-4 w-4" />
+              )}
+              {phase === "checking"
+                ? t("about.updates.checking")
+                : t("about.updates.check")}
+            </Button>
+          </div>
 
-      {!release && (
-        <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
-          {t("about.updates.manual")}
-        </p>
-      )}
-      <div className="mt-3 space-y-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <label htmlFor="update-channel" className="text-xs font-medium">
-            {t("about.updates.channel")}
-          </label>
-          <select
-            id="update-channel"
-            className="h-8 rounded-md border border-input bg-background px-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
-            value={channel}
-            disabled={busy}
-            onChange={(event) =>
-              setChannel(event.target.value as UpdateChannel)
-            }
-            aria-describedby="update-channel-help"
-          >
-            <option value="stable">{t("about.updates.stable")}</option>
-            <option value="nightly">{t("about.updates.nightly")}</option>
-          </select>
-          {currentVersion && (
-            <p className="ml-auto min-w-0 break-words text-xs text-muted-foreground">
-              {t("about.updates.installed", { version: currentVersion })}
+          {!release && (!mode || mode === "manual") && (
+            <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
+              {t("about.updates.manual")}
             </p>
           )}
-        </div>
-        <p
-          id="update-channel-help"
+          {mode && (
+            <label className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+              {t("about.updates.background")}
+              <AppSelect
+                className="h-8 max-w-full rounded-md border border-input bg-background px-2"
+                value={mode}
+                disabled={modePending || busy}
+                onChange={(e) => void setMode(e.target.value as typeof mode)}
+              >
+                {(["manual", "check", "download"] as const).map((v) => (
+                  <option key={v} value={v}>
+                    {t(`about.updates.mode_${v}`)}
+                  </option>
+                ))}
+              </AppSelect>
+            </label>
+          )}
+          <div className="mt-3 space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <label htmlFor="update-channel" className="text-xs font-medium">
+                {t("about.updates.channel")}
+              </label>
+              <AppSelect
+                id="update-channel"
+                className="h-8 rounded-md border border-input bg-background px-2 text-sm disabled:cursor-not-allowed disabled:opacity-50"
+                value={channel}
+                disabled={busy}
+                onChange={(event) =>
+                  setChannel(event.target.value as UpdateChannel)
+                }
+                aria-describedby="update-channel-help"
+              >
+                <option value="stable">{t("about.updates.stable")}</option>
+                <option value="nightly">{t("about.updates.nightly")}</option>
+              </AppSelect>
+              {currentVersion && (
+                <p className="ml-auto min-w-0 break-words text-xs text-muted-foreground">
+                  {t("about.updates.installed", { version: currentVersion })}
+                </p>
+              )}
+            </div>
+            <p
+              id="update-channel-help"
+              className={
+                release && channel === "stable"
+                  ? "sr-only"
+                  : "text-xs leading-relaxed text-muted-foreground"
+              }
+            >
+              {channel === "nightly"
+                ? t("about.updates.nightlyWarning")
+                : t("about.updates.stableHelp")}
+            </p>
+          </div>
+        </>
+      )}
+      {compact && phase === "checking" && (
+        <p role="status">{t("about.updates.checking")}</p>
+      )}
+      {release && (
+        <div
           className={
-            release && channel === "stable"
-              ? "sr-only"
-              : "text-xs leading-relaxed text-muted-foreground"
+            compact
+              ? "space-y-2.5"
+              : "mt-3 space-y-2.5 border-t border-border/70 pt-3"
           }
         >
-          {channel === "nightly"
-            ? t("about.updates.nightlyWarning")
-            : t("about.updates.stableHelp")}
-        </p>
-      </div>
-
-      {release && (
-        <div className="mt-3 space-y-2.5 border-t border-border/70 pt-3">
           {!release.is_newer ? (
-            <p role="status" className="flex items-center gap-2 text-sm">
+            <p
+              ref={currentNotice}
+              tabIndex={-1}
+              role="status"
+              className="flex items-center gap-2 text-sm"
+            >
               <CheckCircle2 className="h-4 w-4 text-emerald-600" />
               {t("about.updates.current", { version: release.current_version })}
             </p>
@@ -210,40 +284,63 @@ export function UpdatePanel() {
                           { appName },
                         )
                       : release.package_name}
-                    {release.package_size
+                    {release.automatic_install &&
+                    phase === "ready" &&
+                    release.estimated_patch_size ? (
+                      <span className="block font-medium text-foreground">
+                        {t("about.updates.patchEstimate", {
+                          size: readableSize(release.estimated_patch_size),
+                        })}
+                      </span>
+                    ) : null}
+                    {!release.automatic_install && release.package_size
                       ? ` · ${readableSize(release.package_size)}`
                       : ""}
                   </p>
-                  {phase === "downloading" && progress && (
+                  {phase === "downloading" && (
                     <div role="status" aria-live="polite">
-                      <div className="mb-1 flex flex-wrap justify-between gap-x-2 text-xs tabular-nums text-muted-foreground">
+                      {progress ? (
+                        <>
+                          <div className="mb-1 flex flex-wrap justify-between gap-x-2 text-xs tabular-nums text-muted-foreground">
+                            <span>{progressLabel}</span>
+                            <span>
+                              {percent !== null
+                                ? `${percent}% · ${readableSize(progress.downloaded)} / ${readableSize(progress.total)}`
+                                : preparing
+                                  ? ""
+                                  : readableSize(progress.downloaded)}
+                            </span>
+                          </div>
+                          <progress
+                            className="h-2 w-full accent-primary"
+                            aria-label={progressLabel}
+                            max={progress.total || 1}
+                            value={
+                              !preparing && progress.total
+                                ? Math.min(progress.downloaded, progress.total)
+                                : undefined
+                            }
+                          />
+                        </>
+                      ) : (
                         <span>{progressLabel}</span>
-                        <span>
-                          {percent !== null
-                            ? `${percent}%`
-                            : preparing
-                              ? ""
-                              : readableSize(progress.downloaded)}
-                        </span>
-                      </div>
-                      <progress
-                        className="h-2 w-full accent-primary"
-                        aria-label={progressLabel}
-                        max={progress.total || 1}
-                        value={
-                          !preparing && progress.total
-                            ? Math.min(progress.downloaded, progress.total)
-                            : undefined
-                        }
-                      />
+                      )}
                       <Button
                         size="sm"
                         variant="ghost"
                         className="mt-2"
-                        onClick={() => void cancel()}
+                        ref={primary}
+                        onClick={() => {
+                          rememberFocus();
+                          void cancel();
+                        }}
                         disabled={canceling}
                       >
-                        {t("about.updates.cancel")}
+                        {t(
+                          canceling
+                            ? "workspace.canceling"
+                            : "about.updates.cancel",
+                        )}
                       </Button>
                     </div>
                   )}
@@ -278,9 +375,12 @@ export function UpdatePanel() {
                       </p>
                       <Button
                         size="sm"
-                        onClick={() =>
-                          void (download.installable ? install() : reveal())
-                        }
+                        ref={primary}
+                        disabled={download.installable && channelPending}
+                        onClick={() => {
+                          if (download.installable) rememberFocus();
+                          void (download.installable ? install() : reveal());
+                        }}
                       >
                         {t(
                           download.installable
@@ -292,16 +392,16 @@ export function UpdatePanel() {
                   ) : phase !== "downloading" ? (
                     <Button
                       size="sm"
-                      onClick={() => void startDownload()}
+                      ref={primary}
+                      onClick={() => {
+                        rememberFocus();
+                        void startDownload();
+                      }}
                       disabled={busy}
                       data-testid="download-update"
                     >
                       <ArrowDownToLine className="h-4 w-4" aria-hidden="true" />
-                      {t(
-                        release.automatic_install
-                          ? "about.updates.updateAndRestart"
-                          : "about.updates.download",
-                      )}
+                      {t("about.updates.download")}
                     </Button>
                   ) : null}
                 </>
@@ -314,6 +414,11 @@ export function UpdatePanel() {
           )}
         </div>
       )}
+      {openerError && (
+        <p role="alert" className="mt-3 break-words text-xs text-destructive">
+          {openerError}
+        </p>
+      )}
       {error && (
         <p
           className="mt-3 text-xs leading-relaxed text-destructive"
@@ -321,6 +426,23 @@ export function UpdatePanel() {
           data-testid="update-error"
         >
           {t("about.updates.failed", { error })}
+          {compact && !download?.installable && (
+            <Button
+              size="sm"
+              variant="link"
+              disabled={busy}
+              ref={checkButton}
+              onClick={(event) => {
+                followAction.current =
+                  document.activeElement === event.currentTarget
+                    ? "check"
+                    : null;
+                void check();
+              }}
+            >
+              {t("about.updates.check")}
+            </Button>
+          )}
         </p>
       )}
       <div className="mt-3">

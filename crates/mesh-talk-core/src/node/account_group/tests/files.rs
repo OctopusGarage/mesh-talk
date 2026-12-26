@@ -777,20 +777,38 @@ fn file_result_timeout_stage(
 
 // The executor fetches the original assets back from the requester. Forward
 // role discovery alone does not establish that reverse File protocol receipt.
-async fn wait_file_fixture_capabilities(source: &Node, origin: &Node) {
-    super::cold_account_setup(super::observe_account_fixture_condition(|| {
-        [(source, origin), (origin, source)]
-            .into_iter()
-            .all(|(node, peer)| {
-                super::has_account_group_operation_support(
-                    node,
-                    peer,
-                    Some(AccountGroupOperationKind::File),
-                )
-            })
-    }))
-    .await
-    .expect("both exact authenticated File capabilities must precede explicit file admission");
+fn file_fixture_capabilities(source: &Node, origin: &Node) -> [bool; 2] {
+    [(origin, source), (source, origin)].map(|(node, peer)| {
+        super::has_account_group_operation_support(
+            node,
+            peer,
+            Some(AccountGroupOperationKind::File),
+        )
+    })
+}
+
+async fn wait_file_fixture_capabilities(
+    source: &Node,
+    origin: &Node,
+    reverse_page: &Mutex<ReverseFilePage>,
+) {
+    loop {
+        let [forward, reverse] = file_fixture_capabilities(source, origin);
+        let request = {
+            let mut page = reverse_page.lock().unwrap();
+            if forward && reverse && page.retired() {
+                return;
+            }
+            page.take_reverse_demand(reverse)
+        };
+        // A failed probe can retire the File bit after all role rows arrived.
+        // Ask the executor's own worker once instead of waiting for periodic
+        // reconciliation. Only a real authenticated receipt can finish setup.
+        if request {
+            source.request_sibling_pull_for_test(&origin.identity.public());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -939,11 +957,20 @@ async fn file_fixture_finishes_inbound_only_cold_protocol_before_role_page_budge
 
 #[derive(Default, Debug)]
 struct InitialFileTrace {
+    source_control_pages: usize,
+    origin_control_pages: usize,
     phases: std::collections::VecDeque<(u128, &'static str, Option<tokio::task::Id>, String)>,
     workers: std::collections::VecDeque<(u128, &'static str, Option<tokio::task::Id>, String)>,
 }
 impl InitialFileTrace {
     fn record(&mut self, clock: std::time::Instant, side: &'static str, event: String) {
+        if super::terminal_control_page(&event) {
+            match side {
+                "source" => self.source_control_pages += 1,
+                "origin" => self.origin_control_pages += 1,
+                _ => {}
+            }
+        }
         let row = (
             clock.elapsed().as_millis(),
             side,
@@ -1113,6 +1140,71 @@ fn trace_initial_file_result(
     );
 }
 
+// A terminal page is observed inside its child, before the account owner
+// can retire a same-source comparison. A later task supersedes that receipt.
+#[derive(Default)]
+struct ReverseFilePage {
+    scope: super::selected_same_source_control_latency::ColdControlScope,
+    task: Option<tokio::task::Id>,
+    lifetime: Option<std::sync::Weak<()>>,
+    terminal: bool,
+}
+
+impl ReverseFilePage {
+    fn observe(&mut self, phase: &str, released: bool) {
+        self.scope.observe(phase, true);
+        if phase.starts_with("control_task ") {
+            self.task = tokio::task::try_id();
+            self.lifetime = crate::node::account_session::observed_control_task_lifetime();
+            self.terminal = false;
+        } else if released
+            && self.task == tokio::task::try_id()
+            && super::terminal_control_page(phase)
+        {
+            self.terminal = true;
+        }
+    }
+
+    fn take_reverse_demand(&mut self, capable: bool) -> bool {
+        if self
+            .lifetime
+            .as_ref()
+            .is_some_and(|child| child.strong_count() > 0)
+        {
+            return false;
+        }
+        self.scope.take_capability_request(capable)
+    }
+
+    fn retired(&self) -> bool {
+        self.terminal
+            && self.scope.pair_retired()
+            && self
+                .lifetime
+                .as_ref()
+                .is_some_and(|child| child.strong_count() == 0)
+    }
+}
+
+#[test]
+fn reverse_file_demand_waits_for_the_live_page_and_never_proves_readiness() {
+    let child = Arc::new(());
+    let mut page = ReverseFilePage {
+        lifetime: Some(Arc::downgrade(&child)),
+        ..Default::default()
+    };
+    assert!(!page.take_reverse_demand(false));
+    drop(child);
+    assert!(!page.take_reverse_demand(true));
+    page.scope
+        .observe("control_task paired=true protected=true", true);
+    assert!(!page.take_reverse_demand(false));
+    page.scope.observe("control_pair_retired", true);
+    assert!(page.take_reverse_demand(false));
+    assert!(!page.take_reverse_demand(false));
+    assert!(!page.retired());
+}
+
 async fn file_result_roundtrip(mode: u8) {
     use crate::node::test_support::IndependentPeerRuntime;
     use futures_util::FutureExt;
@@ -1126,6 +1218,21 @@ async fn file_result_roundtrip(mode: u8) {
     let external = node(&dir.path().join("external"), &Account::generate());
     // Arm before either background owner can learn the reverse capability.
     let mut reverse_bootstrap = (mode == 6).then(|| hold_file_bootstrap(&origin, &source));
+    let reverse_page = Arc::new(Mutex::new(ReverseFilePage::default()));
+    {
+        let page = reverse_page.clone();
+        let release = reverse_bootstrap.as_ref().map(|hold| hold.release.clone());
+        let expected = origin.identity.public();
+        let mut client = source.account_client_test_hook.lock().unwrap();
+        assert!(client.is_none());
+        *client = Some(Arc::new(move |peer, phase| {
+            if peer == expected {
+                page.lock()
+                    .unwrap()
+                    .observe(&phase, release.as_ref().is_none_or(|gate| gate.is_closed()));
+            }
+        }));
+    }
     let genesis = Event::new(
         &offline_owner.identity,
         new_channel_id(),
@@ -1183,15 +1290,50 @@ async fn file_result_roundtrip(mode: u8) {
         }
         left.cache_discovered_peers().unwrap();
     }
+    // An empty first Control response can authenticate File support before
+    // the role exists. Publish before either background owner can serve that
+    // response. The three-second proof still checks the imported signed row.
+    source.publish_account_group_access(&mut None);
+    let role_key = crate::node::AccountDocumentKey::GroupControl {
+        channel: hex::encode(group.as_bytes()),
+        source_device: source.user_id(),
+    };
+    assert!(
+        source
+            .account_document_meta(&role_key)
+            .is_some_and(|meta| !meta.tombstone && meta.writer_device == source.user_id()),
+        "the initial source must publish its own role before the first Control exchange"
+    );
+    assert!(
+        origin.account_document_meta(&role_key).is_none(),
+        "the requester must still obtain the source role over the authenticated connection"
+    );
     let mut peer_runtimes = Vec::new();
+    let mut origin_wake_start = None;
     for (target, listener) in [&source, &origin, &external].into_iter().zip(listeners) {
-        let mut runtime =
-            IndependentPeerRuntime::start_multithreaded(target.clone(), listener).await;
-        runtime.launch();
+        // Only the deliberately held reverse probe isolates bootstrap Wake.
+        // Keep the requester serving and pulling throughout the hold.
+        let runtime = if mode == 6 && Arc::ptr_eq(target, &origin) {
+            let (start, gate) = tokio::sync::oneshot::channel();
+            origin_wake_start = Some(start);
+            IndependentPeerRuntime::start_multithreaded_with(
+                target.clone(),
+                listener,
+                move |node, listener| node.run_accept_loop_with_wake_gate(listener, gate),
+            )
+            .await
+        } else {
+            IndependentPeerRuntime::start_multithreaded(target.clone(), listener).await
+        };
         peer_runtimes.push(runtime);
     }
+    // Transfer every listener to its final reactor before the source can dial
+    // the requester. Neither direction may rely on a prewarmed receipt.
+    assert_eq!(file_fixture_capabilities(&source, &origin), [false, false]);
+    for runtime in &mut peer_runtimes {
+        runtime.launch();
+    }
     let outcome = std::panic::AssertUnwindSafe(async {
-    source.publish_account_group_access(&mut None);
     prepare_file_source_control(
         &origin,
         &source,
@@ -1205,19 +1347,21 @@ async fn file_result_roundtrip(mode: u8) {
         AccountGroupRole::Member
     );
     assert!(origin.channel_members(group).is_empty());
-    if let Some(mut hold) = reverse_bootstrap.take() {
-        super::cold_account_setup(async {
+    super::cold_account_setup(async {
+        if let Some(mut hold) = reverse_bootstrap.take() {
             (&mut hold.arrived)
                 .await
                 .expect("the real reverse authenticated Control exchange must reach the hold");
-            assert!(
-                super::has_account_group_operation_support(
-                    &origin,
-                    &source,
-                    Some(AccountGroupOperationKind::File)
-                ),
-                "the original forward role bootstrap is already ready"
-            );
+            // A failed comparison can retire the forward receipt after the
+            // signed role arrived. Reacquire it while every reverse response
+            // is still held, within the same cold setup deadline.
+            if !file_fixture_capabilities(&source, &origin)[0] {
+                origin.request_sibling_pull_for_test(&source.identity.public());
+            }
+            super::observe_account_fixture_condition(|| {
+                file_fixture_capabilities(&source, &origin)[0]
+            })
+            .await;
             assert!(
                 !super::has_account_group_operation_support(
                     &source,
@@ -1226,7 +1370,7 @@ async fn file_result_roundtrip(mode: u8) {
                 ),
                 "the held reverse response must still lack its File capability receipt"
             );
-            let setup = wait_file_fixture_capabilities(&source, &origin);
+            let setup = wait_file_fixture_capabilities(&source, &origin, &reverse_page);
             tokio::pin!(setup);
             assert!(
                 futures_util::poll!(setup.as_mut()).is_pending(),
@@ -1239,12 +1383,19 @@ async fn file_result_roundtrip(mode: u8) {
             );
             hold.release.close();
             setup.await;
-            *origin.account_session_test_hook.lock().unwrap() = None;
-        })
-        .await
-        .expect("held reverse File bootstrap and readiness must share the existing cold setup budget");
-    } else {
-        wait_file_fixture_capabilities(&source, &origin).await;
+        } else {
+            wait_file_fixture_capabilities(&source, &origin, &reverse_page).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| {
+        let [forward, reverse] = file_fixture_capabilities(&source, &origin);
+        panic!("reverse File bootstrap must finish within the cold setup budget: forward={forward} reverse={reverse}");
+    });
+    *source.account_client_test_hook.lock().unwrap() = None;
+    if let Some(start) = origin_wake_start {
+        *origin.account_session_test_hook.lock().unwrap() = None;
+        start.send(()).expect("requester must survive the reverse File probe");
     }
     let initial_trace = Arc::new(Mutex::new(InitialFileTrace::default()));
     initial_trace
@@ -1832,6 +1983,18 @@ async fn file_result_roundtrip(mode: u8) {
         ),
         "the actual authenticated capability exchange must precede result work"
     );
+    // The initial requester and the fresh retry have distinct workers. Keep
+    // bounded, content-free evidence for the latter through cache preparation.
+    let retry_trace = Arc::new(Mutex::new(InitialFileTrace::default()));
+    *fresh.account_client_test_hook.lock().unwrap() = Some(Arc::new({
+        let trace = retry_trace.clone();
+        let started = std::time::Instant::now();
+        move |_, event| {
+            if event.starts_with("operation_file_data_") {
+                trace.lock().unwrap().record(started, "fresh", event);
+            }
+        }
+    }));
     let mut fresh_listener = Some(listener);
     if mode < 4 {
         let listener = fresh_listener.take().unwrap();
@@ -1922,8 +2085,9 @@ async fn file_result_roundtrip(mode: u8) {
         .await
         .unwrap_or_else(|_| {
             panic!(
-                "{}",
-                file_result_timeout_stage(&fresh, &source, &account, id, file)
+                "{} workers={:?}",
+                file_result_timeout_stage(&fresh, &source, &account, id, file),
+                retry_trace.lock().unwrap().workers
             )
         });
         tokio::time::timeout(Duration::from_secs(2), fresh.runtime_work.drain())
@@ -1960,8 +2124,9 @@ async fn file_result_roundtrip(mode: u8) {
     .await
     .unwrap_or_else(|_| {
         panic!(
-            "{}",
-            file_result_timeout_stage(&fresh, &source, &account, id, file)
+            "{} workers={:?}",
+            file_result_timeout_stage(&fresh, &source, &account, id, file),
+            retry_trace.lock().unwrap().workers
         )
     });
     assert_eq!(fresh_status.primary_event, Some(event_id));

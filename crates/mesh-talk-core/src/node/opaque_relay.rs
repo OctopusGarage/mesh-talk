@@ -8,6 +8,7 @@ use crate::eventlog::sync::SyncStore;
 use crate::eventlog::{AppendOutcome, ConversationId, Event, EventId, EventKind, LogError};
 use crate::identity::device::PublicIdentity;
 use crate::postoffice::opaque::RelayMailbox;
+use crate::storage::work_summary::DrainPhase;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Mutex, atomic::Ordering};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -172,10 +173,7 @@ impl SyncStore for OpaqueRoundStore<'_> {
             self.seen.insert(event.id);
             return Ok(AppendOutcome::Duplicate);
         }
-        if self.outgoing.iter().any(|(_, outer)| *outer == event.id)
-            && event.is_canonical()
-            && event.verify_integrity()
-            && event.verify_signature()
+        if self.outgoing.iter().any(|(_, outer)| *outer == event.id) && event.verify_signed_event()
         {
             return Ok(AppendOutcome::Duplicate);
         }
@@ -213,6 +211,131 @@ enum MailboxIntent {
     FileDispatch,
 }
 
+#[derive(Clone, Copy)]
+enum RoundObservation<'a> {
+    None,
+    Publication,
+    Drain(&'a DrainBudget),
+}
+
+impl RoundObservation<'_> {
+    // Capture only a live idle deadline. An already overdue network step
+    // or an earlier fairness cap cannot be blamed on local preparation.
+    fn start_preparation(self, phase: DrainPhase) -> Option<tokio::time::Instant> {
+        self.phase(phase);
+        let Self::Drain(budget) = self else {
+            return None;
+        };
+        let idle = *budget.idle.lock().expect("drain deadline");
+        (idle <= budget.hard && tokio::time::Instant::now() < idle).then_some(idle)
+    }
+
+    fn check_preparation(
+        self,
+        deadline: Option<tokio::time::Instant>,
+    ) -> Result<(), super::session::SessionError> {
+        // Synchronous selection can outlive timeout_at within one poll.
+        // No new request has left this node, so preserve route health.
+        if deadline.is_some_and(|end| tokio::time::Instant::now() >= end) {
+            return Err(super::session::SessionError::ResourceUnavailable);
+        }
+        Ok(())
+    }
+
+    fn phase(self, phase: DrainPhase) {
+        if let Self::Drain(budget) = self {
+            budget.set_phase(phase);
+        }
+    }
+}
+
+/// One authenticated peer turn, including dial and both mailbox generations.
+/// Only the owning future can report progress. No timer or task survives it.
+pub(super) struct DrainBudget {
+    allowance: std::time::Duration,
+    idle: Mutex<tokio::time::Instant>,
+    phase: Mutex<DrainPhase>,
+    hard: tokio::time::Instant,
+}
+
+impl DrainBudget {
+    pub(super) fn new(allowance: std::time::Duration) -> Self {
+        let now = tokio::time::Instant::now();
+        Self {
+            allowance,
+            idle: Mutex::new(now + allowance),
+            phase: Mutex::new(DrainPhase::Gate),
+            hard: now + (allowance * 3).min(super::route_timing::MAX_CONTROL_DEADLINE),
+        }
+    }
+
+    // Only the owning future writes the phase. Read it after the attempt
+    // returns or is dropped. Phase changes never renew the idle deadline.
+    pub(super) fn set_phase(&self, phase: DrainPhase) {
+        *self.phase.lock().expect("drain phase") = phase;
+    }
+
+    pub(super) fn phase(&self) -> DrainPhase {
+        *self.phase.lock().expect("drain phase")
+    }
+
+    fn begin_turn(&self) {
+        // A previous step may already have crossed its deadline within one poll.
+        // Only time spent yielding a live turn is local scheduling pressure.
+        let idle = *self.idle.lock().expect("drain deadline");
+        if tokio::time::Instant::now() < idle.min(self.hard) {
+            self.set_phase(DrainPhase::Turn);
+        }
+    }
+
+    fn admitted(&self) {
+        let now = tokio::time::Instant::now();
+        let mut idle = self.idle.lock().expect("drain deadline");
+        if now < *idle && now < self.hard {
+            *idle = now + self.allowance;
+        }
+    }
+
+    pub(super) async fn run<F: std::future::Future>(
+        &self,
+        attempt: F,
+    ) -> Result<F::Output, DrainExpiry> {
+        tokio::pin!(attempt);
+        loop {
+            let deadline = *self.idle.lock().expect("drain deadline");
+            if deadline <= tokio::time::Instant::now() && deadline <= self.hard {
+                return Err(if self.phase() == DrainPhase::Turn {
+                    DrainExpiry::LocalTurn
+                } else {
+                    DrainExpiry::Stalled
+                });
+            }
+            if self.hard <= tokio::time::Instant::now() {
+                return Err(DrainExpiry::Yield);
+            }
+            // timeout_at polls its inner future first. If both are ready after
+            // scheduler delay, recheck progress before resuming any network IO.
+            let until = deadline.min(self.hard);
+            let guarded = std::future::poll_fn(|cx| {
+                if tokio::time::Instant::now() >= until {
+                    return std::task::Poll::Ready(None);
+                }
+                attempt.as_mut().poll(cx).map(Some)
+            });
+            if let Ok(Some(result)) = tokio::time::timeout_at(until, guarded).await {
+                return Ok(result);
+            }
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum DrainExpiry {
+    Stalled,
+    LocalTurn,
+    Yield,
+}
+
 /// Transport progress is separate from retained event custody. Semantic
 /// completion survives restart only after its owning durable fact is proved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -240,6 +363,7 @@ pub(in crate::node) struct OpaqueMailboxProgress {
     sync: super::session::SyncProgress,
     uploaded: Vec<(EventId, EventId)>,
     deferred_events: HashSet<EventId>,
+    rejected_wrapper: Option<EventId>,
     missing_parents: Option<(EventId, Vec<EventId>)>,
     required_parent: Option<EventId>,
     processed_events: HashMap<EventId, ProcessedWrapper>,
@@ -279,6 +403,7 @@ impl OpaqueMailboxProgress {
             sync: super::session::SyncProgress::default(),
             uploaded: Vec::new(),
             deferred_events: HashSet::new(),
+            rejected_wrapper: None,
             missing_parents: None,
             required_parent: None,
             processed_events: HashMap::new(),
@@ -455,6 +580,53 @@ impl Node {
         Ok(())
     }
 
+    /// A linked device can leave a sent copy without ever announcing itself.
+    /// This path never uploads local history or initiates a legacy mailbox.
+    pub(in crate::node) async fn receive_sibling_history<IO>(
+        &self,
+        channel: &mut crate::transport::SecureChannel<IO>,
+        sibling: &PublicIdentity,
+    ) -> Result<(), super::session::SessionError>
+    where
+        IO: AsyncRead + AsyncWrite + Unpin + Send,
+    {
+        let mailbox = RelayMailbox::federated(&self.identity, sibling)
+            .map_err(|e| super::session::SessionError::Serialization(e.to_string()))?;
+        let mut progress =
+            OpaqueMailboxProgress::new(channel.peer_identity(), sibling, None, mailbox);
+        while self.bridge_directory_allowed()
+            && self.relay_receive_allowed(channel.peer_identity())
+            && self.device_sync_policy().history
+            && self.certified_sibling(sibling)
+        {
+            if self
+                .advance_opaque_mailbox_if(channel, &mut progress, &|| false)
+                .await?
+            {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) async fn drain_opaque_relay<IO: AsyncRead + AsyncWrite + Unpin + Send>(
+        &self,
+        channel: &mut crate::transport::SecureChannel<IO>,
+        recipient: &PublicIdentity,
+        budget: &DrainBudget,
+    ) -> Result<(), super::session::SessionError> {
+        self.opaque_relay_round_with_intent_observing(
+            channel,
+            recipient,
+            None,
+            None,
+            MailboxIntent::Duplex,
+            RoundObservation::Drain(budget),
+        )
+        .await
+        .map(|_| ())
+    }
+
     /// Reconcile one pairwise mailbox, uploading only events authorized for
     /// `recipient`. Every event returned by the relay is decrypted and passed
     /// through the ordinary local admission gate before it is surfaced.
@@ -514,7 +686,7 @@ impl Node {
                 Some(conversation),
                 confirm,
                 MailboxIntent::HistoryPublication,
-                false,
+                RoundObservation::None,
             )
             .await?;
         let mut held = publication.confirmed;
@@ -602,7 +774,7 @@ impl Node {
                 Some(conversation),
                 None,
                 MailboxIntent::HistoryPublication,
-                true,
+                RoundObservation::Publication,
             )
             .await?;
         let observation = if !result.selected.is_empty() {
@@ -633,7 +805,7 @@ impl Node {
                 conversation,
                 confirm,
                 intent,
-                false,
+                RoundObservation::None,
             )
             .await?
             .selected)
@@ -646,7 +818,7 @@ impl Node {
         conversation: Option<ConversationId>,
         confirm: Option<EventId>,
         intent: MailboxIntent,
-        observe: bool,
+        observe: RoundObservation<'_>,
     ) -> Result<PublicationRound, super::session::SessionError>
     where
         IO: AsyncRead + AsyncWrite + Unpin + Send,
@@ -664,39 +836,62 @@ impl Node {
         }
         let legacy = RelayMailbox::new(&self.identity, recipient, channel.peer_identity())
             .map_err(|e| super::session::SessionError::Serialization(e.to_string()))?;
+        // Start the copy that can cross offices before compatibility work.
+        // Route hints only change order. Each scope keeps its own admission,
+        // exact custody check and publication generation.
+        let cross_site = confirm.is_some()
+            && intent == MailboxIntent::HistoryPublication
+            && self.bridge_directory_allowed()
+            && self
+                .roster
+                .lock()
+                .expect("roster lock")
+                .get(&recipient.user_id())
+                .is_some_and(|peer| peer.public == *recipient && !peer.has_direct_route());
+        let (first, remaining) = if cross_site {
+            let federated = RelayMailbox::federated(&self.identity, recipient)
+                .map_err(|e| super::session::SessionError::Serialization(e.to_string()))?;
+            (federated, Some(legacy))
+        } else {
+            (legacy, None)
+        };
         let mut uploaded = self
             .opaque_mailbox_round_confirmed_observing(
                 channel,
                 recipient,
                 conversation,
-                legacy,
+                first,
                 confirm,
                 intent,
                 observe,
             )
             .await?;
-        if self.bridge_directory_allowed() {
-            let federated = RelayMailbox::federated(&self.identity, recipient)
-                .map_err(|e| super::session::SessionError::Serialization(e.to_string()))?;
-            let next = self
-                .opaque_mailbox_round_confirmed_observing(
-                    channel,
-                    recipient,
-                    conversation,
-                    federated,
-                    confirm,
-                    intent,
-                    observe,
-                )
-                .await?;
-            uploaded.quiet &= next.quiet;
-            uploaded.selected.extend(next.selected);
-            uploaded.confirmed |= next.confirmed;
-            uploaded
-                .legacy_confirmation_targets
-                .extend(next.legacy_confirmation_targets);
-            uploaded.proofs.extend(next.proofs);
-        }
+        let second = match remaining {
+            Some(legacy) => legacy,
+            None if self.bridge_directory_allowed() => {
+                RelayMailbox::federated(&self.identity, recipient)
+                    .map_err(|e| super::session::SessionError::Serialization(e.to_string()))?
+            }
+            None => return Ok(uploaded),
+        };
+        let next = self
+            .opaque_mailbox_round_confirmed_observing(
+                channel,
+                recipient,
+                conversation,
+                second,
+                confirm,
+                intent,
+                observe,
+            )
+            .await?;
+        uploaded.quiet &= next.quiet;
+        uploaded.selected.extend(next.selected);
+        uploaded.confirmed |= next.confirmed;
+        uploaded
+            .legacy_confirmation_targets
+            .extend(next.legacy_confirmation_targets);
+        uploaded.proofs.extend(next.proofs);
         Ok(uploaded)
     }
 
@@ -743,7 +938,7 @@ impl Node {
                 mailbox,
                 confirm,
                 intent,
-                false,
+                RoundObservation::None,
             )
             .await?
             .selected)
@@ -757,7 +952,7 @@ impl Node {
         mailbox: RelayMailbox,
         confirm: Option<EventId>,
         intent: MailboxIntent,
-        observe: bool,
+        observe: RoundObservation<'_>,
     ) -> Result<PublicationRound, super::session::SessionError>
     where
         IO: AsyncRead + AsyncWrite + Unpin + Send,
@@ -785,7 +980,25 @@ impl Node {
                 None,
             ),
         };
-        while !self.advance_opaque_mailbox(channel, &mut progress).await? {}
+        // Modern negotiation yields before any history rows. Arm the target
+        // once for this exchange only. Legacy duplex keeps its original order.
+        let mut priority = confirm.filter(|_| {
+            intent == MailboxIntent::HistoryPublication
+                && RelayMailbox::is_federated_id(&progress.mailbox.id())
+        });
+        loop {
+            let done = self
+                .advance_opaque_mailbox_observing(channel, &mut progress, &|| true, observe)
+                .await?;
+            if let Some(target) = priority.take()
+                && let incremental::Mode::Active(active) = &mut progress.incremental
+            {
+                active.priority_target = Some(target);
+            }
+            if done {
+                break;
+            }
+        }
         let mut confirmed = false;
         let mut legacy_confirmation_targets = Vec::new();
         if let Some(inner) = confirm {
@@ -861,7 +1074,7 @@ impl Node {
                 }
             }
         }
-        let local = if observe
+        let local = if matches!(observe, RoundObservation::Publication)
             && confirm.is_none()
             && channel.io_admitted()
             && channel.peer_identity() == &progress.relay
@@ -893,6 +1106,7 @@ impl Node {
         })
     }
 
+    #[cfg(test)]
     pub(in crate::node) async fn advance_opaque_mailbox<IO>(
         &self,
         channel: &mut crate::transport::SecureChannel<IO>,
@@ -915,15 +1129,38 @@ impl Node {
         IO: AsyncRead + AsyncWrite + Unpin + Send,
         F: Fn() -> bool + Sync,
     {
+        self.advance_opaque_mailbox_observing(
+            channel,
+            progress,
+            authorize_upload,
+            RoundObservation::None,
+        )
+        .await
+    }
+
+    async fn advance_opaque_mailbox_observing<IO, F>(
+        &self,
+        channel: &mut crate::transport::SecureChannel<IO>,
+        progress: &mut OpaqueMailboxProgress,
+        authorize_upload: &F,
+        observe: RoundObservation<'_>,
+    ) -> Result<bool, super::session::SessionError>
+    where
+        IO: AsyncRead + AsyncWrite + Unpin + Send,
+        F: Fn() -> bool + Sync,
+    {
         if channel.peer_identity() != &progress.relay {
             return Err(super::session::SessionError::UnexpectedMessage);
         }
-        if let Some(complete) = self
-            .advance_incremental_mailbox(channel, progress, authorize_upload)
-            .await?
+        // Keep the incremental exchange state out of every enclosing
+        // send, receive and recovery future. Cancellation stays caller-owned.
+        if let Some(complete) =
+            Box::pin(self.advance_incremental_mailbox(channel, progress, authorize_upload, observe))
+                .await?
         {
             return Ok(complete);
         }
+        observe.phase(DrainPhase::Legacy);
         if RelayMailbox::short_expiry(&progress.mailbox.id()).is_some() {
             if let Some(file) = progress.conversation
                 && progress.intent == MailboxIntent::FileDispatch
@@ -1170,6 +1407,7 @@ impl Node {
         let mut processed = Vec::new();
         let mut retained = Vec::new();
         let mut semantic = Vec::new();
+        let mut local_media = Vec::new();
         let mut attachment_progress = false;
         for outer in wrappers {
             self.observe_mailbox_work(
@@ -1300,9 +1538,7 @@ impl Node {
                 // parent through the original guarded admission below.
                 if event.kind == EventKind::Profile
                     && progress.required_parent != Some(event.id)
-                    && event.is_canonical()
-                    && event.verify_integrity()
-                    && event.verify_signature()
+                    && event.verify_signed_event()
                     && (event.author
                         == crate::eventlog::event::Author::from_ed25519(
                             self.identity.public().ed25519_pub,
@@ -1344,12 +1580,24 @@ impl Node {
                     retained.push((outer_id, event.id));
                     continue;
                 }
+                // Re-inserting reclaimed chunks can leave redundant ciphertext
+                // or invalidate this page again when the chunks are retired.
+                // Keep only operation-local progress so a rewind rechecks media.
+                if progress.required_parent.is_none()
+                    && matches!(progress.incremental, incremental::Mode::Active(_))
+                    && self.completed_media_replay(&event, &progress.recipient)?
+                {
+                    processed.push(outer_id);
+                    local_media.push(outer_id);
+                    continue;
+                }
                 let inner_id = event.id;
                 let conv = event.conversation_id;
                 let is_chunk_candidate = event.kind == EventKind::Message;
                 let (admission, staged) = {
                     let mut store = store.lock().expect("projection lock not poisoned");
-                    let admission = store.ingest(event);
+                    let admission =
+                        store.ingest_with_mailbox_peer(event, Some(&progress.recipient));
                     let staged = store.uninvited_channel_staged(conv, inner_id);
                     (admission, staged)
                 };
@@ -1365,6 +1613,10 @@ impl Node {
                         super::work_observation::reason::ADMISSION_FAILED,
                         None,
                     );
+                    self.observe_mailbox_work(
+                        super::work_observation::reason::admission(&error),
+                        None,
+                    );
                     // Valid wrappers are only transport progress: missing parents,
                     // receive policy or storage failure may reject their contents.
                     // Recreating the round store must not make the same rejected
@@ -1372,6 +1624,8 @@ impl Node {
                     // so later drains retry after dependencies or policy recover.
                     if let LogError::MissingParents(parents) = &error {
                         progress.missing_parents = Some((outer_id, parents.clone()));
+                    } else if matches!(error, LogError::AdmissionRejected(_)) {
+                        progress.rejected_wrapper = Some(outer_id);
                     }
                     log::debug!("opaque event admission deferred: {error}");
                     progress.defer_event(outer_id)?;
@@ -1409,13 +1663,18 @@ impl Node {
             for (outer, inner) in retained.iter().chain(&semantic) {
                 self.remember_wrapper_id(progress.mailbox.id(), *inner, *outer);
             }
-            let durable_by_outer: HashMap<_, _> = retained
+            let classified: HashMap<_, _> = retained
                 .iter()
                 .map(|(outer, inner)| (*outer, ProcessedWrapper::Retained(*inner)))
                 .chain(
                     semantic
                         .iter()
                         .map(|(outer, _)| (*outer, ProcessedWrapper::DurableSemantic)),
+                )
+                .chain(
+                    local_media
+                        .into_iter()
+                        .map(|outer| (outer, ProcessedWrapper::SessionOnly)),
                 )
                 .collect();
             for outer in &processed {
@@ -1426,7 +1685,7 @@ impl Node {
                 }
                 progress.processed_events.insert(
                     *outer,
-                    durable_by_outer
+                    classified
                         .get(outer)
                         .copied()
                         .unwrap_or(ProcessedWrapper::SessionOnly),
@@ -1440,7 +1699,7 @@ impl Node {
             }
             // Semantic facts authorize durable transport progress only. They
             // never enter retained pairs, HAVE, or custody inventories.
-            processed.retain(|outer| !durable_by_outer.contains_key(outer));
+            processed.retain(|outer| !classified.contains_key(outer));
             if !processed.is_empty() {
                 self.opaque_receive_cache
                     .lock()
@@ -1459,6 +1718,167 @@ impl Node {
             .expect("projection lock not poisoned")
             .swap_uninvited_channel_staging(&mut progress.uninvited_channels)?;
         result
+    }
+}
+
+#[cfg(test)]
+mod drain_budget_tests {
+    use super::{DrainBudget, DrainExpiry, DrainPhase, RoundObservation};
+
+    #[tokio::test(start_paused = true)]
+    async fn late_poll_does_not_dispatch_or_blame_a_relay_for_local_yield() {
+        for (phase, expiry) in [
+            (DrainPhase::Turn, DrainExpiry::LocalTurn),
+            (DrainPhase::ControlHave, DrainExpiry::Stalled),
+        ] {
+            let budget = DrainBudget::new(Duration::from_secs(5));
+            let sent = std::cell::Cell::new(false);
+            let mut attempt = std::pin::pin!(budget.run(async {
+                if phase == DrainPhase::Turn {
+                    budget.begin_turn();
+                } else {
+                    budget.set_phase(phase);
+                }
+                tokio::task::yield_now().await;
+                budget.set_phase(DrainPhase::Negotiate);
+                sent.set(true);
+            }));
+            assert!(futures_util::poll!(&mut attempt).is_pending());
+            tokio::time::advance(Duration::from_secs(6)).await;
+            assert_eq!(attempt.await, Err(expiry));
+            assert!(!sent.get());
+            assert_eq!(budget.phase(), phase);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn overdue_network_step_keeps_its_phase_at_turn_boundary() {
+        let budget = DrainBudget::new(Duration::from_secs(5));
+        budget.set_phase(DrainPhase::ControlHave);
+        tokio::time::advance(Duration::from_secs(5)).await;
+        budget.begin_turn();
+        assert_eq!(budget.phase(), DrainPhase::ControlHave);
+        assert_eq!(budget.run(async {}).await, Err(DrainExpiry::Stalled));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn local_control_selection_expires_before_the_first_request() {
+        let budget = DrainBudget::new(Duration::from_secs(5));
+        let observe = RoundObservation::Drain(&budget);
+        let deadline = observe.start_preparation(DrainPhase::Control);
+        tokio::time::advance(Duration::from_secs(5)).await;
+        let error = observe.check_preparation(deadline).unwrap_err();
+        assert!(crate::node::delivery_runtime::local_relay_pause(&error).is_some());
+        assert_eq!(budget.phase(), DrainPhase::Control);
+        assert!(observe.start_preparation(DrainPhase::Control).is_none());
+        assert!(
+            RoundObservation::Publication
+                .start_preparation(DrainPhase::Control)
+                .is_none()
+        );
+        assert!(
+            RoundObservation::None
+                .start_preparation(DrainPhase::Control)
+                .is_none()
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn slow_have_response_still_stalls_on_the_original_deadline() {
+        let budget = DrainBudget::new(Duration::from_secs(5));
+        let start = Instant::now();
+        let result = budget
+            .run(async {
+                let observe = RoundObservation::Drain(&budget);
+                let deadline = observe.start_preparation(DrainPhase::Control);
+                sleep(Duration::from_secs(4)).await;
+                observe.check_preparation(deadline).unwrap();
+                observe.phase(DrainPhase::ControlHave);
+                sleep(Duration::from_secs(2)).await;
+            })
+            .await;
+        assert_eq!(result, Err(DrainExpiry::Stalled));
+        assert_eq!(budget.phase(), DrainPhase::ControlHave);
+        assert_eq!(start.elapsed(), Duration::from_secs(5));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn phase_survives_cancellation_without_renewing_the_budget() {
+        let budget = DrainBudget::new(Duration::from_secs(5));
+        let start = Instant::now();
+        let result = budget
+            .run(async {
+                let observe = RoundObservation::Drain(&budget);
+                observe.phase(DrainPhase::Negotiate);
+                sleep(Duration::from_secs(4)).await;
+                observe.phase(DrainPhase::Delta);
+                sleep(Duration::from_secs(2)).await;
+            })
+            .await;
+        assert_eq!(result, Err(DrainExpiry::Stalled));
+        assert_eq!(budget.phase(), DrainPhase::Delta);
+        assert_eq!(start.elapsed(), Duration::from_secs(5));
+    }
+    use std::time::Duration;
+    use tokio::time::{Instant, sleep};
+
+    #[tokio::test(start_paused = true)]
+    async fn admitted_work_extends_one_attempt_but_never_restarts_it() {
+        let budget = DrainBudget::new(Duration::from_secs(5));
+        let mut starts = 0;
+        let result = budget
+            .run(async {
+                starts += 1;
+                for _ in 0..3 {
+                    sleep(Duration::from_secs(4)).await;
+                    budget.admitted();
+                }
+                42
+            })
+            .await;
+        assert_eq!(result, Ok(42));
+        assert_eq!(starts, 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn routed_mailbox_budget_admits_slow_progress_but_caps_the_turn() {
+        let budget = DrainBudget::new(Duration::from_secs(30));
+        let start = Instant::now();
+        assert_eq!(
+            budget
+                .run(async {
+                    for _ in 0..4 {
+                        sleep(Duration::from_secs(19)).await;
+                        budget.admitted();
+                    }
+                })
+                .await,
+            Err(DrainExpiry::Yield)
+        );
+        assert_eq!(start.elapsed(), Duration::from_secs(60));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stalled_peer_and_busy_local_turn_expire_separately() {
+        for (steps, seconds, cause) in [
+            (0, 5, DrainExpiry::Stalled),
+            (1, 9, DrainExpiry::Stalled),
+            (4, 15, DrainExpiry::Yield),
+        ] {
+            let started = Instant::now();
+            let budget = DrainBudget::new(Duration::from_secs(5));
+            let result = budget
+                .run(async {
+                    for _ in 0..steps {
+                        sleep(Duration::from_secs(4)).await;
+                        budget.admitted();
+                    }
+                    std::future::pending::<()>().await
+                })
+                .await;
+            assert_eq!(result, Err(cause));
+            assert_eq!(started.elapsed(), Duration::from_secs(seconds));
+        }
     }
 }
 

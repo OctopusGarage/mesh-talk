@@ -153,3 +153,32 @@ it("recovers native subscription on activation and uses the restore label before
   }
   expect(stop).toHaveBeenCalledOnce();
 });
+
+it("keeps keyboard focus on the transfer while retrying failed progress reads", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  native.listen.mockResolvedValue(() => {});
+  native.progress
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValue({ phase: "uploading", transferred: 1, total: 2 });
+  try {
+    await act(async () =>
+      root.render(
+        createElement(GoogleDriveProgress, {
+          connectionId: "retry-a",
+          operation: "backup",
+        }),
+      ),
+    );
+    const button = host.querySelector("button")!;
+    button.focus();
+    await act(async () => button.click());
+    expect(document.activeElement).toBe(host.firstElementChild);
+    expect(host.querySelector("progress")?.value).toBe(1);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});

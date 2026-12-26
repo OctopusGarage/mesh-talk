@@ -46,6 +46,7 @@ pub enum DeliveryCustody {
 
 #[derive(Clone, Eq, PartialEq)]
 struct CustodyEvidence {
+    recorded_at: u64,
     original: EventId,
     device: PublicIdentity,
     relay: PublicIdentity,
@@ -203,7 +204,9 @@ impl DeliveryObservations {
             self.custody.remove(&oldest);
         }
         let (observed, facts) = self.custody.entry(id).or_insert_with(|| (now, Vec::new()));
-        if facts.contains(&fact) {
+        if facts.iter().any(|old| {
+            old.original == fact.original && old.device == fact.device && old.relay == fact.relay
+        }) {
             return false;
         }
         if facts.len() == 2 {
@@ -226,7 +229,7 @@ impl Node {
             .lock()
             .expect("delivery observations lock not poisoned")
             .clear();
-        self.delivery_status_notify.notify_waiters();
+        self.note_private_delivery_change();
     }
 
     fn observed_destination_current(
@@ -283,7 +286,7 @@ impl Node {
             generation,
             std::time::Instant::now(),
         );
-        self.delivery_status_notify.notify_waiters();
+        self.note_private_delivery_change();
         Some(token)
     }
 
@@ -319,7 +322,7 @@ impl Node {
                     metrics.attempt_timeouts = metrics.attempt_timeouts.saturating_add(1);
                 }
             });
-            self.delivery_status_notify.notify_waiters();
+            self.note_private_delivery_change();
         }
     }
 
@@ -372,6 +375,7 @@ impl Node {
             && observations.remember_custody(
                 logical,
                 CustodyEvidence {
+                    recorded_at: super::node::now_millis(),
                     original: destination.event.id,
                     device: destination.device.clone(),
                     relay: relay.clone(),
@@ -379,7 +383,7 @@ impl Node {
                 Instant::now(),
             )
         {
-            self.delivery_status_notify.notify_waiters();
+            self.note_private_delivery_change();
         }
     }
 
@@ -389,6 +393,17 @@ impl Node {
         peer: &str,
         ids: &[EventId],
     ) -> BTreeMap<EventId, DeliveryCustody> {
+        self.account_delivery_custody_details(peer, ids)
+            .into_iter()
+            .map(|(id, (kind, _))| (id, kind))
+            .collect()
+    }
+
+    pub fn account_delivery_custody_details(
+        &self,
+        peer: &str,
+        ids: &[EventId],
+    ) -> BTreeMap<EventId, (DeliveryCustody, u64)> {
         if peer == self.account_id() || self.runtime_work.is_closed() {
             return BTreeMap::new();
         }
@@ -462,11 +477,14 @@ impl Node {
                 });
                 (
                     id,
-                    if registered {
-                        DeliveryCustody::RecipientRegisteredOffice
-                    } else {
-                        DeliveryCustody::PostOffice
-                    },
+                    (
+                        if registered {
+                            DeliveryCustody::RecipientRegisteredOffice
+                        } else {
+                            DeliveryCustody::PostOffice
+                        },
+                        facts[0].recorded_at,
+                    ),
                 )
             })
             .collect();
@@ -486,6 +504,30 @@ impl Node {
     /// Additive, bounded projection of local scheduling facts, authorized by the
     /// exact account conversation before any hint lookup. Missing means unknown.
     /// See docs/network-design-reference.md#runtime-delivery-observations.
+    pub fn account_delivery_timings(
+        &self,
+        peer: &str,
+        ids: &[EventId],
+    ) -> BTreeMap<EventId, Vec<super::DeliveryTiming>> {
+        if peer == self.account_id() || self.runtime_work.is_closed() {
+            return BTreeMap::new();
+        }
+        let conv = super::conversation::account_conversation_id(&self.account_id(), peer);
+        let store = self.delivery.lock().expect("delivery lock");
+        ids.iter()
+            .take(CAPACITY)
+            .filter_map(|id| {
+                let m = store.completed_delivery(*id)?;
+                (m.conversation == conv).then_some((
+                    *id,
+                    std::iter::once(m.timing?)
+                        .chain(m.additional.iter().copied())
+                        .collect(),
+                ))
+            })
+            .collect()
+    }
+
     pub fn account_delivery_observations(
         &self,
         peer: &str,

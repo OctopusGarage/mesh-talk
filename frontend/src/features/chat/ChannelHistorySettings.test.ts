@@ -93,6 +93,13 @@ it.each([
     await render("a", dissolved);
     expect(host.querySelector("select")).toBeNull();
     expect(host.textContent).toContain(
+      dissolved
+        ? "The owner dissolved"
+        : pending
+          ? "Awaiting acceptance"
+          : "requires group owner access",
+    );
+    expect(host.textContent).toContain(
       "Latest 10 messages from the last 3 days",
     );
   },
@@ -231,6 +238,25 @@ it("does not show a pending history policy as saved", async () => {
     "last_ten_within_three_days",
   );
   expect(host.textContent).toContain("your linked devices");
+});
+
+it("blocks another history change when settings reopen during an existing request", async () => {
+  api.groupOperations = {
+    op: {
+      id: "op",
+      account_id: "account",
+      group: "a",
+      kind: "history_policy",
+      status: { phase: { kind: "waiting_for_executor" } },
+    },
+  };
+  await render();
+  expect(host.querySelector("select")?.disabled).toBe(true);
+  await change("off");
+  expect(api.setChannelHistoryPolicy).not.toHaveBeenCalled();
+  api.groupOperations = {};
+  await render();
+  expect(host.querySelector("select")?.disabled).toBe(false);
 });
 
 it("refreshes rediscovered committed policy without a local draft", async () => {

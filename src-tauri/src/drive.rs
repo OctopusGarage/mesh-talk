@@ -7,7 +7,7 @@ use crate::{
 };
 use mesh_talk_core::{
     file::FileKind,
-    node::{DriveAction, DrivePage},
+    node::{DriveAction, DrivePage, DriveSource},
 };
 
 static JOBS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
@@ -22,7 +22,9 @@ pub async fn owner_drive(
     app: tauri::State<'_, AppState>,
     node: tauri::State<'_, NodeState>,
 ) -> Result<DrivePage, CommandError> {
-    let admission = RuntimeAdmission::capture(&app, &node, &owner)?;
+    let admission = RuntimeAdmission::capture(&app, &node, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Drive)
+        .await?;
     let permit = reserve()?;
     admission
         .blocking_at_commit(move |runtime, session, revision| {
@@ -45,7 +47,9 @@ pub async fn owner_drive_send_copy(
     app: tauri::State<'_, AppState>,
     node: tauri::State<'_, NodeState>,
 ) -> Result<(), CommandError> {
-    let admission = RuntimeAdmission::capture(&app, &node, &owner)?;
+    let admission = RuntimeAdmission::capture(&app, &node, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Drive)
+        .await?;
     let permit = reserve()?;
     let (dir, path, lock, permit) = admission
         .clone()
@@ -117,6 +121,9 @@ pub enum RemoteAction {
         group: Option<String>,
     },
     Save {
+        sha256: Option<String>,
+        #[serde(default)]
+        alternatives: Vec<DriveSource>,
         sync: Option<bool>,
         group: Option<String>,
         id: String,
@@ -124,6 +131,9 @@ pub enum RemoteAction {
         name: String,
     },
     Download {
+        sha256: Option<String>,
+        #[serde(default)]
+        alternatives: Vec<DriveSource>,
         id: String,
         revision: i64,
         path: std::path::PathBuf,
@@ -138,10 +148,14 @@ pub async fn owner_drive_remote(
     app: tauri::State<'_, AppState>,
     node: tauri::State<'_, NodeState>,
 ) -> Result<DrivePage, CommandError> {
-    let admission = RuntimeAdmission::capture(&app, &node, &owner)?;
+    let admission = RuntimeAdmission::capture(&app, &node, &owner)?
+        .for_feature(mesh_talk_core::node::OptionalFeature::Drive)
+        .await?;
     let lock = app.app_lock().authorization_revision()?;
     let permit = reserve()?;
     if let RemoteAction::Save {
+        sha256,
+        alternatives,
         id,
         revision,
         name,
@@ -151,7 +165,7 @@ pub async fn owner_drive_remote(
     {
         mesh_talk_core::node::DriveEntry::validate_name(&name)?;
         let receipt = if sync == Some(true) {
-            if group.is_some() {
+            if group.is_some() || !alternatives.is_empty() {
                 return Err(CommandError::InvalidInput("Invalid sync scope".into()));
             }
             let (peer, remote, account) = (device.clone(), id.clone(), source.clone());
@@ -182,9 +196,18 @@ pub async fn owner_drive_remote(
                     let path = dir.path().join(name);
                     runtime
                         .handle()
-                        .drive_download(&source, &device, id, revision, &path, |commit| {
-                            session.authorize_at_lock_revision(runtime, lock, commit)
-                        })
+                        .drive_fetch(
+                            DriveSource {
+                                source,
+                                device,
+                                id,
+                                revision,
+                            },
+                            alternatives,
+                            sha256,
+                            &path,
+                            |commit| session.authorize_at_lock_revision(runtime, lock, commit),
+                        )
                         .await?;
                     Ok((dir, path, permit))
                 })
@@ -267,11 +290,26 @@ pub async fn owner_drive_remote(
                             .drive_browse_scope(&source, &device, offset, group)
                             .await?
                     }
-                    RemoteAction::Download { id, revision, path } => {
+                    RemoteAction::Download {
+                        id,
+                        revision,
+                        path,
+                        sha256,
+                        alternatives,
+                    } => {
                         handle
-                            .drive_download(&source, &device, id, revision, &path, |commit| {
-                                session.authorize_at_lock_revision(runtime, lock, commit)
-                            })
+                            .drive_fetch(
+                                DriveSource {
+                                    source,
+                                    device,
+                                    id,
+                                    revision,
+                                },
+                                alternatives,
+                                sha256,
+                                &path,
+                                |commit| session.authorize_at_lock_revision(runtime, lock, commit),
+                            )
                             .await?;
                         DrivePage::default()
                     }
@@ -287,6 +325,19 @@ mod tests {
     use super::*;
     #[test]
     fn remote_commands_cannot_dispatch_local_mutations() {
+        let mut download =
+            serde_json::json!({"op":"download","id":"entry","revision":1,"path":"copy"});
+        assert!(
+            matches!(serde_json::from_value::<RemoteAction>(download.clone()),Ok(RemoteAction::Download{sha256:None,alternatives,..}) if alternatives.is_empty())
+        );
+        download["sha256"] = serde_json::json!("ab".repeat(32));
+        download["alternatives"] =
+            serde_json::json!([{"source":"publisher","device":"other","id":"copy"}]);
+        assert!(serde_json::from_value::<RemoteAction>(download.clone()).is_err());
+        download["alternatives"][0]["revision"] = serde_json::json!(9);
+        assert!(
+            matches!(serde_json::from_value::<RemoteAction>(download),Ok(RemoteAction::Download{sha256:Some(_),alternatives,..}) if alternatives[0].revision==9)
+        );
         let action = serde_json::json!({"op":"trash","id":"entry","revision":1});
         assert!(serde_json::from_value::<RemoteAction>(action.clone()).is_err());
         assert!(serde_json::from_value::<DriveAction>(action).is_ok());

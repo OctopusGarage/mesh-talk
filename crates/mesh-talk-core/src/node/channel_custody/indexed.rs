@@ -10,7 +10,11 @@ use crate::{
     },
 };
 use rusqlite::{Connection, OptionalExtension, params};
-use std::{collections::HashSet, path::Path, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+    sync::Arc,
+};
 
 const SCHEMA: &str = "CREATE TABLE channel_custody_observations(event BLOB NOT NULL CHECK(length(event)=32),peer TEXT NOT NULL,held INTEGER NOT NULL CHECK(held IN(0,1)),PRIMARY KEY(event,peer)) WITHOUT ROWID;";
 
@@ -19,7 +23,21 @@ pub(in crate::node) struct IndexedChannelCustodyStore {
     source: PublishedHistorySource,
     revision: u64,
     #[cfg(test)]
+    pub(in crate::node) peer_reads: std::cell::Cell<usize>,
+    #[cfg(test)]
     pub(super) replayed_records: usize,
+}
+
+/// Owned by a single repair turn. A missing key requires a scalar read;
+/// an empty set is a confirmed absence at this revision.
+#[derive(Default)]
+pub(in crate::node) struct RepairPeerPage {
+    revision: u64,
+    held: HashMap<EventId, HashSet<String>>,
+}
+
+impl RepairPeerPage {
+    pub(in crate::node) const WIDTH: usize = 16;
 }
 
 type CustodyDecision = ((EventId, String), bool);
@@ -81,6 +99,8 @@ impl IndexedChannelCustodyStore {
             source,
             revision: 0,
             #[cfg(test)]
+            peer_reads: Default::default(),
+            #[cfg(test)]
             replayed_records,
         })
     }
@@ -94,6 +114,8 @@ impl IndexedChannelCustodyStore {
     }
     pub(in crate::node) fn peers(&self, event: EventId) -> Result<HashSet<String>, LogError> {
         self.profile.database().read(|c| {
+            #[cfg(test)]
+            self.peer_reads.set(self.peer_reads.get() + 1);
             let mut statement = c.prepare_cached(
                 "SELECT peer FROM channel_custody_observations WHERE event=?1 AND held=1",
             )?;
@@ -103,6 +125,58 @@ impl IndexedChannelCustodyStore {
                 .map_err(Into::into)
         })
     }
+    pub(in crate::node) fn repair_page(
+        &self,
+        keys: &[(u64, EventId)],
+    ) -> Result<RepairPeerPage, LogError> {
+        if keys.len() > RepairPeerPage::WIDTH {
+            return Err(LogError::InvalidPageBudget);
+        }
+        if keys.is_empty() {
+            return Ok(RepairPeerPage::default());
+        }
+        let ids: [Option<&[u8]>; RepairPeerPage::WIDTH] =
+            std::array::from_fn(|i| keys.get(i).map(|(_, id)| id.as_bytes().as_slice()));
+        self.profile.database().read(|c| {
+            #[cfg(test)]
+            self.peer_reads.set(self.peer_reads.get() + 1);
+            let mut statement = c.prepare_cached(
+                "SELECT event,peer FROM channel_custody_observations
+                 WHERE event IN (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) AND held=1 LIMIT 257",
+            )?;
+            let mut rows = statement.query(rusqlite::params_from_iter(ids))?;
+            let mut held: HashMap<_, HashSet<String>> =
+                keys.iter().map(|(_, id)| (*id, HashSet::new())).collect();
+            let mut count = 0;
+            while let Some(row) = rows.next()? {
+                // Never treat a truncated set as evidence of a missing replica.
+                if count == 256 {
+                    return Ok(RepairPeerPage::default());
+                }
+                let id = EventId::new(row.get::<_, [u8; 32]>(0)?);
+                held.entry(id).or_default().insert(row.get(1)?);
+                count += 1;
+            }
+            Ok(RepairPeerPage {
+                revision: self.revision,
+                held,
+            })
+        })
+    }
+
+    pub(in crate::node) fn repair_peers(
+        &self,
+        page: &mut RepairPeerPage,
+        event: EventId,
+    ) -> Result<HashSet<String>, LogError> {
+        if page.revision == self.revision
+            && let Some(peers) = page.held.remove(&event)
+        {
+            return Ok(peers);
+        }
+        self.peers(event)
+    }
+
     pub(in crate::node) fn observations_after(
         &self,
         after: Option<&(EventId, String)>,

@@ -1,3 +1,4 @@
+import { useAppearanceWrites } from "./appearancePersistence";
 import { RECOVERY_REFRESH_MS } from "./recoveryRefresh";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useAuth } from "@/store/auth";
@@ -805,4 +806,58 @@ it("rejects private snapshot read and asset replies that complete after sign-out
     expect(mocks.apply).not.toHaveBeenCalledWith("theme", "abandoned.private");
     expect(mocks.getPolicy).not.toHaveBeenCalled();
   }
+});
+
+it("reports local failures independently and retires retry after a newer write or logout", async () => {
+  vi.stubGlobal("isTauri", true);
+  const snapshot = { values: {}, pending: [] };
+  let reject!: (error: Error) => void;
+  let attempts = 0;
+  vi.stubGlobal("__TAURI_INTERNALS__", {
+    invoke: vi.fn(async (_cmd: string, { operation, owner }) => {
+      if (
+        owner &&
+        operation.kind === "edit" &&
+        operation.key === "theme" &&
+        ++attempts === 1
+      )
+        return new Promise((_, fail) => {
+          reject = fail;
+        });
+      return snapshot;
+    }),
+  });
+  mocks.getPolicy.mockResolvedValue({ appearance: false });
+  const stop = startLinkedAppearance("owner");
+  try {
+    await vi.waitFor(() => expect(mocks.getPreferences).toHaveBeenCalled());
+    mocks.values.theme = "oled";
+    for (const notify of mocks.listeners) notify();
+    await vi.waitFor(() => expect(reject).toBeDefined());
+    expect(useAppearanceWrites.getState().theme).toMatchObject({
+      state: "saving",
+      value: "oled",
+    });
+    setLanguage("ja");
+    reject(new Error("disk full"));
+    await vi.waitFor(() =>
+      expect(useAppearanceWrites.getState().language).toMatchObject({
+        state: "saved",
+        value: "ja",
+      }),
+    );
+    const failure = useAppearanceWrites.getState().theme;
+    if (failure?.state !== "failed") throw new Error("Missing theme error");
+    failure.retry();
+    failure.retry();
+    await vi.waitFor(() =>
+      expect(useAppearanceWrites.getState().theme?.state).toBe("saved"),
+    );
+    expect(attempts).toBe(2);
+    expect(mocks.setPreference).not.toHaveBeenCalled();
+  } finally {
+    stop();
+  }
+  expect(useAppearanceWrites.getState().theme).toBeUndefined();
+  expect(useAppearanceWrites.getState().language).toBeUndefined();
 });

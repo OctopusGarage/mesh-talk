@@ -1,6 +1,7 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { requestEarlyThumbnail } from "./earlyThumbnail";
 import { chat } from "@/lib/api";
 import { captureChatOwnership } from "@/store/chat";
 
@@ -16,9 +17,16 @@ export function ProgressiveMedia({
   video: boolean;
   children?: ReactNode;
   onPlaying?: (value: boolean) => void;
-  inlineThumbnail?: { request: boolean; onDisplay: () => void };
+  inlineThumbnail?: {
+    request: boolean;
+    receiving?: boolean;
+    onDisplay: () => void;
+  };
 }) {
   const { t } = useTranslation();
+  const thumbnail = useRef<ReturnType<typeof requestEarlyThumbnail> | null>(
+    null,
+  );
   const reader = useRef<string | undefined>(undefined);
   const host = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(
@@ -46,24 +54,26 @@ export function ProgressiveMedia({
       (!!source && source === displayed));
   useEffect(() => {
     if (!active) return;
+    if (!video) {
+      const demand = requestEarlyThumbnail(fileConv, setSource);
+      thumbnail.current = demand;
+      return () => {
+        thumbnail.current = null;
+        demand.cancel();
+        setSource(undefined);
+      };
+    }
     let disposed = false;
     const lease = captureChatOwnership();
     let release: (() => void) | undefined;
     const load = async () => {
-      let url: string;
-      if (video) {
-        const token = await chat.openVideoReader(fileConv);
-        release = () => {
-          if (reader.current === token) reader.current = undefined;
-          void chat.closeVideoReader(token).catch(() => {});
-        };
-        if (!disposed) reader.current = token;
-        url = convertFileSrc(token, "meshvideo");
-      } else {
-        const bytes = await chat.earlyThumbnail(fileConv);
-        url = URL.createObjectURL(new Blob([bytes], { type: "image/png" }));
-        release = () => URL.revokeObjectURL(url);
-      }
+      const token = await chat.openVideoReader(fileConv);
+      release = () => {
+        if (reader.current === token) reader.current = undefined;
+        void chat.closeVideoReader(token).catch(() => {});
+      };
+      if (!disposed) reader.current = token;
+      const url = convertFileSrc(token, "meshvideo");
       if (disposed || !lease.current()) {
         release();
         release = undefined;
@@ -80,6 +90,14 @@ export function ProgressiveMedia({
       setSource(undefined);
     };
   }, [active, fileConv, video]);
+  // A first verified chunk can arrive without a roster change. Only wake
+  // an existing demand on the transition, never on each progress update.
+  const receiving = !!inlineThumbnail?.receiving;
+  const wasReceiving = useRef(receiving);
+  useEffect(() => {
+    if (receiving && !wasReceiving.current) thumbnail.current?.recover();
+    wasReceiving.current = receiving;
+  }, [receiving]);
   return (
     <div
       ref={host}

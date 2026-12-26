@@ -249,13 +249,25 @@ export function createChannelActions(
       const request = read().activeRequest + 1;
       lease.set({ activeRequest: request });
       const current = () => lease.current() && read().activeRequest === request;
-      const id = await (temporary
-        ? commands.createChannel(name, memberAccountIds, temporary)
-        : commands.createChannel(name, memberAccountIds));
-      if (!current()) return false;
-      await refreshRoster();
-      if (!current()) return false;
-      await open({ kind: "channel", id, name });
+      let id: string;
+      try {
+        id = await (temporary
+          ? commands.createChannel(name, memberAccountIds, temporary)
+          : commands.createChannel(name, memberAccountIds));
+      } catch (error) {
+        if (!lease.current()) return false;
+        throw error;
+      }
+      // A returned ID commits creation. A later navigation owns the view,
+      // and a failed projection must never invite duplicate creation.
+      if (!lease.current()) return false;
+      try {
+        await readWithDeadline(refreshRoster);
+        if (current()) await open({ kind: "channel", id, name });
+      } catch (error) {
+        if (lease.current())
+          reportError(`Couldn't refresh channel: ${errorMessage(error)}`);
+      }
       return lease.current();
     },
 

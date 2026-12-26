@@ -12,6 +12,38 @@ export const AVATAR_SIZE = 256;
 /** JPEG quality for the resized output (keeps data-URLs small while staying crisp). */
 export const AVATAR_QUALITY = 0.85;
 
+// A signed profile, its bio and the encrypted wrapper must fit the 57 KiB
+// sync page and 60 KiB mailbox. Charge the entire ASCII data URL, not the JPEG.
+export const AVATAR_URL_LIMIT = 48 * 1024;
+
+function encodeAvatar(canvas: HTMLCanvasElement): string {
+  // Always sample the original crop, never a previously compressed JPEG.
+  for (const [side, quality] of [
+    [AVATAR_SIZE, AVATAR_QUALITY],
+    [AVATAR_SIZE, 0.78],
+    [AVATAR_SIZE, 0.7],
+    [AVATAR_SIZE, 0.6],
+    [192, 0.72],
+    [128, 0.65],
+  ] as const) {
+    let output = canvas;
+    if (side !== AVATAR_SIZE) {
+      output = document.createElement("canvas");
+      output.width = output.height = side;
+      const ctx = output.getContext("2d");
+      if (!ctx) throw new Error("Canvas unavailable");
+      ctx.drawImage(canvas, 0, 0, side, side);
+    }
+    const url = output.toDataURL("image/jpeg", quality);
+    if (
+      url.startsWith("data:image/jpeg;base64,") &&
+      url.length <= AVATAR_URL_LIMIT
+    )
+      return url;
+  }
+  throw new Error("Avatar exceeds the profile transfer limit");
+}
+
 /** Open a native file picker filtered to images; resolves to the chosen File or null. */
 export function pickImageFile(accept = "image/*"): Promise<File | null> {
   return new Promise((resolve) => {
@@ -82,7 +114,7 @@ export async function presetToAvatarDataUrl(
   const w = iw * scale;
   const h = ih * scale;
   ctx.drawImage(img, (AVATAR_SIZE - w) / 2, (AVATAR_SIZE - h) / 2, w, h);
-  return canvas.toDataURL("image/jpeg", AVATAR_QUALITY);
+  return encodeAvatar(canvas);
 }
 
 /** A square crop region in the source image's natural pixel coordinates. */
@@ -120,5 +152,5 @@ export function extractAvatar(
     AVATAR_SIZE,
     AVATAR_SIZE,
   );
-  return canvas.toDataURL("image/jpeg", AVATAR_QUALITY);
+  return encodeAvatar(canvas);
 }

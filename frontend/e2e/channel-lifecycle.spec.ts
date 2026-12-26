@@ -7,20 +7,15 @@ test("an invitation requires acceptance before composing", async ({ page }) => {
     page.getByTestId(`conversation-row-${CHANNEL.id}`),
   ).toContainText("Invitation pending");
   await page.getByTestId(`conversation-row-${CHANNEL.id}`).click();
-  await expect(
-    page.getByText(
+  const invitation = page.getByRole("status").filter({
+    hasText:
       "Accept this invitation to join the channel and read new messages.",
-    ),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Accept invitation" }),
-  ).toBeVisible();
-  await page.getByRole("button", { name: "Accept invitation" }).click();
-  await expect(
-    page.getByText(
-      "Accept this invitation to join the channel and read new messages.",
-    ),
-  ).not.toBeVisible();
+  });
+  await expect(invitation).toBeVisible();
+  await expect(page.getByTestId("composer-input")).toHaveCount(0);
+  await invitation.getByRole("button", { name: "Accept invitation" }).click();
+  await expect(invitation).toHaveCount(0);
+  await expect(page.getByTestId("composer-input")).toBeVisible();
   await expect(page.getByTestId("conversation-header")).toContainText(
     "3 members",
   );
@@ -39,8 +34,11 @@ test("a channel can be hidden and restored locally", async ({ page }) => {
   await page.getByRole("menuitem", { name: "Hide channel" }).click();
   await expect(row).not.toBeVisible();
   await page.getByText("Hidden channels (1)").click();
-  await page.getByRole("button", { name: "Restore" }).click();
+  await page
+    .getByRole("button", { name: "Restore · team", exact: true })
+    .press("Enter");
   await expect(row).toBeVisible();
+  await expect(row).toBeFocused();
 });
 
 test("the owner transfers ownership before leaving", async ({ page }) => {
@@ -52,6 +50,9 @@ test("the owner transfers ownership before leaving", async ({ page }) => {
   await page
     .getByRole("button", { name: "Transfer ownership", exact: true })
     .click();
+  await page.keyboard.press("Escape");
+  await page.getByTestId("conversation-more").click();
+  await page.getByTestId("group-settings-trigger").click();
   await page.getByRole("button", { name: "Leave channel" }).click();
   await expect(
     page.getByText(/Your account will leave this group/),
@@ -76,6 +77,9 @@ test("left channel history can be retained then deleted from the chat list", asy
   await page
     .getByRole("button", { name: "Transfer ownership", exact: true })
     .click();
+  await page.keyboard.press("Escape");
+  await page.getByTestId("conversation-more").click();
+  await page.getByTestId("group-settings-trigger").click();
   await page.getByRole("button", { name: "Leave channel" }).click();
   await expect(page.getByRole("checkbox")).not.toBeChecked();
   await page
@@ -127,6 +131,9 @@ test("leave and delete history removes the chat only after leaving", async ({
   await page
     .getByRole("button", { name: "Transfer ownership", exact: true })
     .click();
+  await page.keyboard.press("Escape");
+  await page.getByTestId("conversation-more").click();
+  await page.getByTestId("group-settings-trigger").click();
   await page.getByRole("button", { name: "Leave channel" }).click();
   await page.getByRole("checkbox").check();
   await page

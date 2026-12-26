@@ -3,6 +3,9 @@ use super::*;
 
 const MAX_FAVORITES: usize = 256;
 
+// The reviewed private note and, if present, the saved revision and content digest.
+type ReviewedFavorite<'a> = (&'a str, Option<(u64, String)>);
+
 pub(crate) struct SavedPost {
     pub note: String,
     pub latest: ForumSummary,
@@ -66,7 +69,10 @@ impl ForumStore {
             }
             let cache:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM nearby_forum_reader WHERE account=?1 AND author_key=?2 AND id=?3)",
                 params![self.account,author,summary.post_id],|r|r.get(0))?;
-            if cache {self.save_copy(db,summary,body,cache_clock())?;}
+            if cache {
+                self.save_copy(db,summary,body,cache_clock())?;
+                self.trim(db,peer,summary.post_id)?;
+            }
             self.observe_saved(db,summary,body)
         })
     }
@@ -123,14 +129,36 @@ impl ForumStore {
         Ok(())
     }
 
-    pub(crate) fn saved_posts(&self, offset: usize) -> Result<Vec<SavedPost>> {
+    pub(crate) fn saved_posts(&self, offset: usize) -> Result<Vec<(SavedPost, bool)>> {
         self.read(|db| {
-            let mut stmt=db.prepare_cached("SELECT latest,saved,device_id FROM nearby_forum_favorite WHERE account=?1 ORDER BY rowid DESC LIMIT 33 OFFSET ?2")?;
-            let rows=stmt.query_map(params![self.account,offset.min(MAX_FAVORITES) as i64],|r| Ok((r.get::<_,Vec<u8>>(0)?,r.get::<_,Option<Vec<u8>>>(1)?,r.get(2)?)))?;
-            rows.map(|row| {
-                let (latest,saved,device)=row?;
-                Ok(SavedPost{latest:decode(&latest)?,saved:saved.as_deref().map(decode).transpose()?,body:None,device,note:String::new()})
-            }).collect()
+            // Match saved_carry_enabled for other authors without loading bodies
+            // or opening a separate read for each entry on the page.
+            let mut stmt = db.prepare_cached(
+                "SELECT f.latest, f.saved, f.device_id, coalesce(c.enabled, 0)
+                 FROM nearby_forum_favorite f
+                 LEFT JOIN nearby_forum_carry c
+                   ON c.account=f.account AND c.device=?3 AND c.author=f.author
+                   AND c.id=f.id AND f.author<>f.account
+                 WHERE f.account=?1 ORDER BY f.rowid DESC LIMIT 33 OFFSET ?2",
+            )?;
+            let mut rows = stmt.query(params![
+                self.account,
+                offset.min(MAX_FAVORITES) as i64,
+                self.device
+            ])?;
+            let mut page = Vec::new();
+            while let Some(row) = rows.next()? {
+                let saved = row.get::<_, Option<Vec<u8>>>(1)?;
+                let post = SavedPost {
+                    latest: decode(&row.get::<_, Vec<u8>>(0)?)?,
+                    saved: saved.as_deref().map(decode).transpose()?,
+                    body: None,
+                    device: row.get(2)?,
+                    note: String::new(),
+                };
+                page.push((post, row.get(3)?));
+            }
+            Ok(page)
         })
     }
 
@@ -150,8 +178,14 @@ impl ForumStore {
         })
     }
 
-    pub(crate) fn set_saved_note(&self, author: &str, id: [u8; 16], note: &str) -> Result<()> {
-        if note.chars().count() > 1000 {
+    pub(crate) fn set_saved_note(
+        &self,
+        author: &str,
+        id: [u8; 16],
+        expected: &str,
+        note: &str,
+    ) -> Result<bool> {
+        if note.chars().count() > 1000 || expected.chars().count() > 1000 {
             return Err(reject("Saved post note exceeds 1000 characters"));
         }
         let post = self
@@ -159,36 +193,57 @@ impl ForumStore {
             .ok_or_else(|| reject("Saved post unavailable"))?;
         self.write(|db| {
             let changed = db.execute(
-                "UPDATE nearby_forum_favorite SET note=?4 WHERE account=?1 AND author=?2 AND id=?3",
+                "UPDATE nearby_forum_favorite SET note=?4 WHERE account=?1 AND author=?2 AND id=?3 AND note=?5",
                 params![
                     self.account,
                     post.latest.certificate.account_ed25519_pub,
                     id,
-                    note
+                    note, expected
                 ],
             )?;
-            if changed == 0 {
-                return Err(reject("Saved post unavailable"));
-            }
-            Ok(())
+            Ok(changed == 1)
         })
     }
 
     pub(crate) fn remove_saved(&self, author: &str, id: [u8; 16]) -> Result<()> {
-        if let Some(post) = self.saved_post(author, id)? {
-            self.write(|db| {
-                db.execute(
-                    "DELETE FROM nearby_forum_favorite WHERE account=?1 AND author=?2 AND id=?3",
-                    params![
-                        self.account,
-                        post.latest.certificate.account_ed25519_pub,
-                        id
-                    ],
-                )?;
-                Ok(())
-            })?;
+        self.remove_saved_if(author, id, None).map(|_| ())
+    }
+
+    pub(crate) fn remove_saved_if(
+        &self,
+        author: &str,
+        id: [u8; 16],
+        expected: Option<ReviewedFavorite<'_>>,
+    ) -> Result<bool> {
+        let Some(post) = self.saved_post(author, id)? else {
+            return Ok(false);
+        };
+        if let Some((note, copy)) = &expected
+            && (post.note != *note
+                || post
+                    .saved
+                    .as_ref()
+                    .map(|s| (s.revision, hex::encode(s.digest)))
+                    != *copy)
+        {
+            return Ok(false);
         }
-        Ok(())
+        let saved = post.saved.as_ref().map(encode).transpose()?;
+        self.write(|db| {
+            let removed = db.execute(
+                "DELETE FROM nearby_forum_favorite WHERE account=?1 AND author=?2 AND id=?3
+                 AND (?4 OR (note=?5 AND saved IS ?6))",
+                params![
+                    self.account,
+                    post.latest.certificate.account_ed25519_pub,
+                    id,
+                    expected.is_none(),
+                    post.note,
+                    saved
+                ],
+            )?;
+            Ok(removed == 1)
+        })
     }
 
     pub(crate) fn reader_cache_bytes(&self) -> Result<i64> {
@@ -203,6 +258,12 @@ impl ForumStore {
 
     pub(crate) fn clear_reader_cache(&self) -> Result<()> {
         self.write(|db| {
+            db.execute(
+                "DELETE FROM nearby_forum_carry AS c WHERE account=?1 AND author<>account
+                 AND NOT EXISTS (SELECT 1 FROM nearby_forum_favorite AS f
+                     WHERE f.account=c.account AND f.author=c.author AND f.id=c.id)",
+                [self.account],
+            )?;
             db.execute(
                 "DELETE FROM nearby_forum_reader WHERE account=?1",
                 [self.account],

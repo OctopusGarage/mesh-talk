@@ -50,6 +50,13 @@ async fn manual_allow_publishes_private_route_without_online_presence() {
         "an allowed account must not see invisible Alice online"
     );
     assert!(bob.peer_public(alice.user_id()).is_some());
+    // Authorization alone cannot initiate a new connection to an invisible peer.
+    alice.set_invisible(false).await.unwrap();
+    let proof = alice.node.signed_announce("Alice", alice.listen_tcp_port());
+    bob.roster
+        .lock()
+        .unwrap()
+        .update(&proof, "127.0.0.1".parse().unwrap(), bob.user_id());
     bob.send_dm(alice.user_id(), b"first message is the return message")
         .await
         .unwrap();
@@ -111,28 +118,39 @@ async fn public_runtime_can_still_send_to_legacy_discovered_peer_without_account
 #[tokio::test]
 async fn both_invisible_runtimes_restart_with_pinned_routes_and_return_dm() {
     let dir = tempfile::tempdir().unwrap();
-    let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
-    let port = socket.local_addr().unwrap().port();
-    drop(socket);
-    let (alice, _) = start(dir.path(), "alice", port).await;
-    let (bob, mut brx) = start(dir.path(), "bob", port).await;
+    // A shared discovery port can deliver the unicast to Bob instead of Alice.
+    // Ambient multicast can then win with a LAN IP, leaving loopback a *new*
+    // explicit endpoint rather than the cached route this test must exercise.
+    let (alice, _) = start(dir.path(), "alice", 0).await;
     alice.set_invisible(true).await.unwrap();
+    let (bob, mut brx) = start(dir.path(), "bob", 0).await;
+    assert_ne!(alice.discovery_port(), bob.discovery_port());
     // Verified LAN presence is received passively while Alice is invisible.
     let bob_announcement = bob.node.signed_announce("Bob", bob.listen_tcp_port());
+    let loopback = std::net::Ipv4Addr::LOCALHOST;
+    let bob_endpoint = std::net::SocketAddr::from((loopback, bob.listen_tcp_port()));
     let udp = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
     udp.send_to(
         &crate::discovery::announce::encode(&bob_announcement),
-        (std::net::Ipv4Addr::LOCALHOST, port),
+        (loopback, alice.discovery_port()),
     )
     .await
     .unwrap();
     tokio::time::timeout(Duration::from_secs(3), async {
-        while alice.peer_public(bob.user_id()).is_none() {
+        while !alice
+            .roster
+            .lock()
+            .unwrap()
+            .get(bob.user_id())
+            .is_some_and(|peer| {
+                peer.public == bob_announcement.public() && peer.addr == bob_endpoint
+            })
+        {
             tokio::task::yield_now().await;
         }
     })
     .await
-    .unwrap();
+    .expect("Alice must discover Bob's signed loopback endpoint before sending");
     alice.send_dm(bob.user_id(), b"first").await.unwrap();
     assert_eq!(
         tokio::time::timeout(Duration::from_secs(3), brx.recv())
@@ -149,8 +167,8 @@ async fn both_invisible_runtimes_restart_with_pinned_routes_and_return_dm() {
     // Join cancelled producers so pinned listener ports are released before restart.
     alice.stop().await;
     bob.stop().await;
-    let (alice, mut arx) = start(dir.path(), "alice", port).await;
-    let (bob, _) = start(dir.path(), "bob", port).await;
+    let (alice, mut arx) = start(dir.path(), "alice", 0).await;
+    let (bob, _) = start(dir.path(), "bob", 0).await;
     assert_eq!((alice.listen_tcp_port(), bob.listen_tcp_port()), ports);
     assert!(alice.privacy_snapshot().invisible && bob.privacy_snapshot().invisible);
     assert!(alice.peer_public(&ids.1).is_some());
@@ -158,6 +176,40 @@ async fn both_invisible_runtimes_restart_with_pinned_routes_and_return_dm() {
     alice.roster.lock().unwrap().evict_stale(Duration::ZERO);
     bob.roster.lock().unwrap().evict_stale(Duration::ZERO);
     assert!(alice.peers().is_empty() && bob.peers().is_empty());
+    let alice_public = alice.node.identity.public();
+    let alice_endpoint = std::net::SocketAddr::from((loopback, ports.0));
+    assert!(
+        bob.node
+            .cached_routing_peers()
+            .iter()
+            .any(|peer| peer.public == alice_public && peer.addr == alice_endpoint),
+        "Bob must retain Alice's exact loopback endpoint across restart"
+    );
+    assert!(
+        !bob.node
+            .has_live_presence(&alice_public, std::time::Instant::now())
+    );
+    assert!(
+        bob.node
+            .privacy_dial(alice_endpoint, &alice_public)
+            .await
+            .is_err()
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), arx.recv())
+            .await
+            .is_err()
+    );
+    alice.set_invisible(false).await.unwrap();
+    let proof = alice.node.signed_announce("Alice", ports.0);
+    bob.roster
+        .lock()
+        .unwrap()
+        .update(&proof, loopback.into(), bob.user_id());
+    assert!(
+        bob.node
+            .has_live_presence(&alice_public, std::time::Instant::now())
+    );
     bob.send_dm(&ids.0, b"after both restart").await.unwrap();
     assert_eq!(
         tokio::time::timeout(Duration::from_secs(3), arx.recv())
@@ -167,6 +219,8 @@ async fn both_invisible_runtimes_restart_with_pinned_routes_and_return_dm() {
             .text,
         b"after both restart"
     );
+    alice.stop().await;
+    bob.stop().await;
 }
 
 #[tokio::test]
@@ -476,7 +530,7 @@ async fn private_probe_rounds_do_not_starve_a_live_peer_after_eight_stalled_rout
     {
         let mut state = alice.privacy.state.write().unwrap();
         let state = state.as_mut().unwrap();
-        for proof in proofs {
+        for proof in &proofs {
             state
                 .policy
                 .grant(
@@ -485,7 +539,7 @@ async fn private_probe_rounds_do_not_starve_a_live_peer_after_eight_stalled_rout
                     super::super::PermissionSource::Manual,
                 )
                 .unwrap();
-            state.proofs.record(&proof).unwrap();
+            state.proofs.record(proof).unwrap();
             state
                 .routes
                 .record(
@@ -499,7 +553,9 @@ async fn private_probe_rounds_do_not_starve_a_live_peer_after_eight_stalled_rout
     // old fixture's 300ms deadline. Fair selection must not require instant auth.
     let delayed_gate = bob.node.privacy.gate.clone();
     let mut delayed_responder = Some(delayed_gate.write().await);
-    alice.roster.lock().unwrap().evict_stale(Duration::ZERO);
+    for proof in &proofs {
+        alice.observe_directory_for_test(proof);
+    }
     assert_eq!(
         alice
             .privacy
@@ -521,7 +577,14 @@ async fn private_probe_rounds_do_not_starve_a_live_peer_after_eight_stalled_rout
             launched,
         );
     }
-    assert!(alice.roster.lock().unwrap().get(&live_id).is_none());
+    assert!(
+        alice
+            .roster
+            .lock()
+            .unwrap()
+            .get(&live_id)
+            .is_some_and(|peer| !peer.has_direct_route())
+    );
     {
         let round =
             alice.probe_private_routes_with_budget(super::super::transport::HANDSHAKE_TIMEOUT);
@@ -534,7 +597,7 @@ async fn private_probe_rounds_do_not_starve_a_live_peer_after_eight_stalled_rout
                     _ = &mut release, if delayed_responder.is_some() => drop(delayed_responder.take()),
                     _ = &mut round => break,
                     _ = tokio::time::sleep(Duration::from_millis(20)) => {
-                        if alice.roster.lock().unwrap().get(&live_id).is_some() { break; }
+                        if alice.roster.lock().unwrap().get(&live_id).is_some_and(|peer| peer.has_direct_route()) { break; }
                     }
                 }
             }
@@ -553,7 +616,12 @@ async fn private_probe_rounds_do_not_starve_a_live_peer_after_eight_stalled_rout
         "live route must be admitted without exceeding the bounded round: {launched} starts"
     );
     assert!(
-        alice.roster.lock().unwrap().get(&live_id).is_some(),
+        alice
+            .roster
+            .lock()
+            .unwrap()
+            .get(&live_id)
+            .is_some_and(|peer| peer.has_direct_route()),
         "later live route was starved by the same first eight stalled devices"
     );
     accept.abort();
@@ -957,11 +1025,11 @@ async fn bounded_runtime_cold_recovery_case(public_regrant: bool) {
     use crate::node::delivery_store::DeliveryStatus;
     use futures_util::FutureExt;
 
-    async fn start_bounded(base: &Path, owner: &str, public: bool) -> NodeRuntime {
+    async fn start_bounded(base: &Path, owner: &str) -> NodeRuntime {
         // A cold public fixture launches privately until its named ambient
         // producers retire. This changes startup generation before traffic,
         // never the CLI's cached receipt channels after cold recovery.
-        let lease = public.then(|| {
+        let lease = {
             let directory = base.join("accounts").join(owner);
             let lease = crate::storage::profile::ProfileStorageLease::acquire(&directory).unwrap();
             crate::node::privacy::PrivacyPolicy::open(&directory.join("privacy.policy"), "pw")
@@ -969,7 +1037,7 @@ async fn bounded_runtime_cold_recovery_case(public_regrant: bool) {
                 .set_invisible(true)
                 .unwrap();
             lease
-        });
+        };
         let reserve = crate::transport::net::discovery_socket(0).unwrap();
         let port = reserve.local_addr().unwrap().port();
         drop(reserve);
@@ -981,30 +1049,24 @@ async fn bounded_runtime_cold_recovery_case(public_regrant: bool) {
             discovery_port: port,
             post_office_enabled: false,
             candidate_source: None,
-        });
-        let startup = if let Some(lease) = lease {
-            startup.with_lease(lease)
-        } else {
-            startup
-        };
+        })
+        .with_lease(lease);
         let mut runtime = NodeRuntime::start_owned(startup, |_| Ok(()), |launch| launch(owner))
             .await
             .unwrap();
-        if public {
-            assert!(runtime.privacy_snapshot().invisible);
-            let retired = runtime
-                .participant
-                .retire_ambient_discovery_for_test()
-                .await;
-            assert_eq!(retired.removed, 3);
-            assert_eq!(retired.joined, 3);
-            assert!(
-                retired.failures.is_empty(),
-                "named ambient discovery must retire before public loopback traffic"
-            );
-            runtime.set_invisible(false).await.unwrap();
-            assert!(!runtime.privacy_snapshot().invisible);
-        }
+        assert!(runtime.privacy_snapshot().invisible);
+        let retired = runtime
+            .participant
+            .retire_ambient_discovery_for_test()
+            .await;
+        assert_eq!(retired.removed, 3);
+        assert_eq!(retired.joined, 3);
+        assert!(
+            retired.failures.is_empty(),
+            "named ambient discovery must retire before public loopback traffic"
+        );
+        runtime.set_invisible(false).await.unwrap();
+        assert!(!runtime.privacy_snapshot().invisible);
         runtime
     }
     async fn received_and_confirmed(
@@ -1057,23 +1119,17 @@ async fn bounded_runtime_cold_recovery_case(public_regrant: bool) {
         }));
     };
     let root = tempfile::tempdir().unwrap();
-    // Suppress LAN disclosure BEFORE startup launches discovery. This fixture
-    // keeps all auxiliary tasks with explicit private grants in the original
-    // case. The public case retires only ambient discovery before traffic; it
-    // does not claim to reproduce native public multicast discovery timing.
+    // Hidden handshakes withdraw presence even for explicitly allowed
+    // contacts. Both cases need genuine rediscovery for new connections.
+    // Keep the peers visible on loopback only after retiring LAN discovery.
     for owner in ["sender", "recipient"] {
-        let directory = root.path().join("accounts").join(owner);
-        std::fs::create_dir_all(&directory).unwrap();
-        crate::node::privacy::PrivacyPolicy::open(&directory.join("privacy.policy"), "pw")
-            .unwrap()
-            .set_invisible(true)
-            .unwrap();
+        std::fs::create_dir_all(root.path().join("accounts").join(owner)).unwrap();
     }
     let mut sender = None;
     let mut recipient = None;
     let result = std::panic::AssertUnwindSafe(async {
-        sender = Some(start_bounded(root.path(), "sender", public_regrant).await);
-        recipient = Some(start_bounded(root.path(), "recipient", public_regrant).await);
+        sender = Some(start_bounded(root.path(), "sender").await);
+        recipient = Some(start_bounded(root.path(), "recipient").await);
         let a = sender.as_ref().unwrap();
         let b = recipient.as_ref().unwrap();
         install_trace(a, 0);
@@ -1173,7 +1229,7 @@ async fn bounded_runtime_cold_recovery_case(public_regrant: bool) {
                 message.destinations[0].event.id
             })
         };
-        recipient = Some(start_bounded(root.path(), "recipient", public_regrant).await);
+        recipient = Some(start_bounded(root.path(), "recipient").await);
         let b = recipient.as_ref().unwrap();
         install_trace(b, 2);
         let public_generation = b.node.privacy.generation.load(std::sync::atomic::Ordering::SeqCst);

@@ -89,9 +89,13 @@ test("incoming folder waits for approval and can be declined or received", async
   await expect(bubble.getByText("You declined this attachment.")).toBeVisible();
   await page.getByTestId("sidebar-action-files").click();
   const tray = page.getByTestId("files-tray");
+  await expect(tray.getByText("You declined this attachment.")).toBeVisible();
   await expect(
     tray.getByRole("button", { name: "Loading…", exact: true }),
-  ).toBeDisabled();
+  ).toHaveCount(0);
+  await expect(
+    tray.getByRole("button", { name: "Save", exact: true }),
+  ).toHaveCount(0);
   await tray.getByRole("button", { name: "Receive" }).click();
   await expect(
     tray.getByText("Waiting for your approval to receive this attachment."),
@@ -135,6 +139,7 @@ test("global and per-contact automatic receive controls persist their selection"
   await expect(global).toHaveValue("auto");
   await page.keyboard.press("Escape");
   await openBobDm(page);
+  await page.getByTestId("conversation-more").click();
   await page.getByTestId("contact-settings-trigger").click();
   const contact = page.getByTestId("contact-attachment-receive");
   await expect(contact).toHaveValue("inherit");

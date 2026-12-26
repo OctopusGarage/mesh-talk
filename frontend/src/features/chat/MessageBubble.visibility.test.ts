@@ -21,8 +21,21 @@ vi.mock("@/components/ui/context-menu", () => ({
     onOpenChange: (open: boolean) => void;
   }) => h("div", { onContextMenu: () => onOpenChange(true) }, children),
   ContextMenuTrigger: ({ children }: { children: ReactNode }) => children,
-  ContextMenuContent: ({ children }: { children: ReactNode }) =>
-    h("menu", {}, children),
+  ContextMenuContent: ({
+    children,
+    onCloseAutoFocus,
+  }: {
+    children: ReactNode;
+    onCloseAutoFocus?: (event: Event) => void;
+  }) =>
+    h(
+      "menu",
+      {
+        onClick: () =>
+          onCloseAutoFocus?.(new Event("closeAutoFocus", { cancelable: true })),
+      },
+      children,
+    ),
   ContextMenuSeparator: () => h("hr"),
   ContextMenuItem: ({
     children,
@@ -184,6 +197,17 @@ it("dispatches the ordered menu actions and conceals the original until a tempor
       button.click();
     });
   try {
+    await act(async () =>
+      root.render(
+        h(MessageBubble, {
+          ...props,
+          m: { ...m, text: "expired secret", expiresAtMs: Date.now() - 1 },
+        }),
+      ),
+    );
+    expect(el.textContent).not.toContain("expired secret");
+    expect(el.querySelector('[role="status"]')).not.toBeNull();
+    expect(el.querySelector("button")).toBeNull();
     for (const isChannel of [false, true]) {
       const failed = {
         ...m,
@@ -303,12 +327,67 @@ it("dispatches the ordered menu actions and conceals the original until a tempor
     expect(el.textContent).not.toContain(m.text);
     expect(el.querySelector('[data-testid="message-reply"]')).toBeNull();
     const reveal = () => click(byText("Click to view"));
+    const forwarded = {
+      title: "Private history",
+      messages: [
+        {
+          sender_id: "sender",
+          sender_name: "Alice",
+          text: "Private forwarded row",
+          sticker: null,
+          wall_clock: m.wallClock,
+        },
+      ],
+    };
+    await act(async () =>
+      root.render(
+        h(MessageBubble, {
+          ...props,
+          m: { ...m, text: "", forwarded },
+        }),
+      ),
+    );
+    const card = () =>
+      el.querySelector<HTMLButtonElement>(
+        '[data-testid="forwarded-collection-open"]',
+      );
+    expect(card()).toBeNull();
+    expect(byText("Click to view").closest(".hidden")).toBeNull();
+    await reveal();
+    await click(card()!);
+    expect(document.body.textContent).toContain("Private forwarded row");
+    await act(async () => window.dispatchEvent(new Event("blur")));
+    expect(card()).toBeNull();
+    expect(document.body.textContent).not.toContain("Private forwarded row");
+    await act(async () => root.render(h(MessageBubble, props)));
     await reveal();
     expect(el.textContent).toContain(m.text);
     await act(async () => window.dispatchEvent(new Event("blur")));
     expect(el.textContent).not.toContain(m.text);
     await reveal();
-    await act(async () => vi.advanceTimersByTime(30_000));
+    vi.setSystemTime(Date.now() + 60_000);
+    await act(async () => vi.advanceTimersByTime(1000));
+    expect(el.textContent).not.toContain(m.text);
+    expect(el.textContent).not.toContain("Hides in");
+    await reveal();
+    await act(async () => vi.advanceTimersByTime(19_000));
+    const wall = Date.now();
+    vi.setSystemTime(wall - 60_000);
+    await act(async () => vi.advanceTimersByTime(1000));
+    expect(el.textContent).toContain("Hides in 10s");
+    vi.setSystemTime(wall + 1000);
+    await act(async () =>
+      root.render(
+        h(MessageBubble, {
+          ...props,
+          m: { ...m, expiresAtMs: Date.now() + 60_000 },
+        }),
+      ),
+    );
+    expect(el.textContent).toContain(m.text);
+    await act(async () => vi.advanceTimersByTime(10_000));
+    expect(el.textContent).not.toContain(m.text);
+    await act(async () => root.render(h(MessageBubble, props)));
     expect(el.textContent).not.toContain(m.text);
     await reveal();
     await act(async () =>
@@ -326,6 +405,22 @@ it("dispatches the ordered menu actions and conceals the original until a tempor
       )!,
     );
     expect(el.textContent).not.toContain(m.text);
+    await act(async () =>
+      root.render(
+        h(MessageBubble, {
+          ...props,
+          m: { ...m, expiresAtMs: Date.now() + 500 },
+        }),
+      ),
+    );
+    await reveal();
+    expect(el.textContent).toContain(m.text);
+    await act(async () => vi.advanceTimersByTime(500));
+    expect(el.textContent).not.toContain(m.text);
+    expect(byText("Click to view")).toBeUndefined();
+    expect(byText("Remove local hiding")).toBeUndefined();
+    expect(el.querySelector('[role="status"]')).not.toBeNull();
+    await act(async () => root.render(h(MessageBubble, props)));
     await click(byText("Remove local hiding"));
     expect(el.textContent).toContain(m.text);
   } finally {
@@ -422,6 +517,17 @@ async function checkReceiptPage(isChannel: boolean) {
       ],
       next_cursor: null,
     })
+    .mockResolvedValueOnce({ entries: [], next_cursor: "later" })
+    .mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectPage = reject;
+        }),
+    )
+    .mockResolvedValueOnce({
+      entries: [{ device_id: "device-named", state: "completed" }],
+      next_cursor: null,
+    })
     .mockReturnValueOnce(retired);
   invoke.mockImplementation((command) =>
     command === "group_attachment_receipts" ? onReceipt() : Promise.resolve([]),
@@ -510,11 +616,14 @@ async function checkReceiptPage(isChannel: boolean) {
       isChannel ? "No receipts received yet" : "Awaiting approval",
     );
     await advance(isChannel ? 10_000 : 3_000);
-    expect(details.querySelector('[role="alert"]')).toBeNull();
-    expect(details.textContent).toContain(
+    expect(details.querySelector('[role="alert"]')?.textContent).toContain(
+      "Could not load receipts",
+    );
+    expect(details.textContent).not.toContain(
       isChannel ? "No receipts received yet" : "Awaiting approval",
     );
     await advance(isChannel ? 10_000 : 3_000);
+    expect(details.querySelector('[role="alert"]')).toBeNull();
     expect(details.textContent).toContain("Accepted");
     expect(details.textContent).toContain("Reader (");
     await advance(10_000);
@@ -551,12 +660,28 @@ async function checkReceiptPage(isChannel: boolean) {
         .map(([, args]) => args.cursor),
     ).toEqual(["after-reader", "after-reader"]);
     await toggle(false);
+    await toggle(true);
+    await act(async () => button("Next page").click());
+    await toggle(false);
+    await toggle(true);
+    expect(details.querySelector('[role="status"]')).not.toBeNull();
+    await act(async () => rejectPage(new Error("retired later page")));
+    expect(
+      receiptCalls()
+        .slice(-2)
+        .map(([, args]) => args.cursor),
+    ).toEqual(["later", null]);
+    expect(details.textContent).toContain("Received");
+    expect(details.querySelector('[role="alert"]')).toBeNull();
+    await toggle(false);
     const count = receiptCalls().length;
     await advance(30_000);
     expect(receiptCalls()).toHaveLength(count);
 
     await toggle(true);
     expect(receiptCalls()).toHaveLength(count + 1);
+    expect(details.textContent).not.toContain("Declined");
+    expect(details.textContent).not.toContain("Last checked");
     await act(async () => useChat.setState({ runEpoch: chat.runEpoch + 1 }));
     await act(async () =>
       resolveRetired({
@@ -656,6 +781,367 @@ it("cancels only the matching pending group file and disables a repeated request
   } finally {
     await act(async () => root.unmount());
     useChat.setState(previous, true);
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps reaction counts separate from toggles and anchors keyboard and pointer menus", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const el = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(el);
+  const props = menuProps();
+  vi.spyOn(
+    await import("@/store/messageConcealment"),
+    "useConcealed",
+  ).mockReturnValue({ key: "visible", hidden: false });
+  const render = (count: number) =>
+    act(async () =>
+      root.render(
+        h(MessageBubble, {
+          ...props,
+          reactions: [
+            { target: props.m.id, emoji: "👍", count, from_me: false },
+          ],
+        }),
+      ),
+    );
+  try {
+    await render(1);
+    await render(2);
+    const menu = el.querySelector<HTMLElement>("[data-context-menu]")!;
+    const opened = vi.fn();
+    menu.addEventListener("contextmenu", opened);
+    const key = new KeyboardEvent("keydown", {
+      bubbles: true,
+      cancelable: true,
+      key: "F10",
+      shiftKey: true,
+    });
+    await act(async () => {
+      menu.dispatchEvent(key);
+    });
+    expect(key.defaultPrevented).toBe(true);
+    await act(async () =>
+      el
+        .querySelector<HTMLButtonElement>('[data-testid="message-more"]')!
+        .click(),
+    );
+    expect(opened).toHaveBeenCalledTimes(2);
+    const count = el.querySelector<HTMLButtonElement>(
+      '[data-testid="reaction-count"]',
+    )!;
+    expect(count.textContent).toContain("2");
+    await act(async () => count.click());
+    expect(props.onMoreReactions).toHaveBeenCalledWith(count);
+    expect(props.onReact).not.toHaveBeenCalled();
+    await act(async () =>
+      el
+        .querySelector<HTMLButtonElement>('[data-testid="reaction-chip"]')!
+        .click(),
+    );
+    expect(props.onReact).toHaveBeenCalledWith(props.m.id, "👍");
+  } finally {
+    await act(async () => root.unmount());
+    el.remove();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("reads translated text only with a local voice and cancels stale speech before showing recovery", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const tr = await import("./useConversationTranslation");
+  const synth = {
+    speak: vi.fn(),
+    cancel: vi.fn(),
+    getVoices: () => [
+      { localService: false, lang: "en-US" },
+      { localService: true, lang: "en-GB" },
+      { localService: true, lang: "en-US" },
+    ],
+  };
+  vi.stubGlobal("speechSynthesis", synth);
+  vi.stubGlobal(
+    "SpeechSynthesisUtterance",
+    class {
+      constructor(public text: string) {}
+    },
+  );
+  const el = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(el);
+  const props = menuProps();
+  vi.spyOn(
+    await import("@/store/messageConcealment"),
+    "useConcealed",
+  ).mockReturnValue({ key: "visible", hidden: false });
+  const request = vi.fn(),
+    setupRelay = vi.fn(),
+    changeTarget = vi.fn();
+  const original = tr.useMessageTranslation;
+  let result = { text: "hello", status: 0 };
+  vi.spyOn(tr, "useMessageTranslation").mockImplementation((...args) => ({
+    ...original(...args),
+    available: true,
+    manual: true,
+    target: "en-US",
+    request,
+    changeTarget,
+    setupRelay,
+    result: { ...result, key: "draft", installation: undefined },
+  }));
+  const render = () => act(async () => root.render(h(MessageBubble, props)));
+  const click = async (label: string) =>
+    act(async () =>
+      Array.from(el.querySelectorAll<HTMLButtonElement>("menu button"))
+        .find((b) => b.textContent === label)!
+        .click(),
+    );
+  try {
+    await render();
+    await click("Read aloud");
+    expect(synth.speak.mock.calls[0][0]).toMatchObject({
+      text: "hello",
+      lang: "en-US",
+      voice: { localService: true },
+    });
+    const first = synth.speak.mock.calls[0][0];
+    const voices = vi.spyOn(synth, "getVoices");
+    voices.mockReturnValueOnce([{ localService: true, lang: "en-AU" }]);
+    await click("Read aloud");
+    expect(synth.speak.mock.calls[1][0].lang).toBe("en-AU");
+    first.onend();
+    synth.speak.mock.calls[1][0].onerror();
+    voices.mockReturnValueOnce([{ localService: false, lang: "en-US" }]);
+    await click("Read aloud");
+    expect(synth.speak).toHaveBeenCalledTimes(2);
+    await click("Copy translation");
+    expect(copy).toHaveBeenCalledWith("hello", expect.any(String));
+    await click("Hide translation");
+    expect(request).toHaveBeenCalledWith(false);
+    await click("Read aloud");
+    synth.cancel.mockClear();
+    result = { text: "", status: 2 };
+    await render();
+    expect(synth.cancel).toHaveBeenCalledOnce();
+    const retry = el.querySelector<HTMLButtonElement>(
+      "[data-language-recovery]",
+    )!;
+    await act(async () => retry.click());
+    expect(request).toHaveBeenLastCalledWith(true);
+    request.mockClear();
+    await click("Download languages");
+    expect(request).toHaveBeenCalledWith(true);
+    await act(async () => {
+      retry.focus();
+      retry.click();
+    });
+    expect(request).toHaveBeenLastCalledWith(true);
+    result = { text: "", status: 5 };
+    await render();
+    await act(async () =>
+      el.querySelector<HTMLButtonElement>('[role="alert"] button')!.click(),
+    );
+    expect(setupRelay).toHaveBeenCalledOnce();
+    result = { text: "", status: 4 };
+    await render();
+    await act(async () =>
+      el
+        .querySelector<HTMLButtonElement>(
+          "[data-context-menu] button.underline",
+        )!
+        .click(),
+    );
+    expect(changeTarget).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => root.unmount());
+    el.remove();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("notifies history only for a successful whole-message copy and rejects stale excerpts and late recalls", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const before = useChat.getState();
+  const setError = vi.fn();
+  useChat.setState({
+    setError,
+    ready: true,
+    active: { kind: "account", id: "peer", name: "Peer" },
+  });
+  vi.spyOn(
+    await import("@/store/messageConcealment"),
+    "useConcealed",
+  ).mockReturnValue({ key: "visible", hidden: false });
+  const props = menuProps();
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const notify = vi.fn();
+  host.addEventListener("mesh-message-copied", notify);
+  const click = async (id: string) =>
+    act(async () =>
+      host
+        .querySelector<HTMLButtonElement>('[data-testid="msg-' + id + '"]')!
+        .click(),
+    );
+  try {
+    copy.mockReset().mockResolvedValue(true);
+    await act(async () => root.render(h(MessageBubble, props)));
+    const owner = host.querySelector<HTMLElement>("[data-selection-source]")!;
+    await click("copy");
+    expect(notify).toHaveBeenCalledOnce();
+    const range = document.createRange();
+    range.setStart(owner.firstChild!, 0);
+    range.setEnd(owner.firstChild!, 7);
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(range);
+    await act(async () => {
+      owner.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
+    });
+    await click("copy-selection");
+    expect(copy).toHaveBeenLastCalledWith("Private", expect.any(String));
+    expect(notify).toHaveBeenCalledOnce();
+    owner.textContent = "updated";
+    await click("copy-selection");
+    expect(copy).toHaveBeenCalledTimes(2);
+    expect(setError).toHaveBeenCalledOnce();
+    copy.mockRejectedValueOnce(new Error("denied"));
+    await click("copy");
+    expect(setError).toHaveBeenCalledTimes(2);
+    vi.spyOn(Date, "now").mockReturnValue(props.m.wallClock + 120001);
+    await click("recall");
+    expect(props.onRecall).not.toHaveBeenCalled();
+    expect(setError).toHaveBeenCalledTimes(3);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    useChat.setState(before, true);
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("rejects an expired concealed message before either a temporary reveal or a permanent unhide", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  const before = useChat.getState();
+  const setError = vi.fn();
+  useChat.setState({ setError, expiryNow: now });
+  const conceal = await import("@/store/messageConcealment");
+  vi.spyOn(conceal, "useConcealed").mockReturnValue({
+    key: "concealed",
+    hidden: true,
+  });
+  const save = vi.spyOn(conceal, "setConcealed");
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const props = menuProps();
+  try {
+    await act(async () =>
+      root.render(
+        h(MessageBubble, {
+          ...props,
+          m: { ...props.m, expiresAtMs: now + 5000 },
+        }),
+      ),
+    );
+    clock.mockReturnValue(now + 6000);
+    for (const label of ["Remove local hiding", "Click to view"]) {
+      await act(async () =>
+        Array.from(host.querySelectorAll("button"))
+          .find((b) => b.textContent?.includes(label))!
+          .click(),
+      );
+    }
+    expect(save).not.toHaveBeenCalled();
+    expect(setError).toHaveBeenCalledOnce();
+    expect(host.textContent).not.toContain(props.m.text);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    useChat.setState(before, true);
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("limits relay disclosure to a valid host, hides comparisons and anchors the incoming menu", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const tr = await import("./useConversationTranslation");
+  const message = tr.useMessageTranslation;
+  const compare = tr.useComparison;
+  const request = vi.fn(),
+    close = vi.fn(),
+    withHistory = vi.fn();
+  let endpoint = "https://relay.example.test/api/private";
+  vi.spyOn(
+    await import("@/store/messageConcealment"),
+    "useConcealed",
+  ).mockReturnValue({ key: "visible", hidden: false });
+  vi.spyOn(tr, "useMessageTranslation").mockImplementation((...args) => ({
+    ...message(...args),
+    available: true,
+    withHistory,
+    request,
+    relaySlot: "relay",
+    source: {
+      target: "en",
+      direction: "both",
+      relay: { endpoint, model: "chat", revision: "1" },
+    },
+  }));
+  vi.spyOn(tr, "useComparison").mockImplementation((...args) => ({
+    ...compare(...args),
+    active: true,
+    close,
+  }));
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const props = menuProps();
+  const render = async () =>
+    act(async () =>
+      root.render(
+        h(MessageBubble, { ...props, m: { ...props.m, fromMe: false } }),
+      ),
+    );
+  try {
+    await render();
+    const menu = host.querySelector<HTMLElement>("[data-context-menu]")!;
+    const opened = vi.fn();
+    menu.addEventListener("contextmenu", opened);
+    const key = new KeyboardEvent("keydown", {
+      bubbles: true,
+      key: "Enter",
+      cancelable: true,
+    });
+    menu.dispatchEvent(key);
+    expect(key.defaultPrevented).toBe(false);
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>('[data-testid="message-more"]')!
+        .click(),
+    );
+    expect(opened).toHaveBeenCalledOnce();
+    const action = (label: string) =>
+      Array.from(host.querySelectorAll<HTMLButtonElement>("menu button")).find(
+        (b) => b.textContent?.includes(label),
+      )!;
+    expect(host.textContent).not.toContain("/api/private");
+    await act(async () => action("relay.example.test").click());
+    expect(withHistory).toHaveBeenCalledOnce();
+    await act(async () => action("Hide translation").click());
+    expect(close).toHaveBeenCalledOnce();
+    expect(request).toHaveBeenCalledWith(false);
+    for (endpoint of ["malformed", ""]) {
+      await render();
+      expect(host.textContent).not.toContain("malformed");
+      expect(host.textContent).not.toContain("relay.example.test");
+    }
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   }
 });

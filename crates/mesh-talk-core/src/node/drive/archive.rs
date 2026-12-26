@@ -70,12 +70,12 @@ impl Node {
             let mut stmt=c.prepare("SELECT id,name,size,modified,space FROM drive_archive_v1
                 WHERE owner=?1 AND (?2='' OR space=?2) ORDER BY modified DESC,id LIMIT 101 OFFSET ?3")?;
             let rows=stmt.query_map(params![owner,group,offset],|r|Ok(DriveEntry{
+                sha256: None, access_mask: 0,
                 id:r.get(0)?,name:r.get(1)?,size:nonnegative(r,2)?,modified:r.get(3)?,
                 parent:r.get(4)?,folder:false,revision:1,shared:true,replicas:0,
             }))?;
             let mut entries=rows.collect::<Result<Vec<_>,_>>()?;
-            let more=entries.len()>100;
-            entries.truncate(100);
+            let more = crate::node::catalog::take_page(&mut entries, 100);
             let bytes=c.query_row("SELECT coalesce(sum(size),0) FROM drive_archive_v1
                 WHERE owner=?1 AND (?2='' OR space=?2)",params![owner,group],|r|nonnegative(r,0))?;
             Ok(DrivePage{entries,more,bytes,..Default::default()})

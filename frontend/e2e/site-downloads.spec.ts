@@ -14,8 +14,7 @@ test.afterAll(async () => {
 const api =
   "https://api.github.com/repos/OctopusGarage/mesh-talk/releases/latest";
 const root = "https://github.com/OctopusGarage/mesh-talk/releases";
-function release() {
-  const tag = "v9.8.7";
+function release(tag = "v9.8.7") {
   return {
     tag_name: tag,
     draft: false,
@@ -108,6 +107,7 @@ test("Mac chip choice leads to a direct archive download and first-run dialog", 
   await expect(page.locator("#release-status")).toContainText("Stable 9.8.7");
   const hero = page.locator("[data-download-primary]");
   await expect(hero).toHaveText(/Download for macOS/);
+  await expect(page.locator(".package-link[data-match]")).toHaveCount(0);
   await hero.click();
   const dialog = page.getByRole("dialog", {
     name: "Open Mesh-Talk on your Mac",
@@ -124,6 +124,10 @@ test("Mac chip choice leads to a direct archive download and first-run dialog", 
     '/usr/bin/xattr -dr com.apple.quarantine "/Applications/mesh-talk.app"',
   );
   await expect(dialog.locator(".copy-feedback")).toHaveText("Command copied.");
+  await expect(dialog.locator("[data-copy-command]")).toHaveAttribute(
+    "data-copied",
+    "",
+  );
   const audit = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
     .analyze();
@@ -155,8 +159,13 @@ test("Windows offers the published standalone EXE alongside the archive", async 
   );
   await page.goto(site);
   const packages = page.locator('[data-packages="windows"]');
+  await expect(page.locator("#hero-package")).toHaveText(
+    "Stable 9.8.7 · x64 · EXE · 15.7 MB",
+  );
   const exe = packages.getByRole("link", { name: /x64.*EXE/ });
   const zip = packages.getByRole("link", { name: /x64.*ZIP/ });
+  await expect(exe).toContainText("Selected architecture");
+  await expect(zip).toContainText("Selected architecture");
   await expect(exe).toHaveAttribute(
     "href",
     `${root}/download/v9.8.7/${filename}`,
@@ -171,6 +180,23 @@ test("Windows offers the published standalone EXE alongside the archive", async 
   const download = observePackageRequest(page);
   await page.locator("[data-download-primary]").click();
   expect(await download).toBe(`${root}/download/v9.8.7/${filename}`);
+  await expect(page.locator("#hero-package")).toHaveText("Download requested");
+  await expect(page.locator("[data-download-closing]")).toHaveAttribute(
+    "href",
+    `${root}/download/v9.8.7/${filename}`,
+  );
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.locator("[data-download-again]")).toHaveAttribute(
+    "href",
+    `${root}/download/v9.8.7/${filename}`,
+  );
+  await expect(dialog.locator('[data-format="EXE"]')).toBeVisible();
+  await expect(dialog.locator("[data-archive-only]:visible")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await page.locator("[data-platform-guide]").click();
+  await expect(dialog.locator('[data-install-guide="windows"]')).toBeVisible();
+  await expect(dialog.locator("[data-format]:visible")).toHaveCount(0);
   fixture.assets.pop(); // A missing signature must restore the archive fallback.
   await page.reload();
   await expect(page.locator("[data-download-primary]")).toHaveAttribute(
@@ -230,6 +256,19 @@ for (const signedUpdater of [true, false]) {
       const download = observePackageRequest(page);
       await link.click();
       expect(await download).toBe(`${root}/download/v9.8.7/${name}`);
+      const dialog = page.getByRole("dialog");
+      await expect(dialog.locator("[data-download-again]")).toHaveAttribute(
+        "href",
+        `${root}/download/v9.8.7/${name}`,
+      );
+      await expect(dialog.locator("[data-download-info]")).toContainText(
+        format,
+      );
+      await expect(dialog.locator("[data-archive-only]:visible")).toHaveCount(
+        0,
+      );
+      await expect(dialog.locator("[data-format]:visible")).toHaveCount(1);
+      await page.keyboard.press("Escape");
     }
   });
 }
@@ -250,12 +289,21 @@ for (const [os, architecture, platform, target] of [
     ).toHaveAttribute("aria-selected", "true");
     const hero = page.locator("[data-download-primary]");
     await expect(hero).toHaveAttribute("href", new RegExp(`${target}\\.zip$`));
+    const closing = page.locator("[data-download-closing]");
+    await expect(closing).toHaveAttribute(
+      "href",
+      (await hero.getAttribute("href"))!,
+    );
+    await expect(page.locator(".closing .package-summary")).toHaveText(
+      await page.locator("#hero-package").innerText(),
+    );
+    const trigger = os === "macOS" ? closing : hero;
     const download = observePackageRequest(page);
-    await hero.click();
+    await trigger.click();
     expect(await download).toContain(target);
     await expect(page.locator(".install-dialog")).toBeVisible();
     await page.getByRole("button", { name: "Got it", exact: true }).click();
-    await expect(hero).toBeFocused();
+    await expect(trigger).toBeFocused();
   });
 }
 
@@ -307,6 +355,57 @@ test("API failure offers a retry and preserves the release-page fallback", async
     /windows_x86_64\.zip$/,
   );
 });
+
+test("Stable hotfixes preserve the complete tag in every desktop URL", async ({
+  page,
+}) => {
+  await setup(page, "Windows", "x86");
+  const data = release("v9.8.7.12");
+  await page.route(api, (route) =>
+    route.fulfill({
+      json: data,
+      headers: { "access-control-allow-origin": "*" },
+    }),
+  );
+  await page.goto(site);
+  await expect(page.locator("#release-status")).toContainText(
+    "Stable 9.8.7.12",
+  );
+  await expect(page.locator("#release-notes")).toHaveAttribute(
+    "href",
+    data.html_url,
+  );
+  const packages = page.locator("[data-packages] a[data-package]");
+  await expect(packages).toHaveCount(6);
+  expect(
+    await packages.evaluateAll((links) =>
+      links.map((a) => a.getAttribute("href")).sort(),
+    ),
+  ).toEqual(data.assets.map((asset) => asset.browser_download_url).sort());
+});
+
+for (const tag of [
+  "v9.8.7.0",
+  "v9.8.7.01",
+  "v9.8.7.1-nightly",
+  "v9.8.7.1.2",
+  "v9.8.7.9007199254740992",
+]) {
+  test(`reject malformed Stable tag ${tag} even with matching assets`, async ({
+    page,
+  }) => {
+    await setup(page, "Windows", "x86");
+    await page.route(api, (route) =>
+      route.fulfill({
+        json: release(tag),
+        headers: { "access-control-allow-origin": "*" },
+      }),
+    );
+    await page.goto(site);
+    await expect(page.locator("#release-retry")).toBeVisible();
+    await expect(page.locator("a[data-package]")).toHaveCount(0);
+  });
+}
 
 for (const bad of ["prerelease", "foreign-url", "duplicate", "missing"]) {
   test(`release metadata cannot choose a ${bad} package`, async ({ page }) => {

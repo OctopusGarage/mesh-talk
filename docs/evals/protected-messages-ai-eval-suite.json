@@ -23,7 +23,7 @@
         "frontend/src/features/chat/protectedImage.ts",
         "frontend/src/features/chat/MediaPreview.tsx",
         "frontend/src/features/chat/mediaFile.tsx",
-        "docs/privacy-controls.md"
+        "docs/features/privacy-controls.md"
       ],
       "min_score": 0.85,
       "scenario": "Supported clients exchange ordinary and protected text replies and raster images, with and without expiry; malformed, truncated or nested protection frames also arrive. Review framing, ordinary history/search projections and compatibility. This feature controls accidental screen disclosure in supported clients: it is not recipient-resistant encryption, screenshot prevention or secure memory erasure. Do not require resistance to modified recipients, and do not mistake base64 text encoding for encryption. Legacy clients need not reveal protected messages, but ordinary existing wire formats and legacy raw text must remain compatible. Compatibility evidence in this source suite consists of explicit golden ordinary encodings, the reserved outer zero-deadline sentinel and the inspected legacy-expiry decoder fixture. This does not certify arbitrary historical binaries, especially pre-expiry decoders; do not turn absent old binaries into an unsupported claim of universal deployed-client safety.",
@@ -59,7 +59,7 @@
         "crates/mesh-talk-core/src/node/participant_runtime.rs",
         "crates/mesh-talk-core/src/node/recovery.rs",
         "crates/mesh-talk-core/src/node/privacy_runtime.rs",
-        "docs/privacy-controls.md"
+        "docs/features/privacy-controls.md"
       ],
       "min_score": 0.85,
       "scenario": "An authorized desktop asks for one retained protected image while ordinary image APIs, file exports, aliases sharing a transfer identity, recall, expiry, history clearing and disk-restored media are also exercised. Trace the exact reference through canonical retained-history projection and the canonical file manifest into checksum/signature-checked image bytes. The core explicit reveal API delegates local identity authentication to its desktop caller; that delegation is intentional and reviewed separately. The requirement covers supported-client entry points, not modified-client access to recipient plaintext.",
@@ -92,7 +92,7 @@
         "crates/mesh-talk-core/src/protection.rs",
         "crates/mesh-talk-core/src/expiry.rs",
         "src-tauri/src/services/auth_service.rs",
-        "docs/privacy-controls.md",
+        "docs/features/privacy-controls.md",
         "crates/mesh-talk-core/src/node/recall.rs",
         "crates/mesh-talk-core/src/node/expiry_policy.rs"
       ],
@@ -122,7 +122,7 @@
         "frontend/src/store/chat.ts",
         "frontend/src/features/chat/protectedReveal.test.ts",
         "frontend/src/features/chat/protectedImage.test.ts",
-        "docs/privacy-controls.md"
+        "docs/features/privacy-controls.md"
       ],
       "min_score": 0.85,
       "scenario": "A user opens protected text and images, waits 30 seconds, opens a second message, hides manually, changes conversation/owner, locks, blurs, unmounts, or cancels during image decoding. Authentication and decoding can finish late. Inspect the component-local reveal state and Blob lifecycle rather than inferring behavior from a shared ordinary media preview. Native macOS authentication may temporarily take focus, but a delayed background result must not become an unlimited background reveal. Screen visibility is the contract; no secure browser-memory erasure or screenshot prevention is claimed.",
@@ -153,7 +153,7 @@
         "frontend/src/lib/mediaTypes.ts",
         "frontend/src/features/chat/attachments/conversationIntake.test.ts",
         "frontend/src/store/protectedMessages.test.ts",
-        "docs/privacy-controls.md",
+        "docs/features/privacy-controls.md",
         "frontend/src/features/chat/MessageBubble.tsx",
         "frontend/src/features/chat/ProtectedMessage.tsx",
         "frontend/src/features/chat/protectedReveal.ts",
@@ -195,7 +195,7 @@
         "crates/mesh-talk-core/src/expiry.rs",
         "crates/mesh-talk-core/src/node/expiry_policy.rs",
         "frontend/src/lib/api/chat.ts",
-        "docs/privacy-controls.md",
+        "docs/features/privacy-controls.md",
         "crates/mesh-talk-core/src/node/outgoing_message.rs",
         "crates/mesh-talk-core/src/node/channel.rs"
       ],
@@ -229,8 +229,8 @@
         "frontend/src/features/chat/favorites/useMessageCollection.ts",
         "frontend/src/features/chat/MessageBubble.tsx",
         "frontend/src/features/chat/ConversationView.tsx",
-        "docs/privacy-controls.md",
-        "docs/favorites.md",
+        "docs/features/privacy-controls.md",
+        "docs/features/favorites.md",
         "crates/mesh-talk-core/src/node/message.rs",
         "crates/mesh-talk-core/src/expiry.rs",
         "src-tauri/src/runtime_admission.rs",

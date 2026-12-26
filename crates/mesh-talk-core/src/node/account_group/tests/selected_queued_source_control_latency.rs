@@ -17,6 +17,7 @@ struct QueuedSetupComparison {
     task: Option<tokio::task::Id>,
     page_finished: bool,
     terminal_control_page: bool,
+    requested_settlement: bool,
 }
 
 impl QueuedSetupComparison {
@@ -49,20 +50,21 @@ impl QueuedSetupComparison {
             && phase.contains("outcome=ok")
         {
             self.page_finished = true;
-            self.terminal_control_page = [
-                "scope=Control",
-                "completed=true",
-                "pending=false",
-                "after=false",
-                "deferred=false",
-            ]
-            .iter()
-            .all(|field| phase.split_ascii_whitespace().any(|part| part == *field));
+            self.terminal_control_page = super::terminal_control_page(phase);
         }
     }
 
     fn ready(&self, lifetime: Option<&std::sync::Weak<()>>) -> bool {
         self.scope.ready() && self.ready_for_inputs(true, lifetime)
+    }
+
+    fn take_unsettled_pull(&mut self, lifetime: Option<&std::sync::Weak<()>>) -> bool {
+        if !self.ready_for_inputs(true, lifetime) || self.scope.ready() || self.requested_settlement
+        {
+            return false;
+        }
+        self.requested_settlement = true;
+        true
     }
 
     fn ready_for_inputs(
@@ -214,6 +216,16 @@ async fn queued_setup_retires_wake_replacement_before_arming_the_natural_hold() 
         );
         comparison.observe("control_pair_retired", None);
         assert!(comparison.ready(Some(&lifetime)));
+        assert!(!comparison.take_unsettled_pull(Some(&lifetime)));
+        comparison.observe("control_task paired=true protected=true ", task);
+        comparison.observe("page_end outcome=ok scope=Control completed=true pending=false after=false deferred=false up_to_date=false", task);
+        assert!(!comparison.take_unsettled_pull(Some(&lifetime)));
+        comparison.observe("control_pair_retired", None);
+        let live = Arc::new(());
+        assert!(!comparison.take_unsettled_pull(Some(&Arc::downgrade(&live))));
+        assert!(comparison.take_unsettled_pull(Some(&lifetime)));
+        assert!(!comparison.take_unsettled_pull(Some(&lifetime)));
+        assert!(!comparison.ready(Some(&lifetime)), "requesting another comparison cannot prove settlement");
         comparison.observe("control_task paired=false protected=false ", task);
         assert!(!comparison.ready(Some(&lifetime)), "a new read invalidates old settlement");
     })
@@ -1080,6 +1092,11 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
             }
         }
     }
+    // The two authenticated A requests have different owners. Once the
+    // scheduler joins the cancelled child, its responder must stop pinning
+    // an inbound connection while the protected resume negotiates.
+    let first_release = Arc::new(Semaphore::new(0));
+    let _first_release = ReleaseQueuedReads(first_release.clone());
     let release = Arc::new(Semaphore::new(0));
     let _release = ReleaseQueuedReads(release.clone());
     let (first_tx, first_rx) = oneshot::channel();
@@ -1305,6 +1322,7 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
         let owner_trace = requester_owner_trace.clone();
         let setup_trace = setup_trace.clone();
         let first_held_task = first_held_task.clone();
+        let first_release = first_release.clone();
         move |peer, phase| {
             if peer == peer_b
                 && let Some(revision) = phase
@@ -1361,6 +1379,25 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
                 }
             }
             let held_task = *first_held_task.lock().unwrap();
+            if peer == peer_a
+                && phase == "control_owned_abort_released"
+                && let Some(task) = held_task
+                && pages
+                    .lock()
+                    .unwrap()
+                    .lifetime(task)
+                    .is_some_and(|child| child.strong_count() == 0)
+            {
+                first_release.close();
+            }
+            if peer == peer_a
+                && held_task.is_some()
+                && !admitted.load(std::sync::atomic::Ordering::Acquire)
+                && phase.starts_with("session_")
+                && tokio::task::try_id().is_some_and(|task| pages.lock().unwrap().is_active(task))
+            {
+                record_b_trace(&setup_trace, clock, "A_control_negotiation", phase.clone());
+            }
             if peer == peer_a
                 && let Some(task) = held_task
                 && phase.starts_with(&format!("control_cancel task={task:?} "))
@@ -1584,6 +1621,7 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
         let setup_wake_observed = setup_wake_observed.clone();
         let first_hold_armed = first_hold_armed.clone();
         let first_rejections = first_rejections.clone();
+        let first_release = first_release.clone();
         let release = release.clone();
         let first_tx = first_tx.clone();
         let resume_tx = resume_tx.clone();
@@ -1605,6 +1643,7 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
             let setup_wake_observed = setup_wake_observed.clone();
             let first_hold_armed = first_hold_armed.clone();
             let first_rejections = first_rejections.clone();
+            let first_release = first_release.clone();
             let release = release.clone();
             let first_tx = first_tx.clone();
             let resume_tx = resume_tx.clone();
@@ -1736,7 +1775,7 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
                         .expect("the exact natural child has an observed weak lifetime");
                     read_decision.decide(true);
                     let _ = first.send((page.task, lifetime));
-                    let _ = release.acquire().await;
+                    let _ = first_release.acquire().await;
                 } else if b_partial.load(std::sync::atomic::Ordering::Acquire)
                     && queued_background_resume(dispatch, paid_pair_resume)
                 {
@@ -2122,8 +2161,22 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
         send_boundary_wake(&a, &reference).await;
         reference.request_sibling_pull_for_test(&b.identity.public());
         reference.request_sibling_pull_for_test(&a.identity.public());
+        // A terminal page may import the row without settling the digest.
+        // After the real child and pair retire, drive one fresh comparison
+        // without waiting for periodic work or accepting stale settlement.
+        let a_settled = || {
+            let mut comparison = a_setup_comparison.lock().unwrap();
+            let lifetime = comparison.task.and_then(|task| pages.lock().unwrap().lifetime(task));
+            let ready = comparison.ready(lifetime.as_ref());
+            let request = comparison.take_unsettled_pull(lifetime.as_ref());
+            drop(comparison);
+            if request {
+                reference.request_sibling_pull_for_test(&a.identity.public());
+            }
+            ready
+        };
         loop {
-            let a_ready = queued_setup_ready(&a_setup_comparison, &pages);
+            let a_ready = a_settled();
             let b_ready = queued_input_ready(&b, &reference, &padding_key, &b_readiness, &pages);
             if a_ready && b_ready && reference.account_document_meta(&key) == a.account_document_meta(&key) {
                 break;
@@ -2152,7 +2205,7 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
             });
             after_wake
                 && queued_input_ready(&b, &reference, &padding_key, &b_readiness, &pages)
-                && queued_setup_ready(&a_setup_comparison, &pages)
+                && a_settled()
                 && reference.account_document_meta(&key) == a.account_document_meta(&key)
         }).await;
         record_b_trace(&causal_trace, clock, "B_setup_receiver_retired", format!("epoch={} requested_revision={b_setup_revision} accepted={:?} task={:?}", hex::encode(b_setup_epoch), b_setup_wake_observed.lock().unwrap().receipt(b_setup_epoch, b_setup_revision), b_readiness.lock().unwrap().task));
@@ -2252,12 +2305,14 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
                 *b2_publication.lock().unwrap() = Some(publication);
             }
         });
+        // Join B's exact authenticated Wake in both variants. The previous
+        // setup revision can still occupy the autonomous sender when A is held.
+        send_boundary_wake(&b, &reference).await;
         if let Some(mut publication) = prepared_publication {
             let entered = early_entered.unwrap();
             // The real publication already notified readers. Join its signed
             // Wake sender and hold this exact protected request before the
             // server snapshots the corpus, while bookkeeping is still absent.
-            send_boundary_wake(&b, &reference).await;
             held_b_request = Some(entered.await.unwrap());
             publication.observed_at = std::time::Instant::now();
             *b2_publication.lock().unwrap() = Some(publication);
@@ -2293,6 +2348,15 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
             panic!("B protected partial page must be queued before A resumes: {error:?}; B_named_input_ready={named_ready} B_global_scope_settled={ready} B_partial={}; causal={:?}; B_headers_attempted={headers_attempted} B_complete_attempted={complete_attempted} B_last_elapsed_ms={last_elapsed_ms:?} B_current_task_alive={current_task_alive}; A_roles={roles:?}; pages={observed:?}; setup={setup:?}; phases={phases:?}", b_partial.load(std::sync::atomic::Ordering::Acquire), causal_trace.lock().unwrap().clone());
         })
         .unwrap();
+    assert_eq!(first_task_lifetime.strong_count(), 0);
+    assert!(
+        first_release.is_closed(),
+        "the cancelled A responder must be released independently"
+    );
+    assert!(
+        !release.is_closed(),
+        "the exact protected A resume must remain held"
+    );
     if let Some(request) = held_b_request {
         let (task, nonce) = {
             let progress = b_page_progress.lock().unwrap();

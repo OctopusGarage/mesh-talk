@@ -1,0 +1,141 @@
+import type { Announcement } from "./recipient.js";
+// The browser-facing portion of the shared JS request adapter.
+export interface Office {
+  key: string;
+  url: string;
+  presence?: boolean;
+  signal?: AbortSignal;
+  beforeRequest?: () => void;
+  capability?: (kind?: "events" | "watch") => void;
+  live?: (enabled: boolean) => void;
+  confirmAccount?: () => void;
+  inbox?: () => Promise<Iterable<string>>;
+  multiplex?: (enabled: boolean) => void;
+}
+
+export interface SigningDevice {
+  signing: CryptoKeyPair;
+  certificate?: { signature: number[] };
+}
+
+export interface Subscription {
+  account: string;
+  device: string;
+  mailbox: string;
+  nonce: string;
+  signature: string;
+  packet: string;
+  watchFrame?: Uint8Array<ArrayBuffer>;
+  also?: Subscription[];
+}
+
+export function attachOfficeSession(
+  office: Office,
+  proof: Subscription,
+  socket: WebSocket,
+  signal: AbortSignal,
+  fail: () => void,
+  supersede: () => void,
+): (data: string) => void;
+
+/** One WSS-only visit. The caller supplies ciphertext or a one-use receiver. */
+export function liveRequest(
+  office: Office,
+  device: SigningDevice,
+  account: string,
+  mailbox: string,
+  peer: string,
+  visit: string,
+  operation: "turn" | Uint8Array | ((sealed: Uint8Array<ArrayBuffer>) => void),
+  signal?: AbortSignal,
+  role?: "offer" | "answer",
+): Promise<string | undefined>;
+
+export function checkOffice(office: Office): Promise<boolean>;
+export function mailProof(
+  office: Office,
+  device: SigningDevice,
+  account: string,
+  mailbox: string,
+  action: "events",
+  value: '{"subscribe":true}',
+): Promise<Subscription | undefined>;
+export function mailRequest(
+  office: Office,
+  device: SigningDevice,
+  account: string,
+  mailbox: string,
+  action: "watch",
+  after: number,
+): Promise<{ items: unknown[] }>;
+export interface MobileReply {
+  id?: string;
+  challenge?: string;
+  enabled?: boolean;
+  ok?: boolean;
+  version?: number;
+  pushKey?: string;
+}
+export function mailRequest(
+  office: Office,
+  device: SigningDevice,
+  account: string,
+  mailbox: string,
+  action: "mobile",
+  packet: string,
+): Promise<MobileReply>;
+
+export function mailRequest(
+  office: Office,
+  device: SigningDevice,
+  account: string,
+  mailbox: string,
+  action: "presence",
+  packet: string,
+): Promise<{
+  expires: number;
+  peer?: { announce: Announcement; expires_at_secs: number };
+}>;
+export function mailRequest(
+  office: Office,
+  device: SigningDevice,
+  account: string,
+  mailbox: string,
+  action: "directory",
+  packet: string,
+): Promise<{ revision: number; data?: string }>;
+export interface CustodyReceipt {
+  id: string;
+  cursor: number;
+  expires: number;
+  signature: string;
+}
+export interface Page {
+  items: { id: string; event: string; cursor: number }[];
+  more: boolean;
+}
+export function mailRequest(
+  office: Office,
+  device: SigningDevice,
+  account: string,
+  mailbox: string,
+  action: "deposit",
+  value: Uint8Array,
+): Promise<CustodyReceipt>;
+export function mailRequest(
+  office: Office,
+  device: SigningDevice,
+  account: string,
+  mailbox: string,
+  action: "read",
+  value: number,
+): Promise<Page>;
+
+export function mailRequest(
+  office: Office & { accountOnly?: true },
+  device: SigningDevice,
+  account: string,
+  mailbox: string,
+  action: "apply" | "read",
+  value: 0,
+): Promise<Page | { pending: boolean } | undefined>;

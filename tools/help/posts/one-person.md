@@ -2,7 +2,7 @@
 date: 2026-12-16
 category: Overview
 revision: bdbf0f2040c550041afeb8ff06d6d3220ebd6c05
-evidence: docs/help/topics/link-devices.md, docs/help/topics/calls.md, docs/help/topics/channels.md, docs/help/topics/delivery.md, docs/help/topics/about-mesh-talk.md, docs/help/topics/verify-contact.md, docs/multi-device-sync-design.md, frontend/src/store/calls.test.ts
+evidence: docs/help/topics/link-devices.md, docs/help/topics/calls.md, docs/help/topics/channels.md, docs/help/topics/delivery.md, docs/help/topics/about-mesh-talk.md, docs/help/topics/verify-contact.md, docs/architecture/multi-device-sync-design.md, frontend/src/store/calls.test.ts
 ---
 
 # One person, two computers and a conversation that follows them

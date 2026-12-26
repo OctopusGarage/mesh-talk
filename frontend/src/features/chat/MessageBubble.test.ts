@@ -195,6 +195,8 @@ it("keeps inline reactions read-only without adding a summary button", () => {
   const chip = html.match(/<button[^>]*data-testid="reaction-chip"[^>]*>/)?.[0];
   expect(chip).toBeDefined();
   expect(chip).toMatch(/\sdisabled(?:=|\s|>)/);
+  expect(chip).toContain("👍 · 1, including you");
+  expect(chip).not.toContain("Remove your");
   expect(html).not.toContain('aria-label="More reactions"');
   expect(html).not.toContain("lucide-smile-plus");
 });
@@ -437,6 +439,22 @@ it("keeps the recall marker on eligible history and clears it on tombstones", ()
   );
 });
 
+it("does not offer the original of a concealed recall to the composer", () => {
+  const render = () =>
+    renderReactions([], false, undefined, "private original", {
+      fromMe: true,
+      recalled: true,
+      recalledText: "private original",
+    });
+  expect(render()).toContain("msg-reedit");
+  try {
+    concealment.hidden = true;
+    expect(render()).not.toContain("msg-reedit");
+  } finally {
+    concealment.hidden = false;
+  }
+});
+
 it("reports a recall request without claiming remote removal or exposing the original", () => {
   const html = renderReactions([], false, undefined, "private original", {
     fromMe: true,
@@ -488,6 +506,73 @@ it.each([true, false])(
       expect(
         renderReactions([], false, undefined, "", { fromMe, file }),
       ).toContain("Download paused");
+    } finally {
+      attachmentStatus.value = undefined;
+    }
+  },
+);
+
+it("only exposes ordinary text to selection and copy translation", () => {
+  const render = (row: Partial<ChatMessage>) =>
+    renderReactions([], false, undefined, "hello", row);
+  expect(render({})).toContain("data-selection-source");
+  for (const row of [
+    { protection: "click" },
+    { protection: "authenticate" },
+    { expiresAtMs: Date.now() + 60000 },
+    { metadataPending: true },
+  ] as const) {
+    expect(render(row)).not.toContain("data-selection-source");
+  }
+});
+
+it("identifies a pending record before asking for file consent", () => {
+  attachmentStatus.value = {
+    file_conv: "pending",
+    total: 1,
+    done: 0,
+    ready: false,
+    consent: "pending",
+  };
+  try {
+    const html = renderReactions([], false, undefined, "", {
+      file: {
+        name: "meeting.mtchat",
+        mime: "application/octet-stream",
+        size: 100,
+        media: false,
+        fileConv: "pending",
+      },
+    });
+    expect(html).toContain(">meeting.mtchat<");
+    expect(html).not.toContain("forwarded-record-open");
+  } finally {
+    attachmentStatus.value = undefined;
+  }
+});
+
+it.each([true, false])(
+  "keeps oversized records savable (media=%s)",
+  (media) => {
+    attachmentStatus.value = {
+      file_conv: "large",
+      total: 1,
+      done: 1,
+      ready: true,
+    };
+    try {
+      const html = renderReactions([], false, undefined, "", {
+        file: {
+          name: "large.mtchat",
+          mime: "application/octet-stream",
+          size: 70000000,
+          media,
+          fileConv: "large",
+        },
+      });
+      expect(html).toContain(">large.mtchat<");
+      expect(html).toContain('aria-label="Save"');
+      expect(html).not.toContain("forwarded-record-open");
     } finally {
       attachmentStatus.value = undefined;
     }

@@ -33,7 +33,8 @@ export function PendingChannelInvite({
   return (
     <div className="border-t bg-card px-5 py-4" role="status">
       <p className="text-sm text-muted-foreground">
-        {t("conversation.pendingInviteHint")}
+        {t("conversation.pendingInviteHint")}{" "}
+        {!policyReady && t("conversation.groupAccessPending")}
       </p>
       <div className="mt-3 flex gap-2">
         <Button

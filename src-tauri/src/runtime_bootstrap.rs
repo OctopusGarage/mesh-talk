@@ -1,6 +1,7 @@
 //! Starts the account-scoped node runtime and publishes its inbound events.
 //! Session authority and runtime installation stay together at this boundary.
 
+pub(crate) mod phone_tls;
 mod publication;
 
 use crate::chat_commands::RuntimeAuthority;
@@ -120,6 +121,7 @@ pub(crate) fn spawn_node_runtime<R: tauri::Runtime>(
                 physical_lan_only: relay_settings.physical_lan_only,
             })
             .with_assistance(relay_settings.assistance)
+            .with_optional_features(relay_settings.optional_features.policy())
             .with_peer_mailbox(relay_settings.peer_mailbox.clone())
             .with_network_cost(mesh_talk_core::node::NetworkCost::Unknown);
         let startup = match discovery_socket {
@@ -161,10 +163,10 @@ pub(crate) fn spawn_node_runtime<R: tauri::Runtime>(
                 let session = integration_state.session().clone();
                 let generation = authority.lease.generation();
                 let lock = integration_state.app_lock().clone();
-                runtime.handle().set_forum_host_guard(move || {
+                runtime.handle().set_direct_host_guard(move || {
                     session.generation() == generation && !lock.is_locked()
                 });
-                relay_settings.install_history(&runtime.handle());
+                relay_settings.install_local_policy(&runtime.handle());
                 // The conservative default remains effective if startup loses
                 // its session, settings revision, or unlocked authority.
                 let _ = crate::settings::prepare_origin_for_publication(
@@ -488,13 +490,19 @@ async fn forward_ui_changes<R: tauri::Runtime>(
         let status = current.sync_status != observed.sync_status;
         let receipts = current.read_receipts != observed.read_receipts;
         let received = current.reception != observed.reception;
+        let delivery = if current.delivery != observed.delivery {
+            Some("delivery")
+        } else {
+            (current.private_delivery != observed.private_delivery).then_some("private_delivery")
+        };
         let kinds = if current.state != observed.state || (received && reception_scope.is_none()) {
-            [Some("state"), None, None]
+            [Some("state"), None, None, None]
         } else {
             [
                 documents.then_some("documents"),
                 status.then_some("sync_status"),
                 (receipts && !documents).then_some("read_receipts"),
+                delivery,
             ]
         };
         // A later revision during emission remains ready on the next changed().
@@ -540,13 +548,29 @@ async fn forward_state_changes<R: tauri::Runtime>(
     roster_scope: Option<crate::reception_host::Scope>,
     mut changes: tokio::sync::watch::Receiver<u64>,
 ) {
+    use tokio::time::{Duration, Instant};
+    let mut focus = roster_scope.as_ref().and_then(|_| {
+        app.try_state::<crate::window_visibility::MainFocus>()
+            .map(|state| state.0.subscribe())
+    });
+    let mut next_unfocused = Instant::now();
+    let batch = Duration::from_millis(if kind == "roster" { 1000 } else { 100 });
     while changes.changed().await.is_ok() {
-        tokio::time::sleep(std::time::Duration::from_millis(if kind == "roster" {
-            1000
-        } else {
-            100
-        }))
-        .await;
+        let ordinary = Instant::now() + batch;
+        // A renewal storm must not wake the WebView just to discard a hint.
+        // Keep the first batch prompt, and never extend a pending deadline.
+        // No watch borrow, runtime guard or window query spans the wait.
+        if let Some(focus) = &mut focus
+            && next_unfocused > ordinary
+        {
+            let _ = tokio::time::timeout_at(next_unfocused, focus.wait_for(|v| *v)).await;
+        }
+        if ordinary > Instant::now() {
+            tokio::time::sleep_until(ordinary).await;
+        }
+        if focus.is_some() {
+            next_unfocused = Instant::now() + Duration::from_secs(3);
+        }
         changes.borrow_and_update();
         if authority
             .current(|_| {
@@ -962,6 +986,25 @@ mod tests {
         );
         assert_eq!(wakes.try_recv().unwrap(), expected);
         drop(lifetime);
+        // Staging a reception snapshot must not wait for the global runtime
+        // slot, even with a lifecycle writer ahead of it.
+        {
+            let _exclusive = node.0.write().await;
+            let identity = node
+                .startup_identity(
+                    &session,
+                    &authority.lease,
+                    &crate::app_lock::AppLock::default(),
+                )
+                .unwrap()
+                .unwrap();
+            assert!(identity.matches_reception(
+                &expected.owner,
+                &expected.account_id,
+                &expected.device_id,
+                &expected.runtime_id
+            ));
+        }
         let installed = startup_projection(&session, &node, &authority);
         let admitted = node.node_for_owner(&session, "host-owner").await.unwrap();
         assert_eq!(installed["phase"], "ready");
@@ -1561,6 +1604,8 @@ mod tests {
             ),
         ));
         changes.send_replace(DesktopUiRevisions {
+            private_delivery: 1,
+            delivery: 1,
             state: 1,
             reception: 0,
             documents: 1,
@@ -1588,6 +1633,22 @@ mod tests {
                     .unwrap(),
                 expected
             );
+        }
+        for expected in ["private_delivery", "delivery"] {
+            changes.send_modify(|current| {
+                current.private_delivery += 1;
+                if expected == "delivery" {
+                    current.delivery += 1;
+                }
+            });
+            assert_eq!(
+                tokio::time::timeout(std::time::Duration::from_secs(2), received.recv())
+                    .await
+                    .unwrap()
+                    .unwrap(),
+                expected
+            );
+            assert!(received.try_recv().is_err());
         }
         inject.store(true, Ordering::SeqCst);
         changes.send_modify(|current| current.documents += 1);
@@ -1653,7 +1714,7 @@ mod tests {
         assert!(received.try_recv().is_err());
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn roster_watch_coalesces_outside_reception_and_rejects_retired_authority() {
         let (session, node, authority) = authority();
         let app = tauri::test::mock_builder()
@@ -1680,6 +1741,10 @@ mod tests {
         let reception = crate::reception_host::ReceptionHostState::default();
         reception.install(scope.clone());
         app.manage(reception);
+        app.manage(crate::window_visibility::MainFocus::default());
+        let focus = app.state::<crate::window_visibility::MainFocus>();
+        focus.0.send_replace(false);
+        let start = tokio::time::Instant::now();
         let expected = serde_json::to_value(&scope).unwrap();
         let (changes, receiver) = tokio::sync::watch::channel(0);
         let task = tokio::spawn(forward_state_changes(
@@ -1698,11 +1763,42 @@ mod tests {
             tokio::time::timeout(std::time::Duration::from_secs(3), received.recv())
                 .await
                 .unwrap(),
+            Some(("node-roster-changed", expected.clone()))
+        );
+        use std::time::Duration;
+        assert_eq!(start.elapsed(), Duration::from_secs(1));
+        changes.send_replace(101);
+        assert!(
+            tokio::time::timeout(Duration::from_secs(2), received.recv())
+                .await
+                .is_err()
+        );
+        changes.send_replace(102);
+        assert_eq!(
+            received.recv().await,
+            Some(("node-roster-changed", expected.clone()))
+        );
+        assert_eq!(start.elapsed(), Duration::from_secs(4));
+        changes.send_replace(103);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(1500), received.recv())
+                .await
+                .is_err()
+        );
+        focus.0.send_replace(true);
+        assert_eq!(
+            received.recv().await,
             Some(("node-roster-changed", expected))
+        );
+        assert_eq!(start.elapsed(), Duration::from_millis(5500));
+        assert!(
+            tokio::time::timeout(Duration::from_secs(5), received.recv())
+                .await
+                .is_err()
         );
         let _replacement =
             RuntimeAuthority::request(session, authority.lease.clone(), node).unwrap();
-        changes.send_replace(101);
+        changes.send_replace(104);
         tokio::time::timeout(std::time::Duration::from_secs(3), task)
             .await
             .unwrap()

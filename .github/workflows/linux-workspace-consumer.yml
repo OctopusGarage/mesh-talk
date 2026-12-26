@@ -156,9 +156,18 @@ jobs:
           artifact-ids: ${{ inputs.metadata_id }}
           merge-multiple: true
           path: ${{ runner.temp }}/linux-workspace-archive
+      - name: Prepare Chromium and the packaged PWA Worker
+        if: ${{ steps.scope.outputs.full == 'true' && inputs.kind == 'ignored' }}
+        run: |
+          npm ci --prefix frontend
+          npm ci --prefix services/public-post-office
+          npm run setup:wasm --prefix packages/web-protocol
+          npm run build --prefix services/public-post-office
+          frontend/node_modules/.bin/playwright install --with-deps chromium
       - name: Execute the exact archive cohort
         if: ${{ steps.scope.outputs.full == 'true' }}
         env:
+          RUSTUP_TOOLCHAIN: ${{ inputs.rust_version }}
           KIND: ${{ inputs.kind }}
           SHARD: ${{ inputs.shard }}
           MANIFEST_SHA: ${{ inputs.manifest_sha }}
@@ -167,7 +176,7 @@ jobs:
         run: |
           case "$KIND" in
             default) bash scripts/ci/linux-workspace.sh default "$SHARD" "$RUNNER_TEMP/linux-workspace-archive" "$RUNNER_TEMP/linux-workspace-results" "$MANIFEST_SHA" "$ARCHIVE_SHA" ;;
-            ignored) test "$SHARD" = 0; bash scripts/ci/linux-workspace.sh ignored "$RUNNER_TEMP/linux-workspace-archive" "$RUNNER_TEMP/linux-workspace-results" "$MANIFEST_SHA" "$ARCHIVE_SHA" ;;
+            ignored) test "$SHARD" = 0; PWA_TEST_OFFICE_BUNDLE=1 bash scripts/ci/linux-workspace.sh ignored "$RUNNER_TEMP/linux-workspace-archive" "$RUNNER_TEMP/linux-workspace-results" "$MANIFEST_SHA" "$ARCHIVE_SHA" ;;
             *) echo 'Invalid Linux cohort' >&2; exit 2 ;;
           esac
       - name: Preserve default execution evidence

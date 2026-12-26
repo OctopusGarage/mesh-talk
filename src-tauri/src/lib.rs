@@ -30,6 +30,7 @@ pub mod commands;
 pub mod config_store;
 pub mod contact_policy;
 mod customization_packs;
+mod desktop_exit;
 mod desktop_session;
 mod device_enrollment;
 mod device_profile;
@@ -46,6 +47,9 @@ mod integrations;
 mod lan_review;
 mod lan_review_http;
 mod linked_account;
+mod linked_controller;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod linked_input;
 #[cfg(any(target_os = "linux", test))]
 mod linux_media_permissions;
 pub mod logger;
@@ -59,6 +63,9 @@ mod network_cost;
 mod notifications;
 pub mod owner_commands;
 pub mod perf;
+mod permissions;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+mod power;
 pub mod privacy_commands;
 mod reception_host;
 pub mod recovery;
@@ -66,14 +73,17 @@ mod routed_discovery;
 mod runtime_admission;
 mod runtime_bootstrap;
 mod screenshot_shortcuts;
+mod selection_overlay;
 #[cfg(target_os = "macos")]
 mod sensitive_clipboard;
 pub mod services;
 pub mod session_store;
 pub mod settings;
 mod shared_account_login;
+mod speech;
 pub mod state;
 mod tailscale_discovery;
+mod translation;
 pub mod tray;
 pub mod trust;
 pub mod updates;
@@ -149,6 +159,8 @@ pub fn run_tauri_configured(
     let started = std::time::Instant::now();
     crate::diagnostics::record_desktop_start(started);
     let mut desktop_start = Some(started);
+    let mut exiting = false;
+    let stopped_profile = std::sync::Arc::new(desktop_exit::DesktopExit::default());
     log::info!("Starting Mesh-Talk desktop runtime");
 
     // Data directory + file manager (~/.mesh-talk), shared by the auth keystore.
@@ -252,6 +264,19 @@ pub fn run_tauri_configured(
             Some(vec!["--hidden"]),
         ))
         .setup(move |app| {
+            #[cfg(target_os = "macos")]
+            permissions::install(app.handle());
+            #[cfg(target_os = "macos")]
+            translation::chrome::start(app.state::<AppState>().inner());
+            #[cfg(target_os = "macos")]
+            desktop_exit::mac::install(
+                app.state::<crate::chat_commands::NodeState>()
+                    .inner()
+                    .clone(),
+                app.state::<std::sync::Arc<desktop_exit::DesktopExit>>()
+                    .inner()
+                    .clone(),
+            )?;
             #[cfg(target_os = "windows")]
             app.manage(crate::window_visibility::ObservedMinimized::default());
             #[cfg(target_os = "linux")]
@@ -386,10 +411,11 @@ pub fn run_tauri_configured(
                     .unwrap_or(true);
                 if hide {
                     api.prevent_close();
-                    let _ = crate::window_visibility::hide(window);
+                    crate::tray::hide_main(window.app_handle());
                 }
             }
         })
+        .manage(crate::window_visibility::MainFocus::default())
         .manage(crate::window_visibility::InitialPresentation::new(
             !std::env::args().any(|argument| argument == "--hidden"),
         ))
@@ -403,6 +429,7 @@ pub fn run_tauri_configured(
         .manage(favorites_state)
         .manage(avatars_state)
         .manage(crate::contact_policy::HiddenContactsState::default())
+        .manage(stopped_profile.clone())
         .manage(crate::chat_commands::NodeState::empty())
         .manage(crate::google_drive::DriveState::default())
         .invoke_handler({
@@ -442,6 +469,15 @@ pub fn run_tauri_configured(
                 owner_commands::owner_reveal_message,
                 owner_commands::owner_reveal_image,
                 image_text::owner_recognize_image_text,
+                speech::voice_input,
+                speech::speech_readiness,
+                speech::open_speech_settings,
+                permissions::permission_guide_language,
+                permissions::device_permissions,
+                permissions::open_device_permission,
+                translation::conversation_translation,
+                translation::relay::configure_translation_relay,
+                translation::translate_message,
                 #[cfg(target_os = "macos")]
                 sensitive_clipboard::copy_expiring_text,
                 owner_commands::owner_enqueue_channel_text,
@@ -449,6 +485,7 @@ pub fn run_tauri_configured(
                 owner_commands::owner_enqueue_channel_file,
                 owner_commands::owner_enqueue_sticker,
                 owner_commands::owner_enqueue_file,
+                owner_commands::owner_request_dm_repair,
                 owner_commands::owner_account_history,
                 owner_commands::owner_delivery_statuses,
                 commands::login,
@@ -510,6 +547,11 @@ pub fn run_tauri_configured(
                 crate::chat_commands::send_dm,
                 crate::chat_commands::call_ice_servers,
                 crate::chat_commands::send_call_signal,
+                linked_controller::verify_linked_controller,
+                crate::selection_overlay::selection_overlay_set_active,
+                crate::selection_overlay::selection_overlay_permission,
+                crate::selection_overlay::request_selection_overlay_permission,
+                crate::selection_overlay::open_selection_overlay_settings,
                 crate::chat_commands::owner_direct_file,
                 crate::chat_commands::group_voice_member,
                 crate::chat_commands::group_voice_envelope,
@@ -529,6 +571,9 @@ pub fn run_tauri_configured(
                 crate::chat_commands::send_to_account,
                 crate::chat_commands::account_history,
                 crate::chat_commands::start_linking,
+                crate::runtime_bootstrap::phone_tls::phone_gateway_settings,
+                crate::runtime_bootstrap::phone_tls::revoke_phone_access,
+                crate::chat_commands::start_phone_linking,
                 crate::chat_commands::stop_linking,
                 crate::chat_commands::link_device,
                 crate::chat_commands::owner_device_setting,
@@ -636,6 +681,24 @@ pub fn run_tauri_configured(
                 crate::chat_commands::pending_sticker_sources,
                 #[cfg(target_os = "macos")]
                 mac_media::pick_mac_media,
+                #[cfg(any(target_os = "macos", target_os = "windows"))]
+                linked_input::watch_linked_display,
+                #[cfg(any(target_os = "macos", target_os = "windows"))]
+                linked_input::desktop::saved_desktop,
+                #[cfg(any(target_os = "macos", target_os = "windows"))]
+                linked_input::desktop::remember_desktop,
+                #[cfg(any(target_os = "macos", target_os = "windows"))]
+                linked_input::desktop::open_desktop,
+                #[cfg(any(target_os = "macos", target_os = "windows"))]
+                linked_input::desktop::desktop_frame,
+                #[cfg(any(target_os = "macos", target_os = "windows"))]
+                linked_input::unwatch_linked_display,
+                #[cfg(any(target_os = "macos", target_os = "windows"))]
+                linked_input::authorize_linked_input,
+                #[cfg(any(target_os = "macos", target_os = "windows"))]
+                linked_input::linked_input,
+                #[cfg(any(target_os = "macos", target_os = "windows"))]
+                linked_input::end_linked_input,
                 #[cfg(target_os = "macos")]
                 mac_media::cancel_mac_media,
                 crate::chat_commands::write_camera_video,
@@ -645,12 +708,14 @@ pub fn run_tauri_configured(
                 crate::chat_commands::moment_write,
                 crate::chat_commands::moment_refresh,
                 crate::chat_commands::nearby_board,
+                crate::chat_commands::nearby_personal,
                 crate::chat_commands::nearby_close,
                 crate::chat_commands::nearby_refresh,
                 crate::chat_commands::nearby_read,
                 crate::chat_commands::nearby_dropped_image,
                 crate::chat_commands::nearby_share,
                 crate::chat_commands::nearby_bookmark,
+                crate::chat_commands::nearby_stop_saved_carry,
                 crate::chat_commands::nearby_remove_bookmark,
                 crate::chat_commands::nearby_set_saved_note,
                 crate::chat_commands::nearby_cache_bytes,
@@ -691,6 +756,7 @@ pub fn run_tauri_configured(
                 crate::integrations::local_access::set_local_agent_access,
                 crate::settings::get_app_settings,
                 crate::settings::update_channel_preference,
+                crate::settings::update_mode_preference,
                 crate::settings::appearance::local_appearance,
                 crate::history_storage::history_storage_usage,
                 crate::settings::reconcile_account_settings,
@@ -707,6 +773,7 @@ pub fn run_tauri_configured(
                 crate::account_documents::get_account_documents,
                 crate::account_documents::get_account_document_meta,
                 crate::account_documents::read_account_document,
+                crate::account_documents::reveal_private_note,
                 crate::account_documents::put_account_document,
                 crate::account_documents::remove_account_document,
                 crate::account_documents::mark_account_message_seen,
@@ -752,6 +819,28 @@ pub fn run_tauri_configured(
     #[cfg(target_os = "macos")]
     app_icon::restore_custom_dock_before_run(app.handle());
     app.run(move |app, event| {
+        // Keep the event loop available to producers waiting on native callbacks.
+        // The lifecycle guard remains held through the second exit event.
+        if let tauri::RunEvent::ExitRequested { api, code, .. } = &event
+            && *code != Some(tauri::RESTART_EXIT_CODE)
+            && !stopped_profile.ready()
+        {
+            api.prevent_exit();
+            if !exiting {
+                exiting = true;
+                let app = app.clone();
+                let node = app
+                    .state::<crate::chat_commands::NodeState>()
+                    .inner()
+                    .clone();
+                let stopped = stopped_profile.clone();
+                let code = code.unwrap_or(0);
+                tauri::async_runtime::spawn(async move {
+                    stopped.retire(&node).await;
+                    app.exit(code);
+                });
+            }
+        }
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         if matches!(event, tauri::RunEvent::Ready) {
             app_icon::restore_app_icon_theme(app.clone());

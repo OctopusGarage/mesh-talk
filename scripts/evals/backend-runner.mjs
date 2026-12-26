@@ -322,6 +322,28 @@ export async function runArchivedBackend(directory, output, options = {}) {
     assert.equal(evaluated.failures.length, 0, evaluated.failures.join("; "));
     assert.equal(Object.keys(evaluated.records).length, plan.length, "Incomplete ignored execution");
     await verifyPreparedArchive(prepared);
+    // The small compiler-contract fixture has its own synthetic CLI. The real
+    // archive also exercises the browser gateways before merging raw profiles.
+    // Synthetic coverage fixtures contain only the Cargo workspace and the
+    // compiled helper. They intentionally do not package browser gateway
+    // scripts. Real archives still exercise both gateways below.
+    if (!options.fixtureRuntime && !options.skipPwaScenarios) {
+      const env = plan[0].env;
+      for (const [name, script] of [
+        ["pwa-custody", "scripts/e2e-pwa-enrollment.mjs"],
+        ["pwa-office-upstream", "scripts/validation/pwa-office-upstream.mjs"],
+      ]) {
+        const result = await runCargo(name, {
+          command: [process.execPath, script],
+          cwd: prepared.manifest.identity.root,
+          env: { ...env, MESH_TALK_NODE: env["CARGO_BIN_EXE_mesh-talk-node"], PWA_TEST_OFFICE: "1", PWA_TEST_NATIVE_OFFICE: "1" },
+          signal: options.signal,
+        });
+        assert.ok(!result.failure && result.code === 0 && !result.cleanupUnverified,
+          result.failure || redact(result.output) || name + " scenario failed");
+        console.log(requireCommandStdout(result).trim());
+      }
+    }
     const finalHelperSha256 = executableHash(plan[0].env["CARGO_BIN_EXE_mesh-talk-node"]);
     for (const item of plan) {
       assert.equal(executableHash(item.binary), item.binarySha256, "Ignored executable changed during execution");

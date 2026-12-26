@@ -1,4 +1,4 @@
-//! Closed write boundaries for disposable selections and transport hints.
+//! Closed write boundaries for derived profile work.
 //! The database mutex owns this guard through commit/rollback and restoration.
 use super::{Connection, LogError, context};
 use rusqlite::ffi;
@@ -9,6 +9,7 @@ pub(super) enum Purpose {
     Selection,
     TransportHint,
     ChannelScheduling,
+    ReactionQuery,
 }
 impl Purpose {
     fn tables(self) -> &'static [&'static [u8]] {
@@ -27,9 +28,18 @@ impl Purpose {
                 b"participant_sync_receipts",
                 b"participant_sync_export_work",
             ],
+            Self::ReactionQuery => &[
+                b"reaction_query_state",
+                b"reaction_query_targets",
+                b"reaction_query_latest",
+                b"reaction_query_summary",
+                b"reaction_decode_scan",
+                b"reaction_decoded",
+            ],
             Self::ChannelScheduling => &[b"channel_runtime_work"],
             Self::TransportHint => &[
                 b"opaque_checkpoints",
+                b"opaque_publication_reserve",
                 b"opaque_wrapper_ids",
                 b"opaque_checkpoint_usage",
             ],
@@ -116,10 +126,12 @@ impl Guard {
     pub(super) fn install(connection: &Connection, purpose: Purpose) -> Result<Self, LogError> {
         static SELECTION: Purpose = Purpose::Selection;
         static TRANSPORT_HINT: Purpose = Purpose::TransportHint;
+        static REACTION_QUERY: Purpose = Purpose::ReactionQuery;
         static CHANNEL_SCHEDULING: Purpose = Purpose::ChannelScheduling;
         let policy_context = match purpose {
             Purpose::Selection => &SELECTION,
             Purpose::TransportHint => &TRANSPORT_HINT,
+            Purpose::ReactionQuery => &REACTION_QUERY,
             Purpose::ChannelScheduling => &CHANNEL_SCHEDULING,
         } as *const Purpose;
         // SAFETY: connection is live and exclusively locked by the owner. This

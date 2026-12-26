@@ -56,6 +56,34 @@ test("native build records clean source and the exact frontend and binaries afte
   assert.equal(f.git(["status", "--porcelain"]), "", "build manifest remains ignored");
 });
 
+test("only the Windows CI production build gets the cold release budget", async t => {
+  const f = await fixture(t);
+  for (const [runner, ciDriver, productionMs] of [
+    ["Windows", true, 2_400_000],
+    ["Windows", false, 1_800_000],
+    ["Linux", true, 1_800_000],
+  ]) {
+    const deadlines = [];
+    await f.build({
+      ciDriver,
+      env: { RUNNER_OS: runner, EVAL_SOURCE_SHA: f.git(["rev-parse", "HEAD"]) },
+      run(program, args, options) {
+        deadlines.push(options.timeoutMs);
+        return f.run(program, args, options);
+      },
+    });
+    assert.deepEqual(deadlines, [1_800_000, productionMs, 1_800_000]);
+  }
+  await assert.rejects(f.build({
+    ciDriver: true,
+    env: { RUNNER_OS: "Windows" },
+    run: (program, args, options) => args.includes("--bin")
+      ? { ...completed(""), timedOut: true }
+      : f.run(program, args, options),
+  }), /command timed out/u);
+  assert.equal((await f.verify()).buildVerified, false);
+});
+
 test("CI driver codegen stays isolated from production binaries and source verification", async t => {
   const f = await fixture(t);
   await f.build();

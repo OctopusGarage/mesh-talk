@@ -53,9 +53,19 @@ impl Node {
         &self,
         group: ConversationId,
     ) -> Vec<GroupControlHead> {
+        self.group_control_snapshot(group).0
+    }
+
+    /// Report completeness before filtering by live binding. A missing head
+    /// must keep access unresolved even if every other source is readable.
+    pub(in crate::node) fn group_control_snapshot(
+        &self,
+        group: ConversationId,
+    ) -> (Vec<GroupControlHead>, bool) {
         let mut store = self.account_documents.lock().expect("documents mutex");
-        store
-            .group_control_rows(&hex::encode(group.as_bytes()))
+        let rows = store.group_control_rows(&hex::encode(group.as_bytes()));
+        let expected = rows.len();
+        let heads: Vec<_> = rows
             .into_iter()
             .filter_map(|meta| {
                 let mut head = store.control_head(&meta, &self.account.public().ed25519_pub)?;
@@ -66,19 +76,9 @@ impl Node {
                 }
                 Some(head)
             })
-            .collect()
-    }
-
-    pub(in crate::node) fn group_control_has_unreadable_head(&self, group: ConversationId) -> bool {
-        let mut store = self.account_documents.lock().expect("documents mutex");
-        store
-            .group_control_rows(&hex::encode(group.as_bytes()))
-            .into_iter()
-            .any(|meta| {
-                store
-                    .control_head(&meta, &self.account.public().ed25519_pub)
-                    .is_none()
-            })
+            .collect();
+        let complete = heads.len() == expected;
+        (heads, complete)
     }
 
     /// Publish only this device's real local projection. Borrowed source roles

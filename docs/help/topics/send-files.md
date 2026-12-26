@@ -8,6 +8,11 @@ Use P2P file transfer in a direct chat or a group. To test a handoff on a LAN, s
 2. Keep **Standard · Encrypted** for private material. To change the settings for this send, expand that row. Choosing **Unencrypted** allows network observers and post offices to read parts of the payload, which can include names inside a folder. Standard transfers to yourself always use encryption.
 3. Choose **Attach a file** or **Attach a folder**. Confirming the system picker starts the transfer. The next picker defaults to encryption, even if you cancelled. Retrying the same attachment keeps its original mode.
 
+When you retry a pasted file or send a staged capture, check the protection
+and expiry shown next to its name. If they differ from the current composer
+settings, confirm the listed settings before sending. To use different settings,
+remove the item and paste or capture it again with the settings you want.
+
 Turning off encryption can speed up standard transfers of public files.
 In a direct loopback test on one Apple M2 Mac, a 16 MiB file took 3.21 seconds
 encrypted and 0.95 seconds unencrypted. A 64 MiB file took 12.80 and 2.60
@@ -164,6 +169,12 @@ receiving it. Chat media stays in the app until you choose to save it.
 
 Use **Received files** in the sidebar to browse locally known file entries. If a transfer is waiting, check consent and connectivity before looking for a completed file on disk.
 
+With several entries, search by file or sender and filter by **Pending approval**,
+**Failed** or **Saved**. **Clear** removes both the query and the filter.
+For an accepted attachment still arriving, **Stop receiving** changes the
+receiving decision to declined. Choose **Receive** to allow it again. Dismissing
+the entry only hides it from the list.
+
 Completed downloads provide **Reveal**. If writing the download fails,
 check that the destination is writable, then use the file's retry action.
 
@@ -206,7 +217,7 @@ Press **Escape** or use the close button to return to the conversation.
 
 ## Further reference
 
-[File receiving settings](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/settings.md#receiving-and-saving-files)
+[File receiving settings](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/features/settings.md#receiving-and-saving-files)
 
 ## Choose photos and videos on Mac
 
@@ -274,5 +285,45 @@ video as a file. Protected image messages only offer photo capture.
 ## Send a voice message
 
 Select the microphone beside **Send** to start recording in the composer. Your text draft stays in place. Choose **Stop recording**. Listen or record again if needed, then select **Send**. Recording stops at 60 seconds without sending. After recording again, listen to either take and choose which to keep. Escape stops playback without choosing. If a replacement recording fails, the previous take remains available. Use **Discard** to remove a reviewed take. Switching chats stops recording and keeps the take for review without sending it. Completed takes stay in their original chats for up to four conversations while the chat session remains open. They are not saved across restarts or sign-out.
+
+On a Mac, start recording directly. Choose **Transcribe this take** during
+recording to transcribe the entire take after stopping, or **Transcribe recording**
+afterward. Neither action changes the default. In **Settings → General**, set
+**Automatically transcribe recordings** and **Recognition language** independently.
+Automatic transcription shows interim words during capture. Stopping transcription
+keeps the recording. Changing languages mid-recording uses the whole take after
+stopping. For a completed take, select a language and choose **Transcribe again**.
+An unchanged transcript is replaced in place. After editing, choose whether to
+insert the new words at the cursor or cancel. The recording's language choice
+does not change the default.
+
+Change **Hold to talk** in **Settings → Shortcuts**. With the message box focused,
+hold Command-Shift-M and release to review. Recognition requires microphone
+and speech recognition access and on-device support for the selected language.
+If recognition is unavailable, you can still send the recording. Retry uses
+the same take without opening the microphone again.
+
+If a language shows **Needs setup**, stop recording and open **System Settings →
+Keyboard → Dictation**. Check that the language is selected. If macOS says
+support will download later, the language is already selected but local
+recognition may still be unavailable. For denied access,
+use **Privacy & Security → Microphone** or **Speech Recognition**. Return to
+Mesh Talk to check again, or choose **Check again** after downloads finish.
+If you requested transcription and the same recording is still open, Mesh Talk
+can retry it when recognition becomes available. This never sends a message.
+After changing microphone access, start recording yourself.
+
+Review the final words in the normal message box. **Enter** sends text only.
+To send just the recording, leave **Include text** unchecked. For M4A and WebM,
+check **Include text** to review the transcript or type your own words even
+while language support is downloading. Edit the attached text separately from
+the message box. Send once for one message. Recipients can read the text below
+the player once the recording arrives, without playing it. Older clients may
+show only audio. The text travels with the original file when saved or forwarded.
+
+Removing the audio keeps the
+text. Clear the audio preview before recording another passage. Final text follows
+the usual draft and translation settings. Online automatic preview sends that
+text to the selected provider. Interim words never trigger translation.
 
 Voice messages arrive automatically and stay silent until you select the bubble. Its width and seconds indicate the length. Select it again to pause or resume. Starting another message stops the first. During playback of messages at least 10 seconds long, select the speed to cycle between 1×, 1.5× and 2×. A dot indicates incoming audio not yet played in this session. The indicator can reset after restarting or clearing recent playback history. The conversation list shows a voice label. Older voice attachments may still require file approval, as do ordinary audio files under your file settings.

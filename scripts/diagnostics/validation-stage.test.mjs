@@ -122,12 +122,14 @@ test("Cargo owns default test concurrency and explicit caller limits remain auth
 
 test("changed command, relevant environment, base and revision invalidate successful evidence", async t => {
   const f = await fixture(t);
-  await f.run();
-  await f.run({ command: [...f.command, "literal $(never execute)"] });
-  await f.run({ env: { ...process.env, CI: "", RUST_TEST_THREADS: "3" } });
-  await f.run({ context: { base: "one" } }); await f.run({ context: { base: "two" } });
+  // Keep the two environments distinct even when the caller sets the same limit.
+  const env = { RUST_TEST_THREADS: "2" };
+  await f.run({ env });
+  await f.run({ env, command: [...f.command, "literal $(never execute)"] });
+  await f.run({ env: { RUST_TEST_THREADS: "3" } });
+  await f.run({ env, context: { base: "one" } }); await f.run({ env, context: { base: "two" } });
   f.git(["-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "--allow-empty", "-qm", "new revision"]);
-  await f.run();
+  await f.run({ env });
   assert.equal(await f.count(), 6);
 });
 

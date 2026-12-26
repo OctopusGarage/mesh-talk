@@ -305,6 +305,8 @@ pub(crate) fn binding(identity: &PublicIdentity) -> Vec<u8> {
 
 // Interleaved custody, consent and history lookups share the participant's
 // one SQLCipher pager. This is a lazy connection-local suggestion in KiB.
+const PARTICIPANT_CACHE_KIB: i64 = 20 * 1024;
+
 fn open_participant_database(
     path: &Path,
     password: &str,
@@ -312,7 +314,7 @@ fn open_participant_database(
 ) -> Result<EncryptedDatabase, LogError> {
     let database = EncryptedDatabase::open(path, password, binding)?;
     database.read(|c| {
-        c.pragma_update(Some("main"), "cache_size", -12288i64)?;
+        c.pragma_update(Some("main"), "cache_size", -PARTICIPANT_CACHE_KIB)?;
         Ok(())
     })?;
     Ok(database)
@@ -633,6 +635,9 @@ mod pager_tests {
             db.read(|c| Ok(c.query_row("PRAGMA main.cache_size", [], |r| r.get::<_, i64>(0))?))
                 .unwrap()
         };
+        // One 3,000-byte row per 4 KiB page. The stride visits all pages
+        // before repeating, including a working set larger than 16 MiB.
+        const ROWS: i32 = 4609;
         let fresh = cache_size(profile.database());
         drop(profile);
         let profile = open();
@@ -643,7 +648,7 @@ mod pager_tests {
                 "CREATE TABLE pager_probe(id INTEGER PRIMARY KEY, body BLOB NOT NULL)",
             )?;
             let mut insert = tx.prepare("INSERT INTO pager_probe VALUES(?1,zeroblob(3000))")?;
-            for id in 0..1531 {
+            for id in 0..ROWS {
                 insert.execute([id])?;
             }
             Ok(())
@@ -670,8 +675,8 @@ mod pager_tests {
             c.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA shrink_memory")?;
             let mut select = c.prepare("SELECT length(body) FROM pager_probe WHERE id=?1")?;
             let mut visit = || -> Result<(), LogError> {
-                for n in 0..1531 {
-                    let length: i64 = select.query_row([(n * 503) % 1531], |r| r.get(0))?;
+                for n in 0..ROWS {
+                    let length: i64 = select.query_row([(n * 503) % ROWS], |r| r.get(0))?;
                     assert_eq!(length, 3000);
                 }
                 Ok(())
@@ -679,7 +684,7 @@ mod pager_tests {
             let cold = misses(c);
             visit()?;
             let warm = misses(c);
-            assert!(warm - cold >= 1500);
+            assert!(warm - cold >= ROWS);
             visit()?;
             let repeated = misses(c) - warm;
             assert!(
@@ -689,6 +694,6 @@ mod pager_tests {
             Ok(())
         })
         .unwrap();
-        assert_eq!(fresh, -12288);
+        assert_eq!(fresh, -20_480);
     }
 }

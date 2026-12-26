@@ -6,7 +6,10 @@ import type { AppSettings } from "@/lib/types";
 import { ChatLayoutSettings } from "./ChatLayoutSettings";
 
 vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({
+    t: (key: string, args?: { pending: string; current: string }) =>
+      args?.pending ? [key, args.pending, args.current].join(" ") : key,
+  }),
 }));
 
 it("previews a pending layout choice and restores the saved layout if the write fails", async () => {
@@ -46,9 +49,20 @@ it("previews a pending layout choice and restores the saved layout if the write 
     );
     expect(radio("left").checked).toBe(true);
     expect(sample.innerHTML).not.toBe(saved);
+    const description = host.querySelector(
+      "#" + radio("left").getAttribute("aria-describedby"),
+    )!;
+    expect(description.textContent).toContain(
+      "settings.layoutPending settings.chatLayout.left settings.chatLayout.right",
+    );
+    expect(host.querySelector('[role="status"]')?.textContent).toContain(
+      "settings.chatLayout.right",
+    );
     await act(async () => finish(false));
+    expect(description.textContent).toBe("");
     expect(radio("right").checked).toBe(true);
     expect(sample.innerHTML).toBe(saved);
+    expect(host.querySelector('[role="status"]')).toBeNull();
   } finally {
     await act(async () => root.unmount());
     host.remove();
@@ -97,6 +111,17 @@ it("keeps later choices visible as queued saves across groups and reversals sett
     expect(radio("right").checked).toBe(true);
     await act(async () => writes[2](false));
     expect(radio("left").checked).toBe(true);
+    await act(async () => radio("right").click());
+    await act(async () => radio("compact").click());
+    await act(async () => {
+      render({ chat_message_side: "right" });
+      writes[3](true);
+    });
+    await act(async () => {
+      render({ chat_message_side: "right", chat_message_spacing: "compact" });
+      writes[4](true);
+    });
+    expect(host.textContent?.match(/settings.saved/g)).toHaveLength(2);
   } finally {
     await act(async () => root.unmount());
     host.remove();
@@ -129,6 +154,8 @@ it("moves keyboard focus to the preview and scrolls it into view", async () => {
     jump.focus();
     await act(async () => jump.click());
     expect(document.activeElement).toBe(preview);
+    await act(async () => preview.querySelector("button")!.click());
+    expect(document.activeElement).toBe(jump);
     expect(scroll).toHaveBeenCalledExactlyOnceWith({ block: "nearest" });
   } finally {
     await act(async () => root.unmount());

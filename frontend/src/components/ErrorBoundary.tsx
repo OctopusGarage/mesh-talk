@@ -1,3 +1,4 @@
+import { DisclosureSummary } from "@/components/ui/disclosure-summary";
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { obs } from "@/lib/api/diagnostics";
 import i18n from "@/lib/i18n";
@@ -41,9 +42,9 @@ export class ErrorBoundary extends Component<
             {i18n.t("errorBoundary.reload")}
           </button>
           <details className="max-w-md text-left text-xs text-muted-foreground">
-            <summary className="cursor-pointer">
+            <DisclosureSummary className="cursor-pointer">
               {i18n.t("errorBoundary.details")}
-            </summary>
+            </DisclosureSummary>
             <pre className="mt-2 max-h-40 overflow-auto rounded-md bg-muted p-3 text-destructive">
               {this.state.error.message}
             </pre>

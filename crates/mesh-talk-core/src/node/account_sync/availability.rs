@@ -7,6 +7,21 @@ use std::time::Instant;
 type Identity = wake::WakeIdentity;
 pub(super) type Scope = (u64, u64, u64);
 const EVIDENCE_TTL: Duration = Duration::from_secs(60);
+#[derive(Clone, Copy)]
+pub(super) struct AvailabilityWindow {
+    public: Option<Instant>,
+    private: Option<Instant>,
+}
+
+impl AvailabilityWindow {
+    // The roster already contains the new heartbeat. Only the previous
+    // public lease or still-current private evidence can bridge the gap.
+    pub(super) fn continues(self, previous: Self, now: Instant) -> bool {
+        previous.public.is_some_and(|until| until > now)
+            || self.private.is_some_and(|until| until > now)
+    }
+}
+
 struct Evidence {
     scope: Scope,
     until: Instant,
@@ -98,9 +113,12 @@ impl Node {
         }
     }
     pub(super) fn sibling_sync_available(&self, public: &PublicIdentity) -> bool {
-        self.sibling_availability_deadline(public).is_some()
+        self.sibling_availability_window(public).is_some()
     }
-    pub(super) fn sibling_availability_deadline(&self, public: &PublicIdentity) -> Option<Instant> {
+    pub(super) fn sibling_availability_window(
+        &self,
+        public: &PublicIdentity,
+    ) -> Option<AvailabilityWindow> {
         if !self.certified_sibling(public) || !self.account_allowed(public, None) {
             return None;
         }
@@ -125,7 +143,7 @@ impl Node {
                     && peer.account_id.as_deref() == Some(self.account_id().as_str())
             })
             .and_then(|peer| peer.presence_deadline(now));
-        private.into_iter().chain(public).max()
+        (private.is_some() || public.is_some()).then_some(AvailabilityWindow { public, private })
     }
     pub(super) fn request_sibling_pull(&self, public: &PublicIdentity) {
         if !self.certified_sibling(public) {
@@ -163,6 +181,29 @@ impl Node {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refreshed_public_presence_cannot_hide_a_gap_or_override_private_continuity() {
+        let now = Instant::now();
+        let later = Some(now + Duration::from_secs(1));
+        let previous = AvailabilityWindow {
+            public: Some(now),
+            private: later,
+        };
+        let renewed = AvailabilityWindow {
+            public: later,
+            private: None,
+        };
+        assert!(!renewed.continues(previous, now));
+        assert!(renewed.continues(renewed, now));
+        assert!(
+            AvailabilityWindow {
+                private: later,
+                ..renewed
+            }
+            .continues(previous, now)
+        );
+    }
 
     #[tokio::test]
     async fn private_evidence_coalesces_and_expires_without_public_presence() {
@@ -331,7 +372,8 @@ mod tests {
             let before = attempts.load(Ordering::SeqCst);
             assert!(before > 0, "the real sibling history worker must have run");
             let original_deadline = receiver
-                .sibling_availability_deadline(&source.identity.public())
+                .sibling_availability_window(&source.identity.public())
+                .and_then(|window| window.private.max(window.public))
                 .expect("the real source is available before measurement");
             let window = EVIDENCE_TTL.max(crate::discovery::roster::PUBLIC_PRESENCE_TTL)
                 + Duration::from_secs(5);

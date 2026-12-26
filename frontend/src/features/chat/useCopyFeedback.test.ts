@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { useCopyFeedback } from "./useCopyFeedback";
 
 it("does not show stale copy feedback after a newer copy starts", async () => {
@@ -27,6 +27,26 @@ it("does not show stale copy feedback after a newer copy starts", async () => {
     finishFirst();
     await pendingFirst;
   });
+  expect(status).toBe("failed");
+  const failure = vi.fn();
+  let rejectFirst!: () => void;
+  const delayed = new Promise<void>((_, reject) => {
+    rejectFirst = () => reject(new Error("late error"));
+  });
+  await act(async () => {
+    pendingFirst = copy(() => delayed, failure);
+    await copy(async () => true);
+    rejectFirst();
+    await pendingFirst;
+  });
+  expect(failure).not.toHaveBeenCalled();
+  expect(status).toBe("copied");
+  await act(async () =>
+    copy(async () => {
+      throw new Error("denied");
+    }, failure),
+  );
+  expect(failure).toHaveBeenCalledOnce();
   expect(status).toBe("failed");
   await act(async () => root.unmount());
 });

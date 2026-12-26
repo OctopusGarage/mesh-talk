@@ -83,8 +83,14 @@ html[data-present="true"] .mesh-diagram-nav {
 html:not([data-present="true"]) .mesh-diagram .toolbar {
   position: static;
   justify-content: flex-end;
-  max-width: var(--archify-reader-width, var(--maxw));
+  max-width: min(100%, var(--archify-reader-width, var(--maxw)));
+  flex-wrap: wrap;
   margin-inline: auto;
+}
+
+html:not([data-present="true"]) .mesh-diagram .toolbar-group {
+  max-width: 100%;
+  flex-wrap: wrap;
 }
 
 html:not([data-present="true"]):not([data-embed="true"]) .mesh-diagram .header {

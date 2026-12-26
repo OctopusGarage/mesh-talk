@@ -1,6 +1,7 @@
 """Exercise retention against real disposable worktrees and subprocesses."""
 
 import json
+import hashlib
 import importlib.util
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ import sys
 import tempfile
 import time
 import unittest
+import zipfile
 from unittest.mock import patch
 
 
@@ -66,6 +68,51 @@ class RetentionTests(unittest.TestCase):
             "-qm",
             "fixture",
         )
+
+    @unittest.skipUnless(sys.platform == "darwin", "local macOS compiler budget")
+    def test_managed_compiler_slots_survive_exec_and_release_after_kill(self):
+        self.env.pop("CI", None)
+        self.env.pop("RUSTC_WORKSPACE_WRAPPER", None)
+        self.env["HOME"] = str(self.base)
+        output = subprocess.check_output(
+            [sys.executable, SCRIPT.resolve(), "run", "--", sys.executable, "-c",
+             "import os; print(os.environ['RUSTC_WORKSPACE_WRAPPER'])"],
+            cwd=self.root, env=self.env, text=True,
+        )
+        wrapper = SCRIPT.resolve().with_name("limit-rustc.py")
+        self.assertIn(str(wrapper), output.splitlines())
+
+        def launch(name, crate):
+            directory = self.base / name
+            directory.mkdir()
+            child = subprocess.Popen(
+                [wrapper, sys.executable, "-c",
+                 "import time; open('ready', 'w').close(); time.sleep(60)",
+                 "--crate-name", crate],
+                cwd=directory, env=self.env,
+            )
+            self.addCleanup(child.wait, timeout=5)
+            self.addCleanup(child.kill)
+            return child
+
+        def ready(name):
+            deadline = time.monotonic() + 10
+            while not (self.base / name / "ready").exists():
+                self.assertLess(time.monotonic(), deadline, name)
+                time.sleep(0.05)
+
+        first = launch("first", "mesh_talk")
+        launch("second", "mesh_talk_core")
+        ready("first")
+        ready("second")
+        waiting = launch("third", "mesh_talk_node")
+        launch("other", "unrelated")
+        ready("other")
+        self.assertIsNone(waiting.poll())
+        self.assertFalse((self.base / "third/ready").exists())
+        first.kill()
+        first.wait(timeout=5)
+        ready("third")
 
     def git(self, *args):
         return subprocess.check_output(
@@ -358,6 +405,21 @@ class RetentionTests(unittest.TestCase):
         self.assertFalse(old.exists())
         self.assertTrue(fresh.exists())
 
+    def test_local_install_checks_source_and_executable_before_swap(self):
+        app = self.base / "mesh-talk.app"
+        binary = app / "Contents/MacOS/mesh-talk"
+        binary.parent.mkdir(parents=True)
+        binary.write_bytes(b"candidate")
+        args = ("check-macos-install", "--app", app, "--records", self.base)
+        (self.base / "sha").write_text(hashlib.sha256(b"candidate").hexdigest() + "  mesh-talk")
+        commit = self.base / "commit"
+        commit.write_text("0" * 40)
+        self.assertNotEqual(self.run_cli(*args, check=False).returncode, 0)
+        commit.write_text(RETENTION.git(self.root, "rev-parse", "HEAD"))
+        self.run_cli(*args)
+        binary.write_bytes(b"replacement")
+        self.assertNotEqual(self.run_cli(*args, check=False).returncode, 0)
+
     def test_bundle_archive_is_complete_and_original_is_preserved(self):
         bundle = self.root / "target/release/bundle/macos/mesh-talk.app/Contents"
         bundle.mkdir(parents=True)
@@ -376,13 +438,29 @@ class RetentionTests(unittest.TestCase):
             f"from pathlib import Path; Path({str(bundle / 'app')!r}).write_text('application')",
         )
         archive = next((self.state / "packages").iterdir())
-        self.assertEqual(
-            (archive / "bundle/macos/mesh-talk.app/Contents/app").read_text(),
-            "application",
-        )
+        retained = archive / "bundle/macos/mesh-talk.app"
+        if sys.platform == "darwin":
+            self.assertFalse(retained.exists())
+            with zipfile.ZipFile(retained.with_suffix(".app.rollback.zip")) as saved:
+                self.assertEqual(saved.read("mesh-talk.app/Contents/app"), b"application")
+        else:
+            self.assertEqual((retained / "Contents/app").read_text(), "application")
         self.assertTrue((bundle / "app").exists())
         self.assertFalse((archive / "bundle/old.dmg").exists())
         self.assertFalse((archive / "mesh-talk-node").exists())
+
+    def test_invalid_rollback_archive_is_reported_as_archive_failure(self):
+        destination = self.base / "incomplete.zip"
+        with patch.object(subprocess, "run", side_effect=lambda *a, **kw: destination.touch()):
+            with self.assertRaisesRegex(ValueError, "Invalid app archive"):
+                RETENTION.archive_macos_app(self.root, destination)
+
+    def test_rollback_archive_never_overwrites_an_existing_file(self):
+        existing = self.base / "mesh-talk.app.rollback.zip"
+        existing.write_bytes(b"preserve")
+        with self.assertRaises(FileExistsError):
+            RETENTION.archive_macos_app(self.root, existing)
+        self.assertEqual(existing.read_bytes(), b"preserve")
 
     def test_archive_failure_does_not_prune_or_change_success(self):
         cache = self.cache(self.root)

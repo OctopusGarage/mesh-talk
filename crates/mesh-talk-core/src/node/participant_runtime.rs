@@ -26,7 +26,7 @@ pub(super) struct FilePullPeer {
     account: Option<String>,
     post_office: bool,
     routes: crate::discovery::roster::SchedulingEndpoints,
-    fresh_until: Option<std::time::Instant>,
+    scheduled_until: Option<std::time::Instant>,
 }
 impl FilePullPeer {
     pub(super) fn observe(
@@ -38,7 +38,7 @@ impl FilePullPeer {
             account: peer.account_id.clone(),
             post_office: peer.post_office,
             routes: peer.scheduling_endpoints(),
-            fresh_until: peer.presence_deadline(now),
+            scheduled_until: peer.scheduling_deadline(now),
         }
     }
     pub(super) fn changes_work(&self, next: &Self, now: std::time::Instant) -> bool {
@@ -46,8 +46,8 @@ impl FilePullPeer {
             || self.account != next.account
             || self.post_office != next.post_office
             || self.routes != next.routes
-            || (self.fresh_until.is_none_or(|at| at <= now)
-                && next.fresh_until.is_some_and(|at| at > now))
+            || (self.scheduled_until.is_none_or(|at| at <= now)
+                && next.scheduled_until.is_some_and(|at| at > now))
     }
 }
 
@@ -140,10 +140,24 @@ impl Node {
         let mut channels = node.subscribe_channel_changes();
         let mut peers = node.file_pull_peers();
         let mut delay = Duration::from_secs(FILE_PULL_INTERVAL_SECS);
+        let mut demand = *node.file_download_demand.borrow();
+        let mut repairs = node
+            .roster
+            .lock()
+            .expect("roster lock")
+            .subscribe_direct_repairs();
         loop {
             let Some(permit) = node.runtime_work.admit() else {
                 break;
             };
+            // This pass sees prior routes. Retain any recovery that races the
+            // pull, even if presence and the endpoint set stay unchanged.
+            repairs.mark_unchanged();
+            // A demand arriving during this pass belongs to the next one.
+            // Progress, roster and timer wakes cannot renew this credit.
+            let generation = *node.file_download_demand.borrow();
+            let fresh = generation != demand;
+            demand = generation;
             let receiving = Arc::clone(&node);
             // The blocking owner destroys captured Node references
             // before releasing retirement admission, including when
@@ -163,18 +177,19 @@ impl Node {
                 _ = node.pull_pending_files_in_runtime() => {},
                 _ = network.changed() => { delay = Duration::from_secs(FILE_PULL_INTERVAL_SECS); continue; },
             }
-            let (wait, _pending) = node.file_pull_schedule(delay);
-            let changed = node
-                .wait_for_file_pull(
+            let (wait, pending) = node.file_pull_schedule(delay, fresh);
+            let changed = tokio::select! {
+                _ = repairs.changed(), if pending => true,
+                changed = node.wait_for_file_pull(
                     &mut network,
                     &mut roster,
                     &mut available,
                     &mut channels,
                     &mut peers,
                     wait,
-                )
-                .await;
-            delay = if changed {
+                ) => changed,
+            };
+            delay = if changed || fresh {
                 Duration::from_secs(FILE_PULL_INTERVAL_SECS)
             } else {
                 (delay * 2).min(Duration::from_secs(FILE_REPAIR_INTERVAL_SECS))
@@ -197,7 +212,7 @@ impl Node {
     }
 
     /// Observe retained work after a pull before scheduling this producer's wait.
-    pub(super) fn file_pull_schedule(&self, delay: Duration) -> (Duration, bool) {
+    pub(super) fn file_pull_schedule(&self, delay: Duration, fresh: bool) -> (Duration, bool) {
         let (downloading, preparing) = {
             let files = self.files.lock().expect("files lock");
             let downloading = files.download_work_pending().unwrap_or_else(|error| {
@@ -219,7 +234,11 @@ impl Node {
                 false
             });
         let pending = downloading || local;
-        let wait = if local {
+        let wait = if fresh && downloading {
+            // Offer acceptance can race the sender publishing its signed chunks.
+            // Move only the first repair forward, using the existing worker.
+            delay.min(Duration::from_millis(500))
+        } else if local {
             delay.min(Duration::from_secs(FILE_PULL_INTERVAL_SECS))
         } else if pending {
             delay.clamp(
@@ -475,6 +494,9 @@ impl PreparedParticipant {
         {
             let node = Arc::clone(&node);
             tasks.push(tokio::spawn(Arc::clone(&node).run_peer_mailbox()));
+            if node.public_mailbox.get().is_some() {
+                tasks.push(tokio::spawn(Arc::clone(&node).run_public_mailbox()));
+            }
             tasks.push(tokio::spawn(node.run_post_office_drains()));
         }
         {
@@ -602,74 +624,6 @@ async fn retire_named_ambient_discovery(
         }
     }
     report
-}
-
-#[cfg(test)]
-mod ambient_retirement_tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn missing_named_task_and_panicked_producer_preserve_failure_and_join_other_owners() {
-        let (entered, ready) = tokio::sync::oneshot::channel();
-        let panicked = tokio::spawn(async move {
-            let _ = entered.send(());
-            panic!("owned ambient panic control");
-        });
-        let entered = ready.await;
-        let cancelled = tokio::spawn(std::future::pending::<()>());
-        let missing = tokio::spawn(std::future::pending::<()>());
-        let unrelated = tokio::spawn(std::future::pending::<()>());
-        let ids = [panicked.id(), cancelled.id(), missing.id()];
-        let survivor_ids = [missing.id(), unrelated.id()];
-        let mut health = vec![
-            panicked.abort_handle(),
-            cancelled.abort_handle(),
-            missing.abort_handle(),
-            unrelated.abort_handle(),
-        ];
-        let mut tasks = vec![panicked, cancelled, unrelated];
-        let mut report = retire_named_ambient_discovery(
-            &mut tasks,
-            &mut health,
-            &ids,
-            &std::sync::atomic::AtomicUsize::new(0),
-        )
-        .await;
-        let retained_ids: Vec<_> = tasks.iter().map(JoinHandle::id).collect();
-        let health_ids: std::collections::HashSet<_> =
-            health.iter().map(tokio::task::AbortHandle::id).collect();
-        let unrelated_live = tasks.iter().all(|task| !task.is_finished());
-        let missing_live = !missing.is_finished();
-        for task in &tasks {
-            task.abort();
-        }
-        missing.abort();
-        let mut cleanup = Vec::new();
-        for task in tasks {
-            cleanup.push(task.await);
-        }
-        cleanup.push(missing.await);
-        assert_eq!(report.removed, 2);
-        assert_eq!(report.joined, 1);
-        assert_eq!(report.failures.len(), 1);
-        let failure = report.failures.pop().unwrap();
-        assert!(failure.is_panic());
-        let payload = failure.into_panic();
-        let message = payload
-            .downcast_ref::<&str>()
-            .copied()
-            .or_else(|| payload.downcast_ref::<String>().map(String::as_str));
-        assert_eq!(message, Some("owned ambient panic control"));
-        assert!(entered.is_ok());
-        assert_eq!(retained_ids, vec![survivor_ids[1]]);
-        assert_eq!(health_ids, survivor_ids.into_iter().collect());
-        assert!(unrelated_live && missing_live);
-        assert!(
-            cleanup
-                .into_iter()
-                .all(|result| result.is_err_and(|error| error.is_cancelled()))
-        );
-    }
 }
 
 struct GracefulHostTask {
@@ -858,5 +812,73 @@ impl ParticipantWork {
             work()
         });
         true
+    }
+}
+
+#[cfg(test)]
+mod ambient_retirement_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn missing_named_task_and_panicked_producer_preserve_failure_and_join_other_owners() {
+        let (entered, ready) = tokio::sync::oneshot::channel();
+        let panicked = tokio::spawn(async move {
+            let _ = entered.send(());
+            panic!("owned ambient panic control");
+        });
+        let entered = ready.await;
+        let cancelled = tokio::spawn(std::future::pending::<()>());
+        let missing = tokio::spawn(std::future::pending::<()>());
+        let unrelated = tokio::spawn(std::future::pending::<()>());
+        let ids = [panicked.id(), cancelled.id(), missing.id()];
+        let survivor_ids = [missing.id(), unrelated.id()];
+        let mut health = vec![
+            panicked.abort_handle(),
+            cancelled.abort_handle(),
+            missing.abort_handle(),
+            unrelated.abort_handle(),
+        ];
+        let mut tasks = vec![panicked, cancelled, unrelated];
+        let mut report = retire_named_ambient_discovery(
+            &mut tasks,
+            &mut health,
+            &ids,
+            &std::sync::atomic::AtomicUsize::new(0),
+        )
+        .await;
+        let retained_ids: Vec<_> = tasks.iter().map(JoinHandle::id).collect();
+        let health_ids: std::collections::HashSet<_> =
+            health.iter().map(tokio::task::AbortHandle::id).collect();
+        let unrelated_live = tasks.iter().all(|task| !task.is_finished());
+        let missing_live = !missing.is_finished();
+        for task in &tasks {
+            task.abort();
+        }
+        missing.abort();
+        let mut cleanup = Vec::new();
+        for task in tasks {
+            cleanup.push(task.await);
+        }
+        cleanup.push(missing.await);
+        assert_eq!(report.removed, 2);
+        assert_eq!(report.joined, 1);
+        assert_eq!(report.failures.len(), 1);
+        let failure = report.failures.pop().unwrap();
+        assert!(failure.is_panic());
+        let payload = failure.into_panic();
+        let message = payload
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| payload.downcast_ref::<String>().map(String::as_str));
+        assert_eq!(message, Some("owned ambient panic control"));
+        assert!(entered.is_ok());
+        assert_eq!(retained_ids, vec![survivor_ids[1]]);
+        assert_eq!(health_ids, survivor_ids.into_iter().collect());
+        assert!(unrelated_live && missing_live);
+        assert!(
+            cleanup
+                .into_iter()
+                .all(|result| result.is_err_and(|error| error.is_cancelled()))
+        );
     }
 }

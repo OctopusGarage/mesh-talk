@@ -15,8 +15,9 @@ import {
 } from "@/lib/stickerMedia";
 import { canCollect } from "./favorites/selection";
 
+import { splitOrigin } from "@/lib/stickerOrigin";
 import { signal } from "./useStickerActions";
-export function SourceAction({ id }: { id: string }) {
+export function SourceAction({ id, open }: { id: string; open?: () => void }) {
   const { t } = useTranslation();
   const packs = usePacks((s) => s.packs);
   const pack = stickerPackId(id, packs);
@@ -25,8 +26,9 @@ export function SourceAction({ id }: { id: string }) {
   const installed = packs.some((p) => p.kind === "sticker" && p.id === pack);
   return (
     <ContextMenuItem
-      onSelect={() =>
-        signal({ lib, pack: installed ? pack : ":source:" + pack })
+      onSelect={
+        open ??
+        (() => signal({ lib, pack: installed ? pack : ":source:" + pack }))
       }
     >
       <PackageOpen className="size-4" />
@@ -82,9 +84,11 @@ function canSaveImage(m: ChatMessage) {
 export function MessageStickerActions({
   message,
   legacy,
+  open,
 }: {
   message: ChatMessage;
   legacy?: Sticker;
+  open?: () => void;
 }) {
   const { t } = useTranslation();
   const lib = personal();
@@ -99,7 +103,10 @@ export function MessageStickerActions({
         if (!live || !lib.current() || bytes.length !== f.size)
           throw new Error("Unavailable");
         const meta = decodeStickerMedia(f);
-        const image = await imageSticker(bytes, f.mime);
+        const image = await imageSticker(
+          meta ? splitOrigin(bytes, f.mime).art : bytes,
+          f.mime,
+        );
         if (live && lib.current())
           set(
             meta
@@ -130,7 +137,7 @@ export function MessageStickerActions({
   return (
     <>
       <AddSticker asset={image} />
-      <SourceAction id={image.id} />
+      <SourceAction id={image.id} open={open} />
     </>
   );
 }
