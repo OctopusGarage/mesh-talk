@@ -3453,9 +3453,10 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
         );
         assert_eq!(
             READ_GUARDS.get() - before,
-            4,
-            "binding, reducer, member page and final validation"
+            3,
+            "binding with reducer, member page and final validation"
         );
+        let before = READ_GUARDS.get();
         assert!(
             fixture
                 .store
@@ -3463,6 +3464,7 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
                 .unwrap()
                 .is_none()
         );
+        assert_eq!(READ_GUARDS.get() - before, 1, "missing publication");
         database
             .read(|c| {
                 graph::require_source_on(c, source.channel, source.job, source.revision)?;
@@ -3474,6 +3476,26 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
                 event_ownership::check_event_owner_on(c, &owner)
             })
             .unwrap();
+    }
+    let revision_runs = database
+        .read(|c| {
+            Ok(c.prepare_cached(
+                crate::node::channel_account_authority::AuthorityHistory::SOURCE_REVISION_SQL,
+            )?
+            .get_status(StatementStatus::Run))
+        })
+        .unwrap();
+    assert_eq!(
+        revision_runs, 0,
+        "published binding already includes the revision"
+    );
+    for _ in 0..4 {
+        projection_facts::ProjectionFacts::load(
+            fixture.store.profile.clone(),
+            source.job,
+            source.channel,
+        )
+        .unwrap();
     }
     let runs = database
         .read(|c| {
@@ -3559,7 +3581,11 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
         .read(|c| event_ownership::check_event_owner_on(c, &current_owner))
         .unwrap();
 
-    assert_eq!(runs[5], (4, 0), "one source query per loaded reducer");
+    assert_eq!(
+        runs[5],
+        (4, 0),
+        "one source query per independently loaded reducer"
+    );
     // Ten indexed lookups per stamp, reusing the same VM across all four calls.
     assert_eq!(runs.last(), Some(&(40, 0)));
     // Report all owners together: uncached Connection::query_row leaves each

@@ -189,19 +189,22 @@ impl ChannelCheckpointStore {
             let job: [u8; 16] = job
                 .try_into()
                 .map_err(|_| invalid("invalid channel current job"))?;
-            replay::require_source_on(c, channel, job, revision)?;
-            Ok(Some((job, revision, count)))
+            let snapshot = super::super::projection_facts::ProjectionFacts::capture_on(
+                c,
+                self.profile.clone(),
+                job,
+                job,
+                channel,
+                Some(revision),
+            )?;
+            Ok(Some((job, revision, count, snapshot)))
         })?;
-        let Some((job, revision, count)) = binding else {
+        let Some((job, revision, count, snapshot)) = binding else {
             return Ok(None);
         };
         #[cfg(test)]
         PROJECTION_HYDRATIONS.with(|count| count.set(count.get() + 1));
-        let (reducer, next) = super::super::projection_facts::ProjectionFacts::load(
-            self.profile.clone(),
-            job,
-            channel,
-        )?;
+        let (reducer, next) = snapshot.restore()?;
         if next != count {
             return Err(LogError::StaleCursor);
         }

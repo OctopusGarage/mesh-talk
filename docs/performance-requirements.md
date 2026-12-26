@@ -2507,12 +2507,14 @@ failure in `failed_profile_page_cannot_acknowledge_a_partial_pass`.
 
 ### Current channel membership reads
 
-Read a published job with its account and source checks. Load the projection
-and authority rows against one exact source under a second guard. Decode
+Read the published job, projection and authority rows under one guard with
+account and exact source checks. Reuse the published revision only for this
+read. Independent replay loads must resolve their own source revision. Decode
 outside the guard, retain bounded member pages and independently revalidate
 the published job after reconstruction. The two-member fixture in
 `channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state` checks
-four guards, one source revision query, append invalidation and owner turnover.
+three guards per hit, one per miss, zero standalone revision queries on the
+published path, one per independent load, append invalidation and owner turnover.
 No new cache, background wake or durable mutation is needed.
 
 ### Channel presentation ranks

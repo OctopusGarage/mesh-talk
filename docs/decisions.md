@@ -304,6 +304,14 @@ on the owner's saved policy. Only personal controls can override a local row.
 The roster still enumerates durable routes for offline contacts and checks
 history for expiry. Neither read belongs in the visibility overlay.
 
+## Bind published membership rows to the publication revision
+
+The checkpoint owner captures both bounded reducer rows under the same
+account and exact source check as the publication. Release the connection
+before decoding or paging members and revalidate before returning. Independent
+loads retain their own revision lookup. See the
+[membership read budget](performance-requirements.md#current-channel-membership-reads).
+
 ## Check channel presentation ranks together
 
 The checkpoint owner reads control and replica ranks under one current

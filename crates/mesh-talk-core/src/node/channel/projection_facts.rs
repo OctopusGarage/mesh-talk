@@ -1,5 +1,5 @@
 //! Indexed per-event channel authority and bounded resumable reducer state.
-use super::super::channel_account_authority::AuthorityHistory;
+use super::super::channel_account_authority::{AuthorityHistory, AuthoritySnapshot};
 pub(crate) const LOAD_PROJECTION_SQL: &str = "SELECT next_rank,state,context FROM channel_projection_work WHERE job=CAST(?1 AS BLOB) AND channel=CAST(?2 AS BLOB)";
 use super::{graph::AuthorityGraph, projection::MembershipReducer, *};
 use crate::{
@@ -69,6 +69,54 @@ fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, LogError> {
         .deserialize(bytes)
         .map_err(|e| invalid(&e.to_string()))
 }
+type ProjectionRow = (i64, Option<Vec<u8>>, Vec<u8>);
+
+/// Copy bounded rows under the source guard. Decoding and member paging
+/// must run after releasing it because paging acquires its own guard.
+pub(super) struct ProjectionSnapshot {
+    facts: ProjectionFacts,
+    authority: AuthoritySnapshot,
+    row: Option<ProjectionRow>,
+}
+impl ProjectionSnapshot {
+    pub(super) fn restore(self) -> Result<(MembershipReducer, i64), LogError> {
+        let authority = self.authority.restore()?;
+        let mut reducer = MembershipReducer::new(self.facts.channel);
+        let next = if let Some((rank, state, context)) = self.row {
+            let context: Context = decode(&context)?;
+            reducer.prior = state
+                .as_deref()
+                .map(ChannelState::decode_current)
+                .transpose()
+                .map_err(|e| invalid(&e.to_string()))?;
+            reducer.known_local = context.known_local;
+            reducer.ownership = context.ownership;
+            reducer.departure_accounts = context.departure_accounts;
+            reducer.bindings = context.bindings;
+            reducer.roots = context.roots;
+            rank
+        } else {
+            0
+        };
+        reducer.authority = authority;
+        let members: Vec<_> = reducer
+            .roots
+            .values()
+            .map(|(public, membership_event, acceptance_event, _)| {
+                super::super::channel_account_authority::LegacyAccountMember {
+                    public: public.clone(),
+                    membership_event: *membership_event,
+                    acceptance_event: *acceptance_event,
+                }
+            })
+            .collect();
+        reducer
+            .authority
+            .prepare_legacy_members(members.iter(), true)?;
+        reducer.history = Some(Arc::new(self.facts));
+        Ok((reducer, next))
+    }
+}
 impl ProjectionFacts {
     pub(super) fn initialize(c: &Connection, fresh: bool) -> Result<(), LogError> {
         if fresh {
@@ -100,63 +148,54 @@ impl ProjectionFacts {
         source_job: [u8; 16],
         channel: ConversationId,
     ) -> Result<(MembershipReducer, i64), LogError> {
-        let (authority, source_revision, row) =
-            AuthorityHistory::load_bound_with(profile.clone(), job, source_job, channel, |c| {
-                Ok(c.prepare_cached(LOAD_PROJECTION_SQL)?
-                    .query_row(
-                        params![job.as_slice(), channel.as_bytes().as_slice()],
-                        |r| {
-                            Ok((
-                                r.get::<_, i64>(0)?,
-                                r.get::<_, Option<Vec<u8>>>(1)?,
-                                r.get::<_, Vec<u8>>(2)?,
-                            ))
-                        },
-                    )
-                    .optional()?)
-            })?;
-        let mut reducer = MembershipReducer::new(channel);
-        let next = if let Some((rank, state, context)) = row {
-            let context: Context = decode(&context)?;
-            reducer.prior = state
-                .as_deref()
-                .map(ChannelState::decode_current)
-                .transpose()
-                .map_err(|e| invalid(&e.to_string()))?;
-            reducer.known_local = context.known_local;
-            reducer.ownership = context.ownership;
-            reducer.departure_accounts = context.departure_accounts;
-            reducer.bindings = context.bindings;
-            reducer.roots = context.roots;
-            rank
-        } else {
-            0
-        };
-        reducer.authority = authority;
-        let members: Vec<_> = reducer
-            .roots
-            .values()
-            .map(|(public, membership_event, acceptance_event, _)| {
-                super::super::channel_account_authority::LegacyAccountMember {
-                    public: public.clone(),
-                    membership_event: *membership_event,
-                    acceptance_event: *acceptance_event,
-                }
-            })
-            .collect();
-        reducer
-            .authority
-            .prepare_legacy_members(members.iter(), true)?;
-        reducer.history = Some(Arc::new(Self {
-            profile,
+        profile
+            .database()
+            .read(|c| Self::capture_on(c, profile.clone(), job, source_job, channel, None))?
+            .restore()
+    }
+
+    pub(super) fn capture_on(
+        c: &Connection,
+        profile: Arc<ProfileStorage>,
+        job: [u8; 16],
+        source_job: [u8; 16],
+        channel: ConversationId,
+        published_revision: Option<i64>,
+    ) -> Result<ProjectionSnapshot, LogError> {
+        let authority = AuthorityHistory::capture_on(
+            c,
+            profile.clone(),
             job,
-            channel,
-            source_revision,
             source_job,
-            append_only_network: false,
-            _query_lease: None,
-        }));
-        Ok((reducer, next))
+            channel,
+            published_revision,
+        )?;
+        let row = c
+            .prepare_cached(LOAD_PROJECTION_SQL)?
+            .query_row(
+                params![job.as_slice(), channel.as_bytes().as_slice()],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, Option<Vec<u8>>>(1)?,
+                        r.get::<_, Vec<u8>>(2)?,
+                    ))
+                },
+            )
+            .optional()?;
+        Ok(ProjectionSnapshot {
+            facts: Self {
+                profile,
+                job,
+                channel,
+                source_revision: authority.source_revision(),
+                source_job,
+                append_only_network: false,
+                _query_lease: None,
+            },
+            authority,
+            row,
+        })
     }
     fn guard_on(&self, c: &Connection) -> Result<(), LogError> {
         if self.append_only_network {

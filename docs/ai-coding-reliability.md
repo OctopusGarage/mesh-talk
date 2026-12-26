@@ -2139,6 +2139,11 @@ on each demand and retain the normal committed-source discovery recovery.
 
 ## R06: Exact authority and stale completions
 
+When a publication names its source revision, validate that exact revision
+while copying bounded dependent rows. Release the guard before reentrant work
+and recheck authority afterward. Test independent loads separately from
+published reads, as in the [channel membership budget](performance-requirements.md#current-channel-membership-reads).
+
 Separate foreground reconciliation from blocking the visible UI. For desktop
 app lock, only use the unobscured path with loaded, matching settings that
 exclude independent background locking. Hold the native read open in the
