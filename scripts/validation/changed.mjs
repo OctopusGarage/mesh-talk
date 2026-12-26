@@ -67,7 +67,7 @@ export function parseOptions(args) {
   };
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
-    if (["--run", "--json", "--checks", "--managed", "--cheap"].includes(arg)) {
+    if (["--run", "--json", "--checks", "--managed", "--cheap", "--brief"].includes(arg)) {
       options[arg.slice(2)] = true;
       continue;
     }
@@ -82,6 +82,8 @@ export function parseOptions(args) {
   }
   if ((options.owners.length || options.browser.length || options.native.length) && !options.reason.trim())
     throw Error("Explicit owners/browser/native evidence requires --reason");
+  if (options.brief && (options.run || options.cheap || options.managed))
+    throw Error("--brief is a read-only preview");
   if (options.cheap) {
     if (options.run || options.managed || options.report) throw Error("--cheap runs static checks directly; do not combine it with --run, --managed or --report");
     options.checks = true;
@@ -276,6 +278,7 @@ export function validateFrontendReport(report, files, directory) {
 export async function executeCheapChecks(plan, options) {
   const selected = phasePlan(plan, "static");
   selected.checks = selected.checks.filter(check => check.kind !== "test");
+  selected.node = [];
   await executePlan(selected, options);
 }
 
@@ -406,6 +409,23 @@ export async function executionFingerprint(root, plan) {
   hash.update(JSON.stringify(await frontendEnvironmentIdentity(root)));
   return hash.digest("hex");
 }
+export function briefPlan(plan) {
+  const references = new Set();
+  const owners = plan.owners.map(({ id, capability }) => {
+    if (!capability) return { id };
+    references.add(capability.guide);
+    for (const item of capability.invariants) references.add(item.reference);
+    return { id, summary: capability.summary };
+  });
+  return {
+    candidateReady: false, source: plan.source, base: plan.base, dirty: plan.dirty,
+    owners, read: [...references], blockers: plan.blockers,
+    selected: { rust: plan.rust.length, frontend: plan.frontend.length, node: plan.node.length,
+      checks: plan.checks?.map(check => check.name) ?? [] },
+    pending: plan.requirements, escalationCount: plan.escalation.length,
+    next: "Read the selected sections and rerun without --brief for full invariants, selectors and escalation.",
+  };
+}
 function printPlan(plan) {
   console.log(
     `Development validation against ${plan.base.slice(0, 12)} (${plan.files.length} changed files)`,
@@ -474,7 +494,8 @@ async function main(args) {
     }, options, invocationStarted);
     throw error;
   }
-  if (options.json) console.log(JSON.stringify(plan, null, 2));
+  if (options.brief) console.log(JSON.stringify(briefPlan(plan), null, 2));
+  else if (options.json) console.log(JSON.stringify(plan, null, 2));
   else printPlan(plan);
   if (plan.blockers.length) {
     if (childProgress) await observeCommands(childProgress, {

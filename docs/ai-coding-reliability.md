@@ -4430,6 +4430,13 @@ without extending the measured deadline or warming away the required cold work.
 
 ### Test deadlines and workload size
 
+When a fixture imitates production package names, identify expensive work by
+its actual build inputs before taking a shared compiler slot. Verify a small
+fixture can finish with all slots occupied while another production package
+still waits. The [retention tests](../scripts/test_build_retention.py) cover
+this distinction and lease release after compiler termination.
+
+
 When a maintenance owner derives its next eligible time from measured SQL cost,
 a paused-clock functional test should advance to the deadline the owner armed.
 Bound the number of polls by fixture size and assert the required work occurred.

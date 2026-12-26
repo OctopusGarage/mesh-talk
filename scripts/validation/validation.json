@@ -416,6 +416,7 @@
         "scripts/validation/contracts.mjs",
         "scripts/pr-platform/rust-packages.mjs",
         "scripts/validation/standards.mjs",
+        "scripts/validation/rust-api.mjs",
         "scripts/diagnostics/validation-standards.test.mjs",
         "scripts/diagnostics/standards-wiring.test.mjs",
         ".github/pull_request_template.md",
@@ -453,6 +454,10 @@
         "summary": "Select affected checks and retain process ownership through completion or verified retirement before releasing validation resources.",
         "guide": "docs/testing-feedback-loop.md#completion-and-retirement-evidence",
         "invariants": [
+          {
+            "name": "Review compiler-resolved Rust re-exports and same-owner variants before adding another public API.",
+            "reference": "docs/architecture/module-boundaries.md#review-compiler-resolved-rust-exports"
+          },
           {
             "name": "Check local checkout installs against the recorded source and executable before replacement. Retain macOS rollback bundles as checked archives without replacing the original build or signed updater payload.",
             "reference": "docs/development/build-retention.md#macos-rollback-copies"
@@ -563,6 +568,20 @@
     },
     {
       "id": "ci-verification",
+      "capability": {
+        "summary": "Identify the current PR attempt and triage observed failures without changing checks.",
+        "guide": "docs/ci-maintenance.md",
+        "invariants": [
+          {
+            "name": "Require a complete exact native fixture result before inferring delivery and exclude raw output from replay reports.",
+            "reference": "docs/testing-feedback-loop.md#replay-a-native-backend-scenario"
+          },
+          {
+            "name": "Discard stale heads and refresh changed attempts. Keep step classifications advisory.",
+            "reference": "docs/testing-feedback-loop.md#continue-independent-work-during-pr-checks"
+          }
+        ]
+      },
       "paths": [
         "_typos.toml",
         "scripts/ai-eval-smoke.sh",
@@ -640,6 +659,7 @@
         "scripts/ci/migrate-required-checks.mjs",
         "scripts/diagnostics/required-checks.test.mjs",
         "scripts/evals/backend-runner.mjs",
+        "scripts/validation/native-scenario.mjs",
         "scripts/evals/resource_benchmark.py",
         "scripts/evals/test_resource_benchmark.py",
         "scripts/diagnostics/backend-eval-report.test.mjs",
@@ -650,6 +670,7 @@
         "scripts/diagnostics/pr-first-failure.test.mjs",
         "scripts/diagnostics/main-first-failure.test.mjs",
         "scripts/ci/timing-report.mjs",
+        "scripts/ci/pr-feedback.mjs",
         "scripts/diagnostics/ci-timing-report.test.mjs",
         "scripts/ci/backend-coverage.test.mjs",
         "scripts/ci/workspace-coverage.sh",
@@ -819,6 +840,16 @@
     },
     {
       "id": "portable-browser-reporting",
+      "capability": {
+        "summary": "Validate portable browser fixtures and their evidence against the declared inventory.",
+        "guide": "docs/testing-feedback-loop.md#browser-integration-evidence",
+        "invariants": [
+          {
+            "name": "Replay one registered path with isolated mock IPC and disclose missing observations.",
+            "reference": "docs/testing-feedback-loop.md#replay-one-browser-scenario"
+          }
+        ]
+      },
       "paths": [
         "frontend/e2e/browser-error-evidence.spec.ts",
         "frontend/e2e/helpers/browser-error-details.ts",
@@ -835,6 +866,7 @@
         "frontend/playwright.config.ts",
         "frontend/playwright.portable.config.ts",
         "scripts/evals/browser-report.mjs",
+        "scripts/validation/scenario.mjs",
         "scripts/evals/portable-runner.mjs",
         "scripts/diagnostics/browser-eval-report.test.mjs",
         "scripts/ci/ui-runner.mjs",

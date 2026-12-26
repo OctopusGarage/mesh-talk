@@ -13,6 +13,21 @@ have an ADR in `docs/adr/`.
 See the [ADR index](adr/README.md) for the small set of decisions promoted to
 long-term records.
 
+## Replay existing fixtures without recording user sessions
+
+[Native backend](testing-feedback-loop.md#replay-a-native-backend-scenario)
+and [browser](testing-feedback-loop.md#replay-one-browser-scenario) runs
+resolve registered test identities in the current checkout. Only bounded
+observations enter comparison reports. Keep acceptance with the owning test
+and its evidence validator. Never interpret a replay file as a command.
+
+## Keep PR observations outside the desktop
+
+The agent host owns [PR notifications and task handoff](testing-feedback-loop.md#continue-independent-work-during-pr-checks).
+Reconcile the event SHA and attempt against GitHub before diagnosis. A timing
+snapshot cannot authorize a retry or merge. This avoids an idle polling loop
+and keeps the existing first-failure workflow as the only automated retry owner.
+
 ## Retry an interrupted Directory page once
 
 A lost v4 session can hide a newly published inventory from a current sibling

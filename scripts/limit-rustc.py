@@ -8,6 +8,24 @@ import sys
 import time
 
 
+def needs_slot(args, manifest):
+    """Synthetic Cargo fixtures reuse product names outside the heavy packages."""
+    if "--crate-name" not in args:
+        return False
+    crate = args[args.index("--crate-name") + 1]
+    if crate not in {"mesh_talk", "mesh_talk_core", "mesh_talk_node"}:
+        return False
+    # Non-Cargo callers and unrecognized checkouts retain the conservative limit.
+    if not manifest or not Path(manifest).is_absolute():
+        return True
+    directory = Path(manifest).resolve()
+    if not (directory / "Cargo.toml").is_file():
+        return True
+    return directory.name in {"mesh-talk-core", "src-tauri"} or (
+        directory.parent.name == "crates" and (directory.parent.parent / "src-tauri").is_dir()
+    )
+
+
 def acquire_slot():
     # All checkouts share stable inodes. Never unlink a lock while waiters exist.
     directory = Path.home() / ".cache/mesh-talk/rustc-slots"
@@ -28,8 +46,6 @@ def acquire_slot():
 
 if __name__ == "__main__":
     compiler, *args = sys.argv[1:]
-    if "--crate-name" in args and args[args.index("--crate-name") + 1] in {
-        "mesh_talk", "mesh_talk_core", "mesh_talk_node",
-    }:
+    if needs_slot(args, os.environ.get("CARGO_MANIFEST_DIR")):
         acquire_slot()
     os.execvp(compiler, [compiler, *args])

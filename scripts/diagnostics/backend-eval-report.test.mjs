@@ -332,3 +332,62 @@ test('pre-aborted ignored archive API admits no preparation output or authority 
   await assert.rejects(runArchivedBackend(join(root,'no-archive'),output,{signal:controller.signal}),error=>error===reason);
   assert.equal(existsSync(output),false);
 });
+
+test("native replay pins the exact fixture, rejects missing evidence and excludes captured content", async () => {
+  const { nativeSelection, runNative } = await import("../validation/native-scenario.mjs");
+  const id = "offline_dm_delivered_via_post_office";
+  assert.throws(() => nativeSelection("--all"), /Unknown native/);
+  const published = [];
+  const capture = record => published.push(structuredClone(record));
+  const report = await runNative(id, capture, async (target, { command, env }) => {
+    assert.equal(target, "post_office_offline");
+    assert.equal(env.MESH_RELAY_IDLE_HOUR_REPORT, undefined);
+    assert.deepEqual(command.slice(-2), ["--exact", id]);
+    assert.ok(command.includes("--ignored"));
+    return { code: 0, ...capturedOutput(suiteOutput([id]), "private content") };
+  });
+  assert.equal(published[0].status, "incomplete");
+  assert.equal(report.runtime.relayStoreReopened, true);
+  assert.doesNotMatch(JSON.stringify(published), /private content/);
+  for (const [result, status] of [
+    [{ code: 0, ...capturedOutput(suiteOutput(["another"])) }, "failed"],
+    [{ code: 0, ...capturedOutput(suiteOutput([id])), outputTruncated: true }, "failed"],
+    [{ code: 0, timedOut: true, failure: "timed out" }, "timed-out"],
+    [{ code: 130, cancelled: true }, "cancelled"],
+    [{ code: 0, cleanupUnverified: true }, "cleanup-unverified"],
+  ]) {
+    const record = await runNative(id, capture, async () => result);
+    assert.equal(record.status, status);
+    assert.equal(record.runtime, null);
+  }
+});
+
+test("linked device progress is bounded, body-free and cannot stand in for completion", async () => {
+  const { runNative } = await import("../validation/native-scenario.mjs");
+  const id = "node::node::tests::linked_device_catches_up_incoming_dm_after_reconnect";
+  const seen = [];
+  const result = await runNative(id, row => seen.push(structuredClone(row)), async (_, { onStderr, command }) => {
+    assert.ok(command.includes("--lib") && !command.includes("--ignored"));
+    onStderr(Buffer.from("linked reconnect phase=setup_"));
+    onStderr(Buffer.from("ready elapsed_ms=12\nlinked reconnect phase=setup_ready elapsed_ms=14\n"));
+    onStderr(Buffer.from("linked reconnect phase=secret elapsed_ms=12\n"));
+    return { code: 1, ...capturedOutput("private body") };
+  });
+  assert.equal(result.status, "failed");
+  assert.equal(seen.length, 3);
+  assert.deepEqual(result.phasesMs, { setup_ready: 12 });
+  assert.equal(result.runtime.exactCasePassed, undefined);
+  assert.doesNotMatch(JSON.stringify(seen), /secret|private body/);
+});
+
+test("stderr observation uses the actual owned child and fails closed on publication error", async () => {
+  const { runCargo } = await import("../evals/backend-runner.mjs");
+  const command = [process.execPath, "-e", "process.stdout.write('out');process.stderr.write('err')"];
+  let observed = "";
+  const env = { ...process.env, MESH_VALIDATION_PROCESS_GROUP_OWNER: "" };
+  const result = await runCargo("fixture", { command, env, onStderr: chunk => { observed += chunk; } });
+  assert.equal(result.code, 0);
+  assert.equal(observed, "err");
+  const failed = await runCargo("fixture", { command, env, onStderr: () => { throw Error("detail"); } });
+  assert.match(failed.failure, /observation failed/);
+});
