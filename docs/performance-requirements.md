@@ -551,6 +551,20 @@ the `receive_discovery_` regressions in the serving module. This bound
 covers discovery only. Measure event-body reads and candidate processing
 separately.
 
+An already published group checks for a dirty row with its current rank.
+Validate the source in that read when clean. When dirty, validate again in
+the deleting transaction. Exercise
+`channel_projection_checkpoint_retires_already_projected_discovery`.
+
+After checking publication and projecting a group, a fresh file turn can
+establish that no work remains with one checked read. Probe the new and
+deferred manifest indexes, retry chains and the account's pending file
+terminal. Skip all three transactions (preview reset, page scheduling and
+batch completion) only when every probe is empty. Do not retain the result
+across turns or bypass a live preview. Check
+`quiet_file_reception_after_drain_preserves_durability_without_writes` and
+`empty_file_turn_rechecks_retry_chains_and_deferred_previews`.
+
 ### Outgoing file preparation
 
 An open multiple-device picker or expanded personal download queries at most

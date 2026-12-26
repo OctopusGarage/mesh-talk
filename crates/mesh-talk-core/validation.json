@@ -4162,6 +4162,7 @@
         "crates/mesh-talk-core/src/bin/mesh-talk-node/reception.rs",
         "crates/mesh-talk-core/src/node/files/reception.rs",
         "crates/mesh-talk-core/src/node/files/channel_receive.rs",
+        "crates/mesh-talk-core/src/node/channel/checkpoint/reception.rs",
         "crates/mesh-talk-core/src/node/channel/checkpoint/file_preview.rs",
         "crates/mesh-talk-core/src/node/serving.rs"
       ],
@@ -4198,6 +4199,10 @@
         "summary": "Isolate private delivery from broad UI wakes and deliver durable reception work through bounded runtime observations, on-demand materialization and fixed consumer acknowledgement without changing read-state ownership.",
         "guide": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets",
         "invariants": [
+          {
+            "name": "A clean published projection skips dirty-row deletion while retaining its exact source check. A drained group file turn performs no SQL writes, including zero-row updates, after checking publication, participant and current projection. New files, deferred previews, retry chains and pending batch terminals still run through their owners.",
+            "reference": "docs/performance-requirements.md#attachment-receive-discovery"
+          },
           {
             "name": "Receipt source identity, first reception provenance and terminal batch metadata commit with transcript processing before existing journal/checkpoint completion; exact installation evidence survives pending-metadata retirement. Authenticated local ingress records atomically with raw admission and transfers to account-fenced transcript children; duplicate, unknown/imported alias and canonical DM relocation paths preserve first-source truth without new polling or payload retention.",
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"

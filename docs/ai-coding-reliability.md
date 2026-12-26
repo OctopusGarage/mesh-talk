@@ -3536,6 +3536,12 @@ The same regression requires 32 reads for 32 ready history validations.
 Release preparation and file locks before taking the log and database guards.
 Repeat validation after each network wait, including successful custody probes.
 
+When a drained turn must be read-only, unchanged row and commit counters
+can miss write attempts. Exercise the settled path with SQLite
+`PRAGMA query_only=ON` on the isolated test connection. Check that deferred
+work and terminal records still resume when present, as in the
+[attachment receive regressions](performance-requirements.md#attachment-receive-discovery).
+
 For paged publication, exercise the next append after cancellation, resume
 and eviction. A continuation cursor may advance correctly while losing
 evidence that all earlier ranks were acknowledged. Count actual custody

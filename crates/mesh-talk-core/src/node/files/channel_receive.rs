@@ -103,6 +103,15 @@ impl Node {
         )? {
             return Ok(false);
         }
+        // Only after the publication barrier, receive owner and projection
+        // checks. Never bypass a live candidate or cache a negative result.
+        if turn.reset
+            && turn.preview.is_none()
+            && turn.legacy_last.is_none()
+            && self.channel_checkpoints.file_reception_idle(channel)?
+        {
+            return Ok(true);
+        }
         let mut budget = ChannelReceiveBudget::default();
         while budget.page() {
             if turn.reset {
@@ -679,10 +688,24 @@ mod tests {
         let commits = database.successful_write_commits();
         let head = fixture.receiver.reception_head().unwrap();
         crate::storage::profile::publication::tests::PARENT_SYNCS.with(|value| value.set(0));
+        // Row counters miss zero-row UPDATE statements and repeated
+        // INSERT OR IGNORE attempts against the scheduling cursor.
+        database
+            .read(|c| {
+                c.execute_batch("PRAGMA query_only=ON")?;
+                Ok(())
+            })
+            .unwrap();
         for _ in 0..3 {
             fixture.process();
             assert!(fixture.receiver.pending_channel_file().is_none());
         }
+        database
+            .read(|c| {
+                c.execute_batch("PRAGMA query_only=OFF")?;
+                Ok(())
+            })
+            .unwrap();
         assert_eq!(fixture.receiver.reception_head().unwrap(), head);
         assert_eq!(
             database
@@ -708,6 +731,59 @@ mod tests {
             "quiet reception must still reject a replaced source barrier"
         );
         std::fs::write(path, barrier).unwrap();
+    }
+
+    #[test]
+    fn empty_file_turn_rechecks_retry_chains_and_deferred_previews() {
+        let mut f = Fixture::new(vec![manifest(1).encode()]);
+        let channel = f.channel;
+        let idle = |f: &Fixture| {
+            f.receiver
+                .channel_checkpoints
+                .file_reception_idle(channel)
+                .unwrap()
+        };
+        assert!(!idle(&f));
+        f.receiver
+            .storage
+            .database()
+            .transaction(|c| {
+                assert_eq!(
+                    c.execute(
+                        "UPDATE channel_pending SET reason=4 WHERE channel=?1 AND event=?2",
+                        rusqlite::params![
+                            channel.as_bytes().as_slice(),
+                            f.events[0].id.as_bytes().as_slice()
+                        ],
+                    )?,
+                    1
+                );
+                Ok(())
+            })
+            .unwrap();
+        assert!(!idle(&f));
+        assert_eq!(f.drain().len(), 1);
+        assert!(idle(&f));
+
+        // An empty chain still needs a fair scheduling turn to retire it.
+        f.receiver
+            .storage
+            .database()
+            .transaction(|c| {
+                c.execute(
+                    "INSERT INTO channel_retry_chains(channel,kind,author,epoch,revision,next_n)
+                 VALUES(?1,?2,'retry',zeroblob(8),1,0)",
+                    rusqlite::params![
+                        channel.as_bytes().as_slice(),
+                        EventKind::FileManifest as i64
+                    ],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(!idle(&f));
+        assert!(f.drain().is_empty());
+        assert!(idle(&f));
     }
 
     #[test]
