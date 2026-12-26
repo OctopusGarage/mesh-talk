@@ -247,9 +247,9 @@ The macOS collector verifies and
 compresses it to ULFO (LZFSE) before checksumming and signing the ZIP. ULFO is
 supported on current macOS versions and avoids legacy ULMO/UDBZ compression
 paths that can fail with `hdiutil` temporary-volume errors. It verifies the
-converted image and keeps it only when smaller. The Intel Mac desktop release uses
+converted image and keeps it only when smaller. The macOS desktop release uses
 Cargo's size optimization (`opt-level = "s"`) for the application and its dependencies
-to keep the compressed image within budget. Before signing, the Intel desktop linker
+to keep the compressed image within budget. Before signing, the desktop linker on both Mac architectures
 hides the Rust v0 generic and nested symbol names (`__RI*` and `__RN*`) so
 their export tables do not inflate the installed binary. It preserves the
 native entry points and C exports. Other desktop targets and the separate

@@ -375,30 +375,32 @@ test("only macOS restricts Tauri to the app bundle before DMG staging", () => {
   assert.ok(image.includes("bash scripts/release/package-app.sh create-dmg"));
 });
 
-test("only the Intel Mac desktop release optimizes for size", (t) => {
+test("both macOS desktop targets optimize for size before signing", (t) => {
   const step = workflow.split(/^      - /m).find(value => value.startsWith("name: Build Tauri app\n"));
-  assert.ok(step?.includes("CARGO_PROFILE_RELEASE_OPT_LEVEL: ${{ matrix.target == 'x86_64-apple-darwin' && 's' || '3' }}"));
+  assert.ok(step?.includes("CARGO_PROFILE_RELEASE_OPT_LEVEL: ${{ matrix.os == 'macos' && 's' || '3' }}"));
   assert.equal(workflow.match(/CARGO_PROFILE_RELEASE_OPT_LEVEL:/g)?.length, 1);
   assert.match(step, /profile\.release\.package\.mesh-talk\.codegen-units=1/);
   assert.doesNotMatch(workflow, /-unexported_symbol/);
   const build = readFileSync(new URL("../../src-tauri/build.rs", import.meta.url), "utf8");
-  assert.match(build, /CARGO_CFG_TARGET_ARCH.*Ok\("x86_64"\)\s*&&.*OPT_LEVEL.*Ok\("s"\)/);
+  assert.match(build, /CARGO_CFG_TARGET_OS.*Ok\("macos"\)\s*\{[^{}]*if std::env::var\("OPT_LEVEL"\).*Ok\("s"\)/);
   assert.ok(build.includes('for prefix in ["__RI", "__RN"]'));
   assert.ok(build.includes("cargo:rustc-link-arg-bin=mesh-talk=-Wl,-unexported_symbol,{prefix}*"));
   if (process.platform !== "darwin") return;
 
-  const root = mkdtempSync(join(tmpdir(), "intel-exports-"));
+  const root = mkdtempSync(join(tmpdir(), "macos-exports-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const source = join(root, "probe.c");
   writeFileSync(source, "void _RIgeneric(void) {} void _RNnested(void) {} void native_api(void) {} int main(void) { _RIgeneric(); _RNnested(); native_api(); }");
-  for (const optimized of [false, true]) {
-    const binary = join(root, optimized ? "optimized" : "baseline");
-    const args = optimized ? ["-Wl,-x", "-Wl,-unexported_symbol,__RI*", "-Wl,-unexported_symbol,__RN*"] : [];
-    execFileSync("clang", ["-arch", "x86_64", ...args, source, "-o", binary]);
-    const symbols = execFileSync("nm", [binary], { encoding: "utf8" });
-    assert.match(symbols, / T _native_api/);
-    assert.match(symbols, / T _main/);
-    for (const name of ["__RIgeneric", "__RNnested"]) assert.equal(symbols.includes(name), !optimized);
+  for (const arch of ["arm64", "x86_64"]) {
+    for (const optimized of [false, true]) {
+      const binary = join(root, arch + (optimized ? "optimized" : "baseline"));
+      const args = optimized ? ["-Wl,-x", "-Wl,-unexported_symbol,__RI*", "-Wl,-unexported_symbol,__RN*"] : [];
+      execFileSync("clang", ["-arch", arch, ...args, source, "-o", binary]);
+      const symbols = execFileSync("nm", [binary], { encoding: "utf8" });
+      assert.match(symbols, / T _native_api/);
+      assert.match(symbols, / T _main/);
+      for (const name of ["__RIgeneric", "__RNnested"]) assert.equal(symbols.includes(name), !optimized);
+    }
   }
 });
 

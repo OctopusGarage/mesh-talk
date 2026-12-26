@@ -14,9 +14,7 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         // Size optimization leaves Rust generic and nested names in the export table.
         // Only the executable can hide them. Dependencies may use an explicit export list.
-        if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64")
-            && std::env::var("OPT_LEVEL").as_deref() == Ok("s")
-        {
+        if std::env::var("OPT_LEVEL").as_deref() == Ok("s") {
             for prefix in ["__RI", "__RN"] {
                 println!("cargo:rustc-link-arg-bin=mesh-talk=-Wl,-unexported_symbol,{prefix}*");
             }
