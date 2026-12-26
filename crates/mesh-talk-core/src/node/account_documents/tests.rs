@@ -2272,15 +2272,19 @@ async fn channel_custody_sibling_scenario(external_online: bool) {
         bob.runtime_work.clone(),
     ];
     let outcome = std::panic::AssertUnwindSafe(Box::pin(async {
+    if !external_online {
+        // Complete the offline cut before either linked host starts dialing.
+        // Neither observer should spend its cold pass on a retired listener.
+        servers[2].take().unwrap().pause().await;
+        for observer in [&a, &sibling] {
+            observer.roster.lock().unwrap().forget(&bob.identity.public());
+            assert!(observer.routing_peer(&bob.user_id()).is_none());
+        }
+    }
     for server in servers.iter_mut().flatten() { server.launch(); }
     a.trace_account_client(&sibling.identity.public(), || {
         "fixture_channel_setup_complete".into()
     });
-    if !external_online {
-        let server = servers[2].take().unwrap();
-        server.pause().await;
-        a.roster.lock().unwrap().forget(&bob.identity.public());
-    }
     let mut custody_hold = external_online.then(|| {
         assert!(
             sibling.routing_peer(&bob.user_id()).is_none(),

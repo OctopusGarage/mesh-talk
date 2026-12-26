@@ -2546,6 +2546,9 @@ original resume page and an active locally selected executor remain protected.
 The replacement page is followed by the owed interrupted page before more sender
 hints; a hint storm cannot repeatedly cancel either turn. Completed initial
 credits do not protect every later page of an unfinished pair.
+For an unpaired interrupted read, local admission deferral preserves its
+resume priority until the next eligible attempt. The existing retry deadline
+still applies. An admitted attempt spends that priority even on remote failure.
 Partial-page and parked-comparison retry deadlines remain in force,
 and policy/identity changes retire stale tokens. Hints confer no read or mutation
 authority; every replacement exchange performs normal session admission.

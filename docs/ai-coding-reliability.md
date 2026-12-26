@@ -4301,7 +4301,10 @@ that padding input is ready; whole-domain digest convergence is a separate
 contract. Before arming A, let B's in-flight Directory and Optional setup pages
 and immediate continuations release their sockets. A gap between pages can
 expose a free slot while the pass still has work queued. Retain strict A setup
-and the later measured A-to-B result and checkpoint ordering. A cross-source
+and the later measured A-to-B result and checkpoint ordering. If the resumed
+read cannot obtain local admission, verify its protected retry and unchanged
+deadline with `interrupted_control_keeps_resume_priority_only_through_local_deferral`.
+A cross-source
 cancellation request can lose to the exact child's successful final poll.
 Preserve its terminal result in either event order and require actual child
 retirement before readiness. Same-source replacement still
@@ -4801,6 +4804,10 @@ within the same existing functional deadline and retain unrelated protocol holds
 through its business assertions. Preserve completed setup evidence for unchanged
 peers and corpus; invalidate it before an actual topology withdrawal, rather than
 discarding a completed comparison after reannouncing the same routes.
+For `channel_custody_never_counts_sender_sibling_as_other_member`, retire the
+initially offline holder and withdraw its route from both linked observers
+before starting their workers. Keep automatic signed absence propagation and
+the real holder relaunch within their existing deadlines.
 Arm both Directory and custody holds before the first route is visible.
 A startup comparison can finish before publication, so installing the custody
 hold at send time can miss the only request. The held-directory custody and

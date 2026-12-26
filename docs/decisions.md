@@ -13,6 +13,13 @@ have an ADR in `docs/adr/`.
 See the [ADR index](adr/README.md) for the small set of decisions promoted to
 long-term records.
 
+## Preserve interrupted Control priority across local deferral
+
+The [Control scheduler](network-design-reference.md#g-linking-and-ongoing-account-synchronization)
+keeps the existing per-peer resume marker with the checkpoint. Dispatch can
+return without obtaining a socket. Retain the marker across local deferral
+only, preserving backoff and the separate paired comparison rules.
+
 ## Allow live channel sends to reach reserved TCP capacity
 
 An ordinary dial can spend the full two-second capacity wait owning the
