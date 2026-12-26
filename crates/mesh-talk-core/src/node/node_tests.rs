@@ -15796,14 +15796,29 @@ async fn account_profile_linked_device_pair_preserves_metadata_and_requires_card
         Some(b"new avatar".to_vec()),
     );
     alice_node.receive_account_profile(&latest).unwrap();
+    let mut changes = bob_node.subscribe_own_account_profile_changes();
     alice_node
         .save_account_profile_if("Alice".into(), "new bio".into(), |commit| commit())
         .await
         .unwrap();
-    let received = bob_node
-        .account_profile(&alice_acct.account_id())
-        .unwrap()
-        .unwrap();
+    // Sender completion does not fence the linked device's profile projection.
+    let received = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let card = bob_node
+                .account_profile(&alice_acct.account_id())
+                .unwrap()
+                .unwrap();
+            if card.revision >= latest.revision {
+                break card;
+            }
+            changes
+                .changed()
+                .await
+                .expect("linked profile store closed");
+        }
+    })
+    .await
+    .expect("linked device did not commit the published profile");
     assert_eq!(received.bio, "new bio");
     assert_eq!(received.avatar, Some(b"new avatar".to_vec()));
     assert_eq!(

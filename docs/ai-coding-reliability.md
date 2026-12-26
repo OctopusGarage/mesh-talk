@@ -3630,6 +3630,12 @@ when its publication ends, even if arrival came first. Exercise cancellation,
 overflow and unrelated recipients in
 `node::channels::fanout_tests::live_channel_relay_`.
 
+For linked profiles, subscribe before sending and check the receiving store
+for the target revision after each wake, within one deadline. A sender's
+best-effort flush cannot prove receiver projection. The [loopback test](../crates/mesh-talk-core/src/node/node_tests.rs)
+`account_profile_linked_device_pair_preserves_metadata_and_requires_card_parent`
+also checks the full signed card and rejects a child without its parent.
+
 When a fixture retires an authenticated probe, distinguish cancellation before
 the first frame byte from a truncated header or payload. Only accept a platform
 abort or reset when the frame reader preserves that distinction. Reject
