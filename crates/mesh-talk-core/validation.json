@@ -1847,6 +1847,7 @@
     {
       "id": "core-channel-account-membership",
       "paths": [
+        "crates/mesh-talk-core/src/channel/model.rs",
         "crates/mesh-talk-core/src/node/privacy_runtime.rs",
         "crates/mesh-talk-core/src/node/group_membership_query_tests.rs",
         "crates/mesh-talk-core/src/node/call.rs",
@@ -1881,6 +1882,7 @@
             "initial_upgrade_after_observed_departure_preserves_legacy_cleanup_provenance",
             "initial_upgrade_whole_cohort_closure_reaches_a_history_free_certified_reference",
             "initial_upgrade_partly_observed_cohort_closure_reaches_a_history_free_reference",
+            "channel::model::tests::recipient_filter_preserves_roster_order_and_account_acceptance",
             "channel::model::tests::account_invites_receive_no_content_keys_until_the_account_accepts",
             "account_authority_arriving_after_probe_restarts_without_legacy_followup_leak",
             "account_authority_negotiates_v4_and_transfers_in_both_directions",
@@ -1949,7 +1951,7 @@
             "reference": "docs/network-design-reference.md#d-group-creation-distribution-and-member-recovery"
           },
           {
-            "name": "Accepted certified siblings inherit membership and owner roles without per-device owner approval, including with the owner offline; pending invitations receive metadata only",
+            "name": "Accepted certified siblings inherit membership and owner roles without per-device owner approval, including with the owner offline. A single pass over the roster preserves recipient order and excludes pending account invitations from content delivery.",
             "reference": "docs/help/topics/channels.md#review-membership"
           },
           {

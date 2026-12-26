@@ -273,8 +273,15 @@ publication and restore fresh authority on the next page or retry. Count
 restores with `binding_transition_page_restores_one_current_projection_per_request`
 and `join_history_retry_without_live_offers_reads_no_historical_bodies`.
 
-Group mailbox discovery resolves exact device key pairs in one shared
-membership pass. With no eligible peers, read no current group states.
+Group mailbox discovery skips the roster entirely without candidate devices.
+Filter exact device key pairs before deriving IDs or copying recipients.
+While iterating the roster, check account acceptance directly in its
+accepted set. Derive at most one ID per matching device and never rescan
+the roster for each member. Preserve order and legacy invitation behavior
+with `recipient_filter_preserves_roster_order_and_account_acceptance`.
+
+Resolve the remaining candidates in one shared membership pass.
+With no eligible peers, read no current group states.
 With one distinct candidate in each of two current groups, restore two
 states even with duplicate announcements. A stale group must not suppress
 proven peers or establish watch coverage. Exercise

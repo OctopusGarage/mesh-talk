@@ -422,10 +422,22 @@ impl ChannelState {
     /// Content recipients, distinct from the roster's visible pending invitations.
     /// Legacy groups retain their original invitation/key-distribution contract.
     pub(crate) fn recipient_members(&self) -> Vec<PublicIdentity> {
+        self.recipient_members_matching(|_| true)
+    }
+
+    /// Narrow the roster by device before deriving IDs or cloning recipients.
+    pub(crate) fn recipient_members_matching(
+        &self,
+        candidate: impl Fn(&PublicIdentity) -> bool,
+    ) -> Vec<PublicIdentity> {
         self.members
             .iter()
             .filter(|member| {
-                self.account_owner.is_none() || self.is_accepted_member(&member.user_id())
+                // The iterator already establishes membership. Calling
+                // is_accepted_member here would scan the roster for each device.
+                candidate(member)
+                    && (self.account_owner.is_none()
+                        || self.accepted_members.contains(&member.user_id()))
             })
             .cloned()
             .collect()
@@ -1050,6 +1062,53 @@ mod tests {
         assert!(
             !state.is_member(&invited.public().user_id()),
             "a removed pending account must disappear from every device roster"
+        );
+    }
+
+    #[test]
+    fn recipient_filter_preserves_roster_order_and_account_acceptance() {
+        let owner = DeviceIdentity::generate();
+        let peer = DeviceIdentity::generate();
+        let invited = DeviceIdentity::generate();
+        let mut state = ChannelState::from_meta(
+            new_channel_id(),
+            meta("group", &[&owner, &peer, &invited], 0),
+        );
+        let own = owner.public();
+        let others = |member: &PublicIdentity| member != &own;
+        state.mark_invited(&invited.user_id());
+        assert_eq!(
+            state.recipient_members_matching(others),
+            vec![peer.public(), invited.public()],
+            "legacy recipients retain roster order, including pending invitations"
+        );
+        state.install_account_projection(
+            "owner".into(),
+            vec![
+                (owner.public(), "owner".into()),
+                (peer.public(), "peer".into()),
+            ],
+            1,
+        );
+        state.install_account_invites(vec![(invited.public(), "invited".into())]);
+        assert_eq!(
+            state.recipient_members_matching(others),
+            vec![peer.public()]
+        );
+        state.accept_invite(&invited.user_id(), EventId::new([7; 32]));
+        assert_eq!(
+            state.recipient_members_matching(others),
+            state
+                .members()
+                .iter()
+                .filter(|m| others(m))
+                .cloned()
+                .collect::<Vec<_>>()
+        );
+        assert!(state.leave_member(&peer.user_id()));
+        assert_eq!(
+            state.recipient_members_matching(others),
+            vec![invited.public()]
         );
     }
 

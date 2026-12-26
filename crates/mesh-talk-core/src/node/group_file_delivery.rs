@@ -812,6 +812,9 @@ impl Node {
                 .filter(|peer| *peer != me)
                 .map(|peer| (peer.ed25519_pub, peer.x25519_pub))
                 .collect();
+            if known_devices.is_empty() {
+                return Ok(Vec::new());
+            }
             let members = {
                 let book = self.channels.lock().expect("channels lock");
                 let mut members = Vec::new();
@@ -819,11 +822,9 @@ impl Node {
                     let Some(state) = book.state(&id) else {
                         continue;
                     };
-                    let candidates = state
-                        .recipient_members()
-                        .into_iter()
-                        .filter(|peer| known_devices.contains(&(peer.ed25519_pub, peer.x25519_pub)))
-                        .collect::<Vec<_>>();
+                    let candidates = state.recipient_members_matching(|peer| {
+                        known_devices.contains(&(peer.ed25519_pub, peer.x25519_pub))
+                    });
                     if candidates.is_empty() {
                         continue;
                     }
