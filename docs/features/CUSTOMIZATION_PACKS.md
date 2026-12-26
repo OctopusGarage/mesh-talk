@@ -500,6 +500,9 @@ Mesh Talk. Application bundles and the system tray keep their bundled icons.
 ### Built-in defaults on macOS
 
 Every macOS source, Stable and Nightly app bundle includes **Classic**, **Glacier**, **Aurora**, **Obsidian**, **Sorbet**, **Pearl** and **Pine** under **Default app icon**.
+
+<img src="../../frontend/src/assets/default-icons/classic.png" width="56" height="56" alt="Classic"> <img src="../../frontend/src/assets/default-icons/glacier.png" width="56" height="56" alt="Glacier"> <img src="../../frontend/src/assets/default-icons/aurora.png" width="56" height="56" alt="Aurora"> <img src="../../frontend/src/assets/default-icons/graphite.png" width="56" height="56" alt="Obsidian"> <img src="../../frontend/src/assets/default-icons/sorbet.png" width="56" height="56" alt="Sorbet"> <img src="../../frontend/src/assets/default-icons/pearl.png" width="56" height="56" alt="Pearl"> <img src="../../frontend/src/assets/default-icons/pine.png" width="56" height="56" alt="Pine">
+
 Each Launchpad tile centers its artwork within 81.25% of the icon canvas.
 The desktop app atomically saves the preset in its existing
 `default-app-icon.json` and posts a distributed notification. The signed

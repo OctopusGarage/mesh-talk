@@ -210,6 +210,18 @@ test("public site builds share the manual and honor a custom project subpath", a
     );
   }
   const html = await readFile(join(out, "index.html"), "utf8");
+  const pwa = await readFile(join(out, "pwa", "index.html"), "utf8");
+  for (const [page, tile] of [
+    [html, "pwa/icon-192.png"],
+    [pwa, "./icon-192.png"],
+  ]) {
+    assert.ok(page.includes(`rel="icon" type="image/png" sizes="192x192" href="${tile}"`));
+    assert.ok(page.includes(`src="${tile}"`));
+  }
+  assert.deepEqual(
+    await readFile(join(out, "pwa", "icon-512.png")),
+    await readFile(new URL("../../src-tauri/icons/icon.png", import.meta.url)),
+  );
   assert.match(html, /rel="alternate" type="text\/markdown" href="index.md"/);
   assert.match(html, /rel="describedby" type="text\/plain" href="llms.txt"/);
   assert.ok(html.includes(`<link rel="canonical" href="${url}"`));

@@ -31,6 +31,9 @@ for (const width of [320, 390, 721, 1280]) {
   }) => {
     await page.setViewportSize({ width, height: 800 });
     await page.goto(site);
+    const brand = page.locator(".nav .brand img");
+    await expect(brand).toBeVisible();
+    await expect(brand).toHaveJSProperty("naturalWidth", 192);
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     await page.locator("#path-networks").click();
     await expect(

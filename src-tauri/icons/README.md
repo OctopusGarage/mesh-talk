@@ -23,6 +23,11 @@ selects its files in [tauri.conf.json](../tauri.conf.json). The
 [tray template](tray-template.png), whose artwork is in
 [tray-template.svg](tray-template.svg).
 
+The [project README](../../README.md) displays the generated [Classic tile](icon.png).
+The website navigation and both site and PWA favicons share the
+[192 px PWA tile](../../site/pwa/icon-192.png). Keep these references on the
+generated assets when refreshing the master.
+
 ## Built-in macOS presets
 
 The [preset SVGs](../macos/default-icons/) use the same ribbon paths,

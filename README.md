@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="src-tauri/icons/128x128.png" width="80" height="80" alt="">
+  <img src="src-tauri/icons/icon.png" width="80" height="80" alt="">
 </p>
 
 <h1 align="center">Mesh-Talk</h1>
