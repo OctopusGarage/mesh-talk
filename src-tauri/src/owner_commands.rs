@@ -5551,13 +5551,32 @@ mod tests {
             )
             .unwrap();
         tauri::async_runtime::block_on(async {
-            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            let ready_by = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+            tokio::time::timeout_at(ready_by, async {
                 while remote.peer_public(&device).is_none() {
                     tokio::task::yield_now().await;
                 }
             })
             .await
-            .unwrap();
+            .expect("sender discovers the receiving device");
+            crate::contact_policy::native_mesh_tests::establish_empty_dm(
+                &remote.handle(),
+                &device,
+                ready_by,
+            )
+            .await;
+            assert!(
+                fixture
+                    .node
+                    .0
+                    .read()
+                    .await
+                    .as_ref()
+                    .unwrap()
+                    .account_history(remote.account_id(), 10)
+                    .unwrap()
+                    .is_empty()
+            );
             remote
                 .handle()
                 .send_to_account(&account, b"real incoming account message", None)
@@ -5579,7 +5598,7 @@ mod tests {
                 }
             })
             .await
-            .unwrap();
+            .expect("receiver records the incoming message after a single send");
         });
         let history = fixture
             .invoke(
@@ -5587,6 +5606,8 @@ mod tests {
                 serde_json::json!({"owner":"alice", "account":remote.account_id(), "limit":10}),
             )
             .unwrap();
+        assert_eq!(history.as_array().unwrap().len(), 1);
+        assert_eq!(history[0]["text"], "real incoming account message");
         assert_eq!(history[0]["from_me"], false);
         let statuses = fixture.invoke("owner_delivery_statuses", serde_json::json!({"owner":"alice", "account":remote.account_id(), "ids":[history[0]["id"]]})).unwrap();
         assert_eq!(statuses, serde_json::json!([]));

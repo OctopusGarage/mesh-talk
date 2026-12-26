@@ -150,7 +150,7 @@ fn announce(sender: &NodeRuntime, receiver_port: u16) {
 
 // A signed route can precede the first authenticated exchange. Reconcile
 // only the empty conversation, within the original discovery budget.
-pub(super) async fn establish_empty_dm(
+pub(crate) async fn establish_empty_dm(
     sender: &std::sync::Arc<mesh_talk_core::node::Node>,
     recipient: &str,
     ready_by: tokio::time::Instant,

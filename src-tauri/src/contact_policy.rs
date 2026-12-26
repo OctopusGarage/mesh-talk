@@ -8,7 +8,7 @@ pub(crate) use expiry::ContactExpiryInputs;
 pub use deletion::*;
 
 #[cfg(test)]
-mod native_mesh_tests;
+pub(crate) mod native_mesh_tests;
 
 #[cfg(test)]
 mod tests {
