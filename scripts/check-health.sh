@@ -158,7 +158,7 @@ if ! scripts/ai-eval-smoke.sh; then
 fi
 
 print_status "success" "Running AI eval harness and diagnostic regression tests..."
-if ! node --test scripts/test-ai-eval.mjs; then
+if ! node --test scripts/test-ai-eval.mjs scripts/evals/product.test.mjs scripts/evals/run.test.mjs; then
     print_status "error" "AI eval harness tests failed."
     exit 1
 fi

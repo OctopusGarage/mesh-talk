@@ -805,6 +805,13 @@
     {
       "id": "evaluation-context-integrity",
       "paths": [
+        ".agents/skills/mesh-talk-evals/SKILL.md",
+        ".github/workflows/ai-eval.yml",
+        ".github/workflows/check-health.yml",
+        ".github/workflows/linux-workspace-consumer.yml",
+        "docs/evals/prompts/recurring-optimization-goals.md",
+        "scripts/evals/run.mjs",
+        "scripts/evals/run.test.mjs",
         "scripts/ai-eval.mjs",
         "docs/evals/README.md",
         "docs/evals/ai-eval-suite.json",
@@ -815,6 +822,15 @@
         "docs/evals/mobile-pwa-ai-eval-suite.json",
         "docs/evals/mobile-pwa-evidence-coverage.json",
         "scripts/evals/validate-pwa-coverage.mjs",
+        "scripts/evals/pwa-runtime.mjs",
+        "scripts/evals/product.mjs",
+        "scripts/evals/product.test.mjs",
+        "docs/evals/product-regression-suite.json",
+        "scripts/validation/pwa-mobile.mjs",
+        "scripts/validation/pwa-shell.mjs",
+        "scripts/e2e-pwa-enrollment.mjs",
+        "scripts/validation/pwa-office-fixture.mjs",
+        "scripts/validation/pwa-native-office-fixture.mjs",
         "docs/evals/person-presence-ai-eval-suite.json",
         "docs/evals/personal-calls-ai-eval-suite.json",
         "docs/evals/protected-messages-ai-eval-suite.json",
@@ -833,7 +849,7 @@
         "docs/evals/public-discovery-live-scenario-suite.json",
         "docs/evals/prompts/public-discovery-review.md"
       ],
-      "node": ["scripts/test-ai-eval.mjs"],
+      "node": ["scripts/test-ai-eval.mjs", "scripts/evals/product.test.mjs", "scripts/evals/run.test.mjs"],
       "escalation": [
         "Check CLI selection, model catalog changes, explicit overrides and sanitized failures with isolated provider fixtures. Context selection integrity checks validate rubric inputs; they do not execute the evaluated capabilities or establish native evidence."
       ]

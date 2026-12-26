@@ -1,12 +1,11 @@
 name: AI Eval
 
-# Deterministic eval-smoke and harness tests run on PRs that touch prompts, agent rules,
-# workflow wiring, or eval assets. The real model-backed eval is semi-automatic: configure
-# AI_EVAL_COMMAND as a repository secret and run this workflow manually, or let the path
-# trigger run it when the secret exists.
+# PR contracts run in Health. Only trusted default-branch runs use the provider.
 on:
   pull_request:
     paths:
+      - ".agents/skills/mesh-talk-evals/SKILL.md"
+      - "scripts/evals/**"
       - "AGENTS.md"
       - ".claude/**"
       - "docs/evals/**"
@@ -14,7 +13,14 @@ on:
       - "scripts/ai-eval-smoke.sh"
       - "scripts/run-real-smoke.sh"
       - ".github/workflows/ai-eval.yml"
+  schedule:
+    - cron: "17 18 * * *"
   workflow_dispatch:
+    inputs:
+      product:
+        description: Run the native and browser matrix with accessibility audits
+        type: boolean
+        default: true
 
 concurrency:
   group: ai-eval-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
@@ -26,7 +32,7 @@ permissions:
 jobs:
   deterministic:
     # Every PR executes these contracts in the shared Health caller.
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name != 'pull_request'
     name: Deterministic eval contracts
     runs-on: ubuntu-latest
     steps:
@@ -37,27 +43,36 @@ jobs:
       - name: Eval smoke
         run: make eval-smoke
       - name: AI eval harness tests
-        run: node --test scripts/test-ai-eval.mjs
+        run: node --test scripts/test-ai-eval.mjs scripts/evals/product.test.mjs scripts/evals/run.test.mjs
 
   real-ai-eval:
     name: Real model-backed AI eval
     needs: [provider-status]
     if: needs.provider-status.outputs.configured == 'true'
     runs-on: ubuntu-latest
-    env:
-      AI_EVAL_COMMAND: ${{ secrets.AI_EVAL_COMMAND }}
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: 22
       - name: Run real AI eval when provider is configured
+        env:
+          AI_EVAL_COMMAND: ${{ secrets.AI_EVAL_COMMAND }}
         run: make ai-eval
+      - name: Check blind synthetic controls independently
+        if: ${{ !cancelled() }}
+        env:
+          AI_EVAL_COMMAND: ${{ secrets.AI_EVAL_COMMAND }}
+        run: |
+          mkdir -p target/ai-eval
+          node scripts/evals/product.mjs calibrate target/ai-eval/controls.json
       - name: Upload AI eval report
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: ai-eval-report
+          retention-days: 14
           path: target/ai-eval/
           if-no-files-found: error
 
@@ -70,12 +85,93 @@ jobs:
       - name: Disclose whether real model evaluation can run
         id: provider
         env:
-          AI_EVAL_COMMAND: ${{ secrets.AI_EVAL_COMMAND }}
+          AI_EVAL_COMMAND: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && secrets.AI_EVAL_COMMAND || '' }}
         run: |
           if [ -n "${AI_EVAL_COMMAND:-}" ]; then
             echo 'configured=true' >> "$GITHUB_OUTPUT"
             echo 'Real-model provider configured; evaluation verdict comes from the separate job.' >> "$GITHUB_STEP_SUMMARY"
           else
             echo 'configured=false' >> "$GITHUB_OUTPUT"
-            echo 'Real-model evaluation NOT RUN: provider unavailable. Deterministic contracts are not model-backed eval evidence.' >> "$GITHUB_STEP_SUMMARY"
+            echo 'Real-model evaluation NOT RUN: the provider is unavailable or this ref is outside trusted runs. Deterministic contracts are not model-backed eval evidence.' >> "$GITHUB_STEP_SUMMARY"
           fi
+
+  product:
+    name: Product regression evidence
+    needs: deterministic
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.product)
+    runs-on: ubuntu-latest
+    timeout-minutes: 95
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: product-eval
+          save-if: ${{ github.event_name == 'schedule' }}
+      - name: Prepare the synthetic offices, browsers and test binaries
+        run: |
+          npm ci --prefix frontend
+          npm ci --prefix tools/help
+          npm ci --prefix services/public-post-office
+          npm run setup:wasm --prefix packages/web-protocol
+          npm run build --prefix services/public-post-office
+          frontend/node_modules/.bin/playwright install --with-deps chromium webkit
+          cargo build --locked -p mesh-talk-core --bin mesh-talk-node --features fast-test-kdf
+          cargo test --locked -p mesh-talk-core --lib --no-run
+      - name: Find a recent successful scheduled main run
+        id: previous
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ai-eval.yml/runs?branch=main&event=schedule&status=success&per_page=10" > "$RUNNER_TEMP/runs.json"
+          jq -r --arg repo "$GITHUB_REPOSITORY" --argjson current "$GITHUB_RUN_ID" '
+            [.workflow_runs[] | select(.id < $current and .event == "schedule" and
+              .head_branch == "main" and .head_repository.full_name == $repo and
+              .conclusion == "success" and (.created_at | fromdateiso8601) > (now - 12 * 86400))]
+            | max_by(.id) | select(. != null)
+            | "run=\(.id)\nsha=\(.head_sha)"' "$RUNNER_TEMP/runs.json" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v8
+        if: steps.previous.outputs.run != ''
+        with:
+          name: product-eval
+          run-id: ${{ steps.previous.outputs.run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/previous-product
+      - name: Evaluate both browsers and native probes
+        env:
+          EVAL_SOURCE_SHA: ${{ github.sha }}
+          EVAL_BASE_SHA: ${{ steps.previous.outputs.sha }}
+          PWA_TEST_OFFICE_BUNDLE: "1"
+        run: |
+          args=()
+          if [[ -n "$EVAL_BASE_SHA" ]]; then args+=(--baseline "$RUNNER_TEMP/previous-product"); fi
+          node scripts/evals/run.mjs --out "$RUNNER_TEMP/product" --capture "${args[@]}"
+      - name: Show executed checks and gaps
+        if: always()
+        run: |
+          if [[ -f "$RUNNER_TEMP/product/summary.md" ]]; then
+            cat "$RUNNER_TEMP/product/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'No complete product summary was produced.' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+      - name: Preserve structured evidence without raw logs or screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: product-eval
+          overwrite: true
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/product/*.json
+            ${{ runner.temp }}/product/*.jsonl
+            ${{ runner.temp }}/product/summary.md

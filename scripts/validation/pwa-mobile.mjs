@@ -1,3 +1,4 @@
+import { checkRuntime } from "../evals/pwa-runtime.mjs";
 import {
   chromium,
   devices,
@@ -6,7 +7,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const site =
+const defaultSite =
   process.env.PWA_TEST_SITE ||
   fileURLToPath(new URL("../../tmp/site/", import.meta.url));
 
@@ -15,6 +16,7 @@ async function install(
   model,
   origin = "https://example.org",
   legacy = false,
+  site = defaultSite,
 ) {
   const page = await browser.newPage(devices[model]);
   page.setDefaultTimeout(6000);
@@ -130,6 +132,82 @@ export async function startOfficeAuthenticator() {
   }
 }
 
+// Isolate simulated provider changes and WebAuthn from the enrolled account.
+export async function checkMobileControls(browser, site) {
+  const { page, ready } = await install(browser, "iPhone 13", "https://example.org", false, site);
+  try {
+    await checkRuntime("MT-PWA-031", "browser_runtime", () => checkAppLock(page, ready));
+    await checkRuntime("MT-PWA-030", "browser_runtime", () => checkProviderSwitch(page));
+  } finally {
+    await page.close();
+  }
+}
+
+async function checkAppLock(page, ready) {
+  const read = (value) =>
+    page.evaluate(
+      async (value) =>
+        (await import("./outbox.js")).localPreference("sample", value),
+      value,
+    );
+  await read("original");
+  const ciphertext = () =>
+    page.evaluate(async () => {
+      const { openDatabase } = await import("./device.js");
+      const { result } = await import("./message-storage.js");
+      const db = await openDatabase();
+      try {
+        const row = await result(
+          db.transaction("identity").objectStore("identity").get("sample"),
+        );
+        return [...new Uint8Array(row.encrypted)];
+      } finally {
+        db.close();
+      }
+    });
+  const original = await ciphertext();
+  const change = async () => {
+    await page.evaluate(() => document.querySelector("#app-lock").click());
+    await page.locator("#privacy-action").waitFor();
+    console.log(await page.locator("#privacy-action").textContent());
+    await page.locator("#privacy-action").click();
+  };
+  await change();
+
+  await page
+    .locator("#privacy-action")
+    .filter({ hasText: "Unlock" })
+    .waitFor();
+  await assert.rejects(read(), /Locked/);
+  // Exercise cancellation without mutating the virtual authenticator's
+  // persistent verification state.
+  await page.evaluate(() => {
+    navigator.credentials.get = async () => {
+      delete navigator.credentials.get;
+      throw new DOMException("Cancelled", "NotAllowedError");
+    };
+  });
+  await page.locator("#privacy-action").click();
+  await page.waitForFunction(
+    () => document.querySelector("#privacy-status").textContent.length > 0,
+  );
+  await assert.rejects(read(), /Locked/);
+  await page.locator("#privacy-action").click();
+  await ready();
+  assert.equal(await read(), "original");
+  assert.deepEqual(await ciphertext(), original);
+  await read("updated");
+  const updated = await ciphertext();
+  await change();
+  await ready();
+  assert.equal(await read(), "updated");
+  assert.deepEqual(await ciphertext(), updated);
+  console.log(
+    "Passkey rotation, lock, unlock, protected write and removal passed",
+  );
+  return { read, change };
+}
+
 export async function checkMobile(request, { push = true } = {}) {
   const browser = await chromium.launch();
   try {
@@ -148,67 +226,7 @@ export async function checkMobile(request, { push = true } = {}) {
       "iPhone 13",
     );
     const phone = await identity(page);
-    const read = (value) =>
-      page.evaluate(
-        async (value) =>
-          (await import("./outbox.js")).localPreference("sample", value),
-        value,
-      );
-    await read("original");
-    const ciphertext = () =>
-      page.evaluate(async () => {
-        const { openDatabase } = await import("./device.js");
-        const { result } = await import("./message-storage.js");
-        const db = await openDatabase();
-        try {
-          const row = await result(
-            db.transaction("identity").objectStore("identity").get("sample"),
-          );
-          return [...new Uint8Array(row.encrypted)];
-        } finally {
-          db.close();
-        }
-      });
-    const original = await ciphertext();
-    const change = async () => {
-      await page.evaluate(() => document.querySelector("#app-lock").click());
-      await page.locator("#privacy-action").waitFor();
-      console.log(await page.locator("#privacy-action").textContent());
-      await page.locator("#privacy-action").click();
-    };
-    await change();
-
-    await page
-      .locator("#privacy-action")
-      .filter({ hasText: "Unlock" })
-      .waitFor();
-    await assert.rejects(read(), /Locked/);
-    // Exercise cancellation without mutating the virtual authenticator's
-    // persistent verification state.
-    await page.evaluate(() => {
-      navigator.credentials.get = async () => {
-        delete navigator.credentials.get;
-        throw new DOMException("Cancelled", "NotAllowedError");
-      };
-    });
-    await page.locator("#privacy-action").click();
-    await page.waitForFunction(
-      () => document.querySelector("#privacy-status").textContent.length > 0,
-    );
-    await assert.rejects(read(), /Locked/);
-    await page.locator("#privacy-action").click();
-    await ready();
-    assert.equal(await read(), "original");
-    assert.deepEqual(await ciphertext(), original);
-    await read("updated");
-    const updated = await ciphertext();
-    await change();
-    await ready();
-    assert.equal(await read(), "updated");
-    assert.deepEqual(await ciphertext(), updated);
-    console.log(
-      "Passkey rotation, lock, unlock, protected write and removal passed",
-    );
+    const { read, change } = await checkAppLock(page, ready);
     const run = async (op, params = {}, actor = page, expected = 200) => {
       const info = await request({ op, ...params });
       assert.ok(info.challenge);
