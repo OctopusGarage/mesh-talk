@@ -910,6 +910,7 @@
             "paired_control_new_publication_reuses_completed_background_without_dropping_partial_foreground",
             "paired_control_recycles_parked_completed_background_only_for_genuine_followup",
             "queued_setup_retires_wake_replacement_before_arming_the_natural_hold",
+            "queued_setup_waits_for_inflight_pages_and_immediate_continuations_only",
             "queued_setup_accepts_retired_completion_racing_cross_source_cancel_intent",
             "queued_padding_requires_current_consumed_input_and_retired_terminal_comparison",
             "queued_setup_wake_requires_exact_receiver_commit_and_preserves_duplicate_boundary",
@@ -1228,6 +1229,7 @@
             "group_repair_yields_to_ordinary_waiters_and_live_priority_expires",
             "repeated_local_pressure_backs_off_until_progress_or_route_change",
             "node::node::tests::group_relay_progresses_",
+            "node::channels::fanout_tests::live_channel_fanout_outwaits_ordinary_admission_without_taking_tcp",
             "node::node::tests::two_nodes_exchange_a_channel_message_over_loopback_tcp",
             "node::session_pool::tests::background_saturation_preserves_send_mail_and_inbound_until_socket_drop",
             "node::node::tests::offline_dm_delivered_via_post_office_over_loopback",
@@ -1261,6 +1263,10 @@
         "summary": "Share exact-event group-copy observations between certified sender-account devices without inventing external-member delivery.",
         "guide": "docs/help/topics/channels.md#understand-message-copy-status",
         "invariants": [
+          {
+            "name": "Immediate direct channel fanout uses RouteProgress within the existing peer deadline. A queued dial holds no TCP permits and background custody repair retains ordinary backpressure.",
+            "reference": "docs/network-design-reference.md#session-reuse-contract"
+          },
           {
             "name": "The nonphysical History fixture permits one directed receiver pull after a signed absence and exact History row are visible but the report is missing. Within eight seconds require the same signed report and verified zero without ciphertext or physical enrollment. An unresolved positive remains unknown.",
             "reference": "docs/help/topics/channels.md#understand-message-copy-status"

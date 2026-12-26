@@ -4437,6 +4437,10 @@ contention before its own deadline and preserve verified progress. Bounded
 delivery exchanges explicitly select RouteProgress admission: at most the exact
 route's adaptive authentication deadline plus the two-second outbound TCP
 capacity wait, while their enclosing dial/control deadlines remain authoritative.
+Immediate direct channel fanout uses this budget inside its 15-second peer
+turn. An ordinary dial can own the same endpoint for the entire TCP capacity
+wait before the live sender can request its reserved slot. Background channel
+repair retains ordinary backpressure. Both paths still check for reuse first.
 This policy is separate from priority and does not apply to unrelated account,
 background or interactive consumers. Generic TCP capacity admission retains its
 two-second wait; the actual handshake retains its adaptive route deadline.

@@ -13,6 +13,13 @@ have an ADR in `docs/adr/`.
 See the [ADR index](adr/README.md) for the small set of decisions promoted to
 long-term records.
 
+## Allow live channel sends to reach reserved TCP capacity
+
+An ordinary dial can spend the full two-second capacity wait owning the
+endpoint. Use the existing [delivery admission budget](network-design-reference.md#session-reuse-contract)
+for direct live channel fanout so it can follow that owner. Keep the peer
+deadline, reservations and background repair policy unchanged.
+
 ## Replay existing fixtures without recording user sessions
 
 [Native backend](testing-feedback-loop.md#replay-a-native-backend-scenario)

@@ -441,6 +441,10 @@ receiver retained the exact signed membership and key events and projected
 the owner before clearing the sender's pool. Hold shared TCP
 permits on both sides through the first content notification so that the
 five-second check still exercises reserved send and inbound capacity.
+Exercise the earlier authentication queue separately. Hold the exact endpoint
+through the ordinary admission deadline and verify that only the live fanout
+keeps waiting, without taking TCP permits. Cancel it and verify fresh admission
+in the [fanout tests](../crates/mesh-talk-core/src/node/channels.rs).
 The sender-restart control closes work admission, joins producers, clears pooled
 sessions and drains admitted reception work before reopening the profile. A
 recipient receipt certifies delivery while that cleanup may still own its lease.
@@ -4294,10 +4298,13 @@ padding check requires exact current metadata, consumed operation input, a real
 successful terminal Control page, its exact child lifetime retirement and no
 outstanding pair debt. Other owners can change the global Control digest after
 that padding input is ready; whole-domain digest convergence is a separate
-contract. Retain strict A setup and the later measured A-to-B result/checkpoint
-ordering. A cross-source cancellation request can lose to the exact child's
-successful final poll; preserve its terminal result in either event order, but
-require actual child retirement before readiness. Same-source replacement still
+contract. Before arming A, let B's in-flight Directory and Optional setup pages
+and immediate continuations release their sockets. A gap between pages can
+expose a free slot while the pass still has work queued. Retain strict A setup
+and the later measured A-to-B result and checkpoint ordering. A cross-source
+cancellation request can lose to the exact child's successful final poll.
+Preserve its terminal result in either event order and require actual child
+retirement before readiness. Same-source replacement still
 owes its paired comparison. Partial, pending, failed, actually aborted, wrong-task,
 stale/unconsumed input and live-child/pair controls must reject bootstrap readiness.
 A reference self-control requester must consume the executor's signed role input
