@@ -4,6 +4,12 @@ This directory contains maintained evaluation inputs, not generated reports or
 historical implementation reviews. Keep output under ignored `target/ai-eval/`
 or `tmp/`; put current guidance in its owning document.
 
+Use [product regressions](#product-regressions) for executable checks,
+failure triage, judge controls and release comparisons.
+Run `node scripts/ai-eval.mjs --list-suites` offline to list source suite paths,
+the default selection and case IDs. Choose a specialist suite explicitly with
+`--suite`. Add `--list` to preview its cases without contacting a model.
+
 Use the [recurring optimization goals](prompts/recurring-optimization-goals.md) to investigate desktop app and post-office performance, review ownership and API boundaries between Mesh Talk and Mesh Foundation, audit documentation accuracy and usability, review [test strategy and coverage](prompts/recurring-optimization-goals.md#test-strategy-and-coverage), or run a [desktop UI and UX polish cycle](prompts/recurring-optimization-goals.md#desktop-ui-and-ux-polish). The [installer download size goal](prompts/recurring-optimization-goals.md#installer-download-size) covers all six desktop targets and their release artifacts.
 
 Use the [idle load and spikes goal](prompts/recurring-optimization-goals.md#idle-load-and-spikes) to check whether a passing average hides recurring bursts, trace their causes and verify recovery after a send or reconnect.
@@ -98,6 +104,45 @@ cases. It separates source review, browser runtime, backend runtime, screenshot
 review, human review and native-device evidence. A source-model score never
 upgrades a runtime or native status. Keep it aligned with the suite by running
 `node scripts/evals/validate-pwa-coverage.mjs`.
+
+In the registry, `available` identifies a review input or runner. A `planned`
+runtime check names a candidate script. A `mapped` check also describes a
+specific assertion to inspect. `unmapped` means the link is still unknown,
+and `not_applicable` records why that layer is outside the case. Human review
+remains `required` and physical device evidence remains `missing` in this
+inventory. The validator checks metadata and script paths only. Record
+execution, assertion outcomes and skipped conditions in the run artifacts.
+
+For example, MT-PWA-018 checks reconnect and MT-PWA-027 checks cache repair.
+For MT-PWA-021 and MT-PWA-022, enable both `PWA_TEST_OFFICE=1` and
+`PWA_TEST_NATIVE_OFFICE=1` in the enrollment scenario. Check the recipient
+observation separately from the custody confirmation.
+
+To collect assertion results, set `PWA_RUNTIME_REPORT` to a new file in
+an existing directory for each enrollment run. For example, after building
+the enrollment prerequisites, run
+
+```bash
+mkdir -p target/ai-eval
+PWA_RUNTIME_REPORT=target/ai-eval/enrollment.json \
+  PWA_TEST_OFFICE=1 PWA_TEST_NATIVE_OFFICE=1 node scripts/e2e-pwa-enrollment.mjs
+```
+
+The JSON records the Git revision and dirty flag, engine, effective office
+flags, settings digest and one state per case and runtime layer. Backend
+observations include synthetic gateway request counts, office responses
+and recipient process output. See each registry assertion for the scope.
+MT-PWA-030 and MT-PWA-031 use a separate Chromium context with simulated
+provider APIs and a virtual authenticator. WebKit skips those two checks. Only a wrapped assertion can produce `passed` or `failed`.
+A disabled fixture yields `skipped`. An enabled assertion never reached
+yields `not_run`. Other layers retain their registry states. The run outcome
+`completed` covers only enabled mapped checks. A normal return with a missed
+check yields `incomplete`. An enrollment or cleanup error yields `failed`
+even if all recorded assertions passed. Inspect both the process exit and
+the report. Discard empty or malformed files after interruption. Existing
+files are never reused. Keep screenshots, model verdicts and device reviews
+separate.
+
 Use a fresh `PWA_EVAL_DIR` per browser, synthetic accounts, and both office
 fixtures. The capture helper checks horizontal overflow and 44 CSS pixel
 control targets and masks sensitive fields. Run the configured model on the
@@ -144,6 +189,87 @@ and source judgments do not prove native OS menu interaction or focus behavior.
 ```bash
 node scripts/ai-eval.mjs --suite docs/evals/tray-menu-ai-eval-suite.json --report target/ai-eval/tray-menu-report.json
 ```
+
+## Product regressions
+
+The [failure library](product-regression-suite.json) links each known failure
+mode to one PWA assertion or an exact Rust test. Its contrasting observations
+are synthetic controls. They do not estimate how often users experience a bug.
+
+### Run and compare
+
+Use the enrollment setup above with a freshly built node, protocol bindings,
+the frontend Playwright installation, help and public office dependencies.
+Run from the repository root. Use only synthetic accounts. Keep each run in
+its own ignored directory. The example uses test-only KDF parameters.
+
+```bash
+cargo build --locked -p mesh-talk-core --bin mesh-talk-node --features fast-test-kdf
+npm run build:protocol --prefix services/public-post-office
+mkdir -p tmp/evals
+PWA_TEST_OFFICE=1 PWA_TEST_NATIVE_OFFICE=1 PWA_RUNTIME_REPORT=tmp/evals/base.json node scripts/e2e-pwa-enrollment.mjs
+node scripts/evals/product.mjs review tmp/evals/base.json
+cargo test --locked -p mesh-talk-core --lib --no-run
+node scripts/evals/product.mjs native
+```
+
+Rebuild on the candidate and repeat with a fresh `tmp/evals/candidate.json`.
+Run `node scripts/evals/product.mjs compare tmp/evals/base.json tmp/evals/candidate.json`.
+Repeat separately with `PWA_TEST_BROWSER_CHANNEL=webkit`. Compare only runs
+with matching engines, platforms, enrollment settings, capture options and
+registry. Re-run both sides under one harness if the contract changes.
+Use clean, distinct source commits and matching toolchains for release
+comparisons. Dirty runs and same-revision repeats are diagnostic only.
+The source stamp identifies the checkout, not the identity of an externally
+supplied node executable. Record that provenance separately.
+
+A regression moves from passed to failed. A recovery moves from failed to
+passed. Lost evidence and newly observed checks are reported separately.
+Review the candidate outcome as well. An early failure may leave every
+later check unexecuted. A failed cleanup can invalidate an otherwise green
+run. Review and comparison exit 1 for an unsuccessful candidate and 2 for
+invalid input. The native command checks linked profiles, history retention
+and resumed file bytes through Cargo. It requires every selected test to
+pass by name and validates the libtest summary. The separate `--no-run`
+step keeps a cold build outside the backend runner's 20-minute deadline.
+Only the subsequent `native` command records regression results.
+
+### Add a failure
+
+1. Reduce a confirmed observation to a synthetic reproduction. Record the
+   triggering state, action and observable failure. Keep raw messages, device
+   secrets and execution logs out of version control.
+2. Reproduce it in the owning fixture and add an assertion that fails before
+   the fix. Link the probe in the coverage registry or name its exact Rust test.
+3. Add a stable failure ID, the acceptance criterion and contrasting controls
+   with unique opaque IDs. Run `node --test scripts/test-ai-eval.mjs scripts/evals/product.test.mjs`
+   and replay the owning scenario. A missing regression ID in a failed
+   review identifies a check that still needs triage.
+
+### Check the judge
+
+```bash
+node scripts/evals/product.mjs blind > tmp/evals/review-input.json
+node scripts/evals/product.mjs calibrate tmp/evals/controls.json
+node scripts/evals/product.mjs score tmp/evals/controls.json tmp/evals/labels.json
+```
+
+The first command exports criteria and observations without the expected
+answers. For the optional third command, have a reviewer label this blind set
+independently. Save an object containing the same `digest` and a `verdicts`
+array with one `{"id":"R01","pass":true}`-shaped entry per observation. Both
+classes must be present. The tool checks the digest and label completeness.
+It cannot verify who supplied the labels. The `score` command reuses the
+saved decisions offline, so a model rerun cannot change the comparison.
+
+Calibration invokes the configured evaluator once from a temporary directory.
+Use absolute paths in a custom `AI_EVAL_COMMAND`. Only blind observations and
+criteria enter the prompt. False accepts are divided by reference failures,
+false rejects by reference passes. A mismatch exits 1. Incomplete responses
+and provider failures exit 2. Use a new output path per run. Synthetic
+agreement checks this narrow decision task only. Assess source-review accuracy
+separately on independently labeled, held-out examples before relying on it
+for release decisions.
 
 ## English blog review
 

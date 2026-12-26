@@ -19,12 +19,14 @@
         "runner": "scripts/ai-eval.mjs"
       },
       "browser_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+        "status": "mapped",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs",
+        "assertion": "Enrollment shows a verified recipient without manual identifier fields."
       },
       "backend_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+        "status": "mapped",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs",
+        "assertion": "Two independently enrolled phones share the account and verified recipient, with distinct device IDs."
       },
       "screenshot_review": {
         "status": "available",
@@ -51,12 +53,13 @@
         "runner": "scripts/ai-eval.mjs"
       },
       "browser_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+        "status": "mapped",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs",
+        "assertion": "A tab change retains the previous search. Clearing an empty search restores the contact."
       },
       "backend_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+        "status": "not_applicable",
+        "reason": "The mapped check observes local browser behavior only."
       },
       "screenshot_review": {
         "status": "available",
@@ -87,12 +90,13 @@
         "runner": "scripts/ai-eval.mjs"
       },
       "browser_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+        "status": "mapped",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs",
+        "assertion": "Older and newer select distinct results and a missing term displays None."
       },
       "backend_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+        "status": "not_applicable",
+        "reason": "The mapped check observes local browser behavior only."
       },
       "screenshot_review": {
         "status": "available",
@@ -120,12 +124,13 @@
         "runner": "scripts/ai-eval.mjs"
       },
       "browser_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+        "status": "mapped",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs",
+        "assertion": "After a clipboard denial, the fallback selects exactly the incoming message."
       },
       "backend_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+        "status": "not_applicable",
+        "reason": "The mapped check observes local browser behavior only."
       },
       "screenshot_review": {
         "status": "available",
@@ -152,12 +157,13 @@
         "runner": "scripts/ai-eval.mjs"
       },
       "browser_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+        "status": "mapped",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs",
+        "assertion": "An oversized send preserves the draft and quoted message."
       },
       "backend_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+        "status": "not_applicable",
+        "reason": "The mapped check observes local browser behavior only."
       },
       "screenshot_review": {
         "status": "available",
@@ -184,12 +190,13 @@
         "runner": "scripts/ai-eval.mjs"
       },
       "browser_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+        "status": "mapped",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs",
+        "assertion": "Reload restores the earlier reading position with a visible jump to latest."
       },
       "backend_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+        "status": "not_applicable",
+        "reason": "The mapped check observes local browser behavior only."
       },
       "screenshot_review": {
         "status": "available",
@@ -216,12 +223,13 @@
         "runner": "scripts/ai-eval.mjs"
       },
       "browser_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+        "status": "mapped",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs",
+        "assertion": "The active same-account route is connected without a redundant connect action."
       },
       "backend_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+        "status": "not_applicable",
+        "reason": "The mapped check observes local browser behavior only."
       },
       "screenshot_review": {
         "status": "available",
@@ -247,12 +255,13 @@
         "runner": "scripts/ai-eval.mjs"
       },
       "browser_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+        "status": "mapped",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs",
+        "assertion": "The Chinese chat title fits its container and pairing stays hidden."
       },
       "backend_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+        "status": "not_applicable",
+        "reason": "The mapped check observes local browser behavior only."
       },
       "screenshot_review": {
         "status": "available",
@@ -279,12 +288,13 @@
         "runner": "scripts/ai-eval.mjs"
       },
       "browser_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+        "status": "mapped",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs",
+        "assertion": "Blocked IndexedDB, Web Locks and Web Crypto each disable pairing and explain the missing capability."
       },
       "backend_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+        "status": "not_applicable",
+        "reason": "The mapped check observes local browser behavior only."
       },
       "screenshot_review": {
         "status": "available",
@@ -312,12 +322,13 @@
         "runner": "scripts/ai-eval.mjs"
       },
       "browser_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+        "status": "mapped",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs",
+        "assertion": "Cancel restores focus, denied camera permission offers retry and missing hardware can be dismissed."
       },
       "backend_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+        "status": "not_applicable",
+        "reason": "The mapped check observes local browser behavior only."
       },
       "screenshot_review": {
         "status": "available",
@@ -344,12 +355,14 @@
         "runner": "scripts/ai-eval.mjs"
       },
       "browser_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+        "status": "mapped",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs",
+        "assertion": "Manual pairing reports an unreachable desktop."
       },
       "backend_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+        "status": "mapped",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs",
+        "assertion": "The HTTPS fixture observes no enrollment during the simulated outage."
       },
       "screenshot_review": {
         "status": "available",
@@ -376,12 +389,13 @@
         "runner": "scripts/ai-eval.mjs"
       },
       "browser_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+        "status": "mapped",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs",
+        "assertion": "Confirmation displays the expected fingerprint and gateway without retaining the invitation in the URL or field."
       },
       "backend_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+        "status": "not_applicable",
+        "reason": "The mapped check observes local browser behavior only."
       },
       "screenshot_review": {
         "status": "available",
@@ -408,12 +422,14 @@
         "runner": "scripts/ai-eval.mjs"
       },
       "browser_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+        "status": "mapped",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs",
+        "assertion": "Expired managed setup requests a new code and hides the pairing button."
       },
       "backend_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+        "status": "mapped",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs",
+        "assertion": "The expired code causes neither a LAN request nor a new enrollment at the fixture."
       },
       "screenshot_review": {
         "status": "available",
@@ -440,12 +456,14 @@
         "runner": "scripts/ai-eval.mjs"
       },
       "browser_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+        "status": "mapped",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs",
+        "assertion": "The UI distinguishes an explicit 200 and 429 from certificate errors."
       },
       "backend_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+        "status": "mapped",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs",
+        "assertion": "Neither the malformed HTTP 200 nor HTTP 429 produces an enrollment request."
       },
       "screenshot_review": {
         "status": "available",
@@ -472,12 +490,14 @@
         "runner": "scripts/ai-eval.mjs"
       },
       "browser_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+        "status": "mapped",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs",
+        "assertion": "Distinguish an empty directory from rejected office, gateway, truncated and modified profile responses. Each rejection displays its error with no selectable contact."
       },
       "backend_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+        "status": "mapped",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs",
+        "assertion": "Replaying the original directory request returns HTTP 403."
       },
       "screenshot_review": {
         "status": "available",
@@ -504,12 +524,13 @@
         "runner": "scripts/ai-eval.mjs"
       },
       "browser_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+        "status": "mapped",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs",
+        "assertion": "The greeting populates the composer without sending a message."
       },
       "backend_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+        "status": "not_applicable",
+        "reason": "The mapped check observes local browser behavior only."
       },
       "screenshot_review": {
         "status": "available",
@@ -535,12 +556,13 @@
         "runner": "scripts/ai-eval.mjs"
       },
       "browser_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+        "status": "mapped",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs",
+        "assertion": "A draft survives recovery and a stale writer cannot erase a newer revision."
       },
       "backend_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+        "status": "not_applicable",
+        "reason": "The mapped check observes local browser behavior only."
       },
       "screenshot_review": {
         "status": "available",
@@ -567,12 +589,14 @@
         "runner": "scripts/ai-eval.mjs"
       },
       "browser_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+        "status": "mapped",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs",
+        "assertion": "After reconnect, the pending queue empties and the unsent draft survives."
       },
       "backend_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+        "status": "mapped",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs",
+        "assertion": "The recipient observes the reconnect message exactly once after relaunch."
       },
       "screenshot_review": {
         "status": "available",
@@ -598,12 +622,16 @@
         "runner": "scripts/ai-eval.mjs"
       },
       "browser_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+        "status": "mapped",
+        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs",
+        "assertion": "Partial office setup identifies the failed host and retains the automatic computer route.",
+        "requires": "office"
       },
       "backend_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+        "status": "mapped",
+        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs",
+        "assertion": "An unapproved mailbox returns 403 on every challenge and shows an access denial.",
+        "requires": "office"
       },
       "screenshot_review": {
         "status": "available",
@@ -631,12 +659,14 @@
         "runner": "scripts/ai-eval.mjs"
       },
       "browser_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+        "status": "mapped",
+        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs",
+        "assertion": "Closing grant details clears the displayed grant.",
+        "requires": "office"
       },
       "backend_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+        "status": "not_applicable",
+        "reason": "The mapped check observes local browser behavior only."
       },
       "screenshot_review": {
         "status": "available",
@@ -664,12 +694,16 @@
         "runner": "scripts/ai-eval.mjs"
       },
       "browser_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+        "status": "mapped",
+        "evidence_owner": "scripts/validation/pwa-native-office-fixture.mjs",
+        "assertion": "After failover and reload, the current node returns to the same-account PC.",
+        "requires": "native_office"
       },
       "backend_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+        "status": "mapped",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs",
+        "assertion": "The recipient observes Return via paired computer exactly once after the route change.",
+        "requires": "native_office"
       },
       "screenshot_review": {
         "status": "available",
@@ -699,12 +733,16 @@
         "runner": "scripts/ai-eval.mjs"
       },
       "browser_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+        "status": "mapped",
+        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs",
+        "assertion": "Manual retrieval reports check completion and deposit separately confirms custody of one message.",
+        "requires": "office"
       },
       "backend_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+        "status": "mapped",
+        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs",
+        "assertion": "With a lost history response, the first two uploads carry identical ciphertext across reload.",
+        "requires": "native_office"
       },
       "screenshot_review": {
         "status": "available",
@@ -731,12 +769,14 @@
         "runner": "scripts/ai-eval.mjs"
       },
       "browser_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+        "status": "mapped",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs",
+        "assertion": "A changed gateway identity blocks manual relinking before enrollment."
       },
       "backend_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+        "status": "mapped",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs",
+        "assertion": "After the desktop acknowledges revocation, a contact refresh visibly reports HTTP 403."
       },
       "screenshot_review": {
         "status": "available",
@@ -763,12 +803,13 @@
         "runner": "scripts/ai-eval.mjs"
       },
       "browser_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+        "status": "mapped",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs",
+        "assertion": "Back closes route details and restores focus to the forwarding control."
       },
       "backend_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+        "status": "not_applicable",
+        "reason": "The mapped check observes local browser behavior only."
       },
       "screenshot_review": {
         "status": "available",
@@ -797,12 +838,13 @@
         "runner": "scripts/ai-eval.mjs"
       },
       "browser_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+        "status": "mapped",
+        "evidence_owner": "scripts/validation/pwa-shell.mjs",
+        "assertion": "Installed landscape at enlarged scale preserves input selection and fits the width."
       },
       "backend_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+        "status": "not_applicable",
+        "reason": "The mapped check observes local browser behavior only."
       },
       "screenshot_review": {
         "status": "available",
@@ -831,12 +873,13 @@
         "runner": "scripts/ai-eval.mjs"
       },
       "browser_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+        "status": "mapped",
+        "evidence_owner": "scripts/validation/pwa-shell.mjs",
+        "assertion": "The standalone share and copy actions expose only the public home address."
       },
       "backend_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+        "status": "not_applicable",
+        "reason": "The mapped check observes local browser behavior only."
       },
       "screenshot_review": {
         "status": "available",
@@ -864,12 +907,13 @@
         "runner": "scripts/ai-eval.mjs"
       },
       "browser_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+        "status": "mapped",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs",
+        "assertion": "Repair rejects stale CSS without caching it, then reports offline readiness and caches the icon after recovery."
       },
       "backend_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+        "status": "not_applicable",
+        "reason": "The assertion concerns local service worker cache repair."
       },
       "screenshot_review": {
         "status": "available",
@@ -897,12 +941,13 @@
         "runner": "scripts/ai-eval.mjs"
       },
       "browser_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+        "status": "mapped",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs",
+        "assertion": "Unread filtering hides the draft, search temporarily reveals it and clearing restores the filter."
       },
       "backend_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+        "status": "not_applicable",
+        "reason": "The mapped check observes local browser behavior only."
       },
       "screenshot_review": {
         "status": "available",
@@ -931,12 +976,13 @@
         "runner": "scripts/ai-eval.mjs"
       },
       "browser_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+        "status": "mapped",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs",
+        "assertion": "Compact route details open with no active animation under reduced motion."
       },
       "backend_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+        "status": "not_applicable",
+        "reason": "The mapped check observes local browser behavior only."
       },
       "screenshot_review": {
         "status": "available",
@@ -965,12 +1011,14 @@
         "runner": "scripts/ai-eval.mjs"
       },
       "browser_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+        "status": "mapped",
+        "evidence_owner": "scripts/validation/pwa-mobile.mjs",
+        "assertion": "Switching alert providers handles cancellation, unavailable APIs, changed selection, failure and retry.",
+        "requires": "chromium"
       },
       "backend_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+        "status": "not_applicable",
+        "reason": "The mapped check observes local browser behavior only."
       },
       "screenshot_review": {
         "status": "available",
@@ -996,12 +1044,14 @@
         "runner": "scripts/ai-eval.mjs"
       },
       "browser_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+        "status": "mapped",
+        "evidence_owner": "scripts/validation/pwa-mobile.mjs",
+        "assertion": "Cancelled unlock stays locked, successful unlock preserves the stored value and removal preserves the update.",
+        "requires": "chromium"
       },
       "backend_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+        "status": "not_applicable",
+        "reason": "The mapped check observes local browser behavior only."
       },
       "screenshot_review": {
         "status": "available",
@@ -1028,12 +1078,13 @@
         "runner": "scripts/ai-eval.mjs"
       },
       "browser_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs"
+        "status": "mapped",
+        "evidence_owner": "scripts/e2e-pwa-enrollment.mjs",
+        "assertion": "Vertical, reversed and cancelled gestures leave the quote hidden. A completed swipe opens it and focuses the editor."
       },
       "backend_runtime": {
-        "status": "planned",
-        "evidence_owner": "scripts/validation/pwa-office-fixture.mjs"
+        "status": "not_applicable",
+        "reason": "The mapped check observes local browser behavior only."
       },
       "screenshot_review": {
         "status": "available",

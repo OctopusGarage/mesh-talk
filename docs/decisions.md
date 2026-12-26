@@ -1052,6 +1052,14 @@ account. Use the newest stable CLI on PATH and its preferred visible model.
 Keep explicit provider commands authoritative and require one in CI. See the
 [evaluation workflow](evals/README.md#evaluation-workflow-and-limits).
 
+## Keep evaluation evidence scoped to the observed assertion
+
+Record each executed browser and backend check independently. Compare
+matching run profiles and track missing observations separately from product
+failures. Synthetic judge controls cannot establish user impact or device
+acceptance. Keep run evidence outside the maintained
+[product regression suite](evals/README.md#product-regressions).
+
 ## Keep asynchronous collections in a stable dialog frame
 
 Choose the responsive frame at the trigger and reuse it for slow module loads
