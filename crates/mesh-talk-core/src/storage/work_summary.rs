@@ -109,6 +109,8 @@ pub(crate) enum DbOwner {
     Maintenance,
     Account,
     Profile,
+    FileReceive,
+    GroupFile,
     Expiry,
 }
 const OWNER_NAMES: [&str; DbOwner::Expiry as usize + 1] = [
@@ -125,6 +127,8 @@ const OWNER_NAMES: [&str; DbOwner::Expiry as usize + 1] = [
     "maintenance",
     "account",
     "profile",
+    "file_receive",
+    "group_file",
     "expiry",
 ];
 
@@ -1223,6 +1227,8 @@ mod tests {
             (DbOwner::Target, "target"),
             (DbOwner::Sweep, "sweep"),
             (DbOwner::Retry, "retry"),
+            (DbOwner::FileReceive, "file_receive"),
+            (DbOwner::GroupFile, "group_file"),
         ] {
             DbOwner::Recovery.run(|| {
                 owner.run(|| assert_eq!(OWNER_NAMES[DbOwner::current() as usize], name));

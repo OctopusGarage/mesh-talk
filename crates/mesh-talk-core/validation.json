@@ -1098,6 +1098,8 @@
       "paths": [
         "crates/mesh-talk-core/src/node/account_documents/sync.rs",
         "crates/mesh-talk-core/src/node/account_documents/inventory.rs",
+        "crates/mesh-talk-core/src/node/channel_account_maintenance.rs",
+        "crates/mesh-talk-core/src/eventlog/repository/selection/metadata.rs",
         "crates/mesh-talk-core/src/node/node.rs",
         "crates/mesh-talk-core/src/node/account_sync.rs",
         "crates/mesh-talk-core/src/node/account_sync/availability.rs",
@@ -1119,6 +1121,9 @@
             "node::account_group::tests::owner_targets::legacy_owner_transfers_to_a_deterministic_accepted_target_device",
             "node::account_sync::",
             "node::channel_account_maintenance::tests::scheduling_input_waits_for_history_without_blocking_its_reactor",
+            "idle_projection_revisions_skip_unchanged_sql_and_follow_append_and_retirement",
+            "source_notifications_exclude_reads_rollbacks_and_derived_work",
+            "deferred_channel_is_not_acknowledged_by_another_channels_success",
             "node::channels::fanout_tests::account_maintenance_coalesces_backlog_and_retains_inflight_changes",
             "node::channels::fanout_tests::account_maintenance_paces_followup_without_sliding_under_churn",
             "node::channel_account_maintenance::tests::unchanged_channel_maintenance_does_not_rehydrate_projection_or_distributions",
@@ -1140,6 +1145,10 @@
         "summary": "Share exact-ID descriptive group inventory across certified account devices without fabricating group authority.",
         "guide": "docs/help/topics/channels.md#groups-across-your-devices",
         "invariants": [
+          {
+            "name": "An early account maintenance notification can reuse committed revision numbers only on an unchanged leased source. Recheck live inputs on every wake and observe storage for due work and completion.",
+            "reference": "docs/performance-requirements.md#account-channel-invalidations"
+          },
           {
             "name": "Control, Directory and Optional pages deferred before exchange by local admission retry once after 250 ms. Consecutive deferrals retain the page and digest with five-second backoff until capacity returns. An Optional control or custody pre-reply close gets one separate retry before capability cooldown.",
             "reference": "docs/network-design-reference.md#person-presence-contract"
@@ -3920,7 +3929,7 @@
         "guide": "docs/network-design-reference.md#ordinary-file-custody",
         "invariants": [
           {
-            "name": "Group file discovery checks publication and ownership once per page of up to 16 recipients of one manifest. Mailbox discovery checks distinct candidate devices in a shared membership pass and leaves unresolved authority pending. Admission preserves exact device bindings and ordered errors. Each upload rechecks live consent.",
+            "name": "Group file discovery resolves up to 16 authored headers by exact ID in transcript order and falls back to point reads on a batch error. It checks publication and ownership once per page of up to 16 recipients of one manifest. Mailbox discovery checks distinct candidate devices in a shared membership pass and leaves unresolved authority pending. Admission preserves exact device bindings and ordered errors. Each upload rechecks live consent.",
             "reference": "docs/network-design-reference.md#ordinary-file-custody"
           },
           {

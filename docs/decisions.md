@@ -319,6 +319,11 @@ independent of this filter. See [ordinary file custody](network-design-reference
 
 ## Share the consent publication check during group file discovery
 
+Walk authored manifest IDs in transcript order. Resolve up to 16 event
+headers together and match by exact ID, since the repository can return
+an unordered subset. On batch failure resume point reads in order. Drop
+the remaining hints whenever admission stops.
+
 Group file discovery checks the durable consent source once per bounded
 recipient page of one manifest. Keep signed decisions and errors specific to
 each device. A discovery result may enqueue work but cannot authorize a
@@ -2051,6 +2056,14 @@ A receiver may lease the ready outgoing index of its own live selection
 when that subset covers all selected IDs and there are no staged invitations.
 Keep the receiver checkpoint token independent. Never infer export permission
 from a receiver index or matching counts across different selections.
+
+## Keep early account maintenance notifications out of SQLite
+
+Use the existing repository revision pair for scheduling before a pending
+deadline when the leased writer confirms the same source epoch. Even a
+cached SQL result previously required a connection callback. Keep the live
+in-memory inputs, scheduled observation and completion checks independent.
+See [account channel invalidations](performance-requirements.md#account-channel-invalidations).
 
 ## Check network deadlines before resuming a suspended turn
 

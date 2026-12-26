@@ -1934,6 +1934,109 @@ fn unrelated_file_row(index: u64) -> super::super::received_log::ReceivedEntry {
 }
 
 #[tokio::test]
+async fn group_file_sparse_repair_batches_authored_headers_in_transcript_order() {
+    use crate::storage::database::observations::READ_GUARDS;
+    let fixture = queued_fixture().await;
+    let node = &fixture.node;
+    let refill = || {
+        let before = READ_GUARDS.get();
+        node.refill_group_file_delivery().unwrap();
+        READ_GUARDS.get() - before
+    };
+    refill();
+    node.group_file_delivery.scan.lock().unwrap().repair_after = None;
+    let baseline = refill();
+    let mut row = unrelated_file_row(0);
+    row.from = node.user_id();
+    row.plaintext = node
+        .received_files
+        .lock()
+        .unwrap()
+        .entry(fixture.manifest)
+        .unwrap()
+        .unwrap()
+        .plaintext;
+    let jobs = node.group_file_delivery.jobs.lock().unwrap().len();
+    for index in 1..=32 {
+        row.event_id = unrelated_file_row(index).event_id;
+        node.received_files
+            .lock()
+            .unwrap()
+            .record_durable(&row)
+            .unwrap();
+    }
+    // Missing retained headers cannot supply the group of a neighboring row.
+    assert_eq!(refill(), baseline + 2, "two extra batches of 16 headers");
+    assert_eq!(node.group_file_delivery.jobs.lock().unwrap().len(), jobs);
+    assert!(
+        node.group_file_delivery
+            .scan
+            .lock()
+            .unwrap()
+            .repair_after
+            .is_some()
+    );
+}
+
+#[tokio::test]
+async fn group_file_repair_keeps_prefix_before_retiring_header() {
+    let fixture = queued_fixture().await;
+    let node = &fixture.node;
+    let mut row = unrelated_file_row(219);
+    row.from = node.user_id();
+    row.plaintext = node
+        .received_files
+        .lock()
+        .unwrap()
+        .entry(fixture.manifest)
+        .unwrap()
+        .unwrap()
+        .plaintext;
+    let other = ConversationId::new([198; 32]);
+    let event = Event::new(
+        &node.identity,
+        other,
+        1,
+        vec![],
+        1,
+        0,
+        EventKind::Message,
+        vec![1],
+    );
+    row.event_id = event.id;
+    {
+        let mut log = node.log.lock().unwrap();
+        log.append_durable(event).unwrap();
+        log.repository().unwrap().begin_retirement(&other).unwrap();
+    }
+    node.received_files
+        .lock()
+        .unwrap()
+        .record_durable(&row)
+        .unwrap();
+    let page = node
+        .received_files
+        .lock()
+        .unwrap()
+        .authored_manifest_page(
+            &node.user_id(),
+            None,
+            super::super::transcript_repository::TranscriptPageLimit::default(),
+        )
+        .unwrap();
+    assert_eq!(page.rows.len(), 2);
+    assert_eq!(page.rows[0].1, fixture.manifest);
+    assert_eq!(page.rows[1].1, row.event_id);
+    assert!(matches!(
+        node.refill_group_file_delivery(),
+        Err(LogError::ConversationRetiring)
+    ));
+    let scan = node.group_file_delivery.scan.lock().unwrap();
+    assert_eq!(scan.cursor, Some(page.rows[0].0));
+    assert!(scan.repair_after.is_none());
+}
+
+#[tokio::test]
 async fn group_file_refill_failure_preserves_scan_and_attempts_independent_jobs() {
     let fixture = queued_fixture().await;
     let node = &fixture.node;

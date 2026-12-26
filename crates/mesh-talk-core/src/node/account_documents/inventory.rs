@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 enum ProjectionScope {
     Display,
     AccountChannelMaintenance,
+    AccountChannelWake,
     FileAuthority,
     ChannelCustody,
 }
@@ -532,6 +533,13 @@ impl Node {
             .await
     }
 
+    pub(in crate::node) async fn observe_account_channel_wake_revision(
+        self: &std::sync::Arc<Self>,
+    ) -> Result<[u8; 32], LogError> {
+        self.observe_projection_scope(ProjectionScope::AccountChannelWake)
+            .await
+    }
+
     pub(in crate::node) async fn observe_channel_custody_revision(
         self: &std::sync::Arc<Self>,
     ) -> Result<[u8; 32], LogError> {
@@ -583,9 +591,15 @@ impl Node {
             let repository = log.repository()?;
             if matches!(
                 scope,
-                ProjectionScope::Display | ProjectionScope::AccountChannelMaintenance
+                ProjectionScope::Display
+                    | ProjectionScope::AccountChannelMaintenance
+                    | ProjectionScope::AccountChannelWake
             ) {
-                let (source, destructive) = repository.projection_revisions()?;
+                let (source, destructive) = if scope == ProjectionScope::AccountChannelWake {
+                    repository.projection_revisions_for_wake()?
+                } else {
+                    repository.projection_revisions()?
+                };
                 (Some(source), None, destructive)
             } else {
                 let (source, destructive, mut controls) =
@@ -636,7 +650,9 @@ impl Node {
                 .group_file_delivery
                 .document_revision
                 .load(Ordering::Acquire),
-            ProjectionScope::AccountChannelMaintenance | ProjectionScope::ChannelCustody => self
+            ProjectionScope::AccountChannelMaintenance
+            | ProjectionScope::AccountChannelWake
+            | ProjectionScope::ChannelCustody => self
                 .channel_custody_document_revision
                 .load(Ordering::Acquire),
         };
@@ -1225,6 +1241,51 @@ mod metadata_digest_tests {
     use super::*;
     use crate::identity::account::Account;
     use std::sync::atomic::Ordering;
+
+    #[test]
+    fn account_maintenance_wakes_skip_storage_but_observe_live_changes() {
+        use crate::storage::database::observations::READ_GUARDS;
+        let dir = tempfile::tempdir().unwrap();
+        let account = Account::generate();
+        let remote = DeviceIdentity::generate();
+        let proof = Announce::new_with_account(&remote, &account, "Peer", 47475);
+        let (node, _, _) = crate::node::test_support::node_with_files(
+            dir.path(),
+            DeviceIdentity::generate(),
+            account,
+            &proof,
+        );
+        let fresh = || {
+            node.group_projection_work_revision(ProjectionScope::AccountChannelMaintenance)
+                .unwrap()
+        };
+        let wake = || {
+            node.group_projection_work_revision(ProjectionScope::AccountChannelWake)
+                .unwrap()
+        };
+        let initial = fresh();
+        let before = READ_GUARDS.get();
+        for _ in 0..64 {
+            assert_eq!(wake(), initial);
+        }
+        assert_eq!(
+            READ_GUARDS.get() - before,
+            0,
+            "unchanged early wakes touched storage"
+        );
+        node.privacy
+            .projection_revision
+            .fetch_add(1, Ordering::SeqCst);
+        let changed = wake();
+        assert_ne!(changed, initial);
+        assert_eq!(READ_GUARDS.get(), before);
+        assert_eq!(fresh(), changed);
+        assert_eq!(
+            READ_GUARDS.get() - before,
+            1,
+            "a due turn must still verify storage"
+        );
+    }
 
     #[test]
     fn metadata_digest_warm_projection_keeps_policy_privacy_and_document_inputs_live() {

@@ -3269,6 +3269,10 @@ Each observed guard contributes once to a fixed `db_*` owner bucket.
 targeted member pulls, `sweep` broad member repair, `retry` failed member
 repair, `recovery` remaining local channel work, `account` account history
 and wake loops, `profile` publication and compaction, and `expiry` expiry work.
+`file_receive` covers the participant file receive and media recovery loop.
+`group_file` covers its separate group attachment discovery and retry loop.
+Both previously contributed to `other`. File work initiated by a mailbox
+drain, incoming session or another caller keeps that initiator's label.
 The innermost instrumented future owns the operation. Tracked runtime children
 capture the owner when wrapped, including blocking work. Unscoped operations
 and work spawned without propagation fall under `other`. Owner totals include

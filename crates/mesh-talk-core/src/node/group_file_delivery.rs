@@ -1000,8 +1000,30 @@ impl Node {
                 super::transcript_repository::TranscriptPageLimit::default(),
             )?
         };
-        for (ordinal, manifest, file) in page.rows {
-            let (error, cooling) = match self.queue_group_file_delivery_progress(file, manifest) {
+        // Fetch only the next bounded set of scheduling hints. A failed
+        // batch falls back to point reads in transcript order so a later
+        // retired channel cannot strand the prefix. Never retain hints
+        // across a full queue, suspension or the next repair turn.
+        let candidates = page.rows.chunks(16).flat_map(|batch| {
+            let headers = if batch.len() > 1 {
+                let ids = batch.iter().map(|row| row.1).collect::<Vec<_>>();
+                self.log
+                    .lock()
+                    .expect("log lock")
+                    .repository()
+                    .and_then(|repository| repository.headers_by_id(&ids))
+                    .ok()
+            } else {
+                None
+            };
+            batch.iter().map(move |&(ordinal, manifest, file)| {
+                let result =
+                    self.queue_group_file_delivery_progress(file, manifest, headers.as_deref());
+                (ordinal, result)
+            })
+        });
+        for (ordinal, progress) in candidates {
+            let (error, cooling) = match progress {
                 Ok(GroupFileQueueProgress::Complete) => (None, None),
                 Ok(GroupFileQueueProgress::Preparing) => (Some(LogError::StaleCursor), None),
                 Ok(GroupFileQueueProgress::Cooling(at)) => (Some(LogError::StaleCursor), Some(at)),
@@ -1089,7 +1111,7 @@ impl Node {
         file: ConversationId,
         manifest: EventId,
     ) -> Result<(), LogError> {
-        match self.queue_group_file_delivery_progress(file, manifest)? {
+        match self.queue_group_file_delivery_progress(file, manifest, None)? {
             GroupFileQueueProgress::Complete => Ok(()),
             GroupFileQueueProgress::Preparing | GroupFileQueueProgress::Cooling(_) => {
                 Err(LogError::StaleCursor)
@@ -1101,26 +1123,30 @@ impl Node {
         &self,
         file: ConversationId,
         manifest: EventId,
+        headers: Option<&[crate::eventlog::repository::EventHeader]>,
     ) -> Result<GroupFileQueueProgress, LogError> {
-        let channel = {
+        let metadata = if let Some(headers) = headers {
+            headers
+                .iter()
+                .find(|h| h.id == manifest)
+                .map(|h| (h.kind, h.author, h.conversation))
+        } else {
             let log = self.log.lock().expect("log lock");
-            let metadata = match log.repository() {
+            match log.repository() {
                 Ok(repository) => repository
                     .header(&manifest)?
                     .map(|h| (h.kind, h.author, h.conversation)),
                 Err(_) => log
                     .get(&manifest)?
                     .map(|e| (e.kind, e.author, e.conversation_id)),
-            };
-            match metadata {
-                Some((EventKind::FileManifest, author, channel))
-                    if author.ed25519_pub() == &self.identity.public().ed25519_pub =>
-                {
-                    channel
-                }
-                _ => return Ok(GroupFileQueueProgress::Complete),
             }
         };
+        let Some((EventKind::FileManifest, author, channel)) = metadata else {
+            return Ok(GroupFileQueueProgress::Complete);
+        };
+        if author.ed25519_pub() != &self.identity.public().ed25519_pub {
+            return Ok(GroupFileQueueProgress::Complete);
+        }
         let members = {
             let book = self.channels.lock().expect("channels lock");
             let Some(state) = book.state(&channel) else {

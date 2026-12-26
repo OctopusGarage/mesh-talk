@@ -1509,6 +1509,12 @@ requires unchanged evidence after reads, TEMP work, zero-row MAIN updates, inval
 fence. The real control exchange above injects TEMP work and a no-op MAIN update
 between unchanged rounds.
 
+When coalescing notifications, measure connection callbacks separately
+from statement steps. An unchanged statement count can hide callbacks
+that still contend for the writer. Limit any source-only hint to the
+scheduling decision. Test a changed source, busy owner and a fresh due
+observation as in [account channel invalidations](performance-requirements.md#account-channel-invalidations).
+
 Concurrency limits do not suppress duplicate retries across independent producers.
 Keep actual failed-endpoint pacing at the shared authentication owner, scoped to
 the full device binding and recovery generations; never cool untried routes or
@@ -1891,7 +1897,12 @@ Within one operation, traverse a shared bounded source once rather than
 reconstructing its SQL iterator for every candidate peer. Retain only the
 already-bounded candidate metadata; do not collect historical scopes or turn
 advisory selection into a grant. Keep fallible pages, current membership and
-replica checks, and final exchange authority. The [file recovery regressions](../crates/mesh-talk-core/src/node/serving.rs)
+replica checks, and final exchange authority. Match unordered metadata by
+exact key, including holes. A failed batch must preserve the original error
+order and resumable prefix. Exercise this at the discovery boundary in
+`group_file_sparse_repair_batches_authored_headers_in_transcript_order`
+and `group_file_repair_keeps_prefix_before_retiring_header`.
+The [file recovery regressions](../crates/mesh-talk-core/src/node/serving.rs)
 count real offer/scope queries across multiple peers and retain direct fallback,
 read failure recovery, replica opt-out, membership removal and source rotation.
 

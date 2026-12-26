@@ -808,7 +808,7 @@ window. Add no task, timer, SQL statement or thread identifier. Exercise
 `slow_hold_keeps_one_operation_together_and_resets` and compare collection
 cost separately from wall time on a loaded host.
 
-Group display and account maintenance read the source and raw destructive
+Group display and full account maintenance observations read the source and raw destructive
 revisions in one snapshot. Each repository can retain one pair under the
 existing committed MAIN version and source epoch. Unknown evidence or a busy
 slot falls back to SQL. This scheduling hint does not replace policy, roster,
@@ -1622,6 +1622,15 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    An identical local publication still checks its durable bytes
    and repairs a missing or unreadable payload. For sticker proofs,
    compare the indexed chunk count with the manifest before opening chunk bodies.
+   At startup, after file changes and on five-minute recovery, group file
+   discovery looks up authored headers in batches of at most 16 within the
+   existing transcript page. Do not fetch bodies for this step. Missing IDs
+   cannot borrow another row's header. On error use ordered point reads.
+   Stop at the first incomplete admission and discard unused results.
+   In `group_file_sparse_repair_batches_authored_headers_in_transcript_order`,
+   32 additional missing headers cost two additional database reads.
+   Keep the same quiet deadline and test reactivation with
+   `group_file_quiet_discovery_reopens_for_semantics_and_exact_request`.
    During one group attachment admission pass, read the signed decision once per
    candidate and verify the retained file source once per manifest. Skip queued
    recipients. For up to 16 recipients of one manifest, check the publication
@@ -2557,6 +2566,18 @@ change. These counts exclude manifest lookup and all subsequent receive
 policy checks. Neither path schedules work at startup or after demand ends.
 
 ### Account channel invalidations
+
+Before an existing retry or refresh deadline, notification handling may
+reuse the repository's last committed source and destructive revisions.
+Copy the pair before trying the leased writer's in-memory epoch check.
+Do not wait on the hint lock or call SQLite on a hit. A changed source,
+busy writer, fault or missing hint takes the ordinary observation path.
+Recompute policy, roster, device, document and capability inputs as before.
+The hint cannot grant authority or acknowledge a cycle. Due work, explicit
+drivers and completion still check MAIN. No additional cache, wake or timer
+is needed. `account_maintenance_wakes_skip_storage_but_observe_live_changes`
+requires zero database read callbacks for 64 unchanged warm notifications
+and one for the next full observation.
 
 Use one initial scheduling observation for a burst of already queued
 invalidations. Keep the retry deadline for incomplete work. No per-channel

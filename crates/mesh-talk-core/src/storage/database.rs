@@ -555,6 +555,13 @@ impl EncryptedDatabase {
         self.source_epoch.load(Ordering::Acquire)
     }
 
+    /// Only for coalescing an early notification on this leased owner.
+    /// Check the writer fence without waiting or calling SQLite. A regular
+    /// turn still observes MAIN, including changes outside the source tables.
+    pub(crate) fn unchanged_source_for_wake(&self, observed: CommittedSource) -> bool {
+        self.with_source_epoch(observed.epoch, || ()).is_some()
+    }
+
     /// Order a bounded, storage-free handoff against source commits. A busy,
     /// retired or changed owner must retry rather than publish an old snapshot.
     pub(crate) fn with_source_epoch<T>(
@@ -1544,6 +1551,7 @@ mod tests {
         let db = selection_fixture(&root);
         let mut changes = db.subscribe_source_changes();
         let before = db.source_epoch();
+        let committed = db.read(|c| db.committed_source_on(c)).unwrap().unwrap();
         db.read(|c| Ok(c.query_row("SELECT count(*) FROM messages", [], |r| r.get::<_, i64>(0))?))
             .unwrap();
         db.transaction(|_| Ok(())).unwrap();
@@ -1562,12 +1570,15 @@ mod tests {
         .unwrap();
         assert!(!changes.has_changed().unwrap());
         assert_eq!(db.with_source_epoch(before, || "current"), Some("current"));
+        assert!(db.unchanged_source_for_wake(committed));
         db.transaction(|tx| {
             tx.execute("INSERT INTO messages VALUES ('committed')", [])?;
             assert_eq!(db.with_source_epoch(before, || "stale"), None);
+            assert!(!db.unchanged_source_for_wake(committed));
             Ok(())
         })
         .unwrap();
+        assert!(!db.unchanged_source_for_wake(committed));
         assert_eq!(db.with_source_epoch(before, || "stale"), None);
         assert_eq!(
             db.with_source_epoch(db.source_epoch(), || "current"),
@@ -1575,12 +1586,17 @@ mod tests {
         );
         assert!(changes.has_changed().unwrap());
         let _ = *changes.borrow_and_update();
+        let committed = db.read(|c| db.committed_source_on(c)).unwrap().unwrap();
         db.read(|c| {
             c.execute("UPDATE messages SET body='read closure write'", [])?;
             Ok(())
         })
         .unwrap();
         assert!(changes.has_changed().unwrap());
+        assert!(!db.unchanged_source_for_wake(committed));
+        let committed = db.read(|c| db.committed_source_on(c)).unwrap().unwrap();
+        db.faulted.store(true, Ordering::Release);
+        assert!(!db.unchanged_source_for_wake(committed));
     }
 
     #[test]

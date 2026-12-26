@@ -503,11 +503,14 @@ impl PreparedParticipant {
             let node = Arc::clone(&node);
             tasks.push(tokio::spawn(node.run_bridge_directory()));
         }
-        tasks.push(tokio::spawn(Arc::clone(&node).run_file_receive_recovery()));
+        use crate::storage::work_summary::DbOwner;
+        tasks.push(tokio::spawn(
+            DbOwner::FileReceive.scope(Arc::clone(&node).run_file_receive_recovery()),
+        ));
 
         {
             let node = Arc::clone(&node);
-            tasks.push(tokio::spawn(async move {
+            tasks.push(tokio::spawn(DbOwner::GroupFile.scope(async move {
                 let mut network = node.network_changes.subscribe();
                 let mut roster = node.subscribe_roster_changes();
                 let mut available = node.subscribe_sibling_availability();
@@ -531,7 +534,7 @@ impl PreparedParticipant {
                         _ = files.changed() => {},
                     }
                 }
-            }));
+            })));
         }
 
         ParticipantRuntime {
