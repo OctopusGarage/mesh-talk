@@ -1912,16 +1912,9 @@ async fn reference_owner_rename_commits_one_original_owner_effect_over_noise() {
         let public_receipt = async move {
             let peer = observing.routing_peer(&owner_public.user_id()).unwrap();
             assert_eq!(peer.public, owner_public);
-            // An autonomous pull can own the final peer slot. Wait once for
-            // admission before sending anything, within the original deadline.
-            let dial = || observing.privacy_sync_dial(peer.addr, &peer.public);
-            let mut opened = dial().await;
-            if opened.as_ref().is_err_and(crate::node::session_pool::DialFailure::peer_busy)
-                && observing.sessions.wait_for_peer_socket(&peer.public).await
-            {
-                opened = dial().await;
-            }
-            let mut connection = opened
+            let mut connection = observing
+                .fixture_sync_dial(peer.addr, &peer.public)
+                .await
                 .expect("the real external member must authenticate the original owner");
             let store = observing.pull_sync_store(connection.peer_identity());
             crate::node::session::request_round(&mut connection, &store, group)
