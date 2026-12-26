@@ -345,9 +345,15 @@ impl EventRepository {
         self.validate_committed_view_on(c, view, Some(job))?;
         const SLOTS: usize = 256;
         let epoch = self.database.source_epoch();
-        // Reuse a contiguous warm prefix. At the first miss, scan the
-        // remaining primary-key interval with one statement and no lookahead.
+        // The run is shorter than the slot ring, so filling a miss cannot
+        // displace a later rank in this run. Never wait on the cache.
         let slot = |rank: i64| (rank as usize ^ usize::from(job[0])) % SLOTS;
+        let cached = |slots: &[Option<RankedHeader>], offset: usize| {
+            let rank = start + offset as i64;
+            slots.get(slot(rank)).copied().flatten().filter(|entry| {
+                entry.job == job && entry.rank == rank && entry.source_epoch == epoch
+            })
+        };
         let mut skipped = |entry: RankedHeader| -> Result<bool, LogError> {
             if require_finite_prefix && entry.commit >= view.binding.cutoff {
                 return Err(LogError::StaleCursor);
@@ -355,32 +361,39 @@ impl EventRepository {
             Ok(skip(entry.header))
         };
         let mut offset = 0;
-        if let Ok(slots) = self.rank_headers.try_lock() {
-            while offset < limit {
-                let rank = start + offset as i64;
-                let Some(entry) = slots.get(slot(rank)).copied().flatten().filter(|entry| {
-                    entry.job == job && entry.rank == rank && entry.source_epoch == epoch
-                }) else {
-                    break;
-                };
+        let mut slots = self.rank_headers.try_lock().ok();
+        let mut scan_end = limit;
+        if let Some(slots) = slots.as_deref() {
+            while offset < limit
+                && let Some(entry) = cached(slots, offset)
+            {
                 if !skipped(entry)? {
                     return Ok((offset, Some(entry.header)));
                 }
                 offset += 1;
             }
-        }
-        if offset == limit {
-            return Ok((limit, None));
+            if offset == limit {
+                return Ok((limit, None));
+            }
+            // Probe only cache keys here. Visit headers in order, including
+            // cutoff and control boundaries. Keep one SQL range across holes.
+            while scan_end > offset + 1 && cached(slots, scan_end - 1).is_some() {
+                scan_end -= 1;
+            }
         }
         let mut statement = c.prepare_cached(&RANK_HEADER_SQL)?;
         let mut rows = statement.query(params![
             self.domain.0.as_slice(),
             job.as_slice(),
             start + offset as i64,
-            end
+            end - (limit - scan_end) as i64
         ])?;
-        while offset < limit {
+        while offset < scan_end {
             let Some(row) = rows.next()? else {
+                if scan_end < limit {
+                    // A known higher rank rules out a normal end of history.
+                    return Err(LogError::StaleCursor);
+                }
                 return Ok((offset, None));
             };
             let rank = start + offset as i64;
@@ -397,7 +410,7 @@ impl EventRepository {
                 commit: nonnegative(row.get(12)?)?,
                 header: read_header(row)?,
             };
-            if let Ok(mut slots) = self.rank_headers.try_lock() {
+            if let Some(slots) = slots.as_mut() {
                 if slots.is_empty() {
                     slots.resize(SLOTS, None);
                 }
@@ -407,6 +420,14 @@ impl EventRepository {
                 return Ok((offset, Some(entry.header)));
             }
             offset += 1;
+        }
+        if let Some(slots) = slots.as_deref() {
+            for offset in scan_end..limit {
+                let entry = cached(slots, offset).ok_or(LogError::StaleCursor)?;
+                if !skipped(entry)? {
+                    return Ok((offset, Some(entry.header)));
+                }
+            }
         }
         Ok((limit, None))
     }

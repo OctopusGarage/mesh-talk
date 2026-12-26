@@ -2829,13 +2829,31 @@ async fn assert_expired_get(
 
 #[tokio::test]
 async fn incremental_receive_batches_retained_prefix_and_fetches_new_tail() {
-    retained_prefix_exchange(32, true).await;
-    retained_prefix_exchange(2, false).await;
-    retained_prefix_exchange(32, false).await;
+    retained_prefix_exchange(32, Tail::StaleHint).await;
+    retained_prefix_exchange(2, Tail::None).await;
+    retained_prefix_exchange(32, Tail::None).await;
 }
 
-async fn retained_prefix_exchange(retained: u64, new_tail: bool) {
+#[tokio::test]
+async fn incremental_receive_reuses_probed_miss_only_under_exact_body_claim() {
+    retained_prefix_exchange(15, Tail::StaleHint).await;
+    retained_prefix_exchange(1, Tail::MissingHints(1)).await;
+    retained_prefix_exchange(0, Tail::MissingHints(2)).await;
+}
+
+enum Tail {
+    None,
+    MissingHints(usize),
+    StaleHint,
+}
+
+async fn retained_prefix_exchange(retained: u64, tail: Tail) {
     use crate::eventlog::sync::network::NetworkSyncStore;
+    let missing = match tail {
+        Tail::None => 0,
+        Tail::MissingHints(n) => n,
+        Tail::StaleHint => 1,
+    };
     let directory = tempfile::tempdir().unwrap();
     let relay_directory = tempfile::tempdir().unwrap();
     let remote = DeviceIdentity::generate();
@@ -2866,7 +2884,8 @@ async fn retained_prefix_exchange(retained: u64, new_tail: bool) {
     let mailbox = RelayMailbox::federated(&node.identity, &remote.public()).unwrap();
     let mut previous = None;
     let mut hints = Vec::new();
-    for sequence in 1..=retained + u64::from(new_tail) {
+    let mut tail_id = None;
+    for sequence in 1..=retained + missing as u64 {
         let event = Event::new(
             &remote,
             conversation,
@@ -2879,8 +2898,12 @@ async fn retained_prefix_exchange(retained: u64, new_tail: bool) {
         );
         previous = Some(event.id);
         let wrapper = mailbox.wrap(&event).unwrap();
-        // The tail even has a stale hint, but its inner event is absent.
-        hints.push((wrapper.id, event.id));
+        if sequence == retained + 1 {
+            tail_id = Some(wrapper.id);
+        }
+        if sequence <= retained || matches!(tail, Tail::StaleHint) {
+            hints.push((wrapper.id, event.id));
+        }
         office.ingest(wrapper).unwrap();
         if sequence <= retained {
             node.log.lock().unwrap().append_durable(event).unwrap();
@@ -2892,7 +2915,7 @@ async fn retained_prefix_exchange(retained: u64, new_tail: bool) {
         .remember(mailbox.id(), &hints);
     let before = office.state.body_read_counts();
     incremental::RECEIVE_ENTRY_CALLS.with(|calls| calls.set(0));
-    if !new_tail {
+    if missing == 0 {
         // A whole page can advance through retained hints, without a body GET.
         // Repeating the same drain with an empty delta must not renew it.
         for (changed, send) in [(true, false), (false, false), (false, true)] {
@@ -2935,21 +2958,43 @@ async fn retained_prefix_exchange(retained: u64, new_tail: bool) {
         );
         return;
     }
+    if retained < 16 {
+        let owner = node
+            .opaque_body_requests
+            .hold_body(mailbox.id(), tail_id.unwrap());
+        let result = exchange_receive_result(&node, office.clone(), &relay, &remote.public()).await;
+        assert!(matches!(
+            result,
+            Err(super::super::session::SessionError::ResourceUnavailable)
+        ));
+        assert_eq!(office.state.body_read_counts(), before);
+        drop(owner);
+    }
     assert_expired_get(&node, &relay, &office, &remote.public(), DrainPhase::Entry).await;
     assert!(!node.log.lock().unwrap().has(&previous.unwrap()).unwrap());
     incremental::RECEIVE_ENTRY_CALLS.with(|calls| calls.set(0));
+    incremental::SCALAR_RETAINED_READS.set(0);
     exchange_receive_only(&node, office.clone(), &relay, &remote.public()).await;
+    assert_eq!(
+        incremental::SCALAR_RETAINED_READS.get(),
+        match tail {
+            Tail::StaleHint if retained == 32 => 2,
+            Tail::MissingHints(2) => 1,
+            _ => 0,
+        },
+        "only an unprobed singleton needs a fresh hint and retained-log read"
+    );
     assert!(node.log.lock().unwrap().has(&previous.unwrap()).unwrap());
     let after = office.state.body_read_counts();
     assert_eq!(
         after.0 - before.0,
-        1,
-        "only the new tail needs a relay body"
+        missing,
+        "only missing events need relay bodies"
     );
     assert_eq!(
         incremental::RECEIVE_ENTRY_CALLS.with(std::cell::Cell::get),
-        1,
-        "only the missing tail needs individual receipt processing"
+        missing,
+        "only missing events need individual receipt processing"
     );
     exchange_receive_only(&node, office.clone(), &relay, &remote.public()).await;
     assert_eq!(office.state.body_read_counts(), after);

@@ -47,6 +47,10 @@ single-part wrappers on the same TCP connection before reading replies.
 Keep exact custody and canonical progress separate. See the
 [mailbox exchange contract](network-design-reference.md#incremental-opaque-mailbox-synchronization).
 
+On receive, carry a verified retained miss only with the exact body claim
+acquired under the original cache and log guards. This closes the race with
+a concurrent relay without retaining negative evidence across turns.
+
 ## Bound additional indexed relay capacity to ciphertext
 
 Permit a dedicated office build to reserve more headroom for encrypted

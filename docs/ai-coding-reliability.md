@@ -3028,6 +3028,12 @@ progress; semantic evidence must never enter HAVE or custody. The
 [incremental receive regressions](../crates/mesh-talk-core/src/node/opaque_relay/incremental_receive_tests.rs)
 retain the actual checkpoint through reopen instead of deleting it before testing.
 
+When a batch stops before an individual operation, distinguish an examined
+miss from a budget boundary or read error. A competing writer may fill a
+miss between the probe and the claim. Transfer the exact claim while the
+probe is still current or repeat the lookup. Exercise contention and expiry
+before retry in `incremental_receive_reuses_probed_miss_only_under_exact_body_claim`.
+
 A bounded queue may share a global discovery result within one retry pass.
 Keep independent per-item authorization and observation of later commits.
 Exercise an empty tail across multiple items, a full page followed by more

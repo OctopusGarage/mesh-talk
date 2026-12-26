@@ -255,12 +255,11 @@ impl Node {
         retained: Option<&crate::eventlog::Event>,
     ) -> Result<Option<(IncomingOffer, crate::file::AnyManifest)>, LogError> {
         let book = self.files.lock().expect("files lock").clone();
-        let Some(manifest) = book.manifest(file)? else {
+        let Some(manifest) = book.manifest_for_offer(file, event_id)? else {
             return Ok(None);
         };
         let ids: Box<dyn Iterator<Item = Result<EventId, LogError>>> = match event_id {
-            Some(id) if book.has_manifest_event(file, id)? => Box::new(std::iter::once(Ok(id))),
-            Some(_) => return Ok(None),
+            Some(id) => Box::new(std::iter::once(Ok(id))),
             None => Box::new(
                 book.offers(Some(file), None)
                     .map(|offer| offer.map(|offer| offer.event)),

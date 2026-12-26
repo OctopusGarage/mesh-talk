@@ -3534,6 +3534,11 @@ body. An incoming page can advance up to 16 consecutive IDs already backed by
 retained local events in one bounded lookup turn. A missing or unreadable hint,
 pending ID or active repair owner returns control to the existing per-event
 path. The exact retained-event lookup also checks its conversation lifecycle.
+If the lookup proves a miss, the receiver may claim that exact mailbox and
+outer ID before releasing the receive cache and log. Only the immediately
+following individual receive may skip the duplicate lookup. A failed probe,
+busy claim or retry requires fresh evidence. Direct, semantic and session
+checks remain independent. A miss never advances a cursor.
 Optional retained mapping inserts and their bounded counters share the
 transport-hint write scope. These writes preserve existing consent quiet
 evidence. The guard denies changes to the cache owner identity and any

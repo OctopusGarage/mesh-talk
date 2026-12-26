@@ -260,9 +260,24 @@ impl IndexedFileBook {
     ) -> Result<bool, LogError> {
         self.profile.database().read(|c| {
             self.check(c)?;
-            Ok(c.query_row("SELECT EXISTS(SELECT 1 FROM file_book_offers WHERE account=?1 AND event=?2 AND file=?3)",params![self.account.as_slice(),event.as_bytes().as_slice(),file.as_bytes().as_slice()],|r|r.get(0))?)
+            self.has_manifest_event_on(c, file, event)
         })
     }
+
+    fn has_manifest_event_on(
+        &self,
+        c: &Connection,
+        file: ConversationId,
+        event: EventId,
+    ) -> Result<bool, LogError> {
+        Ok(c.prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM file_book_offers WHERE account=?1 AND event=?2 AND file=?3)",
+        )?.query_row(
+            params![self.account.as_slice(), event.as_bytes().as_slice(), file.as_bytes().as_slice()],
+            |r| r.get(0),
+        )?)
+    }
+
     pub(crate) fn mark_processed(&self, event: EventId) -> Result<(), LogError> {
         self.profile.database().transaction(|c| {
             self.check(c)?;
@@ -474,11 +489,24 @@ impl IndexedFileBook {
         &self,
         file: impl std::borrow::Borrow<ConversationId>,
     ) -> Result<Option<AnyManifest>, LogError> {
-        let file = *file.borrow();
-        // Capture one bounded, owned snapshot under the owner fence. No
-        // connection is needed to hash, decode or verify the file binding.
+        self.manifest_for_offer(*file.borrow(), None)
+    }
+
+    /// Qualify the exact offer before copying a body. Equivalent offers
+    /// still share the file's canonical manifest, including its display name.
+    #[track_caller]
+    pub(in crate::node) fn manifest_for_offer(
+        &self,
+        file: ConversationId,
+        event: Option<EventId>,
+    ) -> Result<Option<AnyManifest>, LogError> {
         let snapshot = self.profile.database().read(|c| {
             self.check(c)?;
+            if let Some(event) = event
+                && !self.has_manifest_event_on(c, file, event)?
+            {
+                return Ok(None);
+            }
             manifest_snapshot_on(c, &self.account, file)
         })?;
         snapshot.map(ManifestSnapshot::validate).transpose()
@@ -1674,6 +1702,44 @@ mod tests {
         assert!(page(None).is_empty());
     }
     #[test]
+    fn exact_offer_manifest_checks_one_owner_before_reading_the_body() {
+        use crate::storage::database::observations::READ_GUARDS;
+        let f = Fixture::new();
+        let db = f.book.profile.database();
+        let (entry, original, manifest) = f.fixture(1);
+        let (other, second, _) = f.fixture(2);
+        db.transaction(|c| {
+            Fixture::install(c, &entry, &original)?;
+            Fixture::install(c, &other, &second)
+        })
+        .unwrap();
+        let file = manifest.file_conv();
+        let lookup = |id| f.book.manifest_for_offer(file, Some(id));
+        let before = READ_GUARDS.get();
+        let bodies = MANIFEST_BODY_READS.get();
+        assert_eq!(lookup(original.id).unwrap(), Some(manifest));
+        let hit = READ_GUARDS.get() - before;
+        assert!(lookup(second.id).unwrap().is_none());
+        assert_eq!(
+            (
+                hit,
+                READ_GUARDS.get() - before - hit,
+                MANIFEST_BODY_READS.get() - bodies
+            ),
+            (1, 1, 1)
+        );
+        db.transaction(|c| {
+            c.execute(
+                "UPDATE file_book_bindings SET digest=zeroblob(32) WHERE file=?1",
+                [file.as_bytes().as_slice()],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(matches!(lookup(original.id), Err(LogError::CorruptFile(_))));
+    }
+
+    #[test]
     fn manifest_body_statement_reuses_compilation_and_rechecks_current_binding() {
         use rusqlite::StatementStatus;
         let f = Fixture::new();
@@ -1801,6 +1867,11 @@ mod tests {
             Err(LogError::StaleCursor)
         ));
         assert!(matches!(f.book.revision(), Err(LogError::StaleCursor)));
+        assert!(matches!(
+            f.book
+                .manifest_for_offer(manifest.file_conv(), Some(original.id)),
+            Err(LogError::StaleCursor)
+        ));
         let next = IndexedFileBook::open(f.book.profile.clone()).unwrap();
         assert_eq!(next.import_position().unwrap(), None);
         assert_eq!(next.revision().unwrap(), 0);
@@ -1963,9 +2034,22 @@ mod tests {
             f.book.manifest(manifest.file_conv()).unwrap(),
             Some(manifest.clone())
         );
+        assert_eq!(
+            f.book
+                .manifest_for_offer(manifest.file_conv(), Some(second.event_id))
+                .unwrap(),
+            Some(manifest.clone()),
+            "the alias authorizes a lookup but does not replace the canonical body"
+        );
         f.records
             .remove_where(|row| row.event_id == first.event_id)
             .unwrap();
+        assert!(
+            f.book
+                .manifest_for_offer(manifest.file_conv(), Some(first.event_id))
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(
             f.book.manifest(manifest.file_conv()).unwrap(),
             Some(AnyManifest::V1(renamed))

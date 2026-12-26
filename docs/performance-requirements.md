@@ -201,6 +201,10 @@ changed job, connection or source, or when a committed version is unavailable.
 Check each rank against its requested cutoff and keep recipient policy live.
 Exercise `rank_header_reuse_rechecks_finite_cutoff_and_current_order` with
 a warm view, a mismatched job and removal of the current order.
+When resuming before a warm suffix, trim both cached ends of the run.
+Keep at most one indexed query between them. A cold first rank followed
+by 31 cached ranks costs one header fetch. Validate cutoffs in visit order
+and reject a gap before a known higher rank.
 For the legacy membership prepass, read up to 32 consecutive ordinary headers
 under one guard, bounded by the remaining row, byte and finite order allowances.
 Stop at the first membership, ownership, acceptance or departure event and
@@ -402,6 +406,12 @@ domain, conversation and event on every hit, recheck retirement under each
 new read guard and fall back to scope lookup on a miss. Check
 `retained_prefix_reuses_active_scope_only_within_one_read` and
 `incremental_receive_batches_retained_prefix_and_fetches_new_tail`.
+For a short batch ending at a confirmed miss, require zero repeated
+retained reads while the receiver holds the exact body claim. In
+`incremental_receive_reuses_probed_miss_only_under_exact_body_claim`,
+check missing mappings, absent inner events, contention, expiry before
+GET and recovery with one GET. A singleton after two full batches still
+needs its own lookup.
 A first or retry GET whose local preparation exhausts the live idle
 allowance must cost zero relay body reads. Leave the ID eligible for a
 fresh attempt. The paused-clock `drain_budget_tests` exercise stall, late
@@ -2471,6 +2481,12 @@ Single manifest reads copy at most one bounded body and its digests inside
 the guard. Verify and decode the owned bytes after release. Keep page reads
 bounded to one raw body at a time. Exercise
 `manifest_body_statement_reuses_compilation_and_rechecks_current_binding`.
+An exact incoming offer costs one file-book guard for its event match and
+canonical snapshot. Read no body for a mismatched event. Check the current
+account, deletion, aliases and binding corruption with
+`exact_offer_manifest_checks_one_owner_before_reading_the_body`,
+`display_aliases_keep_the_established_file_transfer_binding` and
+`account_adoption_fences_old_book_without_importing_former_account_offers`.
 
 When comparing a group frontier, receipt or source proof, collect up to 32
 IDs outside the connection lock. Check them in order under one read guard

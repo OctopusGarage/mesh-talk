@@ -187,6 +187,11 @@ pub(super) struct BodyRequest<'a> {
     key: (ConversationId, EventId),
 }
 
+enum ReceiveEntry<'a> {
+    Incoming(Option<BodyRequest<'a>>),
+    Retry,
+}
+
 impl BodyRequests {
     fn claim_projection(
         &self,
@@ -298,6 +303,7 @@ thread_local! {
     pub(super) static HISTORY_HINT_BATCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(super) static HISTORY_METADATA_ROWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(super) static EXPIRE_BODY_PREPARATION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(super) static SCALAR_RETAINED_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(in crate::node) static RECEIVE_ENTRY_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -1638,9 +1644,9 @@ impl Node {
     fn advance_retained_mailbox_prefix(
         &self,
         p: &mut OpaqueMailboxProgress,
-    ) -> Result<(), session::SessionError> {
+    ) -> Result<Option<BodyRequest<'_>>, session::SessionError> {
         if state(p).incoming.len() < 2 || !self.incremental_receive_allowed(p) {
-            return Ok(());
+            return Ok(None);
         }
         let receipt = &state(p).receipt;
         let repair_owner = receipt
@@ -1660,22 +1666,32 @@ impl Node {
             .copied()
             .collect();
         if ids.len() < 2 {
-            return Ok(());
+            return Ok(None);
         }
-        let retained = {
+        let (retained, claim) = {
             let cache = self.opaque_receive_cache.lock().expect("opaque cache");
             let log = self.log.lock().expect("log lock");
-            cache
-                .retained_seen_prefix(
-                    p.mailbox.id(),
-                    &ids,
-                    &log,
-                    &mut state_mut(p).retained_scope_hint,
-                )
-                .unwrap_or_default()
+            let Ok(retained) = cache.retained_seen_prefix(
+                p.mailbox.id(),
+                &ids,
+                &log,
+                &mut state_mut(p).retained_scope_hint,
+            ) else {
+                return Ok(None);
+            };
+            // Claim only the first proven miss, before releasing the hint and
+            // log owners. A competing relay cannot finish and publish a hit
+            // between that check and our claim. Busy or unexamined entries
+            // still take the ordinary claim and fresh read below.
+            let claim = ids.get(retained).and_then(|id| {
+                self.opaque_body_requests
+                    .try_claim((p.mailbox.id(), *id))
+                    .ok()
+            });
+            (retained, claim)
         };
         if retained == 0 {
-            return Ok(());
+            return Ok(claim);
         }
         if !self.incremental_receive_allowed(p) {
             return Err(
@@ -1685,7 +1701,7 @@ impl Node {
         state_mut(p).incoming.drain(..retained);
         self.observe_mailbox_work(reason::RETAINED_PREFIX_BATCH, None);
         self.observe_mailbox_work_count(reason::RETAINED_HIT, retained as u64);
-        Ok(())
+        Ok(claim)
     }
 
     async fn resolve_segment<IO: AsyncRead + AsyncWrite + Unpin>(
@@ -1753,9 +1769,10 @@ impl Node {
         channel: &mut crate::transport::SecureChannel<IO>,
         p: &mut OpaqueMailboxProgress,
         id: EventId,
-        retry: bool,
+        entry: ReceiveEntry<'_>,
         observe: RoundObservation<'_>,
     ) -> Result<(), session::SessionError> {
+        let retry = matches!(entry, ReceiveEntry::Retry);
         let deadline = observe.start_preparation(if retry {
             DrainPhase::Retry
         } else {
@@ -1792,7 +1809,11 @@ impl Node {
         } else {
             None
         };
-        let claim = self.opaque_body_requests.try_claim((p.mailbox.id(), id));
+        let key = (p.mailbox.id(), id);
+        let (claim, probed_miss) = match entry {
+            ReceiveEntry::Incoming(Some(request)) if request.key == key => (Ok(request), true),
+            _ => (self.opaque_body_requests.try_claim(key), false),
+        };
         let rejection = if let Some(scope) = rejection_scope {
             let next = self
                 .opaque_upload_cache
@@ -1813,13 +1834,23 @@ impl Node {
         // A competing relay keeps its existing checkpoint when this request
         // is deferred. Only validated receipt state may advance the cursor.
         let _body_request = claim.map_err(|_| session::SessionError::ResourceUnavailable)?;
-        let retained = {
+        let retained = !probed_miss && {
             let cache = self.opaque_receive_cache.lock().expect("opaque cache");
             let log = self.log.lock().expect("log lock");
-            cache
+            #[cfg(test)]
+            let before = crate::storage::database::observations::READ_GUARDS.get();
+            let found = cache
                 .retained_seen_selected(p.mailbox.id(), &[id], &log)
                 .unwrap_or_default()
-                .contains(&id)
+                .contains(&id);
+            #[cfg(test)]
+            SCALAR_RETAINED_READS.with(|reads| {
+                reads.set(
+                    reads.get() + crate::storage::database::observations::READ_GUARDS.get()
+                        - before,
+                );
+            });
+            found
         };
         let retained = retained
             || (p.required_parent.is_none() && self.retained_direct_attachment(p, id).await);
@@ -2850,7 +2881,7 @@ impl Node {
             // control exchange can suspend this step. Neither retries nor an
             // empty page can extend the idle deadline.
             let before = state(p).incoming.len();
-            self.advance_retained_mailbox_prefix(p)?;
+            let claim = self.advance_retained_mailbox_prefix(p)?;
             observe.check_preparation(prefix_deadline)?;
             let advanced = before - state(p).incoming.len();
             if let RoundObservation::Drain(budget) = observe
@@ -2864,8 +2895,14 @@ impl Node {
             if (advanced < RETAINED_PREFIX_LIMIT || state(p).incoming.len() == 1)
                 && let Some(id) = state(p).incoming.front().copied()
             {
-                self.incremental_receive_one(channel, p, id, false, observe)
-                    .await?;
+                self.incremental_receive_one(
+                    channel,
+                    p,
+                    id,
+                    ReceiveEntry::Incoming(claim),
+                    observe,
+                )
+                .await?;
                 if let RoundObservation::Drain(budget) = observe
                     && !p.deferred_events.contains(&id)
                 {
@@ -2898,7 +2935,7 @@ impl Node {
                     state_mut(p).retry = Some(retry);
                 }
                 if let Some(id) = state(p).retry.as_ref().and_then(|ids| ids.front().copied()) {
-                    self.incremental_receive_one(channel, p, id, true, observe)
+                    self.incremental_receive_one(channel, p, id, ReceiveEntry::Retry, observe)
                         .await?;
                     state_mut(p)
                         .retry
