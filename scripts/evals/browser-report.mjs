@@ -186,7 +186,7 @@ export async function validateBrowserEvidence(reportPath, { tier = "core", brows
     assert.equal(png.width, evidence.viewport?.width, "Screenshot differs from tested viewport width");
     assert.equal(png.height, evidence.viewport?.height, "Screenshot differs from tested viewport height");
     const trace = inspectTrace(files.trace);
-    scenarios.push({ scenario: evidence.scenario, scenarioPath: evidence.scenarioPath, passed: true, evidenceDigests: digests, screenshot: png, trace });
+    scenarios.push({ ...(tier === "replay" ? { runtime: evidence.runtime ?? null } : {}), scenario: evidence.scenario, scenarioPath: evidence.scenarioPath, passed: true, evidenceDigests: digests, screenshot: png, trace });
   }
   const validated = { schema: 1, sourceSha, platform, browser, tier, native: false, mocked: true, scenarios };
   await writeFile(resolve(root, "validated-report.json"), JSON.stringify(validated, null, 2));

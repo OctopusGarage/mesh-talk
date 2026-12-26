@@ -15,6 +15,7 @@ import {
   chromium,
   webkit,
 } from "../frontend/node_modules/playwright/index.mjs";
+import { startReport, checkRuntime, finishReport, recordFailure } from "./evals/pwa-runtime.mjs";
 import { waitForCommit } from "./validation/pwa-phone-pair.mjs";
 import { capturePhone, verifyPhoneAudit } from "./validation/pwa-capture.mjs";
 import { buildPublicSite } from "../tools/help/build-site.mjs";
@@ -137,7 +138,9 @@ async function listen(server) {
   return "https://localhost:" + server.address().port;
 }
 
+let complete = false;
 try {
+  startReport();
   await buildPublicSite({
     out: join(dir, "site"),
   });
@@ -317,32 +320,34 @@ try {
       const cache = await caches.open((await caches.keys())[0]);
       await cache.delete("./chat.css");
     });
-    staleStyle = true;
-    try {
-      assert.equal(
-        await page.evaluate(async () => {
-          try {
-            return (await fetch("./chat.css")).ok;
-          } catch {
-            return false;
-          }
-        }),
-        false,
-      );
+    await checkRuntime("MT-PWA-027", "browser_runtime", async () => {
+      staleStyle = true;
+      try {
+        assert.equal(
+          await page.evaluate(async () => {
+            try {
+              return (await fetch("./chat.css")).ok;
+            } catch {
+              return false;
+            }
+          }),
+          false,
+        );
+        await page.locator("#repair").click();
+        await page.getByText(/Offline setup failed/).waitFor();
+        assert.equal(
+          await page.evaluate(async () => !!(await caches.match("./chat.css"))),
+          false,
+        );
+      } finally {
+        staleStyle = false;
+      }
       await page.locator("#repair").click();
-      await page.getByText(/Offline setup failed/).waitFor();
-      assert.equal(
-        await page.evaluate(async () => !!(await caches.match("./chat.css"))),
-        false,
+      await page.getByText("Ready to open offline.", { exact: true }).waitFor();
+      assert.ok(
+        await page.evaluate(async () => !!(await caches.match("./icon-192.png"))),
       );
-    } finally {
-      staleStyle = false;
-    }
-    await page.locator("#repair").click();
-    await page.getByText("Ready to open offline.", { exact: true }).waitFor();
-    assert.ok(
-      await page.evaluate(async () => !!(await caches.match("./icon-192.png"))),
-    );
+    });
     await capturePhone(page, "repaired");
     assert.ok(before.trim());
     const sibling = await rollout.newPage();
@@ -382,38 +387,44 @@ try {
   }
   const { verifyShell } = await import("./validation/pwa-shell.mjs");
   await verifyShell(browser, contextOptions, origin, useWebKit);
-  for (const blocked of ["IndexedDB", "Web Locks", "Web Crypto"]) {
-    const restricted = await browser.newContext(contextOptions);
-    try {
-      await restricted.addInitScript((name) => {
-        const [owner, key] =
-          name === "Web Crypto"
-            ? [window, "crypto"]
-            : name === "IndexedDB"
-              ? [window, "indexedDB"]
-              : [navigator, "locks"];
-        Object.defineProperty(owner, key, { value: undefined });
-      }, blocked);
-      const page = await restricted.newPage();
-      await page.setViewportSize({ width: 320, height: 568 });
-      await page.goto(origin + "/mesh-talk/pwa/");
-      await page.locator("#retry-launch").waitFor();
-      await capturePhone(page, "blocked-" + blocked.replaceAll(" ", "-"));
-      await page
-        .getByText("This browser session blocks " + blocked + ".", {
-          exact: false,
-        })
-        .waitFor();
-      assert.equal(await page.locator("#pair").isVisible(), false);
-      assert.equal(await page.locator("#pair button").isEnabled(), false);
-      assert.equal(
-        await page.locator("#device-id").textContent(),
-        "Unavailable",
-      );
-    } finally {
-      await restricted.close();
-    }
+  if (process.env.PWA_RUNTIME_REPORT && !useWebKit) {
+    const { checkMobileControls } = await import("./validation/pwa-mobile.mjs");
+    await checkMobileControls(browser, join(dir, "site"));
   }
+  await checkRuntime("MT-PWA-009", "browser_runtime", async () => {
+    for (const blocked of ["IndexedDB", "Web Locks", "Web Crypto"]) {
+      const restricted = await browser.newContext(contextOptions);
+      try {
+        await restricted.addInitScript((name) => {
+          const [owner, key] =
+            name === "Web Crypto"
+              ? [window, "crypto"]
+              : name === "IndexedDB"
+                ? [window, "indexedDB"]
+                : [navigator, "locks"];
+          Object.defineProperty(owner, key, { value: undefined });
+        }, blocked);
+        const page = await restricted.newPage();
+        await page.setViewportSize({ width: 320, height: 568 });
+        await page.goto(origin + "/mesh-talk/pwa/");
+        await page.locator("#retry-launch").waitFor();
+        await capturePhone(page, "blocked-" + blocked.replaceAll(" ", "-"));
+        await page
+          .getByText("This browser session blocks " + blocked + ".", {
+            exact: false,
+          })
+          .waitFor();
+        assert.equal(await page.locator("#pair").isVisible(), false);
+        assert.equal(await page.locator("#pair button").isEnabled(), false);
+        assert.equal(
+          await page.locator("#device-id").textContent(),
+          "Unavailable",
+        );
+      } finally {
+        await restricted.close();
+      }
+    }
+  });
   const legacy = await browser.newContext(contextOptions);
   try {
     await legacy.addInitScript(() => {
@@ -734,31 +745,33 @@ try {
       value: { getUserMedia: () => new Promise(() => {}) },
     });
   });
-  await page.locator("#scan").tap();
-  await page.locator("#camera").waitFor();
-  await capture("camera");
-  await page.goBack();
-  await page.locator("#camera").waitFor({ state: "hidden" });
-  assert.equal(await page.evaluate(() => document.activeElement.id), "scan");
-  await page.evaluate(() => {
-    let attempts = 0;
-    Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
-      configurable: true,
-      value: async () => {
-        const name = attempts++ === 0 ? "NotAllowedError" : "NotFoundError";
-        throw new DOMException("Camera unavailable", name);
-      },
+  await checkRuntime("MT-PWA-010", "browser_runtime", async () => {
+    await page.locator("#scan").tap();
+    await page.locator("#camera").waitFor();
+    await capture("camera");
+    await page.goBack();
+    await page.locator("#camera").waitFor({ state: "hidden" });
+    assert.equal(await page.evaluate(() => document.activeElement.id), "scan");
+    await page.evaluate(() => {
+      let attempts = 0;
+      Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+        configurable: true,
+        value: async () => {
+          const name = attempts++ === 0 ? "NotAllowedError" : "NotFoundError";
+          throw new DOMException("Camera unavailable", name);
+        },
+      });
     });
+    await page.locator("#scan").click();
+    await page
+      .getByText(/Allow camera access in site or system settings/)
+      .waitFor();
+    await capture("denied");
+    await page.locator("#retry-scan").click();
+    await page.getByText(/No camera found/).waitFor();
+    await page.locator("#stop-scan").click();
+    await page.locator("#camera").waitFor({ state: "hidden" });
   });
-  await page.locator("#scan").click();
-  await page
-    .getByText(/Allow camera access in site or system settings/)
-    .waitFor();
-  await capture("denied");
-  await page.locator("#retry-scan").click();
-  await page.getByText(/No camera found/).waitFor();
-  await page.locator("#stop-scan").click();
-  await page.locator("#camera").waitFor({ state: "hidden" });
   await page.evaluate(() => Reflect.deleteProperty(navigator, "mediaDevices"));
   await page.locator("#manual summary").click();
   await page.locator("#pair button").waitFor();
@@ -769,14 +782,18 @@ try {
     await page.locator("#pair button").click();
   }
   httpUnavailable = true;
-  await submit(invitation);
-  await page
-    .getByText(/Could not reach the desktop gateway over HTTPS/)
-    .waitFor();
-  await capture("manual-error");
-  assert.equal(loseNextConfirmation, true);
-  httpUnavailable = false;
-  assert.equal(enrollRequests, 0);
+  await checkRuntime("MT-PWA-011", "browser_runtime", async () => {
+    await submit(invitation);
+    await page
+      .getByText(/Could not reach the desktop gateway over HTTPS/)
+      .waitFor();
+    await capture("manual-error");
+    assert.equal(loseNextConfirmation, true);
+    httpUnavailable = false;
+  });
+  await checkRuntime("MT-PWA-011", "backend_runtime", async () => {
+    assert.equal(enrollRequests, 0);
+  });
   alteredReplies.set("/v1/challenge", (result) => ({
     ...result,
     signature: "00".repeat(64),
@@ -1002,12 +1019,16 @@ try {
     const now = Date.now();
     Date.now = () => now + 121000;
   });
-  await setup.locator("button").click();
-  await setup.getByText(/Scan a fresh code/).waitFor();
-  assert.ok(await page.locator("#pair button").isHidden());
-  assert.ok(await setup.locator("a").isVisible());
-  assert.equal(enrollRequests, countBefore);
-  assert.equal(lanRequests.length, 0);
+  await checkRuntime("MT-PWA-013", "browser_runtime", async () => {
+    await setup.locator("button").click();
+    await setup.getByText(/Scan a fresh code/).waitFor();
+    assert.ok(await page.locator("#pair button").isHidden());
+    assert.ok(await setup.locator("a").isVisible());
+  });
+  await checkRuntime("MT-PWA-013", "backend_runtime", async () => {
+    assert.equal(enrollRequests, countBefore);
+    assert.equal(lanRequests.length, 0);
+  });
   await capture("expired");
   await page.evaluate(() =>
     Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
@@ -1049,16 +1070,18 @@ try {
   );
   await hint.getByText(/could not verify HTTPS/).waitFor();
   await hint.locator("summary").click();
-  assert.equal(
-    (await hint.locator("code").innerText()).replaceAll(" ", "").toLowerCase(),
-    hash,
-  );
-  await hint.locator("summary").click();
-  assert.equal(requests.length, 0);
-  await page.locator("#scan-host:visible").waitFor();
-  assert.equal(page.url(), origin + "/mesh-talk/pwa/");
-  assert.ok((await page.locator("#scan-host").innerText()).includes(gateway));
-  assert.equal(await page.locator("#invitation").inputValue(), "");
+  await checkRuntime("MT-PWA-012", "browser_runtime", async () => {
+    assert.equal(
+      (await hint.locator("code").innerText()).replaceAll(" ", "").toLowerCase(),
+      hash,
+    );
+    await hint.locator("summary").click();
+    assert.equal(requests.length, 0);
+    await page.locator("#scan-host:visible").waitFor();
+    assert.equal(page.url(), origin + "/mesh-talk/pwa/");
+    assert.ok((await page.locator("#scan-host").innerText()).includes(gateway));
+    assert.equal(await page.locator("#invitation").inputValue(), "");
+  });
   await capture("confirm");
   const before = enrollRequests;
   httpUnavailable = true;
@@ -1077,17 +1100,21 @@ try {
   await capture("certificate");
   await guide.locator("select").selectOption("android");
   await guide.getByText(/Trusted credentials/).waitFor();
-  httpUnavailable = false;
-  challengeStatus = 200;
-  await page.locator("#pair button").click();
-  await guide.getByText(/HTTPS responded.*200/).waitFor();
-  assert.equal(await guide.locator("select").count(), 0);
-  challengeStatus = 429;
-  await page.locator("#pair button").click();
-  await guide.getByText(/HTTPS responded.*429/).waitFor();
-  await capture("throttled");
-  assert.equal(await guide.locator("select").count(), 0);
-  assert.equal(enrollRequests, before);
+  await checkRuntime("MT-PWA-014", "browser_runtime", async () => {
+    httpUnavailable = false;
+    challengeStatus = 200;
+    await page.locator("#pair button").click();
+    await guide.getByText(/HTTPS responded.*200/).waitFor();
+    assert.equal(await guide.locator("select").count(), 0);
+    challengeStatus = 429;
+    await page.locator("#pair button").click();
+    await guide.getByText(/HTTPS responded.*429/).waitFor();
+    await capture("throttled");
+    assert.equal(await guide.locator("select").count(), 0);
+  });
+  await checkRuntime("MT-PWA-014", "backend_runtime", async () => {
+    assert.equal(enrollRequests, before);
+  });
   challengeStatus = 0;
   const waiting = await context.newPage();
   await waiting.goto(origin + "/mesh-talk/pwa/");
@@ -1103,11 +1130,13 @@ try {
   const contact = page
     .locator("#contacts button")
     .filter({ hasText: "Recipient" });
-  await contact.waitFor();
-  assert.equal(
-    await page.locator("#choose input:not([type=search])").count(),
-    0,
-  );
+  await checkRuntime("MT-PWA-001", "browser_runtime", async () => {
+    await contact.waitFor();
+    assert.equal(
+      await page.locator("#choose input:not([type=search])").count(),
+      0,
+    );
+  });
   const welcome = page.locator("#network-welcome");
   if (endpoint) {
     await welcome.waitFor();
@@ -1236,19 +1265,21 @@ try {
   await linked.waitFor();
   await page.locator("#close").click();
   await page.waitForFunction(() => history.state?.view !== "details");
-  await page.locator("#people-tab").click();
-  assert.equal(await search.inputValue(), "rECipi");
-  await page.locator("#new-chat").click();
-  assert.equal(await search.inputValue(), "");
-  assert.ok(await search.evaluate((el) => document.activeElement === el));
-  await page.locator("#chats-tab").click();
-  await search.fill("not-a-known-contact");
-  await page.locator("#no-results").waitFor();
-  assert.equal(await contact.isVisible(), false);
-  await capture("no-match");
-  await page.locator("#clear-search").click();
-  assert.equal(await search.inputValue(), "");
-  await contact.waitFor();
+  await checkRuntime("MT-PWA-002", "browser_runtime", async () => {
+    await page.locator("#people-tab").click();
+    assert.equal(await search.inputValue(), "rECipi");
+    await page.locator("#new-chat").click();
+    assert.equal(await search.inputValue(), "");
+    assert.ok(await search.evaluate((el) => document.activeElement === el));
+    await page.locator("#chats-tab").click();
+    await search.fill("not-a-known-contact");
+    await page.locator("#no-results").waitFor();
+    assert.equal(await contact.isVisible(), false);
+    await capture("no-match");
+    await page.locator("#clear-search").click();
+    assert.equal(await search.inputValue(), "");
+    await contact.waitFor();
+  });
   await search.fill("rECipi");
   await contact.waitFor();
   await search.fill("");
@@ -1351,72 +1382,67 @@ try {
     }), "Invalid desktop directory");
   } finally { alteredReplies.delete("/v1/gateways"); }
   console.log("Passed nonce-bound gateway discovery and conditional refresh without a chat.");
-  alteredReplies.set("/v1/contacts", (reply) => ({
-    ...reply, offices: [{url: "https://forged.invalid", key: "aa".repeat(32)}],
-  }));
-  await page.locator("#reload-contacts").click();
-  await page.locator("#recipient-status").getByText("Invalid desktop directory").waitFor();
-  assert.equal(await page.locator("#contacts button").count(), 0);
-  alteredReplies.set("/v1/contacts", (reply) => ({...reply, records: []}));
-  const truncated = page.waitForResponse((r) => r.url() === gateway + "/v1/contacts" && r.ok() && r.request().method() === "POST");
-  await page.locator("#reload-contacts").click();
-  await truncated;
-  await page.locator("#recipient-status").getByText("Invalid desktop directory").waitFor();
-  assert.equal(await page.locator("#contacts button").count(), 0);
-  alteredReplies.set("/v1/contacts", (reply) => ({...reply, pageProof: undefined, records: []}));
-  await page.locator("#reload-contacts").click();
-  await page.getByText(/No contacts available/).waitFor();
-  await capture("no-contacts");
-  alteredReplies.set("/v1/contacts", (reply) => {
-    const {records} = reply;
-    records[0].name += " forged";
-    return reply;
+  await checkRuntime("MT-PWA-015", "browser_runtime", async () => {
+    // A background refresh may clear the status between two Playwright reads.
+    // Observe each changed response and its terminal UI state in the same turn.
+    async function rejectedDirectory(transform, message = "Invalid desktop directory") {
+      alteredReplies.set("/v1/contacts", transform);
+      await Promise.all([
+        page.waitForResponse((response) =>
+          response.url() === gateway + "/v1/contacts" &&
+          response.ok() && response.request().method() === "POST"),
+        page.locator("#reload-contacts").click(),
+      ]);
+      const snapshot = await page.waitForFunction(() => {
+        const contacts = document.querySelector("#contacts");
+        if (contacts.hasAttribute("aria-busy") || document.querySelector("#reload-contacts").disabled)
+          return false;
+        const status = document.querySelector("#recipient-status");
+        return {
+          message: status.innerText,
+          visible: status.getClientRects().length > 0,
+          contacts: contacts.querySelectorAll("button").length,
+        };
+      });
+      try {
+        assert.deepEqual(await snapshot.jsonValue(), { message, visible: true, contacts: 0 });
+      } finally {
+        await snapshot.dispose();
+      }
+    }
+    const invalidSignature = "Recipient signature verification failed";
+    await rejectedDirectory((reply) => ({
+      ...reply, offices: [{url: "https://forged.invalid", key: "aa".repeat(32)}],
+    }));
+    await rejectedDirectory((reply) => ({...reply, records: []}));
+    alteredReplies.set("/v1/contacts", (reply) => ({...reply, pageProof: undefined, records: []}));
+    await page.locator("#reload-contacts").click();
+    await page.getByText(/No contacts available/).waitFor();
+    await capture("no-contacts");
+    await rejectedDirectory((reply) => {
+      reply.records[0].name += " forged";
+      return reply;
+    }, invalidSignature);
+    await capture("forged-contact");
+    await rejectedDirectory((reply) => {
+      reply.records[0].avatarRevision = "999";
+      reply.records[0].avatar = "data:image/png;base64,AA==";
+      return reply;
+    }, invalidSignature);
+    // Removing the entire profile must not downgrade a signed directory row.
+    await rejectedDirectory((reply) => {
+      const row = reply.records[0];
+      delete row.profileProof;
+      delete row.online;
+      delete row.avatarRevision;
+      delete row.avatar;
+      return reply;
+    }, invalidSignature);
+    await rejectedDirectory((reply) => ({
+      ...reply, gateways: [["https://forged.local", "a".repeat(64), "b".repeat(64)]],
+    }));
+    alteredReplies.delete("/v1/contacts");
   });
-  await page.locator("#reload-contacts").click();
-  await page
-    .locator("#recipient-status")
-    .getByText("Recipient signature verification failed")
-    .waitFor();
-  assert.equal(await page.locator("#contacts button").count(), 0);
-  await capture("forged-contact");
-  alteredReplies.set("/v1/contacts", (reply) => {
-    const {records} = reply;
-    records[0].avatarRevision = "999";
-    records[0].avatar = "data:image/png;base64,AA==";
-    return reply;
-  });
-  await page.locator("#reload-contacts").click();
-  await page.locator("#reload-contacts:enabled").waitFor();
-  assert.equal(await page.locator("#contacts button").count(), 0);
-  assert.match(
-    await page.locator("#recipient-status").textContent(),
-    /signature verification failed/,
-  );
-  // Removing the entire profile must not downgrade a signed directory row.
-  alteredReplies.set("/v1/contacts", (reply) => {
-    const {records} = reply;
-    const row = records[0];
-    delete row.profileProof;
-    delete row.online;
-    delete row.avatarRevision;
-    delete row.avatar;
-    return reply;
-  });
-  await page.locator("#reload-contacts").click();
-  await page.locator("#reload-contacts:enabled").waitFor();
-  assert.equal(await page.locator("#contacts button").count(), 0);
-  assert.match(
-    await page.locator("#recipient-status").textContent(),
-    /signature verification failed/,
-  );
-  alteredReplies.set("/v1/contacts", (reply) => ({
-    ...reply, gateways: [["https://forged.local", "a".repeat(64), "b".repeat(64)]],
-  }));
-  await page.locator("#reload-contacts").click();
-  await page.locator("#reload-contacts:enabled").waitFor();
-  assert.equal(await page.locator("#contacts button").count(), 0);
-  assert.match(await page.locator("#recipient-status").textContent(), /Invalid desktop directory/);
-  alteredReplies.delete("/v1/contacts");
   const recipientUrl = gateway + "/v1/recipient";
   // Directory refreshes also challenge this gateway. Corrupt the response
   // only while recipient selection has locked the list, even if it rerenders.
@@ -1497,26 +1523,32 @@ try {
   );
   await page.locator("#forwarding").tap();
   const desktop = page.locator("#nodes li.current");
-  await desktop.getByText("Same-account PC · Loopback").waitFor();
-  assert.equal(await desktop.getByRole("button").count(), 0);
-  await desktop.locator('[data-state="reachable"]').waitFor();
-  await desktop.getByText(/^Connected/).waitFor();
-  assert.ok(desktopEvents > 0);
+  await checkRuntime("MT-PWA-007", "browser_runtime", async () => {
+    await desktop.getByText("Same-account PC · Loopback").waitFor();
+    assert.equal(await desktop.getByRole("button").count(), 0);
+    await desktop.locator('[data-state="reachable"]').waitFor();
+    await desktop.getByText(/^Connected/).waitFor();
+    assert.ok(desktopEvents > 0);
+  });
   await capture("routes");
   await page.locator("#device-settings summary").click();
   await page.getByText(/Recipient · Account [a-f0-9]{32}/).waitFor();
   await capture("devices");
-  await page.goBack();
-  await page.locator("#details").waitFor({ state: "hidden" });
-  assert.equal(
-    await page.evaluate(() => document.activeElement.id),
-    "forwarding",
-  );
-  await page.locator("#compose:visible").waitFor();
+  await checkRuntime("MT-PWA-024", "browser_runtime", async () => {
+    await page.goBack();
+    await page.locator("#details").waitFor({ state: "hidden" });
+    assert.equal(
+      await page.evaluate(() => document.activeElement.id),
+      "forwarding",
+    );
+    await page.locator("#compose:visible").waitFor();
+  });
   await capture("empty");
-  await page.locator("#greet").click();
-  assert.equal(await page.locator("#message-text").inputValue(), "Hi 👋");
-  assert.equal(await page.locator("#reply-list li").count(), 0);
+  await checkRuntime("MT-PWA-016", "browser_runtime", async () => {
+    await page.locator("#greet").click();
+    assert.equal(await page.locator("#message-text").inputValue(), "Hi 👋");
+    assert.equal(await page.locator("#reply-list li").count(), 0);
+  });
   await page.locator("#message-text").fill("");
   const replay = await page.evaluate(
     async ({ url, body }) =>
@@ -1529,7 +1561,9 @@ try {
       ).status,
     { url: recipientUrl, body: (await proof).postData() },
   );
-  assert.equal(replay, 403);
+  await checkRuntime("MT-PWA-015", "backend_runtime", async () => {
+    assert.equal(replay, 403);
+  });
   console.log(
     "Passed no-target linking, signed contacts, replay denial, empty and forged lists, restored tab and reload.",
   );
@@ -1608,12 +1642,14 @@ try {
   assert.equal(await page.evaluate(() => window.stoppedTracks()), 1);
   await page.locator("#manual summary").click();
   await page.locator("#pair-status:empty").waitFor({ state: "attached" });
-  await submit(mismatch);
-  await page
-    .locator("#pair-status")
-    .getByText("Gateway identity changed")
-    .waitFor();
-  assert.equal(enrollRequests, beforeMismatch);
+  await checkRuntime("MT-PWA-023", "browser_runtime", async () => {
+    await submit(mismatch);
+    await page
+      .locator("#pair-status")
+      .getByText("Gateway identity changed")
+      .waitFor();
+    assert.equal(enrollRequests, beforeMismatch);
+  });
   await submit(replacement);
   await page.getByText(/Pairing failed.*declined/).waitFor();
   await page.locator("#return").click();
@@ -2078,23 +2114,25 @@ try {
   );
   await capture("chat");
   await page.setViewportSize({ width: 320, height: 510 });
-  await page.locator("#find").click();
-  await page.locator("#query").fill("signed message");
-  await page.getByText("2 / 2", { exact: true }).waitFor();
-  await page.locator("#older").click();
-  assert.equal(
-    await page.locator(".match button").textContent(),
-    "First signed message",
-  );
-  assert.ok(await page.locator("#latest").isHidden());
-  await capture("find");
-  await page.locator("#newer").click();
-  assert.equal(
-    await page.locator(".match button").textContent(),
-    "Second signed message",
-  );
-  await page.locator("#query").fill("no such message");
-  await page.locator("#matches").getByText("None").waitFor();
+  await checkRuntime("MT-PWA-003", "browser_runtime", async () => {
+    await page.locator("#find").click();
+    await page.locator("#query").fill("signed message");
+    await page.getByText("2 / 2", { exact: true }).waitFor();
+    await page.locator("#older").click();
+    assert.equal(
+      await page.locator(".match button").textContent(),
+      "First signed message",
+    );
+    assert.ok(await page.locator("#latest").isHidden());
+    await capture("find");
+    await page.locator("#newer").click();
+    assert.equal(
+      await page.locator(".match button").textContent(),
+      "Second signed message",
+    );
+    await page.locator("#query").fill("no such message");
+    await page.locator("#matches").getByText("None").waitFor();
+  });
   await page.locator("#end-find").click();
   await page.locator("#history").evaluate((el) => (el.scrollTop = 0));
   await page.locator("#latest").waitFor();
@@ -2130,9 +2168,11 @@ try {
         }),
     );
   });
-  await page.reload();
-  await page.locator("#latest").waitFor({ timeout: 5000 });
-  assert.ok(await page.locator("#history").evaluate((el) => el.scrollTop < 5));
+  await checkRuntime("MT-PWA-006", "browser_runtime", async () => {
+    await page.reload();
+    await page.locator("#latest").waitFor({ timeout: 5000 });
+    assert.ok(await page.locator("#history").evaluate((el) => el.scrollTop < 5));
+  });
   console.log("Passed reading position recovery after reload.");
   await page.locator("#latest").click();
   await page.locator("#latest").waitFor({ state: "hidden" });
@@ -2165,23 +2205,25 @@ try {
       },
       { dy, cancel, reverse },
     );
-  await swipe(42);
-  assert.ok(await page.locator("#quote").isHidden());
-  await swipe(0, false, true);
-  assert.ok(await page.locator("#quote").isHidden());
-  await swipe(0, true);
-  assert.ok(await page.locator("#quote").isHidden());
-  await swipe(0);
-  await page
-    .locator("#excerpt")
-    .getByText("Got it, see you soon!", { exact: true })
-    .waitFor();
-  assert.ok(await page.locator("#message-actions").isHidden());
-  assert.ok(
+  await checkRuntime("MT-PWA-032", "browser_runtime", async () => {
+    await swipe(42);
+    assert.ok(await page.locator("#quote").isHidden());
+    await swipe(0, false, true);
+    assert.ok(await page.locator("#quote").isHidden());
+    await swipe(0, true);
+    assert.ok(await page.locator("#quote").isHidden());
+    await swipe(0);
     await page
-      .locator("#message-text")
-      .evaluate((node) => node === document.activeElement),
-  );
+      .locator("#excerpt")
+      .getByText("Got it, see you soon!", { exact: true })
+      .waitFor();
+    assert.ok(await page.locator("#message-actions").isHidden());
+    assert.ok(
+      await page
+        .locator("#message-text")
+        .evaluate((node) => node === document.activeElement),
+    );
+  });
   await page.locator("#discard").click();
   await incomingBubble.tap();
   await capture("actions");
@@ -2238,15 +2280,17 @@ try {
       },
     }),
   );
-  await page.locator("#copy-message").click();
-  await page.getByText("Select Copy from the system menu.").waitFor();
-  await capture("copy-fallback");
-  assert.equal(
-    await page
-      .locator("#selection")
-      .evaluate((el) => el.value.slice(el.selectionStart, el.selectionEnd)),
-    "Got it, see you soon!",
-  );
+  await checkRuntime("MT-PWA-004", "browser_runtime", async () => {
+    await page.locator("#copy-message").click();
+    await page.getByText("Select Copy from the system menu.").waitFor();
+    await capture("copy-fallback");
+    assert.equal(
+      await page
+        .locator("#selection")
+        .evaluate((el) => el.value.slice(el.selectionStart, el.selectionEnd)),
+      "Got it, see you soon!",
+    );
+  });
   await page.evaluate(() => {
     navigator.clipboard.writeText = async (text) => {
       window.copiedMessage = text;
@@ -2277,14 +2321,16 @@ try {
   );
   console.log("Passed encrypted quote and text restart.");
   const oversized = "字".repeat(2730);
-  await page.locator("#message-text").fill(oversized);
-  await page.locator("#send").click();
-  await page.getByText("Shorten your message or remove the quote.").waitFor();
-  assert.equal(await page.locator("#message-text").inputValue(), oversized);
-  assert.equal(
-    await page.locator("#excerpt").textContent(),
-    "Got it, see you soon!",
-  );
+  await checkRuntime("MT-PWA-005", "browser_runtime", async () => {
+    await page.locator("#message-text").fill(oversized);
+    await page.locator("#send").click();
+    await page.getByText("Shorten your message or remove the quote.").waitFor();
+    assert.equal(await page.locator("#message-text").inputValue(), oversized);
+    assert.equal(
+      await page.locator("#excerpt").textContent(),
+      "Got it, see you soon!",
+    );
+  });
   await capture("oversize");
   await page.locator("#message-text").fill("");
   await page.locator("#discard").click();
@@ -2310,12 +2356,14 @@ try {
     await translated
       .getByText("Got it, see you soon!", { exact: true })
       .waitFor();
-    assert.equal(await translated.locator("#pair").isVisible(), false);
-    assert.ok(
-      await translated
-        .locator("#title")
-        .evaluate((el) => el.scrollWidth <= el.clientWidth),
-    );
+    await checkRuntime("MT-PWA-008", "browser_runtime", async () => {
+      assert.equal(await translated.locator("#pair").isVisible(), false);
+      assert.ok(
+        await translated
+          .locator("#title")
+          .evaluate((el) => el.scrollWidth <= el.clientWidth),
+      );
+    });
     await capturePhone(translated, "chat-zh");
     await translated.emulateMedia({
       colorScheme: "dark",
@@ -2325,16 +2373,18 @@ try {
     await translated.locator("#query").fill("Got it");
     await translated.goBack();
     await translated.locator("#lookup").waitFor({ state: "hidden" });
-    await translated.locator("#forwarding").click();
-    await translated.locator("#office-settings summary").first().click();
-    await translated.locator("#route-status").waitFor();
-    await capturePhone(translated, "settings-zh");
-    assert.equal(
-      await translated
-        .locator("#details")
-        .evaluate((d) => d.getAnimations().length),
-      0,
-    );
+    await checkRuntime("MT-PWA-029", "browser_runtime", async () => {
+      await translated.locator("#forwarding").click();
+      await translated.locator("#office-settings summary").first().click();
+      await translated.locator("#route-status").waitFor();
+      await capturePhone(translated, "settings-zh");
+      assert.equal(
+        await translated
+          .locator("#details")
+          .evaluate((d) => d.getAnimations().length),
+        0,
+      );
+    });
     await translated.locator("#close").click();
     await translated.waitForFunction(() => history.state?.view === "chat");
     await translated.evaluate(() => {
@@ -2640,39 +2690,41 @@ try {
   console.log(
     "Passed independent recovery from a corrupt startup module and offline return with the same device.",
   );
-  assert.equal(
-    await page.locator("#message-text").inputValue(),
-    "Unsent draft",
-  );
-  await page.evaluate(async () => {
-    const { saveDraft, localPreference } = await import("./outbox.js");
-    const name = "draft/synthetic";
-    const rev = await saveDraft(name, undefined, "one");
-    const next = await saveDraft(name, rev, "two");
-    let blocked = false;
-    try {
-      await saveDraft(name, rev, "");
-    } catch {
-      blocked = true;
-    }
-    if (!blocked || (await localPreference(name)).text !== "two")
-      throw Error("Stale writer cleared draft");
-    await saveDraft(name, next, "");
-    const entries = [];
-    try {
-      for (let i = 0; i < 32; i++) {
-        const key = "draft/test-limit-" + i;
-        try {
-          entries.push([key, await saveDraft(key, undefined, "test")]);
-        } catch (error) {
-          if (error.name !== "ConstraintError" || i !== 31) throw error;
-          break;
-        }
+  await checkRuntime("MT-PWA-017", "browser_runtime", async () => {
+    assert.equal(
+      await page.locator("#message-text").inputValue(),
+      "Unsent draft",
+    );
+    await page.evaluate(async () => {
+      const { saveDraft, localPreference } = await import("./outbox.js");
+      const name = "draft/synthetic";
+      const rev = await saveDraft(name, undefined, "one");
+      const next = await saveDraft(name, rev, "two");
+      let blocked = false;
+      try {
+        await saveDraft(name, rev, "");
+      } catch {
+        blocked = true;
       }
-      if (entries.length !== 31) throw Error("Draft cap missing");
-    } finally {
-      for (const [n, rev] of entries) await saveDraft(n, rev, "");
-    }
+      if (!blocked || (await localPreference(name)).text !== "two")
+        throw Error("Stale writer cleared draft");
+      await saveDraft(name, next, "");
+      const entries = [];
+      try {
+        for (let i = 0; i < 32; i++) {
+          const key = "draft/test-limit-" + i;
+          try {
+            entries.push([key, await saveDraft(key, undefined, "test")]);
+          } catch (error) {
+            if (error.name !== "ConstraintError" || i !== 31) throw error;
+            break;
+          }
+        }
+        if (entries.length !== 31) throw Error("Draft cap missing");
+      } finally {
+        for (const [n, rev] of entries) await saveDraft(n, rev, "");
+      }
+    });
   });
   console.log(
     "Passed encrypted unsent draft recovery on reload and stale writer rejection.",
@@ -2680,19 +2732,21 @@ try {
   await page.locator("#return").click();
   await page.locator("#recent").getByText("Draft: Unsent draft").waitFor();
   await page.locator("#recent time[datetime]").waitFor();
-  await page.locator('[data-scope="draft"]').click();
-  await page.locator("#recent").waitFor();
-  await capture("draft");
-  await page.locator('[data-scope="unread"]').click();
-  await page.locator("#scope-empty").waitFor();
-  await capture("empty-filter");
-  assert.ok(await page.locator("#recent").isHidden());
-  await search.fill("unsent draft");
-  await page.locator("#recent").waitFor();
-  await page.locator("#clear-search").click();
-  await page.locator("#scope-empty").waitFor();
-  await page.locator('[data-scope="all"]').click();
-  await page.locator("#recent").waitFor();
+  await checkRuntime("MT-PWA-028", "browser_runtime", async () => {
+    await page.locator('[data-scope="draft"]').click();
+    await page.locator("#recent").waitFor();
+    await capture("draft");
+    await page.locator('[data-scope="unread"]').click();
+    await page.locator("#scope-empty").waitFor();
+    await capture("empty-filter");
+    assert.ok(await page.locator("#recent").isHidden());
+    await search.fill("unsent draft");
+    await page.locator("#recent").waitFor();
+    await page.locator("#clear-search").click();
+    await page.locator("#scope-empty").waitFor();
+    await page.locator('[data-scope="all"]').click();
+    await page.locator("#recent").waitFor();
+  });
   await page.locator("#people-tab").click();
   await page.locator("#recent").waitFor();
   await search.fill("Recip");
@@ -2781,12 +2835,14 @@ try {
     .filter({ hasText: reconnectText })
     .getByText(/Delivered$/)
     .waitFor();
-  assert.equal(dropReconnect, false);
-  assert.deepEqual(await pending(), []);
-  assert.equal(
-    await page.locator("#message-text").inputValue(),
-    "Keep this draft",
-  );
+  await checkRuntime("MT-PWA-018", "browser_runtime", async () => {
+    assert.equal(dropReconnect, false);
+    assert.deepEqual(await pending(), []);
+    assert.equal(
+      await page.locator("#message-text").inputValue(),
+      "Keep this draft",
+    );
+  });
   await page.locator("#message-text").fill("");
   assert.equal(observed.get(reconnectText), 1);
   console.log(
@@ -2830,7 +2886,9 @@ try {
     .waitFor();
   assert.deepEqual(await pending(), []);
   assert.equal(observed.get("Relaunch online"), 1);
-  assert.equal(observed.get(reconnectText), 1);
+  await checkRuntime("MT-PWA-018", "backend_runtime", async () => {
+    assert.equal(observed.get(reconnectText), 1);
+  });
   console.log(
     "Passed cold online relaunch, stable message identity and refusal handling.",
   );
@@ -3134,7 +3192,9 @@ try {
         assert.deepEqual(await pending(), []);
       }
       for (const text of switchMessages) assert.equal(observed.get(text), 1, text);
-      assert.equal(observed.get("Return via paired computer"), 1);
+      await checkRuntime("MT-PWA-021", "backend_runtime", async () => {
+        assert.equal(observed.get("Return via paired computer"), 1);
+      });
       console.log(
         "Passed two-way chat on return to PC and ordered, duplicate-free history across",
         rounds,
@@ -3174,33 +3234,54 @@ try {
       return { account: hex(certificate.account_ed25519_pub),
         device: await deviceId(await loadDevice()), contacts: list.contacts.map(p => p.device) };
     });
-    const a = await projection(page), b = await projection(sibling);
-    assert.equal(a.account, b.account);
-    assert.notEqual(a.device, b.device);
-    assert.ok(a.contacts.includes(recipientId) && b.contacts.includes(recipientId));
+    await checkRuntime("MT-PWA-001", "backend_runtime", async () => {
+      const a = await projection(page), b = await projection(sibling);
+      assert.equal(a.account, b.account);
+      assert.notEqual(a.device, b.device);
+      assert.ok(a.contacts.includes(recipientId) && b.contacts.includes(recipientId));
+    });
     console.log("Passed independent phones sharing the verified desktop directory.");
   } finally {
     await siblingContext.close();
     await page.bringToFront();
   }
   const revoked = await page.locator("#device-id").textContent();
-  child.stdin.write("/pwa-revoke " + revoked.trim() + "\n");
-  await nextMatch(/(browser gateway access revoked)/);
-  if (await page.locator("#chat").isVisible())
-    await page.locator("#return").click();
-  else await page.locator("#reload-contacts").click();
-  // A concurrent chat read can also receive 403. Only the visible directory
-  // response proves that the revoked device cannot refresh its contacts.
-  await page
-    .locator("#recipient-status")
-    .getByText(/contact permissions.*403/)
-    .waitFor();
+  await checkRuntime("MT-PWA-023", "backend_runtime", async () => {
+    child.stdin.write("/pwa-revoke " + revoked.trim() + "\n");
+    await nextMatch(/(browser gateway access revoked)/);
+    if (await page.locator("#chat").isVisible())
+      await page.locator("#return").click();
+    else await page.locator("#reload-contacts").click();
+    // A concurrent chat read can also receive 403. Only the visible directory
+    // response proves that the revoked device cannot refresh its contacts.
+    await page
+      .locator("#recipient-status")
+      .getByText(/contact permissions.*403/)
+      .waitFor();
+  });
   assert.deepEqual(errors, []);
   await verifyPhoneAudit();
   console.log(
     "Passed durable message queue, cross-origin HTTPS enrollment, denied proof, lost response recovery, single use, signed native recipient discovery, two-way native DM delivery, retry after a tampered desktop response, and offline reload.",
   );
+  complete = true;
+} catch (error) {
+  recordFailure(error, "enrollment");
+  throw error;
 } finally {
+  let cleaned = false;
+  try {
+    await cleanup();
+    cleaned = true;
+  } catch (error) {
+    recordFailure(error, "cleanup");
+    throw error;
+  } finally {
+    finishReport(complete && cleaned);
+  }
+}
+
+async function cleanup() {
   await browser?.close();
   for (const server of servers) {
     server.closeAllConnections();

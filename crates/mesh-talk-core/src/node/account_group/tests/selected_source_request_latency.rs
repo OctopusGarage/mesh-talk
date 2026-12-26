@@ -12,82 +12,12 @@ impl Drop for ReleaseDirectoryOnDrop {
     }
 }
 
-// The peer status combines all three lanes. An independent profile exchange
-// can still be in its transport cooldown when Control and Inventory finish.
-// Only the same peer's real profile retry can discharge that recovery debt.
-#[derive(Default)]
-struct ProfileRecovery {
-    attempt: Option<tokio::task::Id>,
-    interrupted: bool,
-    recovered: bool,
-    control_failed: bool,
-    control_retry_pending: bool,
-    control_completed: bool,
-}
-
-#[derive(Default)]
-struct RequestProfiles {
-    other: ProfileRecovery,
-    reference: ProfileRecovery,
-}
-
-impl RequestProfiles {
-    fn settled(&self, other_clean: bool, reference_clean: bool) -> bool {
-        !self.other.control_retry_pending
-            && !self.reference.control_retry_pending
-            && (!self.other.interrupted || self.other.recovered && other_clean)
-            && (!self.reference.interrupted || self.reference.recovered && reference_clean)
-    }
-}
-
-impl ProfileRecovery {
-    fn observe(&mut self, event: &str, task: Option<tokio::task::Id>) {
-        if event == "negotiation_begin domain=Some(PublicProfile)" {
-            self.attempt = task;
-            return;
-        }
-        if !event.starts_with("page_end ") {
-            return;
-        }
-        let has = |field| event.split_ascii_whitespace().any(|part| part == field);
-        if has("scope=Control") && has("outcome=ok") && has("completed=true") {
-            self.control_completed = true;
-            self.control_retry_pending = false;
-        }
-        if has("scope=Control") && !has("outcome=ok") && !has("deferred=true") {
-            // A pre-header interruption leaves the Control cursor pending.
-            // Only a validated Control completion on this peer can repay it.
-            if has("domain=GroupControl")
-                && has("outcome=transport")
-                && has("pending=true")
-                && has("group_retry=true")
-                && has("completed=false")
-            {
-                self.control_retry_pending = true;
-                self.control_completed = false;
-            } else {
-                self.control_failed = true;
-            }
-        }
-        if !has("scope=Optional") || task.is_none() || self.attempt != task {
-            return;
-        }
-        self.attempt = None;
-        if has("outcome=transport") && has("completed=false") && has("domain=PublicProfile") {
-            self.interrupted = true;
-            self.recovered = false;
-        } else if self.interrupted && has("outcome=ok") && has("completed=true") {
-            self.recovered = true;
-        }
-    }
-}
-
 #[tokio::test]
 async fn profile_recovery_requires_the_matching_retry_and_preserves_control_failure() {
     let first = tokio::spawn(async {});
     let retry = tokio::spawn(async {});
-    let mut profiles = RequestProfiles::default();
-    let state = &mut profiles.reference;
+    let mut profiles = SelectedPeerRecovery::default();
+    let state = &mut profiles.selected;
     let start = "negotiation_begin domain=Some(PublicProfile)";
     let success = "page_end scope=Optional outcome=ok completed=true domain=GroupActivity";
     state.observe(start, Some(first.id()));
@@ -103,7 +33,7 @@ async fn profile_recovery_requires_the_matching_retry_and_preserves_control_fail
     profiles.other.observe(start, Some(retry.id()));
     profiles.other.observe(success, Some(retry.id()));
     assert!(!profiles.settled(true, true));
-    let state = &mut profiles.reference;
+    let state = &mut profiles.selected;
     state.observe(start, Some(retry.id()));
     state.observe(success, Some(first.id()));
     assert!(!state.recovered);
@@ -114,13 +44,29 @@ async fn profile_recovery_requires_the_matching_retry_and_preserves_control_fail
     let retryable = "page_end scope=Control domain=GroupControl outcome=transport pending=true group_retry=true completed=false";
     let complete = "page_end scope=Control outcome=ok completed=true";
     profiles.other.observe(retryable, Some(first.id()));
-    profiles.reference.observe(complete, Some(retry.id()));
+    profiles.selected.observe(complete, Some(retry.id()));
     profiles.other.observe(success, Some(retry.id()));
     assert!(!profiles.settled(true, true));
-    assert!(profiles.reference.control_failed);
+    assert!(profiles.selected.control_failed);
     profiles.other.observe(complete, Some(retry.id()));
     assert!(profiles.settled(true, true));
     assert!(!profiles.other.control_failed);
+    assert!(
+        profiles.control_failed(),
+        "a later success cannot clear a hard failure"
+    );
+    assert!(!profiles.receipt_settled(false, true));
+    assert!(!profiles.receipt_settled(true, false));
+    assert!(profiles.receipt_settled(true, true));
+    profiles.other.control_completed = false;
+    assert!(
+        !profiles.receipt_settled(true, true),
+        "startup completion cannot satisfy the held read"
+    );
+    profiles.selected.observe(complete, Some(retry.id()));
+    assert!(!profiles.receipt_settled(true, true));
+    profiles.other.observe(complete, Some(retry.id()));
+    assert!(profiles.receipt_settled(true, true));
     first.await.unwrap();
     retry.await.unwrap();
 }
@@ -229,7 +175,7 @@ async fn incoming_request_over_held_control(naturally_hinted: bool) {
     // Observe producer admission before startup. The later hold hook still
     // arms only after bootstrap; this bounded weak ledger never blocks setup.
     let pages = Arc::new(Mutex::new(ControlTestPages::default()));
-    let profile = Arc::new(Mutex::new(RequestProfiles::default()));
+    let profile = Arc::new(Mutex::new(SelectedPeerRecovery::default()));
     let diagnostic_started = std::time::Instant::now();
     let diagnostic_tail = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
     *owner.account_client_test_hook.lock().unwrap() = Some(Arc::new({
@@ -287,7 +233,7 @@ async fn incoming_request_over_held_control(naturally_hinted: bool) {
                 profile
                     .lock()
                     .unwrap()
-                    .reference
+                    .selected
                     .observe(&event, tokio::task::try_id());
             }
         }
@@ -628,7 +574,7 @@ async fn incoming_request_over_held_control(naturally_hinted: bool) {
     .await;
     let control_failed = {
         let profiles = profile.lock().unwrap();
-        profiles.other.control_failed || profiles.reference.control_failed
+        profiles.control_failed()
     };
     let error_snapshot = || {
         owner

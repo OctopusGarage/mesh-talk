@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 // Read-only GitHub Actions timing observations. No workflow dispatches or writes.
+import { readFileSync } from "node:fs";
+import { coordinate, prFeedback } from "./pr-feedback.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
@@ -207,6 +209,15 @@ export function formatReport(report) {
 
 async function main(args) {
   const [repo, sha, ...flags] = args;
+  if (sha === "--queue" && flags.length === 1) {
+    const queue = JSON.parse(readFileSync(flags[0], "utf8"));
+    console.log(JSON.stringify(await coordinate(repo, queue, githubGet, collectReport), null, 2));
+    return;
+  }
+  if (flags[0] === "--pr" && flags.length === 2) {
+    console.log(JSON.stringify(await prFeedback(repo, Number(flags[1]), sha, githubGet, collectReport), null, 2));
+    return;
+  }
   if (flags[0] === "--main-push-history" && flags.length === 2) {
     console.log(JSON.stringify(await mainPushHistory(repo, sha, Number(flags[1])), null, 2));
     return;
@@ -216,7 +227,7 @@ async function main(args) {
     const flag = flags.shift();
     if (flag === "--json") json = true;
     else if (flag === "--history" && flags.length) history = Number(flags.shift());
-    else throw new Error("Usage: timing-report.mjs OWNER/REPO SHA [--history 0..100] [--json]");
+    else throw new Error("Usage: timing-report.mjs OWNER/REPO SHA [--pr NUMBER | --history 0..100] [--json]");
   }
   const report = await collectReport(repo, sha, { history });
   process.stdout.write(json ? `${JSON.stringify(report, null, 2)}\n` : formatReport(report));

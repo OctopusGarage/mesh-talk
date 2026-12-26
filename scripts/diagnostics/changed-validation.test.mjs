@@ -17,6 +17,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { spawn, spawnSync } from "node:child_process";
 import { execute } from "../validation/stage.mjs";
 import {
+  briefPlan,
   discoverChanges,
   executePlan,
   executeCheapChecks,
@@ -1059,4 +1060,17 @@ test("cheap CLI runs actual syntax owner while keeping selected tests and heavy 
   const failed = await f.runCLI(["--cheap", "--json"], { env: scannerEnv });
   assert.notEqual(failed.code, 0);
   assert.match(failed.stderr, /rejected syntax/);
+});
+
+test("brief previews deduplicate owner references and retain pending evidence", () => {
+  assert.throws(() => parseOptions(["--brief", "--run"]), /read-only/);
+  assert.throws(() => parseOptions(["--brief", "--cheap"]), /read-only/);
+  const capability = { guide: "docs/guide.md", invariants: [{ reference: "docs/guide.md#one" }] };
+  const result = briefPlan({ ...plan, owners: [{ id: "a", capability }, { id: "b", capability }],
+    requirements: { native: ["macOS"] }, blockers: ["unmapped"], escalation: ["review"] });
+  assert.deepEqual(result.read, ["docs/guide.md", "docs/guide.md#one"]);
+  assert.deepEqual(result.pending.native, ["macOS"]);
+  assert.deepEqual(result.blockers, ["unmapped"]);
+  assert.equal(result.escalationCount, 1);
+  assert.equal(result.candidateReady, false);
 });

@@ -37,7 +37,10 @@ and the [consumer regression](../scripts/diagnostics/ci-latency.test.mjs).
 
 The PR first-failure workflow inspects completed first attempts of CI and
 Sanitizers from this repository. Runner allocation failures remain eligible under
-the existing platform rules. For an unallocated macOS native Host require
+the existing platform rules. The step links carry the same advisory operation
+labels as [PR feedback](testing-feedback-loop.md#continue-independent-work-during-pr-checks).
+These use existing step metadata with no extra workflow requests or jobs.
+They never authorize retries. For an unallocated macOS native Host require
 successful scope, archive and all four shards, with only the macOS collector
 failing at its upstream guard. A capacity notice alone is insufficient.
 Windows workspace shards, the Linux native archive

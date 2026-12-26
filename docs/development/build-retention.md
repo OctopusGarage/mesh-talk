@@ -6,6 +6,17 @@ newly generated native bundles. Keep the latest **five successful build sets**
 across all registered checkouts and worktrees. Each set includes its commit,
 branch, dirty-worktree status, source path, and timestamp.
 
+## Disposable checkouts
+
+For a one-shot Rust validation in a disposable worktree, use
+`CARGO_INCREMENTAL=0 make verify-changed`. Keep the override command-local.
+Long-lived checkouts retain incremental development builds. Mutation testing
+keeps its explicit incremental policy and release profiles are unchanged.
+`make clean-builds-dry-run` reports allocated bytes per incremental cache even
+below budget. The optional breakdown walks those directories during preview
+only. Hard links shared across directories can overlap, so do not add these
+figures to target totals. Actual eviction still operates on whole idle profiles.
+
 ## Compiler memory budget
 
 Cargo defaults to two jobs per invocation. On macOS outside CI, managed
@@ -14,6 +25,10 @@ crates across worktrees and target directories. Each compiler holds one
 file lock under `~/.cache/mesh-talk/rustc-slots` until it exits. Leave the
 lock files in place. A waiting compiler holds no slot. Test execution,
 dependency builds and unrelated workspace crates do not use these slots.
+Use the Cargo manifest directory alongside the crate name. Small coverage
+fixtures reuse product names in temporary packages outside the core and host
+directories and must make progress with both slots occupied. Missing or
+unverifiable manifest locations retain the conservative crate-name limit.
 
 For a direct Cargo or Tauri command outside the managed runner, opt in
 from the repository root with

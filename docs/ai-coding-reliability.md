@@ -441,6 +441,10 @@ receiver retained the exact signed membership and key events and projected
 the owner before clearing the sender's pool. Hold shared TCP
 permits on both sides through the first content notification so that the
 five-second check still exercises reserved send and inbound capacity.
+Exercise the earlier authentication queue separately. Hold the exact endpoint
+through the ordinary admission deadline and verify that only the live fanout
+keeps waiting, without taking TCP permits. Cancel it and verify fresh admission
+in the [fanout tests](../crates/mesh-talk-core/src/node/channels.rs).
 The sender-restart control closes work admission, joins producers, clears pooled
 sessions and drains admitted reception work before reopening the profile. A
 recipient receipt certifies delivery while that cleanup may still own its lease.
@@ -2437,8 +2441,10 @@ rendered geometry separately. Use a source larger than one frame, compare
 recipient bytes to the original and measure the decoded image and its bounds
 before and after zoom. The [forwarding owner](features/message-forwarding.md#merged-record-format)
 pairs `forwarding_to_group_delivers_ordered_text_and_independent_merged_file`
-with `frontend/e2e/forwarding.spec.ts`. Include multi-megabyte input in parser
-tests so validation itself cannot exhaust the call stack.
+with `frontend/e2e/forwarding.spec.ts`. Check the encoded archive size against
+the actual download batch boundary. Image dimensions alone cannot prove which
+path a compressed fixture takes. Include multi-megabyte input in parser tests
+so validation itself cannot exhaust the call stack.
 
 A routing or capability preview must not become a second admission owner. When
 the canonical reader reports a typed stale projection, preserve its existing
@@ -4294,10 +4300,16 @@ padding check requires exact current metadata, consumed operation input, a real
 successful terminal Control page, its exact child lifetime retirement and no
 outstanding pair debt. Other owners can change the global Control digest after
 that padding input is ready; whole-domain digest convergence is a separate
-contract. Retain strict A setup and the later measured A-to-B result/checkpoint
-ordering. A cross-source cancellation request can lose to the exact child's
-successful final poll; preserve its terminal result in either event order, but
-require actual child retirement before readiness. Same-source replacement still
+contract. Before arming A, let B's in-flight Directory and Optional setup pages
+and immediate continuations release their sockets. A gap between pages can
+expose a free slot while the pass still has work queued. Retain strict A setup
+and the later measured A-to-B result and checkpoint ordering. If the resumed
+read cannot obtain local admission, verify its protected retry and unchanged
+deadline with `interrupted_control_keeps_resume_priority_only_through_local_deferral`.
+A cross-source
+cancellation request can lose to the exact child's successful final poll.
+Preserve its terminal result in either event order and require actual child
+retirement before readiness. Same-source replacement still
 owes its paired comparison. Partial, pending, failed, actually aborted, wrong-task,
 stale/unconsumed input and live-child/pair controls must reject bootstrap readiness.
 A reference self-control requester must consume the executor's signed role input
@@ -4402,6 +4414,12 @@ setup deadline and require current settlement before releasing the paid read.
 If B holds newer rows, first let A import them. Matching stores after that
 import can authorize the one forward comparison after the previous child
 retires. Only its actual scope completion can certify the new tail.
+For [selected-source receipts](../crates/mesh-talk-core/src/node/account_group/tests/selected_source_control_latency.rs),
+the second server request proves arrival only. Invalidate startup completion
+at the hold and require a validated Control completion from that sibling.
+Observe both peers before startup. Require their clean status and any matching
+profile recovery within the existing Inventory window, then snapshot before
+teardown. The request and receipt fixtures share the peer recovery observer.
 For [incoming request preemption](../crates/mesh-talk-core/src/node/account_group/tests/selected_source_request_latency.rs),
 start the reverse Wake publisher after the executor imports the exact request
 inside the held window. Retain Control failures independently of aggregate peer
@@ -4429,6 +4447,13 @@ proof of completion. Preserve bounded owner-phase diagnostics through recovery
 without extending the measured deadline or warming away the required cold work.
 
 ### Test deadlines and workload size
+
+When a fixture imitates production package names, identify expensive work by
+its actual build inputs before taking a shared compiler slot. Verify a small
+fixture can finish with all slots occupied while another production package
+still waits. The [retention tests](../scripts/test_build_retention.py) cover
+this distinction and lease release after compiler termination.
+
 
 When a maintenance owner derives its next eligible time from measured SQL cost,
 a paused-clock functional test should advance to the deadline the owner armed.
@@ -4585,6 +4610,8 @@ For a held Control page followed by Inventory recovery, establish the initial
 owner-signed Inventory on the receiver before the hold. The selected-source
 Control fixture compares the exact owner and receiver metadata and name both
 before and after the operation. A role page alone does not prove this baseline.
+If the baseline is missing after publication, request one receiver pull before
+the hold. Republishing an unchanged head need not schedule another read.
 An inbound-only source cannot converge a bidirectional union digest through
 one-way reads. Keep the required receiver owners live during preparation, or
 finish symmetric repair after all initial publications before measuring. Bind
@@ -4729,6 +4756,11 @@ witnesses its real explicit negotiation and durable projection. It commits its
 baseline without fanout and explicitly drives each real sync/Have exchange before
 observing custody. A passive observer cannot advance pending work when the
 fixture deliberately has no autonomous recovery owner.
+In `nonphysical_history_sibling_can_supply_a_read_only_zero_custody_report`,
+the History receiver's startup pull can predate a signed absence. Once the
+source has signed it and History is visible, request one receiver pull if the
+views still differ. Require the exact shared report and verified count within
+the original deadline. Keep automatic propagation scenarios free of such pulls.
 Manual requesters must also retain the normal reception scope and drain every
 accepted conversation before pooled reuse; a DM-only callback cannot project
 channel controls. The [reference message-action fixture](../crates/mesh-talk-core/src/node/account_group/tests/message_action_reference.rs)
@@ -4774,6 +4806,10 @@ within the same existing functional deadline and retain unrelated protocol holds
 through its business assertions. Preserve completed setup evidence for unchanged
 peers and corpus; invalidate it before an actual topology withdrawal, rather than
 discarding a completed comparison after reannouncing the same routes.
+For `channel_custody_never_counts_sender_sibling_as_other_member`, retire the
+initially offline holder and withdraw its route from both linked observers
+before starting their workers. Keep automatic signed absence propagation and
+the real holder relaunch within their existing deadlines.
 Arm both Directory and custody holds before the first route is visible.
 A startup comparison can finish before publication, so installing the custody
 hold at send time can miss the only request. The held-directory custody and

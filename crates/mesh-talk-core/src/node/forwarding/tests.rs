@@ -703,7 +703,12 @@ async fn forwarding_to_group_delivers_ordered_text_and_independent_merged_file()
             .await?;
             let path = directory.path().join("original.png");
             let mut seed = 1u32;
-            let image = image::RgbImage::from_fn(1280, 720, |_, _| {
+            // Keep the original resolution and cross the large-download boundary
+            // without making this ordering test a sustained throughput test.
+            let image = image::RgbImage::from_fn(1280, 720, |_, y| {
+                if y >= 80 {
+                    return image::Rgb([0, 0, 0]);
+                }
                 seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
                 image::Rgb([(seed >> 24) as u8, (seed >> 16) as u8, (seed >> 8) as u8])
             });
@@ -801,6 +806,13 @@ async fn forwarding_to_group_delivers_ordered_text_and_independent_merged_file()
                     }
                     let received = recipient.read_media(archive).unwrap();
                     verified_bytes = Some(received.len());
+                    let batch =
+                        crate::file::CHUNK_SIZE * crate::eventlog::repository::STAGING_BATCH;
+                    assert!(
+                        received.len() > batch && received.len() <= 2 * batch,
+                        "merged record must span two staging batches, got {} bytes",
+                        received.len()
+                    );
                     let record: serde_json::Value = serde_json::from_slice(&received).unwrap();
                     assert_eq!(record["format"], "MTCHAT1");
                     assert!(record::attachment(&received, 1).unwrap() == small);

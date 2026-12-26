@@ -64,7 +64,9 @@ test("does not rerun when independent failures are present", () => {
     runner_name: "hosted",
     steps: [{ name: "Execute validated four-worker partition", conclusion: "failure", number: 8 }],
   };
-  assert.equal(inspect([allocation, failed]).rerunJob, undefined);
+  const result = inspect([allocation, failed]);
+  assert.equal(result.rerunJob, undefined);
+  assert.match(result.summary, /tests \[Execute validated four-worker partition\]/u);
 });
 
 test("accepts only matching PR source constraints", () => {

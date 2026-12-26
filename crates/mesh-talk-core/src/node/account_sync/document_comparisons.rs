@@ -27,6 +27,7 @@ impl<'a> ControlInputs<'a> {
 pub(super) struct DocumentComparisons {
     queued: HashMap<DocumentPeer, DocumentCheckpoint>,
     refreshes: HashSet<DocumentPeer>,
+    resumes: HashSet<DocumentPeer>,
     pairs: HashMap<DocumentPeer, ControlComparisonPair>,
 }
 
@@ -38,6 +39,10 @@ pub(super) struct PageOutcome {
 }
 
 impl DocumentComparisons {
+    pub(super) fn resume_pending(&self, key: &DocumentPeer) -> bool {
+        self.resumes.contains(key)
+    }
+
     pub(super) fn paired(&self, key: &DocumentPeer) -> bool {
         self.pairs.contains_key(key)
     }
@@ -181,6 +186,7 @@ impl DocumentComparisons {
             let (requests, hint) = inputs.for_peer(key);
             self.park(key, &mut state, requests.cloned().unwrap_or_default(), hint);
         }
+        self.resumes.insert(key.clone());
         let projection = self
             .pairs
             .get(key)
@@ -195,6 +201,12 @@ impl DocumentComparisons {
         demand: Option<&ControlInputs<'_>>,
         policy: DeviceSyncPolicy,
     ) -> PageOutcome {
+        // A local slot rejection exchanged no bytes. Keep the interrupted
+        // turn protected at its existing retry deadline. Paired comparisons
+        // already own their own prefix and resume credits.
+        if !state.admission_deferred() || self.paired(key) || demand.is_some() {
+            self.resumes.remove(key);
+        }
         let retired_pair = if let Some(inputs) = demand {
             let (requests, hint) = inputs.for_peer(key);
             self.park(key, &mut state, requests.cloned().unwrap_or_default(), hint);
@@ -229,9 +241,12 @@ impl DocumentComparisons {
     pub(super) fn remove(&mut self, key: &DocumentPeer) {
         self.pairs.remove(key);
         self.queued.remove(key);
+        self.resumes.remove(key);
         self.refreshes.remove(key);
     }
     pub(super) fn retain(&mut self, identities: &HashSet<wake::WakeIdentity>) {
+        self.resumes
+            .retain(|key| identities.contains(&key.identity()));
         self.refreshes
             .retain(|key| identities.contains(&key.identity()));
         self.queued

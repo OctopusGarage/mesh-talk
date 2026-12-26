@@ -807,6 +807,7 @@
           "package": "mesh-talk-core",
           "filters": [
             "restored_comparison_repays_the_exact_interrupted_page_through_dispatch",
+            "interrupted_control_keeps_resume_priority_only_through_local_deferral",
             "node::account_documents::sync::group_control_tests::",
             "node::account_group::",
             "node::serving::channel_metadata_wait_tests::",
@@ -910,6 +911,7 @@
             "paired_control_new_publication_reuses_completed_background_without_dropping_partial_foreground",
             "paired_control_recycles_parked_completed_background_only_for_genuine_followup",
             "queued_setup_retires_wake_replacement_before_arming_the_natural_hold",
+            "queued_setup_waits_for_inflight_pages_and_immediate_continuations_only",
             "queued_setup_accepts_retired_completion_racing_cross_source_cancel_intent",
             "queued_padding_requires_current_consumed_input_and_retired_terminal_comparison",
             "queued_setup_wake_requires_exact_receiver_commit_and_preserves_duplicate_boundary",
@@ -951,6 +953,10 @@
           {
             "name": "Settled group operation publication checks the paired source revisions and one bounded page per file metadata owner. Missing rows, expiry, suppression and recall remain independent inputs.",
             "reference": "docs/performance-requirements.md"
+          },
+          {
+            "name": "Selected-source receipts must commit while unrelated Control is held. The resumed request preserves its checkpoint and needs validated completion on that sibling. Within the original Inventory window both peers must be healthy and interrupted profiles must recover on the matching peer. A hard Control failure remains fatal.",
+            "reference": "docs/testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress"
           },
           {
             "name": "Explicit group data retries retain one earliest wake without optional attachment history and share the existing worker limit.",
@@ -1218,12 +1224,14 @@
             "node::media_store::",
             "node::node::tests::channel_custody_inherited_holder_requires_signed_account_authority",
             "node::account_documents::tests::nonphysical_history_sibling_can_supply_a_read_only_zero_custody_report",
+            "node::account_documents::tests::channel_custody_never_counts_sender_sibling_as_other_member",
             "node::node::tests::channel_custody_batch_",
             "node::channels::fanout_tests::channel_custody_batch_",
             "source_message_fanout_rebuilds_latest_exact_effect_after_control_and_reopen",
             "group_repair_yields_to_ordinary_waiters_and_live_priority_expires",
             "repeated_local_pressure_backs_off_until_progress_or_route_change",
             "node::node::tests::group_relay_progresses_",
+            "node::channels::fanout_tests::live_channel_fanout_outwaits_ordinary_admission_without_taking_tcp",
             "node::node::tests::two_nodes_exchange_a_channel_message_over_loopback_tcp",
             "node::session_pool::tests::background_saturation_preserves_send_mail_and_inbound_until_socket_drop",
             "node::node::tests::offline_dm_delivered_via_post_office_over_loopback",
@@ -1257,6 +1265,14 @@
         "summary": "Share exact-event group-copy observations between certified sender-account devices without inventing external-member delivery.",
         "guide": "docs/help/topics/channels.md#understand-message-copy-status",
         "invariants": [
+          {
+            "name": "Immediate direct channel fanout uses RouteProgress within the existing peer deadline. A queued dial holds no TCP permits and background custody repair retains ordinary backpressure.",
+            "reference": "docs/network-design-reference.md#session-reuse-contract"
+          },
+          {
+            "name": "The nonphysical History fixture permits one directed receiver pull after a signed absence and exact History row are visible but the report is missing. Within eight seconds require the same signed report and verified zero without ciphertext or physical enrollment. An unresolved positive remains unknown.",
+            "reference": "docs/help/topics/channels.md#understand-message-copy-status"
+          },
           {
             "name": "Local account-group priority follows one exact committed message and expires without promoting retries. Retained pulls back off under repeated local pressure. An authenticated stalled member cannot gate exact group relay custody in immediate or all-member message fanout. Direct reception and mailbox import retain capacity under ordinary saturation.",
             "reference": "docs/performance-requirements.md#preserve-interactive-send-and-receive-capacity"
@@ -3991,7 +4007,7 @@
         "guide": "docs/features/message-forwarding.md",
         "invariants": [
           {
-            "name": "Typed records admit 1 to 100 messages and cannot become blank Favorites or nested forwards. Merged images preserve every original byte across encrypted loopback without manual approval. Generic attachments retain their consent policy.",
+            "name": "Typed records admit 1 to 100 messages and cannot become blank Favorites or nested forwards. Merged images preserve every original byte across multiple staging batches on encrypted loopback without manual approval. Native extraction preserves multi-megabyte attachments and rejects size mismatches. Generic attachments retain their consent policy.",
             "reference": "docs/features/message-forwarding.md#merged-record-format"
           },
           {

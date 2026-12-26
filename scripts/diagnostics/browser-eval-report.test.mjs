@@ -277,3 +277,22 @@ test("WebKit partition evidence survives producer removal and the strict full un
   await writeFile(evidenceFile, JSON.stringify({ ...evidence, sourceSha: "b".repeat(40) }));
   await assert.rejects(collectPartitions(input, identity), /Stale browser evidence/);
 });
+
+test("isolated replay only selects current exact portable paths and compares observable state", async () => {
+  const { inventory, selectCase, readRun, difference } = await import("../validation/scenario.mjs");
+  const rows = inventory();
+  assert.deepEqual(rows.map(row => row.parts), requiredBrowserPaths("extended"));
+  for (const { id, parts } of rows) {
+    const [file, , pattern] = selectCase(id).args;
+    assert.ok(new RegExp(file).test(parts[0]));
+    const matches = rows.filter(row => new RegExp(pattern).test(["chromium", ...row.parts].join(" ")));
+    assert.deepEqual(matches.map(row => row.id), [id]);
+  }
+  assert.throws(() => selectCase("--headed"), /Unknown/);
+  await assert.rejects(readRun(".", "../untrusted"), /Invalid run/);
+  const before = { ...rows[0], runtime: { dialogs: 0, logs: 1 }, status: "passed" };
+  const after = { ...before, runtime: { dialogs: 1, logs: 1 } };
+  assert.deepEqual(difference(before, after).changes, { dialogs: [0, 1] });
+  assert.equal(difference(before, { ...before, runtime: null }).observable, false);
+  assert.throws(() => difference(before, rows[1]), /Different scenarios/);
+});
