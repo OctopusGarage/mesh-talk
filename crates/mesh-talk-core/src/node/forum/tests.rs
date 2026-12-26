@@ -941,3 +941,5 @@ fn moments_visible_pages_evictions_and_submission_receipts() {
     );
     assert_eq!(node.moment_page(0, Some("me")).unwrap().0.len(), 1);
 }
+
+mod discussions;

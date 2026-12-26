@@ -201,7 +201,9 @@ impl ForumStore {
                 return Ok(());
             }
         } else if s.withdrawn {
-            return Ok(());
+            // A joined discussion can outlive both the reading cache and the
+            // saved copy. Remember the verified closing proof for that key.
+            return self.write(|db| self.close_discussion(db, s));
         }
         self.cache_summaries(&cert.device_ed25519_pub, &author, std::slice::from_ref(s))?;
         const REMEMBER: &str =

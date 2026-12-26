@@ -1213,6 +1213,42 @@ reply. Reuse exact verified grants. Never poll for carriers. Inspect idle
 CPU and retained memory separately on native platforms before claiming the
 desktop budgets.
 
+### Direct discussion work
+
+The [participant runtime](../crates/mesh-talk-core/src/node/forum/discussions/sync.rs)
+subscribes before looking for device-local consent. An unused forum must
+stay uninitialized. Without participation or carrying and an eligible
+sharing scope, leave the queue empty. Changes coalesce into one wake.
+Route refresh considers fresh roster entries and adds work for changed
+routes. Keep one queued item per eligible device within the roster limit.
+One outbound connection services at most two matches per turn, then yields
+to other devices. Revisit backlogs after scanning the other offers.
+A negotiated failure gets one delayed retry using delivery pacing.
+Stop after 256 turns for a device in one run of queued work. Remaining
+history can resume on a new event or explicit refresh. No repeating timer
+runs when settled. A carrier wakes the queue once for a committed page of
+new evidence or a newly committed closure. Duplicate pages and cursor
+changes alone never trigger more work.
+
+V3 adds one actor window of up to 32 entries per direction and match. Rotate
+after a selected stream, including a partial one. Revisit unfinished actors
+after the other streams have had a turn. Retain at most 1,024 in-memory
+scan positions keyed by peer device and grant. A transient sweep ID skips
+finished grants during the same queued work. Loss of this state can repeat
+scans. A signed action, authorization or receipt never depends on it.
+Older profiles rebuild at most one missing actor index per window under
+the 4 MiB actor admission cap. This one-time repair can exceed a frame's
+processing budget. Measure its worst-case wall time separately.
+
+Use the [exchange limits](requirements/forum-discussion-requirements.md#capacity-and-what-the-reader-sees)
+and the shared 15-second forum deadline. Count plaintext application bytes
+across both directions. A replay of a completed inventory must request no
+records and leave the checkpoint unchanged. Verify this against the
+[direct reader tests](../crates/mesh-talk-core/src/node/forum/tests/discussions/exchange.rs)
+and [isolated visits](../crates/mesh-talk-core/src/node/forum/tests/discussions/exchange/carrier.rs).
+Measure sustained cross-device fairness, peak storage including the WAL,
+chat latency, lock contention and return to idle on native hosts separately.
+
 ### Causal order work under contention
 
 On startup, catch-up and active history reads, the order engine checks a

@@ -83,6 +83,9 @@ impl ForumStore {
         summary: &ForumSummary,
         body: Option<&str>,
     ) -> Result<()> {
+        if summary.withdrawn {
+            self.close_discussion(db, summary)?;
+        }
         let previous: Option<Vec<u8>> = db
             .query_row(
                 "SELECT latest FROM nearby_forum_favorite WHERE account=?1 AND author=?2 AND id=?3",

@@ -25,9 +25,24 @@ struct Readers {
     expected_authors: VecDeque<String>,
 }
 
+type StreamPeer = ([u8; 32], [u8; 32]);
+
+/// Disposable scheduling only. An interrupted sweep can always restart
+/// from the first actor and the receiver's durable, verified prefixes.
+#[derive(Clone, Copy, Default)]
+pub(super) struct ActorScan {
+    pub after: Option<[u8; 32]>,
+    pub revisit: bool,
+    pub finished: Option<[u8; 16]>,
+}
+
 pub(super) struct ForumCatalog {
+    actor_scans: Mutex<VecDeque<(StreamPeer, ActorScan)>>,
     generation: AtomicU64,
     sharing_epoch: AtomicU64,
+    pub(super) discussion_epoch: AtomicU64,
+    pub(super) discussion_changed: Notify,
+    pub(super) authorization: std::sync::OnceLock<Option<tokio::sync::watch::Receiver<()>>>,
     readers: Mutex<Readers>,
     changed: Notify,
     hints: broadcast::Sender<String>,
@@ -36,8 +51,12 @@ pub(super) struct ForumCatalog {
 impl Default for ForumCatalog {
     fn default() -> Self {
         Self {
+            actor_scans: Mutex::default(),
             generation: AtomicU64::new(0),
             sharing_epoch: AtomicU64::new(0),
+            discussion_epoch: AtomicU64::new(0),
+            discussion_changed: Notify::new(),
+            authorization: Default::default(),
             readers: Mutex::default(),
             changed: Notify::new(),
             hints: broadcast::channel(MAX_PEERS).0,
@@ -46,6 +65,22 @@ impl Default for ForumCatalog {
 }
 
 impl ForumCatalog {
+    pub(super) fn actor_scan(&self, key: StreamPeer) -> ActorScan {
+        self.actor_scans
+            .lock()
+            .expect("discussion scans")
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, v)| *v)
+            .unwrap_or_default()
+    }
+    pub(super) fn advance_actors(&self, key: StreamPeer, scan: ActorScan) {
+        let mut scans = self.actor_scans.lock().expect("discussion scans");
+        scans.retain(|(k, _)| *k != key);
+        scans.push_front((key, scan));
+        scans.truncate(1024);
+    }
+
     pub(super) fn sharing_epoch(&self) -> u64 {
         self.sharing_epoch.load(Ordering::Acquire)
     }

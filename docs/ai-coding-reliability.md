@@ -640,6 +640,12 @@ not fresh presence; retirement's held-writer controls retain lease exclusion.
 Take a final prepared-view cut after admitted producers and workers join: they
 can publish views after the initial cancellation cut. Await that final cleanup;
 `Drop` must not start new storage-owning work after an awaited stop has returned.
+Release each guarded channel, including one that already returned EOF, before
+closing its profile. The [I/O admission check](../crates/mesh-talk-core/src/node/privacy_runtime.rs)
+captures privacy state and its storage handle. Rebinding a local channel
+variable can keep the earlier handle alive until the end of the scope.
+The [discussion restart test](../crates/mesh-talk-core/src/node/forum/tests/discussions/exchange.rs)
+exercises a revoked connection and a second interrupted transfer before reopen.
 Direct Node fixtures must also close work admission, join their accept owners,
 drain actual admitted children/blocking captures, and consume `close_profile`
 before reopening storage. Aborting and joining only the accept-loop parent does

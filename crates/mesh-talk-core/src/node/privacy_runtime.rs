@@ -20,6 +20,7 @@ use tokio::net::TcpStream;
 /// those guards before publishing an actual policy-generation dependency change.
 pub(super) struct ProfilePolicyWake<'a> {
     generation: &'a AtomicU64,
+    discussion_changed: &'a tokio::sync::Notify,
     before: u64,
     wake: crate::storage::database::MaintenanceWake,
 }
@@ -27,6 +28,7 @@ impl Drop for ProfilePolicyWake<'_> {
     fn drop(&mut self) {
         if self.generation.load(Ordering::Acquire) != self.before {
             self.wake.notify();
+            self.discussion_changed.notify_one();
         }
     }
 }
@@ -179,6 +181,7 @@ impl Node {
     pub(super) fn profile_policy_wake(&self) -> ProfilePolicyWake<'_> {
         ProfilePolicyWake {
             generation: &self.privacy.generation,
+            discussion_changed: &self.forum_catalog.discussion_changed,
             before: self.privacy.generation.load(Ordering::Acquire),
             wake: self.storage.database().maintenance_waker(),
         }

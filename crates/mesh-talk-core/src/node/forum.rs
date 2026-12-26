@@ -11,6 +11,7 @@ use std::time::Instant;
 use std::{sync::Arc, time::Duration};
 use tokio::net::TcpStream;
 
+pub(super) mod discussions;
 mod moments;
 type Channel = SecureChannel<TcpStream>;
 const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(15);
@@ -21,6 +22,7 @@ fn unavailable() -> NodeError {
     NodeError::Authorization("Nearby author is unavailable or this connection is ineligible".into())
 }
 
+#[derive(Clone)]
 pub(super) struct ForumLink {
     direct: DirectLink,
     v2: bool,

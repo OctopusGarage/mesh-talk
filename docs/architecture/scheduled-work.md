@@ -137,6 +137,7 @@ Healthy sessions have no additional periodic work.
 
 | Work | Existing entry point or reference | When to use it |
 | --- | --- | --- |
+| Exchange public discussion evidence | [Native queue](../../crates/mesh-talk-core/src/node/forum/discussions/sync.rs) and [work limits](../performance-requirements.md#direct-discussion-work) | Explicit opt-in. Rotate devices, offer pages and carried actors, retry interrupted turns within budget and stop after catch-up. |
 | Batch desktop Forum route and catalog changes | [Forum reader](../../frontend/src/features/chat/nearby/nearbyReader.ts) and [shared renderer deadlines](../../frontend/src/lib/recoveryRefresh.ts) | Arm one short deadline on the first pending change. Keep dirty work while hidden. Activation with no pending work costs no reads. |
 | Refresh visible data from a scoped event | [useSerialPoll](../../frontend/src/features/chat/useSerialPoll.ts) | A renderer view needs an initial read, event-driven refresh, a foreground catch-up and a visible fallback. The hook serializes actual reads, retains one pending invalidation and stops its timer while hidden. Select a supported invalidation scope and provide the feature's snapshot read. |
 | Recheck an external setting on activation | [startRecoveryRefresh](../../frontend/src/lib/recoveryRefresh.ts) | A renderer owner needs a coalesced foreground check. Set the interval to null for activation-only recovery, as used for native notification permission. |

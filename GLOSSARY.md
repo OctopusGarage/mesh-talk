@@ -213,6 +213,25 @@ older archives still need their original keys. Restore retains account identity
 but creates a new device identity. See [backup and recovery](docs/features/backup-recovery.md).
 _Avoid_: device clone, device revocation, live synchronization.
 
+## Forum discussions
+
+**Discussion grant** binds a post's author account and post ID to an explicit
+signed policy for public interactions. It survives ordinary edits. A post
+withdrawal closes the discussion once observed.
+
+**Discussion offer** is a device's voluntary announcement of a grant ID to
+an eligible peer. It carries no reading list, vote count or delivery receipt.
+
+A **discussion carrier** is a participant device that opts into forwarding
+other accounts' verified interactions. It needs separate permission to
+serve the original post. The **actor** is the account that signed an
+interaction through a certified device. A carrier can supply that interaction
+without becoming its actor.
+
+**Vote heads** are the verified actions for one discussion and reacting
+account that have no admitted successors. An unresolved predecessor prevents
+a confirmed local vote. See [native discussion sessions](docs/architecture/communication-channels.md#native-discussion-sessions).
+
 ## Mesh Drive
 
 **Personal space** holds an account's files and folders on one device.

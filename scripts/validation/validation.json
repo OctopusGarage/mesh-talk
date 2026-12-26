@@ -2,6 +2,11 @@
   "schema": 1,
   "contracts": [
     {
+      "id": "forum-recovery-prototype",
+      "paths": ["tools/forum-prototype/"],
+      "node": ["tools/forum-prototype/prototype.test.mjs"]
+    },
+    {
       "id": "directory-gateway-provenance",
       "paths": [
         "crates/mesh-talk-core/src/node/bridge_client.rs",

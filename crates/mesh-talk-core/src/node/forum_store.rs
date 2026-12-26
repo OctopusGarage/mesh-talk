@@ -17,6 +17,7 @@ use std::sync::{
 
 mod author;
 mod carry;
+pub(super) mod discussion;
 pub(super) mod favorites;
 mod media;
 pub(in crate::node) mod moments;
@@ -90,6 +91,7 @@ impl ForumStore {
                     [],
                 )?;
             }
+            tx.execute_batch(include_str!("forum_store/discussion/schema.sql"))?;
             reader::migrate_authors(tx)?;
             media::initialize(tx)?;
             workspace::initialize(tx)?;

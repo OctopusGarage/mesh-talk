@@ -139,6 +139,22 @@ impl ForumStore {
         images: &[Vec<u8>],
         markdown: bool,
     ) -> Result<ForumSummary> {
+        self.publish_with_policy(identity, cert, id, body, images, (markdown, None, || true))
+    }
+
+    pub(in crate::node) fn publish_with_policy(
+        &self,
+        identity: &DeviceIdentity,
+        cert: &DeviceCertificate,
+        id: [u8; 16],
+        body: &str,
+        images: &[Vec<u8>],
+        (markdown, policy, allowed): (
+            bool,
+            Option<mesh_talk_protocol::forum::discussion::Policy>,
+            impl Fn() -> bool,
+        ),
+    ) -> Result<ForumSummary> {
         self.check_signer(identity, cert)?;
         let s = signing::sign_content(identity, cert, id, 1, now_ms(), Some(body), markdown)?;
         self.write(|db| {
@@ -148,6 +164,10 @@ impl ForumStore {
                     && text.as_deref() == Some(body)
                     && original.digest == s.digest
                 {
+                    self.check_publish_policy(db, &original, policy)?;
+                    if !allowed() {
+                        return Err(reject("Discussion session retired"));
+                    }
                     return Ok(original);
                 }
                 return Err(reject(
@@ -160,6 +180,15 @@ impl ForumStore {
                 return Err(LogError::CorruptId);
             }
             self.append_local(db, identity, &s, Some(body), Vec::new())?;
+            if let Some(policy) = policy {
+                let grant =
+                    mesh_talk_protocol::forum::discussion::Grant::issue(identity, &s, policy)
+                        .ok_or(LogError::BadSignature)?;
+                self.install_grant(db, &grant, &s)?;
+                if !allowed() {
+                    return Err(reject("Discussion session retired"));
+                }
+            }
             Ok(s)
         })
     }

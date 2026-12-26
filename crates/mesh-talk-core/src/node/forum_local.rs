@@ -90,6 +90,7 @@ impl Node {
     }
 
     pub fn notify_forum_reader_unlocked(&self) {
+        self.forum_catalog.discussion_changed.notify_one();
         self.forum_saved_changed.notify_one();
     }
 
@@ -325,6 +326,7 @@ impl Node {
             let previous = self.forum_store.sharing_scope()?;
             if previous != scope {
                 self.forum_store.set_sharing_scope(scope)?;
+                self.forum_catalog.discussion_changed.notify_one();
                 if scope == ForumSharingScope::Off || previous == ForumSharingScope::AllEligible {
                     self.forum_catalog.sharing_restricted();
                 }
@@ -404,6 +406,9 @@ impl Node {
         }
         self.note_account_local_change();
         self.note_forum_catalog_change();
+        if body.is_none() {
+            self.forum_catalog.discussion_changed.notify_one();
+        }
         Ok(())
     }
 }

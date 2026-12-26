@@ -28,6 +28,8 @@ pub(super) enum ServiceRequest<'a> {
     LiveFile(&'a [u8]),
     ForumReplica,
     ForumHint,
+    Discussion,
+    DiscussionExchange { carry: bool },
     Moments,
     Forum { v2: bool },
     Drive(&'a [u8]),
@@ -44,9 +46,11 @@ impl<'a> ServiceRequest<'a> {
     ) -> Option<Admission> {
         match self {
             Self::PersonalPull(_) | Self::LiveFile(_) => (!is_relay).then_some(Admission::Handler),
-            Self::ForumHint | Self::Forum { .. } => {
-                lease(OptionalFeature::Forum).map(Admission::Leased)
-            }
+            Self::DiscussionExchange { .. } if is_relay => None,
+            Self::ForumHint
+            | Self::Discussion
+            | Self::DiscussionExchange { .. }
+            | Self::Forum { .. } => lease(OptionalFeature::Forum).map(Admission::Leased),
             Self::Moments => lease(OptionalFeature::Moments).map(Admission::Leased),
             Self::Browser { .. }
             | Self::Thumbnail
@@ -79,6 +83,11 @@ impl<'a> ServiceRequest<'a> {
             return Some(Self::Drive(body));
         }
         match frame {
+            forum::discussion::exchange::PROBE => Some(Self::DiscussionExchange { carry: false }),
+            forum::discussion::exchange::CARRY_PROBE => {
+                Some(Self::DiscussionExchange { carry: true })
+            }
+            forum::discussion::PROBE => Some(Self::Discussion),
             forum::INDEX_CHANGED => Some(Self::ForumHint),
             forum::MOMENTS_PROBE => Some(Self::Moments),
             forum::PROBE | forum::PROBE_V2 => Some(Self::Forum {
@@ -107,7 +116,18 @@ mod tests {
             assert!(request.admit(true, lease).is_none());
             assert!(request.admit(false, lease).is_some());
         }
-        for request in [ForumHint, Forum { v2: false }, Forum { v2: true }, Moments] {
+        for request in [
+            Discussion,
+            DiscussionExchange { carry: false },
+            DiscussionExchange { carry: true },
+            ForumHint,
+            Forum { v2: false },
+            Forum { v2: true },
+            Moments,
+        ] {
+            if matches!(request, DiscussionExchange { .. }) {
+                assert!(request.admit(true, lease).is_none());
+            }
             let feature = if request == Moments {
                 OptionalFeature::Moments
             } else {
@@ -158,6 +178,15 @@ mod tests {
     fn exact_probes_reject_extensions_and_payload_routes_preserve_bytes() {
         for (probe, expected) in [
             (crate::node::files::IMAGE_FRAME_PROBE, ImageProbe),
+            (
+                forum::discussion::exchange::PROBE,
+                DiscussionExchange { carry: false },
+            ),
+            (
+                forum::discussion::exchange::CARRY_PROBE,
+                DiscussionExchange { carry: true },
+            ),
+            (forum::discussion::PROBE, Discussion),
             (forum::PROBE, Forum { v2: false }),
             (forum::PROBE_V2, Forum { v2: true }),
             (forum::INDEX_CHANGED, ForumHint),

@@ -10,7 +10,7 @@ fn invalid() -> NodeError {
 }
 
 impl Node {
-    fn forum_sibling_current(
+    pub(in crate::node) fn forum_sibling_current(
         &self,
         peer: &PublicIdentity,
         proof: Option<&Announce>,
@@ -249,6 +249,104 @@ mod tests {
     use super::super::selection_tests::{sibling_nodes, sibling_peer};
     use super::*;
     use tokio::net::TcpListener;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn discussion_history_is_scoped_to_active_siblings_and_local_consent() {
+        use crate::discovery::DiscoveryVisibility;
+        use crate::node::{
+            DiscussionChoices, DiscussionIntent,
+            discussion::{Audience, Policy},
+        };
+        let (root, a, b) = sibling_nodes();
+        let a_socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let b_socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let to_a = sibling_peer(&b, &a, a_socket.local_addr().unwrap());
+        sibling_peer(&a, &b, b_socket.local_addr().unwrap());
+        for (n, addr, dir) in [
+            (&a, a_socket.local_addr().unwrap(), "source"),
+            (&b, b_socket.local_addr().unwrap(), "receiver"),
+        ] {
+            let proof = Announce::new_with_account(&n.identity, &n.account, "source", addr.port());
+            n.configure_privacy(
+                &root.path().join(dir),
+                "pw",
+                &proof,
+                Arc::new(DiscoveryVisibility::with_inventory(true, || {
+                    vec![crate::discovery::scope::LanInterface {
+                        address: std::net::Ipv4Addr::LOCALHOST.into(),
+                        prefix: 8,
+                        index: Some(1),
+                    }]
+                })),
+            )
+            .unwrap();
+            n.set_forum_host_guard(|| true);
+        }
+        let server = tokio::spawn(a.clone().run_inbound_connections_for_test(a_socket));
+        a.nearby_set_sharing_if(true, |f| f()).await.unwrap();
+        let api = a.discussion_session().unwrap();
+        let post = api
+            .publish(
+                [8; 16],
+                "discussion",
+                &[],
+                false,
+                Policy {
+                    audience: Audience::Lan,
+                    comments: true,
+                },
+            )
+            .unwrap();
+        api.set_choices(
+            post,
+            DiscussionChoices {
+                participate: true,
+                advertise: true,
+                carry: true,
+            },
+        )
+        .unwrap();
+        let api = a.discussion_session().unwrap();
+        let first = api
+            .write(
+                post,
+                [1; 16],
+                &DiscussionIntent::Vote {
+                    liked: true,
+                    reviewed: vec![],
+                },
+            )
+            .unwrap();
+        b.pull_forum_replica(&to_a).await.unwrap();
+        let reader = b.discussion_session().unwrap();
+        reader.join(&a.user_id(), post).await.unwrap();
+        assert!(!reader.pull_history(&a.user_id(), post).await.unwrap());
+        let snapshot = reader.snapshot(post).unwrap().unwrap();
+        assert_eq!(snapshot.choices, DiscussionChoices::default());
+        assert_eq!((snapshot.known_likes, snapshot.my_heads), (1, vec![first]));
+        api.write(
+            post,
+            [2; 16],
+            &DiscussionIntent::Vote {
+                liked: false,
+                reviewed: vec![first],
+            },
+        )
+        .unwrap();
+        a.set_device_sync_category(SyncCategory::History, false)
+            .unwrap();
+        assert!(reader.pull_history(&a.user_id(), post).await.is_err());
+        a.set_device_sync_category(SyncCategory::History, true)
+            .unwrap();
+        a.nearby_set_sharing_if(false, |f| f()).await.unwrap();
+        assert!(reader.pull_history(&a.user_id(), post).await.is_err());
+        assert_eq!(reader.snapshot(post).unwrap().unwrap().known_likes, 1);
+        a.nearby_set_sharing_if(true, |f| f()).await.unwrap();
+        assert!(!reader.pull_history(&a.user_id(), post).await.unwrap());
+        assert_eq!(reader.snapshot(post).unwrap().unwrap().known_likes, 0);
+        server.abort();
+        let _ = server.await;
+    }
 
     #[tokio::test]
     async fn forum_replica_converges_retains_conflicts_and_rejects_stale_resolution() {

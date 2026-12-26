@@ -1,0 +1,12 @@
+[package]
+name = "forum-prototype"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dev-dependencies]
+rusqlite = "0.43"
+ed25519-dalek = "3"
+tempfile = "3"

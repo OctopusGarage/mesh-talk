@@ -62,6 +62,7 @@ These guides describe goals, constraints and acceptance criteria. Check the
 - [Mobile architecture decisions](requirements/mobile-architecture-decisions.md),
   [Android readiness](requirements/android-client-readiness.md),
   [background service](requirements/background-service-requirements.md).
+- [Public forum discussions](requirements/forum-discussion-requirements.md).
 - [Messaging bridges](requirements/messaging-bridge-requirements.md),
   [remote control](requirements/remote-control-requirements.md),
   [plugins](requirements/plugin-requirements.md), [Mesh Music](requirements/music-player-requirements.md).

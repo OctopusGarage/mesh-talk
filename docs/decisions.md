@@ -2647,6 +2647,27 @@ A known carrier is a retrieval hint only. Keep author identity, read markers
 and the live permission check independent of the device supplying the bytes.
 See [Nearby posts](architecture/communication-channels.md#nearby-posts).
 
+## Keep forum discussion available without the post author
+
+The [native discussion session](architecture/communication-channels.md#native-discussion-sessions)
+separates signed grants, discovery, local actions and explicit sibling pulls.
+[Ordinary participants](architecture/communication-channels.md#direct-discussion-exchange)
+exchange their own signed actions in both directions after one consented
+offer matches. A source prefix accelerates recovery only while it verifies
+against retained evidence. Keep progress disposable and independent per
+direction. Only the author account controls the original post. Keep permission
+to carry others' interactions separate from permission to serve a revision.
+[Indirect exchange](requirements/forum-discussion-requirements.md#p3-indirect-exchange)
+uses one grant and actor per ordered stream. Apply signature and privacy
+checks to the original actor. Bind checkpoints to the supplying device
+and account as well, and charge that account for newly retained bytes.
+
+Expire synchronization progress independently of votes. Retain verifiable
+parent links and withdrawal evidence in the first design. A higher counter
+after rollback can hide an unseen cancellation, and a fresh reader cannot
+verify ancestry from IDs alone. Apply backpressure before dropping required
+evidence. See the [retention decisions](requirements/forum-discussion-requirements.md#what-can-be-discarded).
+
 ## Keep local GUI validation off the developer’s foreground desktop
 
 Local automation shares the developer’s keyboard and pointer. Select background-safe

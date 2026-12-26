@@ -2,7 +2,7 @@ use super::*;
 
 const CACHE_BYTES: i64 = 16 * 1024 * 1024;
 const CACHE_ENTRIES: i64 = 2048;
-const TTL_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+pub(super) const TTL_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 const ROW_OVERHEAD: usize = 256;
 
 // Older installations indexed cache rows by the serving device alone.

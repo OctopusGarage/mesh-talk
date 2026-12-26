@@ -68,10 +68,10 @@ process. A GPUI prototype can test that boundary before a framework decision.
 
 ## Cross-network forum sharing
 
-**Status:** Future product design. Define the audience, explicit sharing
-consent and eligible sources for cross-network exchange in Mesh Forum. Decide
-how retained copies expire and what happens when an author withdraws a post.
-Use two isolated LANs to verify sharing, deduplication, reconnect and withdrawal.
+The current [redistribution rules](architecture/communication-channels.md#optional-redistribution)
+cover signed post revisions and withdrawals. Verify sharing, deduplication,
+reconnect and withdrawal across two isolated LANs. A grant for a revision
+does not give permission to redistribute readers’ interactions.
 
 **Open question: Contributor-provided cloud storage.** Explore whether users
 can opt in to contribute cloud storage as a forum sync node, and whether other
@@ -127,9 +127,22 @@ for deployment options, disclosure controls and acceptance scenarios.
 
 ## Forum post and comment forwarding
 
-**Status:** Future work after the [cross-network sharing rules](#cross-network-forum-sharing).
-Define forwarding permission, provenance and withdrawal behavior. Set a
-bounded comment selection and retention policy before choosing an algorithm.
+**Native direct and indirect exchange.** Readers who opt into a public discussion can
+exchange likes, cancellations, comments, replies and deletions directly
+while all devices of the original author remain offline. Keep [post redistribution](#cross-network-forum-sharing)
+and discussion participation independent. Upgrading grants no discussion
+rights to existing posts.
+
+The [discussion requirements](requirements/forum-discussion-requirements.md)
+own the permission model, local state, synchronization and acceptance gates.
+Native [discussion sessions](architecture/communication-channels.md#native-discussion-sessions)
+support discovery, local interaction, explicit linked-device pulls and
+[direct exchange](architecture/communication-channels.md#direct-discussion-exchange).
+An opted-in [carrier](requirements/forum-discussion-requirements.md#p3-indirect-exchange)
+can bring signed evidence between readers who never connect, including
+after a profile restart. The next milestone covers comment presentation,
+reader controls and local counts. Physical LAN and release load evidence
+remain separate gates.
 
 ## Forum starter content
 

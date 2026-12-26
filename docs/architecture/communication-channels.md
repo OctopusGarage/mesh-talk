@@ -313,6 +313,84 @@ must pass. This seeds signed discovery observations and exercises live
 transport, changes of scope and offline favorites. It does not test automatic
 discovery. Record whether the participants reported `lan` or `routed`.
 
+### Native discussion sessions
+
+A trusted host opens a [discussion session](../../crates/mesh-talk-core/src/node/forum/discussions.rs)
+for one unlocked node. Local calls belong on its profile worker. Publishing
+with an explicit policy creates the original and signed discussion grant
+atomically. Existing publishing callers keep discussions disabled. The
+[discussion grant](../../GLOSSARY.md#forum-discussions) does not permit serving
+a revision. Joining requires a verified live post, an exact revision request
+to an eligible provider and a matching author grant.
+
+The separate `MTFD` V1 probe uses a bounded authenticated connection for one
+request. Read an offer page, request a known grant or explicitly pull a page
+of account-owned actions from a certified sibling. Open a fresh session after
+changes to privacy, sharing, discussion choices, feature availability or lock
+state, even when the previous settings have been restored. Participation,
+advertising and carrying default to off. A participant can save actions
+offline while transmission is paused.
+Only a successful local transaction confirms a local write. An offer confirms
+no transfer. A sibling page advances the source cursor in its import transaction.
+A prefix mismatch restarts that source at the beginning without removing local
+branches. Both devices must have the grant for this pull. It requires history
+sync, current direct routes and the sender's participation and sharing settings.
+
+`offers` returns up to 32 IDs in order. Continue after the last ID on a full
+page. A device can advertise up to 256 discussions. `pull_history` returns
+`true` for a full page of four records. Call it again to check for more.
+A short page describes the current source only. Reuse a write's intent ID and exact input after a lost
+response. Refresh the snapshot and use a new intent if the user decides to
+supersede a changed set of vote heads.
+
+### Direct discussion exchange
+
+Use [DiscussionSession::exchange](../../crates/mesh-talk-core/src/node/forum/discussions/direct.rs)
+with a device and a default scan. Negotiate the exact `MTFD` V3 probe on
+a dedicated direct connection. If the probe is unsupported, try V2 on a
+fresh connection before starting any exchange. Devices with only V1 keep
+the existing grant, offer and linked-history path. Public post V1 and V2
+frames stay unchanged.
+
+1. Each endpoint offers a bounded page of authorized IDs. Its peer replies
+   with an index into that page or declines. Process at most one match per
+   offer page, skipping the first match when the roles reverse. A known
+   closure can terminate a match before any interactions are exchanged.
+   A carrier may clear all choices after closure to stop returning that
+   proof. The local withdrawal remains terminal.
+2. For each match, both endpoints independently export their own account's
+   signed records if participation is enabled. The receiver sends its
+   committed prefix and at most one missing dependency for this source.
+   [The exporter](../../crates/mesh-talk-core/src/node/forum_store/discussion/inventory.rs)
+   sends an ordered ID page and can include an early cancellation, deletion
+   and requested dependency. A prefix mismatch restarts the ID scan.
+   Requests must select a subsequence of that exact page. Recheck the
+   selection and body visibility at the final send.
+3. [The receiver](../../crates/mesh-talk-core/src/node/forum_store/discussion/peer.rs)
+   verifies the account, grant, signatures and complete requested set.
+   Deleted comments travel as signed header and deletion proof. Withhold
+   the receipt on any transaction failure. Reply with the committed prefix
+   only after the records, projections and cursor have committed together.
+   A lost reply can leave one direction ahead. A new encounter reconciles
+   both directions from their own durable progress.
+4. Only V3 adds [carried streams](../requirements/forum-discussion-requirements.md#p3-indirect-exchange).
+   After each own stream, a willing carrier offers up to 32 eligible actor
+   accounts with their prefixes. Select one by index and apply the same
+   verification and receipt rules, keeping the actor separate from the
+   authenticated sender. Use the peer's signed post withdrawal to close a
+   matched discussion and acknowledge that commit before continuing.
+
+Follow `next` through the offer pages, accumulating `pending` across the
+scan. If any source has more records, start another scan from the beginning
+after the other discussions have had a turn. The scan offsets are transient
+scheduling hints. Only committed record prefixes survive a restart.
+`received` counts requested evidence rows accepted locally. A peer receipt
+cannot establish readership, permanent retention or a global reaction total.
+
+See [discussion requirements](../requirements/forum-discussion-requirements.md#p2-exchange-between-ordinary-devices)
+for scope and [native scheduling](../performance-requirements.md#direct-discussion-work)
+for limits.
+
 ## Personal Moments
 
 Moments are experimental, device-local, immutable posts. Publishing takes a

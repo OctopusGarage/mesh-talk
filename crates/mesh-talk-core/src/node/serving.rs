@@ -826,6 +826,7 @@ impl Node {
             _ = DbOwner::Recovery.scope(Arc::clone(&self).run_channel_recovery_loop(changes)) => {}
             _ = DbOwner::Account.scope(account_history) => {}
             _ = self.run_forum_saved_sync() => {}
+            _ = self.run_discussion_sync() => {}
             _ = self.run_forum_catalog_notifications() => {}
             _ = DbOwner::Account.scope(account_wake) => {}
             _ = DbOwner::Expiry.scope(Arc::clone(&self).run_expiry_loop()) => {}
@@ -1156,6 +1157,10 @@ impl Node {
                             )
                             .await;
                         }
+                        ServiceRequest::DiscussionExchange { carry } => {
+                            Box::pin(self.serve_discussion_exchange(&mut channel, carry)).await
+                        }
+                        ServiceRequest::Discussion => self.serve_discussion(&mut channel).await,
                         ServiceRequest::ForumHint => {
                             self.receive_forum_catalog_hint(&channel);
                         }
