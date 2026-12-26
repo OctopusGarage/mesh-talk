@@ -4679,6 +4679,7 @@
             "main_data_version_ignores_temp_and_reads_but_detects_owner_commits",
             "storage::database::",
             "storage::work_summary::",
+            "transcript_point_reads_report_the_calling_operation",
             "publication_rejection_distinguishes_stale_proof_from_unreadable_bytes",
             "disposable_selection_prepare_export_and_drop_leave_main_storage_unchanged",
             "empty_selection_cleanup_preserves_cached_read_plans",

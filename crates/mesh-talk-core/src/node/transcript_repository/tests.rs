@@ -248,6 +248,42 @@ fn runtime_leaf_gap_recovered_ids_do_not_replay_on_warm_open() {
 }
 
 #[test]
+fn transcript_point_reads_report_the_calling_operation() {
+    use crate::storage::work_summary::LAST_SITE;
+    let dir = tempfile::tempdir().unwrap();
+    let owner = profile(
+        dir.path(),
+        &DeviceIdentity::generate(),
+        &Account::generate(),
+    );
+    let mut outgoing =
+        SentStore::from_profile(owner.clone(), &dir.path().join("sent.log"), "pw").unwrap();
+    let mut incoming =
+        ReceivedStore::from_profile(owner, &dir.path().join("received.log"), "pw").unwrap();
+    outgoing.record_durable(&sent(2)).unwrap();
+    incoming.record_durable(&received(3)).unwrap();
+    let id = received(3).event_id;
+    let mut lines = std::collections::HashSet::new();
+    let mut check = || {
+        let site = LAST_SITE.take().expect("measured database call");
+        assert_eq!(site.file(), file!());
+        assert!(
+            lines.insert(site.line()),
+            "distinct callers must stay distinct"
+        );
+    };
+    LAST_SITE.set(None);
+    assert_eq!(outgoing.entry(&conv(1), 2).unwrap(), Some(sent(2)));
+    check();
+    assert!(outgoing.account_entry(&conv(1), [7; 32]).unwrap().is_none());
+    check();
+    assert_eq!(incoming.entry(id).unwrap(), Some(received(3)));
+    check();
+    assert!(incoming.entry_in(&conv(2), id).unwrap().is_none());
+    check();
+}
+
+#[test]
 fn metadata_pages_select_keys_before_exact_ordinal_body_fetch() {
     let dir = tempfile::tempdir().unwrap();
     let identity = DeviceIdentity::generate();

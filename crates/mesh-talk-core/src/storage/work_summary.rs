@@ -890,6 +890,12 @@ pub fn ipc() {
     activity(Activity::Ipc);
 }
 
+#[cfg(test)]
+thread_local! {
+    // Observe the same boundary without installing a process-wide collector in tests.
+    pub(crate) static LAST_SITE: std::cell::Cell<Option<&'static Location<'static>>> = const { std::cell::Cell::new(None) };
+}
+
 pub(super) struct Measurement {
     site: Site,
     start: Instant,
@@ -898,6 +904,8 @@ pub(super) struct Measurement {
 impl Measurement {
     #[track_caller]
     pub(super) fn begin() -> Option<Self> {
+        #[cfg(test)]
+        LAST_SITE.set(Some(Location::caller()));
         COLLECTOR.get()?;
         let location = Location::caller();
         Some(Self {
