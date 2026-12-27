@@ -4311,13 +4311,14 @@ under the existing setup deadline in both queued-source variants. Its WakeAck
 cannot substitute for the protected partial page or the exact A resume.
 When A's terminal page leaves the digest unsettled, request one comparison
 after child and pair retirement. Require actual settlement before opening A.
-When the fixture's Wake competes with autonomous sync for the last peer socket,
-only a local peer-slot rejection before transmission can wait once on the pool's
-bounded device-specific signal. Re-enter authenticated admission with the same
-account, epoch and revision under the original deadline. Keep the exact WakeAck
-assertion and surface all other failures. See the
-[boundary sender](../crates/mesh-talk-core/src/node/account_group/tests/selected_same_source_control_latency.rs)
-and [peer-slot tests](../crates/mesh-talk-core/src/node/session_pool.rs).
+Keep the Wake fixture and the production sender on the same
+[account session admission path](../crates/mesh-talk-core/src/node/account_session.rs).
+Only local peer socket pressure before the first write permits one bounded
+wait for that device. Release global permits first, then repeat authenticated
+admission with the same account, epoch and revision under the original deadline.
+The fixture must verify the exact WakeAck without adding its own retry.
+Exercise both a matching release and sustained saturation in the
+[Wake tests](../crates/mesh-talk-core/src/node/account_sync/selection_tests.rs).
 Keep bootstrap input evidence scoped to the named corpus. The queued-source B
 padding check requires exact current metadata, consumed operation input, a real
 successful terminal Control page, its exact child lifetime retirement and no

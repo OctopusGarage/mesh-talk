@@ -844,6 +844,7 @@ async fn failed_initial_sibling_custody_recovery(with_offline_route: bool) {
         *node.account_client_test_hook.lock().unwrap() =
             Some(std::sync::Arc::new(move |peer, phase| {
                 if phase.starts_with("custody_")
+                    || phase.starts_with("wake_")
                     || phase == "channel_recovery_custody_input_done unchanged=false"
                     || phase.starts_with("page_end") && phase.contains("scope=Optional")
                 {

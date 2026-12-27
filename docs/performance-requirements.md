@@ -70,6 +70,13 @@ lock, loss of visibility or disconnection. No startup probe, idle timer or
 persistent result is needed. Exercise an unavailable office alongside a
 verified desktop in the enrollment fixture.
 
+For a sibling Wake, hold all four peer sockets and release one after the
+first local rejection. Require the original revision's authenticated reply
+without a second publication. Under sustained pressure, the single wait ends
+at two seconds within the five-second exchange. The two existing senders
+hold no global TCP or authentication permits while waiting. Cancellation
+drops the wait. Startup and idle add no task, scan or recurring timer.
+
 For a live direct payload under same-device pressure, check that waiting
 uses no global TCP permits. Exercise cancellation, unrelated device activity,
 the two-second limit and one matching release with four sockets occupied.

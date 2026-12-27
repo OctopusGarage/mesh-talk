@@ -2425,7 +2425,12 @@ Authenticated sibling Wake hints carry invalidation metadata only. Their bounded
 existing worker remains active when optional history, attachment, appearance and
 contact synchronization are disabled, so mandatory account control requests and
 results can progress promptly. Every subsequent content exchange independently
-enforces its category permissions. A local TCP/authentication capacity rejection
+enforces its category permissions. Before the first V2 Wake write, a full
+per-device socket budget permits one wait of up to two seconds inside the
+existing five-second exchange. The failed dial releases its permits first.
+On a matching release or idle return, recheck the certified sibling and repeat
+normal checkout and authenticated admission for the same revision. This adds
+no retry after transmission. A remaining local TCP or authentication rejection
 leaves the Wake revision unacknowledged for sparse reconciliation while the peer
 remains eligible. A newer durable local publication may bypass
 only that local-admission cooldown through the existing notification/debounce;

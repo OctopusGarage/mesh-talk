@@ -902,6 +902,10 @@
             "node::account_sync::wake::tests::control_wakes_bound_full_identities_and_prune_changed_bindings",
             "a_new_terminal_publication_retries_a_locally_busy_wake_without_remote_cooldown",
             "local_capacity_retry_requires_a_new_publication_but_remote_failure_keeps_its_cooldown",
+            "reference_owner_rename_overtakes_blocked_optional_document_page_over_noise",
+            "account_wake_reclaims_a_peer_slot_without_a_new_publication",
+            "account_wake_stops_after_one_saturated_peer_wait",
+            "account_wake_failed_route_cooldown_does_not_suppress_a_new_endpoint",
             "selected_source_lower_key_receipt_preserves_both_partial_control_comparisons",
             "another_selected_executor_overtakes_a_completed_operations_paired_background_page",
             "same_source_cold_preparation_replaces_a_retired_partial_candidate",
@@ -1064,7 +1068,7 @@
             "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
           },
           {
-            "name": "Wake local-admission capacity failures retain their unacknowledged revision and existing ten-second retry; only a newer local publication bypasses that local cooldown, while remote failure cooldowns and sender/TCP bounds remain unchanged.",
+            "name": "Before the first V2 Wake write, a local peer socket rejection permits one device-specific wait of at most two seconds inside the five-second exchange. Admission rechecks the sibling and the pool. Remaining local capacity failures retain the unacknowledged revision and ten-second retry. Only a newer publication bypasses that local cooldown. Remote cooldowns and sender and TCP limits remain unchanged.",
             "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
           },
           {
