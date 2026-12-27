@@ -4335,8 +4335,10 @@ an immediate continuation and a deferred retry. Retain strict A setup
 and the later measured A-to-B result and checkpoint ordering. If the resumed
 read cannot obtain local admission, verify its protected retry and unchanged
 deadline with `interrupted_control_keeps_resume_priority_only_through_local_deferral`.
-A cross-source
-cancellation request can lose to the exact child's successful final poll.
+Also compare the admitted protocol version, continuation and both digests.
+Local capacity failures carry no evidence about remote capabilities. Exercise
+the next authenticated page with `control_admission_preserves_negotiated_scope_and_both_digests`.
+A cross-source cancellation request can lose to the exact child's successful final poll.
 Preserve its terminal result in either event order and require actual child
 retirement before readiness. Same-source replacement still
 owes its paired comparison. Partial, pending, failed, actually aborted, wrong-task,
@@ -4444,7 +4446,9 @@ If B holds newer rows, first let A import them. Matching stores after that
 import can authorize the one forward comparison after the previous child
 retires. Only its actual scope completion can certify the new tail.
 For [selected-source receipts](../crates/mesh-talk-core/src/node/account_group/tests/selected_source_control_latency.rs),
-the second server request proves arrival only. Invalidate startup completion
+arm the hold on a nonce tied to a live client task. Compare the very next
+request, including its operation cursor, without searching for a later match.
+That second request proves arrival only. Invalidate startup completion
 at the hold and require a validated Control completion from that sibling.
 Observe both peers before startup. Require their clean status and any matching
 profile recovery within the existing Inventory window, then snapshot before

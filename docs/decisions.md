@@ -19,6 +19,8 @@ The [Control scheduler](network-design-reference.md#g-linking-and-ongoing-accoun
 keeps the existing per-peer resume marker with the checkpoint. Dispatch can
 return without obtaining a socket. Retain the marker across local deferral
 only, preserving backoff and the separate paired comparison rules.
+The document client also retains the negotiated v7 scope with the cursor
+and digests. Local admission failure cannot establish a peer downgrade.
 
 ## Allow live channel sends to reach reserved TCP capacity
 

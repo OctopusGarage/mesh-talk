@@ -2552,7 +2552,10 @@ The replacement page is followed by the owed interrupted page before more sender
 hints; a hint storm cannot repeatedly cancel either turn. Completed initial
 credits do not protect every later page of an unfinished pair.
 For an unpaired interrupted read, local admission deferral preserves its
-resume priority until the next eligible attempt. The existing retry deadline
+resume priority until the next eligible attempt. Local pressure before
+exchange also preserves the negotiated Control version, the exact role or
+operation cursor and both comparison digests. A v7 peer needs no new v5
+capability probe when a local socket becomes available. The existing retry deadline
 still applies. An admitted attempt spends that priority even on remote failure.
 Partial-page and parked-comparison retry deadlines remain in force,
 and policy/identity changes retire stale tokens. Hints confer no read or mutation

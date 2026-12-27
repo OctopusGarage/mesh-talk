@@ -93,6 +93,11 @@ copy credit. Independently check the receiving node's direct content event
 and durable mailbox import. Measure decryption and UI visibility separately
 from relay acceptance. A passing timeout guard alone gives no latency percentile.
 
+For a deferred Control page, occupy all four peer sockets after negotiating
+v7. On the next eligible turn, verify that the first admitted request uses
+v7 with the saved cursor and both digests. Local pressure requires no extra
+capability round trip, worker or idle timer. Keep the original retry schedule.
+
 Exercise new account-group operations through their journal executor as
 well as the ordinary channel send entry. A retry or reopened journal must
 not regain a spent live admission. Test repeated local contention through

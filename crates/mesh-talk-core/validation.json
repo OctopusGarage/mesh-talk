@@ -808,6 +808,7 @@
           "filters": [
             "restored_comparison_repays_the_exact_interrupted_page_through_dispatch",
             "interrupted_control_keeps_resume_priority_only_through_local_deferral",
+            "control_admission_preserves_negotiated_scope_and_both_digests",
             "removing_one_control_peer_clears_only_its_deferred_resume",
             "node::account_documents::sync::group_control_tests::",
             "node::account_group::",
@@ -1156,7 +1157,7 @@
         "guide": "docs/help/topics/channels.md#groups-across-your-devices",
         "invariants": [
           {
-            "name": "Control, Directory and Optional pages deferred before exchange by local admission retry once after 250 ms. Consecutive deferrals retain the page and digest with five-second backoff until capacity returns. An Optional control or custody pre-reply close gets one separate retry before capability cooldown.",
+            "name": "Control, Directory and Optional pages deferred before exchange by local admission retry once after 250 ms. Consecutive deferrals retain the page and digest with five-second backoff until capacity returns. A deferred Control page keeps its negotiated v7 scope, exact continuation and both digests. An Optional control or custody pre-reply close gets one separate retry before capability cooldown.",
             "reference": "docs/network-design-reference.md#person-presence-contract"
           },
           {
