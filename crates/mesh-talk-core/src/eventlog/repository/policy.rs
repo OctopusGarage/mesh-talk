@@ -90,14 +90,12 @@ impl EventRepository {
         conv: &ConversationId,
         id: &EventId,
     ) -> Result<bool, LogError> {
-        Ok(c.prepare_cached(SELECT_SCOPED_RETAINED_ID)?.query_row(
-            params![
+        Ok(c.prepare_cached(SELECT_SCOPED_RETAINED_ID)?
+            .exists(params![
                 self.domain.0.as_slice(),
                 conv.as_bytes().as_slice(),
                 id.as_bytes().as_slice()
-            ],
-            |row| row.get(0),
-        )?)
+            ])?)
     }
 
     pub(crate) fn event_conversation_on(

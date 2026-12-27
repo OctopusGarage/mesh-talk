@@ -573,6 +573,20 @@ async fn incremental_receive_failed_consent_hint_keeps_restart_repair() {
 
 async fn assert_consent_mapping_survives_reopen(own: bool, unknown: bool, cache_failure: bool) {
     use crate::eventlog::sync::network::NetworkSyncStore;
+    use crate::node::work_observation::{OrderWorkObserver, RetainedOrigin};
+    let observe = |node: &mut std::sync::Arc<Node>| {
+        std::sync::Arc::get_mut(node)
+            .unwrap()
+            .order_work_observation = Some(OrderWorkObserver::for_test());
+    };
+    let hits = |node: &Node, origin| {
+        node.order_work_observation
+            .as_ref()
+            .unwrap()
+            .lock()
+            .unwrap()
+            .retained_hits(origin)
+    };
     let directory = tempfile::tempdir().unwrap();
     let relay_directory = tempfile::tempdir().unwrap();
     let identity = DeviceIdentity::generate();
@@ -583,8 +597,9 @@ async fn assert_consent_mapping_survives_reopen(own: bool, unknown: bool, cache_
     let remote_account = Account::generate();
     let proof =
         crate::discovery::Announce::new_with_account(&remote, &remote_account, "Remote", 47475);
-    let (node, _, _) =
+    let (mut node, _, _) =
         super::super::test_support::node_with_files(directory.path(), identity, account, &proof);
+    observe(&mut node);
     node.cached_peer_snapshot_async().await.unwrap();
     node.set_post_office_permissions(false, true);
     let relay = DeviceIdentity::generate();
@@ -636,6 +651,7 @@ async fn assert_consent_mapping_survives_reopen(own: bool, unknown: bool, cache_
     let outer = mailbox.wrap(&event).unwrap();
     let outer_id = outer.id;
     office.ingest(outer).unwrap();
+    let mut unqualified = None;
     if unknown {
         let mut missing = payload.clone();
         missing.sender = node.identity.public();
@@ -643,9 +659,37 @@ async fn assert_consent_mapping_survives_reopen(own: bool, unknown: bool, cache_
         missing.sender_account = Some(node.account_id());
         missing.recipient_account = remote_account.account_id();
         missing.manifest = EventId::new([184; 32]);
-        office
-            .ingest(mailbox.wrap(&missing.event(&remote, 1).unwrap()).unwrap())
-            .unwrap();
+        let wrapper = mailbox.wrap(&missing.event(&remote, 1).unwrap()).unwrap();
+        unqualified = Some(wrapper.id);
+        office.ingest(wrapper).unwrap();
+        // An unqualified control followed by two fully retained batches.
+        let conv = super::super::conversation::dm_conversation_id(
+            &node.identity.public(),
+            &remote.public(),
+        );
+        let mut previous = None;
+        let mut hints = Vec::new();
+        for sequence in 1..=32 {
+            let event = Event::new(
+                &remote,
+                conv,
+                sequence,
+                previous.into_iter().collect(),
+                sequence,
+                0,
+                EventKind::Message,
+                vec![7; 128],
+            );
+            previous = Some(event.id);
+            let wrapper = mailbox.wrap(&event).unwrap();
+            hints.push((wrapper.id, event.id));
+            office.ingest(wrapper).unwrap();
+            node.log.lock().unwrap().append_durable(event).unwrap();
+        }
+        node.opaque_receive_cache
+            .lock()
+            .unwrap()
+            .remember(mailbox.id(), &hints);
     }
     let key = bincode::serialize(&(
         relay.public(),
@@ -662,6 +706,9 @@ async fn assert_consent_mapping_survives_reopen(own: bool, unknown: bool, cache_
     }
     let before = office.state.body_read_counts();
     exchange_receive_only(&node, office.clone(), &relay, &remote.public()).await;
+    if unknown {
+        assert_eq!(hits(&node, RetainedOrigin::Missing), (32, 32));
+    }
     let classified = office.state.body_read_counts();
     assert_ne!(
         classified, before,
@@ -685,32 +732,68 @@ async fn assert_consent_mapping_survives_reopen(own: bool, unknown: bool, cache_
             })
             .unwrap();
     }
+    if unknown {
+        node.write_legacy_session_receipt_for_test(&key, mailbox.id());
+    }
     drop(node);
-    let (node, _, _) = super::super::test_support::node_with_files(
-        directory.path(),
-        DeviceIdentity::from_secret_bytes(keys.0, keys.1),
-        Account::from_secret_bytes(account_key),
-        &proof,
-    );
+    let reopen = || {
+        super::super::test_support::node_with_files(
+            directory.path(),
+            DeviceIdentity::from_secret_bytes(keys.0, keys.1),
+            Account::from_secret_bytes(account_key),
+            &proof,
+        )
+        .0
+    };
+    if unknown {
+        let mut legacy = reopen();
+        observe(&mut legacy);
+        legacy.cached_peer_snapshot_async().await.unwrap();
+        legacy.set_post_office_permissions(false, true);
+        exchange_receive_only(&legacy, office.clone(), &relay, &remote.public()).await;
+        assert_eq!(
+            hits(&legacy, RetainedOrigin::SessionExpired),
+            (32, 32),
+            "legacy fallback must recover the full prefix"
+        );
+        assert_eq!(office.state.body_read_counts().0, classified.0 + 1);
+    }
+    let classified = office.state.body_read_counts();
+    let mut node = reopen();
+    observe(&mut node);
     node.cached_peer_snapshot_async().await.unwrap();
     node.set_post_office_permissions(false, true);
-    assert_eq!(
-        node.mailbox_receive_cursor_for_test(&key, mailbox.id()),
-        if unknown || cache_failure {
-            None
-        } else {
+    let reopened = node.mailbox_receive_cursor_for_test(&key, mailbox.id());
+    if let Some(id) = unqualified {
+        let held = node.opaque_body_requests.hold_body(mailbox.id(), id);
+        let interrupted =
+            exchange_receive_result(&node, office.clone(), &relay, &remote.public()).await;
+        assert!(matches!(
+            interrupted,
+            Err(super::super::session::SessionError::ResourceUnavailable)
+        ));
+        assert_eq!(office.state.body_read_counts(), classified);
+        assert_eq!(
+            node.mailbox_receive_cursor_for_test(&key, mailbox.id()),
             cursor
-        },
-        "only an unqualified control may invalidate the persisted receive cursor at reopen"
+        );
+        drop(held);
+    }
+    exchange_receive_only(&node, office.clone(), &relay, &remote.public()).await;
+    assert_eq!(
+        hits(&node, RetainedOrigin::Delta),
+        (0, 0),
+        "one session-only control must not replay the retained history on restart"
+    );
+    assert_eq!(reopened, cursor);
+    let after = office.state.body_read_counts();
+    assert_eq!(
+        after.0 - classified.0,
+        usize::from(unknown || cache_failure),
+        "only unqualified or unrecorded controls require a new authenticated GET"
     );
     exchange_receive_only(&node, office.clone(), &relay, &remote.public()).await;
-    if !unknown && !cache_failure {
-        assert_eq!(
-            office.state.body_read_counts(),
-            classified,
-            "reopen must reuse current durable consent evidence"
-        );
-    }
+    assert_eq!(office.state.body_read_counts(), after, "no hot replay");
     assert!(!node.log.lock().unwrap().has(&event.id).unwrap());
     assert!(
         node.opaque_receive_cache

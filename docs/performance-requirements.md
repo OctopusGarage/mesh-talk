@@ -434,6 +434,17 @@ retained reads while the receiver holds the exact body claim. In
 check missing mappings, absent inner events, contention, expiry before
 GET and recovery with one GET. A singleton after two full batches still
 needs its own lookup.
+For a mixed restart, recheck at most 64 exact volatile IDs before the
+first 64-ID delta page without reserving pending slots or adding a timer.
+Use the normal page save and release the exception queue as entries finish.
+In `incremental_receive_mixed_unknown_control_keeps_restart_repair`, require
+zero repeated retained lookups for 32 retained IDs, one authenticated GET for
+the unknown control and no more GETs on an unchanged warm exchange. Compare
+with the legacy receipt on the same mailbox. Count index hits separately
+from physical I/O. The opt-in [origin breakdown](ARCHITECTURE.md#operational-logging-and-diagnostic-exports)
+can distinguish recovery from new deltas, but only a separate deployed idle
+sample can establish the effect on CPU and disk traffic.
+
 A first or retry GET whose local preparation exhausts the live idle
 allowance must cost zero relay body reads. Leave the ID eligible for a
 fresh attempt. The paused-clock `drain_budget_tests` exercise stall, late

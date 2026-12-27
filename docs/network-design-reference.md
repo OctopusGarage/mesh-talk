@@ -4040,8 +4040,20 @@ Pending capacity exhaustion fails before
 advancing the page. Uninvited channel ancestry retains the existing 8-MiB
 operation-local staging budget across frames. Staging remains retry evidence,
 never a session-only success hint; cancellation can therefore replay it safely.
-Receive revocation interrupts processing without consuming the current ID. Session-only transport and control evidence is fenced by a fresh runtime ID
-and cannot justify skipping data after restart. This volatile evidence uses
+Receive revocation interrupts processing without consuming the current ID.
+Session-only transport and control evidence expires with the runtime.
+A signed local `MTRC1` receipt may retain the exact outer IDs of up to 64
+exceptions in a committed prefix with no pending IDs or repair. The existing
+profile checkpoint owner retains its 16 KiB envelope cap. A new runtime
+discards all volatile classifications and checks the local revision fences.
+Only a matching relay delta permits rechecking those IDs before the new page,
+using normal body claims, permissions and admission. Keep the original hint
+until the page commits. A repair save during rechecks drops the old cursor.
+A relay reset discards the list. Legacy session-only receipts, overflow,
+untracked repair or invalid evidence retain conservative replay. Older
+readers reject the local tag and recover normally. Wire cursors are unchanged.
+
+Volatile classification uses
 explicitly named TEMP tables on the existing serialized profile connection,
 whose `temp_store=MEMORY` configuration is checked before use. Fixed-width rows
 retain the 250,000-entry limit and 128-row cleanup/page budget. TEMP state may

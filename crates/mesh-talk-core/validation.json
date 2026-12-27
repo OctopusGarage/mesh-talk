@@ -4756,6 +4756,11 @@
             "receive_worker_",
             "node::opaque_relay::drain_budget_tests::",
             "semantic_pair_misses_share_one_read_and_corrupt_consent_does_not_hide_profile",
+            "mailbox_session_rechecks_are_bounded_ordered_and_fail_closed",
+            "incremental_receive_mixed_unknown_control_keeps_restart_repair",
+            "incremental_receive_failed_consent_hint_keeps_restart_repair",
+            "pending_retry_releases_deferral_only_after_current_retained_proof",
+            "validated_cold_receipt_warms_existing_owner_without_writes",
             "incremental_receive_batches_retained_prefix_and_fetches_new_tail",
             "incremental_receive_reuses_probed_miss_only_under_exact_body_claim",
             "incremental_receive_paces_unchanged_rejection_without_consuming_pending",
@@ -4813,7 +4818,7 @@
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },
           {
-            "name": "Restart-stable incoming coverage requires completed admission, exact account-scoped terminal Profile-processing facts or bounded pending retry evidence; session-only transport classification remains fenced to its runtime; semantic handling never grants retained custody, and caches never authorize admission, deletion reversal, custody or recipient delivery. Finite parent-repair work resumes owner-bound partial pages after watchdog cancellation; at most 64 fixed-expiry scheduling fingerprints preserve only exact completed same-runtime work after heavy-owner eviction and prevent unchanged blocked-child GETs before payload hydration. Local dependency/source revisions are captured before work and rechecked before recording; current remote mailbox/revision, pending witness and receive authority qualify reuse. A concurrent local parent arrival cannot be absorbed by later checkpoint saves; local/remote parent arrivals, restart, policy/state changes, expiry, corruption and missing evidence retain recovery; a fixed-size pending bitmap cannot transfer one child's failed scan to another, and bounded runtime leases protect dependencies while advancing and release on completion, revocation, eviction or progress expiry.",
+            "name": "Restart-stable incoming coverage requires completed admission, exact account-scoped terminal Profile-processing facts or bounded pending retry evidence; session-only transport classification expires with the runtime and requires rechecking every signed exception before new arrivals or replaying from the start; semantic handling never grants retained custody, and caches never authorize admission, deletion reversal, custody or recipient delivery. Finite parent-repair work resumes owner-bound partial pages after watchdog cancellation; at most 64 fixed-expiry scheduling fingerprints preserve only exact completed same-runtime work after heavy-owner eviction and prevent unchanged blocked-child GETs before payload hydration. Local dependency/source revisions are captured before work and rechecked before recording; current remote mailbox/revision, pending witness and receive authority qualify reuse. A concurrent local parent arrival cannot be absorbed by later checkpoint saves; local/remote parent arrivals, restart, policy/state changes, expiry, corruption and missing evidence retain recovery; a fixed-size pending bitmap cannot transfer one child's failed scan to another, and bounded runtime leases protect dependencies while advancing and release on completion, revocation, eviction or progress expiry.",
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },
           {

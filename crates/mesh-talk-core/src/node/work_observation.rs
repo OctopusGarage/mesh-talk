@@ -42,7 +42,25 @@ const ROWS: usize = 64;
 
 const RECENT_IDS: usize = 4096;
 
+// The operation's starting cursor explains why a delivered prefix was
+// examined. No identities, wrapper IDs or page contents enter this breakdown.
+#[derive(Clone, Copy)]
+pub(super) enum RetainedOrigin {
+    Missing,
+    SessionExpired,
+    LocalChange,
+    Invalid,
+    NoCursor,
+    Resume,
+    Delta,
+    RelayReset,
+    ReadError,
+    Retry,
+}
+const RETAINED_ORIGINS: usize = RetainedOrigin::Retry as usize + 1;
+
 struct ChurnObservation {
+    retained: [u64; RETAINED_ORIGINS],
     counts: [u64; 32],
     queries: [u64; 28],
     receive: [u64; 70],
@@ -59,6 +77,7 @@ struct ChurnObservation {
 impl Default for ChurnObservation {
     fn default() -> Self {
         Self {
+            retained: [0; RETAINED_ORIGINS],
             counts: [0; 32],
             queries: [0; 28],
             receive: [0; 70],
@@ -146,6 +165,14 @@ pub(super) struct OrderWorkObserver {
 }
 
 impl OrderWorkObserver {
+    #[cfg(test)]
+    pub(super) fn retained_hits(&self, origin: RetainedOrigin) -> (u64, u64) {
+        (
+            self.churn.counts[reason::RETAINED_HIT],
+            self.churn.retained[origin as usize],
+        )
+    }
+
     #[cfg(test)]
     pub(super) fn range_query_counts(&self) -> [u64; 6] {
         [
@@ -499,14 +526,15 @@ impl Node {
         }
     }
 
-    pub(super) fn observe_mailbox_work_count(&self, class: usize, count: u64) {
+    pub(super) fn observe_retained_hits(&self, origin: RetainedOrigin, count: u64) {
         let Some(slot) = &self.order_work_observation else {
             return;
         };
-        if let Ok(mut observer) = slot.try_lock()
-            && let Some(total) = observer.churn.counts.get_mut(class)
-        {
+        if let Ok(mut observer) = slot.try_lock() {
+            let total = &mut observer.churn.counts[reason::RETAINED_HIT];
             *total = total.saturating_add(count);
+            let bucket = &mut observer.churn.retained[origin as usize];
+            *bucket = bucket.saturating_add(count);
         }
     }
 
@@ -553,6 +581,7 @@ impl Node {
         let header_cursor = observer.header_cursor;
         let age_ms = observer.started.elapsed().as_millis();
         let counts = observer.churn.counts;
+        let retained = observer.churn.retained;
         let queries = observer.churn.queries;
         let receive = observer.churn.receive;
         let repeats = observer.churn.repeats;
@@ -570,7 +599,7 @@ impl Node {
         emit_info(
             logger,
             format_args!(
-                "receive_work best_effort=true counts={:?} labels=drain_start,drain_success,drain_failed,drain_empty,negotiate_supported,negotiate_legacy,negotiate_error,scope_limit,rearm_ok,rearm_error,wait_changed,wait_equal,wait_error,drain_dirty,source_wake,network_restart,policy_restart,topology_cancel,explicit_restart,watch_abort,drain_receive_gate,drain_group_lookup_failed,drain_no_progress,drain_transport_failed,drain_store_failed,drain_protocol_or_resource_failed,drain_timeout,channel_sync_ok_zero,channel_sync_ok_applied,channel_sync_no_progress,channel_sync_transport_failed,channel_sync_timeout,channel_sync_store_failed,channel_sync_protocol_or_resource_failed,history_authority_check,history_custody_probe,history_custody_miss,retained_prefix_batch,view_reject_repository,view_reject_policy,view_changed_destructive,view_changed_roster,view_changed_proofs,view_changed_files,view_changed_controls,view_changed_receipts,view_changed_members,fanout_account_complete,fanout_account_more,fanout_account_limited,fanout_account_deferred,fanout_replay_complete,fanout_replay_more,fanout_replay_limited,fanout_replay_deferred,replay_metadata_input,replay_network_input,replay_roster_input,replay_availability_input,replay_maintenance_input,historical_pressure,admission_dependency,admission_policy,admission_integrity,admission_storage,admission_other,drain_yielded,drain_resource,drain_capacity,drain_stale mailbox_counts={:?} query_counts={:?} mailbox_recent={} mailbox_repeats={} history_probe_repeats={custody_repeats} file_history_probes={file_probes} distribution_origins={:?} distribution_origin_overflow={} age_ms={} native_pull_route_interrupted={native_route_interrupted} native_pull_authorization_changed={native_authorization_changed} native_pull_local_storage={native_local_storage}",
+                "receive_work best_effort=true counts={:?} labels=drain_start,drain_success,drain_failed,drain_empty,negotiate_supported,negotiate_legacy,negotiate_error,scope_limit,rearm_ok,rearm_error,wait_changed,wait_equal,wait_error,drain_dirty,source_wake,network_restart,policy_restart,topology_cancel,explicit_restart,watch_abort,drain_receive_gate,drain_group_lookup_failed,drain_no_progress,drain_transport_failed,drain_store_failed,drain_protocol_or_resource_failed,drain_timeout,channel_sync_ok_zero,channel_sync_ok_applied,channel_sync_no_progress,channel_sync_transport_failed,channel_sync_timeout,channel_sync_store_failed,channel_sync_protocol_or_resource_failed,history_authority_check,history_custody_probe,history_custody_miss,retained_prefix_batch,view_reject_repository,view_reject_policy,view_changed_destructive,view_changed_roster,view_changed_proofs,view_changed_files,view_changed_controls,view_changed_receipts,view_changed_members,fanout_account_complete,fanout_account_more,fanout_account_limited,fanout_account_deferred,fanout_replay_complete,fanout_replay_more,fanout_replay_limited,fanout_replay_deferred,replay_metadata_input,replay_network_input,replay_roster_input,replay_availability_input,replay_maintenance_input,historical_pressure,admission_dependency,admission_policy,admission_integrity,admission_storage,admission_other,drain_yielded,drain_resource,drain_capacity,drain_stale mailbox_counts={:?} query_counts={:?} mailbox_recent={} mailbox_repeats={} history_probe_repeats={custody_repeats} file_history_probes={file_probes} distribution_origins={:?} distribution_origin_overflow={} age_ms={} native_pull_route_interrupted={native_route_interrupted} native_pull_authorization_changed={native_authorization_changed} native_pull_local_storage={native_local_storage} retained_by_origin={retained:?} retained_labels=missing,session_expired,local_change,invalid,no_cursor,resume,delta,relay_reset,read_error,retry",
                 receive,
                 counts,
                 queries,
@@ -864,6 +893,8 @@ mod tests {
         node.observe_mailbox_work(reason::OUTER, None);
         node.observe_mailbox_work(reason::QUERY_META_HIT, None);
         node.observe_mailbox_work(reason::RECEIVE_DRAIN_START, None);
+        node.observe_retained_hits(RetainedOrigin::SessionExpired, 16);
+        node.observe_retained_hits(RetainedOrigin::Retry, 1);
         let capture = OwnerCapture(Mutex::new(Vec::new()));
         let held = node.log.lock().unwrap();
         node.observe_order_work_with_logger(&capture);
@@ -882,6 +913,7 @@ mod tests {
             "captured query counters must survive unrelated held repository"
         );
         assert!(receive.contains("age_ms="));
+        assert!(receive.contains("retained_by_origin=[0, 16, 0, 0, 0, 0, 0, 0, 0, 1]"));
         assert!(
             rows.iter().any(|row| row.contains("skipped=owner_busy")),
             "busy diagnostic skip is explicit"

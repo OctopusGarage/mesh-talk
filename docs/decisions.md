@@ -416,6 +416,14 @@ same address. Let the [receive worker](architecture/scheduled-work.md#choose-an-
 observe the roster's rate-limited recovery signal independently of DM delivery.
 Keep the existing permission checks and sparse repair for unchanged routes.
 
+## Preserve mailbox progress across isolated session-only controls
+
+One volatile classification previously invalidated a whole receive cursor at
+restart. The [signed receipt](network-design-reference.md#incremental-opaque-mailbox-synchronization)
+can identify up to 64 such wrappers for fresh classification before new arrivals.
+Keep the existing full recovery path when this list cannot prove complete coverage.
+A temporary read error leaves the original checkpoint eligible for the next attempt.
+
 ## Keep mailbox request preparation expiry local
 
 A background mailbox drain can spend its remaining idle allowance selecting

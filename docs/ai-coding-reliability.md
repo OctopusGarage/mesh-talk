@@ -3051,8 +3051,13 @@ retired-runtime rejection and repair progress under its live owner.
 Classify retained custody, durable semantic processing and session-only handling
 separately. A successful immutable identity import or qualified monotonic control
 fact can preserve receive progress without retaining its raw event. Keep account
-and repair fences, conservative mixed/failed classifications and legacy exchange
-progress; semantic evidence must never enter HAVE or custody. The
+and repair fences and legacy exchange progress. When reusing a cursor across
+a restart, reclassify every volatile exception under current authority or
+rescan from the beginning. Never warm a failed read as an empty checkpoint.
+Exercise interruption before the first save and recovery after the storage
+barrier returns in `validated_cold_receipt_warms_existing_owner_without_writes`.
+Only fresh proof can release a deferred retry. Semantic evidence must never
+enter HAVE or custody. The
 [incremental receive regressions](../crates/mesh-talk-core/src/node/opaque_relay/incremental_receive_tests.rs)
 retain the actual checkpoint through reopen instead of deleting it before testing.
 

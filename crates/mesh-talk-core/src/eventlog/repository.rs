@@ -59,7 +59,7 @@ pub(crate) struct CommittedHeader {
     pub header: EventHeader,
     pub active: bool,
 }
-const SELECT_SCOPED_RETAINED_ID: &str = "SELECT EXISTS(SELECT 1 FROM retained_events INDEXED BY retained_events_ids WHERE domain=CAST(?1 AS BLOB) AND conversation=CAST(?2 AS BLOB) AND id=CAST(?3 AS BLOB))";
+const SELECT_SCOPED_RETAINED_ID: &str = "SELECT 1 FROM retained_events INDEXED BY retained_events_ids WHERE domain=CAST(?1 AS BLOB) AND conversation=CAST(?2 AS BLOB) AND id=CAST(?3 AS BLOB)";
 const HEADER_COLUMNS: &str = "id,conversation,author,seq,lamport,wall_clock,kind,parent_count,encoded_bytes,ciphertext_bytes,signature_bytes,stored_bytes";
 // Intrinsic Ed25519 evidence only: no bodies, visibility or authorization. Exact
 // bytes are fetched and their canonical content hash is checked on every read.
@@ -473,19 +473,16 @@ impl EventRepository {
             // IDs in one conversation share its current retirement check.
             let mut active: Option<ConversationId> = None;
             let mut retained = c.prepare_cached(SELECT_SCOPED_RETAINED_ID)?;
+            retained.raw_bind_parameter(1, self.domain.0.as_slice())?;
+            if let Some(conv) = *scope_hint {
+                retained.raw_bind_parameter(2, conv.as_bytes().as_slice())?;
+            }
             for (index, id) in ids.iter().enumerate() {
                 if let Some(conv) = active.or(*scope_hint) {
                     // A covering index proves the exact ID without touching the
                     // signed body's table page. A miss may belong to another scope.
-                    let present: bool = retained.query_row(
-                        params![
-                            self.domain.0.as_slice(),
-                            conv.as_bytes().as_slice(),
-                            id.as_bytes().as_slice()
-                        ],
-                        |row| row.get(0),
-                    )?;
-                    if present {
+                    retained.raw_bind_parameter(3, id.as_bytes().as_slice())?;
+                    if retained.raw_query().next()?.is_some() {
                         // A previous page suggests only an index key. Retirement
                         // authority never survives the connection guard.
                         if active.is_none() {
@@ -499,6 +496,7 @@ impl EventRepository {
                     return Ok(index);
                 };
                 self.require_active_on(c, &conv)?;
+                retained.raw_bind_parameter(2, conv.as_bytes().as_slice())?;
                 active = Some(conv);
                 *scope_hint = active;
             }
