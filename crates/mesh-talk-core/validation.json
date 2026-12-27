@@ -3415,6 +3415,8 @@
           "package": "mesh-talk-core",
           "filters": [
             "node::network_cost::tests::",
+            "paused_group_assistance_reports_authorized_have_without_offering_payloads",
+            "durable_share_off_precedes_lagging_channel_presentation",
             "node::group_chain_tests::network_assistance_revokes_replication_but_preserves_incoming_and_signed_intent",
             "node::group_chain_tests::sharers_only_requires_explicit_group_declaration_and_honors_revocation",
             "node::group_chain_tests::metered_group_file_replica_pauses_both_directions_without_losing_history_or_chunks",
@@ -3458,6 +3460,10 @@
         "summary": "Pause optional third-party group attachment export on restricted or unknown host-observed networks without changing signed preferences, consent or retention.",
         "guide": "docs/network-design-reference.md#cost-aware-group-attachment-sharing",
         "invariants": [
+          {
+            "name": "Preserve explicit direct publications with history assistance paused. Authorize possession metadata separately from body export and invalidate prepared selections when policy changes.",
+            "reference": "docs/network-design-reference.md#d-group-creation-distribution-and-member-recovery"
+          },
           {
             "name": "Both sync directions and existing stores recheck file-only export; original sends and group text/control/offer recovery continue, and cached chunks survive pause/resume.",
             "reference": "docs/network-design-reference.md#cost-aware-group-attachment-sharing"

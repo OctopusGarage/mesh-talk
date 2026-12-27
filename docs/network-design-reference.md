@@ -1364,6 +1364,24 @@ The derived operation index is rebuilt on restart, allowing the latest retained
 source message to obtain missing confirmation after an upgrade without resending a
 new logical message. This evidence establishes custody, not delivery or reading.
 
+When a device pauses group history assistance, its own direct publications
+still need the recipient's exact Have set. A range summary cannot establish
+whether that recipient already holds a parent authored by someone else.
+Select the bounded Have exchange before starting an explicit control or
+message publication to a different account. Retain the existing turn,
+inventory and deadline limits. A limit leaves the operation pending and
+never triggers a second, less restricted exchange. Keep periodic recovery
+pull-only on this device and leave sibling policy independent.
+
+On the receiving side, apply the current peer, membership, visibility and
+signed group rules before reporting retained IDs. Pausing assistance
+excludes every group payload from that inbound response. An outbound
+publication can carry only this device's own events whose parents are
+already held or eligible in that batch. A change in effective assistance
+invalidates prepared selections. Exercise both directions with
+`paused_group_assistance_reports_authorized_have_without_offering_payloads`
+and `group_creation_invitation_and_account_messages_use_the_participant`.
+
 Small groups retain direct fanout. Text/sticker distribution in larger groups seeds a bounded subset and relies on authorized member recovery; membership/key controls retain their broader bounded fanout. File manifests have their own fanout behavior and must not inherit a text-only optimization without an explicit retention/recovery design.
 
 For an accepted group message, poll one eligible relay publication path

@@ -275,7 +275,14 @@ impl Preparation {
                     &store.node.user_id(),
                 )?;
         }
-        if self.policy_local_channel && !view.policy.sibling && !view.policy.share_messages {
+        // A direct author needs an authenticated Have to submit its own
+        // descendants. Keep the signed group policy and principal checks for
+        // inbound possession, and withhold every body in finish_row below.
+        if !store.inbound
+            && self.policy_local_channel
+            && !view.policy.sibling
+            && !view.policy.share_messages
+        {
             self.replica_shared = false;
         }
         let mut principal = store.principal_with_prefix(
@@ -450,6 +457,10 @@ impl Preparation {
                     .state(&view.conversation)
                     .is_some();
                 if kinds[EventKind::MembershipChange as usize] >= 0 || known {
+                    // A durable group may predate the first ChannelBook
+                    // publication. Apply both the device preference and the
+                    // signed replica controls to that prefix as well.
+                    self.policy_local_channel = true;
                     let log = store.node.log.lock().expect("log lock");
                     let step = if self.history_only
                         && let Some(generation) = self.generation
@@ -1185,7 +1196,7 @@ impl Preparation {
                             .is_some_and(|id| pending.iter().any(|row| row.header.id == id));
                     let step = if accepted_parent {
                         self.active = Some(Active::new(header));
-                        self.finish_row(store, pending, false)?
+                        self.finish_row(store, view, pending, false)?
                     } else {
                         self.advance()
                     };
@@ -1205,7 +1216,7 @@ impl Preparation {
                 debug_assert_eq!(public_rows.len(), skipped);
                 for row in public_rows {
                     self.active = Some(Active::new(row));
-                    self.finish_row(store, pending, false)?;
+                    self.finish_row(store, view, pending, false)?;
                 }
             }
             self.active = header.map(Active::new);
@@ -1428,12 +1439,13 @@ impl Preparation {
                 ..Default::default()
             });
         }
-        self.finish_row(store, pending, future)
+        self.finish_row(store, view, pending, future)
     }
 
     fn finish_row(
         &mut self,
         store: &GuardedSyncStore<'_>,
+        view: &ParticipantView,
         pending: &mut Vec<SelectionRow>,
         future: bool,
     ) -> Result<PreparationStep, LogError> {
@@ -1560,10 +1572,18 @@ impl Preparation {
                 EventKind::FileManifest => device_policy.attachments,
                 _ => true,
             };
+            let inventory_only = store.inbound
+                && !view.policy.sibling
+                && !view.policy.share_messages
+                && (self.policy_local_channel
+                    || matches!(
+                        self.principal,
+                        Some(Principal::Modern { .. } | Principal::Legacy(_))
+                    ));
             pending.push(SelectionRow {
                 header,
                 rank: self.rank,
-                candidate: !store.pull_only && (!self.restricted || own),
+                candidate: !store.pull_only && !inventory_only && (!self.restricted || own),
                 selected,
                 own,
                 receipt: active.receipt,

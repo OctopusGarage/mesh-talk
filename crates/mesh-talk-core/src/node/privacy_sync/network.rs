@@ -5163,6 +5163,55 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn paused_group_assistance_reports_authorized_have_without_offering_payloads() {
+        use crate::node::NetworkAssistance;
+        let directory = tempfile::tempdir().unwrap();
+        let peer = DeviceIdentity::generate();
+        let proof = Announce::new_with_account(&peer, &Account::generate(), "Member", 9);
+        let (node, _, _) = super::super::super::test_support::node_with_files(
+            directory.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &proof,
+        );
+        let conversation = node
+            .create_channel("Local", vec![peer.public()])
+            .await
+            .unwrap();
+        node.set_network_assistance(NetworkAssistance {
+            enabled: false,
+            ..Default::default()
+        });
+        let owner = node.serve_sync_store(&peer.public());
+        let store = owner.lock().unwrap();
+        let view = open_prepared(&store, &conversation);
+        let have = |s: &GuardedSyncStore<'_>, v: &ParticipantView| {
+            NetworkSyncStore::have_page(
+                s,
+                v,
+                None,
+                IdPageBudget {
+                    ids: 16,
+                    examined: 16,
+                },
+            )
+            .unwrap()
+            .items
+        };
+        assert!(!have(&store, &view).is_empty());
+        assert!(collect(&store, &view, &HashSet::new()).is_empty());
+        let outsider = node.serve_sync_store(&DeviceIdentity::generate().public());
+        let other = outsider.lock().unwrap();
+        let unknown = open_prepared(&other, &conversation);
+        assert!(have(&other, &unknown).is_empty());
+        assert!(collect(&other, &unknown, &HashSet::new()).is_empty());
+        node.set_network_assistance(NetworkAssistance::default());
+        assert!(store.validate_view(&view).is_err());
+        let restored = open_prepared(&store, &conversation);
+        assert!(!collect(&store, &restored, &HashSet::new()).is_empty());
+    }
+
+    #[tokio::test]
     async fn durable_share_off_precedes_lagging_channel_presentation() {
         let directory = tempfile::tempdir().unwrap();
         let peer = DeviceIdentity::generate();
@@ -5195,6 +5244,20 @@ mod tests {
             .unwrap()
             .append_durable(genesis.clone())
             .unwrap();
+        // A new device can have the durable controls before ChannelBook
+        // has ever seen the group. It must not volunteer the creator's event.
+        node.set_network_assistance(crate::node::NetworkAssistance {
+            enabled: false,
+            ..Default::default()
+        });
+        {
+            let owner = node.sync_store(&peer.public());
+            let store = owner.lock().unwrap();
+            let view = open_prepared(&store, &conversation);
+            assert!(store.export_preparation_needs_have(&view).unwrap());
+            assert!(collect(&store, &view, &HashSet::new()).is_empty());
+        }
+        node.set_network_assistance(crate::node::NetworkAssistance::default());
         node.process_channel(conversation);
         super::super::super::test_support::settle_group_metadata(&node, conversation);
         assert!(node.shares_replica(&conversation).unwrap());

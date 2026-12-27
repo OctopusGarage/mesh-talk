@@ -4687,6 +4687,38 @@ impl Node {
             .await
     }
 
+    // Explicit group publications can require the peer's exact Have to
+    // authorize locally authored descendants. A range summary cannot prove
+    // that closure. Choose the existing bounded Have turn before negotiation,
+    // never as a retry after a remote limit, error or incomplete exchange.
+    async fn publish_group_turn(
+        &self,
+        connection: &mut crate::transport::SecureChannel<tokio::net::TcpStream>,
+        store: &std::sync::Mutex<super::privacy_sync::GuardedSyncStore<'_>>,
+        channel: ConversationId,
+        legacy_reply: &mut bool,
+    ) -> Result<super::session::SyncTurnOutcome, super::session::SessionError> {
+        if !self.network_assistance().shares_messages()
+            && !self.certified_sibling(connection.peer_identity())
+        {
+            let report =
+                super::session::request_legacy_turn_paged(connection, store, channel).await?;
+            return Ok(super::session::SyncTurnOutcome {
+                report,
+                complete: true,
+                limited: false,
+            });
+        }
+        super::session::request_sync_turn_paged_observed(
+            connection,
+            store,
+            channel,
+            legacy_reply,
+            &mut super::session::range_sync::RequestPhase::Probe,
+        )
+        .await
+    }
+
     async fn sync_and_confirm_custody_observed(
         self: &Arc<Self>,
         channel: ConversationId,
@@ -4700,14 +4732,9 @@ impl Node {
         let _reception = self
             .request_reception_scope(&store, &conn)
             .ok_or(crate::transport::TransportError::AdmissionDenied)?;
-        let round = super::session::request_sync_turn_paged_observed(
-            &mut conn,
-            &store,
-            channel,
-            legacy_reply,
-            &mut super::session::range_sync::RequestPhase::Probe,
-        )
-        .await;
+        let round = self
+            .publish_group_turn(&mut conn, &store, channel, legacy_reply)
+            .await;
         self.dispatch_received_sync_work(&store);
         if let Ok(outcome) = &round
             && !outcome.complete
@@ -5405,8 +5432,8 @@ impl Node {
                                     let _reception = self
                                         .request_reception_scope(&store, &ch)
                                         .ok_or(crate::transport::TransportError::AdmissionDenied)?;
-                                    let round = super::session::request_sync_turn_paged(
-                                        &mut ch, &store, channel,
+                                    let round = self.publish_group_turn(
+                                        &mut ch, &store, channel, &mut false,
                                     )
                                     .await;
                                     #[cfg(test)]

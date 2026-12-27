@@ -1258,7 +1258,9 @@ Keep group assistance permissions local to each account on each device.
 The contribution switch preserves per-feature and group choices. It must
 never toggle discovery, post-office use, receiving help or device sync.
 Enforce the effective permissions at the node, including revocation for active
-forwarding. See [network preferences](features/settings.md#network-preferences-and-effective-behavior).
+forwarding. A device with history assistance off can still publish its own
+group events using the [authorized inventory](network-design-reference.md#d-group-creation-distribution-and-member-recovery).
+See [network preferences](features/settings.md#network-preferences-and-effective-behavior).
 
 ## Stop desktop panes at their scroll boundaries
 
