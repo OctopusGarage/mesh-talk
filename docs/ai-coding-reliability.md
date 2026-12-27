@@ -4328,8 +4328,14 @@ Keep bootstrap input evidence scoped to the named corpus. The queued-source B
 padding check requires exact current metadata, consumed operation input, a real
 successful terminal Control page, its exact child lifetime retirement and no
 outstanding pair debt. Other owners can change the global Control digest after
-that padding input is ready; whole-domain digest convergence is a separate
-contract. Before arming A, let B's in-flight Directory and Optional setup pages
+that padding input is ready. Whole-domain digest convergence is a separate
+contract. Keep the current weak child reference and original request dispatch
+time per peer. Another peer can fill the bounded trace while this one is quiet.
+Replace both on the next comparison and require the matching decoded request
+for the post-Wake check. A missing record cannot establish retirement.
+Exercise [the queued-source fixture](../crates/mesh-talk-core/src/node/account_group/tests/selected_queued_source_control_latency.rs)
+past trace capacity with both live and retired children.
+Before arming A, let B's in-flight Directory and Optional setup pages
 and immediate continuations release their sockets. A gap between pages can
 expose a free slot while the pass still has work queued. In the selected
 executor fixture, both directions share the peer socket budget. Observe both

@@ -921,6 +921,7 @@
             "paired_control_new_publication_reuses_completed_background_without_dropping_partial_foreground",
             "paired_control_recycles_parked_completed_background_only_for_genuine_followup",
             "queued_setup_retires_wake_replacement_before_arming_the_natural_hold",
+            "queued_setup_retains_quiet_peer_evidence_through_other_peer_churn",
             "queued_setup_waits_for_inflight_pages_and_immediate_continuations_only",
             "queued_setup_accepts_retired_completion_racing_cross_source_cancel_intent",
             "queued_padding_requires_current_consumed_input_and_retired_terminal_comparison",
@@ -963,6 +964,10 @@
           {
             "name": "Settled group operation publication checks the paired source revisions and one bounded page per file metadata owner. Missing rows, expiry, suppression and recall remain independent inputs.",
             "reference": "docs/performance-requirements.md"
+          },
+          {
+            "name": "Queued-source setup retains the current child lifetime and original dispatch time per sibling across shared trace eviction. A replacement must supply its own retirement and post-Wake request evidence.",
+            "reference": "docs/ai-coding-reliability.md#fixtures-that-bypass-production-paths"
           },
           {
             "name": "Selected-source receipts must commit while unrelated Control is held. The resumed request preserves its checkpoint and needs validated completion on that sibling. Within the original Inventory window both peers must be healthy and interrupted profiles must recover on the matching peer. A hard Control failure remains fatal.",

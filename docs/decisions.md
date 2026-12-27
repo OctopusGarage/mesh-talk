@@ -56,6 +56,8 @@ Mixed-version probes retain their existing fallback order.
 An authenticated Wake can arrive while the requester is still cooling down.
 The [Control fixtures](ai-coding-reliability.md) observe scheduler readiness
 within the operation deadline and track interrupted pages by peer and lane.
+The queued-source fixture keeps the latest comparison evidence per peer so
+one busy sibling cannot evict another sibling's proof of retirement.
 The selected executor fixture lets both directions finish unrelated setup
 pages before the Wake and the natural read. Both spend the same peer socket
 budget, even when only one direction owns the Control comparison.
