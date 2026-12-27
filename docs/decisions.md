@@ -1162,6 +1162,13 @@ before activation. Roster filtering narrows presentation only, preserving
 selection, visibility rules and group authority. Maintain the
 [task inventory](evals/README.md#desktop-interaction-review) alongside views.
 
+## Keep chat viewport work tied to the mounted list
+
+The virtualizer uses the scroller callback identity to manage its listener.
+Keep that callback stable across ordinary renders. Suspend presentation
+observers while hidden or minimized and measure the current list on return.
+Preserve visible, unfocused layout and require focus for read receipts.
+
 ## Warm chat views without starting feature work
 
 Keep conversation input and call controls available immediately. Use the

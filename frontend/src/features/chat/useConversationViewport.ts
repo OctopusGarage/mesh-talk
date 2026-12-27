@@ -5,6 +5,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import type { ChatLayout } from "@/lib/chatLayout";
 import type { VirtuosoHandle } from "react-virtuoso";
@@ -14,6 +15,10 @@ import { decodeStickerMedia } from "@/lib/stickerMedia";
 import { inlineImageFrame } from "@/lib/imageDimensions";
 import { isImage, isVideo } from "@/lib/mediaTypes";
 import { withinInlineCap } from "./mediaFile";
+import {
+  isRefreshVisible,
+  subscribeRefreshActivation,
+} from "@/lib/recoveryRefresh";
 
 /** Seed the virtual list with the footprint of the presentation the viewer can see. */
 export function estimateMessageRowHeights(
@@ -71,6 +76,12 @@ type Target = (SearchTarget & { key: string; request: number }) | null;
 const isAtBottom = (scroller: HTMLElement) =>
   scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 48;
 
+const canReachPosition = (scroller: HTMLElement, top: number | undefined) =>
+  top === undefined || scroller.scrollHeight - scroller.clientHeight >= top;
+
+const subscribeViewportVisibility = (notify: () => void) =>
+  subscribeRefreshActivation(notify, { background: false });
+
 /** Movement and restoration for the rendered virtual list, scoped by conversation. */
 export function useConversationViewport(
   conversationKey: string,
@@ -81,6 +92,11 @@ export function useConversationViewport(
   onViewed?: (key: string, ids: string[]) => void,
   layout?: ChatLayout,
 ) {
+  const viewportVisible = useSyncExternalStore(
+    subscribeViewportVisibility,
+    isRefreshVisible,
+    isRefreshVisible,
+  );
   const [showJump, setShowJump] = useState(false);
   const [isScrolling, setIsScrolling] = useState(false);
   const [userGestureActive, setUserGestureActive] = useState(false);
@@ -94,6 +110,10 @@ export function useConversationViewport(
   const key = exactSearch ? `search:${conversationKey}` : conversationKey;
   const virtuosoRef = useRef<VirtuosoHandle>(null);
   const scrollerRef = useRef<HTMLElement | null>(null);
+  // Virtuoso remeasures and rebinds its scroll listener when this ref changes.
+  const bindScroller = useCallback((element: HTMLElement | Window | null) => {
+    scrollerRef.current = element instanceof HTMLElement ? element : null;
+  }, []);
   const scrollPositions = useRef(new Map<string, number>());
   const exactScrollPositions = useRef(new Map<string, number>());
   const restoringScroll = useRef<string | null>(null);
@@ -121,15 +141,24 @@ export function useConversationViewport(
     index: number;
     searchRequest: number | null;
   } | null>(null);
-  const renderedConversation = useRef(key);
-  if (renderedConversation.current !== key) {
-    renderedConversation.current = key;
-    // Child layout measurements precede parent effects. Protect the saved
-    // position before the remounted virtual list can report a temporary bottom.
-    restoringScroll.current = exactScrollPositions.current.has(key)
-      ? key
-      : null;
+  const rendered = useRef({ key, visible: viewportVisible });
+  const switched = rendered.current.key !== key;
+  if (switched || rendered.current.visible !== viewportVisible) {
+    rendered.current = { key, visible: viewportVisible };
+    // Child layout measurements precede parent effects. Protect the position
+    // before a remounted or resumed list can report a temporary bottom.
+    if (switched || (viewportVisible && !pendingScrollIntent.current))
+      restoringScroll.current = exactScrollPositions.current.has(key)
+        ? key
+        : null;
   }
+  const savedPosition = useCallback(
+    () =>
+      restoringScroll.current === key
+        ? exactScrollPositions.current.get(key)
+        : undefined,
+    [key],
+  );
   const pinLiveEdge = useCallback(() => {
     const scroller = scrollerRef.current;
     if (
@@ -157,7 +186,13 @@ export function useConversationViewport(
     (wheelStep = 0) => {
       const scroller = scrollerRef.current;
       const anchor = anchors.current.get(key);
-      if (!scroller || !anchor || (!wheelStep && pendingScrollIntent.current))
+      if (
+        !scroller ||
+        !anchor ||
+        (!wheelStep && pendingScrollIntent.current) ||
+        !isRefreshVisible() ||
+        !canReachPosition(scroller, savedPosition())
+      )
         return;
       const bounds = scroller.getBoundingClientRect();
       const row = [
@@ -179,14 +214,23 @@ export function useConversationViewport(
       anchor.viewportHeight = bounds.bottom - bounds.top;
       exactScrollPositions.current.set(key, scroller.scrollTop);
     },
-    [key],
+    [key, savedPosition],
   );
   const viewedRef = useRef(onViewed);
   viewedRef.current = onViewed;
   const measureRows = useCallback(
     (captureAnchor = true) => {
       const scroller = scrollerRef.current;
-      if (!scroller) return;
+      if (!scroller || !isRefreshVisible()) return;
+      // A late scroll-stop, image load or gesture deadline can run before
+      // the restoration frame. Never adopt or report the interim rows.
+      const saved = savedPosition();
+      if (
+        saved !== undefined &&
+        (!canReachPosition(scroller, saved) ||
+          Math.abs(scroller.scrollTop - saved) > 1)
+      )
+        return;
       const bounds = scroller.getBoundingClientRect();
       const rows = [
         ...scroller.querySelectorAll<HTMLElement>("[data-message-id]"),
@@ -232,7 +276,7 @@ export function useConversationViewport(
             .map((row) => row.dataset.messageId!),
         );
     },
-    [conversationKey, key, loading, historyError],
+    [conversationKey, key, loading, historyError, savedPosition],
   );
 
   const latestMeasureRows = useRef(measureRows);
@@ -243,6 +287,7 @@ export function useConversationViewport(
   useLayoutEffect(() => {
     const anchor = anchors.current.get(key);
     if (
+      !viewportVisible ||
       !anchor ||
       loading ||
       historyError ||
@@ -255,7 +300,11 @@ export function useConversationViewport(
     let frame = 0;
     let attempts = 0;
     const restoreAnchor = () => {
-      if (anchors.current.get(key) !== anchor || pendingScrollIntent.current)
+      if (
+        !isRefreshVisible() ||
+        anchors.current.get(key) !== anchor ||
+        pendingScrollIntent.current
+      )
         return;
       const row = [
         ...scroller.querySelectorAll<HTMLElement>("[data-message-id]"),
@@ -281,6 +330,7 @@ export function useConversationViewport(
     restoreAnchor();
     return () => cancelAnimationFrame(frame);
   }, [
+    viewportVisible,
     key,
     messages,
     loading,
@@ -293,12 +343,38 @@ export function useConversationViewport(
 
   useEffect(() => {
     const scroller = scrollerRef.current;
-    if (!scroller) return;
+    if (!viewportVisible || !scroller) return;
+    let active = true;
+    const canMeasure = () => active && isRefreshVisible();
     let frame = 0;
+    let attempts = 0;
+    const measure = () => {
+      if (!canMeasure()) return;
+      // Restore before reporting visible rows. A resumed virtualizer can
+      // temporarily show unrelated messages while it rebuilds the list.
+      const saved = savedPosition();
+      if (saved !== undefined && !loading && messages.length) {
+        if (!canReachPosition(scroller, saved)) {
+          // After this bounded window, only new geometry can resume the work.
+          if (attempts++ < 30) frame = requestAnimationFrame(measure);
+          return;
+        }
+        restoreVisibleAnchor();
+        const top = exactScrollPositions.current.get(key) ?? saved;
+        if (scroller.scrollTop !== top) scroller.scrollTop = top;
+      }
+      pinLiveEdge();
+      measureRows(pendingUserAnchor.current && !pendingScrollIntent.current);
+      // A deferred correction can move the viewport without a scroll event.
+      const bottom = isAtBottom(scroller);
+      if (saved !== undefined) atBottom.current.set(key, bottom);
+      setShowJump(!bottom);
+    };
     // The scroller stays the same size when decoded media resizes a row.
     // Observe its list too, including a list mounted after history arrives.
     let observedList: HTMLElement | null = null;
     const check = () => {
+      if (!canMeasure()) return;
       const list = scroller.querySelector<HTMLElement>(
         '[data-testid="virtuoso-item-list"]',
       );
@@ -308,19 +384,13 @@ export function useConversationViewport(
         if (list) resize?.observe(list);
       }
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
-        pinLiveEdge();
-        measureRows(pendingUserAnchor.current && !pendingScrollIntent.current);
-        // A deferred virtualizer correction can leave the measured viewport
-        // above the live edge without a scroll event. Keep navigation available
-        // while retaining the existing live-edge intent and reader anchor.
-        setShowJump(!isAtBottom(scroller));
-      });
+      frame = requestAnimationFrame(measure);
     };
     const resize =
       typeof ResizeObserver === "undefined"
         ? null
         : new ResizeObserver((entries) => {
+            if (!canMeasure()) return;
             const settleReaderAnchor =
               !pendingScrollIntent.current &&
               performance.now() >= userInteractionUntil.current;
@@ -338,7 +408,20 @@ export function useConversationViewport(
             check();
           });
     resize?.observe(scroller);
+    const changes = {
+      childList: true,
+      subtree: true,
+      attributes: restoringScroll.current === key,
+    };
     const observer = new MutationObserver((records) => {
+      if (!canMeasure()) return;
+      // Attribute-only changes can make a saved offset reachable. Retire
+      // that wider subscription once reader input owns the scroll position.
+      if (changes.attributes && restoringScroll.current !== key) {
+        changes.attributes = false;
+        observer.observe(scroller, changes);
+        if (records.every((record) => record.type === "attributes")) return;
+      }
       check();
       // Mounting virtual rows can shift the first visible row before the
       // next scroll event, even when padding keeps the list height constant.
@@ -351,23 +434,24 @@ export function useConversationViewport(
       )
         restoreVisibleAnchor(wheelDirection.current);
     });
-    observer.observe(scroller, { childList: true, subtree: true });
+    observer.observe(scroller, changes);
     window.addEventListener("focus", check);
-    document.addEventListener("visibilitychange", check);
     check();
     return () => {
+      active = false;
       observer.disconnect();
       resize?.disconnect();
       cancelAnimationFrame(frame);
       window.removeEventListener("focus", check);
-      document.removeEventListener("visibilitychange", check);
     };
   }, [
+    viewportVisible,
     key,
     messages,
     loading,
     historyError,
     measureRows,
+    savedPosition,
     restoreVisibleAnchor,
     pinLiveEdge,
   ]);
@@ -391,81 +475,6 @@ export function useConversationViewport(
       gestureDeadline.current = null;
     };
   }, [key]);
-
-  useEffect(() => {
-    if (!key || !exactScrollPositions.current.has(key)) return;
-    restoringScroll.current = key;
-    return () => {
-      if (restoringScroll.current === key) restoringScroll.current = null;
-    };
-  }, [key]);
-
-  useEffect(() => {
-    if (restoringScroll.current !== key || loading || messages.length === 0)
-      return;
-    let top = exactScrollPositions.current.get(key);
-    if (top === undefined) return;
-    let frame = 0;
-    let attempts = 0;
-    const restore = () => {
-      const scroller = scrollerRef.current;
-      const maxTop = scroller
-        ? scroller.scrollHeight - scroller.clientHeight
-        : 0;
-      if (restoringScroll.current !== key) return;
-      if (!scroller || maxTop < top!) {
-        if (attempts++ < 30) frame = requestAnimationFrame(restore);
-        return;
-      }
-      if (scroller) {
-        const anchor = anchors.current.get(key);
-        const row =
-          anchor &&
-          [...scroller.querySelectorAll<HTMLElement>("[data-message-id]")].find(
-            (element) => element.dataset.messageId === anchor.id,
-          );
-        if (anchor && row) {
-          top =
-            scroller.scrollTop +
-            row.getBoundingClientRect().top -
-            scroller.getBoundingClientRect().top -
-            anchor.offset;
-          exactScrollPositions.current.set(key, top);
-        }
-        scroller.scrollTop = Math.min(top!, Math.max(0, maxTop));
-        const bottom = maxTop - scroller.scrollTop <= 48;
-        atBottom.current.set(key, bottom);
-        setShowJump(!bottom);
-      }
-      // Virtuoso may adjust its scroll position again after measuring rows.
-      // Keep the saved offset until the reader starts a new interaction.
-    };
-    // After the bounded initial measurement window, resume only when the
-    // virtual list changes geometry. Never clamp away the saved reader target.
-    const observeGeometry = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(restore);
-    };
-    const observer = new MutationObserver(observeGeometry);
-    const scroller = scrollerRef.current;
-    if (scroller)
-      observer.observe(scroller, {
-        childList: true,
-        subtree: true,
-        attributes: true,
-      });
-    const resize =
-      typeof ResizeObserver === "undefined"
-        ? null
-        : new ResizeObserver(observeGeometry);
-    if (scroller) resize?.observe(scroller);
-    frame = requestAnimationFrame(restore);
-    return () => {
-      observer.disconnect();
-      resize?.disconnect();
-      cancelAnimationFrame(frame);
-    };
-  }, [key, loading, messages.length]);
 
   useEffect(() => {
     if (
@@ -572,7 +581,8 @@ export function useConversationViewport(
         !scrolling &&
         scroller &&
         anchors.current.has(key) &&
-        !pendingScrollIntent.current
+        !pendingScrollIntent.current &&
+        isRefreshVisible()
       ) {
         const preserveWheelDirection =
           performance.now() < userInteractionUntil.current;
@@ -605,9 +615,7 @@ export function useConversationViewport(
     highlightedKey,
     searchMiss,
     showJump,
-    scrollerRef(element: HTMLElement | Window | null) {
-      scrollerRef.current = element instanceof HTMLElement ? element : null;
-    },
+    scrollerRef: bindScroller,
     stopRestoring(event?: React.SyntheticEvent) {
       searchCorrection.current = null;
       wheelDirection.current =
@@ -666,6 +674,12 @@ export function useConversationViewport(
     },
     initialIndex: initialList.current?.index ?? 0,
     atBottomStateChange(bottom: boolean) {
+      if (!isRefreshVisible()) return;
+      if (
+        scrollerRef.current &&
+        !canReachPosition(scrollerRef.current, savedPosition())
+      )
+        return;
       // Virtuoso can report a previous measurement after a long row changes height.
       // The DOM scroller is the source of truth for whether the reader scrolled up.
       const observedBottom = scrollerRef.current
@@ -729,18 +743,16 @@ export function useConversationViewport(
       });
     },
     onScroll(event: React.UIEvent<HTMLElement>) {
+      if (!isRefreshVisible()) return;
       if (restoringScroll.current === key) {
-        const top = exactScrollPositions.current.get(key);
-        if (top !== undefined) {
-          const scroller = event.currentTarget;
-          const maxTop = Math.max(
-            0,
-            scroller.scrollHeight - scroller.clientHeight,
-          );
-          const target = Math.min(top, maxTop);
-          if (Math.abs(scroller.scrollTop - target) > 1)
-            scroller.scrollTop = target;
-        }
+        const top = savedPosition();
+        const scroller = event.currentTarget;
+        if (
+          top !== undefined &&
+          canReachPosition(scroller, top) &&
+          Math.abs(scroller.scrollTop - top) > 1
+        )
+          scroller.scrollTop = top;
         return;
       }
       const scroller = event.currentTarget;

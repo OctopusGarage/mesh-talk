@@ -919,6 +919,12 @@ the selected conversation shows the expected fixture message in the viewport.
 Match its ID or unique text. Report background catch-up separately. Ordinary
 interaction must keep blocking I/O, crypto and unbounded traversal off the UI thread.
 
+For a mounted conversation, five unchanged rerenders must cause zero scroll
+listener replacements and zero scroll-position reads by the binding. Measure
+the real virtualizer in `useConversationViewport.test.ts`. Exercise replacement
+of the list, hidden and minimized updates, and resumption separately. Count
+observer callbacks and layout reads independently of process disk counters.
+
 Compare warm and cold samples separately on each platform. Report sample counts,
 individual timings and failed attempts alongside each milestone median. For each
 milestone give the number reached out of the number attempted. Compute its median

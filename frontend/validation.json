@@ -386,6 +386,10 @@
             "reference": "docs/features/settings.md#personal-chat-in-the-sidebar"
           },
           {
+            "name": "Ordinary rerenders retain the mounted virtual list listener. Replacing the conversation measures its own scroller. Presentation observers suspend while hidden or minimized and resume with current geometry.",
+            "reference": "docs/performance-requirements.md#desktop-acceptance"
+          },
+          {
             "name": "Changing position preserves message ownership and chronology. Spacing and size are independent, and the active reading anchor, live edge and composer draft survive layout changes. Saving failures preserve the acknowledged profile choice.",
             "reference": "docs/help/topics/appearance.md#adjust-chat-layout"
           }

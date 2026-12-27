@@ -560,6 +560,12 @@ while a cursor still needs it. After the final reply, test that a second
 consumer can check out the same qualified work before disconnect, as in
 `exhausted_recent_page_returns_warm_range_before_disconnect`.
 
+Treat callback identity as a lifecycle input when a library uses it to
+attach listeners or measure DOM geometry. Check ordinary rerenders with the
+[actual virtualizer](../frontend/src/features/chat/useConversationViewport.test.ts),
+then replace its element and verify cleanup and fresh measurement. A mocked
+viewport cannot detect listener replacement inside the library.
+
 A hold shortcut survives focus moving from its trigger to the active control.
 The input owner should observe key release and actual window deactivation.
 A capturing window blur listener also sees descendant focus changes and can
