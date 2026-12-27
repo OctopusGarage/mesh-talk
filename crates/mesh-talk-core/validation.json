@@ -1459,6 +1459,7 @@
             "node::session_pool::",
             "live_payload_resumes_after_same_peer_capacity_returns",
             "claimed_live_payload_recovers_after_peer_wait_expires_without_new_presence",
+            "online_recovery_resumes_the_claimed_payload_after_local_peer_capacity_returns",
             "claimed_destination_more_returns_exact_event_to_admission",
             "immediate_flush_returns_busy_payload_to_worker_once",
             "first_send_interrupts_only_the_matching_background_owner",

@@ -1099,7 +1099,10 @@ Also hold the sockets beyond the bounded wait. Clear queued presence
 events and release capacity after both dial scopes have failed. Require
 the claimed original to arrive without a new send or discovery edge in
 `claimed_live_payload_recovers_after_peer_wait_expires_without_new_presence`.
-A wake cannot restore a consumed queue entry by itself.
+A wake cannot restore a consumed queue entry by itself. Exercise the
+first retained claim after a peer returns with no first-send priority in
+`online_recovery_resumes_the_claimed_payload_after_local_peer_capacity_returns`.
+The single ordinary retry cannot rearm itself after another local refusal.
 Exercise both claimants. An immediate flush can win the same claim as the
 worker. Verify the handoff with `immediate_flush_returns_busy_payload_to_worker_once`
 before treating worker-only saturation coverage as sufficient.

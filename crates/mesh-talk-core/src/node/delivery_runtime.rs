@@ -2889,8 +2889,13 @@ impl Node {
                             && routes.policy_generation == current_routes.policy_generation
                             && let Some(next) = active.trigger.and_then(|trigger| {
                                 if progress == Reconciliation::PeerBusy {
-                                    (trigger == SendTrigger::Accepted)
-                                        .then_some(SendTrigger::RetryPayload)
+                                    // A retained payload consumes its only roster edge
+                                    // on claim too. Local rejection sent no bytes.
+                                    matches!(
+                                        trigger,
+                                        SendTrigger::Accepted | SendTrigger::PeerOnline
+                                    )
+                                    .then_some(SendTrigger::RetryPayload)
                                 } else {
                                     trigger.continuation(fresh_hold)
                                 }
@@ -4792,10 +4797,17 @@ mod diagnostic_tests {
         let mut jobs = tokio::task::JoinSet::new();
         let mut retries = super::ControlRetries::default();
         let mut diagnostic = super::DeliveryDiagnosticThrottle::default();
-        use SendTrigger::{Accepted, ContinuePayload, ContinueReceipt, RetryPayload};
+        use SendTrigger::{Accepted, ContinuePayload, ContinueReceipt, PeerOnline, RetryPayload};
         for (trigger, progress, fresh_hold, expected) in [
             (
                 Accepted,
+                Reconciliation::PeerBusy,
+                false,
+                Some(RetryPayload),
+            ),
+            (RetryPayload, Reconciliation::PeerBusy, false, None),
+            (
+                PeerOnline,
                 Reconciliation::PeerBusy,
                 false,
                 Some(RetryPayload),
@@ -4810,11 +4822,11 @@ mod diagnostic_tests {
             ),
             (ContinueReceipt, Reconciliation::More, false, None),
         ] {
-            if trigger == Accepted && progress == Reconciliation::More {
+            if trigger == PeerOnline || (trigger == Accepted && progress == Reconciliation::More) {
                 node.delivery
                     .lock()
                     .unwrap()
-                    .restore_interrupted_destination(event, Accepted);
+                    .restore_interrupted_destination(event, trigger);
             }
             assert!(
                 node.delivery
@@ -7012,15 +7024,20 @@ mod bounded_sync_retry_tests {
 
     #[tokio::test]
     async fn live_payload_resumes_after_same_peer_capacity_returns() {
-        exercise_peer_capacity(false).await;
+        exercise_peer_capacity(None).await;
     }
 
     #[tokio::test]
     async fn claimed_live_payload_recovers_after_peer_wait_expires_without_new_presence() {
-        exercise_peer_capacity(true).await;
+        exercise_peer_capacity(Some(SendTrigger::Accepted)).await;
     }
 
-    async fn exercise_peer_capacity(expire_wait: bool) {
+    #[tokio::test]
+    async fn online_recovery_resumes_the_claimed_payload_after_local_peer_capacity_returns() {
+        exercise_peer_capacity(Some(SendTrigger::PeerOnline)).await;
+    }
+
+    async fn exercise_peer_capacity(claim: Option<SendTrigger>) {
         use super::super::{session_pool, test_support::node_with_files};
         use crate::{
             discovery::Announce,
@@ -7060,9 +7077,16 @@ mod bounded_sync_retry_tests {
             occupied.push(slot);
         }
         assert_eq!(occupied.len(), 4);
-        if expire_wait {
+        if let Some(trigger) = claim {
             // No new roster edge, office or verified background pull may rescue the send.
             sender.roster.lock().unwrap().take_online_peers();
+            if trigger == SendTrigger::PeerOnline {
+                // A retained send is no longer eligible for first-attempt priority.
+                let mut store = sender.delivery.lock().unwrap();
+                let event = destination.event.id;
+                assert!(store.claim_destination(event, SendTrigger::Accepted));
+                store.restore_interrupted_destination(event, trigger);
+            }
             let (failed, mut attempts) = tokio::sync::mpsc::unbounded_channel();
             *sender.account_client_test_hook.lock().unwrap() = Some(Arc::new(move |_, phase| {
                 if phase.starts_with("delivery_range_failed stage=dial") {
@@ -7078,7 +7102,7 @@ mod bounded_sync_retry_tests {
                 attempts.recv().await.unwrap();
             })
             .await
-            .expect("both first-attempt scopes must encounter peer pressure");
+            .expect("both direct scopes must encounter peer pressure");
             assert!(!sender.delivery.lock().unwrap().has_first_attempt(logical));
             drop(occupied);
             let result = tokio::time::timeout(limit, incoming.recv()).await;

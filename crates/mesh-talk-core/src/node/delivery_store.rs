@@ -677,7 +677,7 @@ enum OutboxRecord {
 pub(crate) enum SendTrigger {
     Accepted,
     PeerOnline,
-    // One ordinary admission after a live payload exhausted its local socket wait.
+    // One ordinary retry after an initial or peer-online payload was refused locally.
     RetryPayload,
     // One additional bounded batch per admitted direct attempt. Neither
     // continuation rearms itself or acquires interactive priority.
