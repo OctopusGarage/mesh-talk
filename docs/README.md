@@ -53,7 +53,8 @@ architecture, network, performance, feature, and module guides listed below.
   [scheduled work](architecture/scheduled-work.md), [performance budgets](performance-requirements.md),
   [shared runtime design](architecture/shared-runtime-design.md),
   [client and post-office architecture](architecture/shared-client-office-architecture.md),
-  [internal Android client and APK build](architecture/android-client-design.md#build-the-rust-library-into-the-apk).
+  [native Android design and account linking](architecture/android-client-design.md),
+  [internal APK build](architecture/android-client-design.md#build-the-rust-library-into-the-apk).
 
 ## Requirements and readiness
 

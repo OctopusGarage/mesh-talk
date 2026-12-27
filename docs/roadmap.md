@@ -173,11 +173,23 @@ and the current protocol across all release targets.
 
 ## Native Android client
 
-**Internal prototype.** [Build an ARM64 APK](architecture/android-client-design.md#build-the-rust-library-into-the-apk)
-with a native Compose UI and an embedded Rust participant. Qualify independent
-LAN chat on physical phones and interoperability with an existing desktop.
-Track mobile recovery, optional services and distribution
-through the [Android readiness checks](requirements/android-client-readiness.md).
+The [internal ARM64 APK](architecture/android-client-design.md#build-the-rust-library-into-the-apk)
+supports independent foreground LAN chat. The [Android design](architecture/android-client-design.md#product-boundary)
+targets desktop feature parity with native mobile interactions.
+
+1. **One account across native devices.** Share Rust login and enrollment
+   between desktop and Android. Preserve existing profiles. Enable linking in
+   both directions, Message Yourself, device management and selected sync.
+   Prove [independent operation and catch-up](requirements/android-client-readiness.md#native-account-acceptance)
+   before the first user-facing release.
+2. **Everyday conversations.** Complete paged history, unread state, drafts,
+   search, Favorites and message actions. Cover groups, images and file
+   transfers, notification privacy, network changes and offline recovery.
+3. **Wider connectivity and media.** Qualify routed chat, the post-office
+   client, backup and recovery, calls and the remaining mobile workflows.
+
+Run [physical phone, responsiveness and distribution checks](requirements/android-client-readiness.md)
+throughout. Keep unverified features out of the published capability list.
 
 ## Mobile PWA and paired communication nodes
 

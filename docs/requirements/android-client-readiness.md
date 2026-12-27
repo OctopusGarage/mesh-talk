@@ -1,9 +1,12 @@
 # Android client readiness
 
-Use these checks to evaluate the [internal Android APK](../architecture/android-client-design.md#build-the-rust-library-into-the-apk).
-The current mobile preview uses the [paired PWA](../help/topics/link-devices.md#pair-a-phone-with-the-browser-gateway-preview).
-The native experiment tests a distinct requirement, direct LAN chat between
-independent devices with no browser gateway. All Android gates below are open.
+Evaluate the [native Android client](../architecture/android-client-design.md)
+against the same account and conversation outcomes as desktop. The internal
+APK can exercise independent LAN chat today. A user-facing release also
+requires [native account acceptance](#native-account-acceptance), the
+[port checklist](#port-checklist) and [packaging](#packaging-gate).
+The [browser acceptance matrix](mobile-architecture-decisions.md#acceptance-matrix)
+applies only to the paired PWA. All Android release gates remain open.
 
 ## Repeatable development checks
 
@@ -31,16 +34,56 @@ account and device identity for comparison across restarts.
 
 | Gate | Exercise | Required observation |
 | --- | --- | --- |
-| P0. Embedded runtime | Load the optimized native library, create a profile, save a draft and kill the process. Reopen offline, then try an invalid credential. | The same device restores the draft. A failed unlock exposes no protected data and creates no replacement account. |
-| P1. Phone to phone | Turn off the desktop. Start the phones in both orders. Discover by signed multicast, send unique text and reply from the normal conversation. | Verify both bodies, ordering, one visible copy per endpoint and recipient confirmation. Record that the direct path worked without a gateway, relay or manual address. |
-| P2. Desktop interoperability | Repeat with an independently built supported desktop. Switch the phone's Wi-Fi address, rejoin and send again. | The ordinary desktop conversation shows the same phone account. Both sides can initiate and reply without new enrollment or changes to desktop wire formats. |
-| P3. Recovery | Interrupt the sender after local acceptance and before the UI sees the result. Relaunch, retry, then deliberately send the same text as a new action. | The retry resolves to the original logical ID. The deliberate second send has a distinct ID. A stale session cannot commit into a different profile. |
-| P4. Optional capabilities | Qualify each independent extension below with its own permissions, failures and recovery. | Only proven capabilities are advertised or exposed. Disabling them preserves the direct path. |
-| P5. Distribution | Run the [packaging gate](#packaging-gate) on the candidate intended for users. | The installed app retains identity and encrypted data across a signed upgrade. |
+| Embedded runtime | Load the optimized native library, create a profile, save a draft and kill the process. Reopen offline, then try an invalid credential. | The same device restores the draft. A failed unlock exposes no protected data and creates no replacement account. |
+| Phone to phone | Turn off the desktop. Start the phones in both orders. Discover by signed multicast, send unique text and reply from the normal conversation. | Verify both bodies, ordering, one visible copy per endpoint and recipient confirmation. Record that the direct path worked without a gateway, relay or manual address. |
+| Desktop interoperability | Repeat with an independently built supported desktop. Switch the phone's Wi-Fi address, rejoin and send again. | The ordinary desktop conversation shows the same phone account. Both sides can initiate and reply without new enrollment or changes to desktop wire formats. |
+| Recovery | Interrupt the sender after local acceptance and before the UI sees the result. Relaunch, retry, then deliberately send the same text as a new action. | The retry resolves to the original logical ID. The deliberate second send has a distinct ID. A stale session cannot commit into a different profile. |
+
+## Native account acceptance
+
+Use a desktop and a fresh Android phone for Alice, plus an independent
+device for Bob. Use a LAN with no internet, browser gateway or post office.
+Record the account and device IDs before and after each transition using
+test identities. Run both native hosts against the same account rules.
+
+### One account on two active devices
+
+1. Create Alice's account on the desktop. Exchange a message with Bob and
+   save a note in Message Yourself. From the phone sign-in screen, choose
+   [the existing account](../architecture/android-client-design.md#join-an-existing-account)
+   and enter the desktop's code with history enabled. Verify the same account
+   ID, distinct device IDs and no temporary account visible to Bob.
+2. Sign in on both with Alice's shared credentials. Confirm her profile,
+   prior conversation and note. Each device lists the other under Devices.
+   Send to Bob from both devices and have Bob reply. Bob sees one Alice,
+   one conversation and one copy per message. Take Bob offline for a further
+   send. Alice's other device receives the sent copy without an incoming
+   alert. Delivery stays pending until Bob reconnects and confirms receipt.
+3. Shut down the desktop. Restart the phone, unlock offline and reopen the
+   conversation. Connect to Bob directly, exchange replies and write a second
+   note. Restart the desktop and reconnect. Both devices converge on the same
+   retained messages and logical IDs without duplicate bubbles or re-enrollment.
+4. Repeat with the phone creating the account and issuing the code to a
+   fresh desktop, then to a second phone. Repeat the direct conversation
+   with the original phone off. Each linked device must work independently.
+
+### Account boundaries and recovery
+
+| Exercise | Required observation |
+| --- | --- |
+| Try the right password on an unlinked install. Try a wrong, expired or reused code, a changed source identity and an incompatible source. | No access or silent downgrade. No existing local user changes. A new valid attempt can succeed. |
+| Cancel, lock or kill the joining app during enrollment. Interrupt immediately before and after profile publication. | An abandoned attempt cannot publish into a later session. Reopen either a complete verified profile or the original state. Never create a second account on retry. |
+| Link with history off and a second factor enabled. Change the shared credentials on the source and let access sync complete. | Enforce the current credentials and policy on both hosts. Old credentials fail after adoption. History stays off. Saved-login consent and storage keys remain local. |
+| Change each [sync category](../architecture/android-client-design.md#what-follows-the-account) independently. Reconnect after a change during a page read. | Respect both devices' selections. Keep explicit opt-outs after restart. Resume missed eligible pages without overwriting profile, remarks or theme with blank defaults. |
+| Switch local users with an open chat and a pending invite. Separately, switch a device to another account and test a local login-name collision. | Clear stale UI, callbacks and notifications. Require confirmation of the target account. A collision preserves both users and their data. |
+| Edit one draft concurrently. Send on the phone and edit on the desktop before acceptance. | Preserve both edits or report a conflict. Never clear a later revision or let the sibling submit an imported draft automatically. |
+| Interrupt a send, restart both devices and retry inside and outside the request retention window. Read the reply on the other device. | Resolve the original request or require review if an expired request remains unresolved. Synchronize private read state separately from recipient confirmation. |
+| Upgrade a populated single-profile APK with the same signer and package ID. Interrupt migration, then reopen and retry. | Preserve the account and device IDs, nickname, history, drafts and pending work. A missing login name requires an explicit choice. No automatic linking or data reset. |
+| Review the [lost-device flow](../architecture/android-client-design.md#device-loss) with disposable accounts. Hide a device, then exercise re-keying on a trusted device. | Explain shared authority before pairing. Hiding a row leaves the device linked. Re-keying changes account identity, requires relinking and leaves previous copies on the lost device. |
 
 ## Port checklist
 
-Apply these checks to the first independent client. Include Rust loopback
+Apply these checks to independent and linked profiles. Include Rust loopback
 tests for protocol and recovery behavior, Kotlin binding tests for session
 ownership and headless Android tests for UI transitions. Use physical devices
 for the radio, power and process-lifetime results.
@@ -52,16 +95,19 @@ for the radio, power and process-lifetime results.
 | Deny local network access, grant it, then revoke it during chat. | History and drafts remain available after unlock. LAN traffic stops on revocation. A later grant resumes discovery once with the same profile. |
 | Lock the phone, rotate repeatedly, force process death and return offline. | No stale screen or alert consumes another user's work. Release multicast locks and callbacks. Restore committed drafts and catch up once after unlock and reconnect. |
 | Invalidate the unlock key, interrupt a write or exhaust storage. | Preserve recoverable files. Report an actionable failure without claiming acceptance, recreating identities or silently resetting the session. |
+| Submit to an eligible known contact while disconnected. Type a second message before the first send resolves. | Local acceptance survives restart. The second edit survives the first result. Reconnect and confirm one delivery. A refusal retains the draft. |
+| Populate more than 128 accounts and more than 160 messages in a conversation. Load older pages during synchronization. | Reach every eligible row without gaps or duplicates. Preserve ordering, unread counts and scroll position. Moving a contact off the visible page never blocks an otherwise eligible send. |
 
 ### Phone experience
 
-Run these checks during P1 and P2 against the
+Run these checks with phone and desktop peers against the
 [desktop and mobile design](../architecture/android-client-design.md#desktop-and-mobile-experience).
 
 - **First use.** Give a new tester a fresh install on the test LAN. Observe
   whether they can find a peer, send a message, explain its status and reply
-  without coaching, network configuration or a desktop pairing step. Record
-  where they hesitate or need help.
+  without coaching, network configuration or a desktop pairing step. Repeat
+  with someone who wants to use an existing account. They should find the
+  correct flow without creating a new identity. Record where they need help.
 - **Visual consistency.** Capture the same sample list, conversation, reply
   and pending, confirmed and failed sends on desktop and Android in light,
   dark and OLED themes. Compare hierarchy, surfaces, bubble direction and
@@ -71,7 +117,8 @@ Run these checks during P1 and P2 against the
   with identical display names. Increase font size, open the keyboard,
   rotate and press Back. Verify one pane, touch targets within safe areas,
   screen reader labels and alternatives to hover. Check the draft, scroll
-  anchor and unread state in each chat.
+  anchor and unread state in each chat. Expand to a tablet layout, use the
+  context menu and return to a narrow screen without losing the selected chat.
 - **Responsiveness.** On the same physical phone and populated profile,
   repeat cold launch, warm resume, opening a chat, typing, scrolling and
   sending. Repeat while loading history and with an unreachable peer. Record
@@ -90,6 +137,10 @@ after work drains. Record remaining gaps alongside the measurements.
 
 ### Qualify extensions independently
 
+Run each check when the corresponding [desktop capability](../architecture/android-client-design.md#product-boundary)
+is exposed. Exercise denial, interruption and recovery without disabling
+the direct LAN path. Keep unsupported content intact and label it accurately.
+
 - **Routed chat.** Put peers on separate subnets with an allowed route or
   VPN, no shared multicast and all offices off. Supply a reachable address,
   verify the peer and exchange replies directly. Remove the route, send to
@@ -101,17 +152,19 @@ after work drains. Record remaining gaps alongside the measurements.
   reconnect the recipient. Verify one copy and a separate recipient
   confirmation. Disable office use and verify that a new send stays
   pending while the direct path is blocked. Never host an office on the phone.
-- **Linked phone.** Use the [mobile acceptance matrix](mobile-architecture-decisions.md#acceptance-matrix)
-  with the enrolling desktop, another account and an independent office.
-  Verify the [authority model](../architecture/android-client-design.md#identity-storage-and-device-loss)
-  against a revoked phone, a stale peer and an older desktop. Check that
-  another authorized device still works.
+- **Conversation actions.** Verify search, Favorites, reply, forwarding,
+  reaction and recall against the same retained conversation on both hosts.
+  Apply the same access and expiration rules to both devices, including previews.
 - **Notifications.** Test permission denial, duplicate opaque wakeups,
   process death and revoked access. A wake alone grants no content access.
   Record screen-off delays and battery cost by device and OS.
-- **Groups, files and calls.** Test membership loss during catch-up. Use system
-  pickers and scoped streams. Exercise cancellation, low space, interruption
-  and resume. Qualify media permissions and resource release separately.
+- **Groups.** Join on one device and continue on the other. Verify one member
+  per account, the same role and enforcement of membership loss during catch-up.
+- **Files.** Share a test APK or log to Message Yourself in each direction.
+  Stop the source after the card arrives. Verify the waiting state, resume
+  and check the bytes after reconnect. Exercise cancellation and low space.
+- **Calls.** Ring both devices, answer on one and check the other stops
+  ringing. Exercise denied media permissions, interruption and resource release.
 
 ## Packaging gate
 

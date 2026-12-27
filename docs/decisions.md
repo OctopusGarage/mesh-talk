@@ -15,18 +15,14 @@ long-term records.
 
 ## Evaluate Android as an independent LAN participant
 
-The first [native Android experiment](architecture/android-client-design.md)
-should prove two-way chat between two phones without a desktop, gateway or
-internet connection. The internal ARM64 app uses Compose over UniFFI and
-links Core directly. Open a single private profile offline, attach its LAN
-participant on request and retire it on backgrounding. Keep the app-layer
-extraction incremental as described in the [ownership plan](architecture/android-client-design.md#extract-one-operation-at-a-time).
-Preserve the [desktop visual language](architecture/android-client-design.md#desktop-and-mobile-experience)
-with native touch navigation and measure responsiveness during catch-up.
-Qualify routed chat and post-office delivery independently of the LAN test.
-Keep the paired PWA available and qualify linked-device authority separately
-because native desktop linking transfers the account secret. The
-[readiness checks](requirements/android-client-readiness.md) remain open.
+The internal APK establishes the independent LAN design. A linked phone
+must retain that independence when the computer shuts down. Require
+[native account continuity](requirements/android-client-readiness.md#native-account-acceptance)
+for the first user-facing release. Follow desktop behavior by default and
+[adapt interactions to Android](architecture/android-client-design.md#product-boundary).
+Extract shared login and enrollment into Rust before adding another host
+implementation. Native devices share [account authority and its loss consequences](architecture/android-client-design.md#device-loss).
+Keep individual browser grant revocation specific to the PWA.
 
 ## Retry an interrupted Directory page once
 

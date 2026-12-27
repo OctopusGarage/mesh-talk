@@ -1,50 +1,53 @@
 # Native Android client design
 
-**Internal ARM64 prototype.** The first field test is simple. Two people install Mesh-Talk on Android,
-create separate accounts and join the same Wi-Fi network. With the router's
-internet connection unplugged and every computer and post office off, they can
-find each other, exchange encrypted text and reopen the conversation after a
-restart. The same phone can chat with an existing desktop over the LAN.
+**Product goal.** Android is a native Mesh-Talk device with the same account
+and messaging behavior as Windows, macOS and Linux. A person can start on a
+phone or join an existing account, use both devices at once, then turn off
+the computer and keep chatting on the LAN. When the devices can reach each
+other again, they reconcile the retained data selected for synchronization.
+
+**Current build.** The [internal ARM64 APK](#build-the-rust-library-into-the-apk)
+supports one independently created, password-protected profile, foreground
+Wi-Fi discovery and encrypted text conversations. It cannot yet join an
+existing account or authorize a second device.
+[Native account acceptance](../requirements/android-client-readiness.md#native-account-acceptance)
+is required for the first user-facing Android release.
 
 The [Android request](https://github.com/OctopusGarage/mesh-talk/issues/481)
 asks for an easy way to install the app. The [follow-up](https://github.com/OctopusGarage/mesh-talk/issues/481#issuecomment-8096991639)
 highlights the desktop look, responsiveness and short learning curve. Use
 those qualities to evaluate the first conversation on a phone.
 
-The [internal APK](#build-the-rust-library-into-the-apk) runs independently
-of the [paired browser preview](../help/topics/link-devices.md#pair-a-phone-with-the-browser-gateway-preview).
-It supports a single password-protected profile, opt-in foreground discovery
-and direct text conversations. The [readiness checks](../requirements/android-client-readiness.md)
-separate this implementation from physical-device qualification and release.
-
 ## Product boundary
 
-The phone owns a device identity, an encrypted profile and a running participant
-while active. Each peer discovers and authenticates the other directly. An
-approved post office can later hold encrypted messages while a peer is away.
-No desktop gateway, web origin, cloud account or push provider is required for
-the first conversation.
+Start each feature with the desktop user outcome, terminology, permissions
+and failure behavior. Adapt the controls to the device. For each omission,
+record the platform constraint or explain why the role belongs on a desktop
+or server. Features scheduled for later remain in scope. See the
+[roadmap](../roadmap.md#native-android-client) for the delivery order.
 
-| Capability | First independent client | Expansion condition |
-| --- | --- | --- |
-| Identity | Create a local user, account and device. Unlock, lock and reopen the same profile. | Offer a second device on an existing account only after validating its authority and revocation. |
-| Nearby and chat | Visibility controls, nearby people, conversations, account DMs, replies, drafts, paged history and delivery status. | Add a post-office **client** after proving direct operation and recovery without an office. |
-| Mobile integration | System Back, keyboard, accessible touch controls, permission recovery and foreground catch-up. | Qualify notifications and background work independently. |
-| Groups and media | Preserve compatible history and show an honest placeholder for unsupported content. | Add groups, images and files with membership, consent and interrupted transfer tests. Qualify calls separately. |
-| Desktop and service roles | Omit tray, desktop updater, gateway hosting, office service, automation and local agent endpoints. | Drive, Forum, Moments, administration and remote control remain outside this design. |
+| Area | Android behavior |
+| --- | --- |
+| Account and devices | Create an account, sign in, switch local users, join an existing account and authorize another device. Reuse the account's login, security policy, profile and sync controls. Show devices and sync progress in Message Yourself. |
+| Conversations | Keep private chats, groups, Message Yourself, recent activity order, unread counts, draft previews, history pagination, search, Favorites, replies, reactions, forwarding, recall and delivery status. Apply the same membership and privacy rules. |
+| Attachments and calls | Send and receive images, files and voice messages. Support audio and video calls. Use Android pickers, sharing, permissions and audio routing. Sending an APK or log to yourself is a normal file transfer. |
+| Connectivity | Discover peers and chat directly without internet or a desktop. Support authorized routed connections and the post-office client, including explicit custody choices. |
+| Personalization and continuity | Preserve language, themes, contact remarks, visibility, notifications, backup and recovery. Use local controls for device unlock, notification privacy and download locations. |
+| Other desktop features | Evaluate the mobile workflows for Notes, Drive, Forum, Moments and remote control individually. Retain compatible records while a viewer or editor is pending. |
+| Desktop integration | Use Android installation, updates and system notifications in place of the desktop installer, updater and tray. |
+| Service hosting | Leave the CLI, MCP, local automation endpoints, browser gateway and post-office server to hosts configured for those roles. A suspended phone cannot provide a continuously available service. |
 
-The [PWA](shared-client-office-architecture.md) keeps its independent device
-certificate, browser storage and authorized HTTPS/WSS routes. It can reach an
-eligible office when its paired desktop is offline. Android adds native socket
-access and independent enrollment. Keep the PWA installable and test existing
-browser interoperability when a shared rule changes.
-
-The requester mentioned Android development and testing. Clarify whether
-they chat with teammates, move builds or logs between their own devices,
-or need the same account on both. Ask whether the devices share a LAN.
-Use those answers to prioritize extensions after the first LAN chat.
+The [paired PWA](shared-client-office-architecture.md) remains a separate
+browser client with its own certificate, revocable grant and HTTPS/WSS routes.
+The APK runs its own participant. It needs no gateway, browser session or
+vendor login service. Preserve browser interoperability when shared rules change.
 
 ### First conversation on a phone
+
+Offer **Create identity** and **Use an account from another device** on a
+fresh install. A returning user can sign in to a local account. The
+[native linking flow](#join-an-existing-account) also works with the phone
+as the device keeping its account.
 
 Open the conversation list after unlock. Keep saved conversations usable while
 the network starts. Opening **Nearby** explains local visibility and requests
@@ -53,8 +56,9 @@ permission denial, no usable interface and an empty discovery result as
 different states, each with a relevant action.
 
 Group visible devices by verified account. Show a distinguishing identity
-detail for equal names. Open one conversation at a time and keep its draft
-when Back returns to the list. If a peer disappears while the user types,
+detail for equal names. List the user's own devices under **Message Yourself**.
+On a phone, open one conversation at a time and keep its draft when Back
+returns to the list. If a peer disappears while the user types,
 preserve the draft and show the actual send state. A notification may open
 a chat only after unlock and validation of its original account and target.
 
@@ -71,21 +75,25 @@ The Gradle `generateMeshTheme` task reads the [existing CSS tokens](../../fronte
 and generates Kotlin colors for light, dark and OLED, including OLED's
 inherited dark roles. A missing required role fails the build. Retain the
 desktop CSS names and check resolved colors for each base theme. Keep platform layout,
-touch targets and font scaling in the host. Custom theme packs and syncing
-preferences are separate choices.
+touch targets and font scaling in the host. Apply portable preferences under
+the appearance sync choice. Keep a missing theme selection and show a usable
+base theme until the asset arrives.
 
 | Desktop cue to keep | Phone interaction |
 | --- | --- |
 | Avatar, name, unread emphasis and draft preview | Open the profile from the avatar and the chat from the row. On a narrow screen, Back restores the list position. |
-| Conversation header, reply context and bottom composer | Keep the composer above the keyboard and system insets. Offer reply and message actions through a touch menu and accessible actions. |
+| Sidebar and conversation pane | Use one pane on narrow screens and a list with the selected chat when space permits. Preserve selection, scroll anchor and unsent edits across size changes. |
+| Conversation header, reply context and bottom composer | Keep the composer above the keyboard and system insets. Offer the context menu on long press with accessible actions. |
 | Presence by the avatar and receipt icons beside the timestamp | Let a tap reveal what each signal means. Pair icons with accessible labels. Only recipient confirmation earns the delivery check. |
+| Drag and drop, desktop alerts and identity prompts | Use the system picker and share sheet, native notifications and device authentication. Retain the same confirmation and cancellation choices. |
 
 ### Responsiveness
 
 Show saved conversations as soon as the unlocked profile is ready. Keep
 discovery, history reads and catch-up off the input path. While older pages
 load or a peer disconnects, keep typing, scrolling and Back responsive.
-Show a pending bubble on submission and update it in place as the
+Show a pending bubble on submission, let the user type the next message
+and update the original bubble in place as the
 [send progresses](#send-a-message-and-recover-a-lost-result).
 Measure [interaction and delivery separately](../requirements/android-client-readiness.md#phone-experience)
 to distinguish input lag from a slow connection.
@@ -97,7 +105,7 @@ to distinguish input lag from a slow connection.
 | [Alma mobile](https://alma.now/docs/zh/guide/mobile) and its [Android connection interface](https://github.com/yetone/alma/blob/ac4ba9ce3f6ff79a92f5eee43b6a134f855294dc/android-native/app/src/main/java/me/yetone/alma/networking/Backend.kt) | A native UI can hide route selection behind typed operations. Its paired host executes the remote work. | Keep platform screens independent of transport. Use [shared contract fixtures](https://github.com/yetone/alma/blob/ac4ba9ce3f6ff79a92f5eee43b6a134f855294dc/android-native/app/src/test/java/me/yetone/alma/chat/DeltaContractTest.kt) for projections implemented in different languages. Run chat on the phone. |
 | [LocalSend Rust binding](https://github.com/localsend/localsend/blob/v1.19.1/packages/localsend_isolates/rust/Cargo.toml) and [Android build](https://github.com/localsend/localsend/blob/v1.19.1/packages/localsend_isolates/rust_builder/android/build.gradle) | Its Flutter client embeds a Rust library. [Discovery](https://github.com/localsend/localsend/blob/v1.19.1/packages/localsend_isolates/rust/src/api/discovery.rs) tries cheap paths before broader probes. | Embed the existing Rust participant. Retain Mesh-Talk's signed announcements, secure sessions and delivery evidence. |
 
-Prefer Kotlin and Jetpack Compose for the smaller screen set, permission
+Prefer Kotlin and Jetpack Compose for adaptive layouts, permission
 prompts, file pickers and Android lifecycle. This costs a second presentation
 implementation and a binding to maintain. Tauri mobile remains a candidate if
 reusing web interactions materially reduces that cost. Compare the same chat,
@@ -108,7 +116,7 @@ Packaging the existing browser client alone would leave LAN discovery unsolved.
 ## One application layer, two native hosts
 
 Use the embedded option in the [shared runtime design](shared-runtime-design.md#distribution-and-installation-ownership).
-The first build links Core into the Android process. Both hosts already use
+The prototype links Core into the Android process. Both hosts already use
 Core's profile lease, participant runtime, account drafts, send admission,
 delivery receipts and encrypted history. The diagram shows the intended
 extraction point for additional business logic shared by both hosts.
@@ -118,7 +126,6 @@ Desktop process                         Android process
 React                                   Jetpack Compose
   | typed IPC                             | screen state and actions
 src-tauri                               android-native/app
-  |                                      | platform services + mesh-sdk
   |                                      | generated Kotlin bindings
   |                                     mesh-talk-mobile-ffi (.so)
   |                                      |
@@ -131,31 +138,43 @@ src-tauri                               android-native/app
           mesh-talk-protocol + Mesh Foundation
 ```
 
-The two builds share source. Each installation has its own runtime, keys and
-files. There is no loopback HTTP API, CLI child process or desktop service in
+The two builds share source. Each installation has its own runtime, device
+keys and files. Linked installations share [account authority](#device-loss).
+There is no loopback HTTP API, CLI child process or desktop service in
 the APK. A later Swift binding could consume the same operations.
 
 | Owner | Responsibilities and limits |
 | --- | --- |
 | [Android app](../../android-native/app/build.gradle.kts) | Build the library and bindings. Compose screens, navigation, user consent, Wi-Fi callbacks and multicast lock. A ViewModel retains the session across Activity recreation. |
-| [Mobile binding](../../crates/mesh-talk-mobile-ffi/src/lib.rs) | Expose a typed session and disposable projections. Own the embedded runtime and release tasks and storage on lock. Keep protocol objects private to Rust. A separate Gradle SDK module can wait for another consumer. |
-| `mesh-talk-app` (proposed) | Coordinate the local user, session generation, app lock, capability policy, conversation projections and authorized operations. Accept platform services explicitly. |
+| [Mobile binding](../../crates/mesh-talk-mobile-ffi/src/lib.rs) | Adapt typed operations, callbacks, errors and disposal to UniFFI. Keep protocol objects private to Rust. Hand off profile and participant lifetime to the shared application as those operations move. |
+| `mesh-talk-app` (proposed) | Coordinate sign-in, enrollment, session lifetime, lock policy, capability checks, conversation views and authorized operations for both hosts. Accept platform services explicitly. |
 | [Desktop host](../../src-tauri/src/runtime_bootstrap.rs) | Retain Tauri IPC compatibility, window and OS integration, desktop credentials and service installation. Adapt the shared operations to the current desktop API. |
 | [Core](../../crates/mesh-talk-core/src/lib.rs) | Own the node, discovery, transport, identity, encrypted data, sync, acceptance, retries and receipt validation. |
 | [Protocol and Foundation](sdk-business-boundary.md#choosing-an-owner-for-new-or-changed-mechanisms) | Preserve application wire formats and use the existing SDK mechanisms. Keep Android and UI dependencies out of both layers. |
 
 ### Extract one operation at a time
 
-First link a minimal binding to Core. Use the first operation needed by both
-hosts to justify moving a module into the shared application. Start with
-[desktop text admission](../../src-tauri/src/owner_commands.rs), its
-[session checks](../../src-tauri/src/runtime_admission.rs) and the
-[existing DM operation](../../crates/mesh-talk-core/src/node/dm.rs).
-Keep the desktop command name, payload, returned ID and error behavior stable.
-Run the same rejection, acceptance and recovery cases through both adapters.
-Move history, drafts and session orchestration as each gains a second caller.
-Leave window state, biometric prompts and platform-specific login storage with
-their hosts. Avoid a second delivery queue or replica of the transcript.
+Extract the first shared account operations in process, following the
+[shared runtime design](shared-runtime-design.md#implementation-sequence-and-release-gates).
+Keep desktop IPC names, payloads, IDs and error behavior stable. For each move,
+run the same success, refusal, interruption and reopen cases through the desktop
+and mobile adapters.
+
+1. Move the portable parts of [device enrollment](../../src-tauri/src/device_enrollment.rs),
+   [shared sign-in](../../src-tauri/src/shared_account_login.rs) and
+   [account adoption](../../src-tauri/src/linked_account.rs) behind one Rust
+   interface. Include profile publication, [session checks](../../src-tauri/src/runtime_admission.rs)
+   and participant startup. Keep biometric prompts, OS credential storage and
+   window state in the respective hosts.
+2. Share device inventory, sync choices, progress, Message Yourself and
+   conversation summaries. Use [Core account sync](../../crates/mesh-talk-core/src/node/account_sync.rs)
+   and [account documents](../../crates/mesh-talk-core/src/node/account_documents/mod.rs)
+   for replication. Both UIs consume bounded projections.
+3. Bring [desktop text admission](../../src-tauri/src/owner_commands.rs) and
+   [mobile sends](../../crates/mesh-talk-mobile-ffi/src/chat.rs) through the
+   same application checks over [Core DMs](../../crates/mesh-talk-core/src/node/dm.rs).
+   Move history paging, draft conflicts and receipt projection with their
+   callers. Keep one delivery queue and one transcript per profile.
 
 Apply capability checks at three boundaries.
 
@@ -176,28 +195,96 @@ Apply capability checks at three boundaries.
 
 ## Identity, storage and device loss
 
-**Independent account.** Create the [local user, account and device](../../GLOSSARY.md#identity-and-access)
-on an explicit first-run action. Use the existing account and device keystores
-and device certificate. Reopening a locked or damaged profile must never create
-a replacement identity. Account recovery on a new installation requires an
-authorized [recovery source](../features/backup-recovery.md).
+Use the desktop distinction between [local user, account and device](../../GLOSSARY.md#identity-and-access).
+**Create identity** creates all three on explicit request. **Sign in** opens
+a local user's existing profile using the account login and applicable second
+factor. To use an existing account on a fresh installation, obtain approval
+from a reachable native device or use an authorized
+[recovery source](../features/backup-recovery.md). Matching credentials alone
+cannot establish a shared identity.
 
-**Joining an account is a separate capability.** The [native linking exchange](../../crates/mesh-talk-core/src/node/linking.rs)
-transfers the account secret. A [lost linked computer](../help/topics/link-devices.md#if-you-lose-a-linked-computer)
-cannot be individually revoked under that model. Browser enrollment issues a
-certificate and a scoped access grant. The native [Node](../../crates/mesh-talk-core/src/node/node.rs)
-currently expects an account capable of issuing certificates. A browser grant
-alone cannot satisfy that contract.
+### Join an existing account
 
-The proposed linked phone generates its own device keys. An authorized device
-approves a short-lived, single-use enrollment bound to that device and account.
-Keep account signing and further enrollment with the authorized account owner.
-Before enabling this mode, specify which operations need account signatures,
-how a phone proves its scope to direct peers and offices, and how they learn
-of expiry or revocation. Require a compatible peer for each restricted operation.
-Fail closed on incompatible peers or stale authority. Never fall back to
-exporting the account secret. Document the maximum offline authorization window
-and what copies remain on a lost phone before promising revocation.
+Follow the [native desktop flow](../help/topics/link-devices.md#open-device-linking)
+in either direction. The device showing the code keeps its account. A phone
+can issue a code to a computer or another phone.
+
+1. The source device verifies the user, prepares the signed account login
+   and selected sync settings, and shows a single-use code valid for two
+   minutes. Explain the [device-loss consequence](#device-loss) before approval.
+2. On a fresh install, [DeviceEnrollment](../../crates/mesh-talk-core/src/node/enrollment.rs)
+   generates local device keys and discovers eligible sources directly
+   without advertising a temporary account. Show the source device and
+   account ID. Accept code entry first. A future QR code can carry the same
+   invitation and must preserve the identity check and confirmation.
+3. Use the [native exchange](../../crates/mesh-talk-core/src/node/linking.rs)
+   over the authenticated direct connection. Verify the selected source,
+   certificate, account, profile and signed private access record. Reject
+   incompatible versions, expired or reused codes and mismatches. A post
+   office cannot approve the join or substitute for this direct path.
+4. Stage the profile under an exclusive local owner. Verify the shared
+   login, second-factor policy and account by reopening the staged data.
+   Publish only under the original enrollment and session generation. On
+   interruption, distinguish an unpublished attempt from a committed profile
+   that still needs sign-in. Never create a replacement identity on retry.
+5. Start the local participant and show account access and content sync
+   progress separately. A device can sign in and use its retained history
+   offline. Once linked, it can talk directly to other reachable peers
+   while the source is off.
+
+**Switch account** selects another local user. **Switch this device to another
+account** changes the account of the selected local user. Require the desktop
+confirmation of current and target IDs for the latter. Preserve the local
+storage owner, reject login-name collisions and keep old-account work out of
+the new session. Never silently merge identities.
+
+### What follows the account
+
+Apply the [existing synchronization choices](../help/topics/link-devices.md#choose-what-synchronizes)
+in Core. Keep account access independent of the five content categories.
+Apply the source's explicit full-sync choice once. Respect later opt-outs on
+each device. A joining device must not publish empty defaults over existing data.
+
+| Scope | Required behavior |
+| --- | --- |
+| Account access | Share the canonical login and account security policy through private records. Keep device keys, local storage secrets, saved-login consent and active sessions local. |
+| History | Reconcile available DMs, Message Yourself, authorized group history, recalls, reactions, private read state and drafts. Use logical message IDs across devices. Represent an account once in a group and enforce its current membership. |
+| Attachments | Keep file cards separate from verified bytes. Allow independent download, retry and cancellation. A missing source leaves the card visible. |
+| Profile, appearance and contacts | Apply the signed nickname, avatar and bio, portable language and theme choices, remarks, pins and visibility under their respective switches. Device names identify individual installations. |
+| Local settings | Keep OS permissions, download paths, biometric unlock, manual verification records and notification permissions on the device. |
+
+Use [bounded reconciliation](multi-device-sync-design.md#offline-behavior-and-retention)
+when an authorized source becomes reachable. Show unavailable or incomplete
+history honestly. A sent copy on a sibling device must not trigger an incoming
+alert or count as recipient confirmation. **Message Yourself** remains usable
+with zero reachable siblings. A local note can sync when another device returns.
+
+### Device loss
+
+Native Android joins with the same authority as a linked computer. The
+current exchange transfers the account signing secret. A linked phone can
+therefore authorize more devices. **A lost native device cannot be revoked
+individually while preserving the account identity.** Hiding its row, signing
+out or changing sync choices leaves that authority intact.
+
+Explain [re-keying](../help/topics/link-devices.md#if-you-lose-a-linked-computer)
+on a trusted device, the new identity visible to contacts, relinking trusted
+devices and the copies retained on a lost device. Reserve identity-preserving
+revocation for a [shared native authority revision](multi-device-sync-design.md#future-account-authority-v2).
+Only the browser flow uses the [separately revocable phone grant](../decisions.md#one-phone-enrollment-across-same-account-desktops).
+
+### Preserve existing Android profiles
+
+An upgrade of the internal app must recognize its existing single profile.
+Unlock and verify the original account and device before introducing the
+[account login envelope](../../crates/mesh-talk-core/src/identity/account_login.rs).
+If the profile lacks a login name, let the owner choose one. Preserve the nickname, keys,
+history, drafts and pending sends. Recovery after interruption must reopen
+either the intact original or the verified migration. Never auto-link an
+existing account during an update. A different application ID needs an
+explicit transfer or recovery flow.
+
+### Storage ownership
 
 | Data | Writer and lifetime |
 | --- | --- |
@@ -221,15 +308,18 @@ conflated channel schedules projected reads. Rust alone advances the private
 profile's native UI reception cursor after materializing the inbox. This
 acknowledgement has no read-receipt meaning.
 
-The initial view returns up to 128 people, loads the last 40 messages and
+The prototype returns up to 128 people, loads the last 40 messages and
 expands in steps of 40 to 160. Text and drafts are limited to 8 KiB of UTF-8.
 The host caches contact IDs by Core history revision and holds at most two
-immediate send flushes. Core owns deferred delivery. Full pagination and the
-remaining operations below are requirements for subsequent qualification.
+immediate send flushes. Core owns deferred delivery. The target interface
+below replaces fixed list cutoffs with bounded pages. A contact's position
+in the current page must never decide whether a send is authorized.
 
 | Operation | Result and failure semantics |
 | --- | --- |
+| Begin, discover, confirm or cancel enrollment | Use a short-lived attempt bound to the signed-out session or explicit account switch. Return candidate IDs and a verified result. Keep account secrets in Rust. |
 | Open or unlock a profile | Return the active account, device, session generation and available capabilities. Permission denial for LAN access still permits offline history. |
+| Issue or cancel a code, list devices or change sync choices | Verify sensitive actions. Scope results to the account and policy revision. Report presence, access synchronization and content progress separately. |
 | Set network policy or request discovery | Supply the authorized networks and visibility policy. Report the actual listener state. Coalesce overlapping refresh requests. |
 | List conversations, nearby peers or history | Return a bounded page and continuation. Distinguish remembered names, fresh presence and verified identities. |
 | Submit text or query an earlier submission | Bind a caller request ID to the destination, body, reply and options. Return the accepted logical message ID or an explicit rejection or unknown outcome. |
@@ -244,17 +334,29 @@ unbounded byte arrays out of the interface.
 
 ### Send a message and recover a lost result
 
-1. Persist the pending user action with a stable request ID before submitting it.
-   Address the peer's account. Let Core select eligible devices using the
-   [account message contract](communication-channels.md).
+The prototype [stores a pending request in the draft](../../crates/mesh-talk-mobile-ffi/src/chat.rs)
+and rejects sends to the local account. Before enabling sibling sync, separate
+device-local submission recovery from the [shared, versioned draft](../../src-tauri/src/drafts.rs).
+A sibling must never submit another device's unfinished action. Pass the draft
+version the editor actually read. Preserve concurrent edits or surface a
+[conflict](multi-device-sync-design.md#private-state-replication). An older
+completion may clear only the submitted revision.
+
+1. Persist the action with a stable request ID under its originating device,
+   local user, account and conversation. Let Core select eligible devices using
+   the [account message contract](communication-channels.md). Use the account's
+   own conversation for Message Yourself. For a known eligible recipient,
+   allow local acceptance while disconnected and resume transport only when
+   permitted. Keep the draft on explicit refusal.
 2. Extend the existing [retry-safe admission](../../crates/mesh-talk-core/src/node/outgoing_message.rs)
    for the supported options. Recheck the exact session, lock and authorization
    around each synchronous commit. Hold no host lock across a network wait.
    Record the request binding with the durable message acceptance.
 3. Replace the pending bubble with the returned logical ID. If Android dies
    after commit and before the result, query or resubmit the same request.
-   Reject a changed payload under that ID. If the retained binding has expired
-   and history cannot resolve the outcome, require user review before sending again.
+   Reject a changed payload under that ID. After the [retry window](../../crates/mesh-talk-core/src/node/delivery_store/retained_requests.rs)
+   expires, reconcile against durable evidence first. If the outcome is
+   unknown, require user review before sending again.
 4. Core owns fan-out, retry and verification. Show [acceptance, custody,
    recipient confirmation and read state](../../GLOSSARY.md#acceptance-and-delivery)
    separately. Closing a screen cancels its wait. Accepted work survives.
@@ -278,8 +380,8 @@ and [port rules](../network-design-reference.md#managed-discovery-ports).
 The usual LAN discovery address is **224.0.0.167 UDP 47474**. An installation
 using a different discovery port needs a matching configuration.
 
-1. After unlock and permission, choose eligible interfaces, bind the TCP listener
-   and obtain its actual port. Load visibility and contact policy before starting
+1. For ordinary chat, choose eligible interfaces after unlock and permission.
+   Bind the TCP listener and obtain its actual port. Load visibility and contact policy before starting
    [discovery](../../crates/mesh-talk-core/src/discovery/service.rs).
 2. Send the signed announcement by UDP multicast and listen for announcements
    and unicast responses. Verify signatures and expire stale observations.
@@ -309,7 +411,9 @@ before offering them on Android.
 
 Use an explicit endpoint for the first routed test. Desktop VPN inventory
 commands are outside the APK. Keep discovery through an office independent
-of permission to send or receive through it.
+of permission to send or receive through it. Native enrollment and sibling
+sync require a reachable, authenticated device path even if a post office
+can deliver messages between accounts.
 
 ### Android network adapter
 
@@ -335,7 +439,7 @@ of permission to send or receive through it.
 
 ## Session lifetime and resource limits
 
-The [mobile profile owner](../../crates/mesh-talk-mobile-ffi/src/profile.rs)
+The prototype's [mobile profile owner](../../crates/mesh-talk-mobile-ffi/src/profile.rs)
 stages a fresh profile in Android's no-backup directory, then publishes the
 completed directory. An unlock loads both existing keys under the exclusive
 profile lease. Only an explicit discovery request on Wi-Fi attaches a
@@ -344,14 +448,17 @@ writer before reopening offline. Lock also drops the in-memory credential.
 The desktop and phone share Core's encrypted `NameDirectory` implementation.
 Record verified device names while nearby. Use the last known account name
 offline without granting a route or indicating current presence.
-Android Keystore unlock, live background mode and account linking are deferred.
+The prototype locks on backgrounding and requires a fresh discovery request
+after unlock. The target preserves explicit visibility, discovery and lock
+preferences per device. Resume discovery after unlock only with consent and
+current OS permission. Keep the suspended state free of LAN activity.
 
 | Transition | Work and completion |
 | --- | --- |
 | Locked to unlocked | Acquire the profile lease and verify the local user and device. Read indexed summaries and the selected chat's first page. Allow offline use if network setup fails. |
 | Foreground with permission | Install one authorized participant for the current session. Subscribe before reading the initial network inventory. Reconcile durable work once. |
 | Rotation or navigation | Replace the screen observer. Keep the participant, stable message IDs and profile. Ignore late results from the previous view. |
-| Background or screen off | In the first release, stop active discovery, release the multicast lock, unregister network callbacks and retire foreground transport work. Persist progress at commit time because Android can terminate the process without a final callback. |
+| Background or screen off | Protect the screen and apply the device's lock policy. On suspension stop discovery, release the multicast lock, unregister network callbacks and retire foreground transport work. Persist progress at commit time because Android can terminate the process without a final callback. |
 | Resume or relaunch | Recheck lock, identity, permission and interface state. Resume queued work and page through missed changes. Discard cached online indicators. |
 | Lock, logout or account switch | Invalidate the session generation before awaiting workers. Stop new admissions, cancel and join owned tasks, drain admitted blocking writes and release the profile lease last. A timeout cannot authorize a second writer. |
 

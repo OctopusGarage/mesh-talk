@@ -3,7 +3,8 @@
 Use this record when evaluating a new mobile transport, client or deployment.
 [Shared clients and post offices](../architecture/shared-client-office-architecture.md) owns
 the current component boundaries. [Link devices](../help/topics/link-devices.md)
-owns setup. For an independent LAN participant, see the
+owns setup. The browser grant and revocation checks here apply to the paired
+PWA. For native devices sharing a desktop account, see the
 [native Android design](../architecture/android-client-design.md) and
 [Android readiness checks](android-client-readiness.md).
 
