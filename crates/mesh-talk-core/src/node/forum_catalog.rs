@@ -27,6 +27,16 @@ struct Readers {
 
 type StreamPeer = ([u8; 32], [u8; 32]);
 
+#[derive(Clone, Copy, Default)]
+pub(in crate::node) struct RelayScan {
+    pub epoch: u64,
+    pub privacy: u64,
+    pub network: u64,
+    pub kind: mesh_talk_protocol::forum::discussion::selective::relay::Kind,
+    pub after: Option<[u8; 32]>,
+    pub finished: Option<[u8; 16]>,
+}
+
 /// Disposable scheduling only. An interrupted sweep can always restart
 /// from the first actor and the receiver's durable, verified prefixes.
 #[derive(Clone, Copy, Default)]
@@ -36,12 +46,19 @@ pub(super) struct ActorScan {
     pub finished: Option<[u8; 16]>,
 }
 
+#[cfg(test)]
+pub(super) type ObservedDiscussionTurn = (Option<super::DiscussionTurn>, bool);
+
 pub(super) struct ForumCatalog {
     actor_scans: Mutex<VecDeque<(StreamPeer, ActorScan)>>,
+    relay_scans: Mutex<VecDeque<(StreamPeer, RelayScan)>>,
     generation: AtomicU64,
     sharing_epoch: AtomicU64,
     pub(super) discussion_epoch: AtomicU64,
     pub(super) discussion_changed: Notify,
+    #[cfg(test)]
+    pub(super) discussion_turns:
+        std::sync::OnceLock<tokio::sync::mpsc::Sender<ObservedDiscussionTurn>>,
     pub(super) authorization: std::sync::OnceLock<Option<tokio::sync::watch::Receiver<()>>>,
     readers: Mutex<Readers>,
     changed: Notify,
@@ -52,10 +69,13 @@ impl Default for ForumCatalog {
     fn default() -> Self {
         Self {
             actor_scans: Mutex::default(),
+            relay_scans: Mutex::default(),
             generation: AtomicU64::new(0),
             sharing_epoch: AtomicU64::new(0),
             discussion_epoch: AtomicU64::new(0),
             discussion_changed: Notify::new(),
+            #[cfg(test)]
+            discussion_turns: Default::default(),
             authorization: Default::default(),
             readers: Mutex::default(),
             changed: Notify::new(),
@@ -65,6 +85,22 @@ impl Default for ForumCatalog {
 }
 
 impl ForumCatalog {
+    pub(super) fn relay_scan(&self, key: StreamPeer) -> Option<RelayScan> {
+        self.relay_scans
+            .lock()
+            .expect("relay scans")
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, v)| *v)
+    }
+
+    pub(super) fn advance_relay(&self, key: StreamPeer, scan: RelayScan) {
+        let mut scans = self.relay_scans.lock().expect("relay scans");
+        scans.retain(|(k, _)| *k != key);
+        scans.push_front((key, scan));
+        scans.truncate(1024);
+    }
+
     pub(super) fn actor_scan(&self, key: StreamPeer) -> ActorScan {
         self.actor_scans
             .lock()

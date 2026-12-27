@@ -187,6 +187,7 @@
     {
       "id": "core-nearby-posts",
       "paths": [
+        "scripts/forum-discussion-rehearsal.sh",
         "crates/mesh-talk-core/src/node/service_router.rs",
         "crates/mesh-talk-core/src/node/direct_service.rs",
         "crates/mesh-talk-core/src/node/feature_registry.rs",
@@ -216,8 +217,10 @@
             "node::catalog::tests::",
             "node::content::tests::",
             "node::forum::tests::",
+            "node::forum::discussions::sync::tests::",
             "node::forum_store::tests::",
             "node::forum_store::discussion::tests::",
+            "node::forum_store::discussion::selective::",
             "node::account_sync::forum::tests::"
           ]
         },
@@ -232,6 +235,26 @@
         "summary": "Publish account-owned posts and preserve verified offline revisions across permitted networks.",
         "guide": "docs/architecture/communication-channels.md#nearby-posts",
         "invariants": [
+          {
+            "name": "V5 joins require an exact post source. Other devices supply only authorized IDs under a joined grant. Verify separate carriers after restart, stopping a queued reply, actor filtering, proof-first replay and bounded progress alongside legacy work.",
+            "reference": "docs/architecture/forum-selective-relay.md#direct-selective-exchange"
+          },
+          {
+            "name": "Commit a reviewed post and selected comment atomically. Preserve independent Stop across restart and cache cleanup. Reject stale choices and suppress inaccessible previews.",
+            "reference": "docs/architecture/forum-selective-relay.md#desktop-relay-controls"
+          },
+          {
+            "name": "Selective discussion choices stay on the device. Only own actions enter linked V4 history. Known removals survive later admission failure without acknowledging the failed page. Legacy grants cannot supply selective exports.",
+            "reference": "docs/architecture/forum-selective-relay.md#native-selective-discussions"
+          },
+          {
+            "name": "Bound short carried prefix checks by one page of complete local evidence. Exercise quiet discussion progress during catch-up, unchanged peers, idle work and durable recovery from SQLite disk exhaustion.",
+            "reference": "docs/requirements/forum-discussion-requirements.md#p5-release-limits"
+          },
+          {
+            "name": "Reader projections respect current actor visibility and advance across hidden pages. Retain independent replies after deletion and reject late disclosure after withdrawal.",
+            "reference": "docs/requirements/forum-discussion-requirements.md#p4-desktop-discussions"
+          },
           {
             "name": "Without carrying, ordinary readers can exchange only their own account actions on a matched direct link. A failed page never advances durable coverage and rollback cannot hide a concurrent cancellation.",
             "reference": "docs/architecture/communication-channels.md#direct-discussion-exchange"
@@ -249,7 +272,7 @@
             "reference": "docs/architecture/communication-channels.md#nearby-posts"
           },
           {
-            "name": "A reader serves only a complete saved revision with signed redistribution permission and local opt-in. Signed withdrawals disclose no saved body.",
+            "name": "Only the selected complete signed revision may be relayed. Upgrade pauses legacy reader choices. A new signed version, Stop or removal retires prepared bodies, grants and image chunks. A provider change alone preserves selection. Withdrawal discloses no saved body.",
             "reference": "docs/architecture/communication-channels.md#optional-redistribution"
           },
           {
@@ -263,6 +286,7 @@
         ]
       },
       "escalation": [
+        "Run scripts/forum-discussion-rehearsal.sh scale for the 100,000-account layouts and disk-full on macOS for isolated filesystem exhaustion. Record separate release latency, storage and physical device evidence.",
         "Stop the post author before interaction. Verify reader exchange on physical devices with third-party carrying off, including interrupted progress and scope changes.",
         "Exercise two physical LAN devices and a routed-only peer, then pause sharing, move networks and verify cached reads after restart."
       ]

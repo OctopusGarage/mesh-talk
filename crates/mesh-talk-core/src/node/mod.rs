@@ -101,7 +101,9 @@ mod forum_store;
 pub use forum_store::ForumSharingScope;
 pub use forum_store::NearbyConflict;
 pub use forum_store::discussion::{
-    DiscussionChoices, DiscussionComment, DiscussionIntent, DiscussionSnapshot, DiscussionState,
+    DiscussionChoices, DiscussionComment, DiscussionIntent, DiscussionPage, DiscussionParent,
+    DiscussionSnapshot, DiscussionState, PostSelection, RelayChange, RelayEntry, Retention,
+    SelectiveItem, SelectiveSnapshot,
 };
 pub use mesh_talk_protocol::forum::discussion;
 mod forwarding;

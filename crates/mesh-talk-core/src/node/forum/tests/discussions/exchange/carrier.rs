@@ -1,4 +1,6 @@
 use super::*;
+mod load;
+mod selective;
 use crate::node::DiscussionTurn;
 
 async fn endpoint(seed: u8) -> (TcpListener, Announce) {
@@ -128,10 +130,7 @@ async fn offline_author_isolated_visits_reopen_return_and_signed_closure() {
         .nearby_read_author(&author_id, post.id)
         .await
         .unwrap();
-    carrier.nearby_bookmark(&a.user_id, post.id).unwrap();
-    carrier
-        .nearby_choose_carry(&a.user_id, post.id, 1, true)
-        .unwrap();
+    choose_reviewed_copy(&carrier, &a.user_id, post.id, 1, true);
     carrier
         .discussion_session()
         .unwrap()

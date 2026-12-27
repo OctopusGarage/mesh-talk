@@ -140,9 +140,24 @@ support discovery, local interaction, explicit linked-device pulls and
 [direct exchange](architecture/communication-channels.md#direct-discussion-exchange).
 An opted-in [carrier](requirements/forum-discussion-requirements.md#p3-indirect-exchange)
 can bring signed evidence between readers who never connect, including
-after a profile restart. The next milestone covers comment presentation,
-reader controls and local counts. Physical LAN and release load evidence
-remain separate gates.
+after a profile restart. The [desktop discussion panel](requirements/forum-discussion-requirements.md#p4-desktop-discussions)
+shows comments and independent replies. The
+[P5 rehearsal](requirements/forum-discussion-requirements.md#p5-release-limits)
+compares concentrated and distributed writes, disk pressure, concurrent
+chat latency, fair progress and return to idle. Physical LAN, native
+desktop and sustained release performance remain separate gates.
+
+**Selective relay.** The [R1 post path](architecture/communication-channels.md#optional-redistribution)
+binds a reader's choice to one signed revision. [R2](architecture/forum-selective-relay.md#native-selective-discussions)
+adds signed comment policies, per-device selection and linked history in core.
+[R3](architecture/forum-selective-relay.md#direct-selective-exchange) adds a
+direct selective exchange between participant accounts.
+[R4](architecture/forum-selective-relay.md#desktop-relay-controls) exposes
+per-object choices and local management in development builds. Qualify the
+two-carrier path under the [native release gates](architecture/forum-selective-relay.md#release-gates)
+before enabling release desktops. Measure continued
+access after the first carrier departs. Keep existing votes, private
+saves and forwarding settings out of the new permission model.
 
 ## Forum starter content
 

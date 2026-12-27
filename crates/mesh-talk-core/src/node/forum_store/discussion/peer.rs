@@ -138,6 +138,38 @@ impl ForumStore {
             .unwrap_or_default())
     }
 
+    /// A large sweep can evict every checkpoint from its previous pass.
+    /// Reconstruct at most one page from *local, complete* evidence before
+    /// requesting an already known carried stream. Never synthesize a receipt
+    /// or trust an offered total, a journal prefix alone, or an unverified ID.
+    pub(in crate::node) fn has_carried_prefix(&self, source: Source, tip: Cursor) -> Result<bool> {
+        self.read(|db| {
+            if self.checkpoint(db, source)? == tip {
+                return Ok(true);
+            }
+            if tip.ordinal == 0 || tip.ordinal as usize > HISTORY_PAGE {
+                return Ok(false);
+            }
+            let key = self.stream_key(&source.grant, &source.actor);
+            let mut q = db.prepare_cached(
+                "SELECT j.id FROM forum_journal j
+                 JOIN forum_action a ON a.account=j.account AND a.id=j.id
+                 WHERE j.account=?1 AND j.grant_id=?2 AND j.ordinal BETWEEN 1 AND ?3
+                 AND a.grant_id=?4 AND a.actor=?5 AND a.state=1
+                 AND (a.kind!=2 OR a.body IS NOT NULL OR a.deleted=1)
+                 ORDER BY j.ordinal",
+            )?;
+            let mut cursor = Cursor::default();
+            for id in q.query_map(
+                params![self.account, key, tip.ordinal, source.grant, source.actor],
+                |row| row.get(0),
+            )? {
+                cursor = cursor.next(id?).ok_or(LogError::SequenceExhausted)?;
+            }
+            Ok(cursor == tip)
+        })
+    }
+
     pub(in crate::node) fn peer_since(&self, source: Source) -> Result<(Cursor, Option<Id>)> {
         self.read(|db| {
             let cursor = self.checkpoint(db, source)?;

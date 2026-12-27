@@ -9,6 +9,12 @@ mod capacity;
 mod history;
 mod inventory;
 mod peer;
+mod selective;
+pub(in crate::node) use selective::Publication;
+pub(in crate::node) use selective::relay::{RelayAccess, RelayPage};
+pub use selective::{
+    PostSelection, RelayChange, RelayEntry, Retention, SelectiveItem, SelectiveSnapshot,
+};
 mod streams;
 pub(in crate::node) use peer::{Access, Import, Source};
 #[cfg(test)]
@@ -36,6 +42,8 @@ pub struct DiscussionSnapshot {
     pub choices: DiscussionChoices,
     pub known_likes: u32,
     pub unresolved: u32,
+    pub partial: bool,
+    pub own_gap: bool,
     pub my_heads: Vec<Id>,
     pub my_vote: Option<bool>,
 }
@@ -48,10 +56,25 @@ pub enum DiscussionIntent {
 }
 
 #[derive(Debug)]
+pub struct DiscussionPage {
+    pub comments: Vec<DiscussionComment>,
+    pub next: Option<Id>,
+}
+
+#[derive(Debug)]
+pub struct DiscussionParent {
+    pub actor: Id,
+    pub deleted: bool,
+    pub excerpt: Option<String>,
+}
+
+#[derive(Debug)]
 pub struct DiscussionComment {
     pub id: Id,
+    pub retention: Retention,
     pub actor: Id,
     pub reply_to: Option<Id>,
+    pub parent: Option<DiscussionParent>,
     pub deleted: bool,
     pub text: Option<String>,
 }
@@ -71,6 +94,10 @@ fn current(authorized: bool) -> Result<()> {
 }
 
 impl ForumStore {
+    fn invalidate_discussion(&self) {
+        self.discussion_dirty.store(true, Ordering::Relaxed);
+    }
+
     fn grant_on(&self, db: &Connection, id: &Id) -> Result<Grant> {
         let bytes: Vec<u8> = db
             .query_row(
@@ -94,7 +121,7 @@ impl ForumStore {
         &self,
         db: &Connection,
         s: &ForumSummary,
-        policy: Option<Policy>,
+        policy: Option<Publication>,
     ) -> Result<()> {
         let stored: Option<Vec<u8>> = db
             .query_row(
@@ -105,13 +132,20 @@ impl ForumStore {
                 |r| r.get(0),
             )
             .optional()?;
-        if stored
+        let prior = stored
             .as_deref()
             .map(unpack::<Grant>)
             .transpose()?
-            .map(|g| g.policy)
-            != policy
-        {
+            .map(|g| Publication::Legacy(g.policy));
+        let selected = self.selective_on(db, s.into())?;
+        let prior = match selected {
+            Some(view) if view.state == DiscussionState::Active && view.grant.matches(s) => {
+                Some(Publication::Selective(view.grant.audience))
+            }
+            Some(_) => return Err(reject("Discussion unavailable")),
+            None => prior,
+        };
+        if prior != policy {
             return Err(reject(
                 "Post already published with different discussion settings",
             ));
@@ -150,6 +184,7 @@ impl ForumStore {
                 return Ok(DiscussionState::Closed);
             }
             if id != grant.id() && !conflict {
+                self.invalidate_discussion();
                 self.retire_offer(db, post)?;
                 db.execute(
                     "UPDATE forum_discussion SET conflict=?4
@@ -164,6 +199,7 @@ impl ForumStore {
             });
         }
         // Includes space for a second, conflicting proof and device choices.
+        self.invalidate_discussion();
         self.charge_total(db, 2048, 1024, false)?;
         db.execute(
             "INSERT INTO forum_discussion(account,author,post,grant_id,proof)
@@ -173,16 +209,10 @@ impl ForumStore {
         Ok(DiscussionState::Active)
     }
 
-    pub(in crate::node) fn join_discussion(
-        &self,
-        grant: &Grant,
-        allowed: impl Fn() -> bool,
-    ) -> Result<DiscussionState> {
-        self.write(|db| {
-            let post = grant.post;
-            let raw: Vec<u8> = db
-                .query_row(
-                    "SELECT summary
+    fn verified_post_on(&self, db: &Connection, post: Post) -> Result<ForumSummary> {
+        let raw: Vec<u8> = db
+            .query_row(
+                "SELECT summary
                          FROM ( SELECT summary,body IS NULL AS withdrawn, revision
                          FROM nearby_forum_original
                          WHERE account=?1 AND account=?2 AND id=?3 AND device=?5
@@ -193,18 +223,27 @@ impl ForumStore {
                          FROM nearby_forum_favorite
                          WHERE account=?1 AND author=?2 AND id=?3)
                          ORDER BY withdrawn DESC,revision DESC LIMIT 1",
-                    params![
-                        self.account,
-                        post.author,
-                        post.id,
-                        cache_clock().saturating_sub(reader::TTL_MS),
-                        self.device
-                    ],
-                    |r| r.get(0),
-                )
-                .optional()?
-                .ok_or_else(|| reject("Verified post required"))?;
-            let state = self.install_grant(db, grant, &decode(&raw)?)?;
+                params![
+                    self.account,
+                    post.author,
+                    post.id,
+                    cache_clock().saturating_sub(reader::TTL_MS),
+                    self.device
+                ],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| reject("Verified post required"))?;
+        decode(&raw)
+    }
+
+    pub(in crate::node) fn join_discussion(
+        &self,
+        grant: &Grant,
+        allowed: impl Fn() -> bool,
+    ) -> Result<DiscussionState> {
+        self.write(|db| {
+            let state = self.install_grant(db, grant, &self.verified_post_on(db, grant.post)?)?;
             current(allowed())?;
             Ok(state)
         })
@@ -212,6 +251,7 @@ impl ForumStore {
 
     // Called only on the verified original and reader ingestion paths.
     pub(super) fn close_discussion(&self, db: &Connection, s: &ForumSummary) -> Result<()> {
+        self.close_selective_on(db, s)?;
         let changed = db.execute(
             "UPDATE forum_discussion SET withdrawal=?4
              WHERE account=?1 AND author=?2 AND post=?3 AND withdrawal IS NULL",
@@ -223,6 +263,7 @@ impl ForumStore {
             ],
         )?;
         if changed != 0 {
+            self.invalidate_discussion();
             self.retire_offer(db, s.into())?;
             self.charge_total(db, 1024, -1024, true)?;
         }
@@ -266,10 +307,13 @@ impl ForumStore {
     ) -> Result<()> {
         self.write(|db| {
             if choice == DiscussionChoices::default() {
-                db.execute(
+                let removed = db.execute(
                     "DELETE FROM forum_consent WHERE account=?1 AND device=?2 AND grant_id=?3",
                     params![self.account, self.device, id],
                 )?;
+                if removed != 0 {
+                    self.invalidate_discussion();
+                }
                 return current(allowed());
             }
             self.grant_on(db, id)?;
@@ -287,6 +331,7 @@ impl ForumStore {
                 }
             }
             if previous != choice {
+                self.invalidate_discussion();
                 db.execute(
                     "INSERT INTO forum_consent
                      VALUES(?1,?2,?3,?4,?5,?6)

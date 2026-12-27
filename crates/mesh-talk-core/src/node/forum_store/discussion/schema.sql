@@ -77,3 +77,5 @@ CREATE TABLE IF NOT EXISTS forum_sender_usage (
     account BLOB NOT NULL, sender BLOB NOT NULL, used INTEGER NOT NULL,
     PRIMARY KEY(account,sender)
 ) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS forum_visible_votes ON forum_actor(account,grant_id,actor)
+    WHERE liked=1 OR gap=1;

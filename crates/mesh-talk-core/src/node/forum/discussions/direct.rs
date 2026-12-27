@@ -108,6 +108,9 @@ impl Node {
         channel: &mut Channel,
         carry: bool,
     ) {
+        if !self.legacy_network() {
+            return;
+        }
         let _ = tokio::time::timeout(EXCHANGE_TIMEOUT, async {
             let session = self.discussion_session().ok_or_else(unavailable)?;
             let link = ForumLink::new(self, channel, false)?;

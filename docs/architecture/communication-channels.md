@@ -280,15 +280,36 @@ on this device is its own publication. A private save alone never grants permiss
 
 The signing device can authorize redistribution per post. It signs a
 domain-separated permission over each revision signature while enabled.
-Another device must verify both signatures, save the complete revision and
-opt in separately. Its own sharing scope and contact policy still apply.
+Another device must verify both signatures and opt in separately. The
+reader submits a single-use ticket for the reviewed signed revision. Core
+commits its private save, verified media references and relay choice in
+one participant transaction. A retry of the same ticket and desired state
+can acknowledge that choice until superseded. A private save alone creates
+no selection. The reader's sharing scope and contact policy still apply.
 A carrier advertises the author's original identity, digest and revision.
-Body and image requests must match the authorized saved version. A newer
-known revision suspends serving until the matching authorized copy is
-complete. A signed withdrawal can travel onward without the saved body.
+Body, image and grant requests must match the selected, authorized and
+completely saved version. A different signed version clears the reader's
+selection even if its text digest is unchanged. Read it and select it
+again to resume. Changing only the provider preserves the choice. A
+verified withdrawal with its own permission can travel onward without text.
 A reader can stop forwarding from the saved copy even after clearing
 the browsing cache. Removing a save also stops forwarding. Previously distributed signed copies
 cannot be recalled from offline devices.
+
+On upgrade, retain favorites, author settings and verified permissions
+within the inactive limit.
+Pause legacy reader flags because their mutable permission rows cannot
+identify the reviewed revision. The [selection table](../../crates/mesh-talk-core/src/node/forum_store/relay.sql)
+keeps the new choices separate. An old client sees no active reader flag
+for them. The existing V2 wire format is unchanged.
+
+The [store](../../crates/mesh-talk-core/src/node/forum_store/carry.rs)
+invalidates prepared exports inside the serialized profile write. At the
+last synchronous encryption step, a short generation check rejects stale
+offers, grants, bodies and chunks, including a stop followed by reselection.
+The generation covers the profile. A change to another post can also
+interrupt the exchange. A fresh connection can retry under current policy.
+No generation guard spans a socket wait. Bytes already admitted can finish.
 
 The optional V2 index request follows the normal snapshot on the same link.
 Peers that close after the existing exchange still supply their own posts.
@@ -336,12 +357,41 @@ A prefix mismatch restarts that source at the beginning without removing local
 branches. Both devices must have the grant for this pull. It requires history
 sync, current direct routes and the sender's participation and sharing settings.
 
+For [selective grants](forum-selective-relay.md#native-selective-discussions),
+`pull_selective_history` negotiates the exact `MTFD` V4 probe with a currently
+linked sibling. Apply the same history and sharing gates. Validate the source,
+signing devices, grant, account and target before accepting a page of up to
+four actions. A full page signals possible further work. Advance the cursor
+only with a committed page. A verified deletion of an existing body can
+commit first even when the page later fails. The receiver chooses participation
+independently. Never copy pins, third-party items or advertising consent.
+There is no fallback to V1–V3, post office, discovery or background polling.
+
+For [cross-account selective relay](forum-selective-relay.md#direct-selective-exchange),
+negotiate only `MTFD` V5 on a fresh direct connection. An explicit grant
+request names the verified post revision. A manual pull matches a supplier
+offer by index and works with local sharing off. Automatic exchange requires
+local sharing and current participation or a relay selection. A signed
+closure takes precedence over both directions. Only committed local evidence
+confirms acquisition. The supplier's in-memory progress has no custody value.
+
 `offers` returns up to 32 IDs in order. Continue after the last ID on a full
 page. A device can advertise up to 256 discussions. `pull_history` returns
 `true` for a full page of four records. Call it again to check for more.
 A short page describes the current source only. Reuse a write's intent ID and exact input after a lost
 response. Refresh the snapshot and use a new intent if the user decides to
 supersede a changed set of vote heads.
+
+The [desktop command](../../src-tauri/src/chat_commands/nearby/discussion.rs)
+uses the current board lease for local reads, consent changes and writes.
+Opening the [selective discussion panel](forum-selective-relay.md#desktop-relay-controls)
+does not send a probe. Only a user request may fetch a missing grant from
+the post source. A manual fetch spends one receive-only V5 turn on the
+chosen device. Explicit refresh wakes the existing exchange queue.
+The desktop excludes V1–V3 public discussion exchange. The compatibility
+API below remains available for earlier core clients.
+Keep content-free local view notifications separate from peer discovery
+and transfer acknowledgments.
 
 ### Direct discussion exchange
 
@@ -379,6 +429,11 @@ frames stay unchanged.
    verification and receipt rules, keeping the actor separate from the
    authenticated sender. Use the peer's signed post withdrawal to close a
    matched discussion and acknowledge that commit before continuing.
+   If a carried tip has no matching checkpoint, compare at most one history
+   page of locally admitted IDs in actor journal order. Only a matching
+   recomputed prefix with complete bodies or verified deletions permits a
+   skip. Longer, incomplete and divergent streams use normal inventory.
+   A local comparison never installs a receipt for the supplying device.
 
 Follow `next` through the offer pages, accumulating `pending` across the
 scan. If any source has more records, start another scan from the beginning

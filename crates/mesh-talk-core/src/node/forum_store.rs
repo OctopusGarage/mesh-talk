@@ -11,7 +11,7 @@ use crate::{
 use mesh_talk_protocol::forum::ForumSummary;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::sync::{
-    Arc,
+    Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
 
@@ -38,10 +38,19 @@ pub(crate) struct ForumStore {
     account: [u8; 32],
     device: [u8; 32],
     ready: AtomicBool,
+    relay_epoch: Mutex<u64>,
+    selective_paused: AtomicBool,
+    // Only modified inside the serialized profile writer. Notify readers
+    // outside the transaction, after a successful commit.
+    discussion_dirty: AtomicBool,
+    export_dirty: AtomicBool,
+    pub(in crate::node) selective_work: tokio::sync::Notify,
+    pub(in crate::node) discussion_views: tokio::sync::watch::Sender<()>,
 }
 
 #[derive(Debug, Clone)]
 pub struct ForumEntry {
+    pub carry_ticket: Option<[u8; 16]>,
     pub carrier: Option<String>,
     pub carry: Option<bool>,
     pub markdown: bool,
@@ -73,6 +82,13 @@ impl ForumStore {
             account,
             device,
             ready: AtomicBool::new(false),
+            // A pre-restart desktop review must never identify a new selection.
+            relay_epoch: Mutex::new(uuid::Uuid::new_v4().as_u128() as u64),
+            selective_paused: AtomicBool::new(false),
+            discussion_dirty: AtomicBool::new(false),
+            export_dirty: AtomicBool::new(false),
+            selective_work: Default::default(),
+            discussion_views: tokio::sync::watch::channel(()).0,
         }
     }
 
@@ -83,6 +99,7 @@ impl ForumStore {
         self.storage.database().transaction(|tx| {
             self.storage.check_participant_account_on(tx)?;
             let migrate = !tx.table_exists(None, "nearby_forum_legacy")?;
+            let migrate_carry = !tx.table_exists(None, "nearby_forum_relay")?;
             tx.execute_batch(include_str!("forum_store/schema.sql"))?;
             if migrate {
                 tx.execute(
@@ -92,8 +109,27 @@ impl ForumStore {
                 )?;
             }
             tx.execute_batch(include_str!("forum_store/discussion/schema.sql"))?;
+            tx.execute_batch(include_str!("forum_store/discussion/selective/schema.sql"))?;
             reader::migrate_authors(tx)?;
             media::initialize(tx)?;
+            tx.execute_batch(include_str!("forum_store/relay.sql"))?;
+            if migrate_carry {
+                tx.execute(
+                    "INSERT INTO nearby_forum_relay(account,device,author,id)
+                    SELECT account,device,author,id FROM nearby_forum_carry WHERE author<>account",
+                    [],
+                )?;
+            }
+            // Old builds tracked only a mutable permission and an enabled bit.
+            // Never infer the reviewed version, including after a downgrade.
+            let paused = tx.execute(
+                "UPDATE nearby_forum_carry SET enabled=0 WHERE account=?1 AND device=?2
+                AND author<>account AND enabled=1",
+                params![self.account, self.device],
+            )?;
+            if paused > 0 {
+                tx.execute(carry::TRIM, params![self.account, self.device])?;
+            }
             workspace::initialize(tx)?;
             Ok(())
         })?;
@@ -110,10 +146,24 @@ impl ForumStore {
     }
     fn write<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
         self.initialize()?;
-        self.storage.database().transaction(|db| {
+        let (value, changed, exports) = self.storage.database().transaction(|db| {
             self.storage.check_participant_account_on(db)?;
-            f(db)
-        })
+            self.discussion_dirty.store(false, Ordering::Relaxed);
+            self.export_dirty.store(false, Ordering::Relaxed);
+            let value = f(db)?;
+            Ok((
+                value,
+                self.discussion_dirty.load(Ordering::Relaxed),
+                self.export_dirty.load(Ordering::Relaxed),
+            ))
+        })?;
+        if exports {
+            self.selective_work.notify_one();
+        }
+        if changed {
+            self.discussion_views.send_replace(());
+        }
+        Ok(value)
     }
 
     pub(crate) fn sharing_scope(&self) -> Result<ForumSharingScope> {
@@ -138,6 +188,7 @@ impl ForumStore {
 
     pub(crate) fn set_sharing_scope(&self, scope: ForumSharingScope) -> Result<()> {
         self.write(|db| {
+            self.invalidate_relay();
             db.execute(
                 "INSERT INTO nearby_forum_sharing(account, device, enabled) VALUES (?1,?2,?3)
                  ON CONFLICT(account, device) DO UPDATE SET enabled=excluded.enabled",

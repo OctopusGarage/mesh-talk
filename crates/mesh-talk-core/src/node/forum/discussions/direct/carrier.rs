@@ -90,7 +90,7 @@ impl Connection<'_, '_> {
                 sender,
                 device: cert.device_ed25519_pub,
             };
-            if session.node.forum_store.peer_since(source)?.0 == tip {
+            if session.node.forum_store.has_carried_prefix(source, tip)? {
                 continue;
             }
             self.result.pending |= i + 1 < streams.len();

@@ -29,6 +29,8 @@ pub(super) enum ServiceRequest<'a> {
     ForumReplica,
     ForumHint,
     Discussion,
+    SelectiveHistory,
+    SelectiveRelay,
     DiscussionExchange { carry: bool },
     Moments,
     Forum { v2: bool },
@@ -46,9 +48,15 @@ impl<'a> ServiceRequest<'a> {
     ) -> Option<Admission> {
         match self {
             Self::PersonalPull(_) | Self::LiveFile(_) => (!is_relay).then_some(Admission::Handler),
-            Self::DiscussionExchange { .. } if is_relay => None,
+            Self::DiscussionExchange { .. } | Self::SelectiveHistory | Self::SelectiveRelay
+                if is_relay =>
+            {
+                None
+            }
             Self::ForumHint
             | Self::Discussion
+            | Self::SelectiveHistory
+            | Self::SelectiveRelay
             | Self::DiscussionExchange { .. }
             | Self::Forum { .. } => lease(OptionalFeature::Forum).map(Admission::Leased),
             Self::Moments => lease(OptionalFeature::Moments).map(Admission::Leased),
@@ -88,6 +96,8 @@ impl<'a> ServiceRequest<'a> {
                 Some(Self::DiscussionExchange { carry: true })
             }
             forum::discussion::PROBE => Some(Self::Discussion),
+            forum::discussion::selective::PROBE => Some(Self::SelectiveHistory),
+            forum::discussion::selective::relay::PROBE => Some(Self::SelectiveRelay),
             forum::INDEX_CHANGED => Some(Self::ForumHint),
             forum::MOMENTS_PROBE => Some(Self::Moments),
             forum::PROBE | forum::PROBE_V2 => Some(Self::Forum {
@@ -118,6 +128,8 @@ mod tests {
         }
         for request in [
             Discussion,
+            SelectiveHistory,
+            SelectiveRelay,
             DiscussionExchange { carry: false },
             DiscussionExchange { carry: true },
             ForumHint,
@@ -125,7 +137,10 @@ mod tests {
             Forum { v2: true },
             Moments,
         ] {
-            if matches!(request, DiscussionExchange { .. }) {
+            if matches!(
+                request,
+                DiscussionExchange { .. } | SelectiveHistory | SelectiveRelay
+            ) {
                 assert!(request.admit(true, lease).is_none());
             }
             let feature = if request == Moments {
@@ -187,6 +202,8 @@ mod tests {
                 DiscussionExchange { carry: true },
             ),
             (forum::discussion::PROBE, Discussion),
+            (forum::discussion::selective::PROBE, SelectiveHistory),
+            (forum::discussion::selective::relay::PROBE, SelectiveRelay),
             (forum::PROBE, Forum { v2: false }),
             (forum::PROBE_V2, Forum { v2: true }),
             (forum::INDEX_CHANGED, ForumHint),

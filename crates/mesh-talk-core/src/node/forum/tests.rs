@@ -728,6 +728,68 @@ async fn physical_forum_exchange() {
     server.abort();
 }
 
+fn choose_reviewed_copy(node: &Node, device: &str, id: [u8; 16], revision: u64, enabled: bool) {
+    let post = node
+        .nearby_posts()
+        .unwrap()
+        .into_iter()
+        .find(|p| p.device == device && p.id == hex::encode(id))
+        .unwrap();
+    let mut ticket = [0; 16];
+    hex::decode_to_slice(post.carry_ticket.unwrap(), &mut ticket).unwrap();
+    node.nearby_choose_carry_if(device, id, revision, enabled, Some(ticket), || true)
+        .unwrap();
+}
+
+async fn deny_prepared_relay_after_stop(
+    carrier: &Node,
+    peer: &Node,
+    summary: &forum::ForumSummary,
+    response: Response,
+) {
+    let (link, mut channel) = carrier.forum_open(&peer.user_id(), true).await.unwrap();
+    let gate = Arc::new(tokio::sync::RwLock::new(()));
+    channel.set_io_admission(gate.clone(), Arc::new(|| true));
+    let wait = gate.write().await;
+    let before = channel.sent_frame_bytes();
+    let permit = (
+        carrier.forum_store.relay_epoch(),
+        carrier
+            .privacy
+            .generation
+            .load(std::sync::atomic::Ordering::Acquire),
+    );
+    let bytes = response.encode().unwrap();
+    {
+        let send = link.send_checked(carrier, &mut channel, &bytes, true, Some(permit));
+        tokio::pin!(send);
+        tokio::select! {
+            biased;
+            _ = &mut send => panic!("admission gate was bypassed"),
+            _ = std::future::ready(()) => {}
+        }
+        // Deliberately leave the link and sharing epoch valid. Even a second
+        // selection of the exact same copy must retire this prepared frame.
+        carrier
+            .forum_store
+            .disable_carry(&summary.certificate.account_ed25519_pub, summary.post_id)
+            .unwrap();
+        choose_reviewed_copy(
+            carrier,
+            &crate::identity::device::PublicIdentity::user_id_from(
+                &summary.certificate.device_ed25519_pub,
+            ),
+            summary.post_id,
+            summary.revision,
+            true,
+        );
+        assert!(link.authorized(carrier, true));
+        drop(wait);
+        assert!(send.await.is_err());
+    }
+    assert_eq!(channel.sent_frame_bytes(), before);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn forum_carry_requires_both_choices_and_propagates_signed_changes() {
     let mut nodes = vec![];
@@ -772,8 +834,15 @@ async fn forum_carry_requires_both_choices_and_propagates_signed_changes() {
     b.refresh_forum_peer(&a.user_id()).await.unwrap();
     c.refresh_forum_peer(&b.user_id()).await.unwrap();
     assert!(c.nearby_page(0).unwrap().0.is_empty());
-    b.nearby_choose_carry(&a.user_id(), id, 1, true).unwrap();
+    choose_reviewed_copy(b, &a.user_id(), id, 1, true);
     let (summary, mut proof) = b.forum_store.carry_offers(&b.identity).unwrap().remove(0);
+    deny_prepared_relay_after_stop(
+        b,
+        c,
+        &summary,
+        Response::Body(Box::new(summary.clone()), "original".into()),
+    )
+    .await;
     proof[0] ^= 1;
     assert!(
         c.forum_store
@@ -783,15 +852,69 @@ async fn forum_carry_requires_both_choices_and_propagates_signed_changes() {
     let (jpeg, updated) = multi_chunk_forum_photo();
     for (rev, text) in [(1, "original"), (2, updated.as_str())] {
         if rev == 2 {
-            b.nearby_choose_carry(&a.user_id(), id, 1, false).unwrap();
+            choose_reviewed_copy(b, &a.user_id(), id, 1, false);
             assert!(b.forum_store.carry_offers(&b.identity).unwrap().is_empty());
-            b.nearby_choose_carry(&a.user_id(), id, 1, true).unwrap();
+            choose_reviewed_copy(b, &a.user_id(), id, 1, true);
             a.nearby_write_with_images(Some(id), Some(1), Some(text), std::slice::from_ref(&jpeg))
                 .unwrap();
             b.refresh_forum_peer(&a.user_id()).await.unwrap();
             b.nearby_read_author(&a.account_id(), id).await.unwrap();
-        }
-        if rev == 2 {
+            assert_eq!(b.nearby_posts().unwrap()[0].carry, Some(false));
+            assert!(b.forum_store.carry_offers(&b.identity).unwrap().is_empty());
+            assert!(
+                b.forum_store
+                    .carried_body(
+                        &summary.certificate.account_ed25519_pub,
+                        id,
+                        &summary.digest
+                    )
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(b.nearby_favorites(0).unwrap().0[0].post.carry.is_none());
+            c.refresh_forum_peer(&b.user_id()).await.unwrap();
+            assert_eq!(c.nearby_posts().unwrap()[0].revision, 1);
+            choose_reviewed_copy(b, &a.user_id(), id, 2, true);
+            let updated = b.forum_store.carry_offers(&b.identity).unwrap().remove(0).0;
+            let image = forum::signed_image_manifest(&updated, text)
+                .unwrap()
+                .remove(0);
+            let (link, mut transfer) = c.forum_connect(&b.user_id()).await.unwrap().unwrap();
+            let request = |offset| Request::CarriedImage {
+                author: updated.certificate.account_ed25519_pub,
+                id,
+                post_digest: updated.digest,
+                digest: image.digest,
+                offset,
+            };
+            assert!(matches!(
+                c.forum_request(&link, &mut transfer, request(0)).await,
+                Ok(Response::Image(bytes)) if bytes == jpeg[..forum::IMAGE_CHUNK_BYTES]
+            ));
+            let chunk = b
+                .forum_store
+                .carried_image(
+                    &updated.certificate.account_ed25519_pub,
+                    id,
+                    &updated.digest,
+                    &image.digest,
+                    forum::IMAGE_CHUNK_BYTES as u32,
+                )
+                .unwrap()
+                .unwrap();
+            deny_prepared_relay_after_stop(b, c, &updated, Response::Image(chunk)).await;
+            // Even though the new selection has the same digest, the first
+            // connection cannot continue an earlier transfer under it.
+            assert!(link.authorized(c, false));
+            assert!(
+                c.forum_request(
+                    &link,
+                    &mut transfer,
+                    request(forum::IMAGE_CHUNK_BYTES as u32)
+                )
+                .await
+                .is_err()
+            );
             a.nearby_set_sharing_if(false, |f| f()).await.unwrap();
         }
         c.refresh_forum_peer(&b.user_id()).await.unwrap();
@@ -827,7 +950,7 @@ async fn forum_carry_requires_both_choices_and_propagates_signed_changes() {
     a.nearby_set_sharing_if(true, |f| f()).await.unwrap();
     b.refresh_forum_peer(&a.user_id()).await.unwrap();
     b.nearby_read_author(&a.account_id(), id).await.unwrap();
-    b.nearby_choose_carry(&a.user_id(), id, 2, true).unwrap();
+    choose_reviewed_copy(b, &a.user_id(), id, 2, true);
     a.nearby_write(Some(id), Some(2), None).unwrap();
     b.refresh_forum_peer(&a.user_id()).await.unwrap();
     c.refresh_forum_peer(&b.user_id()).await.unwrap();

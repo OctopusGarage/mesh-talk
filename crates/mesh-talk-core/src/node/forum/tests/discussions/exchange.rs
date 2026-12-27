@@ -440,3 +440,118 @@ async fn policy_and_local_commit_wake_the_native_reader() {
     server.abort();
     let _ = server.await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn author_rejoins_as_reader_and_withdrawal_retires_a_pending_fetch() {
+    let Readers {
+        root,
+        post,
+        b,
+        c,
+        b_proof,
+        server,
+        ..
+    } = setup().await;
+    choose(&c, post, false);
+    b.discussion_session()
+        .unwrap()
+        .set_choices(
+            post,
+            DiscussionChoices {
+                advertise: true,
+                participate: true,
+                carry: true,
+            },
+        )
+        .unwrap();
+    let parent = comment(&c, post, 1, None);
+    vote(&c, post, 2, true);
+    let peer = b.user_id();
+    c.discussion_session()
+        .unwrap()
+        .exchange(&peer, Scan::default())
+        .await
+        .unwrap();
+    let reply = comment(&b, post, 1, Some(parent));
+    let grant = b
+        .discussion_session()
+        .unwrap()
+        .snapshot(post)
+        .unwrap()
+        .unwrap()
+        .grant
+        .id();
+    let stale = b.discussion_session().unwrap();
+    b.set_personal_privacy_guarded(Some(&c.account_id()), true, |f| f())
+        .await
+        .unwrap();
+    assert!(stale.comments(post, None).is_err());
+    let filtered = b.discussion_session().unwrap();
+    let rows = filtered.comments(post, None).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, reply);
+    assert!(rows[0].parent.is_none());
+    assert_eq!(likes(&b, post), 0);
+    assert!(
+        filtered
+            .write(
+                post,
+                [2; 16],
+                &DiscussionIntent::Comment {
+                    reply_to: Some(parent),
+                    text: "blocked".into()
+                }
+            )
+            .is_err()
+    );
+    b.set_personal_privacy_guarded(Some(&c.account_id()), false, |f| f())
+        .await
+        .unwrap();
+    assert_eq!(likes(&b, post), 1);
+
+    // The author has none of this conversation until joining the exchange
+    // under exactly the same participation rules as the other readers.
+    let (key, account) = identity(10);
+    let proof = Announce::new_with_account(&key, &account, "author", 43421);
+    let (author, _) = participant(&root.path().join("10"), key, account, &proof, &b_proof);
+    b.roster.lock().unwrap().forget(&proof.public());
+    observe(&b, &proof);
+    assert_eq!(likes(&author, post), 0);
+    choose(&author, post, false);
+    let api = author.discussion_session().unwrap();
+    let turn = api.exchange(&peer, Scan::default()).await.unwrap();
+    assert_eq!(turn.received, 3);
+    let rows = api.comments(post, None).unwrap();
+    assert_eq!(rows.len(), 2);
+    let context = rows
+        .iter()
+        .find(|row| row.id == reply)
+        .unwrap()
+        .parent
+        .as_ref()
+        .unwrap();
+    assert_eq!(context.excerpt.as_deref(), Some("message 1"));
+    assert_eq!(likes(&author, post), 1);
+
+    let (mut channel, ids) = begin(&c, &b).await;
+    assert_eq!(ids, vec![reply]);
+    let view = b.discussion_session().unwrap();
+    let changed = view.subscribe_views();
+    author.nearby_write(Some(post.id), Some(1), None).unwrap();
+    let proof = author.forum_store.record(post.id).unwrap().unwrap().0;
+    b.forum_store
+        .accept_closure(&grant, &proof, || true)
+        .unwrap();
+    assert!(changed.has_changed().unwrap());
+    let _ = channel.send(&Frame::Need(ids).encode().unwrap()).await;
+    assert!(channel.recv().await.is_err());
+    assert!(view.comment_page(post, None).is_err());
+    assert_eq!(
+        view.snapshot(post).unwrap().unwrap().state,
+        DiscussionState::Closed
+    );
+    drop(channel);
+    close(author, None).await;
+    close(c, None).await;
+    close(b, Some(server)).await;
+}

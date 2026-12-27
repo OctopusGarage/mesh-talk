@@ -163,9 +163,14 @@ pub(crate) fn spawn_node_runtime<R: tauri::Runtime>(
                 let session = integration_state.session().clone();
                 let generation = authority.lease.generation();
                 let lock = integration_state.app_lock().clone();
-                runtime
-                    .handle()
-                    .set_discussion_authorization(lock.subscribe_authorization().ok());
+                // R4 is available to development hosts while the native
+                // multi-device and capacity gates are still outstanding.
+                let discussions = if cfg!(any(debug_assertions, test)) {
+                    lock.subscribe_authorization().ok()
+                } else {
+                    None
+                };
+                runtime.handle().set_discussion_authorization(discussions);
                 runtime.handle().set_direct_host_guard(move || {
                     session.generation() == generation && !lock.is_locked()
                 });

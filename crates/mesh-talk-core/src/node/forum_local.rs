@@ -5,6 +5,8 @@ use serde::Serialize;
 
 #[derive(Serialize)]
 pub struct NearbyPost {
+    pub signed_revision: String,
+    pub carry_ticket: Option<String>,
     pub carrier: Option<String>,
     pub stale: bool,
     pub digest: String,
@@ -12,6 +14,7 @@ pub struct NearbyPost {
     pub id: String,
     pub device: String,
     pub author: String,
+    pub author_key: String,
     pub revision: u64,
     pub preview: String,
     pub owned: bool,
@@ -21,6 +24,7 @@ pub struct NearbyPost {
 
 #[derive(Serialize)]
 pub struct NearbyEntry {
+    pub signed_revision: String,
     pub digest: Option<String>,
     pub markdown: bool,
     pub images: Vec<String>,
@@ -34,6 +38,8 @@ impl From<ForumEntry> for NearbyPost {
     fn from(entry: ForumEntry) -> Self {
         let s = entry.summary;
         Self {
+            carry_ticket: entry.carry_ticket.map(hex::encode),
+            signed_revision: hex::encode(&s.signature),
             digest: hex::encode(s.digest),
             carry: entry.carry,
             carrier: entry.carrier,
@@ -43,6 +49,7 @@ impl From<ForumEntry> for NearbyPost {
             id: hex::encode(s.post_id),
             device: PublicIdentity::user_id_from(&s.certificate.device_ed25519_pub),
             author: s.certificate.account_id(),
+            author_key: hex::encode(s.certificate.account_ed25519_pub),
             revision: s.revision,
             preview: s.preview,
             owned: entry.owned,
@@ -238,6 +245,7 @@ impl Node {
             return Ok(None);
         };
         Ok(Some(NearbyEntry {
+            signed_revision: hex::encode(&entry.summary.signature),
             markdown: entry.markdown,
             images: if entry.markdown {
                 self.nearby_entry_images(&body)?
@@ -267,10 +275,39 @@ impl Node {
         revision: u64,
         enabled: bool,
     ) -> Result<(), NodeError> {
+        self.nearby_choose_carry_if(device, id, revision, enabled, None, || true)
+    }
+
+    /// Readers submit the single-use ticket from their reviewed board row.
+    /// An original's author can still grant permission at publication time.
+    pub fn nearby_choose_carry_if(
+        &self,
+        device: &str,
+        id: [u8; 16],
+        revision: u64,
+        enabled: bool,
+        ticket: Option<[u8; 16]>,
+        current: impl Fn() -> bool,
+    ) -> Result<(), NodeError> {
+        let privacy = self
+            .privacy
+            .generation
+            .load(std::sync::atomic::Ordering::Acquire);
         self.forum_store
-            .choose_carry(device, id, revision, enabled)?;
+            .choose_carry(device, id, revision, enabled, ticket, |entry| {
+                current()
+                    && (!enabled
+                        || (self.nearby_entry_visible(entry)
+                            && self
+                                .privacy
+                                .generation
+                                .load(std::sync::atomic::Ordering::Acquire)
+                                == privacy))
+            })?;
         if !enabled {
             self.forum_catalog.sharing_restricted();
+        } else if ticket.is_some() {
+            self.forum_saved_changed.notify_one();
         }
         self.note_forum_catalog_change();
         Ok(())
@@ -573,6 +610,7 @@ impl Node {
             row.latest
         };
         let mut post = NearbyPost::from(ForumEntry {
+            carry_ticket: None,
             carrier: None,
             carry: enabled.then_some(true),
             markdown,

@@ -1,5 +1,6 @@
 use super::super::exchange::{Evidence, Inventory};
 use super::*;
+mod limits;
 
 fn packet(source: Source, base: Cursor, records: Vec<Record>) -> Import {
     let ids = records.iter().map(Record::id).collect::<Vec<_>>();

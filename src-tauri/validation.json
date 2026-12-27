@@ -147,13 +147,15 @@
     },
     {
       "id": "desktop-nearby-posts",
-      "paths": ["src-tauri/src/chat_commands/nearby.rs"],
+      "paths": ["src-tauri/src/chat_commands/nearby.rs", "src-tauri/src/chat_commands/nearby/"],
       "rust": [
         {
           "package": "mesh-talk",
           "filters": [
             "registered_moments_are_private_and_owner_scoped",
             "registered_nearby_posts_keep_local_edits_owner_scoped",
+            "registered_discussion_binds_view_consent_and_exact_write_intents",
+            "selective_desktop_payloads_require_exact_choices_and_lossless_versions",
             "replacing_or_closing_a_board_cancels_only_its_readers"
           ]
         }
@@ -162,6 +164,14 @@
         "summary": "Publish account-owned posts and preserve verified offline revisions across permitted networks.",
         "guide": "docs/architecture/communication-channels.md#nearby-posts",
         "invariants": [
+          {
+            "name": "Bind selective discussion reads, manual turns and changes to the unlocked board. Reject vote commands and stale choices. Preserve exact retries and local Stop after closure.",
+            "reference": "docs/architecture/forum-selective-relay.md#desktop-relay-controls"
+          },
+          {
+            "name": "Only a live board may submit a reviewed reader ticket. Saving and selecting the revision commit together. Stop remains available from private saves after cache eviction.",
+            "reference": "docs/architecture/communication-channels.md#optional-redistribution"
+          },
           {
             "name": "A device may serve a synchronized original only while hosting and its network scope permit it. Private reading markers and saved drafts stay local.",
             "reference": "docs/architecture/communication-channels.md#nearby-posts"

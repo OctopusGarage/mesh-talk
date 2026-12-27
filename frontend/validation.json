@@ -259,6 +259,7 @@
       "frontend": [
         "src/lib/resourceDirectory.test.ts",
         "src/features/chat/nearby/NearbyDialog.test.ts",
+        "src/features/chat/nearby/DiscussionPanel.test.ts",
         "src/features/chat/ChatAppIdle.test.ts",
         "src/features/chat/nearby/nearbyReader.test.ts",
         "src/features/chat/Sidebar.test.ts",
@@ -271,6 +272,14 @@
         "summary": "Publish account-owned posts and preserve verified offline revisions across permitted networks.",
         "guide": "docs/architecture/communication-channels.md#nearby-posts",
         "invariants": [
+          {
+            "name": "Keep opening and management local. Require explicit fetches and fresh consent to include the exact post. Preserve retry identities, clear hidden text and stop relays independently.",
+            "reference": "docs/architecture/forum-selective-relay.md#desktop-relay-controls"
+          },
+          {
+            "name": "A reader submits the reviewed relay ticket in one save and relay request. A changed signature requires a new read even with unchanged revision and text.",
+            "reference": "docs/architecture/communication-channels.md#optional-redistribution"
+          },
           {
             "name": "A device may serve a synchronized original only while hosting and its network scope permit it. Private reading markers and saved drafts stay local.",
             "reference": "docs/architecture/communication-channels.md#nearby-posts"

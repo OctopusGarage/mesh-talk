@@ -1161,6 +1161,12 @@ impl Node {
                             Box::pin(self.serve_discussion_exchange(&mut channel, carry)).await
                         }
                         ServiceRequest::Discussion => self.serve_discussion(&mut channel).await,
+                        ServiceRequest::SelectiveHistory => {
+                            Box::pin(self.serve_selective_history(&mut channel)).await
+                        }
+                        ServiceRequest::SelectiveRelay => {
+                            Box::pin(self.serve_selective_relay(&mut channel)).await
+                        }
                         ServiceRequest::ForumHint => {
                             self.receive_forum_catalog_hint(&channel);
                         }

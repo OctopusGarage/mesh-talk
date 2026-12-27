@@ -1213,6 +1213,24 @@ reply. Reuse exact verified grants. Never poll for carriers. Inspect idle
 CPU and retained memory separately on native platforms before claiming the
 desktop budgets.
 
+Post relay reuses the saved body and managed images. A reader's click
+verifies one post and up to two images in the participant transaction.
+Keep one selection state per observed permission, with no history of
+providers or clicks. The [capacity regression](../crates/mesh-talk-core/src/node/forum_store/tests/relay.rs)
+fills 32 slots across originals and reader choices, rejects a 33rd live
+entry and reuses a withdrawal slot. Bound inactive permissions to 2,048
+per local account and device. Initialize on first forum use and add no
+idle task or polling.
+
+In an isolated macOS SQLCipher store with a test key derivation cost,
+opening and migrating 2,080 synthetic permissions took 35–80 ms in two
+runs. The database grew by 344 KiB. Adding 2,048 more inactive permissions
+and trimming preserved the selected post. Nine selections of the same
+two 192 KiB JPEGs, including the first save, took 6–27 ms each and retained
+393,216 image bytes throughout. These checks used tiny images with padded
+JPEG comment segments. Measure full profile migration, decoding and writer
+contention separately on release hardware.
+
 ### Direct discussion work
 
 The [participant runtime](../crates/mesh-talk-core/src/node/forum/discussions/sync.rs)
@@ -1240,6 +1258,29 @@ Older profiles rebuild at most one missing actor index per window under
 the 4 MiB actor admission cap. This one-time repair can exceed a frame's
 processing budget. Measure its worst-case wall time separately.
 
+The [desktop discussion reader](requirements/forum-discussion-requirements.md#p4-desktop-discussions)
+starts only for an open post. Use one local read in flight and one pending
+refresh. Release the listener when the reader closes. Do not poll or wake
+network work for a page read. The [store projection](../crates/mesh-talk-core/src/node/forum_store/discussion/views.rs)
+limits each comment window to 32 rows plus one lookahead and one indexed
+parent lookup per row. The legacy development format uses a materialized tally for unrestricted readers.
+With personal restrictions examine at most 256 contributing actors plus
+one lookahead in index order. Label a truncated result as partial. The
+[boundary tests](../crates/mesh-talk-core/src/node/forum_store/discussion/tests.rs)
+cover 256 and 257 actors, a filtered window and rollback. Measure cold
+index creation, sustained invalidation cost and active reader latency
+on large profiles in P5.
+
+When a V3 carried tip lacks a matching source checkpoint, allow a bounded
+local comparison for up to four records. Recompute the prefix only from
+the actor's own ordered, admitted and complete evidence. Longer histories
+still use normal inventory. Keep the 1,024-entry checkpoint limit. Exercise
+a sweep above that limit under both [P5 layouts](requirements/forum-discussion-requirements.md#p5-release-limits).
+The measured unit for unchanged actors is a complete local sweep. Report
+network turns separately, including the quiet grant's first turn. A 3.2 s
+idle observation covers the negotiated retry delay and cannot establish
+sustained idle behavior or CPU consumption on deployed nodes.
+
 Use the [exchange limits](requirements/forum-discussion-requirements.md#capacity-and-what-the-reader-sees)
 and the shared 15-second forum deadline. Count plaintext application bytes
 across both directions. A replay of a completed inventory must request no
@@ -1248,6 +1289,358 @@ records and leave the checkpoint unchanged. Verify this against the
 and [isolated visits](../crates/mesh-talk-core/src/node/forum/tests/discussions/exchange/carrier.rs).
 Measure sustained cross-device fairness, peak storage including the WAL,
 chat latency, lock contention and return to idle on native hosts separately.
+
+#### Selective relay sizing
+
+The [native R2 store](architecture/forum-selective-relay.md#native-selective-discussions)
+initializes with the existing forum store. It has no startup scan of actions,
+periodic work, headless post-office role or automatic refill. An explicit
+pull reads at most four own journal entries per 32 KiB frame and retains at
+most 256 source cursors per account. Export preview and manual reclamation
+each return or release at most 32 items. Release the original supplier
+charge on eviction. Preserve authored rows, pins, held bodies and proofs.
+Use the shared 64 MiB logical discussion budget, 32 MiB per grant, 4 MiB per
+actor in a grant and 8 MiB across grants per remote actor or supplier.
+Reserve 1,536 bytes for each live target's deletion. These charges do not
+bound database pages, WAL growth, latency or physical free space. Verify
+real disk pressure, native idle recovery and sustained throughput separately.
+
+The [R3 exchange](architecture/forum-selective-relay.md#direct-selective-exchange)
+subscribes before checking indexed participant choices. Profiles without
+the tables need no initialization. Explicit refresh, public export changes
+and route or policy changes use the existing queue. No periodic work runs
+at idle. A private save, duplicate import or cache trim schedules no refill.
+V5 and legacy work alternate within one 256-turn limit per peer. Allow one
+delayed retry after a negotiated failure. Each V5 connection has 15 seconds,
+256 KiB of application frames and at most two matches. Inbound V5 work
+shares two forum reader slots. Keep frames within 32 KiB.
+
+Offer 32 grants at a time out of at most 256 advertised. Per match and
+direction, compare at most one page in each of three phases. Examine up to
+256 candidate targets plus one lookahead per page, disclose at most 128 IDs
+and request at most four objects. Retain at most 1,024 disposable supplier
+positions across peers and grants, with no durable delivery journal.
+With 4,096 private saves in one grant, the [SQL regression](../crates/mesh-talk-core/src/node/forum_store/discussion/selective/tests/transfer.rs)
+requires fewer than 500 VM steps and zero sorts per startup check, offer
+query and empty target page, before and after collecting statistics.
+The [queue regression](../crates/mesh-talk-core/src/node/forum/tests/discussions/exchange/carrier/selective.rs)
+requires the quiet grant to progress on turn two while nine busy items
+arrive in batches of four, four and one. Qualify larger inventories,
+repeated suppliers, heap use, chat latency and return to idle on a real
+release build before enabling adaptive comparison or releasing desktop discussions.
+
+The [R4 controls](architecture/forum-selective-relay.md#desktop-relay-controls)
+add no startup scan, idle timer or supplier log. Each open local projection
+keeps one in-flight read and one pending refresh, including after a timeout.
+Closing management releases its subscription. Page through pins and consent
+separately with 32 rows and one lookahead. A manual pull spends one turn.
+One trim removes at most 32 unpinned third-party live bodies, preserving
+authored rows, holds and terminal evidence. Keep one selection receipt
+per account and device. The [storage tests](../crates/mesh-talk-core/src/node/forum_store/discussion/selective/tests/management.rs)
+check rollback, restart and independent retention. The [reader tests](../frontend/src/features/chat/nearby/DiscussionPanel.test.ts)
+check read coalescing, closure, local management and explicit continuation.
+Measure SQL work on heavily pinned profiles, native keyboard navigation,
+active latency and return to idle on release hardware before rollout.
+
+Budget the inventory itself on both endpoints. Test a large catalog,
+a single change, a reader with no comparison state and a popular object
+offered by many peers. Preserve room for useful work after the inventory
+and check retained rows when restarting an interrupted exchange.
+
+The [isolated scale fixtures](../tools/forum-prototype/README.md#selective-relay-at-scale)
+use release builds, signed comments and disposable SQLite databases with
+WAL and full synchronization. These reference sizes come from one Apple M2
+run on macOS 15.4.1. File sizes include the profile, post and grant after
+checkpoint. The WAL column gives the largest sampled carrier WAL length
+during seeding. Traffic covers encoded application frames in both directions.
+
+| Selected comments | Body | Carrier MiB | WAL MiB | Reader MiB | Initial MiB | Turns | Add one, bytes |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 256 B | 0.57 | 3.65 | 0.55 | 0.53 | 3 | 9,217 |
+| 10,000 | 256 B | 5.68 | 4.31 | 5.42 | 4.94 | 23 | 10,305 |
+| 10,000 | 4 KiB | 44.77 | 4.31 | 44.66 | 41.58 | 184 | 14,337 |
+| 100,000 | 256 B | 56.48 | 4.42 | 54.06 | 49.03 | 224 | 20,801 |
+
+At 100,000 comments a new selection compared 365 IDs and fetched one body.
+A deletion transferred 31,184 bytes including one proof. Reopening the reader
+cost 3,244,698 bytes for reconciliation without a body fetch. A warm pull
+with unchanged roots used one 158-byte summary and zero row mutations in
+each of 100 trials. An unrelated cache write still caused a full source
+index rebuild despite unchanged network traffic.
+
+In the separate one-comment workload, 1,000 suppliers sent 135,320 bytes
+in total with flat offers and 8,589,320 with fixed partition summaries.
+Each reader stored exactly one comment. Retain the small-offer comparison
+when evaluating larger catalogs. The experiment excludes production
+encryption, media, authentication, physical network latency, actual disk
+exhaustion and service fairness. Journal samples cannot establish peak
+storage. No background worker runs between explicit pulls.
+
+#### Adaptive relay inventories
+
+The [third-stage experiment](../tools/forum-prototype/README.md#restart-and-adaptive-partitions)
+compares the fixed and adaptive exchanges on the same 100,000-comment
+profiles. With one known deletion, the fixed exchange used 3,244,698
+application bytes and 14 turns to recheck a reopened reader. The adaptive
+exchange used one 158-byte summary, zero object lookups and zero row
+mutations. It checked both endpoints again after reopening. A private
+cache fill caused the fixed source to reindex 100,000 offers. The adaptive
+source reindexed zero after the fill, private save and eviction. A new
+selection before a restart still compared 365 IDs and delivered one body.
+
+The source file grew by 24 KiB after installing the optional schema and
+building the first index. Each slot carries 16 KiB of hashes plus metadata.
+The reader remembers one supplier. A different supplier, loss of evidence
+or a damaged receipt can trigger a new inventory. Include these costs and
+the local summary reads when sizing a larger cache.
+
+With 961 signed comments in a single top-level range, the adaptive path
+compared 961 IDs and sent one additional body. The largest leaf carried 75
+IDs. At 1,000 comments it carried 80. A subsequent deletion and contraction
+to 960 offers preserved the proof and independently retained bodies. Keep
+the 32 KiB frame and 256 KiB turn limits during subdivision. Splitting
+bounds a leaf, while a changed top-level prefix can still require a full
+walk of its descendants. The experiment assumes a single profile writer.
+It does not measure competing databases, process crashes, filesystem
+corruption, sustained background scheduling or physical network latency.
+
+#### Multiple relay sources
+
+The [fourth experiment](../tools/forum-prototype/README.md#multiple-suppliers-and-small-catalogs)
+uses separate SQLite files on an Apple M2 with macOS 15.4.1. The release
+fixtures count serialized application bytes in both directions. One
+explicit visit does the work. Opening a profile or returning to idle
+starts no timer, background scan or network task.
+
+For 1,000 independent suppliers of the same signed comment, flat offers
+used 135,320 bytes, the third stage used 8,625,320 and the fourth used
+107,320. All three fetched one body. After the first supplier the third
+stage changed 999 reader rows and the fourth changed zero. The fourth
+reader file stayed at 45,056 bytes after checkpoint. Only the most recent
+32 direct supplier and scope observations can contribute to availability.
+All expired after 60 simulated seconds.
+
+Each of 40 catalogs contained 256 common comments and one distinct extra
+comment. The first sweep transferred 296 bodies. On reopening, the fourth
+reader matched 32 sets and checked 12 IDs across the remaining eight.
+It received no bodies. A separate reader with all the same content used
+the third-stage single-supplier comparison for the baseline.
+
+| Repeated sweep | Application bytes | IDs | Reader row changes |
+| --- | ---: | ---: | ---: |
+| Third stage | 1,576,660 | 10,280 | 40 |
+| Fourth stage | 73,224 | 12 | 0 |
+
+Keep up to 32 completed set keys per fixture profile, including at most
+four detailed comparisons with 65,600 bytes of total encoded vectors.
+This excludes table and index overhead, the sender index, journals and
+content. The 32 short lists can retain up to 7,936 offers in memory,
+separate from direct observations. A full cache can keep comparing
+uncached sets until one contributes new content. Losing a single local
+comment invalidates all durable reader comparisons in this fixture.
+
+The size sweep uses readers that already hold all bodies. Cold means no
+matching inventory, and warm means a second visit to the same set.
+
+| Live offers | Flat bytes | Third stage cold | Fourth stage cold | Fourth stage warm |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 135 | 8,625 | 107 | 107 |
+| 4 | 234 | 9,141 | 206 | 206 |
+| 5 | 275 | 9,313 | 367 | 100 |
+| 16 | 654 | 11,205 | 730 | 100 |
+| 64 | 2,334 | 18,901 | 2,314 | 100 |
+| 248 | 8,774 | 38,649 | 8,386 | 100 |
+| 249 | 8,815 | 38,681 | 8,453 | 134 |
+| 960 | 33,694 | 74,173 | 31,916 | 134 |
+| 961 | 33,735 | 74,345 | 39,401 | 134 |
+| 1,024 | 35,934 | 76,501 | 41,417 | 134 |
+
+At five offers the digest adds a round trip and 92 bytes over a flat
+first visit. At 248 offers a warm digest still requires listing 248 rows
+on the sender and rechecking membership and direct availability on the
+reader. Packing complete prefixes limits repeated requests beyond 960
+offers. The live hash vector still makes 961 and 1,024 cold offers more
+expensive than flat lists. The experiment retains the 32 KiB frame and
+256 KiB turn limits. Large mixed catalogs still walk proof and live
+prefixes separately.
+
+With 10,000 signed 256-byte comments, initial delivery took 5,147,147
+bytes in 23 turns. An independent supplier of the same set needed 134
+bytes and still indexed its own 10,000 offers on first use. Adding one
+offer compared 33 IDs and transferred 10,189 bytes including one body.
+Explicitly checking one live ID on a matching catalog raised the total
+to 266 bytes. The tests exclude authentication, transport overhead,
+real network latency, concurrent writers and production encryption.
+Choose production cutoffs only after measuring the mix of first visits,
+repeat visits, churn and local database work.
+
+#### Relay propagation under churn
+
+The [dynamic relay experiment](../tools/forum-prototype/README.md#propagation-across-changing-contacts)
+uses 80 new readers per trace and one initial carrier. The post author
+and comment author are offline. The initial carrier leaves after round
+10 unless stated otherwise. Each device has at most one contact per
+round. Opening a profile does no synchronization. With no contacts the
+harness emits no frames, schedules no work and writes no business rows.
+An active contact runs two directed pulls, each with at most one post
+and one comment. This fixture caps the pair at 14 frames and 256 KiB
+in total with the existing 32 KiB frame limit. All profiles and recorded
+arrivals are disposable. There is no network-wide copy ledger.
+
+Each line below combines the same eight contact traces. Counts are
+first committed receipts out of 640 reader opportunities. Volunteers
+are selected independently for each object. A reader can only act on
+a choice after receiving that object. T90 is the first round in which
+at least 72 of 80 readers have received the comment. The table counts
+traces that met this threshold within 60 rounds.
+
+| Post / comment volunteers | Posts by 60 | Comments by 10 | By 30 | By 60 | T90 reached | Application bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0% / 0% | 73 | 73 | 73 | 73 | 0/8 | 1,462,107 |
+| 10% / 10% | 335 | 78 | 98 | 160 | 0/8 | 1,898,307 |
+| 25% / 25% | 624 | 94 | 288 | 573 | 7/8 | 3,046,207 |
+| 50% / 50% | 640 | 148 | 591 | 640 | 8/8 | 3,781,238 |
+| 100% / 100% | 640 | 491 | 635 | 640 | 8/8 | 4,785,478 |
+| 100% / 0% | 640 | 73 | 73 | 73 | 0/8 | 3,954,235 |
+| 0% / 100% | 73 | 73 | 73 | 73 | 0/8 | 1,470,885 |
+
+The sweep used 11,094 contacts per line, including empty inventories.
+At 25% the final comment reach ranged from 39 to 79 readers per trace.
+At 50% the median round to reach 90% was 28. At 100% it was 15.
+Keeping the initial carrier through round 60 at 10% produced 462
+comment receipts across 11,488 contacts. This changes the number of
+meetings as well as the lifetime of the first copy.
+
+Keeping the post volunteers fixed and having those same people select
+the comment changed final comment reach from 160 to 335 receipts at
+10% and from 573 to 624 at 25%. The 10% case still ranged from 8 to
+69 per trace. These controls change which devices can carry a complete
+discussion. Each selection remains explicit. A comment can also travel
+separately once a reader has the grant.
+
+At 50% with injected frame cutoffs, 997 contacts ended early and 639
+readers received the comment. Replaying one of these traces on loopback
+TCP matched the in-memory run for all arrival rounds, hop counts and
+traffic. Its 1,363 contacts included 126 interruptions, 6,059 delivered
+frames and 443,079 application bytes. Each reader received each body
+once. The harness counts delivered application bytes in both directions,
+excluding framing, discovery, connection setup and failed frame attempts.
+
+In the two-group trace, no object reached the second group without
+a meeting or when the traveler kept both objects private. With a
+post-only traveler, 36 of 40 readers received the post and none
+received the comment. With both selections, 36 received both.
+
+These are deterministic workloads with small signed objects, serialized
+contacts and simulated availability. A cutoff is injected at a frame
+boundary. The tests do not establish a production relay percentage,
+physical network latency, packet-loss tolerance, actual reading,
+concurrent peer capacity or a global replica count.
+
+#### Relay survival and storage pressure
+
+The [sixth-stage fixtures](../tools/forum-prototype/README.md#replica-survival-and-loss)
+replay eight contact traces. The original authors remain offline. The
+initial carrier leaves after 24 rounds. Every period begins with local
+retention changes followed by 12 contact rounds and one fresh reader.
+The fixtures use separate SQLite files and encoded application frames.
+The existing per-contact limits still apply. Replacing a profile closes
+its database and removes its files. No background activity survives a
+contact. Inventory scans and the list of participants belong only to
+the test observer.
+
+Each cell under a period counts traces with at least one eligible source
+of each object after that period's retention changes. Sources can be
+different and temporarily offline. The next two columns count fresh
+readers that actually obtained both signed bodies. The last column counts
+traces where the participants still held both bodies in any combination
+of public, private and cached copies at the end.
+
+| Scenario | Period 1 | 5 | 10 | 15 | 20 | Fresh receipts / 160 | Final receipts / 8 | Retained / 8 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| No further changes | 8 | 8 | 8 | 8 | 8 | 160 | 8 | 8 |
+| Clear caches | 8 | 8 | 8 | 8 | 8 | 160 | 8 | 8 |
+| Stop relay | 8 | 8 | 8 | 5 | 3 | 81 | 0 | 8 |
+| Uninstall | 8 | 8 | 7 | 4 | 3 | 83 | 1 | 3 |
+| Stop and uninstall | 8 | 8 | 2 | 0 | 0 | 34 | 0 | 3 |
+| Both with new volunteers | 8 | 8 | 8 | 8 | 6 | 119 | 4 | 8 |
+
+Except for the first row, clear unpinned caches each period. Where
+enabled, uninstall each device with probability 1/8 and stop serving
+each remaining offered object with probability 1/8. Replacements
+start empty. Only the last scenario gives each replacement a 1/2
+chance per object of selecting it upon receipt.
+
+In the combined case without new volunteers, the first loss of public
+coverage occurred between periods 7 and 12 with a median of 9. Only
+one trace ended with neither body on any participant. With volunteers,
+two traces lost coverage in period 17 and six still had coverage at
+the end. These six lifetimes are right-censored. No round has an
+assumed duration in days. The workload gives no real-world loss rate.
+
+After the initial carrier left, the unchanged control transferred 362
+bodies and 4,874,746 application bytes. Clearing caches alone increased
+that to 3,703 bodies and 6,079,946 bytes. Counts include the repeated
+pulls of readers participating in the trace. They exclude connection
+setup and transport framing. An inactive device does no polling.
+
+**Four free pins per device.** Each trial has 64 comments and 16 devices
+with four free pins each. Eight trials give 512 comment opportunities
+and 512 pin slots. All four policies start with 2,162,428 application bytes of
+identical input traffic. After the original suppliers go offline,
+fresh readers fetch the following distinct comments. The first three
+columns group results by the number of original suppliers. The last
+column repeats retrieval after removing half the saving devices.
+
+| Suggestion order | 12 sources / 64 | 4 sources / 192 | 1 source / 256 | Total / 512 | Eight devices / 512 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Arrival | 24 | 75 | 59 | 158 | 118 |
+| Shuffled per device | 43 | 169 | 125 | 337 | 214 |
+| Fewest observed sources | 0 | 113 | 200 | 313 | 198 |
+| Two by scarcity, two shuffled | 34 | 162 | 147 | 343 | 216 |
+
+Prioritizing scarce items in every slot lost all items originally
+offered by every supplier when those suppliers left together. The
+mixed order improved total recovery by six comments over shuffling
+in this sample. It recovered fewer widely offered comments. This
+small difference does not establish a universally optimal split.
+The pin limit covers equal-size signed objects, with room to read
+the full input. It does not model variable attachments, a byte quota,
+filesystem exhaustion, secure erasure or a complete network census.
+
+#### Discussion capacity reference
+
+The [P5 workload](requirements/forum-discussion-requirements.md#p5-release-limits)
+on an Apple M2 with macOS 15.4.1 used the test KDF and unoptimized core
+(`opt-level=0`, `debug=0`) with unrelated builds running. Each fresh
+encrypted profile received 100,000 distinct signed votes. The per-discussion
+limit bound the concentrated case and the local account limit bound the
+distributed case. Both include reversal reserves. Use these observations
+for sizing this workload only.
+
+| Measurement | One post | 64 posts |
+| --- | ---: | ---: |
+| Admitted / refused | 13,502 / 86,498 | 26,926 / 73,074 |
+| All attempts including signing (s) | 185.9 | 315.9 |
+| Main / WAL / simultaneous peak (MiB) | 24.55 / 1.21 / 25.76 | 46.30 / 1.21 / 47.51 |
+| Profile reopen / first local page (ms) | 173 / 4.7 | 237 / 5.7 |
+| Unchanged actor windows / sweep (ms) | 422 / 2,352 | 896 / 4,424 |
+| One missing cancellation (ms) | 133.6 | 3.0 |
+| DM enqueue P95 before / during (ms) | 59 / 118 | 236 / 158 |
+| DM receipt P50 / P95 / P99 before (ms) | 503 / 928 / 1,127 | 883 / 1,261 / 1,475 |
+| DM receipt P50 / P95 / P99 during (ms) | 584 / 1,072 / 1,135 | 621 / 1,642 / 3,025 |
+
+Each chat phase verified 64 message bodies. Host contention varied even
+between baselines. Repeat on an isolated release host before attributing
+latency differences to discussion work. Reopening retained OS caches.
+Both layouts retained 1,024 checkpoints, committed zero writes during
+the unchanged sweep and fetched one cancellation from two offered IDs.
+The separate two-peer loopback caught up 22 records in 12 turns (13,225
+bytes, 194 ms), including the quiet vote on turn two. Unchanged and
+one-record refreshes took two turns each (746 and 1,146 bytes). The
+3.2-second idle interval had no extra turns or receiver commits. On a
+48 MiB HFS+ image, ENOSPC preserved seven prior votes across reopen and
+the failed page added one vote on retry.
 
 ### Causal order work under contention
 

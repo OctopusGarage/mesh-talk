@@ -6,9 +6,22 @@ interaction, explicit linked-device pulls and [direct exchange](../../crates/mes
 between ordinary participants, including [opt-in forwarding](#p3-indirect-exchange).
 The [protocol](../../crates/mesh-talk-protocol/src/forum/discussion.rs)
 and [participant store](../../crates/mesh-talk-core/src/node/forum_store/discussion/mod.rs)
-own the P0 through P3 rules. The [standalone prototype](../../tools/forum-prototype/README.md)
-remains independent. Desktop controls, physical-network qualification
-and release load tests remain future work.
+own the P0 through P3 rules. The [desktop reader](#p4-desktop-discussions)
+exposes opt-in controls and bounded local views. The [standalone prototype](../../tools/forum-prototype/README.md)
+remains independent. The [P5 rehearsal](#p5-release-limits) exercises the
+participant storage limits and native queue. Physical-network and
+release-build qualification remain separate gates.
+
+**Selective relay.** The [post path](../architecture/communication-channels.md#optional-redistribution)
+now binds a reader's choice to one signed revision. The
+[native R2 path](../architecture/forum-selective-relay.md#native-selective-discussions)
+stores a choice for an individual comment or reply. The
+[R3 direct exchange](../architecture/forum-selective-relay.md#direct-selective-exchange)
+can retrieve a selected reply from a different device than the one serving
+the post. [R4](../architecture/forum-selective-relay.md#desktop-relay-controls)
+uses selective discussion on development desktops. The P0–P5 vote and
+whole-discussion rules below document the earlier implementation and its
+compatibility tests. They confer no authority on the new path.
 
 ## What a participant can expect
 
@@ -294,6 +307,53 @@ to a matching offer after the author disappears. V3 confirms a closure
 only after committing it. With no eligible encounter or matching offer
 there is no delivery guarantee.
 
+## P4 desktop discussions
+
+The [post editor and reader](../../frontend/src/features/chat/nearby/NearbyContents.tsx)
+offer a new post an optional signed grant for plain-text comments and replies.
+It starts unchecked and defaults to LAN transfers when selected. The grant
+does not enable sharing, participation or redistribution of the post.
+The scope is fixed at publication. An edit cannot open an old post.
+
+Opening a post reads the local profile. For an unjoined remote post, show
+the disclosure before requesting its grant from the known source. An
+unavailable source leaves the post readable and the request retryable.
+The [panel](../../frontend/src/features/chat/nearby/DiscussionPanel.tsx)
+exposes independent device choices for public participation, advertising,
+private retention and relaying individual comments. Offer the exact post
+as an unchecked additional choice only after showing its revision, byte
+cost and grant disclosure. Require an atomic commit and separate Stop
+controls. A manual fetch asks only one chosen device for one turn.
+Sync requests enqueue reconciliation subject to existing
+eligibility and work limits. A request cannot confirm peer delivery.
+
+The [desktop command](../../src-tauri/src/chat_commands/nearby/discussion.rs)
+binds the runtime owner, unlocked forum view and verified author key plus
+post ID. Reject vote requests and never present an endorsement count.
+Bind each retention change to the reviewed generation and prior choice.
+Reuse the intent on an
+exact retry after a lost response. Keep the unsent comment in the open
+reader until commit. Switching posts discards that transient input.
+Only the signing account may delete its comment. Confirm this separately
+from withdrawing a post.
+
+Read up to 32 comments ordered by record ID, with one lookahead. A cursor
+advances across the scanned window even if all its actors are hidden.
+Resolve at most one same-grant parent per reply and show at most 120
+characters of its verified text. A missing or locally hidden parent leaves
+a neutral placeholder. A verified deletion replaces both body and preview
+while retaining independent replies. If a reply target disappears, require
+explicit cancellation before posting the draft as a top-level comment.
+
+Rebuild the current page after a committed change. Clear prior contents
+on a local privacy change and ignore results superseded in flight. On
+withdrawal or conflict hide all interaction content and controls. Keep
+local Stop available from management after closure, blocking and cache
+clearing. A private save never enables an offer.
+The [reader tests](../../frontend/src/features/chat/nearby/DiscussionPanel.test.ts)
+exercise these transitions. The [loopback test](../../crates/mesh-talk-core/src/node/forum/tests/discussions/exchange.rs)
+rejoins the author last, then races a read against withdrawal.
+
 ## Capacity and what the reader sees
 
 Keep signed evidence while accepting older records it can suppress.
@@ -352,6 +412,61 @@ starve another. Do not replay the entire graph on startup, per click or
 per incoming record. Update only affected heads and projections. An
 unchanged exchange must settle with no new business writes or idle polling.
 
+## P5 release limits
+
+Run `./scripts/forum-discussion-rehearsal.sh scale` on a development host.
+Pass Cargo build options after the mode, for example `--release` for an
+optimized comparison. Record the build, platform, concurrent workloads,
+sample counts and per-phase output. Keep the raw output outside the repository.
+This opt-in run includes three independent boundaries.
+
+1. The [encrypted profile workload](../../crates/mesh-talk-core/src/node/forum_store/discussion/tests/exchange/limits/scale.rs)
+   issues one signed positive vote per distinct actor and device. Use the
+   same 100,000 actors for one post and for 64 posts in round-robin order,
+   with a fresh participant profile per layout. Each actor supplies its own
+   page. Exercise the inbound page transaction under the normal quotas.
+   Count refusals separately from admissions. An unexpected error fails the
+   run. Check the projection before and after reopening and the bound on
+   progress entries. Sample main and WAL file lengths after each attempt.
+   Record the maximum simultaneous sum separately from individual peaks.
+   Time durable account enqueue and end-to-end receipt separately before
+   and during load. Run both peers' inbound and delivery workers over
+   loopback, refreshing the synthetic routes before each send. Enqueue once,
+   include any delivery retry in elapsed time and verify the exact received
+   body. Count samples over 20 seconds. Fail at the control deadline.
+   Progress notifications can coalesce, so report actual sample counts.
+2. After reopening, time the first local projection and scan all admitted
+   actor tips as an unchanged carrier without checkpoints. Require zero
+   write commits. Then reconcile a single missing cancellation against the
+   first actor, including fallback to an ID page after cursor eviction.
+   Verify one requested record and the exact decrement. This exercises
+   the full admission path and local comparison cost. It does not model
+   100,000 simultaneous network connections.
+3. The [native queue test](../../crates/mesh-talk-core/src/node/forum/tests/discussions/exchange/carrier/load.rs)
+   uses authenticated loopback peers. Place 21 comments on the first grant
+   and one vote on the next. Require the vote on the second turn, before
+   finishing the first stream. Report catch-up, unchanged and one-missing
+   turns, bytes and elapsed time. After draining, keep the worker and peer
+   live past the maximum retry delay and require no more turns or receiver
+   commits. This is a bounded observation of return to idle.
+
+The [storage failure regression](../../crates/mesh-talk-core/src/node/forum_store/discussion/tests/exchange/limits.rs)
+limits page growth on a temporary encrypted database. On macOS run
+`./scripts/forum-discussion-rehearsal.sh disk-full` separately to fill an
+isolated 48 MiB image until a file write returns ENOSPC. The test requires
+the SQLite full error, no commit notification, and an unchanged count and
+missing checkpoint after reopening. Free space, retry the same page and
+check that replay cannot count it twice. Never run this experiment against
+a user profile or shared volume.
+
+Keep [mixed-load qualification](../performance-requirements.md#local-storage-under-mixed-load)
+separate. Reopening a profile does not flush operating system caches.
+File length samples exclude filesystem allocation overhead, write peaks
+between observations and unrelated profile files. Large-scale network
+catch-up, UI responsiveness and sustained behavior across physical hosts
+require their own measurements. A quota refusal cannot count toward
+100,000 retained votes.
+
 ## What can be discarded
 
 | Candidate | Decision and reason |
@@ -362,6 +477,74 @@ unchanged exchange must settle with no new business writes or idle polling.
 | Version vectors | Defer. Reusing a writer after rollback can falsely dominate a cancellation. Fresh writers per active reopen accumulate coordinates. |
 | Signed cancellation resolutions | Experimental alternative semantics. They can reproduce votes on complete honest inputs while retaining evidence per resolved cancellation. They cannot reconstruct the original graph. |
 | Expiring votes or explicit resets | Defer. Time expiry loses long-offline votes. A reset can override unseen cancellations on another device. Never trigger either as garbage collection. |
+
+## Selective relay prototype
+
+The [isolated Rust experiment](../../tools/forum-prototype/README.md#selective-relay)
+evaluates a different distribution policy for posts, comments and replies.
+It leaves production V2 and V3 behavior unchanged. Each device chooses
+specific signed objects to save and serve. Stopping relay keeps a private
+copy. A new post revision needs fresh consent. Reading, saving, receiving a
+reply or holding a discussion grant never selects other people's content.
+No public reaction or per-user relay history is created.
+
+Match the discussion grant before listing comments. A reader can obtain
+the post and grant from one device and a reply from another while both
+authors are offline. Reconcile the current authorized IDs, including
+terminal evidence, independently of author sequence numbers. Recheck
+authority at release and admission. Expire local observations of direct
+sources independently of the saved objects.
+
+Commit proofs replacing retained comments before spending capacity on
+unseen targets or live content. Never mark a failed or partial exchange
+complete. Keep proofs available to eligible peers even with an empty live
+catalog. A missing offer alone cannot revoke a copy.
+
+The [scale experiment](../../tools/forum-prototype/README.md#selective-relay-at-scale)
+tests large selected sets and many independent sources of one comment.
+Measure the cost of the inventory itself, including the first visit after a
+reader restart. Check that the request and its reply fit before advancing
+the turn. Use the [sizing reference](../performance-requirements.md#selective-relay-sizing)
+when comparing small catalogs and partitioned inventories.
+
+The [adaptive prototype](../../tools/forum-prototype/README.md#restart-and-adaptive-partitions)
+tests restart, private cache changes and overfull ranges. Its saved comparison
+is valid only for its bound endpoints, topic, grant, format and retained
+evidence. It grants no publication rights. Failures must leave enough
+information to retry. Verify both a split and a later merge, including
+control proofs and independent copies held by other readers.
+
+The [fourth experiment](../../tools/forum-prototype/README.md#multiple-suppliers-and-small-catalogs)
+separates evidence of locally retained content from the current supplier's
+authority. Reuse only complete matching sets or verified prefixes bound to
+the reader, grant, topic and format. Recheck short lists against local rows.
+Require fresh direct evidence for any availability observation. Exercise
+source rotation beyond the cache limit, duplicate and overlapping catalogs,
+both sides of each size transition and repair after local eviction. Keep
+the [measured limits](../performance-requirements.md#multiple-relay-sources)
+specific to the experiment.
+
+The [dynamic experiment](../../tools/forum-prototype/README.md#propagation-across-changing-contacts)
+starts with both authors offline and one selected copy of each object.
+Count an arrival only after the destination confirms the committed body.
+A fresh device must obtain the post and grant before accepting a comment.
+Any later relay needs a separate local choice for that object. A failed
+contact can leave a committed post and a missing comment. Retry against
+retained rows and never count a proof as an available body. Compare
+the same contact schedules with different consent, departure and
+interruption conditions. Keep [propagation measurements](../performance-requirements.md#relay-propagation-under-churn)
+separate from network-wide availability claims.
+
+The [survival experiment](../../tools/forum-prototype/README.md#replica-survival-and-loss)
+tracks the last eligible post and comment separately from cached or
+privately retained bodies. Test a fresh reader after the initial carrier
+leaves, after stopping relay and after losing devices. A repeated
+download cannot restore cancelled relay consent. A saved private body
+can return to the catalog through a new explicit choice. Confirm removal
+of the final body independently of grants, proofs and historical receipts.
+Compare [selection under storage pressure](../performance-requirements.md#relay-survival-and-storage-pressure)
+at equal pin limits. Do not evict existing pins or infer consent from
+the number of observed suppliers.
 
 ## Implementation boundaries and acceptance
 

@@ -4,7 +4,41 @@
     {
       "id": "forum-recovery-prototype",
       "paths": ["tools/forum-prototype/"],
-      "node": ["tools/forum-prototype/prototype.test.mjs"]
+      "node": ["tools/forum-prototype/prototype.test.mjs"],
+      "capability": {
+        "summary": "Exercise recovery, history retention and selective relay in an isolated Rust workspace.",
+        "guide": "docs/requirements/forum-discussion-requirements.md",
+        "invariants": [
+          {
+            "name": "Reconcile only currently authorized objects. Commit reserved deletion evidence before admitting new content.",
+            "reference": "docs/requirements/forum-discussion-requirements.md#selective-relay-prototype"
+          },
+          {
+            "name": "Bound inventory and object frames together. Resume interrupted turns using committed objects.",
+            "reference": "docs/performance-requirements.md#selective-relay-sizing"
+          },
+          {
+            "name": "Recheck authority after restart, invalidate public and private evidence independently and cover the full range after splitting.",
+            "reference": "docs/performance-requirements.md#adaptive-relay-inventories"
+          },
+          {
+            "name": "Bound short lists and completed sets across rotating suppliers. Verify every packed prefix and recheck the current supplier independently.",
+            "reference": "docs/performance-requirements.md#multiple-relay-sources"
+          },
+          {
+            "name": "Verify committed post and comment arrivals against contact order, grant availability and independent relay choices after the authors leave.",
+            "reference": "docs/performance-requirements.md#relay-propagation-under-churn"
+          },
+          {
+            "name": "Distinguish retained bodies, current offers and fresh retrieval. Preserve explicit relay choices through eviction, replacement and storage pressure.",
+            "reference": "docs/performance-requirements.md#relay-survival-and-storage-pressure"
+          },
+          {
+            "name": "Preserve the evidence needed to check replay and recovery independently.",
+            "reference": "docs/requirements/forum-discussion-requirements.md#what-can-be-discarded"
+          }
+        ]
+      }
     },
     {
       "id": "directory-gateway-provenance",

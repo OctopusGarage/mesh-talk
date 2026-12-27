@@ -164,10 +164,12 @@ impl ForumStore {
                     params![self.account, id, text],
                 )? != 0
             {
+                self.invalidate_discussion();
                 self.charge_record(db, op, text.len() as i64, 0)?;
             }
             return Ok(());
         }
+        self.invalidate_discussion();
         db.execute(
             "INSERT OR IGNORE INTO forum_actor(account,grant_id,actor)
                  VALUES(?1,?2,?3)",

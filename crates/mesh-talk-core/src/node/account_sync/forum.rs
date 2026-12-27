@@ -250,13 +250,15 @@ mod tests {
     use super::*;
     use tokio::net::TcpListener;
 
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn discussion_history_is_scoped_to_active_siblings_and_local_consent() {
+    async fn discussion_siblings() -> (
+        tempfile::TempDir,
+        Arc<Node>,
+        Arc<Node>,
+        TcpListener,
+        TcpListener,
+        PeerRecord,
+    ) {
         use crate::discovery::DiscoveryVisibility;
-        use crate::node::{
-            DiscussionChoices, DiscussionIntent,
-            discussion::{Audience, Policy},
-        };
         let (root, a, b) = sibling_nodes();
         let a_socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let b_socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -282,6 +284,99 @@ mod tests {
             .unwrap();
             n.set_forum_host_guard(|| true);
         }
+        (root, a, b, a_socket, b_socket, to_a)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn selective_history_requires_its_own_grant_and_never_copies_device_choices() {
+        use crate::node::{DiscussionIntent, discussion::Audience};
+        let (_root, a, b, a_socket, _b_socket, to_a) = discussion_siblings().await;
+        let server = tokio::spawn(a.clone().run_inbound_connections_for_test(a_socket));
+        a.nearby_set_sharing_if(true, |f| f()).await.unwrap();
+        let api = a.discussion_session().unwrap();
+        let post = api
+            .publish_selective([29; 16], "new", &[], false, Audience::Lan)
+            .unwrap();
+        let grant = api.selective_snapshot(post).unwrap().unwrap().grant;
+        api.set_selective_choices(&grant, true, true).unwrap();
+        let api = a.discussion_session().unwrap();
+        let id = api
+            .write_selective(
+                &grant,
+                [1; 16],
+                &DiscussionIntent::Comment {
+                    reply_to: None,
+                    text: "private history".into(),
+                },
+            )
+            .unwrap();
+        b.pull_forum_replica(&to_a).await.unwrap();
+        let reader = b.discussion_session().unwrap();
+        assert!(
+            reader
+                .pull_selective_history(&a.user_id(), post)
+                .await
+                .is_err()
+        );
+        reader.join_selective(&grant).unwrap();
+        assert!(reader.pull_history(&a.user_id(), post).await.is_err());
+        assert!(
+            !reader
+                .pull_selective_history(&a.user_id(), post)
+                .await
+                .unwrap()
+        );
+        assert!(
+            reader
+                .selective_item(&grant, id)
+                .unwrap()
+                .evidence
+                .deletion()
+                .is_none()
+        );
+        let view = reader.selective_snapshot(post).unwrap().unwrap();
+        assert!(!view.participate && !view.advertise);
+        let page = reader.selective_comment_page(&grant, None).unwrap();
+        assert_eq!(page.comments.len(), 1);
+        assert_eq!(page.comments[0].text.as_deref(), Some("private history"));
+        assert!(reader.selective_exports(&grant).unwrap().is_empty());
+        api.write_selective(&grant, [2; 16], &DiscussionIntent::Delete { target: id })
+            .unwrap();
+        a.set_device_sync_category(SyncCategory::History, false)
+            .unwrap();
+        assert!(
+            reader
+                .pull_selective_history(&a.user_id(), post)
+                .await
+                .is_err()
+        );
+        a.set_device_sync_category(SyncCategory::History, true)
+            .unwrap();
+        assert!(
+            !reader
+                .pull_selective_history(&a.user_id(), post)
+                .await
+                .unwrap()
+        );
+        assert!(
+            reader
+                .selective_item(&grant, id)
+                .unwrap()
+                .evidence
+                .deletion()
+                .is_some()
+        );
+        server.abort();
+        let _ = server.await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn discussion_history_is_scoped_to_active_siblings_and_local_consent() {
+        use crate::node::{
+            DiscussionChoices, DiscussionIntent,
+            discussion::{Audience, Policy},
+        };
+        let (_root, a, b, a_socket, _b_socket, to_a) = discussion_siblings().await;
         let server = tokio::spawn(a.clone().run_inbound_connections_for_test(a_socket));
         a.nearby_set_sharing_if(true, |f| f()).await.unwrap();
         let api = a.discussion_session().unwrap();

@@ -155,6 +155,29 @@ impl ForumStore {
             impl Fn() -> bool,
         ),
     ) -> Result<ForumSummary> {
+        self.publish_with_grant(
+            identity,
+            cert,
+            id,
+            body,
+            images,
+            (
+                markdown,
+                policy.map(discussion::Publication::Legacy),
+                allowed,
+            ),
+        )
+    }
+
+    pub(in crate::node) fn publish_with_grant(
+        &self,
+        identity: &DeviceIdentity,
+        cert: &DeviceCertificate,
+        id: [u8; 16],
+        body: &str,
+        images: &[Vec<u8>],
+        (markdown, policy, allowed): (bool, Option<discussion::Publication>, impl Fn() -> bool),
+    ) -> Result<ForumSummary> {
         self.check_signer(identity, cert)?;
         let s = signing::sign_content(identity, cert, id, 1, now_ms(), Some(body), markdown)?;
         self.write(|db| {
@@ -174,6 +197,9 @@ impl ForumStore {
                     "This post identifier already has a different or later revision.",
                 ));
             }
+            if self.post_key_reserved(db, id)? {
+                return Err(reject("Post identifier already reserved by a discussion"));
+            }
             if markdown {
                 self.install_replica_images_on(db, body, images)?;
             } else if !images.is_empty() {
@@ -181,10 +207,7 @@ impl ForumStore {
             }
             self.append_local(db, identity, &s, Some(body), Vec::new())?;
             if let Some(policy) = policy {
-                let grant =
-                    mesh_talk_protocol::forum::discussion::Grant::issue(identity, &s, policy)
-                        .ok_or(LogError::BadSignature)?;
-                self.install_grant(db, &grant, &s)?;
+                self.issue_publication(db, identity, &s, policy)?;
                 if !allowed() {
                     return Err(reject("Discussion session retired"));
                 }

@@ -1,5 +1,6 @@
 //! Independent V1 discussion capability. No change to either post protocol.
 pub mod exchange;
+pub mod selective;
 use super::ForumSummary;
 use crate::{account::DeviceCertificate, device::DeviceIdentity};
 use serde::{Deserialize, Serialize};
@@ -168,14 +169,26 @@ impl Record {
         nonce: [u8; 16],
         action: Action,
     ) -> Option<Self> {
-        if !action.permitted(grant.policy)
-            || !signer.verify_for_device(&identity.public().ed25519_pub)
-        {
+        if !action.permitted(grant.policy) {
+            return None;
+        }
+        Self::issue_bound(identity, signer, grant.post, grant.id(), nonce, action)
+    }
+
+    fn issue_bound(
+        identity: &DeviceIdentity,
+        signer: DeviceCertificate,
+        post: Post,
+        grant: Id,
+        nonce: [u8; 16],
+        action: Action,
+    ) -> Option<Self> {
+        if !signer.verify_for_device(&identity.public().ed25519_pub) {
             return None;
         }
         let mut record = Self {
-            post: grant.post,
-            grant: grant.id(),
+            post,
+            grant,
             signer,
             nonce,
             action,
@@ -185,9 +198,11 @@ impl Record {
         Some(record)
     }
     pub fn valid(&self, grant: &Grant) -> bool {
-        self.post == grant.post
-            && self.grant == grant.id()
-            && self.action.permitted(grant.policy)
+        self.action.permitted(grant.policy) && self.valid_bound(grant.post, grant.id())
+    }
+    fn valid_bound(&self, post: Post, grant: Id) -> bool {
+        self.post == post
+            && self.grant == grant
             && signed(&self.signer, &self.bytes(), &self.signature)
     }
     pub fn accepts_body(&self, body: Option<&str>) -> bool {

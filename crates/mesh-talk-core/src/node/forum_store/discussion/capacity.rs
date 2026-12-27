@@ -4,7 +4,7 @@ use super::*;
 // Keep headroom for a reversal even when a discussion reaches its local cap.
 const MIB: i64 = 1024 * 1024;
 pub(super) const REVERSAL: i64 = 1536;
-fn check(used: i64, reserve: i64, cap: i64, floor: i64, control: bool) -> Result<()> {
+pub(super) fn check(used: i64, reserve: i64, cap: i64, floor: i64, control: bool) -> Result<()> {
     if used < 0 || reserve < 0 || used + reserve.max(if control { 0 } else { floor }) > cap {
         return Err(reject("Discussion storage limit reached"));
     }

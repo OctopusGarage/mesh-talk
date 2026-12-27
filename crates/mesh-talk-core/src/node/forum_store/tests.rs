@@ -3,6 +3,8 @@ use crate::{identity::account::Account, node::Node};
 use std::path::Path;
 use tokio::sync::mpsc;
 
+mod relay;
+
 pub(super) fn open(root: &Path) -> Arc<Node> {
     Node::open_with_account(
         DeviceIdentity::from_secret_bytes([9; 32], [6; 32]),

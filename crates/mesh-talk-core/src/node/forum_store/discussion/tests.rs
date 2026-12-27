@@ -298,7 +298,12 @@ fn missing_edges_fail_closed_and_repair_only_their_actor() {
     assert_eq!(api.snapshot(g.post).unwrap().unwrap().known_likes, 1);
     merge(s, &tail, None).unwrap();
     merge(s, &foreign, None).unwrap();
-    let v = api.snapshot(g.post).unwrap().unwrap();
+    // With no privacy context the reader sees only its own account. The
+    // merge invariants below concern all actors in the materialized store.
+    let visible = api.snapshot(g.post).unwrap().unwrap();
+    assert_eq!((visible.known_likes, visible.unresolved), (0, 1));
+    assert!(visible.own_gap);
+    let v = s.discussion_snapshot(g.post).unwrap().unwrap();
     assert_eq!((v.known_likes, v.unresolved, v.my_vote), (1, 1, None));
     assert!(
         api.write(g.post, [3; 16], &vote(true, vec![first]))
@@ -306,7 +311,8 @@ fn missing_edges_fail_closed_and_repair_only_their_actor() {
     );
     merge(s, &fork, None).unwrap();
     merge(s, &tail, None).unwrap();
-    let v = api.snapshot(g.post).unwrap().unwrap();
+    let v = s.discussion_snapshot(g.post).unwrap().unwrap();
+    assert!(!v.own_gap);
     assert_eq!(
         (v.known_likes, v.unresolved, v.my_heads),
         (2, 0, vec![tail.id()])
@@ -341,11 +347,39 @@ fn missing_edges_fail_closed_and_repair_only_their_actor() {
     );
     merge(s, &fake, None).unwrap();
     merge(s, &again, None).unwrap();
-    let v = api.snapshot(g.post).unwrap().unwrap();
+    let v = s.discussion_snapshot(g.post).unwrap().unwrap();
     assert_eq!(
         (v.known_likes, v.unresolved, v.my_vote),
         (1, 0, Some(false))
     );
+}
+
+#[test]
+fn restricted_vote_count_marks_the_first_truncated_window() {
+    let root = tempfile::tempdir().unwrap();
+    let node = open(root.path());
+    let grant = create(&node, 1);
+    let store = &node.forum_store;
+    let mut view = store.discussion_snapshot(grant.post).unwrap().unwrap();
+    for (range, truncated) in [(0..256u16, false), (256..257, true)] {
+        store
+            .write(|db| {
+                for n in range {
+                    let mut actor = [0u8; 32];
+                    actor[..2].copy_from_slice(&n.to_be_bytes());
+                    db.execute(
+                        "INSERT INTO forum_actor(account,grant_id,actor,liked) VALUES(?1,?2,?3,1)",
+                        params![store.account, grant.id(), actor],
+                    )?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        store
+            .visible_votes(&mut view, |actor| actor[1] < 10)
+            .unwrap();
+        assert_eq!((view.known_likes, view.partial), (10, truncated));
+    }
 }
 
 #[test]
@@ -378,13 +412,29 @@ fn deletion_before_header_replay_and_independent_reply() {
         target: parent.id(),
     };
     let wrong = signed(&key, &account, &g, delete.clone());
+    let mut changes = s.discussion_views.subscribe();
     merge(s, &reply, Some("reply")).unwrap();
+    assert!(changes.has_changed().unwrap());
+    changes.borrow_and_update();
+    let early = s.discussion_comments(&g.id(), None).unwrap();
+    assert_eq!(early.comments[0].reply_to, Some(parent.id()));
+    assert!(early.comments[0].parent.is_none());
     merge(s, &signed(&n.identity, &n.account, &g, delete), None).unwrap();
+    changes.borrow_and_update();
     assert!(merge(s, &parent, Some("fake")).is_err());
+    assert!(!changes.has_changed().unwrap());
     merge(s, &parent, None).unwrap();
     assert!(merge(s, &wrong, None).is_err());
     merge(s, &parent, Some("original")).unwrap();
-    let view = s.discussion_comments(&g.id(), None).unwrap();
+    let view = s.discussion_comments(&g.id(), None).unwrap().comments;
+    let context = view
+        .iter()
+        .find(|row| row.id == reply.id())
+        .unwrap()
+        .parent
+        .as_ref()
+        .unwrap();
+    assert!(context.deleted && context.excerpt.is_none());
     assert_eq!(view.len(), 2);
     assert!(
         view.iter()
@@ -394,6 +444,73 @@ fn deletion_before_header_replay_and_independent_reply() {
         view.iter()
             .any(|v| v.reply_to == Some(parent.id()) && v.text.as_deref() == Some("reply"))
     );
+}
+
+#[test]
+fn comment_reply_and_deletion_converge_in_every_delivery_order() {
+    let root = tempfile::tempdir().unwrap();
+    let n = open(root.path());
+    let grant = create(&n, 1);
+    let store = &n.forum_store;
+    let other = DeviceIdentity::generate();
+    let account = Account::generate();
+    for order in [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ] {
+        let parent = signed(
+            &n.identity,
+            &n.account,
+            &grant,
+            Action::Comment {
+                reply_to: None,
+                digest: Sha256::digest(b"parent").into(),
+            },
+        );
+        let reply = signed(
+            &other,
+            &account,
+            &grant,
+            Action::Comment {
+                reply_to: Some(parent.id()),
+                digest: Sha256::digest(b"reply").into(),
+            },
+        );
+        let deletion = signed(
+            &n.identity,
+            &n.account,
+            &grant,
+            Action::Delete {
+                target: parent.id(),
+            },
+        );
+        let records = [
+            (&parent, Some("parent")),
+            (&reply, Some("reply")),
+            (&deletion, None),
+        ];
+        for index in order {
+            let (record, body) = records[index];
+            merge(store, record, body).unwrap();
+        }
+        let changes = store.discussion_views.subscribe();
+        merge(store, &parent, Some("parent")).unwrap();
+        assert!(!changes.has_changed().unwrap(), "replay after {order:?}");
+        let rows = store
+            .discussion_comments(&grant.id(), None)
+            .unwrap()
+            .comments;
+        let original = rows.iter().find(|row| row.id == parent.id()).unwrap();
+        assert!(original.deleted && original.text.is_none(), "{order:?}");
+        let child = rows.iter().find(|row| row.id == reply.id()).unwrap();
+        assert_eq!(child.text.as_deref(), Some("reply"), "{order:?}");
+        let context = child.parent.as_ref().unwrap();
+        assert!(context.deleted && context.excerpt.is_none(), "{order:?}");
+    }
 }
 
 #[test]
@@ -569,4 +686,45 @@ fn lock_cycle_retires_the_original_authority() {
     assert_eq!(new.snapshot(g.post).unwrap().unwrap().known_likes, 0);
     drop(changed);
     assert!(new.snapshot(g.post).is_err());
+}
+
+#[test]
+fn hidden_comment_window_keeps_its_continuation_and_rollback_is_silent() {
+    let root = tempfile::tempdir().unwrap();
+    let n = open(root.path());
+    let g = create(&n, 8);
+    let s = &n.forum_store;
+    let actor = Account::generate();
+    let key = DeviceIdentity::generate();
+    let op = || {
+        signed(
+            &key,
+            &actor,
+            &g,
+            Action::Comment {
+                reply_to: None,
+                digest: Sha256::digest(b"private").into(),
+            },
+        )
+    };
+    let api = n.discussion_session().unwrap();
+    let mut changes = api.subscribe_views();
+    let first = op();
+    let failed: Result<()> = s.write(|db| {
+        s.admit_record(db, &first, Some("private"), None)?;
+        Err(LogError::CorruptId)
+    });
+    assert!(failed.is_err());
+    assert!(!changes.has_changed().unwrap());
+    for _ in 0..=PAGE_SIZE {
+        merge(s, &op(), Some("private")).unwrap();
+    }
+    changes.borrow_and_update();
+    // The store fixture has no personal privacy context for foreign accounts.
+    let hidden = api.comment_page(g.post, None).unwrap();
+    assert!(hidden.comments.is_empty());
+    assert!(hidden.next.is_some());
+    let last = api.comment_page(g.post, hidden.next).unwrap();
+    assert!(last.comments.is_empty() && last.next.is_none());
+    assert!(!changes.has_changed().unwrap());
 }

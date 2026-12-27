@@ -1328,6 +1328,116 @@ mod tests {
     }
 
     #[test]
+    fn registered_discussion_binds_view_consent_and_exact_write_intents() {
+        use serde_json::json;
+        let fixture = Fixture::new();
+        let node = fixture.node.0.blocking_read().as_ref().unwrap().handle();
+        node.set_forum_host_guard(|| true);
+        let board = |open| {
+            fixture
+                .invoke(
+                    "nearby_board",
+                    json!({"owner":"alice","view":"forum","open":open}),
+                )
+                .unwrap()
+        };
+        board(true);
+        let id = "01".repeat(16);
+        let post = json!({"owner":"alice","view":"forum","id":id,"revision":0,"body":"Offline",
+            "discussion":"lan"});
+        fixture.invoke("nearby_write", post.clone()).unwrap();
+        fixture.invoke("nearby_write", post.clone()).unwrap();
+        let mut edit = post;
+        edit["revision"] = json!(1);
+        assert!(fixture.invoke("nearby_write", edit).is_err());
+        let summary = board(false)["posts"][0].clone();
+        let call = |owner: &str, view: &str, action: serde_json::Value| {
+            fixture.invoke("nearby_discussion",
+            json!({"owner":owner,"view":view,"authorKey":summary["author_key"],"id":id,"action":action}))
+        };
+        let read = || call("alice", "forum", json!({"kind":"read"})).unwrap();
+        assert_eq!(read()["status"], "active");
+        assert_eq!(read()["choices"]["participate"], false);
+        let vote = json!({"kind":"vote","intent":"02".repeat(16),"liked":true,"reviewed":[]});
+        assert!(call("alice", "forum", vote.clone()).is_err());
+        assert!(read().get("likes").is_none());
+        assert!(read().get("vote").is_none());
+        let choices = json!({"kind":"choices","generation":read()["generation"],"choices":{"participate":true,"advertise":false}});
+        assert!(call("bob", "forum", choices.clone()).is_err());
+        assert!(call("alice", "retired", choices.clone()).is_err());
+        call("alice", "forum", choices.clone()).unwrap();
+        assert!(call("alice", "forum", choices).is_err());
+        assert!(call("alice", "forum", vote).is_err());
+        assert_eq!(read()["choices"]["participate"], true);
+        assert!(read()["choices"].get("carry").is_none());
+        let manage = |view: &str, action: serde_json::Value| {
+            fixture.invoke(
+                "nearby_relays",
+                json!({"owner":"alice","view":view,"action":action}),
+            )
+        };
+        let list = json!({"kind":"list","controls":true});
+        assert!(manage("retired", list.clone()).is_err());
+        let controls = manage("forum", list.clone()).unwrap();
+        assert_eq!(controls["entries"][0]["grant"], read()["grant"]);
+        assert_eq!(board(false)["sharing"], false);
+        assert!(
+            call(
+                "alice",
+                "forum",
+                json!({"kind":"vote","intent":"03".repeat(16),"liked":false,"reviewed":[]})
+            )
+            .is_err()
+        );
+        let comment = json!({"kind":"comment","intent":"04".repeat(16),"text":"hello"});
+        let op = call("alice", "forum", comment.clone()).unwrap();
+        assert_eq!(call("alice", "forum", comment).unwrap(), op);
+        call(
+            "alice",
+            "forum",
+            json!({"kind":"comment","intent":"05".repeat(16),
+            "text":"reply","reply_to":op["id"]}),
+        )
+        .unwrap();
+        call(
+            "alice",
+            "forum",
+            json!({"kind":"delete","intent":"06".repeat(16),"target":op["id"]}),
+        )
+        .unwrap();
+        let page = read();
+        let rows = page["comments"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(
+            rows.iter()
+                .any(|r| r["deleted"] == true && r["text"].is_null())
+        );
+        assert!(rows.iter().any(|r| r["text"] == "reply"
+            && r["parent"]["deleted"] == true
+            && r["parent"]["excerpt"].is_null()));
+        fixture
+            .invoke(
+                "nearby_write",
+                json!({"owner":"alice","id":id,"revision":1,"body":null}),
+            )
+            .unwrap();
+        assert_eq!(read()["status"], "closed");
+        let controls = manage("forum", list.clone()).unwrap();
+        manage(
+            "forum",
+            json!({"kind":"stop","grant":controls["entries"][0]["grant"],
+            "generation":controls["generation"],"forget":false}),
+        )
+        .unwrap();
+        assert_eq!(manage("forum", list.clone()).unwrap()["entries"], json!([]));
+        fixture
+            .invoke("nearby_close", json!({"owner":"alice","view":"forum"}))
+            .unwrap();
+        assert!(manage("forum", list).is_err());
+        assert!(call("alice", "forum", json!({"kind":"read"})).is_err());
+    }
+
+    #[test]
     fn registered_nearby_posts_keep_local_edits_owner_scoped() {
         use serde_json::json;
         let fixture = Fixture::new();
@@ -1513,6 +1623,8 @@ mod tests {
                     crate::chat_commands::moment_write,
                     crate::chat_commands::moment_refresh,
                     crate::chat_commands::nearby_board,
+                    crate::chat_commands::nearby_discussion,
+                    crate::chat_commands::nearby_relays,
                     crate::chat_commands::nearby_personal,
                     crate::chat_commands::nearby_close,
                     crate::chat_commands::nearby_read,
