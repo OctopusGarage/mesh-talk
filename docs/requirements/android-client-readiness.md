@@ -320,7 +320,13 @@ the direct LAN path. Keep unsupported content intact and label it accurately.
   and verify one delivery. Repeat with an identity mismatch and require rejection.
   Change Wi-Fi and lock the phone while a query is queued. Require a new opt-in
   before a fresh public lookup and confirm the original address is gone.
-- **Office client.** Block direct peer traffic. Allow both peers to reach
+- **Office client.** Run `tests::offices::` and
+  `tests::linking::a_new_sibling_never_inherits` in the mobile adapter
+  and `trust::tests::` in the shared app and desktop. Test receipt with
+  a missing pin, an exact verified device and a second linked device.
+  Check a stale comparison, removal offline, damage and restart. Verify
+  that closing Nearby or changing networks ends the session grants.
+  Block direct peer traffic. Allow both peers to reach
   one authorized office with directory introductions disabled. Stop the
   known recipient, confirm encrypted custody, restart the office, then
   reconnect the recipient. Verify one copy and a separate recipient

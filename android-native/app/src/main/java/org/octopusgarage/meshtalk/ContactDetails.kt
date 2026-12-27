@@ -11,7 +11,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
-import uniffi.mesh_talk_mobile.ContactLabel
 import uniffi.mesh_talk_mobile.Person
 
 internal fun validAlias(value: String) =
@@ -21,7 +20,8 @@ internal fun validAlias(value: String) =
 @Composable
 internal fun ContactDetails(
     peer: Person,
-    save: suspend (String, ContactLabel, Boolean, String) -> Boolean,
+    phone: PhoneModel,
+    self: Boolean,
     close: () -> Unit,
 ) {
     // Keep the version that opened the sheet even if a sibling changes
@@ -33,6 +33,11 @@ internal fun ContactDetails(
     var saving by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     val stale = original == null || original != peer.label
+    var verifying by remember(peer.accountId) { mutableStateOf(false) }
+    if (verifying) {
+        VerifyContact(peer.accountId, phone) { verifying = false }
+        return
+    }
     AlertDialog(
         onDismissRequest = { if (!saving) close() },
         title = { Text(stringResource(R.string.view_account)) },
@@ -40,6 +45,9 @@ internal fun ContactDetails(
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(peer.originalName, style = MaterialTheme.typography.titleMedium)
                 SelectionContainer { Text(peer.accountId, fontFamily = FontFamily.Monospace) }
+                if (!self) OutlinedButton(enabled = !saving, onClick = { verifying = true }) {
+                    Text(stringResource(R.string.verify_contact))
+                }
                 if (original != null) {
                     OutlinedTextField(
                         value = input,
@@ -66,7 +74,7 @@ internal fun ContactDetails(
                     saving = true
                     actions.launch {
                         try {
-                            if (save(peer.accountId, original, pinned, input)) close() else failed = true
+                            if (phone.editContact(peer.accountId, original, pinned, input)) close() else failed = true
                         } finally { saving = false }
                     }
                 }) { Text(stringResource(R.string.save)) }

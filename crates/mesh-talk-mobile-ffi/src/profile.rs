@@ -32,8 +32,10 @@ pub(super) struct State {
     pub name: String,
     pub names: Arc<Mutex<NameDirectory>>,
     pub appearance: Option<super::appearance::AppearanceStore>,
+    pub trust: Option<super::trust::DeviceTrust>,
     pub node: Arc<Node>,
     pub lan: Option<ParticipantRuntime>,
+    pub offices: super::OfficePolicy,
     pub group_creation: std::sync::Weak<std::sync::atomic::AtomicBool>,
     pub transfer: std::sync::Weak<super::MobileTransfer>,
     visibility: Option<Arc<DiscoveryVisibility>>,
@@ -169,8 +171,8 @@ impl State {
             .map_err(profile)?
             .ok_or(MobileError::Profile)?;
         node.initialize_physical_lan_only(true);
-        node.set_post_office_permissions(false, false);
-        node.set_post_office_enabled(false);
+        let offices = super::OfficePolicy::default();
+        offices.apply(&node);
         node.set_network_assistance(NetworkAssistance {
             enabled: false,
             messages: false,
@@ -195,7 +197,9 @@ impl State {
             name,
             names: Arc::new(Mutex::new(names)),
             appearance: None,
+            trust: None,
             lan: None,
+            offices,
             group_creation: std::sync::Weak::new(),
             transfer: std::sync::Weak::new(),
             visibility: None,
@@ -209,6 +213,7 @@ impl State {
             flush_slots: Arc::new(tokio::sync::Semaphore::new(2)),
         };
         state.recover_switch()?;
+        state.load_device_trust();
         if state.login.is_none() && state.node.account_access_snapshot().is_some() {
             return Err(MobileError::Profile);
         }
@@ -227,6 +232,7 @@ impl State {
                 .is_some_and(ParticipantRuntime::discovery_available),
             invisible: self.node.privacy_snapshot().invisible,
             routed: self.lan.is_some() && !self.node.physical_lan_only(),
+            offices: self.offices,
         }
     }
 

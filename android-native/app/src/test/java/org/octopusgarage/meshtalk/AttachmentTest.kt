@@ -17,7 +17,7 @@ class AttachmentTest {
     @Test fun grantsAreBoundToBothIdentitiesAndTheSizeLimitIsInclusive() {
         val target = AttachmentTarget("a", "d", "peer", "Alice")
         fun identity(account: String, device: String) =
-            PhoneIdentity("Phone", null, account, device, false, false, false)
+            PhoneIdentity("Phone", null, account, device, false, false, false, noOfficeAccess())
         assertTrue(target.matches(identity("a", "d")))
         assertFalse(target.matches(identity("b", "d")))
         assertFalse(target.matches(identity("a", "other")))

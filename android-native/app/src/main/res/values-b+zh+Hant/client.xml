@@ -189,4 +189,25 @@
     <string name="routed_find">尋找裝置</string>
     <string name="routed_sent">已傳送查詢。通過驗證的裝置將顯示在「附近」。</string>
     <string name="routed_error">請檢查 IP 位址、可見性和網路連線。</string>
+    <string name="office_enable">使用郵局中繼節點</string>
+    <string name="office_send">透過郵局傳送</string>
+    <string name="office_receive">透過郵局接收</string>
+    <string name="office_discover">透過郵局探索跨網絡節點</string>
+    <string name="office_title">郵局節點</string>
+    <string name="office_active">已啟用郵局</string>
+    <string name="office_detail">僅本次連線有效。自建郵局可暫存加密訊息。自動收取私訊前，請在聯絡人詳情核對傳送裝置。透過郵局探索會分享公開上線資訊。</string>
+    <string name="office_nearby">最近探索到的郵局</string>
+    <string name="office_none">未發現郵局。</string>
+    <string name="office_error">請檢查網路後重新開啟此頁。</string>
+    <string name="office_held">郵局已暫存</string>
+    <string name="office_awaiting">郵局已暫存，等待收件人確認。</string>
+    <string name="verify_contact">核對聯絡人裝置</string>
+    <string name="verified_device">已核對的裝置</string>
+    <string name="verify_unavailable">無法核對此裝置，請重新開啟聯絡人詳情。</string>
+    <string name="verify_check">比對指紋</string>
+    <string name="verify_compare">請當面或透過其他可信管道比對完整裝置 ID。確認後，本機將改用此裝置自動補收私訊，取代先前核對的裝置。</string>
+    <string name="verify_matched">指紋一致</string>
+    <string name="verify_remove">移除驗證</string>
+    <string name="verify_remove_detail">停止從此裝置自動補收私訊。保留現有訊息。</string>
+    <string name="verify_offline">目前沒有可供比對的裝置。請讓雙方裝置重新上線後再試。</string>
 </resources>

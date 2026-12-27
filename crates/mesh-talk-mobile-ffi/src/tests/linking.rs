@@ -3,6 +3,51 @@ mod groups;
 mod personal;
 mod temporary;
 
+#[test]
+fn a_new_sibling_never_inherits_another_contact_device_verification() {
+    let one = tempfile::tempdir().unwrap();
+    let two = tempfile::tempdir().unwrap();
+    let receiver = tempfile::tempdir().unwrap();
+    let desktop = create(&one, "Desktop");
+    let source = visible(&desktop);
+    let code = desktop
+        .start_linking_with_sync("alice".into(), PASSWORD.into(), true)
+        .unwrap();
+    join(&attempt(&two, &source), &source, &code, true).unwrap();
+    let phone = sign_in(&two, "alice", PASSWORD).unwrap();
+    let account = desktop.identity().unwrap().account_id;
+    let first = desktop.identity().unwrap().device_id;
+    let second = phone.identity().unwrap().device_id;
+    let bob = create(&receiver, "Bob");
+    visible(&phone);
+    visible(&bob);
+    personal::observe(&bob, &desktop);
+    bob.change_verification(account.clone(), None, Some(first.clone()))
+        .unwrap();
+    personal::observe(&bob, &phone);
+    let both = bob.contact_verification(account.clone()).unwrap();
+    assert_eq!(both.verified.as_deref(), Some(first.as_str()));
+    assert!(both.devices.contains(&second));
+    assert!(
+        bob.change_verification(account.clone(), None, Some(second.clone()))
+            .is_err()
+    );
+    bob.change_verification(account.clone(), both.verified, Some(second.clone()))
+        .unwrap();
+    assert!(
+        bob.change_verification(account.clone(), Some(first), None)
+            .is_err()
+    );
+    bob.lock().unwrap();
+    desktop.lock().unwrap();
+    phone.lock().unwrap();
+    let offline = MobileSession::open(root(&receiver), PASSWORD.into(), None).unwrap();
+    let saved = offline.contact_verification(account).unwrap();
+    assert_eq!(saved.verified, Some(second));
+    assert!(saved.devices.is_empty());
+    offline.lock().unwrap();
+}
+
 use super::*;
 use mesh_talk_core::node::EnrollmentSource;
 use std::net::Ipv4Addr;

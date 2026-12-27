@@ -347,7 +347,8 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
                         }).let { me ->
                             // Never carry permission to advertise on routed interfaces
                             // across a Wi-Fi address or interface change.
-                            if (me.routed) owner.setRoutedDiscovery(false) else me
+                            val local = if (me.offices.enabled) owner.setOfficePolicy(noOfficeAccess()) else me
+                            if (local.routed) owner.setRoutedDiscovery(false) else local
                         }.also {
                             check(it.connected)
                             owner.rescan()
@@ -410,6 +411,23 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
 
     suspend fun setRoutedDiscovery(enabled: Boolean) = discoveryAction { owner ->
         owner.setRoutedDiscovery(enabled)
+    }
+
+    suspend fun setOfficePolicy(policy: OfficePolicy) = discoveryAction { owner ->
+        owner.setOfficePolicy(policy)
+    }
+
+    suspend fun availableOffices(): List<OfficeSummary>? {
+        val owner = session ?: return null
+        val revision = networkRevision
+        if (ui.network != NetworkState.Active) return null
+        return try {
+            withContext(io) { owner.availableOffices() }
+                .takeIf { owner === session && revision == networkRevision }
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            null
+        }
     }
 
     suspend fun findDevice(address: String) = discoveryAction { owner ->
@@ -499,6 +517,16 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun consumedMatch() { ui = ui.copy(openingMatch = null) }
+
+    suspend fun verification(account: String): ContactVerification? {
+        if (ui.peer?.accountId != account) return null
+        return messageAccess(false) { it.contactVerification(account) }
+    }
+
+    suspend fun verifyDevice(account: String, expected: String?, replacement: String?): Boolean {
+        if (ui.peer?.accountId != account) return false
+        return messageAccess(true) { it.changeVerification(account, expected, replacement) } != null
+    }
 
     suspend fun editContact(account: String, expected: ContactLabel, pinned: Boolean, alias: String): Boolean {
         val owner = session ?: return false

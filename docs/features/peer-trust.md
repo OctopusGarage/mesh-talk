@@ -70,6 +70,14 @@ Schemas 1–3 remain readable without inventing a creation timestamp.
 | Device changes        | This installation observed different certified devices for the account; multi-device use can be legitimate. |
 | Verified contact      | You explicitly compared the device safety number through an independent trusted channel.                    |
 
+Desktop and Android share [the native verification rules](../../crates/mesh-talk-app/src/trust.rs).
+Each installation keeps its own observations and one current manual grant
+per contact account. A new device on the same account needs its own
+comparison before replacing that grant. On the internal Android client,
+open contact details and select **Verify contact device**. Review the
+previous selection, compare a complete device ID and explicitly confirm
+the match. You can remove verification even when the device is offline.
+
 An account has one signed nickname, avatar and bio (personal signature) across its
 linked devices. Own-account rows use the signed profile. Other contacts retain
 their verified announced nickname; a stale legacy profile label must not replace it. Nickname edits preserve the bio, avatar and established creation metadata;

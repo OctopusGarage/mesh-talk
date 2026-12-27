@@ -344,6 +344,8 @@ class NativeProfileTest {
                 val me = phone.identity()
                 assertEquals(alias, me.loginName)
                 assertFalse(me.routed)
+                assertEquals(noOfficeAccess(), me.offices)
+                assertThrows(MobileException.Network::class.java) { phone.availableOffices() }
                 assertThrows(MobileException.Network::class.java) { phone.setRoutedDiscovery(true) }
                 assertThrows(MobileException.Network::class.java) { phone.findDevice("192.0.2.1") }
                 assertTrue(phone.deviceOverview().siblings.isEmpty())

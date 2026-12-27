@@ -189,4 +189,25 @@
     <string name="routed_find">Find device</string>
     <string name="routed_sent">Query sent. Look for the verified response in Nearby.</string>
     <string name="routed_error">Check the IP address, visibility and network connection.</string>
+    <string name="office_enable">Use post-office relays</string>
+    <string name="office_send">Send through post offices</string>
+    <string name="office_receive">Receive through post offices</string>
+    <string name="office_discover">Discover peers through a post office</string>
+    <string name="office_title">Post offices</string>
+    <string name="office_active">Post offices enabled</string>
+    <string name="office_detail">For this connection only. A user-run post office can hold encrypted mail. For automatic pickup, verify the sender’s device in contact details. Discovery shares your public presence with the office.</string>
+    <string name="office_nearby">Recently discovered offices</string>
+    <string name="office_none">No post offices found.</string>
+    <string name="office_error">Check the network and reopen this panel.</string>
+    <string name="office_held">At post office</string>
+    <string name="office_awaiting">Stored by a post office. Waiting for recipient confirmation.</string>
+    <string name="verify_contact">Verify contact device</string>
+    <string name="verified_device">Verified device</string>
+    <string name="verify_unavailable">Could not verify this device. Reopen contact details to check again.</string>
+    <string name="verify_check">Compare fingerprint</string>
+    <string name="verify_compare">Compare the entire device ID in person or through another trusted channel. Confirming replaces any previous device for automatic message recovery on this phone.</string>
+    <string name="verify_matched">Fingerprints match</string>
+    <string name="verify_remove">Remove verification</string>
+    <string name="verify_remove_detail">Stop automatic private message recovery from this device. Keep existing messages.</string>
+    <string name="verify_offline">No device is available for comparison. Reconnect both devices and try again.</string>
 </resources>

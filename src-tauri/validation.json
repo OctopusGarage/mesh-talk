@@ -1406,7 +1406,8 @@
         {
           "package": "mesh-talk",
           "filters": ["recovery::", "google_drive::command_tests::", "trust::"]
-        }
+        },
+        { "package": "mesh-talk-app", "filters": ["trust::tests::"] }
       ],
       "consumers": ["desktop-session"],
       "capability": {

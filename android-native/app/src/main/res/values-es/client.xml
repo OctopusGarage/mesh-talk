@@ -189,4 +189,25 @@
     <string name="routed_find">Buscar dispositivo</string>
     <string name="routed_sent">Consulta enviada. Comprueba la respuesta verificada en Cerca.</string>
     <string name="routed_error">Revisa la dirección IP, la visibilidad y la conexión.</string>
+    <string name="office_enable">Usar nodos de retransmisión</string>
+    <string name="office_send">Enviar mediante oficinas de correos</string>
+    <string name="office_receive">Recibir mediante oficinas de correos</string>
+    <string name="office_discover">Descubrir contactos mediante una oficina de correos</string>
+    <string name="office_title">Oficinas de correos</string>
+    <string name="office_active">Oficinas de correos activadas</string>
+    <string name="office_detail">Solo para esta conexión. Una oficina propia puede guardar mensajes cifrados. Verifica el dispositivo del remitente en su ficha para recuperar mensajes. La búsqueda comparte tu presencia pública con la oficina.</string>
+    <string name="office_nearby">Oficinas detectadas recientemente</string>
+    <string name="office_none">No se han encontrado oficinas.</string>
+    <string name="office_error">Revisa la red y vuelve a abrir el panel.</string>
+    <string name="office_held">En la oficina</string>
+    <string name="office_awaiting">La oficina guardó una copia. Falta la confirmación del destinatario.</string>
+    <string name="verify_contact">Verificar dispositivo del contacto</string>
+    <string name="verified_device">Dispositivo verificado</string>
+    <string name="verify_unavailable">No se pudo verificar. Vuelve a abrir la ficha del contacto.</string>
+    <string name="verify_check">Comparar huella</string>
+    <string name="verify_compare">Compara el ID completo en persona o por otro canal de confianza. Al confirmar, este dispositivo sustituye al anterior para la recuperación automática en este teléfono.</string>
+    <string name="verify_matched">Las huellas coinciden</string>
+    <string name="verify_remove">Quitar verificación</string>
+    <string name="verify_remove_detail">Dejar de recuperar mensajes privados automáticamente desde este dispositivo. Los mensajes existentes se conservan.</string>
+    <string name="verify_offline">No hay dispositivos para comparar. Conecta ambos y vuelve a intentarlo.</string>
 </resources>

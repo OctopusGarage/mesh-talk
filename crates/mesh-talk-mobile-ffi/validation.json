@@ -13,6 +13,10 @@
         "guide": "docs/architecture/android-client-design.md",
         "invariants": [
           {
+            "name": "Require independent office permissions and an exact manually verified sender device for automatic private recovery. Custody never confirms delivery.",
+            "reference": "docs/architecture/android-client-design.md#use-a-post-office"
+          },
+          {
             "name": "Keep discovery local by default. An explicit address request uses the active participant and visibility gate. A sent query cannot establish peer identity.",
             "reference": "docs/architecture/android-client-design.md#beyond-one-lan"
           },

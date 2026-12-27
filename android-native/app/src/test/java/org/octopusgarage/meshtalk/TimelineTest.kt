@@ -31,7 +31,7 @@ class TimelineTest {
     }
 
     private fun page(vararg ids: String) = MessageWindow(
-        ids.map { Message(null, it, "hello", false, 0uL, false, null, false, false, false, null, 0u, null) },
+        ids.map { Message(null, it, "hello", false, 0uL, false, null, false, false, false, null, 0u, null, false) },
         false, false, ids.isEmpty(), 0uL,
     )
 

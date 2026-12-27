@@ -194,7 +194,7 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
         ChatEditor(ui.composer, messages, ui.editable, !active && !notes, page.busy, sending, canSend,
             phone::jumpTo, phone::edit, phone::send, attach = { phone.files.open(peer.accountId, title) })
     }
-    if (detail) ContactDetails(peer, phone::editContact) { detail = false }
+    if (detail) ContactDetails(peer, phone, notes) { detail = false }
 }
 
 @Composable
@@ -290,7 +290,11 @@ internal fun MessageBubble(
     val mine = message.mine
     var showActions by remember { mutableStateOf(false) }
     val counts = if (reactions.complete) reactions.byMessage[message.id].orEmpty() else emptyList()
-    val status = if (message.confirmed) stringResource(R.string.delivered) else stringResource(R.string.awaiting)
+    val status = stringResource(when {
+        message.confirmed -> R.string.delivered
+        message.inCustody -> R.string.office_awaiting
+        else -> R.string.awaiting
+    })
     Box(Modifier.fillMaxWidth(), contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
         Surface(
             modifier = Modifier.widthIn(max = width * 0.78f)
@@ -332,7 +336,8 @@ internal fun MessageBubble(
                     if (mine && !notes && !group && !message.recalled) {
                         Spacer(Modifier.width(4.dp))
                         if (message.confirmed) Icon(Icons.Default.Check, status, Modifier.size(15.dp), tint = colors.primary)
-                        else Text(stringResource(R.string.pending), fontSize = 12.sp, color = colors.muted_foreground)
+                        else Text(stringResource(if (message.inCustody) R.string.office_held else R.string.pending),
+                            fontSize = 12.sp, color = colors.muted_foreground)
                     }
                 }
             }

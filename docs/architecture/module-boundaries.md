@@ -1697,8 +1697,12 @@ retain one of these guards while waiting for the other. Deterministic lock-bound
 regressions cover background publication, biography/avatar edits and inventory
 projection; keep them in both affected validation selections.
 `src-tauri/src/account_profile.rs` exposes reads and bio edits, with no caller-supplied
-names, timestamps or public proofs. `src-tauri/src/trust.rs` owns private observation
-history and manual verification. Frontend `store/accountProfiles.ts` shares
+names, timestamps or public proofs. [Native trust records](../../crates/mesh-talk-app/src/trust.rs)
+own private observation history, manual verification and the current device
+grant. Each host rechecks the certified binding and owns local persistence.
+The [desktop adapter](../../src-tauri/src/trust.rs) retains its versioned
+configuration. The [phone adapter](../../crates/mesh-talk-mobile-ffi/src/trust.rs)
+keeps the encrypted record inside the selected profile. Frontend `store/accountProfiles.ts` shares
 session-bound profile reads and live invalidations across the header and dialogs.
 The [profile and verification guide](../features/peer-trust.md) owns meanings and evidence limits.
 

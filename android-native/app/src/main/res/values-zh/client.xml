@@ -189,4 +189,25 @@
     <string name="routed_find">查找设备</string>
     <string name="routed_sent">已发送查询。验证通过的设备将显示在「附近」。</string>
     <string name="routed_error">请检查 IP 地址、可见性和网络连接。</string>
+    <string name="office_enable">使用邮局中继节点</string>
+    <string name="office_send">通过邮局发送</string>
+    <string name="office_receive">通过邮局接收</string>
+    <string name="office_discover">通过邮局发现跨网络节点</string>
+    <string name="office_title">邮局节点</string>
+    <string name="office_active">已启用邮局</string>
+    <string name="office_detail">仅本次连接有效。自建邮局可暂存加密消息。自动收取私聊消息前，请在联系人详情核对发送设备。通过邮局发现节点会向邮局分享公开在线信息。</string>
+    <string name="office_nearby">最近发现的邮局</string>
+    <string name="office_none">未发现邮局。</string>
+    <string name="office_error">请检查网络后重新打开此页。</string>
+    <string name="office_held">邮局已暂存</string>
+    <string name="office_awaiting">邮局已暂存，等待收件人确认。</string>
+    <string name="verify_contact">核对联系人设备</string>
+    <string name="verified_device">已核对的设备</string>
+    <string name="verify_unavailable">无法核对此设备，请重新打开联系人详情。</string>
+    <string name="verify_check">比对指纹</string>
+    <string name="verify_compare">请当面或通过其他可信渠道比对完整设备 ID。确认后，本机将改用此设备自动补收私聊消息，取代之前核对的设备。</string>
+    <string name="verify_matched">指纹一致</string>
+    <string name="verify_remove">取消核对</string>
+    <string name="verify_remove_detail">停止从该设备自动补收私聊消息。已有消息会保留。</string>
+    <string name="verify_offline">暂无可比对的设备。请让双方设备重新上线后再试。</string>
 </resources>

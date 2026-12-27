@@ -77,6 +77,19 @@ impl State {
                 }
             }
         }
+        // One bounded snapshot for the displayed window. Office custody
+        // must never advance the recipient confirmation indicator.
+        let custody = match destination {
+            MessageDestination::Account(peer) => {
+                let outgoing = rows
+                    .iter()
+                    .filter(|row| row.from_me && !row.recalled)
+                    .map(|row| row.id)
+                    .collect::<Vec<_>>();
+                self.node.account_delivery_custody(peer, &outgoing)
+            }
+            MessageDestination::Channel(_) => Default::default(),
+        };
         let now = self.node.expiry_now();
         rows.into_iter()
             .map(|entry| {
@@ -84,6 +97,7 @@ impl State {
                 Message {
                     attachment: attachments::file_card(&entry),
                     forwarded_count: forwarding::record_count(&entry),
+                    in_custody: custody.contains_key(&entry.id),
                     id: hex::encode(entry.id.as_bytes()),
                     expires_in_ms: entry
                         .expires_at_ms

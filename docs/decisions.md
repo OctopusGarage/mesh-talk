@@ -75,6 +75,10 @@ the original bytes available for another export.
 Require [explicit routed discovery](architecture/android-client-design.md#beyond-one-lan)
 per active phone connection. Keep the entered address transient. Use the
 participant's visibility gate, response validation and roster expiry.
+Keep [post-office permissions](architecture/android-client-design.md#use-a-post-office)
+independent for sending, receiving and directory discovery. A manual device
+verification survives reconnect on its original phone. Mailbox use requires
+a new opt-in. Keep custody separate from recipient confirmation.
 
 ## Retry an interrupted Directory page once
 

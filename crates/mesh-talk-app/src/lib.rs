@@ -3,6 +3,7 @@
 mod contact;
 mod profile;
 mod security;
+pub mod trust;
 pub use contact::ContactPreference;
 pub use profile::{portable_appearance, valid_avatar_url};
 pub use security::{authenticator_seed, prepare_security_update};

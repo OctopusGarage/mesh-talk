@@ -9,11 +9,15 @@ mod devices;
 mod edit_profile;
 mod enrollment;
 mod login;
+mod offices;
+pub use offices::{OfficePolicy, OfficeSummary};
 mod profile;
 mod profiles;
 mod rebinding;
 mod routed;
+mod trust;
 pub use rebinding::MobileAccountSwitch;
+pub use trust::ContactVerification;
 #[cfg(test)]
 mod tests;
 
@@ -85,6 +89,7 @@ pub struct PhoneIdentity {
     pub connected: bool,
     pub invisible: bool,
     pub routed: bool,
+    pub offices: OfficePolicy,
 }
 
 /// Wake only. The receiver must return immediately, without reading the session.

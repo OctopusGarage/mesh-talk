@@ -1096,6 +1096,38 @@ of permission to send or receive through it. Native enrollment and sibling
 sync require a reachable, authenticated device path even if a post office
 can deliver messages between accounts.
 
+### Use a post office
+
+In **Nearby → Post offices**, opt in for the current connection and
+select send, receive and directory discovery independently. Every grant
+starts off. Directory discovery shares public presence with eligible
+offices and remains subject to visibility. Discovery alone never changes
+mailbox permissions. Loading this panel reads up to 24 recent signed
+office identities once. Reopen it for a new snapshot. An empty list leaves
+direct LAN chat available.
+
+Use the existing delivery queue, opaque mailbox and participant-owned
+receive workers. Add no relay listener, timer, vendor endpoint or
+background service to the phone. Stop admissions under Core policy when
+the user turns off a direction. Reset the grants on disconnect or a
+Wi-Fi change. For private outgoing messages, query custody in one batch
+over the displayed window. Only recipient evidence can show **Delivered**.
+A successful relay write can show **At post office** during the live session.
+
+Before automatic private history recovery, [compare the contact device](../features/peer-trust.md#private-verification)
+through another trusted channel. List at most 32 current certified devices
+for the selected account. Recheck both the certificate and the expected
+previous verification at commit. Install the new grant only after a
+successful local write. A device replacement, newly linked sibling or
+directory introduction cannot move the pin. Withdrawal can run offline.
+
+The phone stores one encrypted snapshot per local profile and account,
+capped at 4 MiB, outside portable sync. Use the shared verification schema
+and the existing per-contact observation limit. Reload it before the
+participant starts. Missing state grants nothing. Preserve unreadable
+records and disable automatic private pulls while retaining access to
+local history. Repeated inbox reads perform no verification writes.
+
 ### Android network adapter
 
 - Declare internet access. On Android 17 and later when targeting API 37 or

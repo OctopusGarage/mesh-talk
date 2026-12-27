@@ -63,6 +63,7 @@ pub struct Message {
     pub expires_in_ms: Option<u64>,
     pub forwarded_count: u32,
     pub attachment: Option<attachments::FileCard>,
+    pub in_custody: bool,
 }
 
 #[derive(Default, Clone, serde::Serialize, serde::Deserialize, uniffi::Record)]

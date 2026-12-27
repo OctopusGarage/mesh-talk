@@ -189,4 +189,25 @@
     <string name="routed_find">搵裝置</string>
     <string name="routed_sent">已發出查詢。驗證成功嘅裝置會喺「附近」顯示。</string>
     <string name="routed_error">請檢查 IP 位址、可見設定同網絡連線。</string>
+    <string name="office_enable">使用郵局中繼節點</string>
+    <string name="office_send">經郵局傳送</string>
+    <string name="office_receive">經郵局接收</string>
+    <string name="office_discover">經郵局搵跨網絡節點</string>
+    <string name="office_title">郵局節點</string>
+    <string name="office_active">已開啟郵局</string>
+    <string name="office_detail">只限今次連線。自設郵局可以暫存加密訊息。自動收取私訊前，請喺聯絡人資料核對傳送裝置。經郵局搵節點會分享公開在線資料。</string>
+    <string name="office_nearby">最近搵到嘅郵局</string>
+    <string name="office_none">搵唔到郵局。</string>
+    <string name="office_error">請檢查網絡再打開呢頁。</string>
+    <string name="office_held">郵局已暫存</string>
+    <string name="office_awaiting">郵局已暫存，等緊收件人確認。</string>
+    <string name="verify_contact">核對聯絡人裝置</string>
+    <string name="verified_device">已核對嘅裝置</string>
+    <string name="verify_unavailable">核對唔到呢部裝置，請重新打開聯絡人資料。</string>
+    <string name="verify_check">比對指紋</string>
+    <string name="verify_compare">請當面或用其他可信途徑比對完整裝置 ID。確認後，呢部手機會改用呢部裝置自動補收私訊，取代之前核對嘅裝置。</string>
+    <string name="verify_matched">指紋相符</string>
+    <string name="verify_remove">移除驗證</string>
+    <string name="verify_remove_detail">停止自動補收呢部裝置嘅私訊。已有訊息會保留。</string>
+    <string name="verify_offline">暫時冇裝置可以核對。請等雙方裝置上線後再試。</string>
 </resources>

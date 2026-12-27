@@ -189,4 +189,25 @@
     <string name="routed_find">기기 찾기</string>
     <string name="routed_sent">요청을 보냈습니다. 확인된 기기는 주변 목록에 표시됩니다.</string>
     <string name="routed_error">IP 주소, 공개 설정, 네트워크 연결을 확인하세요.</string>
+    <string name="office_enable">우체국 중계 사용</string>
+    <string name="office_send">우체국을 통해 전송</string>
+    <string name="office_receive">우체국을 통해 수신</string>
+    <string name="office_discover">우체국을 통해 상대 기기 찾기</string>
+    <string name="office_title">우체국</string>
+    <string name="office_active">우체국 사용 중</string>
+    <string name="office_detail">이번 연결에만 적용됩니다. 직접 운영하는 우체국에 암호화된 메시지를 보관할 수 있습니다. 자동으로 받으려면 연락처에서 발신 기기를 확인하세요. 탐색 시 공개 접속 상태가 우체국과 공유됩니다.</string>
+    <string name="office_nearby">최근 발견된 우체국</string>
+    <string name="office_none">우체국을 찾지 못했습니다.</string>
+    <string name="office_error">네트워크를 확인하고 다시 열어 주세요.</string>
+    <string name="office_held">우체국 보관 중</string>
+    <string name="office_awaiting">우체국에 보관 중입니다. 수신자 확인을 기다립니다.</string>
+    <string name="verify_contact">연락처 기기 확인</string>
+    <string name="verified_device">확인된 기기</string>
+    <string name="verify_unavailable">확인할 수 없습니다. 연락처 정보를 다시 열어 주세요.</string>
+    <string name="verify_check">지문 대조</string>
+    <string name="verify_compare">직접 만나거나 신뢰할 수 있는 다른 경로로 전체 기기 ID를 대조하세요. 확인하면 이 휴대전화가 자동으로 메시지를 가져올 대상이 이 기기로 바뀝니다.</string>
+    <string name="verify_matched">지문 일치</string>
+    <string name="verify_remove">확인 해제</string>
+    <string name="verify_remove_detail">이 기기에서 개인 메시지를 자동으로 가져오지 않습니다. 기존 메시지는 유지됩니다.</string>
+    <string name="verify_offline">대조할 기기가 없습니다. 두 기기를 연결하고 다시 시도하세요.</string>
 </resources>

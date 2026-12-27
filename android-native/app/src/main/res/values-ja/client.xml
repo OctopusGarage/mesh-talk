@@ -189,4 +189,25 @@
     <string name="routed_find">端末を探す</string>
     <string name="routed_sent">問い合わせを送信しました。確認できた端末は付近の一覧に表示されます。</string>
     <string name="routed_error">IP アドレス、公開設定、ネットワーク接続を確認してください。</string>
+    <string name="office_enable">ポストオフィスを使用</string>
+    <string name="office_send">郵便局経由で送信</string>
+    <string name="office_receive">郵便局経由で受信</string>
+    <string name="office_discover">ポストオフィス経由で他のネットワークの端末を検出</string>
+    <string name="office_title">ポストオフィス</string>
+    <string name="office_active">ポストオフィス使用中</string>
+    <string name="office_detail">この接続のみ有効です。自前のポストオフィスで暗号化したメッセージを一時保管できます。自動受信には連絡先で送信端末を確認してください。探索時は公開中の接続情報を共有します。</string>
+    <string name="office_nearby">最近見つかったポストオフィス</string>
+    <string name="office_none">ポストオフィスが見つかりません。</string>
+    <string name="office_error">接続を確認し、もう一度開いてください。</string>
+    <string name="office_held">一時保管中</string>
+    <string name="office_awaiting">ポストオフィスに保管中です。受信者の確認を待っています。</string>
+    <string name="verify_contact">連絡先の端末を確認</string>
+    <string name="verified_device">確認済みの端末</string>
+    <string name="verify_unavailable">確認できません。連絡先の詳細を開き直してください。</string>
+    <string name="verify_check">識別情報を照合</string>
+    <string name="verify_compare">対面か信頼できる別の方法で端末 ID 全体を照合してください。確認すると、このスマートフォンでの自動取得の対象がこの端末に切り替わります。</string>
+    <string name="verify_matched">一致を確認</string>
+    <string name="verify_remove">確認を解除</string>
+    <string name="verify_remove_detail">この端末からの個人メッセージの自動取得を停止します。既存のメッセージは残ります。</string>
+    <string name="verify_offline">照合できる端末がありません。両方の端末を接続してからもう一度お試しください。</string>
 </resources>
