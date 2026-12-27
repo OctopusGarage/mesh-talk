@@ -20,6 +20,7 @@ import { readWithDeadline } from "./readDeadline";
 
 interface ReceiptPorts {
   current: () => boolean;
+  /** Published ledger snapshots are immutable, including their entries. */
   ledger: () => ReceptionLedger;
   apply: (key: string, ids: string[]) => void;
   subscribe: (changed: () => void) => () => void;
@@ -61,9 +62,9 @@ export function createLinkedReadReceiptSync(ports: ReceiptPorts) {
   let continuation: ReturnType<typeof setTimeout> | undefined;
   let completedDigest: string | null = null;
   let scanDigest: string | null = null;
-  const known = new Set<string>();
+  let drainedLedger: ReceptionLedger | undefined;
+  const known = new Map<string, Set<string>>();
   const current = () => active && ports.current();
-  const identity = (key: string, id: string) => JSON.stringify([key, id]);
   const applyPending = (pending: Map<string, string[]>) => {
     for (const [key, ids] of pending) {
       if (!current()) return;
@@ -75,6 +76,14 @@ export function createLinkedReadReceiptSync(ports: ReceiptPorts) {
     key: string,
     id: string,
   ) => {
+    // A sibling observation can finish while the matching local mark is pending.
+    let seen = known.get(key);
+    if (!seen) {
+      seen = new Set();
+      known.set(key, seen);
+    }
+    if (seen.has(id)) return;
+    seen.add(id);
     const ids = pending.get(key);
     if (ids) ids.push(id);
     else pending.set(key, [id]);
@@ -93,23 +102,23 @@ export function createLinkedReadReceiptSync(ports: ReceiptPorts) {
     let failed = false;
     const pending = new Map<string, string[]>();
     try {
+      const ledger = ports.ledger();
+      if (ledger === drainedLedger) return;
       let budget = 64;
-      for (const [key, entries] of Object.entries(ports.ledger())) {
+      for (const [key, entries] of Object.entries(ledger)) {
         const target = conversation(key);
         if (!target) continue;
         for (const [id, entry] of Object.entries(entries)) {
           if (!current() || !enabled || !budget) return;
-          const token = identity(key, id);
           if (
             !entry.seen ||
             entry.suppressed ||
-            known.has(token) ||
+            known.get(key)?.has(id) ||
             !validAccountSeenIdentity(id)
           )
             continue;
           await ports.mark(target, id);
           if (!current()) return;
-          known.add(token);
           queueApplied(pending, key, id);
           if (--budget === 0) {
             exhausted = true;
@@ -117,6 +126,9 @@ export function createLinkedReadReceiptSync(ports: ReceiptPorts) {
           }
         }
       }
+      // Only a complete pass counts. A missed notification still changes the
+      // snapshot identity, and a failed or budget-limited pass must retry.
+      if (current() && enabled && !writeDirty) drainedLedger = ledger;
     } catch {
       failed = true;
       /* Retain local seen evidence for the next policy-enabled retry. */
@@ -131,6 +143,7 @@ export function createLinkedReadReceiptSync(ports: ReceiptPorts) {
     }
   };
   const unsubscribe = ports.subscribe(() => {
+    drainedLedger = undefined;
     void flush();
   });
   const poll = async () => {
@@ -145,10 +158,12 @@ export function createLinkedReadReceiptSync(ports: ReceiptPorts) {
     continuation = undefined;
     let more = false;
     try {
+      enabled = false;
       const policy = await readWithDeadline(ports.policy);
       if (!current()) return;
       enabled = policy.history;
       if (!enabled) {
+        drainedLedger = undefined;
         completedDigest = scanDigest = null;
         after = null;
         return;
@@ -173,9 +188,6 @@ export function createLinkedReadReceiptSync(ports: ReceiptPorts) {
           if (meta.key.kind !== "read_receipt" || meta.tombstone) continue;
           const { conversation, message_id } = meta.key;
           const key = `${conversation.kind}:${conversation.id}`;
-          const token = identity(key, message_id);
-          if (known.has(token)) continue;
-          known.add(token);
           queueApplied(pending, key, message_id);
         }
         applyPending(pending);
@@ -208,6 +220,7 @@ export function createLinkedReadReceiptSync(ports: ReceiptPorts) {
     stop: () => {
       active = false;
       enabled = false;
+      drainedLedger = undefined;
       if (continuation !== undefined) clearTimeout(continuation);
       if (writeContinuation !== undefined) clearTimeout(writeContinuation);
       unsubscribe();

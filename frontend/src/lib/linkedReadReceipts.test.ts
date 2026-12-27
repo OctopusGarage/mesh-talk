@@ -13,6 +13,7 @@ function deferred<T>() {
 }
 function fixture() {
   let active = true;
+  let ledgerChanged!: () => void;
   let seen = { [key]: { local: { seen: true, late: false } } };
   const apply = vi.fn((key: string, ids: string[]) => {
     seen = {
@@ -47,13 +48,17 @@ function fixture() {
     current: () => active,
     ledger: () => seen,
     apply,
-    subscribe: vi.fn(() => () => {}),
+    subscribe: (changed: () => void) => {
+      ledgerChanged = changed;
+      return () => {};
+    },
     policy: vi.fn().mockResolvedValue({ history: true }),
     list: vi.fn().mockResolvedValue(page),
     mark: vi.fn().mockResolvedValue(undefined),
   };
   return {
     ports,
+    changed: () => ledgerChanged(),
     stopOwner: () => {
       active = false;
     },
@@ -425,6 +430,131 @@ it("probes only the first page of an unchanged completed receipt scan and still 
   await sync.poll();
   expect(ports.list).toHaveBeenCalledTimes(5);
   sync.stop();
+});
+
+it("does not enumerate a drained ledger on idle wakes and observes a missed replacement", async () => {
+  const { ports, sync, page } = receiptPages();
+  const enumerate = vi.fn(Reflect.ownKeys);
+  const entries = { local: { seen: false, late: false } };
+  const ledger = {
+    [key]: new Proxy<typeof entries>(entries, { ownKeys: enumerate }),
+  };
+  ports.ledger = () => ledger;
+  ports.list.mockResolvedValue(page(1));
+  try {
+    await sync.poll();
+    await sync.poll();
+    await sync.poll();
+    expect(ports.policy).toHaveBeenCalledTimes(3);
+    expect(ports.list).toHaveBeenCalledTimes(3);
+    expect(enumerate).toHaveBeenCalledOnce();
+    expect(ports.mark).not.toHaveBeenCalled();
+
+    // A missed store notification still leaves a new immutable snapshot.
+    const replacement = { [key]: { local: { seen: true, late: false } } };
+    ports.ledger = () => replacement;
+    await sync.poll();
+    expect(ports.mark).toHaveBeenCalledExactlyOnceWith(
+      { kind: "account", id: accountId },
+      "local",
+    );
+  } finally {
+    sync.stop();
+  }
+});
+
+it("does not treat a failed local mark as a drained snapshot", async () => {
+  const { ports, sync, page } = receiptPages();
+  const ledger = ports.ledger();
+  ports.ledger = () => ledger;
+  ports.list.mockResolvedValue(page(1));
+  ports.mark.mockRejectedValueOnce(new Error("offline"));
+  try {
+    await sync.poll();
+    await sync.poll();
+    await sync.poll();
+    expect(ports.mark).toHaveBeenCalledTimes(2);
+    expect(ports.apply).toHaveBeenCalledExactlyOnceWith(key, ["local"]);
+  } finally {
+    sync.stop();
+  }
+});
+
+it("drains a replacement that arrives during a local mark without repeating the original", async () => {
+  vi.useFakeTimers();
+  const { ports, sync, changed } = fixture();
+  const first = deferred<void>();
+  const original = ports.ledger();
+  ports.list.mockResolvedValue({ items: [], next: null, digest: [] });
+  ports.mark.mockReturnValueOnce(first.promise);
+  try {
+    await sync.poll();
+    expect(ports.mark).toHaveBeenCalledOnce();
+    const replacement = {
+      [key]: { ...original[key], later: { seen: true, late: false } },
+    };
+    ports.ledger = () => replacement;
+    changed();
+    changed();
+    first.resolve();
+    await vi.runAllTimersAsync();
+    expect(ports.mark.mock.calls.map(([, id]) => id)).toEqual([
+      "local",
+      "later",
+    ]);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    first.resolve();
+    sync.stop();
+    vi.useRealTimers();
+  }
+});
+
+it("pauses local receipt writes after a failed policy refresh", async () => {
+  const { ports, sync, changed } = fixture();
+  ports.list.mockResolvedValue({ items: [], next: null, digest: [] });
+  ports.ledger = () => ({ [key]: { local: { seen: false, late: false } } });
+  try {
+    await sync.poll();
+    ports.policy.mockRejectedValueOnce(new Error("offline"));
+    await sync.poll();
+    ports.ledger = () => ({ [key]: { local: { seen: true, late: false } } });
+    changed();
+    expect(ports.mark).not.toHaveBeenCalled();
+    await sync.poll();
+    expect(ports.mark).toHaveBeenCalledExactlyOnceWith(
+      { kind: "account", id: accountId },
+      "local",
+    );
+  } finally {
+    sync.stop();
+  }
+});
+
+it("applies a receipt only once when its local mark and remote observation overlap", async () => {
+  const { ports, sync } = fixture();
+  const mark = deferred<void>();
+  ports.mark.mockReturnValueOnce(mark.promise);
+  const page = await ports.list();
+  const record = page.items[0];
+  ports.list.mockResolvedValueOnce({ items: [], next: null, digest: [] });
+  ports.list.mockResolvedValueOnce({
+    ...page,
+    items: [{ ...record, key: { ...record.key, message_id: "local" } }],
+  });
+  try {
+    await sync.poll();
+    expect(ports.mark).toHaveBeenCalledOnce();
+    await sync.poll();
+    expect(ports.apply).toHaveBeenCalledWith(key, ["local"]);
+    mark.resolve();
+    await mark.promise;
+    await Promise.resolve();
+    expect(ports.apply).toHaveBeenCalledOnce();
+  } finally {
+    mark.resolve();
+    sync.stop();
+  }
 });
 
 it("never certifies mixed or incomplete receipt scans or carries a hit through opt-out", async () => {

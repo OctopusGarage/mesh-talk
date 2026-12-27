@@ -291,7 +291,10 @@ Broad recovery wakes can repeat a full read of unchanged receipts. The
 [receipt owner](../frontend/src/lib/linkedReadReceipts.ts) checks History
 consent and probes the first page. It can skip further pages only after
 observing the same complete domain digest throughout a prior scan in this
-session. Local publication remains independent.
+session. Local publication independently remembers the immutable ledger
+snapshot it fully drained. Replacement, interrupted work and consent changes
+still require reconciliation. See the
+[receipt budgets](performance-requirements.md#bound-recovery-after-scoped-changes).
 
 ## Reuse the signed avatar during publication preparation
 
