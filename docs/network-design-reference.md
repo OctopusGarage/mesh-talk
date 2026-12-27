@@ -1408,7 +1408,11 @@ See the [attachment transfer architecture](architecture/attachment-transfer.md) 
 end-to-end behavior shared by both modes and their payload-specific implementations.
 
 The durable download queue owns receive consent, bounded work admission and
-exact-revision completion for both attachment modes. A fresh eligible small
+exact-revision completion for both attachment modes. One transaction checks
+the account owner, advances at most one policy page and captures the next
+demand ticket before rotating a contested page. Rotation and discovery
+reserve contiguous ticket ranges. Workers check current consent after the
+transaction and acknowledge only the selected revision. A fresh eligible small
 download can yield one bulk attempt per running pass. Cancellation preserves
 the bulk ticket and durable checkpoints. Actual file workers hold their
 runtime admission until they retire. The native and signed readers own

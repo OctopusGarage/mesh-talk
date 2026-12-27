@@ -1600,6 +1600,10 @@ A coalesced demand observation can cover more durable entries than one query
 page. Capture its upper bound, process pages in cursor order, and continue
 without another signal until the bound is reached or the owner admits its
 selected work. Verify a burst larger than the page and a later observation.
+When the scheduler itself allocates tickets, capture the demand boundary
+after discovery and before rotation in the same transaction. Inject a
+failure during rotation and check that discovery, revisions and the ticket
+counter all roll back. See `download_claim_rotation_failure_preserves_queue_and_counter`.
 Attachment coverage lives in
 [`download_demand_pages_do_not_skip_tickets_in_a_coalesced_burst`](../crates/mesh-talk-core/src/node/filebook/indexed.rs)
 and the [receive scheduler loopbacks](../crates/mesh-talk-core/src/node/serving.rs).

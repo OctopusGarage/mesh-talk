@@ -1649,6 +1649,13 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    32 additional missing headers cost two additional database reads.
    Keep the same quiet deadline and test reactivation with
    `group_file_quiet_discovery_reopens_for_semantics_and_exact_request`.
+   Each download turn checks its owner once and selects at most eight jobs
+   with one lookahead. A completed policy scan with zero to eight pending
+   files changes no rows. A ninth requires one ticket counter update and
+   eight row rotations. On policy changes, reserve tickets once per nonempty
+   page of at most 128 offers. Keep manifest bodies and network work outside
+   this transaction. Exercise `download_turn_checks_one_owner_and_keeps_the_pre_rotation_frontier`
+   and `durable_download_work_is_bounded_fair_and_survives_reopen`.
    On a queued encrypted receive, count retained chunks even if a restored
    group copy makes UI progress complete. Recognize a concurrent verified
    save after chunk reclamation. Avoid reloading export rows to decide

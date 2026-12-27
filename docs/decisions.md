@@ -13,6 +13,13 @@ have an ADR in `docs/adr/`.
 See the [ADR index](adr/README.md) for the small set of decisions promoted to
 long-term records.
 
+## Capture download demand before rotating tickets
+
+The [download queue](network-design-reference.md#ordinary-file-custody) checks
+the active owner, discovers one bounded page and selects work in one transaction.
+Allocating ticket ranges there preserves queue order and makes scan advancement
+and rotation roll back together. Consent and transfer checks stay with the worker.
+
 ## Retry an interrupted Directory page once
 
 A lost v4 session can hide a newly published inventory from a current sibling

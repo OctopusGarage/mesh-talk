@@ -84,6 +84,7 @@ fn page_limit(rows: usize, bytes: usize, charge: usize) -> Result<i64, LogError>
 
 #[cfg(test)]
 thread_local! {
+    static OWNER_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(in crate::node) static OFFER_PAGE_QUERIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
@@ -472,6 +473,8 @@ impl IndexedFileBook {
         })
     }
     pub(super) fn check(&self, c: &Connection) -> Result<(), LogError> {
+        #[cfg(test)]
+        OWNER_CHECKS.set(OWNER_CHECKS.get() + 1);
         if let Some(owner) = &self.receive_owner {
             return event_ownership::check_event_owner_on(c, owner);
         }
@@ -2231,6 +2234,40 @@ mod tests {
     }
 
     #[test]
+    fn download_turn_checks_one_owner_and_keeps_the_pre_rotation_frontier() {
+        let f = Fixture::new();
+        let db = f.book.profile.database();
+        let (empty, queue) = f.book.begin_download_turn(7).unwrap();
+        assert!(queue.is_empty());
+        for count in 0..=9 {
+            if count > 0 {
+                let (row, event, _) = f.fixture(count);
+                db.transaction(|c| Fixture::install(c, &row, &event))
+                    .unwrap();
+            }
+            let expected = empty + i64::from(count);
+            let commits = db.successful_write_commits();
+            let before = OWNER_CHECKS.get();
+            let turns = if count == 9 { 1 } else { 16 };
+            for _ in 0..turns {
+                let (frontier, selected) = f.book.begin_download_turn(7).unwrap();
+                assert_eq!(frontier, expected);
+                assert_eq!(selected.len(), usize::from(count.min(8)));
+                assert!(selected.iter().all(|work| work.revision == 1));
+            }
+            assert_eq!(OWNER_CHECKS.get() - before, turns, "queue length {count}");
+            assert_eq!(
+                db.successful_write_commits() - commits,
+                usize::from(count == 9)
+            );
+        }
+        let (frontier, selected) = f.book.begin_download_turn(7).unwrap();
+        assert_eq!(frontier, empty + 9 + 8);
+        assert_eq!(selected[0].file, ConversationId::new([9; 32]));
+        assert_eq!(f.records.body_reads(), 0);
+    }
+
+    #[test]
     fn download_claim_all_fit_is_read_only() {
         for count in [1, 8] {
             let f = Fixture::new();
@@ -2300,7 +2337,8 @@ mod tests {
         );
         assert_eq!(
             database.read(|c| Ok(c.total_changes())).unwrap() - changes,
-            16
+            9,
+            "one ticket reservation and eight rotated rows"
         );
         assert_eq!(database.successful_write_commits() - commits, 1);
         let second = f.book.claim_downloads().unwrap();
@@ -2395,13 +2433,15 @@ mod tests {
         }
         let database = f.book.profile.database();
         database.transaction(|c| {
-            c.execute_batch("CREATE TEMP TRIGGER fail_download_rotation BEFORE UPDATE ON file_download_pending WHEN OLD.ticket=2 BEGIN SELECT RAISE(ABORT,'injected rotation failure'); END")?;
+            c.execute_batch("CREATE TEMP TRIGGER fail_download_rotation BEFORE UPDATE OF ticket ON file_download_pending WHEN OLD.ticket=2 AND NEW.ticket<>OLD.ticket BEGIN SELECT RAISE(ABORT,'injected rotation failure'); END")?;
             Ok(())
         }).unwrap();
         let commits = database.successful_write_commits();
         assert!(f.book.claim_downloads().is_err());
+        assert!(f.book.begin_download_turn(7).is_err());
         assert_eq!(database.successful_write_commits(), commits);
         database.read(|c| {
+            assert!(c.query_row("SELECT policy IS NULL AND done=0 FROM file_download_scan", [], |r| r.get::<_, bool>(0))?);
             assert_eq!(c.query_row("SELECT next_ticket FROM file_download_scan", [], |r| r.get::<_, i64>(0))?, 10);
             assert_eq!(c.query_row("SELECT count(*) FROM file_download_pending WHERE ticket BETWEEN 1 AND 9 AND revision=1", [], |r| r.get::<_, i64>(0))?, 9);
             Ok(())
@@ -2412,11 +2452,24 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        assert_eq!(f.book.claim_downloads().unwrap().len(), 8);
+        let (frontier, first) = f.book.begin_download_turn(7).unwrap();
+        assert_eq!(frontier, 19);
+        assert_eq!(first.len(), 8);
+        assert!(first.iter().all(|work| work.revision == 2));
         assert_eq!(
-            f.book.claim_downloads().unwrap()[0].file,
+            f.book.begin_download_turn(7).unwrap().1[0].file,
             ConversationId::new([9; 32])
         );
+        // The full reservation must fit before any row can move.
+        let last = i64::MAX - 5;
+        database
+            .transaction(|c| {
+                c.execute("UPDATE file_download_scan SET next_ticket=?1", [last])?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(f.book.begin_download_turn(7).is_err());
+        assert_eq!(f.book.download_ticket_frontier().unwrap(), last);
     }
 
     #[test]
@@ -2430,8 +2483,20 @@ mod tests {
                 .transaction(|c| Fixture::install(c, &row, &event))
                 .unwrap();
         }
+        let db = f.book.profile.database();
+        let before = db.read(|c| Ok(c.total_changes())).unwrap();
         f.book.discover_downloads(7).unwrap();
+        let first_page = db.read(|c| Ok(c.total_changes())).unwrap();
+        assert_eq!(
+            first_page - before,
+            128 + 3,
+            "one reservation, policy and scan cursor"
+        );
         f.book.discover_downloads(7).unwrap();
+        assert_eq!(
+            db.read(|c| Ok(c.total_changes())).unwrap() - first_page,
+            2 + 2
+        );
         let first = f.book.claim_downloads().unwrap();
         assert_eq!(first.len(), 8);
         let Fixture {
@@ -2532,6 +2597,10 @@ mod tests {
         .unwrap();
         participant::finish_adoption(f.book.profile.database(), &next.public()).unwrap();
         assert!(matches!(
+            f.book.begin_download_turn(7),
+            Err(LogError::StaleCursor)
+        ));
+        assert!(matches!(
             f.book.claim_downloads(),
             Err(LogError::StaleCursor)
         ));
@@ -2569,6 +2638,7 @@ mod tests {
             fresh.book.discover_downloads(7).is_err(),
             "quiet scans must propagate storage read failures"
         );
+        assert!(fresh.book.begin_download_turn(7).is_err());
     }
 
     #[test]

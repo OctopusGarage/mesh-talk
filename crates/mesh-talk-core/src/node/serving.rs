@@ -2215,10 +2215,8 @@ impl Node {
             .expect("consent lock")
             .generation()?;
         let book = self.files.lock().expect("files lock").clone();
-        book.discover_downloads(generation)?;
-        let mut frontier = book.download_ticket_frontier()?;
+        let (mut frontier, pending) = book.begin_download_turn(generation)?;
         let mut observed_end = frontier;
-        let pending = book.claim_downloads()?;
         let cursor = self
             .file_pull_cursor
             .fetch_add(8, std::sync::atomic::Ordering::Relaxed)
