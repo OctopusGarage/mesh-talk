@@ -3891,7 +3891,14 @@ cannot regain completion qualification when a later classified counter has the
 same numeric value. Checkpoint decoding, receive cursors and pending retries keep
 their existing representation; old outgoing completion proofs requalify through
 normal synchronization. The primary bucket holds at most 512 checkpoints in 8 MiB; each
-blob is limited to 16 KiB. History-publication hints cannot evict receive
+blob is limited to 16 KiB. A first complete, non-reset probe with no IDs,
+no mailbox creation time and zero epoch, revision and position saves only
+the runtime cursor for a receive scope without a conversation. This requires
+a successful lookup with no prior cursor, pending work, repair or upload
+proof. Eviction or restart can repeat the empty probe. New arrivals, resets
+and empty pages after progress still use normal checkpoint rules.
+
+History-publication hints cannot evict receive
 checkpoints: receiver admission first reclaims publication hints, while publication
 admission declines if its own class cannot release enough count or bytes. Victims
 are planned before deletion so refusal preserves rows and accounting. An impossible

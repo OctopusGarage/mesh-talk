@@ -426,6 +426,10 @@ can identify up to 64 such wrappers for fresh classification before new arrivals
 Keep the existing full recovery path when this list cannot prove complete coverage.
 A temporary read error leaves the original checkpoint eligible for the next attempt.
 
+Keep a first probe of an uncreated receive mailbox in the bounded runtime
+lease. A durable slot would displace real progress without saving any replay
+work. Normal admission resumes as soon as the mailbox has history.
+
 ## Keep mailbox request preparation expiry local
 
 A background mailbox drain can spend its remaining idle allowance selecting

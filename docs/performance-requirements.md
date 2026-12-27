@@ -437,6 +437,14 @@ needs its own lookup.
 For a mixed restart, recheck at most 64 exact volatile IDs before the
 first 64-ID delta page without reserving pending slots or adding a timer.
 Use the normal page save and release the exception queue as entries finish.
+
+A first probe of an uncreated receive mailbox must use zero durable slots.
+At 512 occupied slots, preserve the oldest receipt and reuse the zero cursor
+in memory. Require one GET on first arrival and none after reopening in
+`incremental_receive_vacant_mailbox_preserves_durable_progress`.
+Skip identity authorization work for file dispatches without an identity
+control. Check history and any actual upload under current authority.
+
 For a shared file offer, select one signed row by account, manifest and
 recipient. Never enumerate the other recipients to decide whether to reuse
 this wrapper. Require zero additional GETs after reopening with conflicting

@@ -3062,6 +3062,10 @@ a restart, reclassify every volatile exception under current authority or
 rescan from the beginning. Never warm a failed read as an empty checkpoint.
 Exercise interruption before the first save and recovery after the storage
 barrier returns in `validated_cold_receipt_warms_existing_owner_without_writes`.
+Before persisting an empty result, test which useful entry it can evict.
+Distinguish a never-created mailbox from a reset or an empty page after
+real progress. Fill the budget, probe twice, deliver and reopen in
+`incremental_receive_vacant_mailbox_preserves_durable_progress`.
 Only fresh proof can release a deferred retry. Keep the same recipient
 scope from admission through replay. Test two signers with different
 decisions for one manifest so a unique-row assumption cannot silently

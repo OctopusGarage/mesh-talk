@@ -3012,11 +3012,8 @@ impl Node {
                 state_mut(p).incoming.pop_front();
             }
             if state(p).incoming.is_empty() && state(p).page.is_some() {
-                let page = state_mut(p).page.take().expect("active page");
-                state_mut(p).receipt.cursor = Some(page.cursor);
                 let receipt_deadline = observe.start_preparation(DrainPhase::Receipt);
-                state_mut(p).remote_done = page.complete;
-                self.save_mailbox_receipt(p)?;
+                self.finish_mailbox_page(p)?;
                 observe.check_preparation(receipt_deadline)?;
             }
             if state(p).remote_done {

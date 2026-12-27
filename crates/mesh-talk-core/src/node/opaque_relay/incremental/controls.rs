@@ -326,8 +326,8 @@ impl Node {
                 // Dispatch already names its manifest. Resolve the live guarded
                 // binding once, at admission, with no deferred descriptor.
                 let mut control = None;
-                if self.upload_permitted(p, current)
-                    && let Some((file, manifest)) = p.dispatch_identity
+                if let Some((file, manifest)) = p.dispatch_identity
+                    && self.upload_permitted(p, current)
                     && let Some(event) = self
                         .sync_store(&p.recipient)
                         .lock()

@@ -794,6 +794,55 @@ impl Node {
             warm,
         })
     }
+    pub(super) fn finish_mailbox_page(
+        &self,
+        p: &mut OpaqueMailboxProgress,
+    ) -> Result<(), session::SessionError> {
+        let page = state_mut(p).page.take().expect("active page");
+        let active = state(p);
+        let receipt = &active.receipt;
+        // An uncreated receive-only mailbox has no history to resume. Keep
+        // its first zero cursor in the existing lease so a probe cannot evict
+        // another mailbox's durable progress. Resets and failed loads still
+        // take the normal save path, as does the first real delta.
+        let vacant = p.intent == MailboxIntent::Duplex
+            && p.conversation.is_none()
+            && page.complete
+            && !page.reset
+            && page.ids.is_empty()
+            && page.cursor.first_seen.is_none()
+            && page.cursor.after == 0
+            && page.cursor.epoch == 0
+            && page.cursor.revision == 0
+            && page.cursor.window.is_none()
+            && matches!(
+                active.retained_origin,
+                RetainedOrigin::Missing | RetainedOrigin::NoCursor
+            )
+            && active.repair_generation.is_none()
+            && receipt.cursor.is_none()
+            && receipt.pending.is_empty()
+            && receipt.repair.is_none()
+            && !receipt.session_only
+            && matches!(receipt.session_rechecks, SessionRechecks::None)
+            && receipt.completed.is_none()
+            && receipt.dispatched.is_none()
+            && receipt.sparse.is_none();
+        let active = state_mut(p);
+        active.remote_done = page.complete;
+        active.receipt.cursor = Some(page.cursor);
+        if vacant {
+            let (epoch, _) = self.mailbox_local_binding()?;
+            if active.receipt.epoch != epoch {
+                return Err(LogError::StaleCursor.into());
+            }
+            active.saved = Some(active.receipt.clone());
+            active.lease.0.lock().expect("upload entry").receipt = active.saved.clone();
+            return Ok(());
+        }
+        self.save_mailbox_receipt(p)
+    }
+
     #[track_caller]
     pub(super) fn save_mailbox_receipt(
         &self,
@@ -2277,6 +2326,108 @@ mod tests {
         assert_eq!(office.state.body_read_counts(), before);
         drop(channel);
         assert_eq!(task.await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn incremental_receive_vacant_mailbox_preserves_durable_progress() {
+        use crate::eventlog::sync::network::NetworkSyncStore;
+
+        let root = tempfile::tempdir().unwrap();
+        let relay_root = tempfile::tempdir().unwrap();
+        let (node, peer, relay, office, _, retained) =
+            publication_fixture(root.path(), relay_root.path());
+        node.cached_peer_snapshot_async().await.unwrap();
+        node.set_post_office_permissions(false, true);
+        let poll = async |node: &Node, mailbox: RelayMailbox, prior: Option<&MailboxCursor>| {
+            let mut progress = OpaqueMailboxProgress::new(&relay.public(), &peer, None, mailbox);
+            let (mut channel, task) = connection(node, office.clone(), &relay).await;
+            assert!(
+                !node
+                    .advance_opaque_mailbox(&mut channel, &mut progress)
+                    .await
+                    .unwrap()
+            );
+            // Negotiation loads the cursor before requesting the first delta.
+            assert_eq!(state(&progress).receipt.cursor.as_ref(), prior);
+            while !node
+                .advance_opaque_mailbox(&mut channel, &mut progress)
+                .await
+                .unwrap()
+            {}
+            drop(channel);
+            assert_eq!(task.await.unwrap(), 0);
+            let active = state(&progress);
+            (active.key.clone(), active.receipt.cursor.clone().unwrap())
+        };
+
+        // Put real receive progress first in the FIFO, then fill the other slots in one commit.
+        let local = RelayMailbox::new(&node.identity, &peer, &relay.public()).unwrap();
+        let event = node.log.lock().unwrap().get(&retained[0]).unwrap().unwrap();
+        office.clone().ingest(local.wrap(&event).unwrap()).unwrap();
+        let (old_key, old) = poll(&node, local, None).await;
+        assert!(old.after > 0);
+        node.storage
+            .database()
+            .transaction(|c| {
+                c.execute_batch(
+                    "WITH RECURSIVE pad(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM pad WHERE n<511)
+                 INSERT INTO opaque_checkpoints(key,value) SELECT CAST(n AS BLOB),X'00' FROM pad;
+                 UPDATE opaque_checkpoint_usage SET (records,bytes)=
+                   (SELECT count(*),sum(length(key)+length(value)) FROM opaque_checkpoints)
+                 WHERE bucket='opaque_checkpoints';",
+                )?;
+                Ok(())
+            })
+            .unwrap();
+
+        let vacant = |node: &Node| RelayMailbox::federated(&node.identity, &peer).unwrap();
+        let (key, empty) = poll(&node, vacant(&node), None).await;
+        assert_eq!((empty.first_seen, empty.after), (None, 0));
+        assert!(
+            node.opaque_receive_cache
+                .lock()
+                .unwrap()
+                .get_checkpoint(&key)
+                .unwrap()
+                .is_none()
+        );
+        let (_, warm) = poll(&node, vacant(&node), Some(&empty)).await;
+        assert_eq!(warm, empty);
+        assert_eq!(
+            node.mailbox_receive_cursor_for_test(&old_key, old.conversation),
+            Some(old.after)
+        );
+
+        let event = node.log.lock().unwrap().get(&retained[1]).unwrap().unwrap();
+        office
+            .clone()
+            .ingest(vacant(&node).wrap(&event).unwrap())
+            .unwrap();
+        let before = office.state.body_read_counts();
+        let (_, arrived) = poll(&node, vacant(&node), Some(&empty)).await;
+        let fetched = office.state.body_read_counts();
+        assert_eq!(fetched.0, before.0 + 1);
+        assert!(arrived.after > 0);
+        assert_eq!(
+            node.mailbox_receive_cursor_for_test(&key, arrived.conversation),
+            Some(arrived.after)
+        );
+
+        let proof = node.historical_author(&peer.ed25519_pub).unwrap();
+        let (ed, x) = node.identity.secret_bytes();
+        let account = node.account.secret_bytes();
+        drop(node);
+        let (node, _, _) = crate::node::test_support::node_with_files(
+            root.path(),
+            DeviceIdentity::from_secret_bytes(ed, x),
+            Account::from_secret_bytes(account),
+            &proof,
+        );
+        node.cached_peer_snapshot_async().await.unwrap();
+        node.set_post_office_permissions(false, true);
+        let (_, reopened) = poll(&node, vacant(&node), Some(&arrived)).await;
+        assert_eq!(reopened, arrived);
+        assert_eq!(office.state.body_read_counts(), fetched);
     }
 
     #[tokio::test]
