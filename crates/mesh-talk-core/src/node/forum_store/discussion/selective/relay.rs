@@ -210,8 +210,10 @@ impl ForumStore {
         grant: &SelectiveGrant,
         kind: Option<Kind>,
         after: Option<Id>,
+        limit: usize,
         allowed: impl Fn(Id) -> bool,
     ) -> Result<RelayPage> {
+        current((1..=PAGE_IDS).contains(&limit))?;
         self.read(|db| {
             let g = grant.id();
             let view = self.active_selective(db, grant.post, g)?;
@@ -230,7 +232,7 @@ impl ForumStore {
             let mut scanned = 0;
             let mut next = None;
             while let Some(row) = rows.next()? {
-                if scanned == 2 * PAGE_IDS || ids.len() == kind.map_or(PAGE_SIZE, |_| PAGE_IDS) {
+                if scanned == 2 * PAGE_IDS || ids.len() == limit {
                     next = last;
                     break;
                 }

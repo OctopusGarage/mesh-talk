@@ -6,7 +6,10 @@ impl ForumStore {
         grant: &SelectiveGrant,
         allowed: impl Fn(Id) -> bool,
     ) -> Result<Vec<Id>> {
-        Ok(self.relay_page(grant, None, None, allowed)?.page.ids)
+        Ok(self
+            .relay_page(grant, None, None, PAGE_SIZE, allowed)?
+            .page
+            .ids)
     }
 
     pub(in crate::node) fn stop_selective(

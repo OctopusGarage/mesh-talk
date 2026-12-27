@@ -1,5 +1,6 @@
 //! Two independent sources. The last readers have no route to either author.
 use super::*;
+mod capacity;
 use crate::node::{
     Retention,
     discussion::selective::{
@@ -377,7 +378,10 @@ async fn selective_turns_resume_after_four_and_reverse_a_signed_closure() {
         bob.write(&g, tag, None);
     }
     let peer = bob.node.user_id();
-    for (received, pending) in [(4, true), (4, true), (1, false), (0, false)] {
+    for (i, (received, pending)) in [(4, true), (4, true), (1, false), (0, false)]
+        .into_iter()
+        .enumerate()
+    {
         let turn = alice
             .api()
             .exchange_selective(&peer, Scan::default())
@@ -388,6 +392,13 @@ async fn selective_turns_resume_after_four_and_reverse_a_signed_closure() {
             (1, received, pending)
         );
         assert!(turn.bytes <= wire::TURN_BYTES);
+        if i == 0 {
+            // Five remain. A dropped offer must leave all five available,
+            // even after the supplier narrows the next comparison to four.
+            let (channel, ids) = live_offer(&alice, &bob, &g).await;
+            assert_eq!(ids.len(), 4);
+            drop(channel);
+        }
     }
     assert_eq!(
         bob.api().selective_item(&g, from_alice).unwrap().retention,
@@ -486,6 +497,16 @@ async fn selective_queue_rotates_matches_and_finishes_without_restarting_complet
             .unwrap();
         assert_eq!((turn.unwrap().received, empty), (rows, rows == 1));
     }
+    let writes = || n.storage.database().successful_write_commits();
+    let before = writes();
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(3200), rx.recv())
+            .await
+            .is_err()
+    );
+    assert!(!sync.is_finished());
+    assert_eq!(writes(), before);
+    println!("forum_r5 phase=idle observed_ms=3200 extra_turns=0 receiver_writes=0 quiet_turn=2");
     sync.abort();
     let _ = sync.await;
     reader.stop().await;

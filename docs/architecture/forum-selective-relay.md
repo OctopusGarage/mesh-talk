@@ -4,7 +4,8 @@
 and [native selective discussions](#native-selective-discussions) now feed
 [direct selective exchange](#direct-selective-exchange) in core (R1–R3).
 [Desktop controls](#desktop-relay-controls) use this path in development
-and test builds (R4). Release qualification remains pending.
+and test builds (R4). [Capacity and fairness](../performance-requirements.md#selective-relay-capacity-and-fairness)
+have a native rehearsal (R5). Release qualification remains pending.
 A reader can keep one verified object on
 this device and volunteer to supply it during eligible encounters. Publishing
 an original is already a source. For other people's content, only an explicit
@@ -72,8 +73,10 @@ There is no post-office fallback or conversion of legacy consent.
   is a separate choice. Advertising alone cannot start a transfer.
   `refresh_selective` wakes the same participant queue for eligible peers.
   A cached or privately saved item never becomes an advertised target.
-- Check signed closure before pages, then compare removal targets twice,
-  first for local bodies and then for other missing proofs. Compare live
+- Check signed closure before pages. Compare removal targets first for
+  local bodies and then for other missing proofs. Skip the second pass
+  only if the entire first pass offered zero removal IDs. An empty last
+  page or an empty request alone cannot justify skipping it. Compare live
   targets last. A request indexes one offered page on this connection.
   Recheck selection, route, session and policy before releasing evidence.
   Confirm the page only after all requested objects validate and commit.
@@ -83,6 +86,12 @@ There is no post-office fallback or conversion of legacy consent.
   other grants finish in this queue run. A new run, permission change or
   restart requires fresh checks. A scan position never grants access or
   proves delivery. A source can disappear or omit an object at any time.
+- Begin each phase with up to 128 visible IDs. After the receiver requests
+  the first four and confirms storage, offer up to four on the next page
+  in this phase. A gap or a short request restores the wide page. If a
+  full request leaves an unchecked suffix, resume just after the last
+  requested ID. Filtered keys and these hints stay on the supplier. This
+  changes neither the V5 wire format nor the authorization checks.
 
 The [loopback scenarios](../../crates/mesh-talk-core/src/node/forum/tests/discussions/exchange/carrier/selective.rs)
 exercise separate post and reply sources, cancellation after an offer,
@@ -564,7 +573,7 @@ and direct authenticated loopback connections.
 | 2. Signed policy and [participant store](../../crates/mesh-talk-core/src/node/forum_store/discussion/mod.rs) | Reject vote, wrong grant, invalid delete and cross-post parent. Exercise duplicate intent, withdrawal, delete before body, crash between stages, full disk, reserve exhaustion, restart, linked-device pull, restore and downgrade. Show no legacy row becomes an export. |
 | 3. Direct exchange in [discussion sessions](../../crates/mesh-talk-core/src/node/forum/discussions.rs) | Replay the two-source example with both authors offline and restart both carriers. Capture permitted IDs. Prove an unselected sibling, parent, blocked actor and guessed ID disclose no additional data. Reverse the contact order, stop the last source, then reselect privately saved content. Deliver a deletion from an empty live catalog and replay stale data. |
 | 4. [Desktop commands](../../src-tauri/src/chat_commands/nearby/discussion.rs) and [reader](../../frontend/src/features/chat/nearby/DiscussionPanel.tsx) | Confirm local-only reads, full disclosure before a combined choice, independent Stop, cache clearing, UI closure, stale intent recovery, account switching and localized keyboard-accessible controls. No vote total or unsolicited grant request on the new path. |
-| 5. [Capacity and fairness](../requirements/forum-discussion-requirements.md#p5-release-limits) | Compare first and repeated pulls, 1,000 sources of one object, overlapping sets, deletion storms, churn and real quota exhaustion. Measure SQL rows, bytes, WAL, memory, verification time, chat latency and return to idle. Repeat on isolated LANs and a release desktop. |
+| 5. [Capacity and fairness](../performance-requirements.md#selective-relay-capacity-and-fairness) | Compare first and repeated pulls, 1,000 sources of one object, overlapping sets, deletion storms, churn and real quota exhaustion. Measure SQL rows, bytes, WAL, memory, verification time, chat latency and return to idle. Repeat on isolated LANs and a release desktop. |
 
 For a distribution decision, measure **new readers that committed the body**
 and **fresh readers that can still obtain it after the first source leaves**.

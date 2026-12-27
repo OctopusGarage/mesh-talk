@@ -2757,6 +2757,13 @@ post together in the participant profile. Stop either separately, even
 after clearing the reading cache. A bounded retry receipt acknowledges a
 prior commit without reviving a revoked choice.
 
+For [R5](performance-requirements.md#selective-relay-capacity-and-fairness),
+adjust only the next V5 inventory page from a confirmed request. Retain
+one bit for a dense request and one for any visible removal in the first
+pass. Reset them with the corresponding scan. Reuse the bounded supplier
+positions and evict before allocating another entry. Never infer durable
+possession, eligibility or a public count from these hints.
+
 ## Keep local GUI validation off the developer’s foreground desktop
 
 Local automation shares the developer’s keyboard and pointer. Select background-safe

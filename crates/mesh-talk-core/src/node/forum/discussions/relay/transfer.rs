@@ -1,4 +1,5 @@
 use super::*;
+use mesh_talk_protocol::forum::discussion::selective::relay::PAGE_IDS;
 
 impl Connection<'_, '_> {
     /// Only the supplier holds continuation keys. A new generation starts
@@ -38,6 +39,7 @@ impl Connection<'_, '_> {
                         &policy,
                         Some(scan.kind),
                         scan.after,
+                        if scan.dense { HISTORY_PAGE } else { PAGE_IDS },
                         |actor| actor != recipient && s.allows(actor),
                     )?)
                 })
@@ -50,6 +52,11 @@ impl Connection<'_, '_> {
                 return Err(unavailable());
             }
             let remaining = continuation(&page, &indices, next);
+            // If the reader needs the entire leading batch, avoid offering
+            // the same suffix up to 32 times. Widen again on the first gap.
+            let dense = indices.len() == HISTORY_PAGE
+                && indices[HISTORY_PAGE - 1] as usize == HISTORY_PAGE - 1;
+            let offered = !page.ids.is_empty();
             let policy = grant.clone();
             let items = self
                 .profile(move |s, link, _| {
@@ -67,7 +74,11 @@ impl Connection<'_, '_> {
             if self.recv().await? != Frame::Stored || self.epoch() != epoch {
                 return Err(unavailable());
             }
+            if scan.kind == Kind::Replacements {
+                scan.saw_removal |= offered;
+            }
             if let Some(after) = remaining {
+                scan.dense = dense;
                 scan.after = Some(after);
                 catalog.advance_relay(key, scan);
                 self.send(Frame::Done { pending: true }, epoch).await?;
@@ -75,9 +86,15 @@ impl Connection<'_, '_> {
                 return Ok(());
             }
             scan.after = None;
+            scan.dense = false;
             scan.kind = match scan.kind {
-                Kind::Replacements => Kind::Removals,
-                Kind::Removals => Kind::Live,
+                // Both proof passes enumerate the same visible IDs. Even
+                // one early hit requires the second pass for missing bodies.
+                Kind::Replacements if scan.saw_removal => {
+                    scan.saw_removal = false;
+                    Kind::Removals
+                }
+                Kind::Replacements | Kind::Removals => Kind::Live,
                 Kind::Live => {
                     scan.kind = Kind::Replacements;
                     scan.finished = Some(sweep);

@@ -159,7 +159,7 @@ async fn cache_private_save_and_failed_selection_never_wake_the_network() {
     );
     assert!(queued(s).await);
     assert_eq!(
-        s.relay_page(&g, Some(Kind::Removals), None, |_| true)
+        s.relay_page(&g, Some(Kind::Removals), None, PAGE_IDS, |_| true)
             .unwrap()
             .page
             .ids,
@@ -216,12 +216,16 @@ fn a_fully_filtered_prefix_has_only_a_supplier_local_continuation() {
         Ok(())
     }).unwrap();
     let first = s
-        .relay_page(&g, Some(Kind::Live), None, |actor| actor == visible)
+        .relay_page(&g, Some(Kind::Live), None, PAGE_IDS, |actor| {
+            actor == visible
+        })
         .unwrap();
     assert!(first.page.ids.is_empty());
     assert_eq!(first.next, Some(key));
     let last = s
-        .relay_page(&g, Some(Kind::Live), first.next, |actor| actor == visible)
+        .relay_page(&g, Some(Kind::Live), first.next, PAGE_IDS, |actor| {
+            actor == visible
+        })
         .unwrap();
     assert_eq!(last.page.ids, vec![id]);
     assert_eq!(last.next, None);

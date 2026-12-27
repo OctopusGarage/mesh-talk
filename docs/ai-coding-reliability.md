@@ -1936,6 +1936,13 @@ incomplete prefix for the next request and verify each included prefix.
 The [multi-source fixtures](../tools/forum-prototype/tests/relay/multisource_tests.rs)
 check the switch costs, a damaged page and a single prefix larger than a page.
 
+When a request can consume only a fraction of an inventory page, count
+repeated suffix bytes across the entire cold transfer. A narrower page
+must preserve the first unchecked item after interruption. When omitting
+a redundant pass, require evidence across all pages in the same generation.
+Exercise an empty final page after an earlier match, as in the
+[selective relay regression](../crates/mesh-talk-core/src/node/forum/tests/discussions/exchange/carrier/selective/capacity.rs).
+
 Check repeated work at both ends of a continuation. A quiet scheduler can
 still repeat a local scan in the response handler or when dequeuing the
 next page. Count actual work across a batch boundary and inject new input

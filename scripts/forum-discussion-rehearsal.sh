@@ -14,16 +14,35 @@ test_core() {
     CARGO_TERM_COLOR=never cargo test --locked -p mesh-talk-core --lib \
         ${build_args[@]+"${build_args[@]}"} "$@" |
         awk -v evidence="$evidence" '
-            { print; fflush() }
-            index($0, evidence) { observed=1 }
-            /^test result: ok\. 1 passed; 0 failed;/ { ok=1 }
+            BEGIN { count=split(evidence, markers, /[|]/) }
+            {
+                print; fflush()
+                for (i=1; i<=count; i++)
+                    if (index($0, markers[i])) observed[i]=1
+            }
+            /^test result: ok\. [0-9]+ passed; 0 failed;/ { ok=($4 == count) }
             END {
-                if (!observed) print "Missing forum measurement: " evidence > "/dev/stderr"
-                exit !(ok && observed)
+                for (i=1; i<=count; i++) {
+                    if (observed[i]) continue
+                    print "Missing forum measurement: " markers[i] > "/dev/stderr"
+                    ok=0
+                }
+                exit !ok
             }'
 }
 
 case "$mode" in
+    relay)
+        # Compile once and isolate the timings. Only these named workloads
+        # may opt into ignored tests, including on a machine without a LAN.
+        carrier=node::forum::tests::discussions::exchange::carrier::selective
+        test_core "phase=positions |phase=idle |phase=stale |phase=recovered " \
+            -- --include-ignored --exact --nocapture --test-threads=1 \
+            node::forum_catalog::tests::selective_scan_churn_evicts_without_growing_or_losing_recent_progress \
+            "${carrier}::selective_queue_rotates_matches_and_finishes_without_restarting_completed_pages" \
+            "${carrier}::capacity::selective_relay_capacity" \
+            node::forum_store::discussion::tests::exchange::limits::scale::relay::selective_encrypted_capacity
+        ;;
     scale)
         MESH_TALK_FORUM_ACCOUNTS=100000 test_core "phase=admission posts=64 attempted=100000 " encrypted_forum_scale -- --ignored --nocapture
         test_core "phase=idle " quiet_discussion_progresses -- --nocapture
@@ -51,5 +70,5 @@ case "$mode" in
         touch "$mount/.forum-test-volume"
         MESH_TALK_FORUM_FULL_VOLUME="$mount" test_core "phase=disk_full isolated_volume=true " sqlite_full_withholds_receipt -- --nocapture
         ;;
-    *) echo "usage: $0 [scale|disk-full] [cargo build options]" >&2; exit 2 ;;
+    *) echo "usage: $0 [scale|relay|disk-full] [cargo build options]" >&2; exit 2 ;;
 esac

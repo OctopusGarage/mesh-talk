@@ -153,8 +153,10 @@ adds signed comment policies, per-device selection and linked history in core.
 [R3](architecture/forum-selective-relay.md#direct-selective-exchange) adds a
 direct selective exchange between participant accounts.
 [R4](architecture/forum-selective-relay.md#desktop-relay-controls) exposes
-per-object choices and local management in development builds. Qualify the
-two-carrier path under the [native release gates](architecture/forum-selective-relay.md#release-gates)
+per-object choices and local management in development builds.
+[R5](performance-requirements.md#selective-relay-capacity-and-fairness)
+exercises native capacity, duplicate sources, fair progress and recovery.
+Qualify the two-carrier path under the [native release gates](architecture/forum-selective-relay.md#release-gates)
 before enabling release desktops. Measure continued
 access after the first carrier departs. Keep existing votes, private
 saves and forwarding settings out of the new permission model.

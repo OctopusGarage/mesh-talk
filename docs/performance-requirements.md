@@ -1376,6 +1376,87 @@ encryption, media, authentication, physical network latency, actual disk
 exhaustion and service fairness. Journal samples cannot establish peak
 storage. No background worker runs between explicit pulls.
 
+#### Selective relay capacity and fairness
+
+Run `./scripts/forum-discussion-rehearsal.sh relay` with normal quotas.
+Use the same Cargo build options for each comparison. This R5 workload
+exercises the [direct V5 path](architecture/forum-selective-relay.md#direct-selective-exchange).
+It shares the [encrypted chat fixture](requirements/forum-discussion-requirements.md#p5-release-limits)
+with P5. No startup job, idle timer, schema migration or post-office
+participation is required. Keep the release gate closed pending native
+measurements on an isolated LAN and a release desktop.
+
+- The [loopback workload](../crates/mesh-talk-core/src/node/forum/tests/discussions/exchange/carrier/selective/capacity.rs)
+  crosses the 256-candidate boundary with 260 signed comments. Compare
+  first and unchanged pulls, restart a carrier with 192 selected items,
+  stop the author and fetch only those selections. Recover the other 68
+  from the returning author. Replace 64 bodies, deliver those proofs to
+  an empty reader and reject stale copies. Count V5 application bytes in
+  both directions and receiver commits. Require zero commits for unchanged
+  and stale pulls. A separate queue test requires progress on the quiet
+  grant by turn two and no more turns or writes over 3.2 seconds.
+- The [profile workload](../crates/mesh-talk-core/src/node/forum_store/discussion/tests/exchange/limits/scale/relay.rs)
+  checks 1,000 supplier account keys for one object at the store boundary.
+  Repeated offers must need no body. Replay duplicate admissions over
+  the existing copy and retain one item, actor and supplier charge. Fill
+  the 8 MiB supplier quota with independent authors and 4 KiB bodies.
+  Check the refused target remains missing. Admit an independent supplier
+  and a signed replacement, reclaim 32 cache items and retry. Reopen and
+  check the private save, terminal proof and totals. Time a separate
+  verification per attempt.
+  Sample database and WAL lengths together during admission. Report
+  actual concurrent chat samples because progress notifications coalesce.
+- The [position test](../crates/mesh-talk-core/src/node/forum_catalog.rs)
+  rotates three times the position limit. Evict before inserting at
+  capacity. Measure the allocated entry space separately from process
+  memory. Include verification buffers, SQLite and transport in native
+  peak memory measurements.
+
+One Apple M2 run on macOS 15.4.1 used a 24 GiB host with concurrent
+builds, the test KDF and an unoptimized core. Each row measures one
+manual pull through completion over authenticated loopback. Bytes cover
+V5 frames in both directions, including negotiation. The largest turn
+used 5,535 bytes. The fixed 128-ID schedule would send 6,336 live IDs
+alone (202,752 bytes) on the cold pull. This reference is calculated
+from the four-object request limit, excluding bodies and frame overhead.
+
+| Reader and source | New objects | Turns | Bytes | Receiver commits |
+| --- | ---: | ---: | ---: | ---: |
+| Empty carrier, original author | 260 | 66 | 105,394 | 260 |
+| Same pair, unchanged | 0 | 4 | 8,660 | 0 |
+| Empty reader, restarted carrier while author offline | 192 | 48 | 78,808 | 192 |
+| Same reader, returning author | 68 | 19 | 36,661 | 68 |
+| Existing bodies, 64 replacements | 64 | 19 | 55,289 | 64 |
+| Empty reader, 64 removals and 196 bodies | 260 | 66 | 129,210 | 260 |
+| Updated reader, stale carrier | 0 | 2 | 6,318 | 0 |
+
+The independent queue run served the quiet grant on turn two and
+observed zero turns and receiver commits for 3.2 seconds after drain.
+The position deque retained 1,024 slots (144 KiB) across 3,072 keys.
+In an isolated comparison, inserting before eviction grew the same
+entry layout to 2,048 slots (288 KiB). The four-node test process
+peaked at 79,691,776 resident bytes as measured by `/usr/bin/time -l`.
+
+The encrypted profile retained one 7,501-byte supplier charge after
+1,000 sources offered the same comment. At saturation 1,118 comments
+from 1,118 actors charged one supplier 8,386,118 bytes. The next refused
+comment remained requestable. An independent source then supplied a saved
+comment and one replacement proof. Trimming 32 and retrying left 1,088
+items after restart. During admission the largest sampled database and
+WAL lengths were 8,245,248 and 1,268,992 bytes, with a simultaneous
+maximum of 9,514,240 bytes. These files include chat and the rest of the
+profile. The process peaked at 80,904,192 resident bytes. The 1,118
+separate evidence checks took 764 ms in total.
+
+In this run 64 baseline messages had median enqueue and receipt times
+of 75 ms and 1,668 ms. During 8.97 seconds of distinct admissions only
+three messages were sampled, with medians of 63 ms and 2,180 ms. None
+exceeded 20 seconds. The sample is too small to establish a latency
+bound or attribute the difference to admission. Repeat with sustained
+traffic on otherwise idle hosts. Measure physical LAN traffic and release
+desktop memory separately. The 1,000 keys exercise duplicate handling
+in the store, without creating 1,000 network connections.
+
 #### Adaptive relay inventories
 
 The [third-stage experiment](../tools/forum-prototype/README.md#restart-and-adaptive-partitions)
@@ -2101,6 +2182,10 @@ retry separately. Headless Chromium does not measure native clipboard latency.
 4. **Bound every retained layer.** Budget bytes/pixels as well as entry count,
    concurrency and queues. Virtualized DOM is not a bounded data store. Keep a
    small active window; evict inactive payloads and load originals only on demand.
+   Check allocated capacity on the first overflow and after repeated churn.
+   For fixed-size progress queues, evict before insertion so a temporary
+   extra entry cannot double the retained allocation. See the
+   [forum scan positions](#selective-relay-capacity-and-fairness).
    Reapply the inactive budget at publication when an in-flight history page
    returns after navigation. Preserve the current page and unread evidence.
    Closed feature imports must not eagerly load their data through another caller;

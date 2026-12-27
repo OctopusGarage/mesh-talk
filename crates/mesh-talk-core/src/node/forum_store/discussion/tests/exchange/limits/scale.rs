@@ -1,4 +1,4 @@
-//! Opt-in P5 mixed load. Only the fixture creates keys. No unbounded vector
+//! Opt-in mixed load for legacy and selective discussions. Only the fixture creates keys. No unbounded vector
 //! of actors, no replacement schema, no larger quotas or disabled checks.
 use super::*;
 use crate::{
@@ -7,6 +7,8 @@ use crate::{
 };
 use std::time::{Duration, Instant};
 use tokio::{net::TcpListener, sync::mpsc::UnboundedReceiver};
+
+mod relay;
 
 fn participant(
     dir: &Path,
@@ -81,14 +83,14 @@ async fn chat(
     })
 }
 
-fn report(phase: &str, samples: Vec<(u128, u128)>) {
+fn report(suite: &str, phase: &str, samples: Vec<(u128, u128)>) {
     assert!(!samples.is_empty(), "no chat samples for {phase}");
     let (enqueue, received): (Vec<_>, Vec<_>) = samples.into_iter().unzip();
     for (event, mut values) in [("enqueue", enqueue), ("received", received)] {
         values.sort_unstable();
         let quantile = |pct: usize| values[(values.len() * pct).div_ceil(100) - 1];
         println!(
-            "forum_p5 phase={phase} event={event} dm_samples={} p50_us={} p95_us={} p99_us={} over_20s={}",
+            "{suite} phase={phase} event={event} dm_samples={} p50_us={} p95_us={} p99_us={} over_20s={}",
             values.len(),
             quantile(50),
             quantile(95),
@@ -292,7 +294,14 @@ fn repair(store: &ForumStore, grant: &Grant, first: Import) {
     );
 }
 
-async fn layout(count: u32, posts: u8) -> u32 {
+async fn mixed_load<T: Send + 'static, R: Send + 'static>(
+    suite: &str,
+    samples: usize,
+    prepare: impl FnOnce(&Arc<Node>) -> T,
+    run: impl FnOnce(Arc<Node>, std::path::PathBuf, T, tokio::sync::watch::Sender<u32>) -> R
+    + Send
+    + 'static,
+) -> (Arc<tempfile::TempDir>, Announce, Announce, R) {
     let root = Arc::new(tempfile::tempdir().unwrap());
     let path = root.path().join("participant");
     let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -312,40 +321,18 @@ async fn layout(count: u32, posts: u8) -> u32 {
     );
     hosts.spawn(node.clone().run_delivery_loop());
     hosts.spawn(sender.clone().run_delivery_loop());
-    let grants = (1..=posts)
-        .map(|i| {
-            let grant = create(&node, i);
-            node.discussion_session()
-                .unwrap()
-                .set_choices(
-                    grant.post,
-                    DiscussionChoices {
-                        carry: true,
-                        ..ENABLED
-                    },
-                )
-                .unwrap();
-            grant
-        })
-        .collect();
+    let fixture = prepare(&node);
     let mut baseline = Vec::new();
-    let samples = if count == 100_000 { 64 } else { 8 };
     for i in 0..samples {
         baseline.push(chat(&sender, &node, &mut rx, ports, i).await);
     }
-    report("baseline", baseline);
+    report(suite, "baseline", baseline);
     let (progress, mut observed) = tokio::sync::watch::channel(0);
     let busy = node.clone();
     // The blocking writer must keep its directory alive even on a chat failure.
     let profile = root.clone();
     let work = tokio::task::spawn_blocking(move || {
-        load(
-            busy,
-            profile.path().join("participant"),
-            grants,
-            count,
-            progress,
-        )
+        run(busy, profile.path().join("participant"), fixture, progress)
     });
     let mut concurrent = Vec::new();
     while observed.changed().await.is_ok() {
@@ -355,8 +342,8 @@ async fn layout(count: u32, posts: u8) -> u32 {
         let i = *observed.borrow_and_update();
         concurrent.push(chat(&sender, &node, &mut rx, ports, i as usize + samples).await);
     }
-    let (grants, accepted, first) = work.await.unwrap();
-    report("during_admission", concurrent);
+    let result = work.await.unwrap();
+    report(suite, "during_admission", concurrent);
     hosts.abort_all();
     while let Some(result) = hosts.join_next().await {
         assert!(result.unwrap_err().is_cancelled());
@@ -369,6 +356,36 @@ async fn layout(count: u32, posts: u8) -> u32 {
         .await
         .unwrap();
     node.close_profile().unwrap();
+    (root, dest, src, result)
+}
+
+async fn layout(count: u32, posts: u8) -> u32 {
+    let samples = if count == 100_000 { 64 } else { 8 };
+    let (root, dest, src, (grants, accepted, first)) = mixed_load(
+        "forum_p5",
+        samples,
+        |node| {
+            (1..=posts)
+                .map(|i| {
+                    let grant = create(node, i);
+                    node.discussion_session()
+                        .unwrap()
+                        .set_choices(
+                            grant.post,
+                            DiscussionChoices {
+                                carry: true,
+                                ..ENABLED
+                            },
+                        )
+                        .unwrap();
+                    grant
+                })
+                .collect()
+        },
+        move |node, path, grants, progress| load(node, path, grants, count, progress),
+    )
+    .await;
+    let path = root.path().join("participant");
     let start = Instant::now();
     let (node, _) = participant(&path, 100_001, &dest, &src);
     let reopen = start.elapsed();

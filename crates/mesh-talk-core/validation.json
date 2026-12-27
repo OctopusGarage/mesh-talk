@@ -218,6 +218,7 @@
             "node::content::tests::",
             "node::forum::tests::",
             "node::forum::discussions::sync::tests::",
+            "node::forum_catalog::tests::",
             "node::forum_store::tests::",
             "node::forum_store::discussion::tests::",
             "node::forum_store::discussion::selective::",
@@ -235,6 +236,10 @@
         "summary": "Publish account-owned posts and preserve verified offline revisions across permitted networks.",
         "guide": "docs/architecture/communication-channels.md#nearby-posts",
         "invariants": [
+          {
+            "name": "Bound V5 inventory retries and position storage across sources. Retain removal precedence through empty filtered pages. Verify the quiet grant advances before catch-up and unchanged pulls return to idle without writes.",
+            "reference": "docs/performance-requirements.md#selective-relay-capacity-and-fairness"
+          },
           {
             "name": "V5 joins require an exact post source. Other devices supply only authorized IDs under a joined grant. Verify separate carriers after restart, stopping a queued reply, actor filtering, proof-first replay and bounded progress alongside legacy work.",
             "reference": "docs/architecture/forum-selective-relay.md#direct-selective-exchange"
@@ -286,6 +291,7 @@
         ]
       },
       "escalation": [
+        "Run scripts/forum-discussion-rehearsal.sh relay for selective relay changes. Repeat capacity, chat and churn measurements on an isolated LAN and a release desktop before rollout.",
         "Run scripts/forum-discussion-rehearsal.sh scale for the 100,000-account layouts and disk-full on macOS for isolated filesystem exhaustion. Record separate release latency, storage and physical device evidence.",
         "Stop the post author before interaction. Verify reader exchange on physical devices with third-party carrying off, including interrupted progress and scope changes.",
         "Exercise two physical LAN devices and a routed-only peer, then pause sharing, move networks and verify cached reads after restart."
