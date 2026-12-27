@@ -4238,6 +4238,11 @@ of the wheel gesture. Before replacing a reading anchor on a wheel scroll,
 check that the retained row moved in the requested direction. Also exercise
 a virtual predecessor mounting between scroll events with unchanged list height.
 A resize notification need not arrive before the shifted row is painted.
+Exercise a virtualizer size update after the viewport has already corrected
+for an image resize. The same height change can move the scroll position
+twice without mounting a row. In the [viewport regressions](../frontend/src/features/chat/useConversationViewport.test.ts),
+check the retained row before another scroll event or frame, including
+when fresh input is pending.
 Exercise both
 continuous input and resumption after the gesture deadline in the media-scroll
 browser suite. A constant image height alone misses reversals caused by
