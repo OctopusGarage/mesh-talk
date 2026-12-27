@@ -1631,6 +1631,13 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    32 additional missing headers cost two additional database reads.
    Keep the same quiet deadline and test reactivation with
    `group_file_quiet_discovery_reopens_for_semantics_and_exact_request`.
+   On a queued encrypted receive, count retained chunks even if a restored
+   group copy makes UI progress complete. Recognize a concurrent verified
+   save after chunk reclamation. Avoid reloading export rows to decide
+   transport progress. Keep startup and retry scheduling unchanged. With
+   a reachable sender, recover a three-chunk file in at most eight direct
+   turns and require its download to stay retired after rediscovery. See
+   `cached_group_media_without_completion_recovers_signed_chunks_and_retires_work`.
    During one group attachment admission pass, read the signed decision once per
    candidate and verify the retained file source once per manifest. Skip queued
    recipients. For up to 16 recipients of one manifest, check the publication

@@ -2973,6 +2973,10 @@ header. The group-file regression
 `managed_plaintext_without_retained_ciphertext_cannot_authorize_group_custody`
 checks valid local export, zero relay attempts and no false custody after raw
 retirement, then restores the original signed chunks through the owning queue.
+Apply the same separation to the receiving queue. A restored media file can
+be exportable before the recipient has verified the original chunks. Exercise
+the signed pull, completion and removal of that download after rediscovery in
+`cached_group_media_without_completion_recovers_signed_chunks_and_retires_work`.
 
 Give finite buffer dispatch an explicit settled state. A remote buffer's
 capacity eviction or replacement must not silently become perpetual receiver

@@ -3932,6 +3932,10 @@
         "guide": "docs/network-design-reference.md#ordinary-file-custody",
         "invariants": [
           {
+            "name": "An exportable managed copy cannot mask missing signed chunks on an accepted incoming transfer that still requires recipient completion. Resume from retained progress and retire verified work.",
+            "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
+          },
+          {
             "name": "Group file discovery resolves up to 16 authored headers by exact ID in transcript order and falls back to point reads on a batch error. It checks publication and ownership once per page of up to 16 recipients of one manifest. Mailbox discovery checks distinct candidate devices in a shared membership pass and leaves unresolved authority pending. Admission preserves exact device bindings and ordered errors. Each upload rechecks live consent.",
             "reference": "docs/network-design-reference.md#ordinary-file-custody"
           },

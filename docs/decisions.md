@@ -883,6 +883,12 @@ for progress evidence and limits.
 
 ## Keep reclaimed media out of incremental mailbox replay
 
+Use retained chunk progress for encrypted download scheduling, source
+selection and continuation. A group or account copy that is available for
+export can still lack recipient completion. Recover the signed chunks in
+that case. Keep the existing local completion rules for media without a
+recipient binding.
+
 A saved media copy and its verified original-author completion can end local
 recovery without retaining another ciphertext copy. Recheck the current offer
 and managed copy on replay and preserve explicit dependency repair. Keep the

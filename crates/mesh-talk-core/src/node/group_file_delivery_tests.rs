@@ -764,6 +764,76 @@ async fn plain_group_attachment_is_held_for_an_offline_member_without_private_dm
 }
 
 #[tokio::test]
+async fn cached_group_media_without_completion_recovers_signed_chunks_and_retires_work() {
+    let mut f = GroupRelayFixture::new().await;
+    let mut payload = vec![0x7a; crate::file::CHUNK_SIZE * 2 + 71];
+    payload[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
+    let source = f.directory.path().join("recovery.png");
+    std::fs::write(&source, &payload).unwrap();
+    let (manifest, file) =
+        f.a.enqueue_file_channel_progress_expiring_if(
+            f.group,
+            &source,
+            crate::file::FileKind::Media,
+            |_| {},
+            None,
+            |commit| commit(),
+        )
+        .await
+        .unwrap();
+    f.a.await_channel_metadata(f.group).await.unwrap();
+    f.a.flush_channel_file_record(f.group, file, manifest).await;
+    f.federate().await;
+    f.b.drain_from_post_office().await;
+    settle_group_files(&f.b, f.group).await;
+    let stored = f.b.active_attachment_manifest(file).unwrap().unwrap();
+    assert_eq!(f.b.retained_attachment_progress(&stored).unwrap().done, 0);
+    assert_eq!(
+        f.b.attachment_consent_status(file).unwrap(),
+        Some(super::ReceiveDecision::Accepted)
+    );
+    // Reopening can find exportable bytes before a recipient completion exists.
+    f.b.media
+        .store_from_path(file, stored.name(), &source)
+        .unwrap();
+    let shown = f.b.file_progress(file).unwrap().unwrap();
+    assert_eq!(shown.done, shown.total);
+    assert!(!f.b.local_media_recovery_complete(file).unwrap());
+    assert!(!f.b.has_verified_file_completion(file));
+    f.b.files.lock().unwrap().request_download(file).unwrap();
+    assert!(f.b.files.lock().unwrap().pending_for_test(file));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let current = Announce::new_with_account(
+        &f.a.identity,
+        &f.a.account,
+        "Direct recovery source",
+        listener.local_addr().unwrap().port(),
+    );
+    f.b.roster
+        .lock()
+        .unwrap()
+        .update(&current, "127.0.0.1".parse().unwrap(), &f.b.user_id());
+    f.tasks
+        .push(tokio::spawn(f.a.clone().run_accept_loop(listener)));
+    for _ in 0..8 {
+        f.b.pull_pending_files_direct().await;
+        if f.b.has_verified_file_completion(file) {
+            break;
+        }
+    }
+    assert!(
+        f.b.has_verified_file_completion(file),
+        "exportable bytes cannot replace recovery of signed chunks"
+    );
+    assert_eq!(f.b.read_media(file).as_deref(), Some(payload.as_slice()));
+    // Discovery also tracks unrelated event-log work. Run the next normal
+    // turn and verify this exact download has not been requeued.
+    f.b.retry_file_receives();
+    f.b.pull_pending_files_direct().await;
+    assert!(!f.b.files.lock().unwrap().pending_for_test(file));
+}
+
+#[tokio::test]
 async fn accepted_group_download_after_restart_pulls_direct_without_new_demand() {
     tokio::time::timeout(Duration::from_secs(20), async {
         let mut f = GroupRelayFixture::new().await;

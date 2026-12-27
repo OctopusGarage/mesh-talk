@@ -2429,6 +2429,27 @@ impl Node {
         })
     }
 
+    /// UI progress also counts exportable group or account copies. A receiver
+    /// still needs the original signed chunks to establish its own completion.
+    /// A concurrent verified save can reclaim them while a pull is in flight.
+    fn encrypted_receive_progress(
+        &self,
+        file: ConversationId,
+    ) -> Result<Option<FileProgress>, NodeError> {
+        let Some(manifest) = self.active_attachment_manifest(file)? else {
+            return Ok(None);
+        };
+        let mut progress = self.retained_attachment_progress(&manifest)?;
+        if progress.done < progress.total
+            && manifest.transfer_mode().is_encrypted()
+            && self.media.path_for(file, manifest.name()).is_file()
+            && self.has_verified_file_completion(file)
+        {
+            progress.done = progress.total;
+        }
+        Ok(Some(progress))
+    }
+
     async fn pull_encrypted_attachment(
         &self,
         fc: ConversationId,
@@ -2457,7 +2478,9 @@ impl Node {
                 });
             }
         }
-        if self.file_progress(fc)?.is_none_or(|p| p.done < p.total)
+        if self
+            .encrypted_receive_progress(fc)?
+            .is_none_or(|p| p.done < p.total)
             && self.encrypted_attachment_receive_available(fc)?
         {
             let offer = self.incoming_offer(fc, None, None)?;
@@ -2469,7 +2492,7 @@ impl Node {
                     return Ok(AttachmentPullStatus::default());
                 }
             };
-            let progress = self.file_progress(fc)?;
+            let progress = self.encrypted_receive_progress(fc)?;
             let range_required = progress
                 .as_ref()
                 .is_some_and(|progress| progress.total as usize > inventory_limit);
@@ -2498,7 +2521,7 @@ impl Node {
                 })
                 .buffer_unordered(2);
             while pulls.next().await.is_some() {
-                let progress = self.file_progress(fc)?;
+                let progress = self.encrypted_receive_progress(fc)?;
                 let next = progress.as_ref().map(|progress| progress.done);
                 if next > received {
                     self.note_file_change();
@@ -2517,17 +2540,22 @@ impl Node {
             }
             if short_custody
                 && let Some((_, _, offer, source)) = offer
-                && self.file_progress(fc)?.is_some_and(|p| p.done < p.total)
+                && self
+                    .encrypted_receive_progress(fc)?
+                    .is_some_and(|p| p.done < p.total)
             {
                 self.pull_short_attachment_from_post_office(fc, offer, &source, cursor)
                     .await?;
-                if self.file_progress(fc)?.map(|p| p.done) > received {
+                if self.encrypted_receive_progress(fc)?.map(|p| p.done) > received {
                     self.note_file_change();
                     self.file_pull_notify.notify_one();
                 }
             }
         }
-        if self.file_progress(fc)?.is_some_and(|p| p.done >= p.total) {
+        if self
+            .encrypted_receive_progress(fc)?
+            .is_some_and(|p| p.done >= p.total)
+        {
             let saved = self.persist_media_if_complete(fc);
             let managed = self
                 .files
@@ -2687,7 +2715,7 @@ impl Node {
             ) {
                 return;
             }
-            if self.file_progress(fc).is_ok_and(|progress| {
+            if self.encrypted_receive_progress(fc).is_ok_and(|progress| {
                 progress.is_some_and(|progress| progress.done >= progress.total)
             }) {
                 self.recycle_sync_channel(channel);
@@ -2783,7 +2811,7 @@ impl Node {
         window: u32,
     ) -> Result<bool, SessionError> {
         let Some(progress) = self
-            .file_progress(file)
+            .encrypted_receive_progress(file)
             .map_err(|_| SessionError::UnexpectedMessage)?
         else {
             return Ok(false);
@@ -2903,7 +2931,7 @@ impl Node {
         }
         self.commit_signed_file_window(store, file, round, &peer, &mut buffered)?;
         self.retry_round_file_chunks(file, round)?;
-        self.file_progress(file)
+        self.encrypted_receive_progress(file)
             .map(|current| current.is_some_and(|current| current.done > progress.done))
             .map_err(|_| SessionError::UnexpectedMessage)
     }

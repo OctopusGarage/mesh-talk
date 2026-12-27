@@ -3991,6 +3991,13 @@ Reopen forgets it. No persisted revision changes meaning. Receipt cursors,
 pending work, dependency repair, selection views and custody retain their
 original checks. A failed authoritative revision read still fails the lookup.
 
+An exportable media copy can precede the recipient's completion record.
+For accepted encrypted downloads requiring that record, select sources,
+advance signed windows and decide relay fallback from the retained chunks.
+If a concurrent save reclaims them, require the verified completion and
+the managed file before treating the transfer as complete. UI availability
+alone cannot retire the receive job or grant a receipt.
+
 Replaying an incoming media chunk through incremental receive can re-create
 ciphertext that verified completion already reclaimed. Before ordinary admission,
 the file completion owner checks the current unexpired, unprotected encrypted
