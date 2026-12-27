@@ -1,0 +1,121 @@
+package org.octopusgarage.meshtalk
+
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
+private const val LAN = "android.permission.ACCESS_LOCAL_NETWORK"
+
+class MainActivity : ComponentActivity() {
+    private val phone by viewModels<PhoneModel>()
+    private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        if (it) phone.startDiscovery() else phone.permissionDenied()
+    }
+
+    // Platform enforcement starts with API 37 for apps targeting that SDK.
+    private fun needsPermission() = Build.VERSION.SDK_INT >= 37 &&
+        applicationInfo.targetSdkVersion >= 37 && checkSelfPermission(LAN) != PackageManager.PERMISSION_GRANTED
+
+    private fun enableNearby() {
+        if (needsPermission()) permission.launch(LAN) else phone.startDiscovery()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        enableEdgeToEdge()
+        setContent {
+            val state by phone.state.collectAsStateWithLifecycle()
+            var theme by rememberSaveable { mutableStateOf(AppTheme.System) }
+            val light = theme == AppTheme.Light || (theme == AppTheme.System && !isSystemInDarkTheme())
+            val colors = when {
+                light -> LightColors
+                theme == AppTheme.OLED -> OledColors
+                else -> DarkColors
+            }
+            SideEffect {
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = light
+                    isAppearanceLightNavigationBars = light
+                }
+            }
+            val scheme = if (light) lightColorScheme() else darkColorScheme()
+            MaterialTheme(colorScheme = scheme.copy(
+                primary = colors.primary, onPrimary = colors.primary_foreground,
+                background = colors.conversation_surface, onBackground = colors.foreground,
+                surface = colors.card, onSurface = colors.foreground,
+                surfaceVariant = colors.muted, onSurfaceVariant = colors.muted_foreground,
+                outline = colors.border, outlineVariant = colors.border, error = colors.destructive,
+                primaryContainer = colors.bubble_own, onPrimaryContainer = colors.bubble_own_foreground,
+                surfaceContainer = colors.card,
+            )) {
+                CompositionLocalProvider(LocalMeshColors provides colors) {
+                    Surface(modifier = Modifier.fillMaxSize(), color = colors.conversation_surface) {
+                        Column(Modifier.safeDrawingPadding().imePadding()) {
+                            state.problem?.let { problem ->
+                                TextButton(onClick = phone::dismissProblem, modifier = Modifier.fillMaxWidth()) {
+                                    Text(problem, color = colors.destructive, modifier = Modifier.padding(horizontal = 8.dp))
+                                }
+                            }
+                            BackHandler(enabled = state.peer != null, onBack = phone::back)
+                            if (state.me == null) {
+                                key(state.lockGeneration) { Welcome(state, phone::unlock) }
+                            } else {
+                                val screens = rememberSaveableStateHolder()
+                                if (state.peer != null) Conversation(state, phone)
+                                else screens.SaveableStateProvider("home") {
+                                    Home(state, phone, theme, { theme = it }, ::enableNearby)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (needsPermission() && phone.state.value.network == NetworkState.Active) phone.permissionDenied()
+    }
+
+    override fun onUserLeaveHint() {
+        // A fast Home / return can resume the Activity before onStop runs.
+        phone.lock()
+        super.onUserLeaveHint()
+    }
+
+    override fun onStop() {
+        if (!isChangingConfigurations) phone.lock()
+        super.onStop()
+    }
+}
+
+internal enum class AppTheme { System, Light, Dark, OLED }
+
+internal data class MeshColors(
+    val conversation_surface: Color, val foreground: Color, val card: Color,
+    val composer_surface: Color, val primary: Color, val primary_foreground: Color,
+    val muted: Color, val muted_foreground: Color, val border: Color, val bubble_own: Color,
+    val bubble_own_foreground: Color, val presence_online: Color, val destructive: Color,
+)
+
+internal val LocalMeshColors = staticCompositionLocalOf { LightColors }

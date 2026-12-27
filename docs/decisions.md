@@ -17,7 +17,10 @@ long-term records.
 
 The first [native Android experiment](architecture/android-client-design.md)
 should prove two-way chat between two phones without a desktop, gateway or
-internet connection. Evaluate Compose over the shared embedded Rust application.
+internet connection. The internal ARM64 app uses Compose over UniFFI and
+links Core directly. Open a single private profile offline, attach its LAN
+participant on request and retire it on backgrounding. Keep the app-layer
+extraction incremental as described in the [ownership plan](architecture/android-client-design.md#extract-one-operation-at-a-time).
 Preserve the [desktop visual language](architecture/android-client-design.md#desktop-and-mobile-experience)
 with native touch navigation and measure responsiveness during catch-up.
 Qualify routed chat and post-office delivery independently of the LAN test.

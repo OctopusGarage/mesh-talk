@@ -1,9 +1,25 @@
 # Android client readiness
 
-Use these checks to evaluate the [native Android proposal](../architecture/android-client-design.md).
+Use these checks to evaluate the [internal Android APK](../architecture/android-client-design.md#build-the-rust-library-into-the-apk).
 The current mobile preview uses the [paired PWA](../help/topics/link-devices.md#pair-a-phone-with-the-browser-gateway-preview).
 The native experiment tests a distinct requirement, direct LAN chat between
 independent devices with no browser gateway. All Android gates below are open.
+
+## Repeatable development checks
+
+- Run `cargo test --locked -p mesh-talk-mobile-ffi --lib` for exclusive profile
+  access, interrupted admission, readback, conversation identity and shutdown.
+  The loopback test supplies signed peer announcements directly and relaxes
+  the physical-interface filter only for its two local participants. It
+  exercises encrypted TCP delivery independently of multicast and Wi-Fi.
+- Run `./android-native/gradlew -p android-native :app:testDebugUnitTest` for
+  UTF-8 limits, retries, edits and changing reply targets. Use
+  `:app:connectedDebugAndroidTest` on an isolated ARM64 Android test device for
+  actual library loading, encrypted draft recovery and invalid credentials.
+  The binding test uses its own temporary directory under app-private storage.
+- Follow the [APK build and install steps](../architecture/android-client-design.md#build-the-rust-library-into-the-apk)
+  for UI and network checks. Preserve the signed candidate and record build
+  type, ABI, OS, device models and router isolation policy with field evidence.
 
 ## Pick the smallest useful port
 

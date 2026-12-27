@@ -1,0 +1,27 @@
+package org.octopusgarage.meshtalk
+
+import java.security.SecureRandom
+
+internal data class Composer(
+    val text: String = "",
+    val replyTo: String? = null,
+    val requestId: String? = null,
+) {
+    val valid get() = text.isNotBlank() && text.toByteArray().size <= MAX_BYTES
+
+    fun edit(value: String) = if (value == text) this else copy(text = value, requestId = null)
+    fun reply(id: String?) = if (id == replyTo) this else copy(replyTo = id, requestId = null)
+
+    fun submit(): Composer {
+        if (requestId != null) return this
+        val bytes = ByteArray(32).also { random.nextBytes(it) }
+        return copy(requestId = bytes.joinToString("") { "%02x".format(it) })
+    }
+
+    fun accept(submitted: Composer) = if (this == submitted) Composer() else this
+
+    companion object {
+        const val MAX_BYTES = 8 * 1024
+        private val random = SecureRandom()
+    }
+}

@@ -16,6 +16,7 @@ const packages = new Map([
   ["mesh-talk", "src-tauri"],
   ["mesh-talk-integrations", "crates/mesh-talk-integrations"],
   ["mesh-talk-mcp", "crates/mesh-talk-mcp"],
+  ["mesh-talk-mobile-ffi", "crates/mesh-talk-mobile-ffi"],
 ]);
 const read = (path) => readFileSync(new URL(path, rootUrl), "utf8");
 // Development ownership also applies to new source before it is staged.
@@ -61,6 +62,7 @@ test("protocol dependencies reach Node, desktop and integration consumers transi
       "desktop-session",
       "integration-service",
       "mcp-adapter",
+      "android-participant",
     ]) {
       assert.ok(
         owners(path).includes(expected),

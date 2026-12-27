@@ -1,0 +1,152 @@
+plugins {
+    id("com.android.application") version "8.13.2"
+    id("org.jetbrains.kotlin.android") version "2.2.21"
+    id("org.jetbrains.kotlin.plugin.compose") version "2.2.21"
+}
+
+val workspace = rootDir.parentFile
+val product = providers.fileContents(layout.projectDirectory.file("../../Cargo.toml"))
+    .asText.get().substringAfter("[workspace.package]").substringBefore("[workspace.lints")
+val baseVersion = Regex("""(?m)^version\s*=\s*"([0-9.]+)"$""").find(product)!!.groupValues[1]
+
+android {
+    namespace = "org.octopusgarage.meshtalk"
+    compileSdk = 36
+    ndkVersion = "28.2.13676358"
+
+    defaultConfig {
+        applicationId = "org.octopusgarage.meshtalk.internal"
+        minSdk = 26
+        targetSdk = 36
+        versionCode = 1
+        versionName = "$baseVersion-dev"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        ndk { abiFilters += "arm64-v8a" }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    buildFeatures { compose = true }
+    sourceSets["main"].res.srcDir(workspace.resolve("src-tauri/icons/android"))
+}
+
+kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
+
+dependencies {
+    implementation(platform("androidx.compose:compose-bom:2025.09.01"))
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-core")
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.activity:activity-compose:1.11.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.4")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    implementation("net.java.dev.jna:jna:5.17.0@aar")
+    testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("junit:junit:4.13.2")
+}
+
+// The desktop CSS remains the single palette source. Fail on missing roles
+// instead of silently drifting to Material defaults.
+val themeDir = layout.buildDirectory.dir("generated/meshTheme")
+val cssFile = workspace.resolve("frontend/src/index.css")
+val generateMeshTheme = tasks.register("generateMeshTheme") {
+    inputs.file(cssFile)
+    outputs.dir(themeDir)
+    doLast {
+        val css = cssFile.readText()
+        val roles = listOf("conversation-surface", "foreground", "card", "composer-surface",
+            "primary", "primary-foreground", "muted", "muted-foreground", "border",
+            "bubble-own", "bubble-own-foreground", "presence-online", "destructive")
+        fun palette(selector: String) = Regex("""--([a-z-]+):\s*(\d+) (\d+)% (\d+)%;""")
+            .findAll(css.substringAfter("$selector {", "").substringBefore("}"))
+            .associate { match ->
+                val (name, h, s, l) = match.destructured
+                name to "Color.hsl(${h}f, ${s}f / 100f, ${l}f / 100f)"
+            }
+        val dark = palette(".dark")
+        val palettes = mapOf("Light" to palette(":root"), "Dark" to dark, "Oled" to (dark + palette(".oled")))
+        themeDir.get().file("MeshColors.kt").asFile.apply {
+            parentFile.mkdirs()
+            writeText(buildString {
+                appendLine("package org.octopusgarage.meshtalk")
+                appendLine("import androidx.compose.ui.graphics.Color")
+                for ((name, values) in palettes) {
+                    appendLine("internal val ${name}Colors = MeshColors(")
+                    for (role in roles) appendLine("    ${role.replace('-', '_')} = ${values.getValue(role)},")
+                    appendLine(")")
+                }
+            })
+        }
+    }
+}
+android.sourceSets["main"].java.srcDir(themeDir)
+tasks.named("preBuild") { dependsOn(generateMeshTheme) }
+
+// Each variant builds a single production-strength participant. The host
+// generator shares the locked UniFFI version but needs no host build of Core.
+val sdk = androidComponents.sdkComponents.sdkDirectory
+val pinnedNdk = android.ndkVersion
+val rustInputs = fileTree(workspace) {
+    include("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo/config.toml")
+    include("crates/mesh-talk-core/**", "crates/mesh-talk-protocol/**", "crates/mesh-talk-mobile-ffi/**")
+}
+fun Exec.configureCargo() {
+    workingDir(workspace)
+    // cargo-ndk may print its environment on panic. Do not forward unrelated credentials.
+    setEnvironment(System.getenv().filterKeys { it in setOf(
+        "HOME", "USERPROFILE", "USER", "PATH", "Path", "SystemRoot", "TEMP", "TMP", "TMPDIR",
+        "CARGO_HOME", "CARGO_TARGET_DIR", "RUSTUP_HOME", "CARGO_NET_OFFLINE",
+        "CARGO_PROFILE_DEV_DEBUG", "CARGO_PROFILE_DEV_INCREMENTAL"
+    ) })
+}
+for (variant in listOf("debug", "release")) {
+    val suffix = variant.replaceFirstChar(Char::uppercase)
+    val generated = layout.buildDirectory.dir("generated/mesh/$variant").get()
+    val jni = generated.dir("jniLibs")
+    val kotlinSources = generated.dir("kotlin")
+    val library = jni.file("arm64-v8a/libmesh_talk_mobile.so")
+    val buildNative = tasks.register<Exec>("build${suffix}Participant") {
+        configureCargo()
+        inputs.files(rustInputs)
+        inputs.property("ndkVersion", pinnedNdk)
+        // libsqlite3-sys forces memory-only TEMP on Android by default.
+        // Core requires a spillable encrypted pager for participant_work.
+        val scratchFlags = "-USQLITE_TEMP_STORE -DSQLITE_TEMP_STORE=2"
+        inputs.property("sqlcipherFlags", scratchFlags)
+        environment("LIBSQLITE3_FLAGS", scratchFlags)
+        // cargo-ndk can also emit transitive JNI libraries. Keep the full
+        // variant directory in the task graph, including additions/removals.
+        outputs.dir(jni)
+        doFirst {
+            check(jni.asFile.deleteRecursively()) { "Could not clean generated JNI libraries" }
+            val ndk = sdk.get().dir("ndk/$pinnedNdk").asFile
+            environment("ANDROID_NDK_HOME", ndk)
+            environment("ANDROID_NDK_ROOT", ndk)
+            val tools = ndk.resolve("toolchains/llvm/prebuilt").listFiles()!!.single { it.isDirectory }
+            environment("PATH", tools.resolve("bin").path + File.pathSeparator + System.getenv("PATH"))
+        }
+        commandLine("cargo", "ndk", "--platform", "26", "--target", "arm64-v8a",
+            "--output-dir", jni.asFile, "build", "--locked", "--package", "mesh-talk-mobile-ffi", "--lib")
+        if (variant == "release") args("--release")
+    }
+    val bindings = tasks.register<Exec>("generate${suffix}Bindings") {
+        configureCargo()
+        dependsOn(buildNative)
+        inputs.file(library)
+        inputs.files(workspace.resolve("Cargo.lock"), workspace.resolve("crates/mesh-talk-mobile-ffi/src/bindgen.rs"))
+        outputs.dir(kotlinSources)
+        commandLine("cargo", "run", "--locked", "--package", "mesh-talk-mobile-ffi",
+            "--bin", "mobile-bindgen", "--no-default-features", "--features", "bindgen",
+            "--target-dir", layout.buildDirectory.dir("tools").get().asFile,
+            "--", "generate", library.asFile, "--language", "kotlin",
+            "--no-format", "--out-dir", kotlinSources.asFile)
+    }
+    android.sourceSets[variant].apply {
+        java.srcDir(kotlinSources)
+        jniLibs.srcDir(jni)
+    }
+    tasks.matching { it.name == "pre${suffix}Build" }.configureEach { dependsOn(bindings) }
+}

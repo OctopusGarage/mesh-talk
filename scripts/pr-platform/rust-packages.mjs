@@ -8,6 +8,7 @@ export const rustPackages = [
   { kind: "host", package: "mesh-talk", directory: "src-tauri", library: "mesh_talk", filters: "hostFilters", flag: "--host-filter", frontendBuild: true, buildInputs: /^(?:tauri(?:\.[^/]+)?\.conf(?:\.[^/]+)?\.json|capabilities\/.*\.(?:json|toml)|windows\.manifest|icons\/icon\.(?:png|ico|icns)|Info\.plist|entitlements\.plist)$/u },
   { kind: "integration", package: "mesh-talk-integrations", directory: "crates/mesh-talk-integrations", library: "mesh_talk_integrations", filters: "integrationFilters", flag: "--integration-filter", optional: true },
   { kind: "mcp", package: "mesh-talk-mcp", directory: "crates/mesh-talk-mcp", library: "mesh_talk_mcp", filters: "mcpFilters", flag: "--mcp-filter", optional: true },
+  { kind: "mobile", package: "mesh-talk-mobile-ffi", directory: "crates/mesh-talk-mobile-ffi", library: "mesh_talk_mobile", filters: "mobileFilters", flag: "--mobile-filter", optional: true },
 ];
 
 export const rustSelectorKeys = rustPackages.flatMap(pkg => [pkg.filters, ...(pkg.targets ? [pkg.targets] : [])]);

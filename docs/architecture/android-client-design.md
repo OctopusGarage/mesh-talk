@@ -1,6 +1,6 @@
 # Native Android client design
 
-**Proposal for an internal APK.** Two people install Mesh-Talk on Android,
+**Internal ARM64 prototype.** The first field test is simple. Two people install Mesh-Talk on Android,
 create separate accounts and join the same Wi-Fi network. With the router's
 internet connection unplugged and every computer and post office off, they can
 find each other, exchange encrypted text and reopen the conversation after a
@@ -11,10 +11,11 @@ asks for an easy way to install the app. The [follow-up](https://github.com/Octo
 highlights the desktop look, responsiveness and short learning curve. Use
 those qualities to evaluate the first conversation on a phone.
 
-The existing mobile path is the [paired browser preview](../help/topics/link-devices.md#pair-a-phone-with-the-browser-gateway-preview).
-The proposed Android modules, build and permission flows below still need
-implementation. The [readiness checks](../requirements/android-client-readiness.md)
-define what would count as evidence for each capability.
+The [internal APK](#build-the-rust-library-into-the-apk) runs independently
+of the [paired browser preview](../help/topics/link-devices.md#pair-a-phone-with-the-browser-gateway-preview).
+It supports a single password-protected profile, opt-in foreground discovery
+and direct text conversations. The [readiness checks](../requirements/android-client-readiness.md)
+separate this implementation from physical-device qualification and release.
 
 ## Product boundary
 
@@ -66,11 +67,10 @@ Keep the warm light and charcoal-green dark surfaces, true-black OLED canvas,
 verdigris accent and distinct incoming and outgoing bubbles. Preserve the
 type hierarchy with scalable system text and monospace identifiers.
 
-Start with the [existing CSS tokens](../../frontend/src/index.css). When
-Compose needs the same values, move only the shared roles into one
-platform-neutral token file and generate CSS variables and Kotlin theme
-values at build time. Preserve existing CSS names. Check role coverage and
-resolved colors in both outputs for each base theme. Keep platform layout,
+The Gradle `generateMeshTheme` task reads the [existing CSS tokens](../../frontend/src/index.css)
+and generates Kotlin colors for light, dark and OLED, including OLED's
+inherited dark roles. A missing required role fails the build. Retain the
+desktop CSS names and check resolved colors for each base theme. Keep platform layout,
 touch targets and font scaling in the host. Custom theme packs and syncing
 preferences are separate choices.
 
@@ -108,9 +108,10 @@ Packaging the existing browser client alone would leave LAN discovery unsolved.
 ## One application layer, two native hosts
 
 Use the embedded option in the [shared runtime design](shared-runtime-design.md#distribution-and-installation-ownership).
-The proposed `mesh-talk-app` layer is the shared client business logic. Keep
-one implementation even if another desktop UI later attaches to a service.
-Android links the application directly in its own process.
+The first build links Core into the Android process. Both hosts already use
+Core's profile lease, participant runtime, account drafts, send admission,
+delivery receipts and encrypted history. The diagram shows the intended
+extraction point for additional business logic shared by both hosts.
 
 ```text
 Desktop process                         Android process
@@ -136,8 +137,8 @@ the APK. A later Swift binding could consume the same operations.
 
 | Owner | Responsibilities and limits |
 | --- | --- |
-| `android-native/app` (proposed) | Compose screens, navigation, user consent, Android Keystore access, network callbacks, notifications and file handles. The application owns the session across Activity recreation. |
-| `android-native/mesh-sdk` and `crates/mesh-talk-mobile-ffi` (proposed) | Build and load the library. Adapt typed records, asynchronous calls, cancellation, resource release and errors. Keep protocol objects private to Rust. |
+| [Android app](../../android-native/app/build.gradle.kts) | Build the library and bindings. Compose screens, navigation, user consent, Wi-Fi callbacks and multicast lock. A ViewModel retains the session across Activity recreation. |
+| [Mobile binding](../../crates/mesh-talk-mobile-ffi/src/lib.rs) | Expose a typed session and disposable projections. Own the embedded runtime and release tasks and storage on lock. Keep protocol objects private to Rust. A separate Gradle SDK module can wait for another consumer. |
 | `mesh-talk-app` (proposed) | Coordinate the local user, session generation, app lock, capability policy, conversation projections and authorized operations. Accept platform services explicitly. |
 | [Desktop host](../../src-tauri/src/runtime_bootstrap.rs) | Retain Tauri IPC compatibility, window and OS integration, desktop credentials and service installation. Adapt the shared operations to the current desktop API. |
 | [Core](../../crates/mesh-talk-core/src/lib.rs) | Own the node, discovery, transport, identity, encrypted data, sync, acceptance, retries and receipt validation. |
@@ -212,8 +213,19 @@ or import a live PWA session.
 
 ## Interface between Kotlin and Rust
 
-Expose a small session object through UniFFI. The following operations describe
-the proposed contract. They are not available in the current checkout.
+[MobileSession](../../crates/mesh-talk-mobile-ffi/src/lib.rs) exposes synchronous
+UniFFI calls. [PhoneModel](../../android-native/app/src/main/java/org/octopusgarage/meshtalk/PhoneModel.kt)
+serializes them off the UI thread and checks session, screen and network
+generation before applying results. A callback carries only a wake. A single
+conflated channel schedules projected reads. Rust alone advances the private
+profile's native UI reception cursor after materializing the inbox. This
+acknowledgement has no read-receipt meaning.
+
+The initial view returns up to 128 people, loads the last 40 messages and
+expands in steps of 40 to 160. Text and drafts are limited to 8 KiB of UTF-8.
+The host caches contact IDs by Core history revision and holds at most two
+immediate send flushes. Core owns deferred delivery. Full pagination and the
+remaining operations below are requirements for subsequent qualification.
 
 | Operation | Result and failure semantics |
 | --- | --- |
@@ -251,7 +263,9 @@ unbounded byte arrays out of the interface.
 
 Use [bounded startup](../../crates/mesh-talk-core/src/node/runtime_startup.rs)
 and the [reception cursor](../../crates/mesh-talk-core/src/node/host_reception.rs).
-Register an explicit mobile consumer. Retain one pending wake per domain and
+The exclusive Android profile uses the existing native UI slot
+(`ReceptionConsumer::Desktop`). It shares no database or cursor with a
+desktop installation. Retain one pending wake per domain and
 one in-flight page per consumer. Bound both rows and bytes. Apply each page
 by logical ID, persist progress and acknowledge only that page. Reconcile
 from the last durable cursor on launch, resume or a missed wake. An alert
@@ -321,10 +335,16 @@ of permission to send or receive through it.
 
 ## Session lifetime and resource limits
 
-Today [NodeRuntime startup](../../crates/mesh-talk-core/src/node/runtime.rs)
-unlocks keystores and binds a TCP listener in one flow. Separate opening a
-profile from attaching its network participant. Keep one exclusive writer
-through both phases. Reuse the existing supervised startup and shutdown paths.
+The [mobile profile owner](../../crates/mesh-talk-mobile-ffi/src/profile.rs)
+stages a fresh profile in Android's no-backup directory, then publishes the
+completed directory. An unlock loads both existing keys under the exclusive
+profile lease. Only an explicit discovery request on Wi-Fi attaches a
+`PreparedParticipant`. Disconnect retires its producers and closes the
+writer before reopening offline. Lock also drops the in-memory credential.
+The desktop and phone share Core's encrypted `NameDirectory` implementation.
+Record verified device names while nearby. Use the last known account name
+offline without granting a route or indicating current presence.
+Android Keystore unlock, live background mode and account linking are deferred.
 
 | Transition | Work and completion |
 | --- | --- |
@@ -355,8 +375,44 @@ delivery remains unverified.
 
 ## Build the Rust library into the APK
 
-The build below describes the proposed Gradle dependency order. There is no
-Android build target in this checkout yet.
+For a local development build install a JDK (17 or 21), the Android SDK
+with platform 36, build tools 35.0.0, platform tools and NDK 28.2.13676358,
+and the workspace Rust toolchain. Set `JAVA_HOME` and `ANDROID_HOME`.
+The build host needs Cargo, Perl and Make for vendored native dependencies.
+Run these commands from the repository root.
+
+```sh
+rustup target add aarch64-linux-android
+cargo install cargo-ndk --version 4.1.2 --locked
+cargo test --locked -p mesh-talk-mobile-ffi --lib
+./android-native/gradlew -p android-native :app:testDebugUnitTest :app:assembleDebug
+adb install -r android-native/app/build/outputs/apk/debug/app-debug.apk
+```
+
+The local artifact uses the debug signer, the internal application ID
+`org.octopusgarage.meshtalk.internal`, Android 8.0 or later (API 26), target
+36 and `arm64-v8a` only. On a fresh installation create a name and password,
+open **Nearby** and choose **Enable discovery** on both devices. Select the
+other account and send a message. Moving the app to the background locks it.
+Unlock and enable discovery again to resume. Retain the same debug key for
+reinstalls. Removing the app also removes its local profile.
+
+The [Gradle tasks](../../android-native/app/build.gradle.kts) build the
+participant with the regular KDF, generate Kotlin from that exact library
+using locked UniFFI, then package the library and JNA.
+
+**SQLCipher on Android.** The bundled Android SQLite build normally forces
+`SQLITE_TEMP_STORE=3`. This prevents the [encrypted query pager](../../crates/mesh-talk-core/src/storage/database/query_scratch.rs)
+from spilling within its memory budget and makes profile opening fail.
+Gradle selects `SQLITE_TEMP_STORE=2` for this target so Core can temporarily
+select file storage for that pager. [MeshTalkApplication](../../android-native/app/src/main/java/org/octopusgarage/meshtalk/MeshTalkApplication.kt)
+sets `SQLITE_TMPDIR` to the private cache directory before the first
+connection. Keep the profile and its keys under no-backup storage. Verify
+the packaged library with the [device test](../requirements/android-client-readiness.md#repeatable-development-checks)
+after changing dependencies or build flags.
+
+The development path does not publish artifacts. The target distribution
+pipeline is as follows.
 
 1. **Pin inputs.** Check in the Android project and Gradle wrapper. Pin Java,
    the Android Gradle plugin, Kotlin, SDK, NDK, Rust targets, cargo-ndk and a

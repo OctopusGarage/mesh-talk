@@ -443,6 +443,7 @@ function configureCLI(f, body) {
     "src-tauri/validation.json",
     "crates/mesh-talk-integrations/validation.json",
     "crates/mesh-talk-mcp/validation.json",
+    "crates/mesh-talk-mobile-ffi/validation.json",
   ];
   for (const file of manifests)
     f.write(

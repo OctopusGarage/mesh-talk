@@ -173,9 +173,10 @@ and the current protocol across all release targets.
 
 ## Native Android client
 
-**Proposed.** Evaluate an [embedded Rust participant with a native Android UI](architecture/android-client-design.md).
-Start with independent LAN chat between two phones and interoperability with
-an existing desktop. Track mobile recovery, optional services and distribution
+**Internal prototype.** [Build an ARM64 APK](architecture/android-client-design.md#build-the-rust-library-into-the-apk)
+with a native Compose UI and an embedded Rust participant. Qualify independent
+LAN chat on physical phones and interoperability with an existing desktop.
+Track mobile recovery, optional services and distribution
 through the [Android readiness checks](requirements/android-client-readiness.md).
 
 ## Mobile PWA and paired communication nodes

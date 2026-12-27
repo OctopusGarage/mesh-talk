@@ -1,0 +1,234 @@
+//! Profile operations run on the host's serialized I/O dispatcher. Opening
+//! storage never binds a socket. A single participant owns every LAN task.
+use super::{MobileChanges, MobileError, PhoneIdentity, Result};
+use mesh_talk_core::{
+    discovery::{DiscoveryVisibility, Roster},
+    identity::{account_keystore, keystore, user::User},
+    node::{
+        BoundedNodeOpenRequest, NameDirectory, NetworkAssistance, Node, OptionalFeature,
+        ParticipantConfig, ParticipantRuntime, PreparedParticipant, ReceptionConsumer,
+        ReceptionCursor, ReceptionLimit,
+    },
+    storage::profile::ProfileStorageLease,
+    transport::net::bind_dual_stack_listener,
+};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
+use tokio::runtime::Runtime;
+use zeroize::Zeroizing;
+
+// A private Android profile has exactly one native UI consumer. Use the
+// existing native UI slot in the on-disk schema. No desktop shares this file.
+const UI: ReceptionConsumer = ReceptionConsumer::Desktop;
+
+pub(super) struct State {
+    root: PathBuf,
+    password: Zeroizing<String>,
+    pub name: String,
+    pub names: NameDirectory,
+    pub node: Arc<Node>,
+    pub lan: Option<ParticipantRuntime>,
+    pub history_contacts: Option<(u64, Vec<String>)>,
+    #[cfg(test)]
+    pub roster: Arc<Mutex<Roster>>,
+    cursor: ReceptionCursor,
+    pub flush_slots: Arc<tokio::sync::Semaphore>,
+}
+
+fn profile<T>(_: T) -> MobileError {
+    MobileError::Profile
+}
+fn network<T>(_: T) -> MobileError {
+    MobileError::Network
+}
+
+fn open_store(
+    dir: &Path,
+    password: &str,
+    roster: Arc<Mutex<Roster>>,
+    create: bool,
+) -> Result<Arc<Node>> {
+    let device = dir.join("identity.keystore");
+    let account = dir.join("account.keystore");
+    if !create && (!device.is_file() || !account.is_file()) {
+        return Err(MobileError::Profile);
+    }
+    let lease = ProfileStorageLease::acquire(dir).map_err(profile)?;
+    lease.validate_identity_sources(&device).map_err(profile)?;
+    let (identity, account) = if create {
+        (
+            keystore::load_or_create(&device, password).map_err(profile)?,
+            account_keystore::load_or_create(&account, password).map_err(profile)?,
+        )
+    } else {
+        (
+            keystore::load(&device, password).map_err(profile)?,
+            account_keystore::load(&account, password).map_err(profile)?,
+        )
+    };
+    Node::open_bounded_with_profile_lease(
+        lease,
+        BoundedNodeOpenRequest {
+            identity,
+            account,
+            roster,
+            log_path: &dir.join("messages.log"),
+            sent_path: &dir.join("sent.log"),
+            password,
+        },
+    )
+    .map_err(profile)
+}
+
+impl State {
+    pub fn open(
+        root: PathBuf,
+        password: Zeroizing<String>,
+        new_name: Option<String>,
+    ) -> Result<Self> {
+        let dir = root.join("profile");
+        if let Some(name) = new_name {
+            let name = User::validate_display_name(&name).ok_or(MobileError::InvalidInput)?;
+            if dir.try_exists().map_err(profile)? {
+                return Err(MobileError::Profile);
+            }
+            // Publish only a complete profile. A failed creation never turns
+            // into an unlock that silently creates the missing key.
+            let stage = tempfile::tempdir_in(&root).map_err(profile)?;
+            let node = open_store(stage.path(), &password, Default::default(), true)?;
+            node.set_profile_display_name(&name).map_err(profile)?;
+            node.close_profile().map_err(profile)?;
+            fs::rename(stage.path(), &dir).map_err(profile)?;
+        }
+        let roster = Arc::new(Mutex::new(Roster::default()));
+        let node = open_store(&dir, &password, roster.clone(), false)?;
+        let names = NameDirectory::open(&dir.join("names.log"), &password).map_err(profile)?;
+        let name = node
+            .account_display_name(&node.account_id())
+            .map_err(profile)?
+            .ok_or(MobileError::Profile)?;
+        node.initialize_physical_lan_only(true);
+        node.set_post_office_permissions(false, false);
+        node.set_post_office_enabled(false);
+        node.set_network_assistance(NetworkAssistance {
+            enabled: false,
+            messages: false,
+            files: false,
+            receive_messages: false,
+            receive_files: false,
+            receive_calls: false,
+            ..Default::default()
+        });
+        use OptionalFeature::*;
+        for feature in [Forum, Moments, Status, Drive, DriveSharing] {
+            node.set_optional_feature(feature, false);
+        }
+        let cursor = node.reception_resume(UI).map_err(profile)?;
+        Ok(Self {
+            root,
+            password,
+            node,
+            name,
+            names,
+            lan: None,
+            history_contacts: None,
+            cursor,
+            #[cfg(test)]
+            roster,
+            flush_slots: Arc::new(tokio::sync::Semaphore::new(2)),
+        })
+    }
+
+    pub fn identity(&self) -> PhoneIdentity {
+        PhoneIdentity {
+            display_name: self.name.clone(),
+            device_id: self.node.user_id(),
+            account_id: self.node.account_id(),
+            connected: self
+                .lan
+                .as_ref()
+                .is_some_and(ParticipantRuntime::discovery_available),
+            invisible: self.node.privacy_snapshot().invisible,
+        }
+    }
+
+    pub fn connect(&mut self, runtime: &Runtime, discovery_port: u16) -> Result<()> {
+        let listener = runtime
+            .block_on(bind_dual_stack_listener(0))
+            .map_err(network)?;
+        let own = self
+            .node
+            .signed_announce(&self.name, listener.local_addr().map_err(network)?.port());
+        let visibility = Arc::new(DiscoveryVisibility::new(false));
+        let prepared = PreparedParticipant::prepare(
+            self.node.clone(),
+            listener,
+            visibility.clone(),
+            ParticipantConfig {
+                discovery_port,
+                candidate_source: None,
+            },
+        )
+        .map_err(network)?;
+        self.node
+            .configure_privacy(&self.root.join("profile"), &self.password, &own, visibility)
+            .map_err(profile)?;
+        self.lan = Some(prepared.launch(&self.name));
+        Ok(())
+    }
+
+    pub fn observe(&mut self, changes: Arc<dyn MobileChanges>) {
+        let mut ui = self.node.subscribe_desktop_ui_changes();
+        let mut roster = self.node.subscribe_roster_changes();
+        let Some(lan) = self.lan.as_mut() else { return };
+        lan.register_host_task(tokio::spawn(async move {
+            loop {
+                let closed = tokio::select! {
+                    result = ui.changed() => result.is_err(),
+                    result = roster.changed() => result.is_err(),
+                };
+                if closed {
+                    break;
+                }
+                changes.changed();
+            }
+        }));
+    }
+
+    // Take the cut before producing the view. A wake racing the projection
+    // remains pending and cannot be accidentally acknowledged by this turn.
+    pub fn refresh(&mut self) -> Result<super::chat::Inbox> {
+        let head = self.node.reception_head().map_err(profile)?;
+        let page = if head != self.cursor {
+            Some(
+                self.node
+                    .reception_page(self.cursor, Some(head), ReceptionLimit::default())
+                    .map_err(profile)?,
+            )
+        } else {
+            None
+        };
+        let people = self.people()?;
+        let mut more = false;
+        if let Some(page) = page {
+            self.node
+                .acknowledge_reception(UI, self.cursor, page.next)
+                .map_err(profile)?;
+            self.cursor = page.next;
+            more = !page.complete;
+        }
+        Ok(super::chat::Inbox { people, more })
+    }
+
+    pub fn stop(mut self, runtime: &Runtime) -> Result<(PathBuf, Zeroizing<String>)> {
+        if let Some(participant) = self.lan.take() {
+            runtime.block_on(participant.stop());
+        }
+        drop(self.names);
+        self.node.close_profile().map_err(profile)?;
+        Ok((self.root, self.password))
+    }
+}

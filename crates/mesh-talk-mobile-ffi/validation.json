@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "contracts": [
+    {
+      "id": "android-participant",
+      "paths": ["crates/mesh-talk-mobile-ffi/", "android-native/"],
+      "rust": [{ "package": "mesh-talk-mobile-ffi", "filters": ["tests::"] }],
+      "escalation": [
+        "Run the Android build and phone checks in docs/requirements/android-client-readiness.md. Loopback does not establish multicast reachability, permission behavior or Android process recovery."
+      ],
+      "capability": {
+        "summary": "Run an independent foreground LAN participant in an ARM64 Android APK.",
+        "guide": "docs/architecture/android-client-design.md",
+        "invariants": [
+          {
+            "name": "Open encrypted history offline, attach one foreground participant on demand and release workers before reopening the profile.",
+            "reference": "docs/architecture/android-client-design.md#session-lifetime-and-resource-limits"
+          },
+          {
+            "name": "Use one request ID across retries and show recipient confirmation separately from local acceptance.",
+            "reference": "docs/architecture/android-client-design.md#send-a-message-and-recover-a-lost-result"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -2664,6 +2664,13 @@ acknowledgement and one read from a fresh WebView. Ask what the user would lose,
 what private content could become visible, or what work would repeat if the
 renderer disappeared immediately after reporting success.
 
+Check storage assumptions against the library packaged for each target.
+For example, Android's bundled SQLite defaults to memory-only TEMP, which
+prevents Core from opening its bounded encrypted query pager. Keep the
+[target-specific settings](architecture/android-client-design.md#build-the-rust-library-into-the-apk)
+in the host build. Exercise profile creation, draft readback and failed unlock
+against the packaged library in [NativeProfileTest](../android-native/app/src/androidTest/java/org/octopusgarage/meshtalk/NativeProfileTest.kt).
+
 Apply nested settings patches to the latest acknowledged fields under the
 native writer. Migration defaults belong to legacy reads. Omitted choices
 in a patch must keep their current values, particularly sharing permissions.

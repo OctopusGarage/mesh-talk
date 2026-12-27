@@ -269,13 +269,14 @@ test("related workflow changes select the same bounded Node diagnostics without 
 });
 
 
-test("all five Rust packages require explicit selectors for sources, manifests and build scripts", () => {
+test("every Rust package requires explicit selectors for sources, manifests and build scripts", () => {
   const packages = [
     ["protocol", "crates/mesh-talk-protocol", "protocolFilters"],
     ["core", "crates/mesh-talk-core", "coreFilters"],
     ["host", "src-tauri", "hostFilters"],
     ["integration", "crates/mesh-talk-integrations", "integrationFilters"],
     ["mcp", "crates/mesh-talk-mcp", "mcpFilters"],
+    ["mobile", "crates/mesh-talk-mobile-ffi", "mobileFilters"],
   ];
   for (const [kind, directory, key] of packages) {
     for (const file of ["src/lib.rs", "tests/smoke.rs", "Cargo.toml", "build.rs"]) {
