@@ -13,6 +13,21 @@ have an ADR in `docs/adr/`.
 See the [ADR index](adr/README.md) for the small set of decisions promoted to
 long-term records.
 
+## Share consent scope evidence across offers
+
+An ordered attachment scan can exceed the offer limit while repeating a
+small set of identical authorization observations. Share only those exact
+observations. Keep an independent deadline for every offer and a separate
+byte limit for distinct scopes. See the [mailbox limits](network-design-reference.md#incremental-opaque-mailbox-synchronization).
+
+## Commit ordered custody replies as one window
+
+An individual reply cannot advance an incomplete window. Keep per-send
+source checks and per-frame permission checks, then validate the live
+source once before applying any reply. A stale source can be detected as
+late as the last reply. Timeouts discard the entire pending window.
+See [incremental mailbox synchronization](network-design-reference.md#incremental-opaque-mailbox-synchronization).
+
 ## Validate repeated custody bodies within one migration page
 
 Different event keys can point to the same content-addressed holder

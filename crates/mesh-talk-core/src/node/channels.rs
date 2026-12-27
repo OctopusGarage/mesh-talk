@@ -6727,14 +6727,14 @@ mod fanout_tests {
         replay.retain_targets(group, attempt);
         replay.retrying = true;
         let retry = replay.take_targets(group, &members);
-        let attempt = node.distribute_channel_targets_outcome(
+        let attempt = Box::pin(node.distribute_channel_targets_outcome(
             group,
             &members,
             None,
             false,
             None,
             Some(&retry),
-        );
+        ));
         let (outcome, ()) = tokio::time::timeout(Duration::from_secs(5), async {
             tokio::join!(attempt, async {
                 drop(busy.accept().await.unwrap());

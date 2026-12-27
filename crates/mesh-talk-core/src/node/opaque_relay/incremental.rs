@@ -284,6 +284,8 @@ fn cancelled_direct_projection_releases_exact_mailbox_without_publishing() {
 
 pub(in crate::node) const WRAPPER_PAGE_IDS: usize = 16;
 const MAX_VIEWS: usize = 4;
+const MAX_PUBLICATION_PREFIXES: usize = 64;
+const MAX_COMPLETED_PUBLICATIONS: usize = 128;
 const MAX_RECEIVE_OWNERS: usize = 2;
 const UNFINISHED_IDLE: std::time::Duration = std::time::Duration::from_secs(30);
 const MAX_PENDING: usize = 256;
@@ -304,6 +306,7 @@ thread_local! {
     static SHAPE_PAGES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(super) static HISTORY_HINT_BATCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(super) static HISTORY_METADATA_ROWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(super) static HISTORY_PROBE_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(super) static EXPIRE_BODY_PREPARATION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     pub(super) static SCALAR_RETAINED_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(in crate::node) static RECEIVE_ENTRY_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -779,7 +782,7 @@ impl UploadCache {
         };
         let mut retired = None;
         if !entries.contains_key(key) {
-            if entries.len() >= limit {
+            let victim = if entries.len() >= limit {
                 let oldest = entries
                     .iter()
                     .filter_map(|(k, e)| {
@@ -801,6 +804,26 @@ impl UploadCache {
                     .min_by_key(|(_, pending, used)| (*pending, *used))
                     .map(|(k, _, _)| k)
                     .ok_or(session::SessionError::ResourceUnavailable)?;
+                Some(oldest)
+            } else {
+                None
+            };
+            // Only after admission succeeds, claim the requested scope before
+            // retiring the victim. At capacity the incoming hint may itself be
+            // the FIFO head, especially when callers rotate between scopes.
+            let receipt = self
+                .completed_publications
+                .iter()
+                .position(|(scope, _)| scope.as_slice() == key)
+                .and_then(|at| self.completed_publications.remove(at))
+                .map(|(_, receipt)| receipt);
+            let displaced_prefix = self
+                .publication_prefixes
+                .iter()
+                .position(|(scope, _)| scope.as_slice() == key)
+                .and_then(|at| self.publication_prefixes.remove(at))
+                .map(|(_, prefix)| prefix);
+            if let Some(oldest) = victim {
                 retired = entries.remove(&oldest);
                 if let Some(owner) = &retired
                     && let Ok(entry) = owner.try_lock()
@@ -816,7 +839,6 @@ impl UploadCache {
                                 .and_then(HistoryUpload::ready_selection_id),
                         )
                     {
-                        const MAX_PUBLICATION_PREFIXES: usize = 64;
                         if self.publication_prefixes.len() == MAX_PUBLICATION_PREFIXES {
                             self.publication_prefixes.pop_front();
                         }
@@ -839,7 +861,6 @@ impl UploadCache {
                         && receipt.repair.is_none()
                         && !receipt.session_only
                     {
-                        const MAX_COMPLETED_PUBLICATIONS: usize = 128;
                         if self.completed_publications.len() == MAX_COMPLETED_PUBLICATIONS {
                             self.completed_publications.pop_front();
                         }
@@ -848,20 +869,6 @@ impl UploadCache {
                     }
                 }
             }
-            // Move the hint to its sole owner. Normal hot receipt validation,
-            // source stamps, remote floors and exact target checks still apply.
-            let receipt = self
-                .completed_publications
-                .iter()
-                .position(|(scope, _)| scope.as_slice() == key)
-                .and_then(|at| self.completed_publications.remove(at))
-                .map(|(_, receipt)| receipt);
-            let displaced_prefix = self
-                .publication_prefixes
-                .iter()
-                .position(|(scope, _)| scope.as_slice() == key)
-                .and_then(|at| self.publication_prefixes.remove(at))
-                .map(|(_, prefix)| prefix);
             entries.insert(
                 key.to_vec(),
                 Arc::new(Mutex::new(UploadEntry {
@@ -3543,14 +3550,24 @@ impl Node {
             self.admit_history_probe(p, outer, current)?;
             session::send_durable_have(channel, mailbox, outer).await?;
         }
-        // Drain *all* answers before dispatching any repair. A gap stops
-        // contiguous progress and later positive answers are rechecked when
-        // reached. Drop negative hints so an empty office is probed only once.
-        let mut prefix = probes.len();
+        // The window has no effects until every reply matches and the source
+        // is checked again. Never hold a view guard or a proof across I/O.
+        let mut held = [false; WINDOW];
         for (index, &(_, outer)) in probes.iter().enumerate() {
-            let held = session::receive_durable_have(channel, mailbox, outer).await?;
-            self.validate_history_probe(p, current)?;
-            if !held {
+            held[index] = session::receive_durable_have(channel, mailbox, outer).await?;
+            if !channel.io_admitted() || !self.upload_permitted(p, current) {
+                return Err(session::SessionError::UnexpectedMessage);
+            }
+        }
+        self.validate_history_probe(p, current)?;
+        if !channel.io_admitted() {
+            return Err(session::SessionError::UnexpectedMessage);
+        }
+        // Repair all misses without probing them twice. Only positives up to
+        // the first gap can advance the prefix.
+        let mut prefix = probes.len();
+        for (index, &present) in held[..probes.len()].iter().enumerate() {
+            if !present {
                 self.observe_mailbox_work(reason::HISTORY_CUSTODY_MISS, None);
                 state_mut(p).history_ids[index].1 = None;
                 prefix = prefix.min(index);
@@ -3567,6 +3584,8 @@ impl Node {
         p: &OpaqueMailboxProgress,
         current: &F,
     ) -> Result<(), session::SessionError> {
+        #[cfg(test)]
+        HISTORY_PROBE_CHECKS.set(HISTORY_PROBE_CHECKS.get() + 1);
         self.validate_mailbox_history(p)?;
         if !self.upload_permitted(p, current) {
             return Err(session::SessionError::UnexpectedMessage);
@@ -3790,6 +3809,143 @@ impl Node {
 #[cfg(test)]
 mod upload_admission_tests {
     use super::*;
+
+    #[test]
+    fn full_publication_queues_reclaim_the_requested_scope_before_retirement() {
+        let root = tempfile::tempdir().unwrap();
+        let peer = DeviceIdentity::generate();
+        let proof = Announce::new_with_account(&peer, &Account::generate(), "Peer", 9);
+        let (node, _, _) = crate::node::test_support::node_with_files(
+            root.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &proof,
+        );
+        let conversation =
+            crate::node::conversation::dm_conversation_id(&node.identity.public(), &peer.public());
+        let event = crate::eventlog::Event::new(
+            &node.identity,
+            conversation,
+            1,
+            vec![],
+            1,
+            0,
+            crate::eventlog::EventKind::Message,
+            vec![7; 32],
+        );
+        let last = (event.id, EventId::new([9; 32]));
+        node.log.lock().unwrap().append_durable(event).unwrap();
+        let (view, stamp) = {
+            let owner = node.sync_store(&peer.public());
+            let store = owner.lock().unwrap();
+            let view = store.open_history_upload(&conversation).unwrap();
+            for _ in 0..64 {
+                if store
+                    .prepare_history_upload_step(&view, Default::default())
+                    .unwrap()
+                    .ready
+                {
+                    break;
+                }
+            }
+            (
+                view,
+                store.history_sync_stamp(&conversation).unwrap().unwrap(),
+            )
+        };
+        let selection = view.ready_selection_id().unwrap();
+        let mut receipt = node.load_mailbox_receipt(b"victim", conversation).unwrap();
+        receipt.completed = Some(CompletedUpload {
+            local: stamp.clone(),
+            remote: RemoteBinding {
+                store_uuid: [1; 16],
+                conversation,
+                epoch: 1,
+                first_seen: Some(1),
+            },
+            upper: 1,
+            revision: 1,
+            targets: vec![last],
+        });
+        let mut cache = UploadCache::default();
+        for i in 0..MAX_COMPLETED_PUBLICATIONS {
+            cache
+                .completed_publications
+                .push_back((vec![1, i as u8], receipt.clone()));
+        }
+        for i in 0..MAX_PUBLICATION_PREFIXES {
+            cache.publication_prefixes.push_back((
+                vec![2, i as u8],
+                PublicationPrefix {
+                    pending_dispatch: None,
+                    file_dispatch_remote: None,
+                    selection,
+                    stamp: stamp.clone(),
+                    rank: i as i64,
+                    last,
+                },
+            ));
+        }
+        let now = std::time::Instant::now();
+        let mut leases: Vec<_> = (0..MAX_VIEWS)
+            .map(|i| {
+                cache
+                    .acquire(&[i as u8], UploadScope::History, 1, now)
+                    .unwrap()
+                    .0
+            })
+            .collect();
+        for key in [[1, 0], [2, 0]] {
+            assert!(matches!(
+                cache.acquire(&key, UploadScope::History, 1, now),
+                Err(session::SessionError::ResourceUnavailable)
+            ));
+        }
+        let victim = leases.pop().unwrap();
+        {
+            let mut entry = victim.0.lock().unwrap();
+            entry.history_publication = true;
+            entry.complete = true;
+            entry.receipt = Some(receipt.clone());
+        }
+        drop(victim);
+        let (lease, _) = cache
+            .acquire(&[1, 0], UploadScope::History, 1, now)
+            .unwrap();
+        assert_eq!(
+            cache.completed_publications.len(),
+            MAX_COMPLETED_PUBLICATIONS
+        );
+        assert_eq!(cache.completed_publications.front().unwrap().0, [1, 1]);
+        {
+            let mut entry = lease.0.lock().unwrap();
+            assert!(entry.receipt.as_ref() == Some(&receipt));
+            entry.history_publication = true;
+            entry.view = Some(view);
+            entry.stamp = Some(stamp);
+            entry.last = Some(last);
+            entry.rank = 42;
+        }
+        drop(lease);
+        let (lease, _) = cache
+            .acquire(&[2, 0], UploadScope::History, 1, now + UNFINISHED_IDLE)
+            .unwrap();
+        assert_eq!(cache.publication_prefixes.len(), MAX_PUBLICATION_PREFIXES);
+        assert_eq!(cache.publication_prefixes.front().unwrap().0, [2, 1]);
+        assert_eq!(cache.publication_prefixes.back().unwrap().1.rank, 42);
+        assert_eq!(
+            lease
+                .0
+                .lock()
+                .unwrap()
+                .displaced_prefix
+                .as_ref()
+                .unwrap()
+                .rank,
+            0
+        );
+    }
+
     #[test]
     fn pending_dispatch_requires_same_relay_floors_and_order() {
         let mut remote = RemoteBinding {

@@ -3508,9 +3508,17 @@ async fn cold_publication_bounds_tcp_probe_windows_and_repairs_missing_rows() {
     for (store, present) in [(office, true), (empty, false)] {
         let relay = DeviceIdentity::generate();
         let public = relay.public();
-        if present {
-            // Replay the first reply in place of the second. Even the first
-            // rank must be retried on a new connection after this failure.
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum Fault {
+            Duplicate,
+            Revoke,
+            ChangeSource,
+        }
+        for fault in [Fault::Duplicate, Fault::Revoke, Fault::ChangeSource]
+            .into_iter()
+            .filter(|_| present)
+        {
+            // All three failures must leave even the first rank pending.
             let bad_store = Mutex::new(store.clone());
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr = listener.local_addr().unwrap();
@@ -3539,6 +3547,20 @@ async fn cold_publication_bounds_tcp_probe_windows_and_repairs_missing_rows() {
                         for _ in 1..8 {
                             let next = channel.recv().await.unwrap();
                             assert!(durable_have_query_for_test(&next).is_some());
+                            if fault == Fault::ChangeSource {
+                                crate::postoffice::mailbox_service::serve(
+                                    &mut channel,
+                                    &bad_store,
+                                    &next,
+                                    &budget,
+                                    &mut authorized,
+                                )
+                                .await
+                                .unwrap();
+                            }
+                        }
+                        if fault != Fault::Duplicate {
+                            break;
                         }
                         crate::postoffice::mailbox_service::serve(
                             &mut channel,
@@ -3561,6 +3583,35 @@ async fn cold_publication_bounds_tcp_probe_windows_and_repairs_missing_rows() {
             .await
             .unwrap();
             node.guard_channel(&mut channel, node.privacy.generation.load(Ordering::SeqCst));
+            let generation = node.privacy.generation.load(Ordering::SeqCst);
+            let replies = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let received = replies.clone();
+            let source = node.clone();
+            channel.set_test_frame_observer(std::sync::Arc::new(move |sent, bytes| {
+                if sent || durable_have_response_for_test(bytes).is_none() {
+                    return;
+                }
+                let count = received.fetch_add(1, Ordering::SeqCst) + 1;
+                match (fault, count) {
+                    (Fault::Revoke, 1) => source.set_post_office_permissions(false, true),
+                    (Fault::ChangeSource, 8) => {
+                        // Invalidate just the database view after the last reply.
+                        let control = Event::new(
+                            &source.identity,
+                            ConversationId::new([217; 32]),
+                            1,
+                            vec![],
+                            1,
+                            0,
+                            EventKind::ChannelReplica,
+                            vec![0],
+                        );
+                        source.log.lock().unwrap().append_durable(control).unwrap();
+                    }
+                    _ => {}
+                }
+            }));
+            incremental::HISTORY_PROBE_CHECKS.set(0);
             let mailbox = RelayMailbox::federated(&node.identity, &remote.public()).unwrap();
             let result = tokio::time::timeout(
                 std::time::Duration::from_secs(5),
@@ -3576,6 +3627,31 @@ async fn cold_publication_bounds_tcp_probe_windows_and_repairs_missing_rows() {
             .await;
             drop(channel);
             task.await.unwrap();
+            if fault == Fault::ChangeSource {
+                assert_eq!(replies.load(Ordering::SeqCst), 8);
+                assert_eq!(generation, node.privacy.generation.load(Ordering::SeqCst));
+                assert_eq!(incremental::HISTORY_PROBE_CHECKS.get(), 9);
+                assert!(
+                    matches!(
+                        result,
+                        Ok(Err(crate::node::session::SessionError::Store(
+                            crate::eventlog::LogError::StaleCursor
+                        )))
+                    ),
+                    "stale window: {result:?}"
+                );
+                continue;
+            }
+            assert_eq!(
+                incremental::HISTORY_PROBE_CHECKS.get(),
+                8,
+                "no commit check on an aborted window"
+            );
+            if fault == Fault::Revoke {
+                assert_eq!(replies.load(Ordering::SeqCst), 1);
+                assert!(!node.relay_send_allowed(&public));
+                node.set_post_office_permissions(true, true);
+            }
             assert!(matches!(
                 result,
                 Ok(Err(crate::node::session::SessionError::UnexpectedMessage))
@@ -3610,6 +3686,7 @@ async fn cold_publication_bounds_tcp_probe_windows_and_repairs_missing_rows() {
         }));
         let mailbox = RelayMailbox::federated(&node.identity, &remote.public()).unwrap();
         let scope = mailbox.id();
+        incremental::HISTORY_PROBE_CHECKS.set(0);
         let selected = node
             .opaque_mailbox_round_confirmed(
                 &mut channel,
@@ -3642,6 +3719,11 @@ async fn cold_publication_bounds_tcp_probe_windows_and_repairs_missing_rows() {
         assert!(windows.iter().all(|&n| n <= 8));
         if present {
             assert_eq!(windows.iter().sum::<usize>(), 32);
+            assert_eq!(
+                incremental::HISTORY_PROBE_CHECKS.get(),
+                32 + windows.len(),
+                "one fresh check per outgoing request and one per complete reply window",
+            );
             assert!(
                 windows.len() <= 5,
                 "old rows must not each wait a round trip"

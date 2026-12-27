@@ -3527,11 +3527,20 @@ nonregressing floors. Preserve holes in the selection. No budget state
 survives worker retirement. Direct synchronization, explicit confirmation,
 profile publication, inbox drains and file dispatch have separate owners.
 
+When the runtime history cache is full, first find an eligible inactive
+owner. If admission would block, leave both hint queues untouched.
+Otherwise claim the incoming scope's completion or continuation before
+retiring the victim. This preserves the FIFO head on a full rotation.
+An entry still needs the usual source, selection and remote checks.
+
 Modern history publication on a host TCP connection may send up to eight
 existing durable HAVE requests for consecutive selected single-part wrappers
-before reading their replies. Match each answer to its ordered mailbox and
-outer ID, with live source and permission checks. Discard the stream and any
-uncommitted window on failure. Only a fully checked window may advance the
+before reading their replies. Check the live source before every send.
+Match each answer to its ordered mailbox and outer ID and recheck transport
+and sender permission after each wait. Stage only the answers. Check the
+current source and permission again once all answers arrive, before recording
+any miss or progress. Discard the stream and the entire uncommitted window
+on failure. Only a fully checked window may advance the
 consecutive positive prefix. Repair misses through the normal upload path and
 recheck positives beyond a gap. Stop before an early target or an uncertain
 wrapper shape. Keep controls, files, segmented bodies, legacy exchanges,
@@ -3717,13 +3726,18 @@ Individually confirmed consent offers may skip repeated preparation and HAVE
 queries. Fully checked Pending offers with no previously published control may
 also skip background preparation through an explicit NoControlDue scheduling
 hint; generic empty, missing/deferred evidence and errors never create one.
-Both variants share at most 256 runtime hints, with at most 512 scope bytes each.
-NoControlDue admission never evicts a live confirmed hint; positive admission
-reclaims NoControlDue hints first. Direct include-pending requests remain fresh.
-When every slot holds a confirmation, each new confirmed admission evicts
-one rank in bit-reversed byte order (0, 128, 64, 192, ...). This spreads
-evictions across the queue without retaining a second history. Hits never
-extend lifetime. Eviction re-enables preparation only.
+Both variants share up to 512 runtime offers. Intern identical full scope
+observations within that queue. Charge the scope data, reference counters
+and key capacity once per allocation, at most 128 KiB combined and 512
+bytes per key. The last offer releases that charge. Distinct remote floors
+retain distinct observations even when a newer floor would pass a lookup.
+NoControlDue admission never evicts a live confirmed hint. Prefer reclaiming
+a negative entry. Under byte pressure, refuse a new scope if replacing one
+eligible entry cannot make space. Refusal preserves live entries and permits
+normal preparation. Direct include-pending requests remain fresh.
+At the offer limit a confirmed admission can replace a confirmation in
+bit-reversed rank order (0, 256, 128, 384, ...). Hits never extend lifetime.
+Eviction re-enables preparation only.
 Each hint matches the full relay/recipient/mailbox/intent scope, a conservative
 local producer fingerprint and the exact freshly observed remote binding and
 mailbox revision. The window upper is a relay-domain commit cut: unrelated

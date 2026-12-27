@@ -3599,6 +3599,13 @@ intrinsic memo may still reuse the deterministic signature fact. The
 verification requests from certificate math and exercise tampering, renamed
 proofs, binding transitions and live-proof retirement.
 
+For a rotating owner pool with a bounded queue of reusable hints, decide
+admission before taking the incoming hint and take it before publishing
+the victim. Otherwise a full queue can evict the exact hint about to be
+used on every rotation. Test both refusal with all owners leased and the
+successful handoff of the oldest hint in
+`full_publication_queues_reclaim_the_requested_scope_before_retirement`.
+
 Separate cache admission priorities when recomputable work can displace receive
 progress and repeatedly restart unchanged synchronization. Preserve shared hard
 budgets and plan eviction before mutation when a class may refuse admission. The

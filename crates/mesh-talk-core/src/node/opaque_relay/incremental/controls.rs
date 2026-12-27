@@ -4,12 +4,15 @@ use super::*;
 use sha2::{Digest, Sha256};
 use std::time::{Duration, Instant};
 
-const MAX_QUIET_CONSENTS: usize = 256;
+// The previous 256 inline scopes allowed 128 KiB of keys alone.
+// Share equal scope evidence, keeping both metadata and offer counts bounded.
+const MAX_QUIET_CONSENTS: usize = 512;
+const MAX_SHARED_SCOPE_BYTES: usize = 128 * 1024;
 const MAX_SCOPE_BYTES: usize = 512;
 const QUIET_CONSENT_TTL: Duration = Duration::from_secs(300);
 type Offer = (ConversationId, EventId);
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct ControlScope {
     key: Vec<u8>,
     source: [u8; 32],
@@ -44,7 +47,7 @@ enum QuietConsentKind {
 
 struct QuietConsent {
     kind: QuietConsentKind,
-    scope: ControlScope,
+    scope: Arc<ControlScope>,
     offer: Offer,
     checked: Instant,
     #[cfg(test)]
@@ -63,7 +66,8 @@ impl QuietConsent {
 #[derive(Default)]
 pub(super) struct QuietConsentCache {
     entries: VecDeque<QuietConsent>,
-    victim: u8,
+    scope_bytes: usize,
+    victim: usize,
 }
 
 impl QuietConsentCache {
@@ -74,7 +78,7 @@ impl QuietConsentCache {
         let Some(hint) = self
             .entries
             .iter()
-            .find(|hint| hint.scope.key == scope.key && hint.offer == *offer)
+            .find(|hint| hint.offer == *offer && hint.scope.key == scope.key)
         else {
             return reason::CONSENT_ABSENT;
         };
@@ -94,19 +98,34 @@ impl QuietConsentCache {
     }
     fn contains(&self, scope: &ControlScope, offer: &Offer, now: Instant) -> bool {
         self.entries.iter().any(|hint| {
-            hint.scope.permits_reuse(scope)
-                && hint.offer == *offer
+            hint.offer == *offer
+                && hint.scope.permits_reuse(scope)
                 && hint.elapsed_at(now) < QUIET_CONSENT_TTL
         })
     }
 
-    fn remember(&mut self, scope: ControlScope, offer: Offer, now: Instant) -> bool {
+    // Shared scopes never escape this cache. The last offer releases the
+    // charge for its exact key, binding and local observation.
+    fn scope_cost(scope: &ControlScope) -> usize {
+        std::mem::size_of::<ControlScope>()
+            + 2 * std::mem::size_of::<usize>()
+            + scope.key.capacity()
+    }
+
+    fn remove(&mut self, index: usize) {
+        let entry = self.entries.remove(index).expect("selected consent hint");
+        if let Some(scope) = Arc::into_inner(entry.scope) {
+            self.scope_bytes -= Self::scope_cost(&scope);
+        }
+    }
+
+    fn remember(&mut self, scope: &ControlScope, offer: Offer, now: Instant) -> bool {
         self.remember_outcome(scope, offer, now, QuietConsentKind::Confirmed)
     }
 
     fn remember_outcome(
         &mut self,
-        scope: ControlScope,
+        scope: &ControlScope,
         offer: Offer,
         now: Instant,
         kind: QuietConsentKind,
@@ -114,39 +133,69 @@ impl QuietConsentCache {
         if scope.key.len() > MAX_SCOPE_BYTES {
             return false;
         }
-        self.entries
-            .retain(|hint| hint.elapsed_at(now) < QUIET_CONSENT_TTL);
-        // Negative scheduling knowledge must never consume a live positive's
-        // slot, including a same-offer observation under a different scope.
-        if kind == QuietConsentKind::NoControlDue
-            && self.entries.iter().any(|hint| {
-                hint.kind == QuietConsentKind::Confirmed
-                    && hint.scope.key == scope.key
-                    && hint.offer == offer
-            })
+        // Admission samples time under the cache lock. Removal preserves
+        // order and a hit never extends the original deadline.
+        while self
+            .entries
+            .front()
+            .is_some_and(|hint| hint.elapsed_at(now) >= QUIET_CONSENT_TTL)
         {
-            return false;
+            self.remove(0);
         }
-        self.entries
-            .retain(|hint| !(hint.scope.key == scope.key && hint.offer == offer));
-        if self.entries.len() >= MAX_QUIET_CONSENTS {
+        // Reserve the exact scope before removing its last offer. A newer
+        // upper can qualify a lookup, but must never replace the original
+        // floor or lifetime of any other confirmation.
+        let (scope, cost) = match self
+            .entries
+            .iter()
+            .rev()
+            .find(|hint| hint.scope.as_ref() == scope)
+        {
+            Some(entry) => (Arc::clone(&entry.scope), 0),
+            None => {
+                let owned = Arc::new(scope.clone());
+                let cost = Self::scope_cost(&owned);
+                (owned, cost)
+            }
+        };
+        let needed = (self.scope_bytes + cost).saturating_sub(MAX_SHARED_SCOPE_BYTES);
+        let fits = |hint: &QuietConsent| {
+            needed == 0
+                || (Arc::strong_count(&hint.scope) == 1 && Self::scope_cost(&hint.scope) >= needed)
+        };
+        // Plan at most one removal. Refusal leaves all live hints intact.
+        if let Some(index) = self
+            .entries
+            .iter()
+            .position(|hint| hint.offer == offer && hint.scope.key == scope.key)
+        {
+            let old = &self.entries[index];
+            if !fits(old)
+                || (kind == QuietConsentKind::NoControlDue
+                    && old.kind == QuietConsentKind::Confirmed)
+            {
+                return false;
+            }
+            self.remove(index);
+        } else if self.entries.len() == MAX_QUIET_CONSENTS || needed != 0 {
             if let Some(index) = self
                 .entries
                 .iter()
-                .position(|hint| hint.kind == QuietConsentKind::NoControlDue)
+                .position(|hint| hint.kind == QuietConsentKind::NoControlDue && fits(hint))
             {
-                self.entries.remove(index);
-            } else if kind == QuietConsentKind::Confirmed {
-                // FIFO evicts exactly the next offer on a repeated capacity+1
-                // scan. Bit-reversed ranks visit both halves, then quarters,
-                // while keeping the first victim and the expiry order intact.
-                const { assert!(MAX_QUIET_CONSENTS == u8::MAX as usize + 1) };
-                self.entries.remove(usize::from(self.victim.reverse_bits()));
+                self.remove(index);
+            } else if kind == QuietConsentKind::Confirmed && needed == 0 {
+                // Spread evictions over an ordered scan instead of evicting
+                // the next offer at capacity + 1.
+                const { assert!(MAX_QUIET_CONSENTS.is_power_of_two()) };
+                let rank = self.victim.reverse_bits() >> (usize::BITS - MAX_QUIET_CONSENTS.ilog2());
+                self.remove(rank);
                 self.victim = self.victim.wrapping_add(1);
             } else {
                 return false;
             }
         }
+        self.scope_bytes += cost;
         self.entries.push_back(QuietConsent {
             kind,
             scope,
@@ -314,7 +363,7 @@ impl Node {
         let now = Instant::now();
         for offer in offers {
             cache.quiet_consents.remember_outcome(
-                before.clone(),
+                before,
                 *offer,
                 now,
                 QuietConsentKind::NoControlDue,
@@ -467,7 +516,7 @@ impl Node {
                 .lock()
                 .expect("upload cache")
                 .quiet_consents
-                .remember(before.clone(), (*file, *manifest), Instant::now());
+                .remember(before, (*file, *manifest), Instant::now());
             if remembered {
                 self.observe_mailbox_work(reason::CONSENT_LEARNED, None);
             }
@@ -698,7 +747,7 @@ mod tests {
         let scope = scope();
         let offer = (ConversationId::new([8; 32]), EventId::new([9; 32]));
         let now = Instant::now();
-        cache.remember(scope.clone(), offer, now);
+        cache.remember(&scope, offer, now);
         assert!(cache.contains(&scope, &offer, now));
         assert_eq!(
             cache.observed_reason(&scope, &offer, now),
@@ -769,20 +818,15 @@ mod tests {
             (ConversationId::new([8; 32]), EventId::new(id))
         };
         for index in 0..MAX_QUIET_CONSENTS {
-            assert!(cache.remember(scope.clone(), offer(index), now));
+            assert!(cache.remember(&scope, offer(index), now));
         }
         assert!(!cache.remember_outcome(
-            scope.clone(),
+            &scope,
             offer(MAX_QUIET_CONSENTS),
             now,
             QuietConsentKind::NoControlDue
         ));
-        assert!(!cache.remember_outcome(
-            scope.clone(),
-            offer(0),
-            now,
-            QuietConsentKind::NoControlDue
-        ));
+        assert!(!cache.remember_outcome(&scope, offer(0), now, QuietConsentKind::NoControlDue));
         assert_eq!(cache.len(), MAX_QUIET_CONSENTS);
         for index in 0..MAX_QUIET_CONSENTS {
             assert!(cache.contains(&scope, &offer(index), now));
@@ -796,17 +840,12 @@ mod tests {
         }
         let mut cache = QuietConsentCache::default();
         for index in 0..MAX_QUIET_CONSENTS - 1 {
-            assert!(cache.remember(scope.clone(), offer(index), now));
+            assert!(cache.remember(&scope, offer(index), now));
         }
         let negative = offer(MAX_QUIET_CONSENTS);
-        assert!(cache.remember_outcome(
-            scope.clone(),
-            negative,
-            now,
-            QuietConsentKind::NoControlDue
-        ));
+        assert!(cache.remember_outcome(&scope, negative, now, QuietConsentKind::NoControlDue));
         let new_positive = offer(MAX_QUIET_CONSENTS + 1);
-        assert!(cache.remember(scope.clone(), new_positive, now));
+        assert!(cache.remember(&scope, new_positive, now));
         assert!(
             !cache.contains(&scope, &negative, now),
             "eviction reenables normal preparation"
@@ -826,7 +865,7 @@ mod tests {
         let scope = scope();
         let offer = (ConversationId::new([8; 32]), EventId::new([9; 32]));
         let now = Instant::now();
-        assert!(cache.remember_outcome(scope.clone(), offer, now, QuietConsentKind::NoControlDue));
+        assert!(cache.remember_outcome(&scope, offer, now, QuietConsentKind::NoControlDue));
         for seconds in [1, 30, 59] {
             assert!(cache.contains(&scope, &offer, now + Duration::from_secs(seconds)));
         }
@@ -863,7 +902,7 @@ mod tests {
             let prior = scope();
             let offer = (ConversationId::new([8; 32]), EventId::new([9; 32]));
             let now = Instant::now();
-            assert!(cache.remember_outcome(prior.clone(), offer, now, kind));
+            assert!(cache.remember_outcome(&prior, offer, now, kind));
             let advanced = ControlScope {
                 floor: (prior.floor.0 + 100, prior.floor.1),
                 ..prior.clone()
@@ -948,16 +987,16 @@ mod tests {
         let scope = scope();
         let now = Instant::now();
         let offer = (ConversationId::new([8; 32]), EventId::new([9; 32]));
-        cache.remember(scope.clone(), offer, now);
+        cache.remember(&scope, offer, now);
         for index in 0..MAX_QUIET_CONSENTS {
             let mut id = [0; 32];
             id[..8].copy_from_slice(&index.to_le_bytes());
-            cache.remember(scope.clone(), (offer.0, EventId::new(id)), now);
+            cache.remember(&scope, (offer.0, EventId::new(id)), now);
         }
         assert_eq!(cache.entries.len(), MAX_QUIET_CONSENTS);
         assert!(!cache.contains(&scope, &offer, now));
         cache.remember(
-            ControlScope {
+            &ControlScope {
                 key: vec![0; MAX_SCOPE_BYTES + 1],
                 ..scope
             },
@@ -968,36 +1007,103 @@ mod tests {
     }
 
     #[test]
-    fn quiet_consent_repeated_scans_keep_confirmations_without_extending_expiry() {
-        let scope = scope();
+    fn quiet_consent_shares_exact_scopes_and_reclaims_all_charges() {
+        let mut cache = QuietConsentCache::default();
         let now = Instant::now();
-        for count in [256u32, 257, 320, 512] {
+        let first = scope();
+        let offer = |i: u8| (ConversationId::new([8; 32]), EventId::new([i; 32]));
+        assert!(cache.remember(&first, offer(0), now));
+        let charge = cache.scope_bytes;
+        assert!(cache.remember(&first, offer(1), now + Duration::from_secs(1)));
+        assert_eq!(cache.scope_bytes, charge);
+        let newer = ControlScope {
+            floor: (first.floor.0 + 1, first.floor.1),
+            ..first.clone()
+        };
+        assert!(cache.remember(&newer, offer(2), now + Duration::from_secs(2)));
+        assert_eq!(cache.scope_bytes, 2 * charge);
+        assert!(!cache.contains(&first, &offer(2), now));
+        assert!(cache.remember(&newer, offer(0), now + QUIET_CONSENT_TTL));
+        assert_eq!(
+            cache.scope_bytes,
+            2 * charge,
+            "second offer retains its earlier floor"
+        );
+        assert!(cache.remember(
+            &newer,
+            offer(3),
+            now + QUIET_CONSENT_TTL + Duration::from_secs(1)
+        ));
+        assert_eq!(cache.scope_bytes, charge);
+        assert!(cache.remember(&first, offer(4), now + 3 * QUIET_CONSENT_TTL));
+        assert_eq!((cache.len(), cache.scope_bytes), (1, charge));
+    }
+
+    #[test]
+    fn quiet_consent_scope_pressure_does_not_spend_live_confirmations_on_refusal() {
+        let mut cache = QuietConsentCache::default();
+        let now = Instant::now();
+        let offer = (ConversationId::new([8; 32]), EventId::new([9; 32]));
+        let large = |i: usize| {
+            let mut key = vec![0; MAX_SCOPE_BYTES];
+            key[..8].copy_from_slice(&(i as u64).to_le_bytes());
+            ControlScope { key, ..scope() }
+        };
+        let limit = MAX_SHARED_SCOPE_BYTES / QuietConsentCache::scope_cost(&large(0));
+        assert!(limit > 1 && limit < MAX_QUIET_CONSENTS);
+        assert!(cache.remember_outcome(&large(0), offer, now, QuietConsentKind::NoControlDue));
+        for i in 1..=limit {
+            assert!(cache.remember(&large(i), offer, now));
+            assert!(cache.scope_bytes <= MAX_SHARED_SCOPE_BYTES);
+        }
+        assert!(!cache.contains(&large(0), &offer, now));
+        let charged = cache.scope_bytes;
+        assert!(!cache.remember(&large(limit + 1), offer, now));
+        assert_eq!((cache.len(), cache.scope_bytes), (limit, charged));
+        for i in 1..=limit {
+            assert!(cache.contains(&large(i), &offer, now));
+        }
+        // The same scope is reusable even at the byte bound.
+        assert!(cache.remember(&large(1), (offer.0, EventId::new([10; 32])), now));
+        assert_eq!(cache.scope_bytes, charged);
+        assert!(cache.remember(&large(limit + 1), offer, now + QUIET_CONSENT_TTL));
+        assert_eq!(cache.len(), 1);
+    }
+
+    #[test]
+    fn quiet_consent_repeated_scans_keep_confirmations_without_extending_expiry() {
+        let mut scope = scope();
+        scope.key.resize(193, 0);
+        let now = Instant::now();
+        for count in [256u32, 257, 320, 512, 513, 640, 1024] {
             let mut cache = QuietConsentCache::default();
             for pass in 0..4 {
                 let mut hits = 0;
                 for index in 0..count {
+                    scope.key[0] = (index % 8) as u8;
                     let mut id = [0; 32];
                     id[..4].copy_from_slice(&index.to_le_bytes());
                     let offer = (ConversationId::new([8; 32]), EventId::new(id));
                     if cache.contains(&scope, &offer, now + Duration::from_secs(pass)) {
                         hits += 1;
                     } else {
-                        assert!(cache.remember(scope.clone(), offer, now));
+                        assert!(cache.remember(&scope, offer, now));
                     }
                 }
-                assert_eq!(cache.len(), MAX_QUIET_CONSENTS);
+                assert_eq!(cache.len(), (count as usize).min(MAX_QUIET_CONSENTS));
+                assert!(cache.scope_bytes <= 8 * QuietConsentCache::scope_cost(&scope));
                 if pass > 0 {
                     let minimum = match count {
-                        256 => 256,
-                        257 => 250,
-                        320 => 160,
-                        _ => 64,
+                        0..=512 => count,
+                        513 => 500,
+                        640 => 320,
+                        _ => 128,
                     };
                     assert!(hits >= minimum, "count={count} pass={pass} hits={hits}");
                 }
             }
             for hint in &cache.entries {
-                assert!(!cache.contains(&scope, &hint.offer, now + QUIET_CONSENT_TTL));
+                assert!(!cache.contains(&hint.scope, &hint.offer, now + QUIET_CONSENT_TTL));
             }
         }
     }

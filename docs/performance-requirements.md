@@ -340,6 +340,12 @@ capacity changes with `publication_refusal_scans_once_until_capacity_changes`
 and compare [checkpoint counters](ARCHITECTURE.md#operational-logging-and-diagnostic-exports)
 against measured desktop reads. A missing row alone does not prove pressure.
 
+Exercise runtime rotation with all four history owners occupied and both
+queues full (128 completions and 64 continuations). A refused admission must
+consume neither hint. On success the requested head moves to its owner before
+the victim fills that slot. Exercise
+`full_publication_queues_reclaim_the_requested_scope_before_retirement`.
+
 When another completed publication would evict a primary hint, consult
 reserve usage and at most one exact key under the current read guard.
 Prefer an available reserve slot, including a replacement that fits both
@@ -409,8 +415,12 @@ outstanding exact checks on a host TCP stream. Keep the current page
 and connection budgets. Do not enqueue payloads in the window or retain
 answers between turns. In
 `cold_publication_bounds_tcp_probe_windows_and_repairs_missing_rows`,
-32 already stored single-part wrappers require four windows instead of 32
-serial waits. An empty office still receives every body. These counts
+32 already stored single-part wrappers normally require four windows.
+Count one full history validation per send plus one per complete window
+(36 for four windows), retaining per-frame identity and permission checks.
+Inject a duplicate answer, revoke on the first reply and invalidate the
+database view on the eighth. Require retry from the first uncommitted row.
+An empty office still receives every body. These counts
 measure wire ordering on loopback. Actual peer latency depends on the
 route, remote work and contention. No startup or idle task is added.
 
@@ -2708,6 +2718,18 @@ at page exit or error. In
 observer certificates across pages of 32, 32 and one. This keeps cold selection and the existing sparse repair
 bounded without retaining evidence between turns. See
 `custody_scope_page_preserves_positions_and_rechecks_before_publish`.
+
+For consent hints, rotate 256, 257, 320, 512, 513, 640 and 1,024 offers
+across eight exact scopes in
+`quiet_consent_repeated_scans_keep_confirmations_without_extending_expiry`.
+With 512 offers and 193-byte keys the three warm passes require zero
+preparations instead of 394, 406 and 409 in the former inline layout.
+This is a deterministic cache exercise. Count live misses and timeouts
+separately. The 512-offer queue has a separate 128 KiB scope budget.
+Exercise shared ownership and byte refusal with
+`quiet_consent_shares_exact_scopes_and_reclaims_all_charges` and
+`quiet_consent_scope_pressure_does_not_spend_live_confirmations_on_refusal`.
+Keep five-minute expiry per offer and fresh send authorization.
 
 For a page of at most eight consent controls, restore a repeated group's
 projection once per unchanged source. At most four groups can repeat.
