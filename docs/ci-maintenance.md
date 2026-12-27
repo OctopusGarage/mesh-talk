@@ -1201,10 +1201,12 @@ and the project's [merge-check rules](testing-feedback-loop.md#merge-queues-and-
 
 On Linux the held sibling receipt, cold reference member send, interrupted
 same-source preparation, hidden-contact delivery, retired file copy, concurrent public
-chunk, reference invitation decline, legacy and modern reference owner controls,
-inventory publication during a held peer sync, and held inventory wake
-fixtures each start at high priority and reserve all four default Nextest
-slots during their Noise exchanges. On macOS reserve all four slots for
+chunk, reference invitation decline, reference-only legacy leave, legacy and
+modern reference owner controls, inventory publication during a held peer sync,
+and held inventory wake fixtures each start at high priority and reserve all
+four default Nextest slots during their Noise exchanges. Keep the legacy leave's
+15-second commit window and signed departure proof with history off.
+On macOS reserve all four slots for
 the held inventory wake and the legacy reference owner control. This keeps
 large inventory and file transfers out of their convergence windows. Keep
 operation, checkpoint recovery and Inventory recovery deadlines intact.

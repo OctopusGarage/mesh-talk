@@ -65,6 +65,12 @@ priority = 100
 threads-required = 4
 
 [[profile.default.overrides]]
+platform = 'cfg(target_os = "linux")'
+filter = 'package(=mesh-talk-core) & test(=node::account_group::tests::legacy_leave_reference::reference_only_legacy_account_leave_uses_original_source_over_noise_with_history_off)'
+priority = 100
+threads-required = 4
+
+[[profile.default.overrides]]
 platform = 'cfg(any(target_os = "linux", target_os = "macos"))'
 filter = 'package(=mesh-talk-core) & test(=node::account_group::tests::simple_controls::legacy_reference_owner_policy_and_dissolve_commit_real_source_effects_over_noise)'
 priority = 100
