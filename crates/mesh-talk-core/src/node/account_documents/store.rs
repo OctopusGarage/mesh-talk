@@ -1861,6 +1861,58 @@ impl AccountDocumentStore {
 mod tests {
     use super::*;
     #[test]
+    fn access_publication_reads_local_control_once_per_turn_and_rechecks_repair() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = super::super::tests::node(&dir.path().join("node"), &Account::generate());
+        let owner = super::super::tests::node(&dir.path().join("owner"), &Account::generate());
+        let group =
+            super::super::tests::group_inventory_legacy_fixture(&owner, &node, "Local control");
+        node.publish_account_group_access_for(group);
+        let key = AccountDocumentKey::GroupControl {
+            channel: hex::encode(group.as_bytes()),
+            source_device: node.user_id(),
+        };
+        let document = node
+            .account_documents
+            .lock()
+            .unwrap()
+            .get(&key)
+            .unwrap()
+            .unwrap();
+        let blob = ConversationId::new(document.meta.content_hash);
+        let check = |failed| {
+            let before = node.account_documents.lock().unwrap().body_read_count();
+            let turn = node.publish_account_group_access(&mut None);
+            assert_eq!(turn.is_failed(), failed);
+            assert!(!turn.is_pending());
+            let store = node.account_documents.lock().unwrap();
+            assert_eq!(store.meta(&key).as_ref(), Some(&document.meta));
+            assert_eq!(store.body_read_count() - before, 1);
+        };
+        check(false);
+        node.account_documents
+            .lock()
+            .unwrap()
+            .remove_blob_for_test(document.meta.content_hash);
+        check(true);
+        let replace = |bytes: &[u8]| {
+            let store = node.account_documents.lock().unwrap();
+            store
+                .media
+                .store_bytes(blob, "document.bin", bytes)
+                .unwrap();
+        };
+        replace(&vec![0; document.payload().len()]);
+        check(true);
+        node.account_documents
+            .lock()
+            .unwrap()
+            .remove_blob_for_test(document.meta.content_hash);
+        replace(document.payload());
+        check(false);
+    }
+
+    #[test]
     fn control_memo_checks_durable_bytes_and_shares_inventory_budget() {
         use crate::node::account_group::wire::{GroupControlHead, control_head_body_validations};
         let dir = tempfile::tempdir().unwrap();

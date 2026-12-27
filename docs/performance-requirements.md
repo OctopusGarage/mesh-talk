@@ -1620,7 +1620,10 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    `channel_custody_retry_turn_verifies_shared_certificate_once_across_rows`.
    Display reads and subsequent repair pages check the stored bytes again.
    An identical local publication still checks its durable bytes
-   and repairs a missing or unreadable payload. For sticker proofs,
+   and repairs a missing or unreadable payload. A group access publication
+   reads its unchanged local control document once per turn. Keep the signed
+   revision floor if its body is missing or corrupt, and recheck on retry.
+   For sticker proofs,
    compare the indexed chunk count with the manifest before opening chunk bodies.
    At startup, after file changes and on five-minute recovery, group file
    discovery looks up authored headers in batches of at most 16 within the

@@ -3195,6 +3195,12 @@ When a decision needs both valid rows and evidence that none were unreadable,
 derive both from one guarded traversal before filtering. Count durable body
 reads independently of cache hits and decode counts, as in
 `group_control_repeated_access_reuses_intrinsic_validation`.
+If publication needs that same local head again after releasing the document
+lock, compare its full signed metadata against the newly selected row before
+reusing it. Reattach the current private receipt and check live bindings.
+`access_publication_reads_local_control_once_per_turn_and_rechecks_repair`
+counts actual reads and exercises missing, corrupt and restored bytes on
+successive turns.
 
 For filtered ordered scans, distinguish examined rows from acknowledged work.
 Test an excluded first row, eviction, append and later eligibility of the gap.
