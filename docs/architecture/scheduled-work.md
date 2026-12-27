@@ -262,6 +262,9 @@ Retiring a registration cancels its pending wake. In-flight native
 reads retain their original admission and authority checks. Use `startTrackedRead`
 when a shared key or serial reader needs both the UI result and native settlement.
 Window activation batches deadline changes across all participating readers.
+Replace a durable recovery deadline only when the visible activation is
+delivered. Hiding the window, receiving focus while hidden or retiring a
+queued activation must leave other recovery deadlines intact.
 The scheduler regression measures one deadline scan and one timer rearm for a
 focus transition with 10, 100 and 500 active registrations. Serial readers
 coalesce foreground hints in one turn and while serving an activation. A business
