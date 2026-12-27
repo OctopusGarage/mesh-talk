@@ -1703,6 +1703,10 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    and repairs a missing or unreadable payload. A group access publication
    reads its unchanged local control document once per turn. Keep the signed
    revision floor if its body is missing or corrupt, and recheck on retry.
+   A pending directory preparation checks the tombstone without opening the
+   previous inventory body. Once ready, check the same revision before
+   loading its signed bytes and receipt together. Verify pending turns in
+   `group_inventory_directory_wide_frontier_receipt_is_atomic_and_recovers_after_merge`.
    With optional history enabled and no sibling sources, an unchanged
    directory publication reads one local inventory body and one activity
    body. A wide directory without its local receipt still needs the merge.

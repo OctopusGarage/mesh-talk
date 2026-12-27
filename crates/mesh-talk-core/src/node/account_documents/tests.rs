@@ -6038,13 +6038,14 @@ pub(super) fn group_inventory_source_document(
     source: &Node,
     id: crate::eventlog::ConversationId,
 ) -> AccountDocument {
-    try_group_inventory_source_document(source, id)
+    try_group_inventory_source_document(source, id, |_| {})
         .unwrap_or_else(|error| panic!("directory fixture publication failed: {error}"))
 }
 
 pub(super) fn try_group_inventory_source_document(
     source: &Node,
     id: crate::eventlog::ConversationId,
+    mut on_pending: impl FnMut(usize),
 ) -> Result<AccountDocument, NodeError> {
     let count = source
         .log
@@ -6075,11 +6076,16 @@ pub(super) fn try_group_inventory_source_document(
                     .unwrap();
             }
         }
+        let reads = || source.account_documents.lock().unwrap().body_read_count();
+        let before = reads();
         match source.try_publish_group_inventory_groups(&[id]) {
             Ok(()) => break,
             Err(NodeError::Log(crate::eventlog::LogError::StaleCursor)) => {}
             Err(NodeError::Log(crate::eventlog::LogError::Io(error)))
-                if error.kind() == std::io::ErrorKind::WouldBlock => {}
+                if error.kind() == std::io::ErrorKind::WouldBlock =>
+            {
+                on_pending(reads() - before);
+            }
             Err(error) => return Err(error),
         }
         assert!(

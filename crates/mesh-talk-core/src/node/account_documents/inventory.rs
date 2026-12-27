@@ -992,17 +992,13 @@ impl Node {
                 channel: channel_id.clone(),
                 source_device: own.clone(),
             };
-            let (previous, old, receipt) = {
-                let store = self.account_documents.lock().expect("documents mutex");
-                let previous = store.meta(&key);
-                let old = store.get(&key).ok().flatten().and_then(|document| {
-                    serde_json::from_slice::<GroupInventoryReference>(document.payload()).ok()
-                });
-                let receipt = previous.as_ref().and_then(|meta| {
-                    store.local_publication_frontier(meta, &self.identity.public())
-                });
-                (previous, old, receipt)
-            };
+            // A cold directory can need many turns. Check the tombstone now
+            // but defer opening the signed body until preparation succeeds.
+            let previous = self
+                .account_documents
+                .lock()
+                .expect("documents mutex")
+                .meta(&key);
             if previous.as_ref().is_some_and(|meta| meta.tombstone) {
                 continue;
             }
@@ -1022,6 +1018,19 @@ impl Node {
                 };
                 let view = self.directory_observation(&log, *id)?;
                 (state, view, history_policy)
+            };
+            let (old, receipt) = if let Some(meta) = &previous {
+                let store = self.account_documents.lock().expect("documents mutex");
+                if store.meta(&key).as_ref() != Some(meta) {
+                    return Err(LogError::StaleCursor.into());
+                }
+                let old = store.get(&key).ok().flatten().and_then(|document| {
+                    serde_json::from_slice::<GroupInventoryReference>(document.payload()).ok()
+                });
+                let receipt = store.local_publication_frontier(meta, &self.identity.public());
+                (old, receipt)
+            } else {
+                (None, None)
             };
             let fingerprint = hex::encode(view.fingerprint);
             if let Some(directory) = old
