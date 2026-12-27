@@ -333,6 +333,16 @@ impl RuntimeAdmission {
         .map_err(|_| CommandError::Internal("blocking runtime operation terminated".into()))?
     }
 
+    /// Reuse one concrete callback type across generic producers. The revision
+    /// is captured here, but authority is checked afresh at every commit.
+    pub(crate) fn commit_guard<'a>(
+        &'a self,
+        runtime: &'a NodeRuntime,
+        revision: u64,
+    ) -> impl Fn(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError> + 'a {
+        move |commit| self.authorize_at_lock_revision(runtime, revision, commit)
+    }
+
     pub(crate) fn authorize_at_lock_revision(
         &self,
         runtime: &NodeRuntime,
@@ -527,6 +537,23 @@ mod integration_lease_tests {
         *node.0.write().await = Some(runtime);
         let admission = RuntimeAdmission::capture_current(&app, &node).unwrap();
         let stale = admission.clone().for_feature(Drive).await.unwrap();
+        {
+            let installed = node.0.read().await;
+            let runtime = installed.as_ref().unwrap();
+            let revision = app.app_lock().authorization_revision().unwrap();
+            let guard = stale.commit_guard(runtime, revision);
+            let mut writes = 0;
+            let mut publish = || {
+                writes += 1;
+                Ok(())
+            };
+            guard(&mut publish).unwrap();
+            handle.set_optional_feature(Drive, false);
+            assert!(guard(&mut publish).is_err());
+            handle.set_optional_feature(Drive, true);
+            assert!(guard(&mut publish).is_err());
+            assert_eq!(writes, 1);
+        }
         handle.set_optional_feature(Drive, false);
         assert!(admission.clone().for_feature(Drive).await.is_err());
         handle.set_optional_feature(Drive, true);

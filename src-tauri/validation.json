@@ -184,7 +184,8 @@
         {
           "package": "mesh-talk",
           "filters": [
-            "drive::tests::remote_commands_cannot_dispatch_local_mutations"
+            "drive::tests::remote_commands_cannot_dispatch_local_mutations",
+            "runtime_admission::integration_lease_tests::optional_features_retire_drive_commits_across_reactivation"
           ]
         }
       ],

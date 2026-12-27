@@ -11,24 +11,7 @@ import { useTranslation } from "react-i18next";
 import { Logo } from "@/components/Logo";
 import type { AppIconController } from "./useAppIconSettings";
 import { AppIconMarketplace } from "./AppIconMarketplace";
-import classic from "@/assets/default-icons/classic.png";
-import glacier from "@/assets/default-icons/glacier.png";
-
-import aurora from "@/assets/default-icons/aurora.png";
-import graphite from "@/assets/default-icons/graphite.png";
-import sorbet from "@/assets/default-icons/sorbet.png";
-import pine from "@/assets/default-icons/pine.png";
-import pearl from "@/assets/default-icons/pearl.png";
-
-const presets = [
-  { preset: "classic", icon: classic, label: "settings.defaultIconClassic" },
-  { preset: "glacier", icon: glacier, label: "settings.defaultIconGlacier" },
-  { preset: "aurora", icon: aurora, label: "settings.defaultIconAurora" },
-  { preset: "graphite", icon: graphite, label: "settings.defaultIconGraphite" },
-  { preset: "sorbet", icon: sorbet, label: "settings.defaultIconSorbet" },
-  { preset: "pearl", icon: pearl, label: "settings.defaultIconPearl" },
-  { preset: "pine", icon: pine, label: "settings.defaultIconPine" },
-] as const;
+import { iconPresets as presets } from "@/lib/appIconTheme";
 
 const buttonClass =
   "inline-flex min-h-8 items-center justify-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-45";

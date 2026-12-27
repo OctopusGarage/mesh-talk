@@ -2288,6 +2288,8 @@ The six other built-in presets retain that geometry with their own palettes
 and backgrounds. The menu bar uses a separate monochrome template.
 
 The macOS default-icon selection keeps its preset separate from imported themes.
+The renderer owns built-in preview pixels, so the host sends only the preset
+identifier for those previews and retains native Dock artwork separately.
 The macOS plug-in owns its system-hosted tile. It reads the saved preset and
 redraws on notification. The tile automatically uses imported desktop artwork with the selected preset as its fallback. Launchpad can retain its built-in preset. The running application's Dock artwork retains its
 custom theme owner. Verify host redraw and visible Launchpad pixels separately.

@@ -9,7 +9,7 @@ import { GeneralSettings } from "./GeneralSettings";
 import type { SettingsController } from "./useSettingsController";
 
 afterEach(() => {
-  useAppBrand.setState({ text: null, png: null, imageWait: null });
+  useAppBrand.setState({ text: null, brandSrc: null, imageWait: null });
   vi.unstubAllGlobals();
 });
 

@@ -504,6 +504,12 @@ Every macOS source, Stable and Nightly app bundle includes **Classic**, **Glacie
 <img src="../../frontend/src/assets/default-icons/classic.png" width="56" height="56" alt="Classic"> <img src="../../frontend/src/assets/default-icons/glacier.png" width="56" height="56" alt="Glacier"> <img src="../../frontend/src/assets/default-icons/aurora.png" width="56" height="56" alt="Aurora"> <img src="../../frontend/src/assets/default-icons/graphite.png" width="56" height="56" alt="Obsidian"> <img src="../../frontend/src/assets/default-icons/sorbet.png" width="56" height="56" alt="Sorbet"> <img src="../../frontend/src/assets/default-icons/pearl.png" width="56" height="56" alt="Pearl"> <img src="../../frontend/src/assets/default-icons/pine.png" width="56" height="56" alt="Pine">
 
 Each Launchpad tile centers its artwork within 81.25% of the icon canvas.
+For built-in icons the desktop host returns the selected `defaultPreset` and
+leaves `desktop` and `brand` empty. The renderer uses the same bundled preview
+URL for settings, the in-app logo and selection actions. Classic keeps its
+separate transparent mark and tile. Imported themes retain their own artwork
+and never inherit the preset preview while active.
+
 The desktop app atomically saves the preset in its existing
 `default-app-icon.json` and posts a distributed notification. The signed
 `NSDockTilePlugIn` reads that preference when macOS attaches a tile and on a

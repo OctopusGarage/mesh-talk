@@ -1,6 +1,7 @@
 //! Hosted macOS fixture. Exercise the shipping IPC and AppKit paths in an isolated bundle.
 #[cfg(target_os = "macos")]
 fn main() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
     use std::path::PathBuf;
     use tauri::{Listener, webview::PageLoadEvent};
 
@@ -26,6 +27,13 @@ fn main() {
                     if webview.label() == "main" && matches!(load.event(), PageLoadEvent::Finished)
                     {
                         let script = include_str!("native-icon-eval.js")
+                            .replace(
+                                "CUSTOM_PNG_LITERAL",
+                                &serde_json::to_string(&STANDARD.encode(include_bytes!(
+                                    "../../frontend/src/assets/default-icons/aurora.png"
+                                )))
+                                .unwrap(),
+                            )
                             .replace("PHASE_LITERAL", &serde_json::to_string(&phase).unwrap());
                         webview.eval(script).expect("start native icon checks");
                     }

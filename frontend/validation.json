@@ -2895,6 +2895,7 @@
       "paths": [
         "frontend/src/components/Logo.tsx",
         "frontend/src/assets/default-icons/",
+        "frontend/src/features/chat/SelectionPanel.tsx",
         "frontend/src/features/chat/settings/AppIconSettings.tsx",
         "frontend/src/features/chat/settings/useAppIconSettings.ts",
         "frontend/src/features/chat/settings/AppIconSettings.test.ts",
