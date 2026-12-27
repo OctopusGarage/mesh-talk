@@ -391,3 +391,190 @@ test("desktop UX scenarios include every production view and resolve their evide
     .map((file) => "frontend/src/" + file.replaceAll("\\", "/"));
   assert.deepEqual(views.filter((file) => !reviewed.has(file)), []);
 });
+
+test("PWA registry rejects misleading coverage declarations", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "pwa-coverage-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const suitePath = join(directory, "suite.json");
+  const registryPath = join(directory, "registry.json");
+  const suite = JSON.parse(
+    readFileSync(new URL("docs/evals/mobile-pwa-ai-eval-suite.json", ROOT)),
+  );
+  const registry = JSON.parse(
+    readFileSync(new URL("docs/evals/mobile-pwa-evidence-coverage.json", ROOT)),
+  );
+  function reject(change, expected) {
+    const input = structuredClone({ suite, registry });
+    change(input);
+    writeFileSync(suitePath, JSON.stringify(input.suite));
+    writeFileSync(registryPath, JSON.stringify(input.registry));
+    const result = spawnSync(
+      process.execPath,
+      ["scripts/evals/validate-pwa-coverage.mjs", suitePath, registryPath],
+      { cwd: ROOT, encoding: "utf8" },
+    );
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, expected);
+  }
+  reject(
+    ({ registry }) => registry.cases.push(registry.cases[0]),
+    /duplicate coverage.*MT-PWA-001/,
+  );
+  reject(
+    ({ suite }) => suite.cases.push(suite.cases[0]),
+    /duplicate suite.*MT-PWA-001/,
+  );
+  reject(({ registry }) => {
+    registry.cases[0].browser_runtime.status = "mapped";
+    delete registry.cases[0].browser_runtime.assertion;
+  }, /missing browser_runtime.assertion/);
+  reject(({ registry }) => {
+    registry.cases[0].backend_runtime = {
+      status: "not_applicable",
+      reason: " ",
+    };
+  }, /requires a reason/);
+  reject(({ registry }) => registry.evidence_types.pop(), /evidence_types/);
+  reject(({ registry }) => registry.cases.pop(), /missing coverage entry/);
+  reject(
+    ({ registry }) => registry.cases[0].screenshot_review.captures.pop(),
+    /captures differ/,
+  );
+  reject(({ registry }) => {
+    registry.cases[0].native_device.status = "passed_without_evidence";
+  }, /native_device.status/);
+  reject(({ registry }) => {
+    registry.cases[0].browser_runtime.evidence_owner = "scripts/missing.mjs";
+  }, /browser_runtime.evidence_owner/);
+  reject(({ registry }) => {
+    registry.cases[0].source_review.runner = "../outside.mjs";
+  }, /source_review.runner/);
+});
+
+test("offline suite inventory identifies the default selection and all specialist cases", () => {
+  const result = runEval(["--list-suites"], { PATH: "" });
+  assert.equal(result.status, 0, result.stderr);
+  const inventory = JSON.parse(result.stdout);
+  const files = readdirSync(new URL("docs/evals/", ROOT))
+    .filter((name) => /(^|-)ai-eval-suite\.json$/.test(name))
+    .sort();
+  assert.deepEqual(
+    inventory.map((row) => row.suite),
+    files.map((name) => "docs/evals/" + name),
+  );
+  assert.deepEqual(
+    inventory.filter((row) => row.default).map((row) => row.suite),
+    ["docs/evals/ai-eval-suite.json"],
+  );
+  for (const row of inventory) {
+    const suite = JSON.parse(readFileSync(new URL(row.suite, ROOT)));
+    assert.deepEqual(
+      row.cases,
+      suite.cases.map((entry) => entry.id),
+    );
+  }
+});
+
+test("PWA runtime reports distinguish skipped, failed and unreached assertions", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "pwa-runtime-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const report = join(dir, "report.json");
+  function simulate(path, office, native, body) {
+    return spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `
+      import { startReport, checkRuntime, finishReport } from "./scripts/evals/pwa-runtime.mjs";
+      startReport();
+      let complete = false;
+      try {
+        ${body}
+        complete = true;
+      } finally {
+        finishReport(complete);
+      }
+    `,
+      ],
+      {
+        cwd: ROOT,
+        encoding: "utf8",
+        env: {
+          PATH: process.env.PATH,
+          PWA_RUNTIME_REPORT: path,
+          PWA_TEST_OFFICE: office,
+          PWA_TEST_NATIVE_OFFICE: native,
+        },
+      },
+    );
+  }
+  const fail = `
+    await checkRuntime("MT-PWA-018", "browser_runtime", async () => {});
+    await checkRuntime("MT-PWA-018", "backend_runtime", async () => { throw Error("private-canary"); });
+  `;
+  const result = simulate(report, "0", "0", fail);
+  assert.match(result.stderr, /private-canary/);
+  assert.notEqual(result.status, 0);
+  const data = readFileSync(report, "utf8");
+  assert.doesNotMatch(data, /private-canary/);
+  const { cases, outcome } = JSON.parse(data);
+  assert.equal(outcome, "failed");
+  assert.equal(cases["MT-PWA-018"].browser_runtime, "passed");
+  assert.equal(cases["MT-PWA-018"].backend_runtime, "failed");
+  assert.equal(cases["MT-PWA-021"].browser_runtime, "skipped");
+  assert.equal(cases["MT-PWA-019"].browser_runtime, "skipped");
+  assert.equal(cases["MT-PWA-030"].browser_runtime, "not_run");
+  assert.equal(cases["MT-PWA-027"].browser_runtime, "not_run");
+  assert.equal(cases["MT-PWA-027"].backend_runtime, "not_applicable");
+  assert.equal(cases["MT-PWA-011"].backend_runtime, "not_run");
+  assert.notEqual(simulate(report, "1", "1", "").status, 0);
+  assert.equal(readFileSync(report, "utf8"), data);
+  const partial = join(dir, "partial.json");
+  const incomplete = simulate(partial, "1", "0", "");
+  assert.equal(incomplete.status, 0, incomplete.stderr);
+  const observed = JSON.parse(readFileSync(partial));
+  assert.equal(observed.outcome, "incomplete");
+  assert.equal(observed.cases["MT-PWA-022"].browser_runtime, "not_run");
+  assert.equal(observed.cases["MT-PWA-022"].backend_runtime, "skipped");
+  const disabled = simulate("", "0", "0", fail);
+  assert.notEqual(disabled.status, 0);
+  assert.match(disabled.stderr, /private-canary/);
+
+  const registry = JSON.parse(
+    readFileSync(new URL("docs/evals/mobile-pwa-evidence-coverage.json", ROOT)),
+  );
+  const checks = [];
+  for (const entry of registry.cases) {
+    for (const layer of ["browser_runtime", "backend_runtime"]) {
+      const mapping = entry[layer];
+      if (mapping.status !== "mapped") continue;
+      const source = readFileSync(
+        new URL(mapping.evidence_owner, ROOT),
+        "utf8",
+      );
+      const call = `checkRuntime(${JSON.stringify(entry.id)}, "${layer}",`;
+      assert.equal(source.split(call).length, 2, call);
+      checks.push(`await ${call} async () => {});`);
+    }
+  }
+  const full = join(dir, "full.json");
+  const success = simulate(full, "1", "1", checks.join("\n"));
+  assert.equal(success.status, 0, success.stderr);
+  const completed = JSON.parse(readFileSync(full));
+  assert.equal(completed.outcome, "completed");
+  assert.equal(
+    Object.values(completed.cases)
+      .flatMap(Object.values)
+      .filter((value) => value === "passed").length,
+    checks.length,
+  );
+  const duplicate = simulate(
+    join(dir, "duplicate.json"),
+    "1",
+    "1",
+    checks.concat(checks[0]).join("\n"),
+  );
+  assert.notEqual(duplicate.status, 0);
+  assert.match(duplicate.stderr, /Unexpected PWA assertion/);
+});

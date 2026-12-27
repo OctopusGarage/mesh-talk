@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const DEFAULT_SUITE = "docs/evals/ai-eval-suite.json";
@@ -14,6 +14,7 @@ function parseArgs(argv) {
     report: DEFAULT_REPORT,
     cases: new Set(),
     list: false,
+    listSuites: false,
   };
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -21,6 +22,7 @@ function parseArgs(argv) {
     if (arg === "--suite") args.suite = argv[++i];
     else if (arg === "--report") args.report = argv[++i];
     else if (arg === "--case") args.cases.add(argv[++i]);
+    else if (arg === "--list-suites") args.listSuites = true;
     else if (arg === "--list") args.list = true;
     else if (arg === "--help" || arg === "-h") {
       printHelp();
@@ -35,6 +37,7 @@ function parseArgs(argv) {
 
 function printHelp() {
   console.log(`Usage: node scripts/ai-eval.mjs [--suite path] [--report path] [--case ID] [--list]
+       node scripts/ai-eval.mjs --list-suites
 
 Locally, use the newest stable Codex CLI on PATH and its preferred visible model.
 CI requires an explicit provider. Override local discovery with:
@@ -141,17 +144,18 @@ function localCodex() {
   };
 }
 
-function configuredProvider() {
+export function configuredProvider() {
   const command = process.env.AI_EVAL_COMMAND?.trim();
   if (command) return { file: command, args: [], summary: { provider: "command" } };
   if (process.env.CI) throw new Error("CI requires an explicit AI_EVAL_COMMAND.");
   return localCodex();
 }
 
-function commandProvider(provider, prompt) {
+export function commandProvider(provider, prompt, cwd = ROOT) {
   const codex = provider.summary.provider === "codex";
-  const result = spawnSync(provider.file, provider.args, {
-    cwd: ROOT,
+  const args = codex && cwd !== ROOT ? [...provider.args.slice(0, -1), "--skip-git-repo-check", "-"] : provider.args;
+  const result = spawnSync(provider.file, args, {
+    cwd,
     input: prompt,
     shell: !codex,
     encoding: "utf8",
@@ -215,6 +219,24 @@ function validateResult(testCase, result) {
 
 function main() {
   const args = parseArgs(process.argv.slice(2));
+  if (args.listSuites) {
+    const inventory = readdirSync(join(ROOT, "docs/evals"))
+      .filter(
+        (name) =>
+          name === "ai-eval-suite.json" || name.endsWith("-ai-eval-suite.json"),
+      )
+      .sort()
+      .map((name) => {
+        const suite = `docs/evals/${name}`;
+        return {
+          suite,
+          default: suite === DEFAULT_SUITE,
+          cases: readJson(suite).cases.map((item) => item.id),
+        };
+      });
+    console.log(JSON.stringify(inventory, null, 2));
+    return;
+  }
   const suite = readJson(args.suite);
   const selectedCases = suite.cases.filter(
     (testCase) => args.cases.size === 0 || args.cases.has(testCase.id),
@@ -287,7 +309,7 @@ function main() {
 }
 
 try {
-  main();
+  if (import.meta.main ?? (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href)) main();
 } catch (error) {
   console.error(error instanceof Error ? error.message : String(error));
   process.exit(1);

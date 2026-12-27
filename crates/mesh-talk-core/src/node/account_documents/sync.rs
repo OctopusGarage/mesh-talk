@@ -250,6 +250,15 @@ impl DocumentSyncCursor {
     }
 
     #[cfg(test)]
+    pub(in crate::node) fn control_test_deferral(retry_at: Instant) -> Self {
+        Self {
+            admission_deferrals: 1,
+            retry_at: Some(retry_at),
+            ..Self::control()
+        }
+    }
+
+    #[cfg(test)]
     pub(in crate::node) fn control_test_timeout(failed_at: Instant) -> Self {
         Self::control_test_timeout_window(failed_at, failed_at)
     }

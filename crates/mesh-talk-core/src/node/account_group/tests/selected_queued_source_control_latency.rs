@@ -18,10 +18,23 @@ struct QueuedSetupComparison {
     page_finished: bool,
     terminal_control_page: bool,
     requested_settlement: bool,
+    directory_busy: bool,
+    optional_busy: bool,
 }
 
 impl QueuedSetupComparison {
     fn observe(&mut self, phase: &str, task: Option<tokio::task::Id>) {
+        // Each peer has a separate cursor for each scope. A page can release
+        // its socket while the same pass still has an immediate continuation.
+        if phase.starts_with("page_begin ") || phase.starts_with("page_end ") {
+            let has = |field| phase.split_ascii_whitespace().any(|part| part == field);
+            let busy = phase.starts_with("page_begin ") || has("pending=true");
+            if has("scope=Directory") {
+                self.directory_busy = busy;
+            } else if has("scope=Optional") {
+                self.optional_busy = busy;
+            }
+        }
         if phase.starts_with("control_cancel ")
             && !self
                 .task
@@ -61,6 +74,10 @@ impl QueuedSetupComparison {
 
     fn ready(&self, lifetime: Option<&std::sync::Weak<()>>) -> bool {
         self.scope.ready() && self.ready_for_inputs(true, lifetime)
+    }
+
+    fn setup_lanes_idle(&self) -> bool {
+        !self.directory_busy && !self.optional_busy
     }
 
     fn take_unsettled_pull(&mut self, lifetime: Option<&std::sync::Weak<()>>) -> bool {
@@ -192,6 +209,23 @@ fn queued_input_ready(
         .task
         .and_then(|task| pages.lock().unwrap().lifetime(task));
     comparison.ready_for_inputs(current_consumed, lifetime.as_ref())
+}
+
+#[test]
+fn queued_setup_waits_for_inflight_pages_and_immediate_continuations_only() {
+    let mut comparison = QueuedSetupComparison::default();
+    assert!(comparison.setup_lanes_idle());
+    comparison.observe("page_begin scope=Directory pending=false", None);
+    comparison.observe("page_begin scope=Optional pending=false", None);
+    comparison.observe("page_end scope=Directory pending=true", None);
+    comparison.observe("page_end scope=Optional pending=false", None);
+    comparison.observe("page_end scope=Control pending=false", None);
+    assert!(!comparison.setup_lanes_idle());
+    comparison.observe("page_begin scope=Optional pending=false", None);
+    comparison.observe("page_end scope=Directory pending=false", None);
+    assert!(!comparison.setup_lanes_idle());
+    comparison.observe("page_end scope=Optional pending=false deferred=true", None);
+    assert!(comparison.setup_lanes_idle());
 }
 
 #[tokio::test]
@@ -2212,8 +2246,11 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
             let received = b_setup_wake_observed.lock().unwrap().receipt(b_setup_epoch, b_setup_revision);
             let after_wake = received.is_some_and(|(_, at)| {
                 let comparison = b_readiness.lock().unwrap();
-                comparison.task.and_then(|task| pages.lock().unwrap().task(task))
-                    .is_some_and(|page| page.dispatched_at >= at)
+                // Drain only the cold passes already competing for B's sockets.
+                // Do not require global convergence or gate the measured turn.
+                comparison.setup_lanes_idle()
+                    && comparison.task.and_then(|task| pages.lock().unwrap().task(task))
+                        .is_some_and(|page| page.dispatched_at >= at)
             });
             after_wake
                 && queued_input_ready(&b, &reference, &padding_key, &b_readiness, &pages)

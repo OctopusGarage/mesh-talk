@@ -3055,7 +3055,6 @@ impl Node {
             HashMap::new();
         let mut document_preemptions = HashSet::new();
         let mut document_protected = HashSet::new();
-        let mut document_resumes = HashSet::new();
         let mut comparisons = DocumentComparisons::default();
         let mut document_selected_at_dispatch: HashMap<tokio::task::Id, ControlDemand> =
             HashMap::new();
@@ -3434,7 +3433,7 @@ impl Node {
                     selected.contains(&key.identity()),
                     foreground_next == Some(key.identity())
                         || comparisons.credit(key) == Some(ControlPairCredit::Prefix),
-                    document_resumes.contains(key)
+                    comparisons.resume_pending(key)
                         || comparisons.credit(key) == Some(ControlPairCredit::Resume),
                     hints.iter().position(|hint| hint.public == key.public()),
                 )
@@ -3474,12 +3473,12 @@ impl Node {
                 let owner = key.clone();
                 #[cfg(test)]
                 let control_origin = (
-                    document_resumes.contains(&key) || comparisons.resuming_background(&key),
+                    comparisons.resume_pending(&key) || comparisons.resuming_background(&key),
                     foreground_next == Some(key.identity()),
                 );
                 let protected = key.lane == DocumentLane::Control
                     && (control_turn_protected(
-                        document_resumes.remove(&key),
+                        comparisons.resume_pending(&key),
                         foreground_next == Some(key.identity()),
                     ) || comparisons.credit(&key).is_some()
                         || selected.contains(&key.identity()));
@@ -4018,7 +4017,6 @@ impl Node {
                                         status.document_requires_upgrade = upgrade;
                                         self.set_account_sync_status(id.clone(), status);
                                     }
-                                    document_resumes.insert(key.clone());
                                     document_queues[key.lane.index()].push_back((key, peer));
                                 }
                             } else {
@@ -4377,7 +4375,6 @@ impl Node {
                 document_aborts.clear();
                 document_preemptions.clear();
                 document_protected.clear();
-                document_resumes.clear();
                 comparisons = DocumentComparisons::default();
                 document_selected_at_dispatch.clear();
                 same_source_preemptions.clear();
@@ -4421,7 +4418,6 @@ impl Node {
                     .collect();
                 comparisons.retain(&document_identities);
                 document_statuses.retain(|key, _| document_identities.contains(&key.identity()));
-                document_resumes.retain(|key| document_identities.contains(&key.identity()));
                 if foreground_next.is_some_and(|identity| !document_identities.contains(&identity))
                 {
                     foreground_next = None;

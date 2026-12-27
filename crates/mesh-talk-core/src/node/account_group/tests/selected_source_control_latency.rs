@@ -103,6 +103,22 @@ async fn selected_source_receipt_overtakes_another_siblings_held_control_over_no
             }
         }
     }
+    // Observe both peers before any startup negotiation. The held response
+    // below invalidates the unrelated peer's initial Control completion.
+    let recovery = Arc::new(Mutex::new(SelectedPeerRecovery::default()));
+    *reference.account_client_test_hook.lock().unwrap() = Some(Arc::new({
+        let recovery = recovery.clone();
+        let other_public = other.identity.public();
+        let owner_public = owner.identity.public();
+        move |peer, event| {
+            let mut state = recovery.lock().unwrap();
+            if peer == other_public {
+                state.other.observe(&event, tokio::task::try_id());
+            } else if peer == owner_public {
+                state.selected.observe(&event, tokio::task::try_id());
+            }
+        }
+    }));
     let mut servers = tokio::task::JoinSet::new();
     for (target, listener) in listeners {
         servers.spawn(target.run_accept_loop(listener));
@@ -150,6 +166,11 @@ async fn selected_source_receipt_overtakes_another_siblings_held_control_over_no
     // A Control role page alone says nothing about the owner's Inventory.
     // Finish the initial signed publication before holding an unrelated peer.
     owner.publish_group_inventory_for(group);
+    // Bootstrap can publish the same head before the receiver is ready.
+    // An unchanged publication need not schedule another Directory read.
+    if !inventory_matches("Before directory hold") {
+        reference.request_sibling_pull_for_test(&owner.identity.public());
+    }
     super::cold_account_setup(super::observe_account_fixture_condition(|| {
         inventory_matches("Before directory hold")
     }))
@@ -163,9 +184,11 @@ async fn selected_source_receipt_overtakes_another_siblings_held_control_over_no
     let checkpoints = Arc::new(Mutex::new(Vec::new()));
     let exact_reference = reference.identity.public();
     *other.account_session_test_hook.lock().unwrap() = Some(Arc::new({
+        let recovery = recovery.clone();
         let release = release.clone();
         let checkpoints = checkpoints.clone();
         move |peer, frame| {
+            let recovery = recovery.clone();
             let release = release.clone();
             let arrived = arrived.clone();
             let checkpoints = checkpoints.clone();
@@ -188,6 +211,7 @@ async fn selected_source_receipt_overtakes_another_siblings_held_control_over_no
                     ));
                     let signal = arrived.lock().unwrap().take();
                     if let Some(signal) = signal {
+                        recovery.lock().unwrap().other.control_completed = false;
                         let _ = signal.send(());
                         // SessionReady was sent; hold only the unselected sibling control response.
                         let _ = release.acquire().await;
@@ -262,7 +286,9 @@ async fn selected_source_receipt_overtakes_another_siblings_held_control_over_no
     // held-period assertion can fail. No direct pull or result adoption is used.
     release.close();
     let control_resumed = tokio::time::timeout(Duration::from_secs(8), async {
-        while checkpoints.lock().unwrap().len() < 2 {
+        while checkpoints.lock().unwrap().len() < 2
+            || !recovery.lock().unwrap().other.control_completed
+        {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })
@@ -274,9 +300,22 @@ async fn selected_source_receipt_overtakes_another_siblings_held_control_over_no
     };
     let resumed = tokio::time::timeout(
         Duration::from_secs(8),
-        super::observe_account_fixture_condition(|| inventory_matches("After directory hold")),
+        super::observe_account_fixture_condition(|| {
+            if !inventory_matches("After directory hold") {
+                return false;
+            }
+            let statuses = reference.device_sync_status();
+            let clean = |peer: &Node| {
+                statuses.iter().any(|status| {
+                    status.device_id == peer.user_id() && status.document_error.is_none()
+                })
+            };
+            let health = (clean(&other), clean(&owner));
+            recovery.lock().unwrap().receipt_settled(health.0, health.1)
+        }),
     )
     .await;
+    let recovery_snapshot = recovery.lock().unwrap().clone();
     let revisions = [&owner, &reference].map(|node| {
         node.account_document_meta(&inventory_key)
             .map(|meta| meta.revision)
@@ -295,7 +334,8 @@ async fn selected_source_receipt_overtakes_another_siblings_held_control_over_no
     .await;
     assert!(
         resumed.is_ok(),
-        "the released Inventory page must resume, owner/reference revisions={revisions:?}"
+        "Inventory and peer recovery must complete, owner/reference revisions={revisions:?}, recovery={:?}",
+        recovery_snapshot
     );
     assert!(
         control_resumed.is_ok(),
@@ -304,6 +344,10 @@ async fn selected_source_receipt_overtakes_another_siblings_held_control_over_no
     assert!(
         preserved_checkpoint,
         "preemption must retain the exact protocol scope, cursor and digests"
+    );
+    assert!(
+        !recovery_snapshot.control_failed(),
+        "recovery must not mask a failed Control page"
     );
     super::assert_no_account_document_errors(&sync_snapshot);
     assert!(

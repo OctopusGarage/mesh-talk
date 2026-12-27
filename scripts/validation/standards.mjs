@@ -3,7 +3,7 @@
 import { existsSync } from "node:fs";
 import { checkVersions } from "../release/version.mjs";
 import { spawnSync } from "node:child_process";
-import { lstat, realpath } from "node:fs/promises";
+import { lstat, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildAffectedPlan, isFrontendGlobal } from "./affected.mjs";
@@ -196,6 +196,10 @@ export async function checkStandards(root) {
   report.filesChecked = files.length;
   try {
     const frontend = buildFrontendGraph(current);
+    for (const [command, owners] of frontend.ipcOwners) {
+      if (owners.size > 1)
+        issue("ipc-owner", `Share one typed adapter for ${command}: ${[...owners].join(", ")}`);
+    }
     const escalation = new Set();
     for (const file of files) {
       const plan = buildAffectedPlan([file], { contracts, frontend });
@@ -214,8 +218,11 @@ export async function checkStandards(root) {
 async function main(args) {
   let root = fileURLToPath(new URL("../../", import.meta.url));
   let json = false;
+  const rustdoc = [];
   for (let index = 0; index < args.length; index++) {
     if (args[index] === "--json") json = true;
+    else if (args[index] === "--rustdoc" && args[index + 1] && !args[index + 1].startsWith("-"))
+      rustdoc.push(args[++index]);
     else if (
       args[index] === "--root" &&
       args[index + 1] &&
@@ -225,11 +232,24 @@ async function main(args) {
     else throw Error(`Unknown or incomplete option: ${args[index]}`);
   }
   const report = await checkStandards(root);
+  if (rustdoc.length) {
+    const { rustApiReview } = await import("./rust-api.mjs");
+    report.rustApi = [];
+    for (const filename of rustdoc) {
+      const review = rustApiReview(JSON.parse(await readFile(filename, "utf8")));
+      report.rustApi.push(review);
+      for (const finding of review.findings)
+        report.issues.push({ code: "rust-api", message: `${review.crate}::${finding.owner} ${finding.kind} ${finding.names.join(", ")}` });
+    }
+    report.ok = report.issues.length === 0;
+  }
   if (json) console.log(JSON.stringify(report, null, 2));
   else {
     console.log(
       `Structural standards: ${report.ok ? "pass" : "gaps"}; ${report.filesChecked} source inputs, ${report.contractsChecked} contracts`,
     );
+    for (const review of report.rustApi ?? [])
+      console.log(`Rust API review: ${review.crate}, ${review.functions} function bindings`);
     for (const issue of report.issues)
       console.log(`[${issue.code}] ${issue.message}`);
     console.log(report.scope);

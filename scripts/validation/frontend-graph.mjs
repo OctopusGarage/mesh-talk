@@ -13,6 +13,7 @@ export function buildFrontendGraph(current, previous = new Map()) {
   const available = new Set([...previous.keys(), ...current.keys()]);
   const reverse = new Map();
   const computed = new Set();
+  const ipcOwners = new Map();
   function dependency(file, specifier) {
     if (!specifier.startsWith(".") && !specifier.startsWith("@/")) return;
     const base = specifier.startsWith("@/")
@@ -43,6 +44,19 @@ export function buildFrontendGraph(current, previous = new Map()) {
         ts.ScriptTarget.Latest,
         true,
       );
+      const invokes = new Set();
+      if (sources === current && file.startsWith("frontend/src/lib/api/") && !isFrontendTest(file)) {
+        for (const statement of source.statements) {
+          if (!ts.isImportDeclaration(statement) ||
+              statement.moduleSpecifier.text !== "@tauri-apps/api/core") continue;
+          const bindings = statement.importClause?.namedBindings;
+          if (!bindings) continue;
+          if (ts.isNamespaceImport(bindings)) invokes.add(bindings.name.text + ".invoke");
+          else for (const binding of bindings.elements) {
+            if ((binding.propertyName ?? binding.name).text === "invoke") invokes.add(binding.name.text);
+          }
+        }
+      }
       function visit(node) {
         if (
           (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
@@ -67,13 +81,18 @@ export function buildFrontendGraph(current, previous = new Map()) {
               dependency(file, argument.text);
             else computed.add(file);
           }
+          if (invokes.has(name) && node.arguments[0] && ts.isStringLiteralLike(node.arguments[0])) {
+            const command = node.arguments[0].text;
+            if (!ipcOwners.has(command)) ipcOwners.set(command, new Set());
+            ipcOwners.get(command).add(file);
+          }
           if (name === "import.meta.glob") computed.add(file);
         }
         ts.forEachChild(node, visit);
       }
       visit(source);
     }
-  return { current: new Set(current.keys()), reverse, computed };
+  return { current: new Set(current.keys()), reverse, computed, ipcOwners };
 }
 
 export function affectedFrontendTests(file, graph) {

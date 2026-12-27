@@ -4694,7 +4694,16 @@ impl Node {
         peer: &PeerRecord,
         legacy_reply: &mut bool,
     ) -> Result<ChannelSyncTurn, super::session::SessionError> {
-        let mut conn = self.privacy_sync_dial(peer.addr, &peer.public).await?;
+        // An ordinary dial can own this endpoint while it waits for common
+        // TCP capacity. Let the live turn reach its reserved send slot after
+        // that owner retires, within the existing per-peer fanout deadline.
+        let mut conn = if super::session_pool::is_live_chat() {
+            self.privacy_delivery_sync_dial_with_reuse(peer.addr, &peer.public)
+                .await?
+                .0
+        } else {
+            self.privacy_sync_dial(peer.addr, &peer.public).await?
+        };
         let before = conn.sent_frame_bytes();
         let store = self.sync_store(conn.peer_identity());
         let _reception = self
@@ -6420,6 +6429,57 @@ mod fanout_tests {
     use crate::identity::device::DeviceIdentity;
     use std::net::{Ipv4Addr, SocketAddr};
     use std::time::Instant;
+
+    #[tokio::test(start_paused = true)]
+    async fn live_channel_fanout_outwaits_ordinary_admission_without_taking_tcp() {
+        use crate::identity::account::Account;
+        use crate::node::{session::SessionError, session_pool, test_support::node_with_files};
+
+        let dir = tempfile::tempdir().unwrap();
+        let proof = Announce::new_with_account(
+            &DeviceIdentity::generate(),
+            &Account::generate(),
+            "member",
+            12345,
+        );
+        let (source, _, _) = node_with_files(
+            dir.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &proof,
+        );
+        let peer = source.routing_peer(&proof.public().user_id()).unwrap();
+        let key = source.peer_endpoint_key(peer.addr, &peer.public);
+        let owner = source
+            .sessions
+            .authentication_admission(key.clone())
+            .await
+            .unwrap();
+        let before = source.sessions.test_capacity_snapshot();
+        // Neither attempt can reach the wire while the same endpoint is held.
+        let attempt = || {
+            source.sync_and_confirm_custody_admitted(
+                ConversationId::new([1; 32]),
+                EventId::new([2; 32]),
+                &peer,
+            )
+        };
+        let mut repair = Box::pin(attempt());
+        let mut live = Box::pin(session_pool::live_chat(attempt()));
+        assert!(futures_util::poll!(&mut repair).is_pending());
+        assert!(futures_util::poll!(&mut live).is_pending());
+        tokio::time::advance(Duration::from_secs(3)).await;
+        assert!(matches!(
+            futures_util::poll!(&mut repair),
+            std::task::Poll::Ready(Err(SessionError::Transport(error)))
+                if session_pool::local_capacity_busy(&error)
+        ));
+        assert!(futures_util::poll!(&mut live).is_pending());
+        assert_eq!(source.sessions.test_capacity_snapshot(), before);
+        drop(live);
+        drop(owner);
+        assert!(source.sessions.authentication_admission(key).await.is_ok());
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn confirming_fanout_retains_retry_after_authenticated_sync_closes() {

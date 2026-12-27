@@ -185,6 +185,62 @@ assertions separately from harness watchdogs. Fix an incorrect observation or
 work owner before considering a budget change, and use same-source phase evidence
 to justify any deliberate change to a latency contract.
 
+## Replay a native backend scenario
+
+From the repository root, select a case by its full Rust test name:
+
+```bash
+node scripts/validation/native-scenario.mjs list
+python3 scripts/build-retention.py run -- node scripts/validation/native-scenario.mjs run two_cli_nodes_discover_by_routed_query_and_exchange_a_dm
+node scripts/validation/native-scenario.mjs inspect RUN_ID
+python3 scripts/build-retention.py run -- node scripts/validation/native-scenario.mjs replay RUN_ID
+node scripts/validation/native-scenario.mjs diff RUN_ID NEW_RUN_ID
+```
+
+The inventory reuses the backend suites and the linked-device reconnect
+fixture. Each invocation runs one exact case serially under the backend
+supervisor and checks its complete stdout and exit status. Use the printed
+UUID to inspect a running or failed case. Linked-device stderr contributes
+only the first elapsed time per allowlisted phase. Other scenarios expose
+the outcome of their existing assertions after success. Missing observations
+remain null. A milestone alone cannot certify delivery. An interrupted writer
+may leave an incomplete record. Inspect process retirement before retrying.
+
+Reports under `target/validation/native-scenarios/` retain no raw output,
+message text or peer identifiers. Replay resolves the recorded name against
+the current inventory and creates fresh isolated identities. It cannot restore
+previous process memory, pin scheduling or validate desktop rendering.
+Remove task-owned reports after comparison. The CLI is on demand and has no
+resident worker, persistent product state or polling interval.
+
+## Replay one browser scenario
+
+From `frontend/`, use the existing browser runner and the portable inventory:
+
+```bash
+node ../scripts/validation/browser.mjs scenario list
+node ../scripts/validation/browser.mjs scenario run 53cb003497cc
+node ../scripts/validation/browser.mjs scenario inspect RUN_ID
+node ../scripts/validation/browser.mjs scenario replay RUN_ID
+node ../scripts/validation/browser.mjs scenario diff RUN_ID NEW_RUN_ID
+```
+
+The case ID hashes the full suite path and title. Replay resolves that ID in
+the current checkout and runs its fixture again with one headless Chromium
+worker, no retries and an isolated server. It cannot replay arbitrary commands
+or a real user's session. A changed title requires a fresh selection.
+Use the printed run ID under `target/validation/browser/`. Keep only the local
+runs needed for comparison. A failure retains the log and available Playwright
+artifacts. An interrupted or invalid evidence collection remains incomplete.
+
+The summary records the source commit and dirty flag, not a snapshot of local
+edits. A successful run validates one exact path, screenshot, trace and mocked
+browser evidence. The optional final DOM observation counts mounted message
+rows, logs and dialogs and reports focus, shell and overflow flags. Missing
+observations stay null. An empty diff cannot prove equivalence of intermediate
+states, native delivery, real networking or unseen UI. Full inventories and
+required native evidence remain independent.
+
 ## Browser integration evidence
 
 Changes to configured portable browser specs and the portable configuration
@@ -700,6 +756,12 @@ consent and verified independent bytes form the second. The earlier compound
 content watchdog mixed two user operations and could truncate the existing
 per-request receipt owner. It is not a forwarding latency SLA. Preserve operation
 identities, original-source isolation and normal TCP/flush/pull behavior.
+Use a 1280 × 720 PNG with a seeded noise band. Its encoded source must exceed
+one transport frame and its received archive must span two staging batches,
+exercising the large-download path. Compare both received originals byte for
+byte. The [native parser](../crates/mesh-talk-core/src/node/forwarding/record.rs)
+checks multi-megabyte extraction and size mismatch independently of the
+network watchdog.
 The existing multithread executor and fifteen-second owned-retirement watchdog
 remain unchanged. Bounded phase and cached file-state observations explain
 failures; every exit joins admitted producers before propagating the primary.
@@ -1309,6 +1371,19 @@ from nested legacy parent-cut proof validation. Keep the original root-control
 counts and observe nested work separately. Content-only additions, including
 content after a real departure, must leave both counts unchanged; do not pin a
 particular nested count or hide nested work from total-work assertions.
+
+## Preview the relevant rules
+
+Run `make -s verify-plan VALIDATION_ARGS=--brief` for an initial JSON reading
+list. It deduplicates capability references, lists owners, blockers, selected
+counts and pending browser/native work. Use the full plan for exact selectors,
+invariants and escalation before execution. A brief cannot run checks.
+
+For a mixed verification plan, the PR timing, first-failure and feedback
+metadata tests run with the static phase before the heavy lease. They still
+use the Node inventory guard. Test-only selection retains them and cheap
+PR preparation never executes them. Compiler and platform fixtures remain
+with their existing execution owners.
 
 ## Structured development feedback
 
@@ -2052,6 +2127,76 @@ advances the test clock beyond the unchanged read budget to distinguish an
 ordinary timed-out read from a preparation hold followed by a fresh read.
 The production read deadlines and eight-second operation receipt bound remain
 unchanged.
+
+## Continue independent work during PR checks
+
+Use the host's PR subscription for each authorized open PR. Register it after
+pushing, bind the notification to the submitted full SHA and remove it on
+closure or handoff. Keep the subscription in the host, outside the application.
+An event wakes the coordinator. At a handoff or after a missed event, reconcile
+once with the same read-only command using an authenticated GitHub CLI:
+
+```bash
+node scripts/ci/timing-report.mjs OWNER/REPO HEAD_SHA --pr NUMBER
+```
+
+For multiple tasks, the same event handler can call
+`node scripts/ci/timing-report.mjs OWNER/REPO --queue tmp/tasks.json`.
+The coordinator is the sole writer of this ignored input. Use literal
+repository paths without trailing slashes. Include shared interfaces as
+reserved paths. The following example has no active PRs.
+
+```json
+{
+  "mainBlocked": false,
+  "active": [],
+  "tasks": [
+    { "id": "sidebar", "paths": ["frontend/src/features/chat"], "state": "ready", "dependsOn": [] }
+  ]
+}
+```
+
+After publishing, move the task to `active` with its `id`, `paths`, PR
+`number`, full `sha` and consecutive `corrections` count. Register its host
+watch. On wake, refresh the queue and check the named PR before editing.
+A main regression takes precedence. A failed PR routes back to its own
+number and revision. Otherwise select the first ready task with disjoint
+paths and no unresolved dependencies. Record `working` before starting it
+and remove dependency IDs only after verifying their completion. Refresh
+closed or replaced entries before admission. The report does not execute
+queue contents, grant authorization or launch an agent on its own.
+
+The JSON action guides the next task. Discard stale notifications. Refresh a
+changed attempt on the next event. Missing data, cancellation and API failures
+need inspection before proceeding. While awaiting evidence, continue independent
+work. On `diagnose`, open the indicated job and step on that attempt, verify
+the cause and reproduce on the originating branch. Areas describe failed steps,
+not root causes or retry permissions. Only the [CI owner](ci-maintenance.md)
+can authorize automatic recovery. Repair the original PR in one coherent push.
+After two unsuccessful corrections to the same failure, isolate it with a
+focused regression before another push. A main regression takes priority.
+
+Start with two PRs under observation and one independent implementation.
+Use [module ownership](architecture/module-boundaries.md) to exclude tasks
+sharing a writer or depending on an unmerged change. Use this brief in the
+task description, keeping working notes under ignored `tmp/`:
+
+```yaml
+goal: observable behavior and affected consumers
+depends_on: prerequisites and baseline revision
+owner: authoritative module and allowed paths
+shared: interfaces and integration owner
+exclude: forbidden paths and side effects
+acceptance: success, failure and recovery assertions
+verify: focused commands and outstanding platform evidence
+stop: completion, ownership conflict or missing external authority
+```
+
+Report known runner minutes and the earliest observed failing step or job
+offset from its own attempt start. Unknown timing remains null. These offsets
+cannot measure human response time. A report can race a new push or rerun.
+Even `review-required-checks` requires current branch protection, reviews and
+required checks before merge. No command here dispatches, retries or merges.
 
 ## Measure feedback before tuning capacity
 

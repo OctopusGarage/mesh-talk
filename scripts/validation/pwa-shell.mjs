@@ -1,3 +1,4 @@
+import { checkRuntime } from "../evals/pwa-runtime.mjs";
 import { capturePhone } from "./pwa-capture.mjs";
 import assert from "node:assert/strict";
 
@@ -231,17 +232,21 @@ export async function verifyShell(browser, options, origin, useWebKit) {
         localStorage.setItem("mesh-talk.large-text", "1");
         return getComputedStyle(document.documentElement).fontSize;
       });
-      await page.locator("#public-link summary").click();
-      await page.locator("#share-home").click();
-      assert.equal(await page.evaluate(() => window.shared), home);
-      assert.equal(await page.locator("#share-feedback").textContent(), "");
-      await page.locator("#copy-home").click();
-      assert.equal(
-        await page
-          .locator("#public-address")
-          .evaluate((el) => el.value.slice(el.selectionStart, el.selectionEnd)),
-        home,
-      );
+      const verifySharing = async () => {
+        await page.locator("#public-link summary").click();
+        await page.locator("#share-home").click();
+        assert.equal(await page.evaluate(() => window.shared), home);
+        assert.equal(await page.locator("#share-feedback").textContent(), "");
+        await page.locator("#copy-home").click();
+        assert.equal(
+          await page
+            .locator("#public-address")
+            .evaluate((el) => el.value.slice(el.selectionStart, el.selectionEnd)),
+          home,
+        );
+      };
+      if (standalone) await checkRuntime("MT-PWA-026", "browser_runtime", verifySharing);
+      else await verifySharing();
       if (standalone) await capturePhone(page, "public-sharing");
       assert.ok(
         await page.locator("#install-qr").isHidden(),
@@ -325,18 +330,22 @@ export async function verifyShell(browser, options, origin, useWebKit) {
       );
       await page.addStyleTag({ content: ":root { font-size:120% }" });
       await page.setViewportSize({ width: 667, height: 320 });
-      await page.locator("#manual summary").click();
-      const input = page.locator("#invitation");
-      await input.fill("one two");
-      await input.evaluate((el) => el.setSelectionRange(4, 7));
-      await page.keyboard.insertText("three");
-      assert.equal(await input.inputValue(), "one three");
-      await page.locator("#pair button").scrollIntoViewIfNeeded();
-      assert.ok(
-        await page.evaluate(
-          () => document.documentElement.scrollWidth <= innerWidth,
-        ),
-      );
+      const verifySelection = async () => {
+        await page.locator("#manual summary").click();
+        const input = page.locator("#invitation");
+        await input.fill("one two");
+        await input.evaluate((el) => el.setSelectionRange(4, 7));
+        await page.keyboard.insertText("three");
+        assert.equal(await input.inputValue(), "one three");
+        await page.locator("#pair button").scrollIntoViewIfNeeded();
+        assert.ok(
+          await page.evaluate(
+            () => document.documentElement.scrollWidth <= innerWidth,
+          ),
+        );
+      };
+      if (standalone) await checkRuntime("MT-PWA-025", "browser_runtime", verifySelection);
+      else await verifySelection();
       if (standalone) await capturePhone(page, "large-landscape");
       await page.setViewportSize({ width: 390, height: 844 });
       await page.reload();

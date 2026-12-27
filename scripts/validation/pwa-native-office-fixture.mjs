@@ -1,3 +1,4 @@
+import { checkRuntime } from "../evals/pwa-runtime.mjs";
 import { capturePhone } from "./pwa-capture.mjs";
 import assert from "node:assert/strict";
 import { spawn, execFile } from "node:child_process";
@@ -1131,10 +1132,12 @@ export async function verifyNativeOffice({
       });
     }
     await page.locator("#settings").click();
-    await page
-      .locator("#nodes li.current")
-      .getByText("Same-account PC · Loopback")
-      .waitFor();
+    await checkRuntime("MT-PWA-021", "browser_runtime", async () => {
+      await page
+        .locator("#nodes li.current")
+        .getByText("Same-account PC · Loopback")
+        .waitFor();
+    });
     console.log(
       "Passed automatic second-office failover after reload and authenticated PC return.",
     );
