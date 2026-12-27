@@ -177,13 +177,14 @@ The [internal ARM64 APK](architecture/android-client-design.md#build-the-rust-li
 supports independent LAN chat, local user switching, native device linking,
 [changing a device’s account](architecture/android-client-design.md#change-the-account-of-one-local-user),
 [device sync controls](architecture/android-client-design.md#manage-linked-devices),
-[two-step verification](architecture/android-client-design.md#manage-two-step-verification)
+[two-step verification](architecture/android-client-design.md#manage-two-step-verification),
+[local biometric sign-in](architecture/android-client-design.md#unlock-with-biometrics-on-one-phone)
 and [profile, language and theme editing](architecture/android-client-design.md#edit-a-profile-and-choose-appearance).
 The [Android design](architecture/android-client-design.md#product-boundary)
 targets desktop feature parity with native mobile interactions.
 
-1. **One account across native devices.** Complete device unlock and loss
-   recovery. Qualify upgrades, authenticator setup, profile and preference
+1. **One account across native devices.** Qualify [device loss recovery](architecture/android-client-design.md#device-loss).
+   Qualify biometric sign-in on hardware, upgrades, authenticator setup, profile and preference
    sync, account replacement, linking in both directions,
    per-device progress, category-specific catch-up and Message Yourself.
    Prove [independent operation and catch-up](requirements/android-client-readiness.md#native-account-acceptance)

@@ -27,7 +27,9 @@ pub use devices::{AccessProblem, DeviceOverview, DeviceProgress, SyncOption, Syn
 pub use edit_profile::MyProfile;
 pub use enrollment::{LinkSource, MobileEnrollment};
 use login::LocalLogin;
-pub use login::security::{AuthenticatorSetup, MobileSecurity, SecurityStatus};
+pub use login::security::{
+    AuthenticatorSetup, DeviceUnlockBinding, MobileSecurity, SecurityStatus,
+};
 use mesh_talk_core::transport::net::DEFAULT_DISCOVERY_PORT;
 use profile::State;
 use profiles::PhoneStore;
@@ -116,6 +118,44 @@ impl MobileSession {
         }))
     }
 
+    fn sign_in_bound(
+        root: String,
+        login_name: String,
+        password: String,
+        proof: Option<String>,
+        expected: Option<DeviceUnlockBinding>,
+    ) -> Result<Arc<Self>> {
+        let proof = proof.map(Zeroizing::new);
+        Self::start(root, password, |root, password| {
+            let (profile, hint) = PhoneStore::named(&root, &login_name)?;
+            if expected
+                .as_ref()
+                .is_some_and(|key| key.account_id != hint.account_id)
+            {
+                return Err(MobileError::Conflict);
+            }
+            let path = profile.directory.join("login");
+            let (login, storage) = LocalLogin::authenticate(&path, &login_name, &password)?;
+            let mut state = State::resume(profile, storage, Some(login))?;
+            if state.node.account_id() != hint.account_id {
+                return Err(MobileError::Profile);
+            }
+            if state.apply_login()? {
+                // A newer signed revision may have been persisted just before
+                // process death. The old password must not open the new login.
+                LocalLogin::authenticate(&path, &login_name, &password)?;
+            }
+            // Reject stale slots before consuming a one-time proof.
+            if let Some(key) = expected
+                && key != DeviceUnlockBinding::current(&state)?
+            {
+                return Err(MobileError::Conflict);
+            }
+            state.verify_factor(proof.as_ref().map(|value| value.as_str()))?;
+            Ok(state)
+        })
+    }
+
     // No callback needs this gate. Reject concurrent calls, including re-entry
     // from a foreign listener, instead of waiting behind a network operation.
     fn access<T>(&self, f: impl FnOnce(&mut State, &Runtime) -> Result<T>) -> Result<T> {
@@ -153,23 +193,18 @@ impl MobileSession {
         password: String,
         proof: Option<String>,
     ) -> Result<Arc<Self>> {
-        let proof = proof.map(Zeroizing::new);
-        Self::start(root, password, |root, password| {
-            let (profile, hint) = PhoneStore::named(&root, &login_name)?;
-            let path = profile.directory.join("login");
-            let (login, storage) = LocalLogin::authenticate(&path, &login_name, &password)?;
-            let mut state = State::resume(profile, storage, Some(login))?;
-            if state.node.account_id() != hint.account_id {
-                return Err(MobileError::Profile);
-            }
-            if state.apply_login()? {
-                // A newer signed revision may have been persisted just before
-                // process death. The old password must not open the new login.
-                LocalLogin::authenticate(&path, &login_name, &password)?;
-            }
-            state.verify_factor(proof.as_ref().map(|value| value.as_str()))?;
-            Ok(state)
-        })
+        Self::sign_in_bound(root, login_name, password, proof, None)
+    }
+
+    #[uniffi::constructor]
+    pub fn sign_in_on_device(
+        root: String,
+        login_name: String,
+        password: String,
+        proof: Option<String>,
+        expected: DeviceUnlockBinding,
+    ) -> Result<Arc<Self>> {
+        Self::sign_in_bound(root, login_name, password, proof, Some(expected))
     }
 
     pub fn start_linking(&self, login_name: String, password: String) -> Result<String> {

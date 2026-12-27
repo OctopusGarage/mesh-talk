@@ -31,6 +31,8 @@ internal data class PhoneState(
     val lockGeneration: Long = 0L,
     val entry: AccountEntry? = null,
     val entryUnavailable: Boolean = false,
+    val deviceUnlock: Boolean = false,
+    val rekeyed: Boolean = false,
     val unlocking: Boolean = false,
     val suggestedLogin: String? = null,
     val secondFactor: Boolean = false,
@@ -84,8 +86,11 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
         session?.takeIf { ui.peer?.accountId == account }
     }
     val profile = ProfileController(app, viewModelScope, io, { session }, { ui.me }) { refreshes.trySend(it) }
-    val security = SecurityController(app, viewModelScope, io, { session }, { ui.me }) { refreshes.trySend(it) }
-    val switching = AccountSwitchController(viewModelScope, io, { session }, { ui.me?.accountId }, ::finishSession)
+    val security = SecurityController(app, viewModelScope, io, { session }, { ui.me },
+        { reason -> finishSession(null, reason, rekeyed = reason == null) }) { refreshes.trySend(it) }
+    val switching = AccountSwitchController(viewModelScope, io, { session }, { ui.me?.accountId }) {
+        alias, reason -> finishSession(alias, reason)
+    }
     val linking = LinkingController(app, viewModelScope, io, { session }, { refreshes.trySend(it) }) { alias ->
         val ticket = ++generation
         ui = PhoneState(lockGeneration = ticket)
@@ -182,6 +187,8 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
             lockGeneration = ticket,
             entry = options?.let { AccountEntry(it.named, it.legacy) },
             entryUnavailable = options == null,
+            deviceUnlock = options?.named == true && android.os.Build.VERSION.SDK_INT >= 30 &&
+                DeviceCredential.configured(root),
         )
     }
 
@@ -198,7 +205,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     fun selectForm(form: AccountForm) {
         val entry = ui.entry ?: return
         if (session != null || ui.unlocking || linking.joinView != null) return
-        ui = PhoneState(lockGeneration = ++generation, entry = entry.select(form))
+        ui = PhoneState(lockGeneration = ++generation, entry = entry.select(form), deviceUnlock = ui.deviceUnlock)
     }
 
     // Never retain a presence indicator from a retired network while Rust
@@ -219,7 +226,17 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
             else message)
     }
 
-    fun unlock(name: String?, alias: String?, password: String, proof: String?) {
+    fun unlock(name: String?, alias: String?, password: String, proof: String?) =
+        signIn(name, alias, password, proof, null)
+
+    fun unlockOnDevice(ticket: Long, alias: String, proof: String?, credential: DevicePassword) {
+        if (ui.lockGeneration != ticket || ui.entry?.form != AccountForm.SignIn || !ui.deviceUnlock) return
+        signIn(null, alias, credential.password, proof, credential.binding)
+    }
+
+    private fun signIn(
+        name: String?, alias: String?, password: String, proof: String?, binding: DeviceUnlockBinding?,
+    ) {
         val entry = ui.entry ?: return
         if (session != null || ui.unlocking || linking.joinView != null) return
         if ((entry.form == AccountForm.Create) != (name != null) ||
@@ -232,6 +249,9 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
                 val me = withContext(io + NonCancellable) {
                     when {
                         name != null -> MobileSession.register(root.absolutePath, checkNotNull(alias), password, name)
+                        binding != null -> MobileSession.signInOnDevice(
+                            root.absolutePath, checkNotNull(alias), password, proof, binding,
+                        )
                         alias != null -> MobileSession.signIn(root.absolutePath, alias, password, proof)
                         else -> MobileSession.open(root.absolutePath, password, null)
                     }.also { opened = it }.identity()
@@ -252,10 +272,12 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
                         if (it.named == entry.named && it.legacy == entry.legacy) entry else it
                     },
                     entryUnavailable = profile.entryUnavailable,
+                    deviceUnlock = profile.deviceUnlock,
                     unlocking = false,
                     secondFactor = error is MobileException.SecondFactor,
                     problem = when {
                         error is MobileException.SecondFactor -> R.string.error_factor
+                        binding != null -> R.string.biometric_unavailable
                         error is MobileException.AccountExists -> R.string.error_existing
                         name != null -> R.string.error_create
                         else -> R.string.error_unlock
@@ -692,7 +714,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
 
     fun lock() = finishSession(null, null)
 
-    private fun finishSession(alias: String?, reason: Int?) {
+    private fun finishSession(alias: String?, reason: Int?, rekeyed: Boolean = false) {
         if (ui.entry == null && session == null) return
         val ticket = ++generation
         ++screen
@@ -724,6 +746,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
             val profile = signedOut(ticket)
             if (ticket == generation) ui = profile.copy(
                 suggestedLogin = alias,
+                rekeyed = rekeyed,
                 problem = if (success) reason else R.string.error_finish,
             )
         }

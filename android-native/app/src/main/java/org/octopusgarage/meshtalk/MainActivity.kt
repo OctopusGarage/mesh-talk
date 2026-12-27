@@ -111,7 +111,8 @@ class MainActivity : ComponentActivity() {
                                     JoinAccount(join, phone.linking, ::scanForDevices)
                                 } else if (identity == null) {
                                     key(state.lockGeneration, state.entry?.form) {
-                                        Welcome(state, phone::unlock, ::scanForDevices, phone::selectForm, phone::retryAccounts)
+                                        Welcome(state, phone::unlock, phone::unlockOnDevice,
+                                            ::scanForDevices, phone::selectForm, phone::retryAccounts)
                                     }
                                 } else if (switching != null) {
                                     SwitchDevice(identity, switching, phone.switching)
@@ -120,7 +121,11 @@ class MainActivity : ComponentActivity() {
                                 } else if (profile != null) {
                                     EditProfile(profile, phone.profile, ::choosePhoto)
                                 } else if (security != null) {
-                                    AccountSecurityScreen(security, phone.security) {
+                                    AccountSecurityScreen(security, phone.security,
+                                        offline = state.network == NetworkState.Off ||
+                                            state.network == NetworkState.Denied || state.network == NetworkState.Failed,
+                                        disconnect = { phone.stopDiscovery(); phone.security.open() },
+                                    ) {
                                         recoveryFile.launch("Mesh-Talk-recovery.txt")
                                     }
                                 } else {

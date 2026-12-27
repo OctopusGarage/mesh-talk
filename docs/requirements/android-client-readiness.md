@@ -17,7 +17,9 @@ applies only to the paired PWA. All Android release gates remain open.
   device activity, offline sign-in, signed profile edits, appearance
   reconciliation, private notes and draft conflicts. Include
   `tests::linking::personal::` for two live participants with separate stores.
-  Include `tests::security::` for the editor lifetime and recovery. Run the
+  Include `tests::security::` for the editor lifetime and recovery.
+  `device_unlock_rechecks_the_local_login_and_never_replaces_a_second_factor`
+  must reject a stale binding without spending a valid recovery code. Run the
   desktop `device_enrollment::tests::`, `account_security::tests::` and
   `shared_account_login::tests::` filters against the shared workflow.
   The loopback test supplies signed peer announcements directly and relaxes
@@ -61,8 +63,12 @@ applies only to the paired PWA. All Android release gates remain open.
   renames its recovery controls. Open **Lost a device?** before accepting
   an invitation, before creating a linking code and during account change.
   Closing the explanation must leave the account, selection and sync choices
-  unchanged. Exercise the actual re-key on a trusted desktop with a disposable
-  account until the phone can perform it.
+  unchanged. Exercise the actual re-key on a trusted desktop and a trusted
+  phone with disposable accounts. Run `AccountRekeyTest`,
+  `interrupted_rekey_follows_the_keystore_and_never_admits_the_old_device_slot`,
+  `local_rekey_requires_the_right_editor_and_current_factor_then_retires_the_old_account`,
+  `participant_rekey_reopens_same_device_with_exact_next_account` and
+  `security_rekey_does_not_publish_linking_account_continuity`.
 - Run `./android-native/gradlew -p android-native :app:testDebugUnitTest` for
   login form transitions, account and authorizing device confirmation, UTF-8
   limits, retries, edits, paging, disappearing anchors, changing reply targets
@@ -75,6 +81,9 @@ applies only to the paired PWA. All Android release gates remain open.
   profile and appearance persistence and invalid credentials. The authenticator
   fixture derives a code from the displayed manual key and checks enrollment,
   lock, sign-in, recovery-code use, disable and another offline sign-in.
+  `DeviceCredentialTest` covers foreign slots, damaged or oversized envelopes
+  and interrupted publication. `NativeProfileTest` exercises bound sign-in
+  through the packaged native library. Neither proves a real sensor works.
   The binding test uses its own temporary directory under app-private storage.
 - Follow the [APK build and install steps](../architecture/android-client-design.md#build-the-rust-library-into-the-apk)
   for UI and network checks. Preserve the signed candidate and record build
@@ -152,6 +161,8 @@ test identities. Run both native hosts against the same account rules.
 | Link with history off and a second factor enabled. Change the shared credentials on the source and let access sync complete. | Enforce the current credentials and policy on both hosts. Old credentials fail after adoption. History stays off. Saved-login consent and storage keys remain local. |
 | Change each [sync category](../architecture/android-client-design.md#what-follows-the-account) independently. Reconnect after a change during a page read. | Respect both devices' selections. Keep explicit opt-outs after restart. Resume missed eligible pages without overwriting profile, remarks or theme with blank defaults. |
 | Add a login name to an old password-only profile without networking. Cancel during preparation and try a duplicate name. | Only a confirmed, verified envelope replaces password-only unlock. Keep the same account, device and messages. Never create a linking code. |
+| On a phone with strong biometrics, opt in for one user, then cancel, rotate, lock, restart offline and try a second user. Test with two-step verification on. | Each use needs a new system prompt. Lock or cancellation grants no access. Always require a fresh second factor. Never offer the stored name or transfer consent between users or devices. |
+| Add a fingerprint, change the signed login, interrupt a write and remove biometric sign-in. Repeat on an older or unsupported device. | Fail closed on an invalid key or stale binding. Password login and the encrypted profile remain available. Disable and enroll again without changing other users. Check that no credential appears in logs, preferences or backups. |
 | Use a separate authenticator and a real document provider. Cancel the picker, switch users, deny the write and lock during setup. Try an expired code and a second attempt. | Never write an unrequested file. Only the selected file may contain the recovery codes. The manual key and codes disappear on exit. A canceled editor cannot activate a policy. |
 | Enable on the first device. Leave history off on the second. Sign in with a recovery code there, then disable and reconnect. Interrupt a local change before publication. | Reconcile policy independently of history. A used code stays spent on that device. Retrying publication requires reauthentication and preserves newer signed credentials. No secret in status or logs. |
 | Edit nickname, multiline bio and photo offline. Change the signed record on the other device with an editor still open. Test both orderings and reopen after a save. | Save all fields together. Show a reload action on conflict. Preserve the winning revision, login and private device label. Check public propagation to a separate contact. |
@@ -163,6 +174,7 @@ test identities. Run both native hosts against the same account rules.
 | Interrupt a send, restart both devices and retry inside and outside the request retention window. Read the reply on the other device. | Resolve the original request or require review if an expired request remains unresolved. Synchronize private read state separately from recipient confirmation. |
 | Upgrade a populated single-profile APK with the same signer and package ID. Interrupt migration, then reopen and retry. | Preserve the account and device IDs, nickname, history, drafts and pending work. A missing login name requires an explicit choice. No automatic linking or data reset. |
 | Review the [lost-device flow](../architecture/android-client-design.md#device-loss) with disposable accounts. Hide a device, then exercise re-keying on a trusted device. | Explain shared authority before pairing. Hiding a row leaves the device linked. Re-keying changes account identity, requires relinking and leaves previous copies on the lost device. |
+| Disconnect Nearby, cancel a replacement and then complete one with two-step verification. Interrupt on both sides of the keystore write and reopen offline. | Keep the original login before replacement. Once committed, require the new password and a fresh factor. Preserve device ID and sync choices. Reject the old biometric slot. Verify no old login can open the new account and no automatic linking proof is sent. |
 
 ## Port checklist
 

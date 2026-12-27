@@ -13,6 +13,14 @@
         "guide": "docs/architecture/android-client-design.md",
         "invariants": [
           {
+            "name": "Re-key only the selected offline account with fresh credentials. Recover the login from the durable keystore and preserve local device and factor state.",
+            "reference": "docs/architecture/android-client-design.md#device-loss"
+          },
+          {
+            "name": "Require explicit local biometric consent. Recheck the account, device and signed revision during password sign-in before consuming a second factor.",
+            "reference": "docs/architecture/android-client-design.md#unlock-with-biometrics-on-one-phone"
+          },
+          {
             "name": "Explain retained access on a lost device before linking and identify the actual trusted-desktop recovery command in the selected language.",
             "reference": "docs/architecture/android-client-design.md#device-loss"
           },

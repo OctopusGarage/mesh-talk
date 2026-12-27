@@ -14,7 +14,8 @@ issue a code, manage five sync categories, review each linked device,
 and send text to Message Yourself. Use [Account security](#manage-two-step-verification)
 to enable or disable an authenticator. An existing local user can also
 [link this phone to another account](#change-the-account-of-one-local-user).
-Lost-device recovery remains outside this build.
+After [device loss](#device-loss), replace the account on a trusted
+phone. The lost device retains the old account and any local copies.
 [Native account acceptance](../requirements/android-client-readiness.md#native-account-acceptance)
 is required for the first user-facing Android release.
 
@@ -461,8 +462,31 @@ Only the browser flow uses the [separately revocable phone grant](../decisions.m
 Open **Lost a device?** before joining, authorizing or changing a linked
 account. The phone explains the consequences and points to **Your devices**
 and **Re-key** on a trusted computer in the selected language. Opening the
-explanation changes no credentials. Running the re-key operation directly
-on Android still requires a recoverable sign-in transition on the phone.
+explanation changes no credentials. On a trusted phone open **Account
+security** and choose **Replace account after device loss**. A password-only
+profile must first add a login name.
+
+Disconnect Nearby, check the account ID, supply the current password and
+any required second factor, and confirm a different password twice. The
+security editor can cancel until the replacement intent is admitted. The
+[same Core operation as desktop](../../crates/mesh-talk-core/src/node/account_transition_adoption.rs)
+generates the new account. Never sign a continuity proof from a compromised
+identity. Sign out, then sign in with the original login name and new
+password. Verify the new ID with contacts and link trusted devices again.
+The device ID, local sync choices, display name, authenticator policy and
+spent recovery codes stay on this phone. Replace the authenticator after
+sign-in if it was on the lost device. Old biometric bindings cannot open the
+replacement account.
+
+The [mobile adapter](../../crates/mesh-talk-mobile-ffi/src/adoption/rekey.rs)
+owns one encrypted, device-bound replacement intent under the profile
+lease. It holds the target ID, previous ID, login name, replacement password,
+display name and sync choices while the keystore and login envelope change.
+On interruption try the previous login once. If the previous key remains,
+discard the intent. If the new key won, finish the login install and verify
+its storage credential before removing the intent. Then use the new password.
+Reject mismatched devices, unrelated account keys and conflicting adoption
+intents. No background retry, second participant or network traffic is needed.
 
 ### Preserve existing Android profiles
 
@@ -493,7 +517,7 @@ reopen. Lock retires the participant and its writer before releasing it.
 At startup, the phone checks which sign-in methods are available. On explicit
 sign-in, Rust matches the login name against public envelope metadata and
 authenticates only the selected profile. The signed-out UI receives no user
-list. No second index or last-user credential is stored. Reject a duplicate
+list. Do not keep a second profile index or select a last-used account. Reject a duplicate
 account, a login name already in use or a name reserved by an existing
 storage owner. A new login name never moves the profile. If another profile
 is unreadable, allow a healthy user to sign in. Block additions and renames
@@ -521,6 +545,39 @@ On [Keystore](https://developer.android.com/privacy-and-security/keystore)
 invalidation, preserve the encrypted files, block protected work and explain
 the available recovery choices. Never save the login password in preferences
 or import a live PWA session.
+
+### Unlock with biometrics on one phone
+
+Offer this option in **Account security** for a named login on Android 11
+or later with an enrolled strong biometric. Require a fresh password and
+explain that anyone whose strong biometric is enrolled on the phone could
+use this shortcut. Leave password login available. Never start a biometric
+prompt automatically or show a list of saved names.
+
+The [Android host](../../android-native/app/src/main/java/org/octopusgarage/meshtalk/DeviceUnlock.kt)
+uses a distinct [Keystore key](https://developer.android.com/privacy-and-security/keystore)
+per login name. Require a [strong biometric prompt](https://developer.android.com/identity/sign-in/biometric-auth)
+for each encryption or decryption. Invalidate the key on enrollment changes.
+Bind the login slot as authenticated data. Keep the password, account ID,
+device ID and applied signed login revision together in a single AES-GCM
+envelope under `noBackupFilesDir/device-unlock/`. Only ciphertext, a format
+version and the fresh IV go to disk. Keep second factors out of the envelope.
+The hashed slot is a filename, not a secret. Do not replicate keys or consent.
+
+An explicit tap after entering the login name authorizes one operation.
+[Rust](../../crates/mesh-talk-mobile-ffi/src/login/security.rs) still requires
+the normal password login, resolves current signed changes and checks the
+binding before consuming any second factor. When verification is required,
+enter the code and authenticate again. Never retain a decrypted password
+between attempts. A mismatched binding cannot authorize the new user.
+
+Look for configured slots once while loading sign-in options off the UI
+thread. No timer or background unlock runs. Cap a selected file at 8 KiB.
+Cancel the prompt when its screen closes or the app locks. Publish with an
+atomic rename only while the same editor is active. Remove the key before
+deleting a disabled slot. After key invalidation, use password sign-in,
+remove the old slot and enable again. Deleting a slot leaves the encrypted
+profile, other accounts and linked devices intact.
 
 ## Interface between Kotlin and Rust
 

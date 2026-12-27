@@ -7,23 +7,34 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 
 @Composable
-internal fun AccountSecurityScreen(page: SecurityView, security: SecurityController, pick: () -> Unit) {
+internal fun AccountSecurityScreen(
+    page: SecurityView, security: SecurityController, offline: Boolean, disconnect: () -> Unit, pick: () -> Unit,
+) {
     // Never save secrets to the activity instance state or a navigation entry.
     var password by remember(page.identity.accountId, page.setup) { mutableStateOf("") }
     var alias by remember(page.identity.accountId) { mutableStateOf("") }
     var proof by remember(page.setup) { mutableStateOf("") }
     var saved by remember(page.setup) { mutableStateOf(false) }
     var confirmDisable by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val status = page.status
     val setup = page.setup
+    var replacing by remember(page.identity.accountId) { mutableStateOf(false) }
+    if (replacing || page.rekeying) {
+        AccountRekey(page, security, offline, disconnect) { replacing = false }
+        return
+    }
     AccountScreen(stringResource(R.string.security_title), security::close) {
         if (page.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         page.notice?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.primary) }
@@ -132,6 +143,31 @@ internal fun AccountSecurityScreen(page: SecurityView, security: SecurityControl
                 onClick = { security.begin(password); password = "" },
                 enabled = ready, modifier = Modifier.fillMaxWidth(),
             ) { Text(stringResource(R.string.security_begin)) }
+        }
+        page.biometricEnabled?.let { enabled ->
+            HorizontalDivider()
+            Text(stringResource(R.string.biometric_detail), style = MaterialTheme.typography.bodySmall)
+            OutlinedButton(
+                onClick = {
+                    val current = if (enabled) "" else password
+                    password = ""
+                    proof = ""
+                    scope.launch { security.changeDeviceUnlock(context, current) }
+                },
+                enabled = !page.busy && (enabled || ready), modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(stringResource(if (enabled) R.string.biometric_forget else R.string.biometric_enable))
+            }
+        }
+        if (status != null) {
+            HorizontalDivider()
+            TextButton(onClick = {
+                password = ""
+                proof = ""
+                replacing = true
+            }, enabled = !page.busy) {
+                Text(stringResource(R.string.rekey_title), color = MaterialTheme.colorScheme.error)
+            }
         }
     }
     if (confirmDisable && status?.enabled == true && !page.busy) {

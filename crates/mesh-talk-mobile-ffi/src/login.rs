@@ -79,15 +79,16 @@ impl LocalLogin {
         storage: &str,
         previous: &str,
         target: &str,
-        value: &AccountLogin,
+        alias: &str,
+        password: &str,
     ) -> Result<()> {
         auth.install_account_login_for_adoption_if(
             &self.owner,
             &self.identity_password,
             storage,
             target,
-            &value.login_name,
-            &value.password,
+            alias,
+            password,
             previous,
             |commit| commit(),
         )

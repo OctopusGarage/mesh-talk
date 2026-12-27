@@ -148,11 +148,12 @@ impl State {
     pub fn resume(
         selected: LocalProfile,
         password: Zeroizing<String>,
-        login: Option<LocalLogin>,
+        mut login: Option<LocalLogin>,
     ) -> Result<Self> {
         let dir = &selected.directory;
         let roster = Arc::new(Mutex::new(Roster::default()));
         let node = open_store(dir, &password, roster.clone(), false)?;
+        super::adoption::recover_rekey(&selected, &node, &password, &mut login)?;
         if login.is_none()
             && node.account_access_snapshot().is_some()
             && !super::adoption::pending(dir)?

@@ -13,6 +13,37 @@ import uniffi.mesh_talk_mobile.SyncOption
 import uniffi.mesh_talk_mobile.localProfiles
 
 class NativeProfileTest {
+    @Test fun offlineReplacementRetiresTheSessionAndRejectsTheOldBiometricBinding() {
+        val base = InstrumentationRegistry.getInstrumentation().targetContext.noBackupFilesDir
+        val root = Files.createTempDirectory(base.toPath(), "replace-").toFile()
+        val current = UUID.randomUUID().toString()
+        val next = UUID.randomUUID().toString()
+        val alias = "traveller"
+        try {
+            val (old, target) = MobileSession.register(root.absolutePath, alias, current, "Traveller").use { phone ->
+                val account = phone.identity().accountId
+                phone.securityEditor(account).use { flow ->
+                    val before = phone.verifyDeviceUnlock(flow, current)
+                    val changed = phone.rekeyAccount(flow, account, current, next, null)
+                    assertNotEquals(account, changed)
+                    assertThrows(MobileException.Locked::class.java) { phone.identity() }
+                    before to changed
+                }
+            }
+            assertThrows(MobileException.Conflict::class.java) {
+                MobileSession.signInOnDevice(root.absolutePath, alias, next, null, old).close()
+            }
+            MobileSession.signIn(root.absolutePath, alias, next, null).use { phone ->
+                assertEquals(old.deviceId, phone.identity().deviceId)
+                assertEquals(target, phone.identity().accountId)
+                assertTrue(phone.deviceOverview().siblings.isEmpty())
+                phone.lock()
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun offlinePagesResolveTheOriginalMessageWithoutReplacingTheDraft() {
         val base = InstrumentationRegistry.getInstrumentation().targetContext.noBackupFilesDir
         val root = Files.createTempDirectory(base.toPath(), "history-").toFile()
@@ -269,9 +300,21 @@ class NativeProfileTest {
             assertThrows(MobileException.Profile::class.java) {
                 MobileSession.signIn(root.absolutePath, "wrong", password, null).close()
             }
-            MobileSession.signIn(root.absolutePath, alias, password, null).use { phone ->
+            val binding = MobileSession.signIn(root.absolutePath, alias, password, null).use { phone ->
                 assertEquals(original, phone.identity())
                 assertFalse(phone.identity().connected)
+                val checked = phone.securityEditor(original.accountId).use { editor ->
+                    phone.verifyDeviceUnlock(editor, password)
+                }
+                phone.lock()
+                checked
+            }
+            assertThrows(MobileException.Conflict::class.java) {
+                MobileSession.signInOnDevice(root.absolutePath, alias, password, null,
+                    binding.copy(deviceId = "another-device")).close()
+            }
+            MobileSession.signInOnDevice(root.absolutePath, alias, password, null, binding).use { phone ->
+                assertEquals(original, phone.identity())
                 phone.lock()
             }
         } finally {

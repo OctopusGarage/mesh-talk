@@ -29,4 +29,19 @@
     <string name="recovery_write">Guardar códigos en el archivo elegido</string>
     <string name="recovery_exported">Códigos guardados. Comprueba el archivo antes de continuar.</string>
     <string name="recovery_failed">No se pudo guardar el archivo. Guarda una copia privada de los códigos antes de continuar.</string>
+    <string name="biometric_unlock">Iniciar sesión con biometría</string>
+    <string name="biometric_enable">Activar el acceso biométrico en este teléfono</string>
+    <string name="biometric_forget">Quitar el acceso biométrico de este teléfono</string>
+    <string name="biometric_detail">Escribe arriba tu contraseña para guardarla cifrada en este teléfono. Cualquier persona con biometría fuerte registrada puede usarla. La verificación en dos pasos sigue vigente.</string>
+    <string name="biometric_unavailable">El acceso biométrico no está disponible. Usa tu contraseña y revisa la seguridad de la cuenta.</string>
+    <string name="biometric_change_failed">No se pudo cambiar el acceso biométrico. Revisa la seguridad del teléfono.</string>
+    <string name="rekey_title">Reemplazar la cuenta tras perder un dispositivo</string>
+    <string name="rekey_detail">Este teléfono tendrá un nuevo ID de cuenta. Confirma tu identidad con las personas con las que hablas y vuelve a vincular los dispositivos de confianza. Se mantienen tu nombre de usuario y la verificación en dos pasos. Si perdiste el autenticador, cámbialo al iniciar sesión.</string>
+    <string name="rekey_offline">Desconecta los dispositivos cercanos antes de cambiar de cuenta.</string>
+    <string name="rekey_password">Contraseña nueva, distinta de la actual</string>
+    <string name="rekey_confirm">Entiendo que este teléfono dejará la cuenta anterior de forma permanente.</string>
+    <string name="rekey_submit">Reemplazar cuenta y cerrar sesión</string>
+    <string name="rekey_done">Cuenta creada. Usa el mismo nombre de usuario y la contraseña nueva.</string>
+    <string name="rekey_recovery">No se pudo confirmar el cambio. Prueba una vez con la contraseña anterior y luego con la nueva. Comprueba el ID antes de volver a conectarte.</string>
+    <string name="rekey_location">En un teléfono de confianza, abre %1$s → %2$s.</string>
 </resources>

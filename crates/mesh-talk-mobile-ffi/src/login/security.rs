@@ -15,6 +15,25 @@ use std::{
 };
 use zeroize::Zeroizing;
 
+/// Public binding inside the OS-sealed local credential. This is a constraint
+/// on normal login and never authorizes access by itself.
+#[derive(Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DeviceUnlockBinding {
+    pub account_id: String,
+    pub device_id: String,
+    pub revision: u64,
+}
+
+impl DeviceUnlockBinding {
+    pub(crate) fn current(state: &State) -> Result<Self> {
+        Ok(Self {
+            account_id: state.node.account_id(),
+            device_id: state.node.user_id(),
+            revision: state.login.as_ref().ok_or(MobileError::Profile)?.revision,
+        })
+    }
+}
+
 #[derive(uniffi::Record)]
 pub struct SecurityStatus {
     pub enabled: bool,
@@ -79,14 +98,14 @@ impl MobileSecurity {
         Ok(login)
     }
 
-    fn admit(&self, state: &State) -> std::result::Result<(), IdentityError> {
+    pub(crate) fn admit(&self, state: &State) -> std::result::Result<(), IdentityError> {
         if self.check(state).is_err() || self.closed.swap(true, Ordering::AcqRel) {
             return Err(IdentityError::EnrollmentExpired);
         }
         Ok(())
     }
 
-    fn verify(&self, state: &State, password: &str) -> Result<()> {
+    pub(crate) fn verify(&self, state: &State, password: &str) -> Result<()> {
         self.check(state)?.verify_password(
             &state.profile.directory.join("login"),
             password,
@@ -252,6 +271,18 @@ impl State {
 
 #[uniffi::export]
 impl MobileSession {
+    pub fn verify_device_unlock(
+        &self,
+        editor: Arc<MobileSecurity>,
+        password: String,
+    ) -> Result<DeviceUnlockBinding> {
+        let password = Zeroizing::new(password);
+        self.access(|state, _| {
+            editor.verify(state, &password)?;
+            DeviceUnlockBinding::current(state)
+        })
+    }
+
     pub fn security_status(&self) -> Result<SecurityStatus> {
         self.access(|state, _| {
             state.apply_login()?;

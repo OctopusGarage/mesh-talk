@@ -29,4 +29,19 @@
     <string name="recovery_write">Save codes to the selected file</string>
     <string name="recovery_exported">Recovery codes saved. Verify the file before continuing.</string>
     <string name="recovery_failed">Couldn’t save the file. Keep a private copy of the codes before continuing.</string>
+    <string name="biometric_unlock">Sign in with biometrics</string>
+    <string name="biometric_enable">Enable biometric sign-in on this phone</string>
+    <string name="biometric_forget">Remove biometric sign-in from this phone</string>
+    <string name="biometric_detail">Enter your password above to save it encrypted on this phone. Anyone with an enrolled strong biometric can use it. Two-step verification still applies.</string>
+    <string name="biometric_unavailable">Biometric sign-in is unavailable. Use your password and check Account security.</string>
+    <string name="biometric_change_failed">Could not update biometric sign-in. Check the security settings on this phone.</string>
+    <string name="rekey_title">Replace account after device loss</string>
+    <string name="rekey_detail">This phone gets a new account ID. Verify it with your contacts and link your trusted devices again. Your login name and two-step verification stay the same. If the lost device had your authenticator, replace it after signing in.</string>
+    <string name="rekey_offline">Disconnect from nearby devices before replacing this account.</string>
+    <string name="rekey_password">New password, different from the current one</string>
+    <string name="rekey_confirm">I understand that this phone will leave the old account permanently.</string>
+    <string name="rekey_submit">Replace account and sign out</string>
+    <string name="rekey_done">New account ready. Sign in with the same login name and your new password.</string>
+    <string name="rekey_recovery">Could not confirm the change. Try your previous login once, then try the new password. Check your account ID before reconnecting.</string>
+    <string name="rekey_location">On a trusted phone, open %1$s → %2$s.</string>
 </resources>

@@ -29,4 +29,19 @@
     <string name="recovery_write">Salvar códigos no arquivo escolhido</string>
     <string name="recovery_exported">Códigos salvos. Confira o arquivo antes de continuar.</string>
     <string name="recovery_failed">Não foi possível salvar o arquivo. Guarde uma cópia privada dos códigos antes de continuar.</string>
+    <string name="biometric_unlock">Entrar com biometria</string>
+    <string name="biometric_enable">Ativar acesso biométrico neste celular</string>
+    <string name="biometric_forget">Remover acesso biométrico deste celular</string>
+    <string name="biometric_detail">Digite sua senha acima para salvá-la criptografada neste celular. Qualquer pessoa com biometria forte cadastrada pode usá-la. A verificação em duas etapas continua valendo.</string>
+    <string name="biometric_unavailable">O acesso biométrico está indisponível. Use sua senha e verifique a segurança da conta.</string>
+    <string name="biometric_change_failed">Não foi possível alterar o acesso biométrico. Verifique a segurança do celular.</string>
+    <string name="rekey_title">Substituir conta após perder um dispositivo</string>
+    <string name="rekey_detail">Este celular terá um novo ID de conta. Verifique sua identidade com seus contatos e vincule novamente os dispositivos confiáveis. Seu nome de usuário e a verificação em duas etapas serão mantidos. Se perdeu o autenticador, troque-o após entrar.</string>
+    <string name="rekey_offline">Desconecte os dispositivos próximos antes de substituir esta conta.</string>
+    <string name="rekey_password">Nova senha, diferente da anterior</string>
+    <string name="rekey_confirm">Entendo que este celular sairá definitivamente da conta anterior.</string>
+    <string name="rekey_submit">Substituir conta e sair</string>
+    <string name="rekey_done">Conta substituída. Use o mesmo nome de usuário e a nova senha.</string>
+    <string name="rekey_recovery">Não foi possível confirmar a alteração. Tente uma vez com a senha anterior e depois com a nova. Confira o ID da conta antes de reconectar.</string>
+    <string name="rekey_location">Em um celular confiável, abra %1$s → %2$s.</string>
 </resources>

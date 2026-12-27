@@ -97,6 +97,8 @@ internal fun DeviceLossHelp() {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(stringResource(R.string.lost_device_authority))
                 Text(stringResource(R.string.lost_device_steps))
+                Text(stringResource(R.string.rekey_location, stringResource(R.string.security_title),
+                    stringResource(R.string.rekey_title)))
             }
         },
         confirmButton = { TextButton(onClick = { open = false }) { Text(stringResource(R.string.close)) } },

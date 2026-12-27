@@ -2,7 +2,9 @@ package org.octopusgarage.meshtalk
 
 import android.app.Application
 import android.content.ContentResolver
+import android.content.Context
 import android.net.Uri
+import android.os.Build
 import androidx.compose.runtime.*
 import kotlinx.coroutines.*
 import uniffi.mesh_talk_mobile.*
@@ -14,6 +16,8 @@ internal data class SecurityView(
     val busy: Boolean = false,
     val destinationReady: Boolean = false,
     val exported: Boolean = false,
+    val biometricEnabled: Boolean? = null,
+    val rekeying: Boolean = false,
     val notice: Int? = null,
     val problem: Int? = null,
 ) {
@@ -32,6 +36,7 @@ internal class SecurityController(
     private val io: CoroutineDispatcher,
     private val session: () -> MobileSession?,
     private val identity: () -> PhoneIdentity?,
+    private val signOutAfterRekey: (Int?) -> Unit,
     private val refresh: (MobileSession) -> Unit,
 ) {
     var view by mutableStateOf<SecurityView?>(null, referentialEqualityPolicy())
@@ -39,6 +44,7 @@ internal class SecurityController(
     private var editor: MobileSecurity? = null
     private var expiration: Job? = null
     private var writing: Job? = null
+    private var deviceChange: Job? = null
     private var pending: RecoveryDestination? = null
     private var destination: Uri? = null
 
@@ -54,15 +60,16 @@ internal class SecurityController(
         scope.launch {
             var opened: MobileSecurity? = null
             try {
-                val (current, status) = withContext(io + NonCancellable) {
+                val (current, status, biometric) = withContext(io + NonCancellable) {
                     opened = owner.securityEditor(me.accountId)
                     val user = owner.identity()
-                    user to if (user.loginName == null) null else owner.securityStatus()
+                    Triple(user, user.loginName?.let { owner.securityStatus() }, deviceOption(user.loginName))
                 }
                 if (session() !== owner || view !== page) return@launch
                 editor = opened
                 opened = null
-                view = page.copy(identity = current, status = status, busy = false, notice = notice, problem = problem)
+                view = page.copy(identity = current, status = status, biometricEnabled = biometric,
+                    busy = false, notice = notice, problem = problem)
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 if (session() === owner && view === page) {
@@ -75,6 +82,101 @@ internal class SecurityController(
     }
 
     fun watchedEditor() = editor?.takeIf { view?.busy == false }
+
+    fun cancelRekey() {
+        if (view?.rekeying == true) signOutAfterRekey(R.string.rekey_recovery)
+    }
+
+    fun rekey(password: String, next: String, proof: String?) {
+        val page = view?.takeIf { !it.busy && !it.identity.connected && it.setup == null } ?: return
+        val alias = page.identity.loginName ?: return
+        val status = page.status ?: return
+        if (status.enabled && proof.isNullOrBlank()) return
+        val owner = session() ?: return
+        val flow = editor ?: return
+        val waiting = page.copy(busy = true, rekeying = true, notice = null, problem = null)
+        view = waiting
+        scope.launch(NonCancellable) {
+            try {
+                withContext(io) {
+                    owner.rekeyAccount(flow, page.identity.accountId, password, next, proof)
+                    // The binding already rejects the previous slot even if the
+                    // device key is unavailable while Android removes it.
+                    if (Build.VERSION.SDK_INT >= 30 && page.biometricEnabled == true) {
+                        try { DeviceUnlock.forget(app, alias) } catch (_: Exception) { }
+                    }
+                }
+                if (session() === owner && view === waiting) signOutAfterRekey(null)
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                if (session() !== owner || view !== waiting) return@launch
+                when (error) {
+                    is MobileException.SecondFactor -> view = page.copy(problem = R.string.error_factor)
+                    is MobileException.InvalidInput -> view = page.copy(problem = R.string.rekey_password)
+                    else -> signOutAfterRekey(R.string.rekey_recovery)
+                }
+            }
+        }
+    }
+
+    private fun deviceOption(alias: String?): Boolean? {
+        if (alias == null || Build.VERSION.SDK_INT < 30) return null
+        return try {
+            if (DeviceCredential.file(app.noBackupFilesDir, DeviceCredential.slot(alias)).exists()) true
+            else false.takeIf { DeviceUnlock.available(app) }
+        } catch (_: Exception) {
+            null // Unavailable biometrics must not disable account security.
+        }
+    }
+
+    // Called from the foreground composition. Rotation, lock and closing this
+    // editor all cancel a live prompt. Never hold the session lane while waiting.
+    suspend fun changeDeviceUnlock(context: Context, password: String) {
+        if (Build.VERSION.SDK_INT < 30) return
+        val page = view?.takeIf { !it.busy && it.setup == null && it.status != null } ?: return
+        val remove = page.biometricEnabled ?: return
+        val alias = page.identity.loginName ?: return
+        val owner = session() ?: return
+        val flow = editor ?: return
+        val waiting = page.copy(busy = true, notice = null, problem = null)
+        val job = currentCoroutineContext().job
+        deviceChange = job
+        view = waiting
+        try {
+            val changed = if (remove) {
+                withContext(io) {
+                    ensureActive()
+                    DeviceUnlock.forget(app, alias)
+                }
+                true
+            } else {
+                val binding = withContext(io) { owner.verifyDeviceUnlock(flow, password) }
+                if (session() !== owner || view !== waiting) return
+                DeviceUnlock.enable(context, alias, binding, password, io) {
+                    owner.securityStatus()
+                    if (flow.isClosed()) throw IllegalStateException()
+                }
+            }
+            if (session() === owner && view === waiting) {
+                view = if (!changed) page else page.copy(biometricEnabled = !remove,
+                    notice = R.string.security_saved, problem = null)
+            }
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            if (session() === owner && view === waiting) {
+                val message = when (error) {
+                    is MobileException.Conflict -> R.string.security_changed
+                    is MobileException -> R.string.security_error
+                    else -> R.string.biometric_change_failed
+                }
+                deviceChange = null
+                load(destination, problem = message)
+            }
+        } finally {
+            if (deviceChange === job) deviceChange = null
+            if (view === waiting && session() === owner) load(destination)
+        }
+    }
 
     fun invalidate(previous: MobileSecurity) {
         if (editor === previous && view?.busy == false) load(null, problem = R.string.security_changed)
@@ -198,6 +300,8 @@ internal class SecurityController(
 
     fun close() {
         view = null
+        deviceChange?.cancel()
+        deviceChange = null
         destination = null
         expiration?.cancel()
         expiration = null

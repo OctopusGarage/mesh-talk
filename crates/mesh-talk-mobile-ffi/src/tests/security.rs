@@ -16,6 +16,195 @@ fn editor(phone: &MobileSession) -> Arc<MobileSecurity> {
 }
 
 #[test]
+fn interrupted_rekey_follows_the_keystore_and_never_admits_the_old_device_slot() {
+    let next = "new account password";
+    for replaced in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().display().to_string();
+        let phone = user(&dir);
+        phone.set_history_sync(true).unwrap();
+        let before = phone.identity().unwrap();
+        let flow = editor(&phone);
+        let old = phone
+            .verify_device_unlock(flow.clone(), PASSWORD.into())
+            .unwrap();
+        let state = phone.state.lock().unwrap().take().unwrap();
+        let _enter = phone.runtime.enter();
+        let mut target = String::new();
+        let result = state.node.rekey_account_if(
+            &state.profile.directory.join("account.keystore"),
+            &state.password,
+            |id| {
+                target = id.to_owned();
+                state.record_rekey(id, next, &flow).unwrap();
+                if !replaced {
+                    return Err(mesh_talk_core::node::NodeError::Authorization(
+                        "interrupted".into(),
+                    ));
+                }
+                Ok(())
+            },
+        );
+        assert_eq!(result.is_ok(), replaced);
+        state.retire(&phone.runtime, false).unwrap();
+        drop(_enter);
+        let pending = dir.path().join("profile/account-rekey.log");
+        assert!(
+            !std::fs::read(&pending)
+                .unwrap()
+                .windows(next.len())
+                .any(|s| s == next.as_bytes())
+        );
+        let login = |password: &str| {
+            MobileSession::sign_in(root.clone(), "alice".into(), password.into(), None)
+        };
+        let reopened = if replaced {
+            assert!(login(PASSWORD).is_err());
+            assert!(matches!(
+                MobileSession::sign_in_on_device(
+                    root.clone(),
+                    "alice".into(),
+                    next.into(),
+                    None,
+                    old,
+                ),
+                Err(MobileError::Conflict)
+            ));
+            let fresh = login(next).unwrap();
+            assert_eq!(fresh.identity().unwrap().account_id, target);
+            fresh
+        } else {
+            let original = login(PASSWORD).unwrap();
+            assert_eq!(original.identity().unwrap(), before);
+            original
+        };
+        assert!(!pending.exists());
+        assert_eq!(reopened.identity().unwrap().device_id, before.device_id);
+        assert!(reopened.device_overview().unwrap().history_enabled);
+        reopened.lock().unwrap();
+        assert!(login(if replaced { PASSWORD } else { next }).is_err());
+        login(if replaced { next } else { PASSWORD })
+            .unwrap()
+            .lock()
+            .unwrap();
+    }
+}
+
+#[test]
+fn local_rekey_requires_the_right_editor_and_current_factor_then_retires_the_old_account() {
+    let dir = tempfile::tempdir().unwrap();
+    let phone = user(&dir);
+    let root = dir.path().display().to_string();
+    let me = phone.identity().unwrap();
+    let next = "a different and private passphrase";
+    let flow = editor(&phone);
+    let setup = phone
+        .begin_authenticator(flow.clone(), PASSWORD.into())
+        .unwrap();
+    let proof = flow.test_code();
+    phone.confirm_authenticator(flow, proof).unwrap();
+    let stale = editor(&phone);
+    let active = editor(&phone);
+    let replace = |flow, current: &str, replacement: &str, proof| {
+        phone.rekey_account(
+            flow,
+            me.account_id.clone(),
+            current.into(),
+            replacement.into(),
+            proof,
+        )
+    };
+    let recovery = || Some(setup.recovery_codes[0].clone());
+    assert!(replace(stale, PASSWORD, next, recovery()).is_err());
+    assert!(replace(active.clone(), "wrong", next, recovery()).is_err());
+    assert!(replace(active.clone(), PASSWORD, PASSWORD, recovery()).is_err());
+    assert!(matches!(
+        replace(active.clone(), PASSWORD, next, None),
+        Err(MobileError::SecondFactor)
+    ));
+    assert_eq!(phone.identity().unwrap(), me);
+    assert_eq!(phone.security_status().unwrap().recovery_remaining, 10);
+    let new_id = replace(active, PASSWORD, next, recovery()).unwrap();
+    assert_ne!(new_id, me.account_id);
+    assert!(matches!(phone.identity(), Err(MobileError::Locked)));
+    let login = |password: &str, proof| {
+        MobileSession::sign_in(root.clone(), "alice".into(), password.into(), proof)
+    };
+    assert!(login(PASSWORD, None).is_err());
+    assert!(matches!(login(next, None), Err(MobileError::SecondFactor)));
+    assert!(matches!(
+        login(next, recovery()),
+        Err(MobileError::SecondFactor)
+    ));
+    let reopened = login(next, Some(setup.recovery_codes[1].clone())).unwrap();
+    let after = reopened.identity().unwrap();
+    assert_eq!(after.account_id, new_id);
+    assert_eq!(after.device_id, me.device_id);
+    assert_eq!(after.display_name, me.display_name);
+    assert_eq!(after.login_name, me.login_name);
+    assert!(!after.connected);
+    assert!(reopened.device_overview().unwrap().siblings.is_empty());
+}
+
+#[test]
+fn device_unlock_rechecks_the_local_login_and_never_replaces_a_second_factor() {
+    let dir = tempfile::tempdir().unwrap();
+    let phone = user(&dir);
+    let original = editor(&phone);
+    assert!(
+        phone
+            .verify_device_unlock(original.clone(), "wrong".into())
+            .is_err()
+    );
+    let mut wrong_revision = phone
+        .verify_device_unlock(original.clone(), PASSWORD.into())
+        .unwrap();
+    let flow = editor(&phone);
+    assert!(
+        phone
+            .verify_device_unlock(original, PASSWORD.into())
+            .is_err()
+    );
+    let setup = phone
+        .begin_authenticator(flow.clone(), PASSWORD.into())
+        .unwrap();
+    let proof = flow.test_code();
+    phone.confirm_authenticator(flow, proof).unwrap();
+    let binding = phone
+        .verify_device_unlock(editor(&phone), PASSWORD.into())
+        .unwrap();
+    wrong_revision.revision = binding.revision.wrapping_add(1);
+    phone.lock().unwrap();
+    let open = |expected, password: &str, proof| {
+        MobileSession::sign_in_on_device(
+            dir.path().display().to_string(),
+            "alice".into(),
+            password.into(),
+            proof,
+            expected,
+        )
+    };
+    let recovery = || Some(setup.recovery_codes[0].clone());
+    let mut other_account = binding.clone();
+    other_account.account_id.push('0');
+    let mut other_phone = binding.clone();
+    other_phone.device_id.push('0');
+    for stale in [wrong_revision, other_account, other_phone] {
+        assert!(matches!(
+            open(stale, PASSWORD, recovery()),
+            Err(MobileError::Conflict)
+        ));
+    }
+    assert!(open(binding.clone(), "wrong", recovery()).is_err());
+    assert!(matches!(
+        open(binding.clone(), PASSWORD, None),
+        Err(MobileError::SecondFactor)
+    ));
+    let unlocked = open(binding, PASSWORD, recovery()).unwrap();
+    assert_eq!(unlocked.security_status().unwrap().recovery_remaining, 9);
+}
+
+#[test]
 fn setup_requires_fresh_credentials_and_never_survives_cancel_replacement_or_lock() {
     let dir = tempfile::tempdir().unwrap();
     let phone = user(&dir);

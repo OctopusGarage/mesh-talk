@@ -24,6 +24,10 @@ Both hosts use [the shared Rust workflow](../crates/mesh-talk-app/src/lib.rs)
 for private sign-in records and verified enrollment. Each host controls the
 final storage transaction and cancellation. An Android upgrade keeps the original
 keys and introduces the login envelope on explicit authorization.
+[Biometric sign-in](architecture/android-client-design.md#unlock-with-biometrics-on-one-phone)
+is local opt-in for a named login. Require one strong biometric per operation.
+Rust verifies the current password, account, device, signed revision and
+second-factor policy before releasing a session.
 [Switching local users](architecture/android-client-design.md#switch-local-users-on-android)
 retires the active session before the next sign-in. Keep the first phone profile
 in place and give each additional user a separate private directory.
@@ -38,6 +42,9 @@ Use [one signed profile revision](architecture/android-client-design.md#edit-a-p
 for nickname, bio and photo. Scope language and theme to the unlocked
 account. Following the phone's system defaults never resets another device.
 Native devices share [account authority and its loss consequences](architecture/android-client-design.md#device-loss).
+Use the same Core replacement transaction on a trusted desktop or phone.
+On Android require offline confirmation, a new password and a new sign-in.
+Recover the login from the actual account keystore under the profile lease.
 Keep individual browser grant revocation specific to the PWA.
 Use [logical message IDs](architecture/android-client-design.md#browse-conversations-and-follow-replies)
 to page across recalls and resolve quotes and search results. Apply phone

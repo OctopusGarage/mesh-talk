@@ -29,4 +29,19 @@
     <string name="recovery_write">選択したファイルにコードを保存</string>
     <string name="recovery_exported">保存しました。続ける前にファイルを確認してください。</string>
     <string name="recovery_failed">保存できません。コードを安全な場所に控えてから続けてください。</string>
+    <string name="biometric_unlock">生体認証でログイン</string>
+    <string name="biometric_enable">この端末で生体認証を有効にする</string>
+    <string name="biometric_forget">この端末の生体認証ログインを削除</string>
+    <string name="biometric_detail">上で入力したパスワードはこの端末に暗号化して保存されます。強度の高い生体情報を登録した人なら誰でも使用できます。2 段階認証は引き続き適用されます。</string>
+    <string name="biometric_unavailable">生体認証を利用できません。パスワードでログインし、アカウントのセキュリティ設定を確認してください。</string>
+    <string name="biometric_change_failed">生体認証を変更できませんでした。端末のセキュリティ設定を確認してください。</string>
+    <string name="rekey_title">端末紛失時にアカウントを作り直す</string>
+    <string name="rekey_detail">この端末に新しいアカウント ID が発行されます。連絡先と本人確認を行い、信頼できる端末を再度リンクしてください。ログイン名と 2 段階認証は変わりません。紛失した端末に認証アプリがある場合はログイン後に再設定してください。</string>
+    <string name="rekey_offline">先に近くの端末との接続を切ってください。</string>
+    <string name="rekey_password">現在と異なる新しいパスワード</string>
+    <string name="rekey_confirm">この端末が以前のアカウントから完全に切り離されることを理解しました。</string>
+    <string name="rekey_submit">アカウントを作り直してログアウト</string>
+    <string name="rekey_done">アカウントを作り直しました。元のログイン名と新しいパスワードでログインしてください。</string>
+    <string name="rekey_recovery">変更を確認できません。以前のパスワードで一度ログインを試してから、新しいパスワードを試してください。再接続の前にアカウント ID を確認してください。</string>
+    <string name="rekey_location">信頼できる端末で「%1$s」→「%2$s」を開いてください。</string>
 </resources>

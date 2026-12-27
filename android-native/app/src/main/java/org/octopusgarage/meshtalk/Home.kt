@@ -1,5 +1,6 @@
 package org.octopusgarage.meshtalk
 
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -22,6 +23,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -36,12 +38,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import uniffi.mesh_talk_mobile.Person
 
 @Composable
 internal fun Welcome(
     ui: PhoneState,
     unlock: (String?, String?, String, String?) -> Unit,
+    unlockOnDevice: (Long, String, String?, DevicePassword) -> Unit,
     scan: () -> Unit,
     selectForm: (AccountForm) -> Unit,
     retry: () -> Unit,
@@ -52,11 +57,16 @@ internal fun Welcome(
     var proof by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf("") }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var prompting by remember { mutableStateOf(false) }
+    var biometricFailed by remember(alias, ui.unlocking) { mutableStateOf(false) }
+    val working = ui.unlocking || prompting
     val entry = ui.entry
     val creating = entry?.form == AccountForm.Create
     val named = entry?.form != AccountForm.Unlock
     if (entry != null && entry.back() != entry) {
-        BackHandler(enabled = !ui.unlocking) { selectForm(entry.back().form) }
+        BackHandler(enabled = !working) { selectForm(entry.back().form) }
     }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(28.dp),
@@ -77,6 +87,7 @@ internal fun Welcome(
                 when {
                     creating && entry.hasAccounts -> stringResource(R.string.add_detail)
                     creating -> stringResource(R.string.create_detail)
+                    ui.rekeyed -> stringResource(R.string.rekey_done)
                     ui.suggestedLogin != null -> stringResource(R.string.linked_sign_in)
                     named -> stringResource(R.string.sign_in_detail)
                     else -> stringResource(R.string.unlock_detail)
@@ -85,43 +96,43 @@ internal fun Welcome(
             )
             if (creating) {
                 if (entry.hasAccounts) {
-                    TextButton(onClick = { selectForm(entry.back().form) }, enabled = !ui.unlocking) {
+                    TextButton(onClick = { selectForm(entry.back().form) }, enabled = !working) {
                         Text(if (entry.back().form == AccountForm.Unlock) stringResource(R.string.back_unlock) else stringResource(R.string.back_sign_in))
                     }
                 }
-                OutlinedButton(onClick = scan, enabled = !ui.unlocking,
+                OutlinedButton(onClick = scan, enabled = !working,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp), shape = RoundedCornerShape(14.dp)) {
                     Text(stringResource(R.string.use_existing))
                 }
                 HorizontalDivider()
                 Text(stringResource(R.string.create_title), style = MaterialTheme.typography.titleMedium)
             }
-            if (named) LoginName(alias, !ui.unlocking && !ui.secondFactor) {
+            if (named) LoginName(alias, !working && !ui.secondFactor) {
                 if (!creating && alias != it) password = ""
                 alias = it
             }
             if (creating) OutlinedTextField(
                 name, { name = it }, label = { Text(stringResource(R.string.display_name)) },
-                modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !ui.unlocking,
+                modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !working,
             )
             OutlinedTextField(
                 password, { password = it }, label = { Text(stringResource(R.string.password)) },
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !ui.unlocking,
+                modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !working,
             )
             if (ui.secondFactor) OutlinedTextField(
                 proof, { proof = it }, label = { Text(stringResource(R.string.second_factor)) },
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !ui.unlocking,
+                modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !working,
             )
             if (creating) {
                 OutlinedTextField(
                     confirm, { confirm = it }, label = { Text(stringResource(R.string.confirm_password)) },
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !ui.unlocking,
+                    modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !working,
                     isError = confirm.isNotEmpty() && confirm != password,
                 )
                 Text(stringResource(R.string.password_hint),
@@ -135,30 +146,57 @@ internal fun Welcome(
                     proof = ""
                     confirm = ""
                 },
-                enabled = !ui.unlocking && password.isNotBlank() &&
+                enabled = !working && password.isNotBlank() &&
                     (!named || alias.isNotBlank()) && (!ui.secondFactor || proof.isNotBlank()) &&
                     (!creating || (name.isNotBlank() && password.length >= 8 && password == confirm)),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
                 shape = RoundedCornerShape(14.dp),
             ) {
-                if (ui.unlocking) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                if (working) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                 else Text(if (creating) stringResource(R.string.create_action) else if (named) stringResource(R.string.sign_in) else stringResource(R.string.unlock), fontSize = 16.sp)
+            }
+            if (Build.VERSION.SDK_INT >= 30 && ui.deviceUnlock && entry.form == AccountForm.SignIn) {
+                OutlinedButton(
+                    onClick = {
+                        val login = alias.trim()
+                        val factor = proof.trim().takeIf { ui.secondFactor }
+                        password = ""
+                        proof = ""
+                        biometricFailed = false
+                        prompting = true
+                        scope.launch {
+                            try {
+                                val credential = DeviceUnlock.read(context, login) ?: return@launch
+                                unlockOnDevice(ui.lockGeneration, login, factor, credential)
+                            } catch (error: Exception) {
+                                if (error is CancellationException) throw error
+                                biometricFailed = true
+                            } finally {
+                                prompting = false
+                            }
+                        }
+                    },
+                    enabled = !working && alias.isNotBlank() && (!ui.secondFactor || proof.isNotBlank()),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp), shape = RoundedCornerShape(14.dp),
+                ) { Text(stringResource(R.string.biometric_unlock)) }
+                if (biometricFailed) Text(stringResource(R.string.biometric_unavailable),
+                    color = MaterialTheme.colorScheme.error)
             }
             if (!creating) {
                 if (ui.secondFactor) {
                     TextButton(onClick = { selectForm(AccountForm.SignIn) },
-                        enabled = !ui.unlocking, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.another_login)) }
+                        enabled = !working, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.another_login)) }
                 }
                 if (entry.legacy && entry.named) {
                     TextButton(
                         onClick = { selectForm(if (named) AccountForm.Unlock else AccountForm.SignIn) },
-                        enabled = !ui.unlocking, modifier = Modifier.fillMaxWidth(),
+                        enabled = !working, modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(if (named) stringResource(R.string.unlock_legacy) else stringResource(R.string.use_login_name))
                     }
                 }
                 OutlinedButton(onClick = { selectForm(AccountForm.Create) },
-                    enabled = !ui.unlocking, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.add_account)) }
+                    enabled = !working, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.add_account)) }
             }
         }
     }

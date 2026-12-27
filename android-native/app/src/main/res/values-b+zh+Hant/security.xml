@@ -29,4 +29,19 @@
     <string name="recovery_write">將復原碼寫入所選檔案</string>
     <string name="recovery_exported">復原碼已儲存。請先確認檔案再繼續。</string>
     <string name="recovery_failed">無法儲存檔案。請先自行妥善記錄復原碼再繼續。</string>
+    <string name="biometric_unlock">使用生物辨識登入</string>
+    <string name="biometric_enable">在此手機啟用生物辨識登入</string>
+    <string name="biometric_forget">移除此手機的生物辨識登入</string>
+    <string name="biometric_detail">在上方輸入密碼，密碼將加密儲存在此手機。任何已在此手機登錄高強度生物特徵的人都能使用。兩步驟驗證仍然有效。</string>
+    <string name="biometric_unavailable">無法使用生物辨識登入。請使用密碼登入，再檢查帳號安全設定。</string>
+    <string name="biometric_change_failed">無法變更生物辨識登入，請檢查此手機的安全設定。</string>
+    <string name="rekey_title">裝置遺失後重建帳號</string>
+    <string name="rekey_detail">此手機會取得新的帳號 ID。請與聯絡人重新核對身分，並重新連結可信任的裝置。登入名稱與兩步驟驗證保持不變。若遺失的裝置上有驗證器，請在登入後更換。</string>
+    <string name="rekey_offline">請先中斷與附近裝置的連線。</string>
+    <string name="rekey_password">新密碼，須與目前密碼不同</string>
+    <string name="rekey_confirm">我瞭解此手機將永久離開舊帳號。</string>
+    <string name="rekey_submit">重建帳號並登出</string>
+    <string name="rekey_done">帳號已重建。請使用原登入名稱和新密碼登入。</string>
+    <string name="rekey_recovery">無法確認變更。請先用原密碼登入一次，再嘗試新密碼。重新連線前請核對帳號 ID。</string>
+    <string name="rekey_location">在可信任的手機上，開啟「%1$s」→「%2$s」。</string>
 </resources>

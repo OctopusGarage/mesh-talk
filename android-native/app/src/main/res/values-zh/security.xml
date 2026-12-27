@@ -29,4 +29,19 @@
     <string name="recovery_write">将恢复码写入所选文件</string>
     <string name="recovery_exported">恢复码已保存。请核对文件后再继续。</string>
     <string name="recovery_failed">无法保存文件。请先自行妥善记录恢复码再继续。</string>
+    <string name="biometric_unlock">使用生物识别登录</string>
+    <string name="biometric_enable">在本机开启生物识别登录</string>
+    <string name="biometric_forget">移除本机生物识别登录</string>
+    <string name="biometric_detail">在上方输入密码，密码将加密保存在本机。已在本机录入强生物特征的任何人都可使用它。两步验证仍然有效。</string>
+    <string name="biometric_unavailable">无法使用生物识别登录。请用密码登录，再检查账号安全设置。</string>
+    <string name="biometric_change_failed">无法更改生物识别登录，请检查本机安全设置。</string>
+    <string name="rekey_title">设备丢失后重建账号</string>
+    <string name="rekey_detail">本机会获得新的账号 ID。请与联系人重新核对身份，并重新关联可信设备。登录名和两步验证保持不变。如果丢失的设备上有验证器，请在登录后更换。</string>
+    <string name="rekey_offline">请先断开与附近设备的连接。</string>
+    <string name="rekey_password">新密码，须与当前密码不同</string>
+    <string name="rekey_confirm">我了解本机将永久脱离旧账号。</string>
+    <string name="rekey_submit">重建账号并退出登录</string>
+    <string name="rekey_done">账号已重建。请使用原登录名和新密码登录。</string>
+    <string name="rekey_recovery">无法确认更改。请先用原密码登录一次，再尝试新密码。重新连接前请核对账号 ID。</string>
+    <string name="rekey_location">在可信的手机上，打开“%1$s” → “%2$s”。</string>
 </resources>
