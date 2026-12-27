@@ -71,6 +71,18 @@ priority = 100
 threads-required = 4
 
 [[profile.default.overrides]]
+platform = 'cfg(target_os = "linux")'
+filter = 'package(=mesh-talk-core) & test(=node::account_group::tests::simple_controls::modern_reference_owner_policy_and_dissolve_commit_real_source_effects_over_noise)'
+priority = 100
+threads-required = 4
+
+[[profile.default.overrides]]
+platform = 'cfg(target_os = "linux")'
+filter = 'package(=mesh-talk-core) & test(=node::account_documents::tests::group_inventory_publication_progresses_while_unrelated_peer_sync_is_held)'
+priority = 100
+threads-required = 4
+
+[[profile.default.overrides]]
 platform = 'cfg(any(target_os = "linux", target_os = "macos"))'
 filter = 'package(=mesh-talk-core) & test(=node::account_sync::selection_tests::account_wake_requires_fresh_inventory_despite_received_owner_access)'
 priority = 100

@@ -785,6 +785,8 @@ for (const [pkg, name] of [
   ["mesh-talk-core", "node::account_group::tests::files::concurrent_signed_public_chunk_cannot_corrupt_a_same_account_file_result"],
   ["mesh-talk-core", "node::channels::account_self_control::tests::reference_modern_decline_uses_noise_and_keeps_left_without_acceptance_or_archive"],
   ["mesh-talk-core", "node::account_group::tests::simple_controls::legacy_reference_owner_policy_and_dissolve_commit_real_source_effects_over_noise"],
+  ["mesh-talk-core", "node::account_group::tests::simple_controls::modern_reference_owner_policy_and_dissolve_commit_real_source_effects_over_noise"],
+  ["mesh-talk-core", "node::account_documents::tests::group_inventory_publication_progresses_while_unrelated_peer_sync_is_held"],
   ["mesh-talk-core", "node::account_sync::selection_tests::account_wake_requires_fresh_inventory_despite_received_owner_access"],
 ]) {
   test(`Linux reserves four slots without changing deadlines for ${name}`, () => {
