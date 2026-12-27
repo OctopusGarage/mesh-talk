@@ -44,4 +44,22 @@
     <string name="rekey_done">Conta substituída. Use o mesmo nome de usuário e a nova senha.</string>
     <string name="rekey_recovery">Não foi possível confirmar a alteração. Tente uma vez com a senha anterior e depois com a nova. Confira o ID da conta antes de reconectar.</string>
     <string name="rekey_location">Em um celular confiável, abra %1$s → %2$s.</string>
+    <string name="archive_export">Criar backup criptografado</string>
+    <string name="archive_restore">Restaurar backup</string>
+    <string name="archive_restored">Restauração concluída. Entre com sua nova senha.</string>
+    <string name="archive_key">Chave de recuperação</string>
+    <string name="archive_save_key">Guarde esta chave separadamente. Ela serve apenas para este backup. Para restaurar, você precisa do arquivo e da chave. O celular não guardará a chave.</string>
+    <string name="archive_saved">Guardei a chave separadamente</string>
+    <string name="archive_challenge">Último bloco da chave (8 dígitos)</string>
+    <string name="archive_factor">Código de verificação ou recuperação, se ativado</string>
+    <string name="archive_key_help">Digite a chave do arquivo .mtbackup. É aceito um arquivo de até 256 MiB. Confira o resumo antes de restaurar.</string>
+    <string name="archive_media">Incluir anexos disponíveis. Caso contrário, guardar apenas os cartões. Até 256 MiB.</string>
+    <string name="archive_preview">Verificar e visualizar</string>
+    <string name="archive_counts">%1$d mensagens · %2$d grupos · %3$d favoritos</string>
+    <string name="archive_missing">Arquivos ausentes nas conversas (%1$d) e nos favoritos (%2$d)</string>
+    <string name="archive_new_device">Confira o ID da conta. Escolha um novo login e senha locais. Outros dispositivos mantêm o acesso. Configure a verificação em duas etapas de novo após entrar.</string>
+    <string name="archive_success">Backup salvo e verificado</string>
+    <string name="archive_file_error">Não foi possível concluir. Confira o espaço e as permissões. Pode restar uma cópia incompleta. Escolha outro arquivo e tente novamente.</string>
+    <string name="archive_read_error">Não foi possível verificar o backup. Confira o arquivo, o tamanho e a chave.</string>
+    <string name="archive_exists">Esta conta ou login já existe. Se você usa apenas uma senha, adicione primeiro um login.</string>
 </resources>

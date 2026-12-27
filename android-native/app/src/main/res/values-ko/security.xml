@@ -44,4 +44,22 @@
     <string name="rekey_done">계정을 재생성했습니다. 기존 로그인 이름과 새 비밀번호로 로그인하세요.</string>
     <string name="rekey_recovery">변경을 확인하지 못했습니다. 이전 비밀번호로 한 번 시도한 뒤 새 비밀번호로 로그인하세요. 다시 연결하기 전에 계정 ID를 확인하세요.</string>
     <string name="rekey_location">신뢰하는 휴대전화에서 %1$s → %2$s 항목을 여세요.</string>
+    <string name="archive_export">암호화 백업 만들기</string>
+    <string name="archive_restore">백업에서 복원</string>
+    <string name="archive_restored">복원했습니다. 새 비밀번호로 로그인하세요.</string>
+    <string name="archive_key">백업 복구 키</string>
+    <string name="archive_save_key">이번 백업 전용 키를 따로 보관하세요. 휴대전화에 키가 저장되지 않습니다. 복원하려면 파일과 키가 모두 필요합니다.</string>
+    <string name="archive_saved">키를 따로 보관했습니다</string>
+    <string name="archive_challenge">키의 마지막 8자</string>
+    <string name="archive_factor">설정한 경우 인증 코드 또는 복구 코드</string>
+    <string name="archive_key_help">이 .mtbackup 파일의 키를 입력하세요. 최대 256 MiB의 단일 파일을 지원합니다. 복원 전에 요약을 확인할 수 있습니다.</string>
+    <string name="archive_media">사용 가능한 첨부 파일을 포함합니다. 끄면 카드만 저장합니다. 한도는 256 MiB입니다.</string>
+    <string name="archive_preview">확인 및 미리 보기</string>
+    <string name="archive_counts">메시지 %1$d개 · 그룹 %2$d개 · 즐겨찾기 %3$d개</string>
+    <string name="archive_missing">파일이 없는 대화 첨부 %1$d개, 즐겨찾기 첨부 %2$d개</string>
+    <string name="archive_new_device">계정 ID를 확인하고 이 기기의 새 로그인 이름과 비밀번호를 정하세요. 다른 기기의 접근 권한은 유지됩니다. 로그인 후 2단계 인증을 다시 설정하세요.</string>
+    <string name="archive_success">백업 저장 및 확인 완료</string>
+    <string name="archive_file_error">완료하지 못했습니다. 여유 공간과 권한을 확인하세요. 불완전한 백업이 남을 수 있습니다. 새 파일로 다시 시도하세요.</string>
+    <string name="archive_read_error">백업을 확인할 수 없습니다. 파일, 크기, 키를 확인하세요.</string>
+    <string name="archive_exists">이미 있는 계정 또는 로그인 이름입니다. 비밀번호만 쓰는 사용자는 먼저 로그인 이름을 추가하세요.</string>
 </resources>

@@ -12,6 +12,30 @@ reminder, see [Keep access to your account](../help/topics/first-run.md#keep-acc
 [Personal drive backups](mesh-drive.md#encrypted-backup-and-recovery) use a
 separate file and recovery key. A chat backup does not include Mesh Drive.
 
+## Android local files
+
+The internal Android app reads and writes a single `.mtbackup` file up to
+256 MiB. To add another device while you still have a working one, use
+[device linking](../help/topics/link-devices.md).
+
+1. On the sign-in screen tap **Create encrypted backup** and choose a new
+   document. Store the displayed key separately, then confirm its last
+   eight characters. The phone creates a fresh key for each export and
+   keeps no copy. Choose whether to include available chat attachments.
+2. Enter your credentials and any required second factor. Keep the app
+   open until it verifies the saved file. A provider that refuses a read
+   after writing cannot complete verification. Use a new destination if an
+   attempt leaves an incomplete file.
+3. On the receiving phone tap **Restore from backup**, choose the document,
+   enter its key and review the account ID and contents. Choose a new local
+   login and password. Sign in again and review two-step verification.
+   The account keeps its fingerprint and gets a fresh device identity.
+   Existing devices keep access. Existing accounts on the phone cannot be
+   overwritten. Name any password-only profile before restoring another user.
+
+The following instructions cover the desktop app, including its reusable
+recovery key and optional Google Drive destination.
+
 ## Create a backup
 
 1. Open **Settings → History & backup → Create encrypted backup** and choose

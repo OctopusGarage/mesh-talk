@@ -27,6 +27,19 @@ private const val LAN = "android.permission.ACCESS_LOCAL_NETWORK"
 
 class MainActivity : ComponentActivity() {
     private val phone by viewModels<PhoneModel>()
+    private val saveArchive = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) {
+        phone.archives.receive(it, restoring = false)
+    }
+    private val openArchive = registerForActivityResult(ActivityResultContracts.OpenDocument()) {
+        phone.archives.receive(it, restoring = true)
+    }
+
+    private fun chooseArchive(choice: ArchiveChoice) {
+        phone.archives.pick(choice) {
+            if (choice == ArchiveChoice.Restore) openArchive.launch(arrayOf("*/*"))
+            else saveArchive.launch("Mesh-Talk.mtbackup")
+        }
+    }
     private val chooseFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) {
         phone.files.receive(it)
     }
@@ -114,12 +127,15 @@ class MainActivity : ComponentActivity() {
                                 val security = phone.security.view
                                 val attachment = phone.files.view
                                 val identity = state.me
+                                val archive = phone.archives.view
                                 if (join != null) {
                                     JoinAccount(join, phone.linking, ::scanForDevices)
+                                } else if (identity == null && archive != null) {
+                                    ArchiveScreen(archive, phone.archives)
                                 } else if (identity == null) {
                                     key(state.lockGeneration, state.entry?.form) {
                                         Welcome(state, phone::unlock, phone::unlockOnDevice,
-                                            ::scanForDevices, phone::selectForm, phone::retryAccounts)
+                                            ::scanForDevices, phone::selectForm, phone::retryAccounts, ::chooseArchive)
                                     }
                                 } else if (attachment != null) {
                                     AttachmentScreen(attachment, phone.files, phone.forwarding,

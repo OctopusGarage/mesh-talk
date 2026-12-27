@@ -16,6 +16,7 @@ use crate::chat_commands::{NodeState, RuntimeAuthority};
 use crate::commands::CommandError;
 use crate::runtime_bootstrap::spawn_node_runtime;
 use crate::state::AppState;
+use mesh_talk_app::recovery::{sync_directory, sync_tree};
 use mesh_talk_core::identity::{manager::IdentityManager, user::User};
 use mesh_talk_core::node::Node;
 use mesh_talk_core::recovery::{
@@ -161,34 +162,6 @@ fn now_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as u64
-}
-
-fn sync_directory(path: &Path) -> std::io::Result<()> {
-    #[cfg(unix)]
-    File::open(path)?.sync_all()?;
-    #[cfg(not(unix))]
-    let _ = path;
-    Ok(())
-}
-
-fn sync_tree(path: &Path) -> std::io::Result<()> {
-    for entry in fs::read_dir(path)? {
-        let entry = entry?;
-        let kind = entry.file_type()?;
-        if kind.is_dir() {
-            sync_tree(&entry.path())?;
-        } else if kind.is_file() {
-            // FlushFileBuffers needs a writable handle on Windows. These are
-            // freshly staged files owned by this process; opening does not truncate.
-            std::fs::OpenOptions::new()
-                .write(true)
-                .open(entry.path())?
-                .sync_all()?;
-        } else {
-            return Err(std::io::Error::other("unexpected staged file type"));
-        }
-    }
-    sync_directory(path)
 }
 
 fn create_backup_offline(

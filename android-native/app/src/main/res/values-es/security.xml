@@ -44,4 +44,22 @@
     <string name="rekey_done">Cuenta creada. Usa el mismo nombre de usuario y la contraseña nueva.</string>
     <string name="rekey_recovery">No se pudo confirmar el cambio. Prueba una vez con la contraseña anterior y luego con la nueva. Comprueba el ID antes de volver a conectarte.</string>
     <string name="rekey_location">En un teléfono de confianza, abre %1$s → %2$s.</string>
+    <string name="archive_export">Crear copia cifrada</string>
+    <string name="archive_restore">Restaurar copia</string>
+    <string name="archive_restored">Restauración completa. Inicia sesión con tu nueva contraseña.</string>
+    <string name="archive_key">Clave de recuperación</string>
+    <string name="archive_save_key">Guarda esta clave por separado. Solo sirve para esta copia. Para restaurar necesitas el archivo y la clave. El teléfono no la guardará.</string>
+    <string name="archive_saved">He guardado la clave por separado</string>
+    <string name="archive_challenge">Último bloque de la clave (8 dígitos)</string>
+    <string name="archive_factor">Código de verificación o recuperación, si corresponde</string>
+    <string name="archive_key_help">Introduce la clave del archivo .mtbackup. Se admite un archivo de hasta 256 MiB. Revisa el resumen antes de restaurar.</string>
+    <string name="archive_media">Incluir adjuntos disponibles. Si se desactiva, se guardan solo las tarjetas. Límite de 256 MiB.</string>
+    <string name="archive_preview">Verificar y revisar</string>
+    <string name="archive_counts">%1$d mensajes · %2$d grupos · %3$d favoritos</string>
+    <string name="archive_missing">Archivos ausentes en chats (%1$d) y favoritos (%2$d)</string>
+    <string name="archive_new_device">Comprueba el ID de la cuenta. Elige un nuevo usuario y contraseña locales. Los demás dispositivos conservan el acceso. Configura de nuevo la verificación en dos pasos al iniciar sesión.</string>
+    <string name="archive_success">Copia guardada y verificada</string>
+    <string name="archive_file_error">No se pudo completar. Comprueba el espacio y los permisos. Puede quedar una copia incompleta. Elige otro archivo e inténtalo de nuevo.</string>
+    <string name="archive_read_error">No se pudo verificar la copia. Comprueba el archivo, el tamaño y la clave.</string>
+    <string name="archive_exists">La cuenta o el usuario ya existe. Si tienes un perfil sin nombre de usuario, asígnale uno primero.</string>
 </resources>

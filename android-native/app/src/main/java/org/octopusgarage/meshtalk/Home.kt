@@ -50,6 +50,7 @@ internal fun Welcome(
     scan: () -> Unit,
     selectForm: (AccountForm) -> Unit,
     retry: () -> Unit,
+    archive: (ArchiveChoice) -> Unit,
 ) {
     val colors = LocalMeshColors.current
     var name by remember { mutableStateOf("") }
@@ -88,6 +89,7 @@ internal fun Welcome(
                     creating && entry.hasAccounts -> stringResource(R.string.add_detail)
                     creating -> stringResource(R.string.create_detail)
                     ui.rekeyed -> stringResource(R.string.rekey_done)
+                    ui.restored -> stringResource(R.string.archive_restored)
                     ui.suggestedLogin != null -> stringResource(R.string.linked_sign_in)
                     named -> stringResource(R.string.sign_in_detail)
                     else -> stringResource(R.string.unlock_detail)
@@ -197,7 +199,13 @@ internal fun Welcome(
                 }
                 OutlinedButton(onClick = { selectForm(AccountForm.Create) },
                     enabled = !working, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.add_account)) }
+                TextButton(
+                    onClick = { archive(if (named) ArchiveChoice.Export else ArchiveChoice.Legacy) },
+                    enabled = !working, modifier = Modifier.fillMaxWidth(),
+                ) { Text(stringResource(R.string.archive_export)) }
             }
+            TextButton(onClick = { archive(ArchiveChoice.Restore) }, enabled = !working,
+                modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.archive_restore)) }
         }
     }
 }

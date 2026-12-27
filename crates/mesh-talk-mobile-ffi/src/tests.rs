@@ -7,6 +7,7 @@ mod forwarding;
 mod linking;
 mod offices;
 mod paging;
+mod recovery;
 mod routed;
 mod security;
 mod submissions;

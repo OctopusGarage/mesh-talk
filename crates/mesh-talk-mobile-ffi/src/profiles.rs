@@ -86,6 +86,7 @@ pub fn local_profiles(root: String) -> Result<LocalProfiles> {
     if root.is_empty() {
         return Err(MobileError::InvalidInput);
     }
+    super::recovery::discard_interrupted_work(Path::new(&root));
     LocalProfiles::inspect(Path::new(&root))
 }
 

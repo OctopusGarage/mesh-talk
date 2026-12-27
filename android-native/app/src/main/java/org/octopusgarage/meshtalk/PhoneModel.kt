@@ -33,6 +33,7 @@ internal data class PhoneState(
     val entryUnavailable: Boolean = false,
     val deviceUnlock: Boolean = false,
     val rekeyed: Boolean = false,
+    val restored: Boolean = false,
     val unlocking: Boolean = false,
     val suggestedLogin: String? = null,
     val secondFactor: Boolean = false,
@@ -79,6 +80,16 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     }
     val groups = GroupController(viewModelScope, io, { session }) { refreshes.trySend(it) }
     private var generation = 0L
+    val archives = ArchiveController(
+        app, viewModelScope, io, { session == null && !ui.unlocking && linking.joinView == null },
+    ) { alias ->
+        val ticket = ++generation
+        ui = PhoneState(lockGeneration = ticket)
+        viewModelScope.launch {
+            val profile = signedOut(ticket)
+            if (ticket == generation) ui = profile.copy(suggestedLogin = alias, restored = true)
+        }
+    }
     private var screen = 0L
     private var deferredPage: Long? = null
     @Volatile private var networkRevision = 0L
@@ -214,6 +225,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     fun selectForm(form: AccountForm) {
         val entry = ui.entry ?: return
         if (session != null || ui.unlocking || linking.joinView != null) return
+        archives.close()
         ui = PhoneState(lockGeneration = ++generation, entry = entry.select(form), deviceUnlock = ui.deviceUnlock)
     }
 
@@ -250,6 +262,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
         if (session != null || ui.unlocking || linking.joinView != null) return
         if ((entry.form == AccountForm.Create) != (name != null) ||
             (entry.form == AccountForm.Unlock) != (alias == null)) return
+        archives.close()
         val ticket = ++generation
         ui = ui.copy(unlocking = true, problem = null)
         viewModelScope.launch {
@@ -790,6 +803,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     fun lock() = finishSession(null, null)
 
     private fun finishSession(alias: String?, reason: Int?, rekeyed: Boolean = false) {
+        archives.close(keepPicker = true)
         if (ui.entry == null && session == null) return
         val ticket = ++generation
         ++screen
@@ -836,6 +850,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        archives.close()
         files.clear()
         profile.clear()
         security.clear()

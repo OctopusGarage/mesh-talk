@@ -44,4 +44,22 @@
     <string name="rekey_done">アカウントを作り直しました。元のログイン名と新しいパスワードでログインしてください。</string>
     <string name="rekey_recovery">変更を確認できません。以前のパスワードで一度ログインを試してから、新しいパスワードを試してください。再接続の前にアカウント ID を確認してください。</string>
     <string name="rekey_location">信頼できる端末で「%1$s」→「%2$s」を開いてください。</string>
+    <string name="archive_export">暗号化バックアップを作成</string>
+    <string name="archive_restore">バックアップから復元</string>
+    <string name="archive_restored">復元しました。新しいパスワードでログインしてください。</string>
+    <string name="archive_key">バックアップ復元キー</string>
+    <string name="archive_save_key">このキーを別の安全な場所に保管してください。今回のバックアップ専用で、端末には保存されません。復元にはファイルとキーの両方が必要です。</string>
+    <string name="archive_saved">キーを別に保管しました</string>
+    <string name="archive_challenge">キーの末尾 8 文字</string>
+    <string name="archive_factor">設定済みの場合は認証コードまたは復旧コード</string>
+    <string name="archive_key_help">この .mtbackup ファイルのキーを入力してください。256 MiB 以下の単一ファイルに対応しています。復元前に概要を確認できます。</string>
+    <string name="archive_media">利用できる添付ファイルを含める。オフの場合はカードのみ保存します。上限は 256 MiB です。</string>
+    <string name="archive_preview">検証して概要を表示</string>
+    <string name="archive_counts">メッセージ %1$d 件 · グループ %2$d 件 · お気に入り %3$d 件</string>
+    <string name="archive_missing">ファイル本体がない添付物はチャット %1$d 件、お気に入り %2$d 件です</string>
+    <string name="archive_new_device">アカウント ID を確認し、この端末のログイン名とパスワードを設定してください。他の端末のアクセス権は残ります。ログイン後に 2 段階認証を再設定してください。</string>
+    <string name="archive_success">バックアップを保存し検証しました</string>
+    <string name="archive_file_error">完了できませんでした。空き容量と権限を確認してください。不完全なファイルが残る場合があります。新しいファイルで再試行してください。</string>
+    <string name="archive_read_error">バックアップを検証できません。ファイル、サイズ、キーを確認してください。</string>
+    <string name="archive_exists">アカウントまたはログイン名は使用中です。パスワードのみの利用者には先にログイン名を追加してください。</string>
 </resources>

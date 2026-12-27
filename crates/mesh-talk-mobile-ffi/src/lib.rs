@@ -14,6 +14,8 @@ pub use offices::{OfficePolicy, OfficeSummary};
 mod profile;
 mod profiles;
 mod rebinding;
+mod recovery;
+pub use recovery::{ArchiveSummary, MobileArchive, new_archive_key};
 mod routed;
 mod trust;
 pub use rebinding::MobileAccountSwitch;

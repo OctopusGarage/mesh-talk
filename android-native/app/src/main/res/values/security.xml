@@ -44,4 +44,22 @@
     <string name="rekey_done">New account ready. Sign in with the same login name and your new password.</string>
     <string name="rekey_recovery">Could not confirm the change. Try your previous login once, then try the new password. Check your account ID before reconnecting.</string>
     <string name="rekey_location">On a trusted phone, open %1$s → %2$s.</string>
+    <string name="archive_export">Create encrypted backup</string>
+    <string name="archive_restore">Restore from backup</string>
+    <string name="archive_restored">Restored on this device. Sign in with your new password.</string>
+    <string name="archive_key">Backup recovery key</string>
+    <string name="archive_save_key">Save this key separately. It works only for this backup. You need both the file and the key to restore. This phone will not save the key.</string>
+    <string name="archive_saved">I saved the key separately</string>
+    <string name="archive_challenge">Last 8 characters of the key</string>
+    <string name="archive_factor">Authenticator or recovery code, if enabled</string>
+    <string name="archive_key_help">Enter the key saved with this .mtbackup file. Only single files up to 256 MiB are supported. You can review the contents before restoring.</string>
+    <string name="archive_media">Include available chat attachments. Otherwise keep their cards. The file limit is 256 MiB.</string>
+    <string name="archive_preview">Verify and preview</string>
+    <string name="archive_counts">%1$d messages · %2$d groups · %3$d favorites</string>
+    <string name="archive_missing">Missing files in chats (%1$d) and favorites (%2$d)</string>
+    <string name="archive_new_device">Check the account ID. Choose a new local login and password for this device. Other devices keep access. Set up two-step verification again after signing in.</string>
+    <string name="archive_success">Backup saved and verified</string>
+    <string name="archive_file_error">Couldn’t finish. Check free space and file access. A partial backup may remain. Choose a new file and try again.</string>
+    <string name="archive_read_error">Couldn’t verify the backup. Check the file, size and matching key.</string>
+    <string name="archive_exists">This account or login name is already on this phone. If you have a password-only profile, add a login name first.</string>
 </resources>

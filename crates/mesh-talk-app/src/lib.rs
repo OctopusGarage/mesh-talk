@@ -2,6 +2,7 @@
 //! storage layout, cancellation and the atomic publication of a verified stage.
 mod contact;
 mod profile;
+pub mod recovery;
 mod security;
 pub mod trust;
 pub use contact::ContactPreference;

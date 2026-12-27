@@ -267,6 +267,29 @@ against actual phone document providers.
    while copying. Verify that opening a large chat does not decode its
    images and that work stops after closing the selected card.
 
+### Portable backup and recovery
+
+Run `tests::recovery::` in the mobile binding, `ArchiveTransferTest` on the
+JVM and `ArchiveDeviceTest` on Android. Run the desktop
+`recovery::tests::offline_restore_publishes_verified_auth_and_new_device_together`.
+Check the [single-file limits](../architecture/android-client-design.md#back-up-and-restore-a-phone).
+
+1. Back up a named account with two-step verification. Reject an incorrect
+   password or missing proof. Use a separate recovery key for each file.
+   Test provider short reads, trailing bytes and a read denied after write.
+2. Recover a desktop file on the phone and a phone file on desktop. Include
+   an older unnamed account, a group, a Favorite, deleted text, a card
+   without bytes and migration media. Verify the preview, account ID,
+   new device ID, offline login and exact retained message identities.
+3. Reject wrong keys, a truncated archive, an oversized file, duplicate
+   names and a second copy of the same account. Preserve an unrelated
+   local user and the original archive. Check cancellation before final
+   publication and process death before and after the rename.
+4. Exercise low space, a slow provider and a large file. Measure peak disk,
+   memory, return to idle and provider verification. Confirm temporary
+   plaintext is removed on reopen without entering an active operation's
+   staging directory. Check no device credential or recovery key is restored.
+
 ### Phone experience
 
 Run these checks with phone and desktop peers against the

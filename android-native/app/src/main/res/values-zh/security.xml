@@ -44,4 +44,22 @@
     <string name="rekey_done">账号已重建。请使用原登录名和新密码登录。</string>
     <string name="rekey_recovery">无法确认更改。请先用原密码登录一次，再尝试新密码。重新连接前请核对账号 ID。</string>
     <string name="rekey_location">在可信的手机上，打开“%1$s” → “%2$s”。</string>
+    <string name="archive_export">创建加密备份</string>
+    <string name="archive_restore">从备份恢复</string>
+    <string name="archive_restored">恢复完成。请使用新密码登录。</string>
+    <string name="archive_key">备份恢复密钥</string>
+    <string name="archive_save_key">请单独保存密钥。它仅用于此次备份，手机不会留存。恢复需要同时提供备份文件和密钥。</string>
+    <string name="archive_saved">我已单独保存密钥</string>
+    <string name="archive_challenge">密钥最后 8 位</string>
+    <string name="archive_factor">验证码或恢复码（如已启用）</string>
+    <string name="archive_key_help">请输入此 .mtbackup 文件对应的密钥。支持最大 256 MiB 的单文件备份。恢复前可查看内容摘要。</string>
+    <string name="archive_media">包含可用的聊天附件。未勾选时仅保留附件卡片。备份上限为 256 MiB。</string>
+    <string name="archive_preview">验证并预览</string>
+    <string name="archive_counts">%1$d 条消息 · %2$d 个群聊 · %3$d 条收藏</string>
+    <string name="archive_missing">缺少文件内容的聊天附件 %1$d 个，收藏附件 %2$d 个</string>
+    <string name="archive_new_device">请核对账号 ID，并为本机设置新的登录名和密码。其他设备仍有访问权限。登录后请重新设置二次验证。</string>
+    <string name="archive_success">备份已保存并验证</string>
+    <string name="archive_file_error">未能完成。请检查剩余空间和文件权限。可能留有不完整的备份，请选择新文件重试。</string>
+    <string name="archive_read_error">无法验证备份，请检查文件、大小和对应的密钥。</string>
+    <string name="archive_exists">此账号或登录名已在本机使用。如果有仅用密码解锁的用户，请先为其添加登录名。</string>
 </resources>

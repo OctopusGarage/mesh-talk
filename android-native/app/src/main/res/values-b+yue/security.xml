@@ -44,4 +44,22 @@
     <string name="rekey_done">帳戶已經重建。請用原本嘅登入名同新密碼登入。</string>
     <string name="rekey_recovery">確認唔到更改。請先用舊密碼登入一次，再試新密碼。重新連線前請核對帳戶 ID。</string>
     <string name="rekey_location">喺可信嘅手機打開「%1$s」→「%2$s」。</string>
+    <string name="archive_export">建立加密備份</string>
+    <string name="archive_restore">從備份還原</string>
+    <string name="archive_restored">還原完成。請用新密碼登入。</string>
+    <string name="archive_key">備份復原密鑰</string>
+    <string name="archive_save_key">請分開保存密鑰。呢條密鑰只用喺今次備份，手機唔會保留。還原需要備份檔同密鑰。</string>
+    <string name="archive_saved">我已分開保存密鑰</string>
+    <string name="archive_challenge">密鑰最後 8 位</string>
+    <string name="archive_factor">驗證碼或復原碼（如已啟用）</string>
+    <string name="archive_key_help">請輸入呢個 .mtbackup 檔嘅密鑰。支援最大 256 MiB 嘅單一檔案。還原前可以睇摘要。</string>
+    <string name="archive_media">包括可用嘅聊天附件。唔揀就只保留附件卡片。備份上限係 256 MiB。</string>
+    <string name="archive_preview">驗證並預覽</string>
+    <string name="archive_counts">%1$d 則訊息 · %2$d 個群組 · %3$d 項收藏</string>
+    <string name="archive_missing">缺少檔案內容嘅聊天附件 %1$d 個，收藏附件 %2$d 個</string>
+    <string name="archive_new_device">請核對帳號 ID，再為呢部機設定新登入名同密碼。其他裝置仍然可以存取。登入後請重新設定兩步驗證。</string>
+    <string name="archive_success">備份已儲存同驗證</string>
+    <string name="archive_file_error">未能完成。請檢查剩餘空間同檔案權限。可能剩低唔完整嘅備份，請揀新檔案再試。</string>
+    <string name="archive_read_error">驗證唔到備份。請檢查檔案、大小同對應嘅密鑰。</string>
+    <string name="archive_exists">呢個帳號或登入名已經用緊。如果有只用密碼解鎖嘅用戶，請先加登入名。</string>
 </resources>

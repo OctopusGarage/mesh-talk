@@ -6,13 +6,17 @@
       "paths": ["crates/mesh-talk-app/"],
       "rust": [
         { "package": "mesh-talk-app", "filters": ["tests::"] },
-        { "package": "mesh-talk", "filters": ["device_enrollment::tests::", "shared_account_login::tests::", "settings::appearance::tests::", "avatars::tests::", "account_security::tests::", "favorites::batch_tests::", "trust::tests::"] },
-        { "package": "mesh-talk-mobile-ffi", "filters": ["tests::linking::", "tests::appearance::", "tests::edit_profile::", "tests::security::", "tests::contacts::", "tests::offices::"] }
+        { "package": "mesh-talk", "filters": ["device_enrollment::tests::", "shared_account_login::tests::", "settings::appearance::tests::", "avatars::tests::", "account_security::tests::", "favorites::batch_tests::", "trust::tests::", "recovery::tests::offline_restore_publishes_verified_auth_and_new_device_together"] },
+        { "package": "mesh-talk-mobile-ffi", "filters": ["tests::linking::", "tests::appearance::", "tests::edit_profile::", "tests::security::", "tests::contacts::", "tests::offices::", "tests::recovery::"] }
       ],
       "capability": {
         "summary": "Share native account enrollment and portable profile formats while keeping storage and device identities separate.",
         "guide": "docs/architecture/android-client-design.md",
         "invariants": [
+          {
+            "name": "Sync only a privately staged tree and its directories before host-authorized recovery publication.",
+            "reference": "docs/architecture/android-client-design.md#back-up-and-restore-a-phone"
+          },
           {
             "name": "Preserve the first observed identity separately from the current manual verification. Only the exact current device may authorize private history recovery.",
             "reference": "docs/features/peer-trust.md#private-verification"

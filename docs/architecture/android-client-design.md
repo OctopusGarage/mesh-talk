@@ -581,6 +581,53 @@ deleting a disabled slot. After key invalidation, use password sign-in,
 remove the old slot and enable again. Deleting a slot leaves the encrypted
 profile, other accounts and linked devices intact.
 
+### Back up and restore a phone
+
+Use the [native encrypted archive](../features/backup-recovery.md#android-local-files)
+for manual recovery. Use device enrollment to add a working phone to a
+live account. A restore cannot revoke a lost device.
+
+- **Export.** Choose a new document from the signed-out screen. Generate
+  a separate recovery key for this archive and require the last block
+  after the user has stored it. Require a fresh offline login, including
+  any configured second factor. The password-only path accepts only a
+  legacy profile. The private session never starts LAN services. Run
+  Core's portable snapshot and authenticated preview under its installation
+  lease, verify the account and archive mode, then retire that session.
+  Pass ciphertext to the provider only after this barrier. Reopen the
+  document and compare every byte and the end of file before showing success.
+- **Import.** Read one single-volume file from a transient document grant.
+  Authenticate the full archive in app-private scratch before showing
+  account ID, date, counts or missing media. Freeze that input and retain
+  the key only in the native handle while the user chooses local credentials.
+  Require explicit confirmation. Recheck name and account availability
+  while holding the installation lease. A local password-only user must
+  first add a login name so the account collision check is conclusive.
+  Install into a fresh, unpublished profile with a new device identity and
+  storage password. Use the existing local login installer. Preserve an
+  available display name and supply the chosen alias for an older unnamed
+  snapshot. Reopen and verify account and device, sync the staged tree
+  with the shared native helper, then publish it with one directory rename.
+  Require a normal sign-in after restore.
+- **Retirement.** One foreground operation owns the anonymous ciphertext
+  file. Cap it at 256 MiB with 256 KiB transfer chunks. Keep blocking provider
+  work off the serialized profile queue. No installation lease crosses a
+  picker, user confirmation or provider read/write. Cancellation closes the
+  admission flag without waiting for a provider or KDF. The final install
+  claim and cancellation compete on the same flag. A completed claim may
+  publish even if the app closes immediately afterwards. Recheck available
+  users on the next entry. Remove Core's temporary plaintext and staged
+  profile after use. After process death, reclaim only the reserved work
+  directory under the next available installation lease. No URI, key or
+  credential is saved in Android state. A failed provider may leave an
+  incomplete external document.
+
+Keep migration media opt-in. Reuse the archive owner's compatibility and
+exclusion rules for both directions. The current phone UI uses one key per
+export, with no retained backup key, Drive upload, scheduled work, split
+volumes or backup coverage receipt. Test storage exhaustion, provider
+latency and reclaim after process death before raising the file limit.
+
 ## Interface between Kotlin and Rust
 
 [MobileSession](../../crates/mesh-talk-mobile-ffi/src/lib.rs) exposes synchronous
