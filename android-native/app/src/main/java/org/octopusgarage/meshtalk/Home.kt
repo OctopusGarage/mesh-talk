@@ -457,6 +457,7 @@ private fun DiscoveryPanel(ui: PhoneState, phone: PhoneModel, nearby: () -> Unit
                     TextButton(onClick = nearby) { Text(if (ui.network == NetworkState.Off) stringResource(R.string.enable_discovery) else stringResource(R.string.try_again)) }
                 }
             }
+            if (active) ui.me?.let { RoutedDiscovery(it, phone) }
         }
     }
 }

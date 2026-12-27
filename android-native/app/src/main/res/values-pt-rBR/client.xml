@@ -180,4 +180,13 @@
     <string name="file_preview">Ver imagem</string>
     <string name="file_save_as">Salvar uma cópia…</string>
     <string name="file_declined">Você recusou este arquivo.</string>
+    <string name="routed_title">Descobrir em outras redes</string>
+    <string name="routed_active">Busca em outras redes ativa</string>
+    <string name="routed_detail">Os dois dispositivos precisam de uma rota ou VPN e da busca ativa. Quando visível, este celular pode responder fora da rede local. A busca termina ao desconectar ou trocar de Wi-Fi.</string>
+    <string name="routed_enable">Permitir nesta conexão</string>
+    <string name="routed_disable">Somente rede local</string>
+    <string name="routed_ip">IP e porta opcional</string>
+    <string name="routed_find">Buscar dispositivo</string>
+    <string name="routed_sent">Consulta enviada. Confira a resposta verificada em Por perto.</string>
+    <string name="routed_error">Confira o endereço IP, a visibilidade e a conexão.</string>
 </resources>

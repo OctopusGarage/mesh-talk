@@ -1075,8 +1075,23 @@ before offering them on Android.
 | Peers cannot connect directly or are online at different times | Both sides can opt into a reachable [post office](../help/topics/post-offices.md) run by a user or their team. It can hold encrypted messages for later pickup. Trusted, connected offices can also bridge sites. Custody and recipient confirmation remain separate. |
 | Neither path is available | Keep accepted messages pending. Explain how to reconnect. Mesh-Talk cannot connect isolated networks on its own. |
 
-Use an explicit endpoint for the first routed test. Desktop VPN inventory
-commands are outside the APK. Keep discovery through an office independent
+On **Nearby**, select **Discover across networks** on both devices and
+allow discovery for this connection. A visible phone can now respond
+outside its physical LAN. Enter one numeric IP, optionally with a UDP
+discovery port. IPv6 with a port uses brackets. The default port is 47474.
+The [Android adapter](../../crates/mesh-talk-mobile-ffi/src/routed.rs) sends
+one standard identity-free query through the running participant. Only a
+verified announcement can create a roster entry. Check the peer identity
+before sending. A successful query alone confirms no reachability.
+
+The phone starts in physical LAN mode. A disconnect, lock, Wi-Fi interface
+or address change resets the discovery scope. An old queued request cannot
+follow a new network. Keep addresses in the open dialog only. The phone
+performs no DNS or VPN inventory lookup, range scan or periodic address
+retry. Turning off routed discovery limits new public discovery. Existing
+authorized contact routes follow Core policy.
+
+Keep discovery through an office independent
 of permission to send or receive through it. Native enrollment and sibling
 sync require a reachable, authenticated device path even if a post office
 can deliver messages between accounts.

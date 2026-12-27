@@ -310,11 +310,16 @@ Run each check when the corresponding [desktop capability](../architecture/andro
 is exposed. Exercise denial, interruption and recovery without disabling
 the direct LAN path. Keep unsupported content intact and label it accurately.
 
-- **Routed chat.** Put peers on separate subnets with an allowed route or
+- **Routed chat.** Run `tests::routed::` and `routed::tests::` in the mobile
+  binding. Cover the default refusal, hidden mode, scope reset, a signed
+  response on a separate UDP port and an actual encrypted reply path.
+  Put peers on separate subnets with an allowed route or
   VPN, no shared multicast and all offices off. Supply a reachable address,
   verify the peer and exchange replies directly. Remove the route, send to
   the known peer and confirm the message stays pending. Restore the route
   and verify one delivery. Repeat with an identity mismatch and require rejection.
+  Change Wi-Fi and lock the phone while a query is queued. Require a new opt-in
+  before a fresh public lookup and confirm the original address is gone.
 - **Office client.** Block direct peer traffic. Allow both peers to reach
   one authorized office with directory introductions disabled. Stop the
   known recipient, confirm encrypted custody, restart the office, then

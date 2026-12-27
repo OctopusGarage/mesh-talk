@@ -180,4 +180,13 @@
     <string name="file_preview">이미지 미리보기</string>
     <string name="file_save_as">사본 저장…</string>
     <string name="file_declined">파일 수신을 거절했습니다.</string>
+    <string name="routed_title">다른 네트워크에서 찾기</string>
+    <string name="routed_active">다른 네트워크 탐색 켜짐</string>
+    <string name="routed_detail">두 기기에서 탐색을 켜고 네트워크 경로나 VPN을 연결하세요. 기기가 공개되면 LAN 외부에도 응답할 수 있습니다. 연결을 끊거나 Wi-Fi를 바꾸면 꺼집니다.</string>
+    <string name="routed_enable">이번 연결에서 허용</string>
+    <string name="routed_disable">로컬 네트워크만</string>
+    <string name="routed_ip">기기 IP 및 포트(선택)</string>
+    <string name="routed_find">기기 찾기</string>
+    <string name="routed_sent">요청을 보냈습니다. 확인된 기기는 주변 목록에 표시됩니다.</string>
+    <string name="routed_error">IP 주소, 공개 설정, 네트워크 연결을 확인하세요.</string>
 </resources>

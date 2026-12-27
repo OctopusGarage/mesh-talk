@@ -72,6 +72,9 @@ Keep [Android document grants](architecture/android-client-design.md#send-and-sa
 in the phone UI. Use one bounded, disposable stream per profile and the
 same verified copy operation as Drive. A failed provider write must leave
 the original bytes available for another export.
+Require [explicit routed discovery](architecture/android-client-design.md#beyond-one-lan)
+per active phone connection. Keep the entered address transient. Use the
+participant's visibility gate, response validation and roster expiry.
 
 ## Retry an interrupted Directory page once
 

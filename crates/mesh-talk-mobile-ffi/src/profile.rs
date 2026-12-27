@@ -226,6 +226,7 @@ impl State {
                 .as_ref()
                 .is_some_and(ParticipantRuntime::discovery_available),
             invisible: self.node.privacy_snapshot().invisible,
+            routed: self.lan.is_some() && !self.node.physical_lan_only(),
         }
     }
 

@@ -180,4 +180,13 @@
     <string name="file_preview">画像をプレビュー</string>
     <string name="file_save_as">コピーを保存…</string>
     <string name="file_declined">このファイルの受信を辞退しました。</string>
+    <string name="routed_title">別のネットワークで探す</string>
+    <string name="routed_active">ネットワーク間の探索はオンです</string>
+    <string name="routed_detail">両方の端末で探索を有効にし、経路または VPN を用意してください。公開中は LAN 外の端末にも応答します。切断や Wi-Fi の変更でオフになります。</string>
+    <string name="routed_enable">今回の接続で許可</string>
+    <string name="routed_disable">LAN のみ</string>
+    <string name="routed_ip">端末の IP と任意のポート</string>
+    <string name="routed_find">端末を探す</string>
+    <string name="routed_sent">問い合わせを送信しました。確認できた端末は付近の一覧に表示されます。</string>
+    <string name="routed_error">IP アドレス、公開設定、ネットワーク接続を確認してください。</string>
 </resources>

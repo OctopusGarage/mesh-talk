@@ -180,4 +180,13 @@
     <string name="file_preview">預覽圖片</string>
     <string name="file_save_as">另存新檔…</string>
     <string name="file_declined">已拒收此檔案。</string>
+    <string name="routed_title">跨網路探索裝置</string>
+    <string name="routed_active">已開啟跨網路探索</string>
+    <string name="routed_detail">兩台裝置都需開啟跨網路探索，並有可用路由或 VPN。手機可見時會回應其他網段的裝置。中斷連線或切換 Wi-Fi 後自動關閉。</string>
+    <string name="routed_enable">僅允許這次連線</string>
+    <string name="routed_disable">僅限區域網路</string>
+    <string name="routed_ip">裝置 IP，可附連接埠</string>
+    <string name="routed_find">尋找裝置</string>
+    <string name="routed_sent">已傳送查詢。通過驗證的裝置將顯示在「附近」。</string>
+    <string name="routed_error">請檢查 IP 位址、可見性和網路連線。</string>
 </resources>

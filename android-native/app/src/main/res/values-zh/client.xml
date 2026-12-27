@@ -180,4 +180,13 @@
     <string name="file_preview">预览图片</string>
     <string name="file_save_as">另存为…</string>
     <string name="file_declined">已拒收此文件。</string>
+    <string name="routed_title">跨网发现设备</string>
+    <string name="routed_active">已开启跨网发现</string>
+    <string name="routed_detail">两台设备都需开启跨网发现，且有可用路由或 VPN。手机可见时会响应其他网段的设备。断开连接或切换 Wi-Fi 后自动关闭。</string>
+    <string name="routed_enable">仅本次连接允许</string>
+    <string name="routed_disable">仅限局域网</string>
+    <string name="routed_ip">设备 IP，可附端口</string>
+    <string name="routed_find">查找设备</string>
+    <string name="routed_sent">已发送查询。验证通过的设备将显示在「附近」。</string>
+    <string name="routed_error">请检查 IP 地址、可见性和网络连接。</string>
 </resources>

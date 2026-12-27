@@ -6,6 +6,7 @@ mod favorites;
 mod forwarding;
 mod linking;
 mod paging;
+mod routed;
 mod security;
 mod submissions;
 mod switching;

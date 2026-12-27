@@ -78,7 +78,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     private var generation = 0L
     private var screen = 0L
     private var deferredPage: Long? = null
-    private var networkRevision = 0L
+    @Volatile private var networkRevision = 0L
     private var appearanceRevision = 0L
     private var wifi: WifiDiscovery? = null
     private var save: Job? = null
@@ -344,7 +344,11 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
                             override fun changed() { refreshes.trySend(owner) }
                             override fun devicesChanged() { linking.devicesChanged(owner) }
                             override fun filesChanged() { files.filesChanged(owner) }
-                        }).also {
+                        }).let { me ->
+                            // Never carry permission to advertise on routed interfaces
+                            // across a Wi-Fi address or interface change.
+                            if (me.routed) owner.setRoutedDiscovery(false) else me
+                        }.also {
                             check(it.connected)
                             owner.rescan()
                         }
@@ -401,6 +405,36 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
                     refreshes.trySend(owner)
                 }
             }
+        }
+    }
+
+    suspend fun setRoutedDiscovery(enabled: Boolean) = discoveryAction { owner ->
+        owner.setRoutedDiscovery(enabled)
+    }
+
+    suspend fun findDevice(address: String) = discoveryAction { owner ->
+        owner.findDevice(address)
+        null
+    }
+
+    private suspend fun discoveryAction(action: (MobileSession) -> PhoneIdentity?): Boolean {
+        val owner = session ?: return false
+        val revision = networkRevision
+        if (ui.network != NetworkState.Active) return false
+        return try {
+            val identity = withContext(io) {
+                // A request queued behind a file operation can outlive the network.
+                check(revision == networkRevision)
+                action(owner)
+            }
+            if (session !== owner || revision != networkRevision) return false
+            if (identity != null) ui = ui.copy(me = identity)
+            true
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            false
+        } finally {
+            if (session === owner && revision == networkRevision) refreshes.trySend(owner)
         }
     }
 

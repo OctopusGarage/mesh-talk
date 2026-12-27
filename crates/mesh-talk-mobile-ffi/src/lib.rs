@@ -12,6 +12,7 @@ mod login;
 mod profile;
 mod profiles;
 mod rebinding;
+mod routed;
 pub use rebinding::MobileAccountSwitch;
 #[cfg(test)]
 mod tests;
@@ -83,6 +84,7 @@ pub struct PhoneIdentity {
     pub device_id: String,
     pub connected: bool,
     pub invisible: bool,
+    pub routed: bool,
 }
 
 /// Wake only. The receiver must return immediately, without reading the session.

@@ -180,4 +180,13 @@
     <string name="file_preview">Preview image</string>
     <string name="file_save_as">Save a copy…</string>
     <string name="file_declined">You declined this file.</string>
+    <string name="routed_title">Discover across networks</string>
+    <string name="routed_active">Cross-network discovery is on</string>
+    <string name="routed_detail">Both devices need a working route or VPN and discovery enabled. While visible, this phone can respond to devices outside this LAN. Access resets on disconnect or a Wi-Fi change.</string>
+    <string name="routed_enable">Allow for this connection</string>
+    <string name="routed_disable">Local network only</string>
+    <string name="routed_ip">Device IP and optional port</string>
+    <string name="routed_find">Find device</string>
+    <string name="routed_sent">Query sent. Look for the verified response in Nearby.</string>
+    <string name="routed_error">Check the IP address, visibility and network connection.</string>
 </resources>
