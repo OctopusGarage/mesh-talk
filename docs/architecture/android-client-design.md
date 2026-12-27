@@ -11,7 +11,8 @@ supports multiple local users with one active session. Create an account or
 join one on another native device, then sign in offline. The phone can also
 issue a code, manage five sync categories, review each linked device,
 [edit a profile and choose a language or theme](#edit-a-profile-and-choose-appearance)
-and send text to Message Yourself. An existing local user can also
+and send text to Message Yourself. Use [Account security](#manage-two-step-verification)
+to enable or disable an authenticator. An existing local user can also
 [link this phone to another account](#change-the-account-of-one-local-user).
 Lost-device recovery remains outside this build.
 [Native account acceptance](../requirements/android-client-readiness.md#native-account-acceptance)
@@ -340,6 +341,50 @@ Write on roster changes, first sighting, clock correction, five minutes
 of further activity and session close if dirty. A crash can lose recent
 display times. An unreadable observation file leaves an in-memory view
 until the next unlock. Neither case changes authorization or sign-in.
+
+### Manage two-step verification
+
+The phone uses the [native account policy](../decisions.md#optional-account-authentication-policy-uses-private-account-access).
+Open **Account security** to see the current state and the number of recovery
+codes still available on this device. A password-only profile can set a
+login name offline. Verify the password, reserve the local name and publish
+the verified envelope without issuing a device invitation. Keep the current
+account, device keys, storage secret and data.
+
+1. Before starting, prepare an authenticator on another device or in split
+   screen. Optionally select a private plain text destination with Android's
+   document picker. Returning from the picker can require another sign-in.
+   The [controller](../../android-native/app/src/main/java/org/octopusgarage/meshtalk/SecurityController.kt)
+   retains only the transient destination and the account and device IDs
+   across this lock. Discard a result for a different identity.
+2. Verify the current password. Enter the manual setup key in the
+   authenticator. Store the ten recovery codes privately. Only an explicit
+   save writes the codes to the selected document. The file contains no
+   password or setup key. Treat it as sensitive even after a failed write.
+   Confirm that the codes are safe and enter a current six-digit code.
+   Native confirmation consumes the matched time step.
+3. A single [Rust editor](../../crates/mesh-talk-mobile-ffi/src/login/security.rs)
+   holds the pending enrollment for up to ten minutes. Back, lock, replacement,
+   participant retirement and a new login revision invalidate it. A foreground
+   expiry clears the form. Never place setup material in saved UI state,
+   logs or a device status response. Disabling requires the password, a fresh
+   authenticator or unused recovery code, and explicit confirmation.
+
+The encrypted identity manager owns the local policy, throttle and consumed
+proofs. The active session serializes mutations. Cancellation can win while
+a password check or staged write runs. Once commit has been admitted, drain
+it before releasing the profile. When a signed account login exists, update
+only its policy and do not reissue a full-sync request. Check the original
+revision under the Core access lock so a concurrent credential change wins.
+Keep credentials private and retain both devices' history choices.
+
+A newer local policy can survive an interrupted publication. Apply it to
+sign-in and report pending sync in settings. Retry after fresh password
+verification. Reject missing required factors, older local generations and
+conflicting policies at the same generation. An independent device includes
+its policy on first linking. A device that is offline keeps its last policy.
+Recovery use and throttling stay local. No new idle worker or polling loop
+is needed. Refresh an open editor on the existing access notification.
 
 ### Edit a profile and choose appearance
 

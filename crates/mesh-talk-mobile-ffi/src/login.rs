@@ -1,5 +1,7 @@
 //! A single local storage owner and a replaceable account sign-in envelope.
 //! Raw account passwords are needed only during explicit authentication.
+pub(super) mod security;
+
 use super::{MobileError, Result, profile::State};
 use mesh_talk_app::{AccountLogin, enable_full_sync, prepare_account_login, storage_password};
 use mesh_talk_core::{
@@ -114,9 +116,7 @@ impl LocalLogin {
             return Err(MobileError::Conflict);
         }
         if local.generation == policy.generation {
-            if serde_json::to_vec(&local).map_err(invalid)?
-                != serde_json::to_vec(policy).map_err(invalid)?
-            {
+            if &local != policy {
                 return Err(MobileError::Conflict);
             }
             return Ok(None);
@@ -169,6 +169,7 @@ impl LocalLogin {
         alias: &str,
         password: &str,
         name: &str,
+        authorize: impl FnOnce() -> Result<()>,
     ) -> Result<Self> {
         if !User::validate_username(alias) {
             return Err(MobileError::InvalidInput);
@@ -200,6 +201,7 @@ impl LocalLogin {
         if verified.as_str() != node_password {
             return Err(MobileError::Profile);
         }
+        authorize()?;
         fs::rename(stage.path(), root).map_err(invalid)?;
         Ok(installed)
     }
@@ -220,8 +222,11 @@ impl State {
                 || snapshot.revision() != login.revision
                 || value.login_name != login.alias
                 || value.security.as_ref().is_some_and(|policy| {
-                    policy.generation != security.generation
-                        || policy.totp.is_some() != security.totp.is_some()
+                    // The local policy may have committed before publication.
+                    // A missing, older or conflicting local factor is never enough.
+                    policy.generation > security.generation
+                        || (policy.generation == security.generation
+                            && (policy.version != security.version || policy.totp != security.totp))
                 })
             {
                 return Err(MobileError::Profile);
@@ -257,6 +262,9 @@ impl State {
         }
         if snapshot.account_id() != self.node.account_id() || snapshot.revision() < login.revision {
             return Err(MobileError::Profile);
+        }
+        if let Some(editor) = self.security_editor.upgrade() {
+            editor.cancel();
         }
         let mut value = AccountLogin::decode(&snapshot).map_err(invalid)?;
         if login.alias != value.login_name {
@@ -298,6 +306,39 @@ impl State {
             return Err(MobileError::Busy);
         }
         self.apply_login()?;
+        self.verify_or_install_login(alias, password, || Ok(()))?;
+        let root = self.profile.directory.join("login");
+        let login = self.login.as_mut().ok_or(MobileError::Profile)?;
+        let security = manager(&root)
+            .export_account_security(&login.owner, &login.identity_password)
+            .map_err(invalid)?
+            .into_policy();
+        if sync_all {
+            enable_full_sync(&self.node).map_err(invalid)?;
+        }
+        self.node
+            .authorize_legacy_channel_migration_if(|commit| commit())
+            .map_err(invalid)?;
+        if let Some(bytes) =
+            prepare_account_login(&self.node, alias, password, security).map_err(invalid)?
+        {
+            let snapshot = self
+                .node
+                .publish_account_access_at_revision(bytes.to_vec(), login.revision)
+                .map_err(invalid)?;
+            record_revision(&root, snapshot.revision())?;
+            login.revision = snapshot.revision();
+        }
+        self.node.stop_linking();
+        Ok(self.node.start_linking())
+    }
+
+    fn verify_or_install_login(
+        &mut self,
+        alias: &str,
+        password: &str,
+        authorize: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
         let dir = &self.profile.directory;
         let root = dir.join("login");
         if let Some(login) = &self.login {
@@ -317,30 +358,9 @@ impl State {
                 alias,
                 password,
                 &self.name,
+                authorize,
             )?);
         }
-        let login = self.login.as_mut().ok_or(MobileError::Profile)?;
-        let security = manager(&root)
-            .export_account_security(&login.owner, &login.identity_password)
-            .map_err(invalid)?
-            .into_policy();
-        if sync_all {
-            enable_full_sync(&self.node).map_err(invalid)?;
-        }
-        self.node
-            .authorize_legacy_channel_migration_if(|commit| commit())
-            .map_err(invalid)?;
-        if let Some(bytes) =
-            prepare_account_login(&self.node, alias, password, security).map_err(invalid)?
-        {
-            let snapshot = self
-                .node
-                .publish_account_access_if(bytes.to_vec(), |commit| commit())
-                .map_err(invalid)?;
-            record_revision(&root, snapshot.revision())?;
-            login.revision = snapshot.revision();
-        }
-        self.node.stop_linking();
-        Ok(self.node.start_linking())
+        Ok(())
     }
 }

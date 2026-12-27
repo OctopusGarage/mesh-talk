@@ -204,6 +204,10 @@ internal fun Home(
                     menu = false
                     phone.profile.open()
                 })
+                DropdownMenuItem(text = { Text(stringResource(R.string.security_title)) }, onClick = {
+                    menu = false
+                    phone.security.open()
+                })
                 DropdownMenuItem(text = { Text(stringResource(R.string.linked_devices)) }, onClick = {
                     menu = false
                     phone.linking.showDevices()
@@ -293,9 +297,9 @@ internal fun Home(
 }
 
 @Composable
-internal fun Avatar(displayName: String, nearby: Boolean, self: Boolean) {
+internal fun Avatar(displayName: String, nearby: Boolean, self: Boolean, description: String? = null) {
     val colors = LocalMeshColors.current
-    val presence = stringResource(when {
+    val presence = description ?: stringResource(when {
         self -> R.string.private_notes
         nearby -> R.string.nearby
         else -> R.string.device_offline

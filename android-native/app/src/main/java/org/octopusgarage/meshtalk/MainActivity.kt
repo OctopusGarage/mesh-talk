@@ -27,6 +27,9 @@ private const val LAN = "android.permission.ACCESS_LOCAL_NETWORK"
 
 class MainActivity : ComponentActivity() {
     private val phone by viewModels<PhoneModel>()
+    private val recoveryFile = registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) {
+        phone.security.receive(it)
+    }
     private val picker = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) {
         phone.profile.receive(it)
     }
@@ -102,6 +105,7 @@ class MainActivity : ComponentActivity() {
                                 val switching = phone.switching.view
                                 val devices = phone.linking.devicesView
                                 val profile = phone.profile.view
+                                val security = phone.security.view
                                 val identity = state.me
                                 if (join != null) {
                                     JoinAccount(join, phone.linking, ::scanForDevices)
@@ -115,6 +119,10 @@ class MainActivity : ComponentActivity() {
                                     LinkedDevices(state, devices, phone.linking, phone.switching, ::enableNearby)
                                 } else if (profile != null) {
                                     EditProfile(profile, phone.profile, ::choosePhoto)
+                                } else if (security != null) {
+                                    AccountSecurityScreen(security, phone.security) {
+                                        recoveryFile.launch("Mesh-Talk-recovery.txt")
+                                    }
                                 } else {
                                     val screens = rememberSaveableStateHolder()
                                     if (state.peer != null) Conversation(state, phone)

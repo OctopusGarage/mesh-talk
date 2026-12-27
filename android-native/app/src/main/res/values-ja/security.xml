@@ -1,0 +1,32 @@
+<resources>
+    <string name="security_title">アカウントのセキュリティ</string>
+    <string name="security_on">2 段階認証は有効です</string>
+    <string name="security_off">2 段階認証は無効です</string>
+    <string name="security_sync">履歴の同期がオフでも、リンク済みのデバイスは再接続時に変更を受け取ります。</string>
+    <string name="security_pending">この端末には保存済みです。パスワードを入力して他の端末への同期を再試行してください。</string>
+    <string name="security_retry">同期を再試行</string>
+    <string name="security_reload">セキュリティ設定を再読み込み</string>
+    <string name="security_unavailable">設定を開けません。端末の招待を完了またはキャンセルして、もう一度お試しください。</string>
+    <string name="security_error">保存できません。パスワードを確認し、もう一度お試しください。</string>
+    <string name="security_changed">設定の有効期限が切れたか、アカウントが更新されました。現在の設定を確認してからやり直してください。</string>
+    <string name="security_saved">セキュリティ設定をこの端末に保存しました。</string>
+    <string name="security_add_login">このプロフィールにログイン名を設定します。次回はこの名前と現在のパスワードでログインします。アカウント、端末、メッセージは保持されます。</string>
+    <string name="security_name_action">ログイン名を設定</string>
+    <string name="security_begin">認証アプリを設定</string>
+    <string name="security_enable">2 段階認証を有効にする</string>
+    <string name="security_disable">2 段階認証を無効にする</string>
+    <string name="security_disable_confirm">パスワードを知っている人はこの端末にログインできるようになります。リンク済み端末にも同期時に適用されます。</string>
+    <string name="security_setup_hint">別の端末か分割画面で認証アプリを準備してください。Mesh-Talk をロックすると設定はキャンセルされます。</string>
+    <string name="security_manual">認証アプリで Mesh-Talk にこの設定キーを入力し、10 分以内に完了してください。</string>
+    <string name="security_code">6 桁の認証コード</string>
+    <string name="recovery_title">リカバリーコード</string>
+    <string name="recovery_count">この端末で使える残りのコード · %1$d</string>
+    <string name="recovery_hint">コードは安全に保管してください。この端末では各コードを 1 回だけ使えます。再表示はできません。</string>
+    <string name="recovery_confirm">コードを安全な場所に保管しました</string>
+    <string name="recovery_file_hint">必要に応じて、平文ファイルの保存先を先に選べます。非公開の場所を選んでください。再ログインが必要になることがあります。</string>
+    <string name="recovery_select">コードの保存先を選ぶ</string>
+    <string name="recovery_selected">保存先を選択済み · 変更</string>
+    <string name="recovery_write">選択したファイルにコードを保存</string>
+    <string name="recovery_exported">保存しました。続ける前にファイルを確認してください。</string>
+    <string name="recovery_failed">保存できません。コードを安全な場所に控えてから続けてください。</string>
+</resources>

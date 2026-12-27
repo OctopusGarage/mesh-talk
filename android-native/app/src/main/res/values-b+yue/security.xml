@@ -1,0 +1,32 @@
+<resources>
+    <string name="security_title">帳戶安全</string>
+    <string name="security_on">已開啟兩步驗證</string>
+    <string name="security_off">未開啟兩步驗證</string>
+    <string name="security_sync">就算關咗記錄同步，已連結裝置重新連線後都會同步安全設定。</string>
+    <string name="security_pending">已經儲存喺呢部手機。輸入密碼再試同步去已連結裝置。</string>
+    <string name="security_retry">再試同步</string>
+    <string name="security_reload">重新載入安全設定</string>
+    <string name="security_unavailable">開唔到安全設定。請先完成或者取消裝置邀請再試。</string>
+    <string name="security_error">儲存唔到變更。請檢查密碼再試。</string>
+    <string name="security_changed">設定已逾時或者帳戶有更新。請核對依家嘅設定再試。</string>
+    <string name="security_saved">安全設定已儲存喺呢部手機。</string>
+    <string name="security_add_login">請為現有個人檔案設定登入名稱。下次用呢個名同現有密碼登入，帳戶、裝置同訊息會保留。</string>
+    <string name="security_name_action">設定登入名稱</string>
+    <string name="security_begin">設定驗證器</string>
+    <string name="security_enable">開啟兩步驗證</string>
+    <string name="security_disable">關閉兩步驗證</string>
+    <string name="security_disable_confirm">關閉之後，知道密碼嘅人就可以喺呢部手機登入。已連結裝置會喺同步後套用變更。</string>
+    <string name="security_setup_hint">請喺另一部裝置或者分割畫面開啟驗證器。鎖定 Mesh-Talk 會取消設定。</string>
+    <string name="security_manual">喺驗證器為 Mesh-Talk 輸入呢條密鑰。請喺 10 分鐘內完成設定。</string>
+    <string name="security_code">6 位數驗證碼</string>
+    <string name="recovery_title">復原碼</string>
+    <string name="recovery_count">呢部手機剩低嘅復原碼 · %1$d</string>
+    <string name="recovery_hint">請妥善保管呢啲復原碼。每組喺呢部手機只可以用一次，之後唔會再顯示。</string>
+    <string name="recovery_confirm">我已經妥善保存復原碼</string>
+    <string name="recovery_file_hint">可以先揀私人位置，之後將復原碼儲存做純文字檔。揀完可能要重新登入。</string>
+    <string name="recovery_select">揀復原碼檔案</string>
+    <string name="recovery_selected">已揀檔案 · 更改</string>
+    <string name="recovery_write">將復原碼寫入所揀檔案</string>
+    <string name="recovery_exported">已儲存復原碼。請核對檔案先繼續。</string>
+    <string name="recovery_failed">儲存唔到檔案。請先妥善記低復原碼再繼續。</string>
+</resources>

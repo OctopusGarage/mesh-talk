@@ -28,6 +28,7 @@ const UI: ReceptionConsumer = ReceptionConsumer::Desktop;
 pub(super) struct State {
     pub password: Zeroizing<String>,
     pub login: Option<LocalLogin>,
+    pub security_editor: std::sync::Weak<super::MobileSecurity>,
     pub name: String,
     pub names: Arc<Mutex<NameDirectory>>,
     pub appearance: Option<super::appearance::AppearanceStore>,
@@ -131,6 +132,7 @@ impl State {
                 &alias,
                 &password,
                 &name,
+                || Ok(()),
             )?);
         }
         node.close_profile().map_err(profile)?;
@@ -179,6 +181,7 @@ impl State {
             profile: selected,
             password,
             login,
+            security_editor: std::sync::Weak::new(),
             node,
             name,
             names: Arc::new(Mutex::new(names)),
@@ -339,6 +342,7 @@ impl State {
         runtime: &Runtime,
         reconcile: bool,
     ) -> Result<(LocalProfile, Zeroizing<String>, Option<LocalLogin>)> {
+        self.cancel_security_editor();
         self.node.stop_linking();
         if let Some(participant) = self.lan.take() {
             runtime.block_on(participant.stop());

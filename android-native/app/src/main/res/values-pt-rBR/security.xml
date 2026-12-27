@@ -1,0 +1,32 @@
+<resources>
+    <string name="security_title">Segurança da conta</string>
+    <string name="security_on">Verificação em duas etapas ativada</string>
+    <string name="security_off">Verificação em duas etapas desativada</string>
+    <string name="security_sync">Os dispositivos vinculados recebem as alterações ao se reconectar, mesmo sem sincronizar o histórico.</string>
+    <string name="security_pending">Salvo neste celular. Digite a senha para tentar sincronizar de novo com os dispositivos vinculados.</string>
+    <string name="security_retry">Tentar sincronizar de novo</string>
+    <string name="security_reload">Recarregar configurações</string>
+    <string name="security_unavailable">Não foi possível abrir as configurações. Conclua o convite para outro dispositivo ou toque em Cancelar e tente de novo.</string>
+    <string name="security_error">Não foi possível salvar a alteração. Confira a senha e tente de novo.</string>
+    <string name="security_changed">A configuração expirou ou a conta mudou. Confira os ajustes antes de tentar de novo.</string>
+    <string name="security_saved">Configurações de segurança salvas neste celular.</string>
+    <string name="security_add_login">Defina um nome de acesso para este perfil. No próximo acesso, use esse nome e a mesma senha. A conta, o dispositivo e as mensagens serão mantidos.</string>
+    <string name="security_name_action">Definir nome de acesso</string>
+    <string name="security_begin">Configurar autenticador</string>
+    <string name="security_enable">Ativar verificação em duas etapas</string>
+    <string name="security_disable">Desativar verificação em duas etapas</string>
+    <string name="security_disable_confirm">Quem souber sua senha poderá entrar neste celular. Os dispositivos vinculados aplicarão a mudança ao sincronizar.</string>
+    <string name="security_setup_hint">Abra o autenticador em outro dispositivo ou em tela dividida. Bloquear o Mesh-Talk cancela a configuração.</string>
+    <string name="security_manual">Digite esta chave do Mesh-Talk no autenticador. Conclua em até 10 minutos.</string>
+    <string name="security_code">Código de 6 dígitos</string>
+    <string name="recovery_title">Códigos de recuperação</string>
+    <string name="recovery_count">Códigos restantes neste celular · %1$d</string>
+    <string name="recovery_hint">Guarde estes códigos em local seguro. Cada código funciona uma única vez neste celular. A lista não será exibida novamente.</string>
+    <string name="recovery_confirm">Guardei os códigos em local seguro</string>
+    <string name="recovery_file_hint">Opcional. Escolha um local privado para salvar depois um arquivo de texto sem criptografia. Talvez seja necessário entrar de novo.</string>
+    <string name="recovery_select">Escolher arquivo de recuperação</string>
+    <string name="recovery_selected">Arquivo selecionado · Alterar</string>
+    <string name="recovery_write">Salvar códigos no arquivo escolhido</string>
+    <string name="recovery_exported">Códigos salvos. Confira o arquivo antes de continuar.</string>
+    <string name="recovery_failed">Não foi possível salvar o arquivo. Guarde uma cópia privada dos códigos antes de continuar.</string>
+</resources>

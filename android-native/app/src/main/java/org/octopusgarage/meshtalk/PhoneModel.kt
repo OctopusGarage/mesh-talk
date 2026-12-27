@@ -59,6 +59,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     private var wifi: WifiDiscovery? = null
     private var save: Job? = null
     val profile = ProfileController(app, viewModelScope, io, { session }, { ui.me }) { refreshes.trySend(it) }
+    val security = SecurityController(app, viewModelScope, io, { session }, { ui.me }) { refreshes.trySend(it) }
     val switching = AccountSwitchController(viewModelScope, io, { session }, { ui.me?.accountId }, ::finishSession)
     val linking = LinkingController(app, viewModelScope, io, { session }, { refreshes.trySend(it) }) { alias ->
         val ticket = ++generation
@@ -83,10 +84,13 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
                 // Retry a damaged file on an explicit edit or the next unlock,
                 // never on each incoming message.
                 val readingAppearance = !ui.changingAppearance && !ui.appearanceUnavailable
+                val watched = security.watchedEditor()
                 try {
                     var appearance: PhoneAppearance? = null
+                    var expired = false
                     val (inbox, rows, identity) = withContext(io) {
                         val inbox = owner.inbox()
+                        expired = watched?.isClosed() == true
                         if (readingAppearance) {
                             try { appearance = owner.appearance() } catch (_: MobileException) {
                                 // Failure of a preference file cannot lock the user out of chat.
@@ -96,6 +100,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
                     }
                     if (session !== owner || revision != networkRevision || switching.busy) continue
                     ui = ui.copy(people = inbox.people, me = identity)
+                    if (watched != null && expired) security.invalidate(watched)
                     if (preferences == appearanceRevision && readingAppearance) {
                         ui = ui.copy(
                             appearance = appearance ?: ui.appearance,
@@ -195,6 +200,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
                 opened = null
                 ui = PhoneState(lockGeneration = ticket, me = me)
                 profile.resumePicker()
+                security.resumeDestination()
                 refreshes.trySend(owner)
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
@@ -429,6 +435,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
         ++networkRevision
         val current = ui
         profile.close()
+        security.close()
         switching.reset()
         linking.reset()
         val owner = session
@@ -464,6 +471,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         profile.clear()
+        security.clear()
         if (session != null || linking.joinView != null) lock()
         refreshes.close()
         super.onCleared()

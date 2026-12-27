@@ -220,6 +220,25 @@ impl Node {
     pub fn publish_account_access_if(
         &self,
         payload: Vec<u8>,
+        authorize: impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
+    ) -> Result<AccountAccessSnapshot, NodeError> {
+        self.publish_account_access(payload, None, authorize)
+    }
+
+    /// Refuse to republish credentials prepared before a concurrent pull.
+    /// The revision check and merge share the account access store lock.
+    pub fn publish_account_access_at_revision(
+        &self,
+        payload: Vec<u8>,
+        revision: u64,
+    ) -> Result<AccountAccessSnapshot, NodeError> {
+        self.publish_account_access(payload, Some(revision), |commit| commit())
+    }
+
+    fn publish_account_access(
+        &self,
+        payload: Vec<u8>,
+        expected: Option<u64>,
         mut authorize: impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>,
     ) -> Result<AccountAccessSnapshot, NodeError> {
         if payload.is_empty() || payload.len() > MAX_PAYLOAD {
@@ -231,13 +250,13 @@ impl Node {
         let mut published = None;
         authorize(&mut || {
             let mut store = self.account_access.lock().expect("account access mutex");
-            let next = store
-                .current(&self.account_id())
-                .map_or(0, |r| r.revision)
-                .checked_add(1)
-                .ok_or_else(|| {
-                    NodeError::InvalidInput("account access revision exhausted".into())
-                })?;
+            let current = store.current(&self.account_id()).map_or(0, |r| r.revision);
+            if expected.is_some_and(|revision| revision != current) {
+                return Err(NodeError::Authorization("Account access changed".into()));
+            }
+            let next = current.checked_add(1).ok_or_else(|| {
+                NodeError::InvalidInput("account access revision exhausted".into())
+            })?;
             let snapshot = AccountAccessSnapshot::new(
                 &self.account,
                 super::node::now_millis().max(next),
@@ -544,6 +563,27 @@ impl AccessRetry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stale_security_publication_cannot_replace_newer_login_credentials() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = open_node(dir.path(), &Account::generate());
+        let before = node.publish_account_access_at_revision(vec![1], 0).unwrap();
+        let current = node
+            .publish_account_access_at_revision(vec![2], before.revision())
+            .unwrap();
+        let mut updates = node.subscribe_account_access();
+        updates.borrow_and_update();
+        assert!(
+            node.publish_account_access_at_revision(vec![3], before.revision())
+                .is_err()
+        );
+        assert!(!updates.has_changed().unwrap());
+        let after = node.account_access_snapshot().unwrap();
+        assert_eq!(after.revision(), current.revision());
+        assert_eq!(after.payload(), &[2]);
+    }
+
     #[test]
     fn authenticated_record_rejects_tamper_oversize_and_stale_and_survives_restart() {
         let dir = tempfile::tempdir().unwrap();

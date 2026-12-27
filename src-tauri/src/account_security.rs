@@ -185,24 +185,6 @@ fn enrollment_error(error: mesh_talk_core::identity::errors::IdentityError) -> C
     }
 }
 
-fn base32(bytes: &[u8]) -> String {
-    let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-    let mut out = String::new();
-    let mut bits = 0u32;
-    let mut count = 0;
-    for byte in bytes {
-        bits = (bits << 8) | u32::from(*byte);
-        count += 8;
-        while count >= 5 {
-            count -= 5;
-            out.push(alphabet[((bits >> count) & 31) as usize] as char);
-        }
-    }
-    if count > 0 {
-        out.push(alphabet[((bits << (5 - count)) & 31) as usize] as char);
-    }
-    out
-}
 #[derive(Serialize)]
 pub struct Mutation {
     pub sync_pending: bool,
@@ -248,7 +230,7 @@ pub(crate) async fn mutate(
                 #[cfg(test)]
                 preparation_pause(&owner);
                 let enrollment = manager.begin_account_totp_if_disabled(&info.user.name, &info.password, now).map_err(enrollment_error)?;
-                let manual_seed = base32(enrollment.secret.as_ref());
+                let manual_seed = mesh_talk_app::authenticator_seed(enrollment.secret.as_ref());
                 let setup = Setup { otpauth_uri: authenticator_uri(&info.user, &manual_seed), manual_seed, recovery_codes: enrollment.recovery_codes.to_vec() };
                 admission.checked_at_lock_revision(runtime, revision, || { let mut slot = app.totp_pending.lock().map_err(|_| CommandError::Internal("Enrollment state unavailable".into()))?; *slot = Some(Pending { lease: admission.lease().clone(), revision, expires: std::time::Instant::now() + std::time::Duration::from_secs(600), enrollment }); Ok(()) })?;
                 return serde_json::to_value(setup).map_err(|e| CommandError::Internal(e.to_string()));
@@ -342,7 +324,7 @@ mod tests {
     #[test]
     fn setup_base32_matches_rfc_vector() {
         assert_eq!(
-            base32(b"12345678901234567890"),
+            mesh_talk_app::authenticator_seed(b"12345678901234567890"),
             "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
         );
     }

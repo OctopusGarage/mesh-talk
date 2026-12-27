@@ -36,4 +36,5 @@ thiserror = "2"
 uniffi = { version = "=0.31.2", default-features = false }
 
 [dev-dependencies]
+ring = "0.17.14"
 mesh-talk-core = { path = "../mesh-talk-core", features = ["fast-test-kdf"] }

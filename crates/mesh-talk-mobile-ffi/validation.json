@@ -13,6 +13,10 @@
         "guide": "docs/architecture/android-client-design.md",
         "invariants": [
           {
+            "name": "Require fresh authentication and a current editor to change two-step verification. Preserve newer credentials and local recovery history.",
+            "reference": "docs/architecture/android-client-design.md#manage-two-step-verification"
+          },
+          {
             "name": "Commit one signed profile revision, reject stale edits and reconcile portable appearance only with consent without exporting local defaults.",
             "reference": "docs/architecture/android-client-design.md#edit-a-profile-and-choose-appearance"
           },

@@ -4065,6 +4065,7 @@ dependencies = [
  "hex",
  "mesh-talk-app",
  "mesh-talk-core",
+ "ring",
  "serde",
  "serde_json",
  "tempfile",

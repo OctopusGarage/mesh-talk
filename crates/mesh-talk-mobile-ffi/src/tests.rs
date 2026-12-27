@@ -1,6 +1,7 @@
 mod appearance;
 mod edit_profile;
 mod linking;
+mod security;
 mod switching;
 use super::*;
 

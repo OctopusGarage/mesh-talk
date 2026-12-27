@@ -1,0 +1,32 @@
+<resources>
+    <string name="security_title">账号安全</string>
+    <string name="security_on">已开启双重验证</string>
+    <string name="security_off">未开启双重验证</string>
+    <string name="security_sync">已关联的设备重新连接后会同步安全设置，即使关闭了历史同步。</string>
+    <string name="security_pending">已保存在此手机上。输入密码，重新尝试同步到已关联的设备。</string>
+    <string name="security_retry">重试同步</string>
+    <string name="security_reload">重新加载安全设置</string>
+    <string name="security_unavailable">无法打开安全设置。请先完成或取消当前设备邀请，再重试。</string>
+    <string name="security_error">未能保存更改。请检查密码后重试。</string>
+    <string name="security_changed">设置已过期或账号有更新。请核对当前设置后重试。</string>
+    <string name="security_saved">安全设置已保存在此手机上。</string>
+    <string name="security_add_login">请为现有资料设置登录名。下次用此名称和当前密码登录，账号、设备和消息保持不变。</string>
+    <string name="security_name_action">设置登录名</string>
+    <string name="security_begin">设置身份验证器</string>
+    <string name="security_enable">开启双重验证</string>
+    <string name="security_disable">关闭双重验证</string>
+    <string name="security_disable_confirm">关闭后，任何知道密码的人都可在此手机上登录。已关联的设备会在同步后应用此更改。</string>
+    <string name="security_setup_hint">请在另一台设备或分屏中打开验证器。锁定 Mesh-Talk 会取消设置。</string>
+    <string name="security_manual">在验证器中为 Mesh-Talk 输入此密钥。请在 10 分钟内完成设置。</string>
+    <string name="security_code">6 位动态验证码</string>
+    <string name="recovery_title">恢复码</string>
+    <string name="recovery_count">此手机剩余恢复码 · %1$d</string>
+    <string name="recovery_hint">请私密保存这些恢复码。每个恢复码在此手机上只能用一次，之后将不再显示。</string>
+    <string name="recovery_confirm">我已妥善保存恢复码</string>
+    <string name="recovery_file_hint">可选。先选择私密位置，稍后可将恢复码保存为明文文件。选完后可能需要重新登录。</string>
+    <string name="recovery_select">选择恢复码文件</string>
+    <string name="recovery_selected">已选文件 · 更改</string>
+    <string name="recovery_write">将恢复码写入所选文件</string>
+    <string name="recovery_exported">恢复码已保存。请核对文件后再继续。</string>
+    <string name="recovery_failed">无法保存文件。请先自行妥善记录恢复码再继续。</string>
+</resources>

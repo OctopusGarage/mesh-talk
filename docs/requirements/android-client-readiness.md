@@ -17,7 +17,8 @@ applies only to the paired PWA. All Android release gates remain open.
   device activity, offline sign-in, signed profile edits, appearance
   reconciliation, private notes and draft conflicts. Include
   `tests::linking::personal::` for two live participants with separate stores.
-  Run the desktop `device_enrollment::tests::` and
+  Include `tests::security::` for the editor lifetime and recovery. Run the
+  desktop `device_enrollment::tests::`, `account_security::tests::` and
   `shared_account_login::tests::` filters against the shared workflow.
   The loopback test supplies signed peer announcements directly and relaxes
   the physical-interface filter only for its two local participants. It
@@ -31,7 +32,9 @@ applies only to the paired PWA. All Android release gates remain open.
   `:app:connectedDebugAndroidTest` on an isolated ARM64 Android test device for
   library loading, canceled enrollment, account creation, switching, encrypted draft
   recovery, offline device renaming, sync settings, image conversion,
-  profile and appearance persistence and invalid credentials.
+  profile and appearance persistence and invalid credentials. The authenticator
+  fixture derives a code from the displayed manual key and checks enrollment,
+  lock, sign-in, recovery-code use, disable and another offline sign-in.
   The binding test uses its own temporary directory under app-private storage.
 - Follow the [APK build and install steps](../architecture/android-client-design.md#build-the-rust-library-into-the-apk)
   for UI and network checks. Preserve the signed candidate and record build
@@ -108,6 +111,9 @@ test identities. Run both native hosts against the same account rules.
 | Cancel, lock or kill the joining app during enrollment. Interrupt immediately before and after profile publication. | An abandoned attempt cannot publish into a later session. Reopen either a complete verified profile or the original state. Never create a second account on retry. |
 | Link with history off and a second factor enabled. Change the shared credentials on the source and let access sync complete. | Enforce the current credentials and policy on both hosts. Old credentials fail after adoption. History stays off. Saved-login consent and storage keys remain local. |
 | Change each [sync category](../architecture/android-client-design.md#what-follows-the-account) independently. Reconnect after a change during a page read. | Respect both devices' selections. Keep explicit opt-outs after restart. Resume missed eligible pages without overwriting profile, remarks or theme with blank defaults. |
+| Add a login name to an old password-only profile without networking. Cancel during preparation and try a duplicate name. | Only a confirmed, verified envelope replaces password-only unlock. Keep the same account, device and messages. Never create a linking code. |
+| Use a separate authenticator and a real document provider. Cancel the picker, switch users, deny the write and lock during setup. Try an expired code and a second attempt. | Never write an unrequested file. Only the selected file may contain the recovery codes. The manual key and codes disappear on exit. A canceled editor cannot activate a policy. |
+| Enable on the first device. Leave history off on the second. Sign in with a recovery code there, then disable and reconnect. Interrupt a local change before publication. | Reconcile policy independently of history. A used code stays spent on that device. Retrying publication requires reauthentication and preserves newer signed credentials. No secret in status or logs. |
 | Edit nickname, multiline bio and photo offline. Change the signed record on the other device with an editor still open. Test both orderings and reopen after a save. | Save all fields together. Show a reload action on conflict. Preserve the winning revision, login and private device label. Check public propagation to a separate contact. |
 | Pick a rotated photo, a file over 8 MiB and a damaged image. Cancel, lock, change accounts and kill the app during selection. | Only accept the same device, account and revision. Check orientation, 256-pixel output, the 48 KiB publication limit and absence of source metadata. Preserve the previous photo on failure. |
 | Change language and theme offline with appearance disabled. Enable it, restart, select Follow system and try a desktop-only pack. Switch users and check locked screens. | No blank publication or overwritten desktop theme. A newer supported edit arrives once. OS language, other users and sign-in stay independent. An unreadable preference snapshot leaves chat available. |

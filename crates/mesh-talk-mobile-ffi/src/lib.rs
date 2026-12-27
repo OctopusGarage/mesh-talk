@@ -22,6 +22,7 @@ pub use devices::{AccessProblem, DeviceOverview, DeviceProgress, SyncOption, Syn
 pub use edit_profile::MyProfile;
 pub use enrollment::{LinkSource, MobileEnrollment};
 use login::LocalLogin;
+pub use login::security::{AuthenticatorSetup, MobileSecurity, SecurityStatus};
 use mesh_talk_core::transport::net::DEFAULT_DISCOVERY_PORT;
 use profile::State;
 use profiles::PhoneStore;

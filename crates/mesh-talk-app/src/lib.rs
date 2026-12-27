@@ -1,7 +1,9 @@
 //! Shared native sign-in and enrollment. Hosts retain session authority,
 //! storage layout, cancellation and the atomic publication of a verified stage.
 mod profile;
+mod security;
 pub use profile::{portable_appearance, valid_avatar_url};
+pub use security::{authenticator_seed, prepare_security_update};
 
 use mesh_talk_core::{
     identity::{account_security::AccountSecurityPolicy, manager::IdentityManager},
@@ -134,16 +136,13 @@ pub fn prepare_account_login(
         let value = AccountLogin::decode(&snapshot)?;
         if let Some(published) = &value.security
             && (published.generation > security.generation
-                || (published.generation == security.generation
-                    && serde_json::to_vec(published).ok() != serde_json::to_vec(&security).ok()))
+                || (published.generation == security.generation && published != &security))
         {
             return Err(LoginError::Service(
                 "Conflicting or newer published security policy".into(),
             ));
         }
-        if value.sync_all == sync_all
-            && serde_json::to_vec(&value.security).ok() == serde_json::to_vec(&Some(&security)).ok()
-        {
+        if value.sync_all == sync_all && value.security.as_ref() == Some(&security) {
             return Ok(None);
         }
         // A device preparing a code may still have stale local credentials.

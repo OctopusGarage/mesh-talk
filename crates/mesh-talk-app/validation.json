@@ -6,13 +6,17 @@
       "paths": ["crates/mesh-talk-app/"],
       "rust": [
         { "package": "mesh-talk-app", "filters": ["tests::"] },
-        { "package": "mesh-talk", "filters": ["device_enrollment::tests::", "shared_account_login::tests::", "settings::appearance::tests::", "avatars::tests::"] },
-        { "package": "mesh-talk-mobile-ffi", "filters": ["tests::linking::", "tests::appearance::", "tests::edit_profile::"] }
+        { "package": "mesh-talk", "filters": ["device_enrollment::tests::", "shared_account_login::tests::", "settings::appearance::tests::", "avatars::tests::", "account_security::tests::"] },
+        { "package": "mesh-talk-mobile-ffi", "filters": ["tests::linking::", "tests::appearance::", "tests::edit_profile::", "tests::security::"] }
       ],
       "capability": {
         "summary": "Share native account enrollment and portable profile formats while keeping storage and device identities separate.",
         "guide": "docs/architecture/android-client-design.md",
         "invariants": [
+          {
+            "name": "Use the same authenticator seed format and update the signed security policy without changing credentials or requesting full synchronization.",
+            "reference": "docs/architecture/android-client-design.md#manage-two-step-verification"
+          },
           {
             "name": "Both native hosts recognize the same portable choices and inline photo formats without publishing a device default.",
             "reference": "docs/architecture/android-client-design.md#edit-a-profile-and-choose-appearance"

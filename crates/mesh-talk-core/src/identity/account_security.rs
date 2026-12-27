@@ -20,7 +20,7 @@ pub struct AccountSecurity {
     pub blocked_until: u64,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct TotpEnrollment {
     /// RFC 6238 HMAC-SHA1 key, encrypted by the containing credential record.
@@ -30,7 +30,7 @@ pub struct TotpEnrollment {
 }
 
 /// Private wire policy deliberately excludes device-local verification history.
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct AccountSecurityPolicy {
     pub version: u8,

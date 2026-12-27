@@ -29,7 +29,7 @@ private fun Portrait(url: String?, name: String) {
         Image(current, stringResource(R.string.profile_photo), Modifier.size(88.dp).clip(CircleShape),
             contentScale = ContentScale.Crop)
     } else {
-        Avatar(name, nearby = false, self = true)
+        Avatar(name, nearby = false, self = true, description = stringResource(R.string.profile_photo))
     }
 }
 

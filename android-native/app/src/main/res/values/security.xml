@@ -1,0 +1,32 @@
+<resources>
+    <string name="security_title">Account security</string>
+    <string name="security_on">Two-step verification is on</string>
+    <string name="security_off">Two-step verification is off</string>
+    <string name="security_sync">Linked devices receive changes when they reconnect, even with history sync off.</string>
+    <string name="security_pending">Saved on this phone. Enter your password to retry sharing the change with linked devices.</string>
+    <string name="security_retry">Retry sync</string>
+    <string name="security_reload">Reload security settings</string>
+    <string name="security_unavailable">Couldn’t open security settings. Finish or cancel any active device invitation and try again.</string>
+    <string name="security_error">Couldn’t save the change. Check your password and try again.</string>
+    <string name="security_changed">Setup expired or the account changed. Check the current settings before trying again.</string>
+    <string name="security_saved">Security settings saved on this phone.</string>
+    <string name="security_add_login">Set a login name for this existing profile. Next time, sign in with this name and your current password. Your account, device and messages stay the same.</string>
+    <string name="security_name_action">Set login name</string>
+    <string name="security_begin">Set up an authenticator</string>
+    <string name="security_enable">Enable two-step verification</string>
+    <string name="security_disable">Turn off two-step verification</string>
+    <string name="security_disable_confirm">Anyone with your password will be able to sign in on this phone. Linked devices will apply this change when they sync.</string>
+    <string name="security_setup_hint">Have an authenticator ready on another device or in split screen. Locking Mesh-Talk cancels setup.</string>
+    <string name="security_manual">Enter this setup key in your authenticator for Mesh-Talk. Finish within 10 minutes.</string>
+    <string name="security_code">6-digit authenticator code</string>
+    <string name="recovery_title">Recovery codes</string>
+    <string name="recovery_count">Recovery codes left on this phone · %1$d</string>
+    <string name="recovery_hint">Keep these codes private. You can use each code once on this phone. They won’t be shown again.</string>
+    <string name="recovery_confirm">I saved the recovery codes in a safe place</string>
+    <string name="recovery_file_hint">Optional. Choose a private location now to save a plain text file later. You may need to sign in again.</string>
+    <string name="recovery_select">Choose a recovery file</string>
+    <string name="recovery_selected">File selected · Change</string>
+    <string name="recovery_write">Save codes to the selected file</string>
+    <string name="recovery_exported">Recovery codes saved. Verify the file before continuing.</string>
+    <string name="recovery_failed">Couldn’t save the file. Keep a private copy of the codes before continuing.</string>
+</resources>
