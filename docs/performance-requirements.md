@@ -1279,6 +1279,12 @@ deadline through the next attempt so repeated contention cannot renew the
 first 500 ms retry. Check the [retry owner](architecture/scheduled-work.md#choose-an-existing-owner)
 with optional history disabled and no unrelated activity.
 
+Gate optional reuse on both supply and demand. For [sticker delivery](features/CUSTOMIZATION_PACKS.md#sticker-message-delivery),
+no local sources means zero pending-file pages, even on repair. Use the existing
+account-scoped personal metadata load (up to 2,048 rows, 2 MiB) when there is no
+pack. Never load artwork to decide whether to query demand. With sources, keep
+32-row turns, serial registration and a bounded retry from the first page.
+
 Do not classify a permanently retrying historical queue as an unlimited active
 workload. Distinguish actionable progress from blocked work, record its outcome
 and retain a bounded retry deadline. Successful reads, metadata comparisons and

@@ -1418,6 +1418,11 @@ tags out of chat metadata. Share encoded ZIP payloads only when the original
 archive can be reconstructed byte for byte. See
 [personal stickers](features/CUSTOMIZATION_PACKS.md#personal-stickers).
 
+Source availability has its own trigger. An installed pack or a newly usable
+personal image can satisfy a pending transfer, even after a silent linked edit.
+Skip the pending-file walk when neither can supply artwork. Keep ordinary file
+reception independent of this optional shortcut.
+
 ## Keep independent resource checks off the Linux archive path
 
 Run the current Linux idle measurement alongside archive production. Require

@@ -3515,7 +3515,10 @@ cover queued retirement, surviving shared demand and finite admission.
 Background source preparation must also be demand-owned: an installed catalog is
 not a request to decode every asset into a bounded native cache. Read the existing
 pending owner without claiming its work, preserve continuation through filtered
-pages and hydrate only selected artwork. Do not let a successful registration
+pages and hydrate only selected artwork. Before opening a pending page, check
+whether the scoped library can supply anything. Distinguish unloaded metadata
+from an empty catalog. Wake on newly usable sources, including remote edits
+that suppress publication, and cover a late catalog read during a pack sweep. Do not let a successful registration
 receipt suppress later demand after cache eviction. The
 [installed source controls](../frontend/src/lib/installedStickerSources.test.ts)
 and [pending file projection](../crates/mesh-talk-core/src/node/filebook/indexed.rs)

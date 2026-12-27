@@ -2730,7 +2730,7 @@
             "reference": "docs/features/CUSTOMIZATION_PACKS.md#personal-stickers"
           },
           {
-            "name": "A canonical bounded filename carries presentation identity; the authenticated manifest binds image bytes. Existing pending metadata owns serial installed-source preparation: no demand reads no artwork, filtered pages retain progress and cache eviction permits re-demand. Current owner/account and content fences remain authoritative.",
+            "name": "A canonical bounded filename carries presentation identity; the authenticated manifest binds image bytes. An empty pack and personal source catalog skips demand pages. New local and linked sources resume serial preparation from existing pending metadata: no demand reads no artwork, filtered pages retain progress and cache eviction permits re-demand. Current owner/account and content fences remain authoritative.",
             "reference": "docs/features/CUSTOMIZATION_PACKS.md#sticker-message-delivery"
           },
           {
