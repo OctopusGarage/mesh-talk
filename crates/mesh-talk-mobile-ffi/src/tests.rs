@@ -25,6 +25,7 @@ fn detached_profile_retains_drafts_and_releases_event_observers() {
     struct Wake;
     impl MobileChanges for Wake {
         fn changed(&self) {}
+        fn devices_changed(&self) {}
     }
     let dir = tempfile::tempdir().unwrap();
     let phone = create(&dir, "Mobile");

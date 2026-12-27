@@ -74,6 +74,23 @@ impl AccountLogin {
     }
 }
 
+/// Called by a verified source or when first applying a signed login revision.
+/// Enrollment applies the joining device's independent history choice instead.
+pub fn enable_full_sync(node: &Node) -> Result<(), NodeError> {
+    for category in [
+        SyncCategory::History,
+        SyncCategory::Attachments,
+        SyncCategory::Profile,
+        SyncCategory::Appearance,
+        SyncCategory::Contacts,
+    ] {
+        if !node.device_sync_policy().enabled(category) {
+            node.set_device_sync_category(category, true)?;
+        }
+    }
+    Ok(())
+}
+
 /// Only on explicit source consent. Never overwrite a newer login with
 /// credentials that happened to unlock this device before synchronization.
 pub fn prepare_account_login(

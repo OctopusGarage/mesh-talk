@@ -75,6 +75,13 @@ impl UiChanges {
     pub(in crate::node) fn sync_status(&self) {
         self.notify(|revision| revision.sync_status = revision.sync_status.wrapping_add(1));
     }
+    // An access exchange can report progress without changing credentials.
+    // Keep that observation off the legacy replication wake.
+    pub(in crate::node) fn access_status(&self) {
+        self.desktop.send_modify(|revision| {
+            revision.sync_status = revision.sync_status.wrapping_add(1);
+        });
+    }
     pub(in crate::node) fn documents(&self, scope: DocumentUiScope, status_changed: bool) {
         self.notify(|revision| {
             let counter = match scope {

@@ -8,9 +8,52 @@ import org.junit.Test
 import uniffi.mesh_talk_mobile.MobileEnrollment
 import uniffi.mesh_talk_mobile.MobileException
 import uniffi.mesh_talk_mobile.MobileSession
+import uniffi.mesh_talk_mobile.SyncOption
 import uniffi.mesh_talk_mobile.localProfiles
 
 class NativeProfileTest {
+    @Test fun changingSyncAndDeviceNameOfflineSurvivesReopen() {
+        val base = InstrumentationRegistry.getInstrumentation().targetContext.noBackupFilesDir
+        val root = Files.createTempDirectory(base.toPath(), "sync-").toFile()
+        val password = UUID.randomUUID().toString()
+        try {
+            val original = MobileSession.open(root.absolutePath, password, "Alice").use { phone ->
+                val me = phone.identity()
+                assertThrows(MobileException.InvalidInput::class.java) {
+                    phone.renameDevice("界".repeat(43), true)
+                }
+                phone.renameDevice("  Travel  ", false)
+                phone.setSyncCategory(SyncOption.HISTORY, false)
+                phone.setSyncCategory(SyncOption.ATTACHMENTS, true)
+                phone.setSyncCategory(SyncOption.PROFILE, false)
+                phone.setSyncCategory(SyncOption.APPEARANCE, true)
+                phone.setSyncCategory(SyncOption.CONTACTS, true)
+                phone.lock()
+                assertThrows(MobileException.Locked::class.java) { phone.renameDevice("Old", true) }
+                me
+            }
+            MobileSession.open(root.absolutePath, password, null).use { phone ->
+                val state = phone.deviceOverview()
+                val ready = DevicesView(overview = state)
+                assertTrue(ready.editable)
+                assertFalse(DevicesView().editable)
+                assertFalse(ready.copy(saving = true).editable)
+                assertFalse(ready.copy(preparing = true).editable)
+                assertFalse(ready.copy(code = "pending").editable)
+                assertFalse(ready.copy(overview = state.copy(invitationActive = true)).editable)
+                assertEquals("Travel", state.deviceLabel)
+                assertFalse(state.shareLabel || state.profileEnabled || state.historyEnabled)
+                assertTrue(state.appearanceEnabled && state.attachmentsEnabled && state.contactsEnabled)
+                assertEquals(original, phone.identity())
+                phone.renameDevice("", true)
+                assertEquals("", phone.deviceOverview().deviceLabel)
+                phone.lock()
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun switchingReleasesThePreviousSessionAndPreservesItsPrivateDraft() {
         val base = InstrumentationRegistry.getInstrumentation().targetContext.noBackupFilesDir
         val root = Files.createTempDirectory(base.toPath(), "switch-").toFile()

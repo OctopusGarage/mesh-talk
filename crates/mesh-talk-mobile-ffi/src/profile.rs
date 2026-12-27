@@ -34,8 +34,8 @@ pub(super) struct State {
     pub lan: Option<ParticipantRuntime>,
     pub draft_base: Option<(String, Option<mesh_talk_core::node::DocumentVersion>)>,
     pub history_contacts: Option<(u64, Vec<String>)>,
-    #[cfg(test)]
     pub roster: Arc<Mutex<Roster>>,
+    pub activity: Option<super::device_activity::Activity>,
     cursor: ReceptionCursor,
     pub flush_slots: Arc<tokio::sync::Semaphore>,
     pub profile: LocalProfile,
@@ -177,8 +177,8 @@ impl State {
             draft_base: None,
             history_contacts: None,
             cursor,
-            #[cfg(test)]
             roster,
+            activity: None,
             flush_slots: Arc::new(tokio::sync::Semaphore::new(2)),
         })
     }
@@ -218,12 +218,16 @@ impl State {
         self.node
             .configure_privacy(&self.profile.directory, &self.password, &own, visibility)
             .map_err(profile)?;
+        self.node
+            .set_device_hostname(Some(self.node.device_label().display()))
+            .map_err(profile)?;
         self.lan = Some(prepared.launch_with_account_access(&self.name));
         Ok(())
     }
 
     pub fn observe(&mut self, changes: Arc<dyn MobileChanges>) {
         let mut ui = self.node.subscribe_desktop_ui_changes();
+        let mut previous = *ui.borrow_and_update();
         let mut roster = self.node.subscribe_roster_changes();
         let mut access = self.node.subscribe_account_access();
         let mut documents = self.node.subscribe_account_documents();
@@ -237,7 +241,20 @@ impl State {
                     result = access.changed() => result.is_err(),
                     result = devices.changed() => result.is_err(),
                     result = profile.changed() => result.is_err(),
-                    result = ui.changed() => result.is_err(),
+                    result = ui.changed() => {
+                        if result.is_err() {
+                            break;
+                        }
+                        let latest = *ui.borrow_and_update();
+                        previous.sync_status = latest.sync_status;
+                        let only_sync = previous == latest;
+                        previous = latest;
+                        if only_sync {
+                            changes.devices_changed();
+                            continue;
+                        }
+                        false
+                    },
                     result = roster.changed() => result.is_err(),
                 };
                 if closed {
@@ -274,6 +291,14 @@ impl State {
             None
         };
         let people = self.people()?;
+        if self.lan.is_some() {
+            self.observe_devices(
+                self.node
+                    .linked_devices()
+                    .into_iter()
+                    .map(|d| d.public.user_id()),
+            );
+        }
         let mut more = false;
         if let Some(page) = page {
             self.node
@@ -294,6 +319,9 @@ impl State {
             runtime.block_on(participant.stop());
         }
         let applied = self.apply_login();
+        if let Some(mut activity) = self.activity.take() {
+            activity.flush();
+        }
         drop(self.names);
         self.node.close_profile().map_err(profile)?;
         applied?;

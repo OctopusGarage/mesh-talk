@@ -48,8 +48,9 @@ Linked computers share one account identity. You cannot revoke just one
 computer. On a trusted computer, open **Link a device** and review **Re-key**.
 Confirming creates a new identity on that computer. Your contacts will see a
 new account. Link each trusted device again. Other computers retain the old
-identity and their existing copies. A phone has its own access grant that you
-can revoke separately.
+identity and their existing copies. A native Android installation linked
+to the same account has the same authority as a computer. Only a phone
+paired through the browser gateway uses a separately revocable gateway grant.
 
 ## Connection tips
 

@@ -2,6 +2,7 @@
 //! a background dispatcher. Only the core owns encrypted history and delivery.
 #![cfg(feature = "participant")]
 mod chat;
+mod device_activity;
 mod devices;
 mod enrollment;
 mod login;
@@ -11,7 +12,7 @@ mod profiles;
 mod tests;
 
 use chat::{Draft, Message};
-pub use devices::{DeviceOverview, DeviceProgress, SyncProgress};
+pub use devices::{AccessProblem, DeviceOverview, DeviceProgress, SyncOption, SyncProgress};
 pub use enrollment::{LinkSource, MobileEnrollment};
 use login::LocalLogin;
 use mesh_talk_core::transport::net::DEFAULT_DISCOVERY_PORT;
@@ -64,6 +65,7 @@ pub struct PhoneIdentity {
 #[uniffi::export(with_foreign)]
 pub trait MobileChanges: Send + Sync {
     fn changed(&self);
+    fn devices_changed(&self);
 }
 
 #[derive(uniffi::Object)]
@@ -158,8 +160,17 @@ impl MobileSession {
     }
 
     pub fn start_linking(&self, login_name: String, password: String) -> Result<String> {
+        self.start_linking_with_sync(login_name, password, false)
+    }
+
+    pub fn start_linking_with_sync(
+        &self,
+        login_name: String,
+        password: String,
+        sync_all: bool,
+    ) -> Result<String> {
         let password = Zeroizing::new(password);
-        self.access(|s, _| s.invite(&login_name, &password))
+        self.access(|s, _| s.invite(&login_name, &password, sync_all))
     }
 
     pub fn stop_linking(&self) -> Result<()> {

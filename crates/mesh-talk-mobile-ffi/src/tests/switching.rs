@@ -173,3 +173,72 @@ fn a_damaged_original_login_never_falls_back_to_password_only_or_blocks_other_us
     assert_eq!(reopened.identity().unwrap(), id);
     assert_eq!(std::fs::read(&damage).unwrap(), b"incomplete");
 }
+
+#[test]
+fn device_preferences_are_separate_from_account_identity_and_other_local_users() {
+    let dir = tempfile::tempdir().unwrap();
+    let phone = register(&dir, "alice", PASSWORD).unwrap();
+    let before = phone.identity().unwrap();
+    assert_eq!(
+        phone.rename_device("no\nname".into(), true),
+        Err(MobileError::InvalidInput)
+    );
+    assert_eq!(
+        phone.rename_device("界".repeat(43), true),
+        Err(MobileError::InvalidInput)
+    );
+    phone
+        .rename_device("  Travel phone  ".into(), true)
+        .unwrap();
+    phone
+        .access(|s, _| {
+            assert_eq!(
+                s.node.device_hostnames().unwrap()[&before.device_id],
+                "Travel phone"
+            );
+            assert_eq!(
+                s.node
+                    .account_display_name(&before.account_id)
+                    .unwrap()
+                    .as_ref(),
+                Some(&before.display_name)
+            );
+            Ok(())
+        })
+        .unwrap();
+    for (category, enabled) in [
+        (SyncOption::History, false),
+        (SyncOption::Attachments, true),
+        (SyncOption::Profile, false),
+        (SyncOption::Appearance, true),
+        (SyncOption::Contacts, true),
+    ] {
+        phone.set_sync_category(category, enabled).unwrap();
+    }
+    assert_eq!(phone.identity().unwrap(), before);
+    phone.lock().unwrap();
+    assert_eq!(
+        phone.set_sync_category(SyncOption::Contacts, false),
+        Err(MobileError::Locked)
+    );
+    let other = register(&dir, "bob", OTHER_PASSWORD).unwrap();
+    let theirs = other.device_overview().unwrap();
+    assert!(theirs.history_enabled && theirs.profile_enabled);
+    assert!(!theirs.share_label && theirs.device_label.is_empty());
+    assert!(!theirs.contacts_enabled && !theirs.appearance_enabled && !theirs.attachments_enabled);
+    other.lock().unwrap();
+    let reopened = sign_in(&dir, "alice", PASSWORD).unwrap();
+    let mine = reopened.device_overview().unwrap();
+    assert_eq!(mine.device_label, "Travel phone");
+    assert!(
+        mine.share_label
+            && mine.contacts_enabled
+            && mine.attachments_enabled
+            && mine.appearance_enabled
+    );
+    assert!(!mine.history_enabled && !mine.profile_enabled);
+    reopened.rename_device("".into(), false).unwrap();
+    let reset = reopened.device_overview().unwrap();
+    assert!(!reset.share_label && reset.device_label.is_empty());
+    assert_eq!(reopened.identity().unwrap(), before);
+}

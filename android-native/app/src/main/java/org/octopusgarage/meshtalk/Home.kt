@@ -21,6 +21,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.painterResource
@@ -66,63 +67,63 @@ internal fun Welcome(
             Text("Mesh-Talk", fontWeight = FontWeight.Bold, fontSize = 32.sp, letterSpacing = (-1).sp)
             if (entry == null) {
                 if (ui.entryUnavailable) {
-                    Text("Couldn’t read the accounts on this phone.")
-                    OutlinedButton(onClick = retry) { Text("Try again") }
+                    Text(stringResource(R.string.error_account_read))
+                    OutlinedButton(onClick = retry) { Text(stringResource(R.string.try_again)) }
                 } else LinearProgressIndicator(Modifier.fillMaxWidth())
                 return@form
             }
             Text(
                 when {
-                    creating && entry.hasAccounts -> "Add an account. Your other accounts and chats stay on this phone."
-                    creating -> "Create an account or link this phone to a device you already use."
-                    ui.suggestedLogin != null -> "Device linked. Sign in with your existing account."
-                    named -> "Sign in to read your chats on this phone."
-                    else -> "Unlock your local profile to read your chats."
+                    creating && entry.hasAccounts -> stringResource(R.string.add_detail)
+                    creating -> stringResource(R.string.create_detail)
+                    ui.suggestedLogin != null -> stringResource(R.string.linked_sign_in)
+                    named -> stringResource(R.string.sign_in_detail)
+                    else -> stringResource(R.string.unlock_detail)
                 },
                 color = colors.muted_foreground, lineHeight = 22.sp,
             )
             if (creating) {
                 if (entry.hasAccounts) {
                     TextButton(onClick = { selectForm(entry.back().form) }, enabled = !ui.unlocking) {
-                        Text(if (entry.back().form == AccountForm.Unlock) "Back to unlock" else "Back to sign in")
+                        Text(if (entry.back().form == AccountForm.Unlock) stringResource(R.string.back_unlock) else stringResource(R.string.back_sign_in))
                     }
                 }
                 OutlinedButton(onClick = scan, enabled = !ui.unlocking,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp), shape = RoundedCornerShape(14.dp)) {
-                    Text("Use an account from another device")
+                    Text(stringResource(R.string.use_existing))
                 }
                 HorizontalDivider()
-                Text("Create an account", style = MaterialTheme.typography.titleMedium)
+                Text(stringResource(R.string.create_title), style = MaterialTheme.typography.titleMedium)
             }
             if (named) LoginName(alias, !ui.unlocking && !ui.secondFactor) {
                 if (!creating && alias != it) password = ""
                 alias = it
             }
             if (creating) OutlinedTextField(
-                name, { name = it }, label = { Text("Display name") },
+                name, { name = it }, label = { Text(stringResource(R.string.display_name)) },
                 modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !ui.unlocking,
             )
             OutlinedTextField(
-                password, { password = it }, label = { Text("Password") },
+                password, { password = it }, label = { Text(stringResource(R.string.password)) },
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !ui.unlocking,
             )
             if (ui.secondFactor) OutlinedTextField(
-                proof, { proof = it }, label = { Text("Authenticator or recovery code") },
+                proof, { proof = it }, label = { Text(stringResource(R.string.second_factor)) },
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !ui.unlocking,
             )
             if (creating) {
                 OutlinedTextField(
-                    confirm, { confirm = it }, label = { Text("Confirm password") },
+                    confirm, { confirm = it }, label = { Text(stringResource(R.string.confirm_password)) },
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !ui.unlocking,
                     isError = confirm.isNotEmpty() && confirm != password,
                 )
-                Text("Use at least 8 characters. Keep your password safe. We can’t reset it.",
+                Text(stringResource(R.string.password_hint),
                     style = MaterialTheme.typography.bodySmall, color = colors.muted_foreground)
             }
             Button(
@@ -140,23 +141,23 @@ internal fun Welcome(
                 shape = RoundedCornerShape(14.dp),
             ) {
                 if (ui.unlocking) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                else Text(if (creating) "Create account" else if (named) "Sign in" else "Unlock", fontSize = 16.sp)
+                else Text(if (creating) stringResource(R.string.create_action) else if (named) stringResource(R.string.sign_in) else stringResource(R.string.unlock), fontSize = 16.sp)
             }
             if (!creating) {
                 if (ui.secondFactor) {
                     TextButton(onClick = { selectForm(AccountForm.SignIn) },
-                        enabled = !ui.unlocking, modifier = Modifier.fillMaxWidth()) { Text("Use another login") }
+                        enabled = !ui.unlocking, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.another_login)) }
                 }
                 if (entry.legacy && entry.named) {
                     TextButton(
                         onClick = { selectForm(if (named) AccountForm.Unlock else AccountForm.SignIn) },
                         enabled = !ui.unlocking, modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text(if (named) "Unlock original profile with password" else "Sign in with a login name")
+                        Text(if (named) stringResource(R.string.unlock_legacy) else stringResource(R.string.use_login_name))
                     }
                 }
                 OutlinedButton(onClick = { selectForm(AccountForm.Create) },
-                    enabled = !ui.unlocking, modifier = Modifier.fillMaxWidth()) { Text("Add account") }
+                    enabled = !ui.unlocking, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.add_account)) }
             }
         }
     }
@@ -184,45 +185,50 @@ internal fun Home(
             Text(me.displayName, color = colors.muted_foreground, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodyMedium)
         }
-        IconButton(onClick = phone::lock) { Icon(Icons.Default.Lock, "Lock profile") }
+        IconButton(onClick = phone::lock) { Icon(Icons.Default.Lock, stringResource(R.string.lock_profile)) }
         Box {
-            IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Appearance and identity") }
+            IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, stringResource(R.string.appearance_identity)) }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(text = { Text("Switch account") }, onClick = {
+                DropdownMenuItem(text = { Text(stringResource(R.string.switch_account)) }, onClick = {
                     menu = false
                     phone.lock()
                 })
-                DropdownMenuItem(text = { Text("Linked devices") }, onClick = {
+                DropdownMenuItem(text = { Text(stringResource(R.string.linked_devices)) }, onClick = {
                     menu = false
                     phone.linking.showDevices()
                 })
                 HorizontalDivider()
-                Text("Appearance", modifier = Modifier.padding(16.dp), fontWeight = FontWeight.SemiBold)
+                Text(stringResource(R.string.appearance), modifier = Modifier.padding(16.dp), fontWeight = FontWeight.SemiBold)
                 AppTheme.entries.forEach { option ->
-                    DropdownMenuItem(text = { Text(option.name) }, onClick = {
+                    DropdownMenuItem(text = { Text(stringResource(when (option) {
+                        AppTheme.System -> R.string.system
+                        AppTheme.Light -> R.string.light
+                        AppTheme.Dark -> R.string.dark
+                        AppTheme.OLED -> R.string.oled
+                    })) }, onClick = {
                         chooseTheme(option)
                         menu = false
                     }, trailingIcon = { if (option == theme) Icon(Icons.Default.Check, null) })
                 }
                 HorizontalDivider()
-                Text("Account", Modifier.padding(start = 16.dp, top = 12.dp), fontWeight = FontWeight.SemiBold)
+                Text(stringResource(R.string.account), Modifier.padding(start = 16.dp, top = 12.dp), fontWeight = FontWeight.SemiBold)
                 Text(me.accountId.chunked(16).joinToString("\n"), Modifier.padding(16.dp), fontFamily = FontFamily.Monospace)
             }
         }
     }
     PrimaryTabRow(selectedTabIndex = if (showNearby) 1 else 0, containerColor = colors.conversation_surface) {
-        Tab(selected = !showNearby, onClick = { showNearby = false }, text = { Text("Chats") })
-        Tab(selected = showNearby, onClick = { showNearby = true }, text = { Text("Nearby") })
+        Tab(selected = !showNearby, onClick = { showNearby = false }, text = { Text(stringResource(R.string.chats)) })
+        Tab(selected = showNearby, onClick = { showNearby = true }, text = { Text(stringResource(R.string.nearby)) })
     }
     if (showNearby || ui.network != NetworkState.Active && people.isNotEmpty()) {
         DiscoveryPanel(ui, phone, nearby)
     }
     if (people.isEmpty()) {
         val waiting = ui.network == NetworkState.Active
-        val title = if (!showNearby) "Start a conversation" else if (waiting) "Looking for people" else "Nearby devices"
-        val detail = if (!showNearby) "Find someone on your Wi-Fi to send your first encrypted message."
-            else if (waiting) "Open Mesh-Talk on another device connected to the same Wi-Fi."
-            else "Your saved chats are available even when discovery is off."
+        val title = if (!showNearby) stringResource(R.string.start_chat) else if (waiting) stringResource(R.string.looking_people) else stringResource(R.string.nearby_devices)
+        val detail = if (!showNearby) stringResource(R.string.find_someone)
+            else if (waiting) stringResource(R.string.open_other)
+            else stringResource(R.string.offline_detail)
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -244,7 +250,7 @@ internal fun Home(
             if (!showNearby) {
                 Spacer(Modifier.height(22.dp))
                 Button(onClick = { showNearby = true }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text("Find people")
+                    Text(stringResource(R.string.find_people))
                 }
             }
         }
@@ -253,12 +259,14 @@ internal fun Home(
             items(people, key = { it.accountId }) { person ->
                 Row(Modifier.fillMaxWidth().clickable { phone.open(person) }.padding(18.dp, 13.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Avatar(person)
+                    val self = person.accountId == me.accountId
+                    val title = if (self) stringResource(R.string.message_self) else person.name
+                    Avatar(title, person.nearby, self)
                     Column(Modifier.padding(start = 14.dp).weight(1f)) {
-                        Text(person.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(person.accountId.take(10), fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = colors.muted_foreground)
                     }
-                    Text(if (person.hasDraft) "Draft" else if (person.accountId == me.accountId) "Notes" else if (person.nearby) "Nearby" else "Offline",
+                    Text(if (person.hasDraft) stringResource(R.string.draft) else if (self) stringResource(R.string.notes) else if (person.nearby) stringResource(R.string.nearby) else stringResource(R.string.device_offline),
                         style = MaterialTheme.typography.labelMedium,
                         color = if (person.nearby || person.hasDraft) colors.primary else colors.muted_foreground)
                 }
@@ -269,16 +277,21 @@ internal fun Home(
 }
 
 @Composable
-internal fun Avatar(person: Person) {
+internal fun Avatar(displayName: String, nearby: Boolean, self: Boolean) {
     val colors = LocalMeshColors.current
-    Box(Modifier.size(46.dp).semantics { contentDescription = if (person.nearby) "Nearby" else "Offline" }) {
+    val presence = stringResource(when {
+        self -> R.string.private_notes
+        nearby -> R.string.nearby
+        else -> R.string.device_offline
+    })
+    Box(Modifier.size(46.dp).semantics { contentDescription = presence }) {
         Box(Modifier.fillMaxSize().clip(CircleShape).background(colors.bubble_own),
             contentAlignment = Alignment.Center) {
-            val name = person.name.ifBlank { "?" }
+            val name = displayName.ifBlank { "?" }
             Text(name.substring(0, name.offsetByCodePoints(0, 1)).uppercase(),
                 color = colors.bubble_own_foreground, fontWeight = FontWeight.Bold, fontSize = 20.sp)
         }
-        if (person.nearby) Box(Modifier.align(Alignment.BottomEnd).size(13.dp).background(colors.card, CircleShape)
+        if (nearby) Box(Modifier.align(Alignment.BottomEnd).size(13.dp).background(colors.card, CircleShape)
             .padding(2.dp).background(colors.presence_online, CircleShape))
     }
 }
@@ -291,24 +304,25 @@ private fun DiscoveryPanel(ui: PhoneState, phone: PhoneModel, nearby: () -> Unit
     Surface(color = colors.card, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().padding(14.dp)) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
             Text(when (ui.network) {
-                NetworkState.Off -> "Allow nearby devices to see your name and connect over Wi-Fi while this app is open."
-                NetworkState.Waiting -> "Connect to Wi-Fi to find people nearby."
-                NetworkState.Starting -> "Starting discovery…"
-                NetworkState.Denied -> "Allow local network access to start discovery."
-                NetworkState.Failed -> "Couldn’t start discovery. Check Wi-Fi and try again."
-                NetworkState.Active -> if (ui.me?.invisible == true) "Hidden from public discovery" else "Visible on this Wi-Fi"
+                NetworkState.Off -> stringResource(R.string.allow_nearby)
+                NetworkState.Waiting -> stringResource(R.string.connect_wifi)
+                NetworkState.Starting -> stringResource(R.string.starting_discovery)
+                NetworkState.Denied -> stringResource(R.string.allow_local)
+                NetworkState.Failed -> stringResource(R.string.error_discovery)
+                NetworkState.Active -> if (ui.me?.invisible == true) stringResource(R.string.discovery_hidden) else stringResource(R.string.discovery_visible)
             }, style = MaterialTheme.typography.bodyMedium, color = colors.muted_foreground)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (active) {
+                    val visibility = stringResource(R.string.visible_nearby)
                     Switch(checked = ui.me?.invisible == false, onCheckedChange = { phone.visibility(!it) },
-                        modifier = Modifier.semantics { contentDescription = "Visible to nearby people" })
+                        modifier = Modifier.semantics { contentDescription = visibility })
                     Spacer(Modifier.weight(1f))
-                    IconButton(onClick = nearby) { Icon(Icons.Default.Refresh, "Scan again", tint = colors.primary) }
+                    IconButton(onClick = nearby) { Icon(Icons.Default.Refresh, stringResource(R.string.scan_again), tint = colors.primary) }
                 }
                 if (active || starting) {
-                    TextButton(onClick = { phone.stopDiscovery() }) { Text("Disconnect") }
+                    TextButton(onClick = { phone.stopDiscovery() }) { Text(stringResource(R.string.disconnect)) }
                 } else {
-                    TextButton(onClick = nearby) { Text(if (ui.network == NetworkState.Off) "Enable discovery" else "Try again") }
+                    TextButton(onClick = nearby) { Text(if (ui.network == NetworkState.Off) stringResource(R.string.enable_discovery) else stringResource(R.string.try_again)) }
                 }
             }
         }

@@ -18,6 +18,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.contentDescription
@@ -38,6 +39,8 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
     var detail by remember(peer.accountId) { mutableStateOf(false) }
     val list = rememberLazyListState()
     val notes = peer.accountId == ui.me?.accountId
+    val title = if (notes) stringResource(R.string.message_self) else peer.name
+    val placeholder = stringResource(R.string.message)
     val active = ui.network == NetworkState.Active
     val online = peer.nearby && active
     val messages = remember(ui.messages) { ui.messages.associateBy { it.id } }
@@ -48,15 +51,15 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
     Column(Modifier.fillMaxSize()) {
         Surface(color = colors.card) {
             Row(Modifier.fillMaxWidth().padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = phone::back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back to conversations") }
-                Avatar(peer.copy(nearby = online))
+                IconButton(onClick = phone::back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back_chats)) }
+                Avatar(title, online, notes)
                 Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                    Text(peer.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-                    Text(if (notes) "Private notes" else if (online) "Nearby" else "Offline", color = if (online) colors.primary else colors.muted_foreground,
+                    Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+                    Text(if (notes) stringResource(R.string.private_notes) else if (online) stringResource(R.string.nearby) else stringResource(R.string.device_offline), color = if (online) colors.primary else colors.muted_foreground,
                         style = MaterialTheme.typography.bodySmall)
                 }
                 IconButton(onClick = { if (notes) phone.linking.showDevices() else detail = true }) {
-                    Icon(Icons.Default.Info, if (notes) "Linked devices" else "View account")
+                    Icon(Icons.Default.Info, if (notes) stringResource(R.string.linked_devices) else stringResource(R.string.view_account))
                 }
             }
         }
@@ -70,25 +73,25 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
                 }
             }
             if (ui.messages.size >= ui.limit && ui.limit < 160) {
-                item { TextButton(onClick = phone::older, modifier = Modifier.fillMaxWidth()) { Text("Show earlier messages") } }
+                item { TextButton(onClick = phone::older, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.older_messages)) } }
             }
             if (ui.messages.isEmpty() && !ui.loading) item {
-                Text("Messages are end-to-end encrypted.", style = MaterialTheme.typography.bodySmall,
+                Text(stringResource(R.string.encrypted), style = MaterialTheme.typography.bodySmall,
                     color = colors.muted_foreground, modifier = Modifier.padding(12.dp))
             }
         }
         HorizontalDivider()
         Surface(color = colors.composer_surface) {
             Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                if (!active && !notes) Text("Offline. To send, turn on discovery in Nearby.",
+                if (!active && !notes) Text(stringResource(R.string.offline_send),
                     style = MaterialTheme.typography.bodySmall, color = colors.muted_foreground,
                     modifier = Modifier.padding(bottom = 8.dp))
                 if (previous != null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Replying to " + (messages[previous]?.preview() ?: "an earlier message"),
+                        Text(stringResource(R.string.replying_to, messages[previous]?.preview() ?: stringResource(R.string.earlier_reply)),
                             Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.primary)
                         IconButton(onClick = { phone.edit(ui.composer.reply(null)) }) {
-                            Icon(Icons.Default.Close, "Cancel reply")
+                            Icon(Icons.Default.Close, stringResource(R.string.cancel_reply))
                         }
                     }
                 }
@@ -98,11 +101,11 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
                             value = ui.composer.text, onValueChange = { phone.edit(ui.composer.edit(it)) },
                             textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.foreground),
                             enabled = !ui.loading && !sending, maxLines = 5, cursorBrush = SolidColor(colors.primary),
-                            modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Message" }
+                            modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = placeholder }
                                 .padding(horizontal = 16.dp, vertical = 12.dp),
                             decorationBox = { field ->
                                 Box {
-                                    if (ui.composer.text.isEmpty()) Text("Message", color = colors.muted_foreground)
+                                    if (ui.composer.text.isEmpty()) Text(placeholder, color = colors.muted_foreground)
                                     field()
                                 }
                             },
@@ -111,7 +114,7 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
                     Spacer(Modifier.width(8.dp))
                     FilledIconButton(onClick = phone::send, enabled = canSend, modifier = Modifier.size(48.dp)) {
                         if (sending) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                        else Icon(Icons.AutoMirrored.Filled.Send, "Send message")
+                        else Icon(Icons.AutoMirrored.Filled.Send, stringResource(R.string.send_message))
                     }
                 }
             }
@@ -119,13 +122,14 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
     }
     if (detail) AlertDialog(
         onDismissRequest = { detail = false },
-        title = { Text(peer.name) },
+        title = { Text(title) },
         text = { SelectionContainer { Text(peer.accountId, fontFamily = FontFamily.Monospace) } },
-        confirmButton = { TextButton(onClick = { detail = false }) { Text("Close") } },
+        confirmButton = { TextButton(onClick = { detail = false }) { Text(stringResource(R.string.close)) } },
     )
 }
 
-private fun Message.preview() = if (unavailable) "Message unavailable" else text
+@Composable
+private fun Message.preview() = if (unavailable) stringResource(R.string.message_unavailable) else text
 
 @Composable
 private fun MessageBubble(message: Message, parent: Message?, notes: Boolean, reply: () -> Unit) {
@@ -134,18 +138,18 @@ private fun MessageBubble(message: Message, parent: Message?, notes: Boolean, re
     val time = remember(message.sentAtMs) { DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(message.sentAtMs.toLong())) }
     val mine = message.mine
     var showActions by remember { mutableStateOf(false) }
-    val status = if (message.confirmed) "Delivered" else "Awaiting confirmation"
+    val status = if (message.confirmed) stringResource(R.string.delivered) else stringResource(R.string.awaiting)
     Box(Modifier.fillMaxWidth(), contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
         Surface(
             modifier = Modifier.widthIn(max = width * 0.78f)
-                .clickable(onClickLabel = "Message actions") { showActions = true },
+                .clickable(onClickLabel = stringResource(R.string.actions)) { showActions = true },
             color = if (mine) colors.bubble_own else colors.card,
             contentColor = if (mine) colors.bubble_own_foreground else colors.foreground,
             shape = RoundedCornerShape(17.dp, 17.dp, if (mine) 4.dp else 17.dp, if (mine) 17.dp else 4.dp),
         ) {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 9.dp)) {
                 if (message.replyTo != null) {
-                    Text(parent?.preview() ?: "Earlier message", fontWeight = FontWeight.Medium, color = colors.primary,
+                    Text(parent?.preview() ?: stringResource(R.string.earlier_message), fontWeight = FontWeight.Medium, color = colors.primary,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
                     Spacer(Modifier.height(4.dp))
                 }
@@ -155,7 +159,7 @@ private fun MessageBubble(message: Message, parent: Message?, notes: Boolean, re
                     if (mine && !notes) {
                         Spacer(Modifier.width(4.dp))
                         if (message.confirmed) Icon(Icons.Default.Check, status, Modifier.size(15.dp), tint = colors.primary)
-                        else Text("Pending", fontSize = 12.sp, color = colors.muted_foreground)
+                        else Text(stringResource(R.string.pending), fontSize = 12.sp, color = colors.muted_foreground)
                     }
                 }
             }
@@ -163,7 +167,7 @@ private fun MessageBubble(message: Message, parent: Message?, notes: Boolean, re
         DropdownMenu(expanded = showActions, onDismissRequest = { showActions = false }) {
             if (mine && !notes) Text(status, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                 color = colors.muted_foreground, style = MaterialTheme.typography.bodySmall)
-            DropdownMenuItem(text = { Text("Reply") }, onClick = {
+            DropdownMenuItem(text = { Text(stringResource(R.string.reply)) }, onClick = {
                 showActions = false
                 reply()
             })

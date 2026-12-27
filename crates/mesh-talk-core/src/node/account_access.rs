@@ -206,7 +206,11 @@ impl Node {
         store
             .sync_status
             .retain(|id, _| devices.iter().any(|device| device.public.user_id() == *id));
-        store.sync_status.insert(status.device_id.clone(), status);
+        if store.sync_status.get(&status.device_id) != Some(&status) {
+            store.sync_status.insert(status.device_id.clone(), status);
+            drop(store);
+            self.ui_changes.access_status();
+        }
     }
     pub fn subscribe_account_access(
         &self,
@@ -851,6 +855,34 @@ mod tests {
         );
         assert_eq!(target.account_access_snapshot(), Some(expected));
     }
+    #[tokio::test]
+    async fn access_progress_invalidates_only_device_views_and_only_on_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let account = Account::generate();
+        let source = open_node(&dir.path().join("source"), &account);
+        let target = open_node(&dir.path().join("target"), &account);
+        certify_pair(&source, &target, &account);
+        let mut changes = target.subscribe_desktop_ui_changes();
+        let legacy = target.subscribe_ui_changes();
+        let mut expected = *changes.borrow_and_update();
+        let mut status = AccountAccessSyncStatus {
+            device_id: source.user_id(),
+            phase: AccountAccessSyncPhase::RetryScheduled,
+            revision: 0,
+            failure: Some(AccountAccessSyncFailure::Connection),
+            attempts: 1,
+            retry_delay_ms: 1000,
+        };
+        target.set_account_access_sync_status(status.clone());
+        expected.sync_status = expected.sync_status.wrapping_add(1);
+        assert_eq!(*changes.borrow_and_update(), expected);
+        target.set_account_access_sync_status(status.clone());
+        status.device_id = "unlinked".into();
+        target.set_account_access_sync_status(status);
+        assert!(!changes.has_changed().unwrap());
+        assert!(!legacy.has_changed().unwrap());
+    }
+
     #[tokio::test]
     async fn fresh_verified_route_wakes_unsupported_sibling_before_cooldown() {
         use crate::transport::SecureChannel;

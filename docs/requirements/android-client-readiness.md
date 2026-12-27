@@ -12,17 +12,21 @@ applies only to the paired PWA. All Android release gates remain open.
 
 - Run `cargo test --locked -p mesh-talk-app -p mesh-talk-mobile-ffi --lib`
   for native enrollment, code reuse, cancellation, credential rotation,
-  second-factor recovery, profile migration, user switching, offline sign-in, private notes
-  and draft conflicts. Run the desktop `device_enrollment::tests::` and
+  second-factor recovery, profile migration, user switching, five sync choices,
+  device activity, offline sign-in, private notes and draft conflicts.
+  Run the desktop `device_enrollment::tests::` and
   `shared_account_login::tests::` filters against the shared workflow.
   The loopback test supplies signed peer announcements directly and relaxes
   the physical-interface filter only for its two local participants. It
   exercises encrypted TCP delivery independently of multicast and Wi-Fi.
 - Run `./android-native/gradlew -p android-native :app:testDebugUnitTest` for
-  login form transitions, UTF-8 limits, retries, edits and changing reply targets. Use
+  login form transitions, UTF-8 limits, retries, edits, changing reply targets
+  and translations. Match the desktop locale list and all format arguments.
+  Switch the app language on a phone. Check wrapping at large font sizes,
+  spoken labels and messages containing user-provided names. Use
   `:app:connectedDebugAndroidTest` on an isolated ARM64 Android test device for
   library loading, canceled enrollment, account creation, switching, encrypted draft
-  recovery and invalid credentials.
+  recovery, offline device renaming, sync settings and invalid credentials.
   The binding test uses its own temporary directory under app-private storage.
 - Follow the [APK build and install steps](../architecture/android-client-design.md#build-the-rust-library-into-the-apk)
   for UI and network checks. Preserve the signed candidate and record build
@@ -39,6 +43,14 @@ applies only to the paired PWA. All Android release gates remain open.
   restart. Verify each user's ID, draft and private notes. Repeat by adding
   a linked account to a password-only installation. Test a duplicate login,
   a canceled scan and an expired code. The original user must still unlock.
+- In **Linked devices**, change the five categories offline and rename the
+  phone. Reopen and compare both local users. Verify a failed password with
+  full sync selected changes no settings. Issue a code, check that editing
+  is disabled, then cancel. Join with history off and verify that subsequent
+  sign-ins respect this choice. Check access, content and file progress
+  separately. Disconnect and confirm that last-seen information never
+  grants presence. Check that idle status updates leave a closed device
+  screen and the message list untouched.
 
 ## Pick the smallest useful port
 

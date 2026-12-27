@@ -17,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -83,7 +84,7 @@ class MainActivity : ComponentActivity() {
                         Column(Modifier.safeDrawingPadding().imePadding()) {
                             state.problem?.let { problem ->
                                 TextButton(onClick = phone::dismissProblem, modifier = Modifier.fillMaxWidth()) {
-                                    Text(problem, color = colors.destructive, modifier = Modifier.padding(horizontal = 8.dp))
+                                    Text(stringResource(problem), color = colors.destructive, modifier = Modifier.padding(horizontal = 8.dp))
                                 }
                             }
                             BackHandler(enabled = state.peer != null, onBack = phone::back)

@@ -27,6 +27,9 @@ keys and introduces the login envelope on explicit authorization.
 [Switching local users](architecture/android-client-design.md#switch-local-users-on-android)
 retires the active session before the next sign-in. Keep the first phone profile
 in place and give each additional user a separate private directory.
+Store the [five sync choices and device label](architecture/android-client-design.md#manage-linked-devices)
+in Core. Only fresh presence makes a linked device online. Keep local
+last-seen times and sync progress independent of account authority.
 Native devices share [account authority and its loss consequences](architecture/android-client-design.md#device-loss).
 Keep individual browser grant revocation specific to the PWA.
 

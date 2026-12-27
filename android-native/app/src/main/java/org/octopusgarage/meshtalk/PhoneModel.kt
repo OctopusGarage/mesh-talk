@@ -33,7 +33,7 @@ internal data class PhoneState(
     val loading: Boolean = false,
     val sending: Boolean = false,
     val limit: Int = 40,
-    val problem: String? = null,
+    val problem: Int? = null,
 )
 
 // The main thread owns presentation and session selection. All synchronous
@@ -74,17 +74,12 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
                 val peer = ui.peer
                 val limit = ui.limit
                 try {
-                    val devices = linking.devicesView
                     val (inbox, rows, identity) = withContext(io) {
                         Triple(owner.inbox(), peer?.let { owner.history(it.accountId, limit.toUInt()) }, owner.identity())
                     }
                     if (session !== owner || revision != networkRevision) continue
                     ui = ui.copy(people = inbox.people, me = identity)
-                    if (devices != null) {
-                        val overview = withContext(io) { owner.deviceOverview() }
-                        if (session !== owner || revision != networkRevision) continue
-                        if (devices === linking.devicesView) linking.updateDevices(overview)
-                    }
+                    if (linking.devicesView != null) linking.devicesChanged(owner)
                     if (selection == screen && peer != null && rows != null) {
                         ui = ui.copy(
                             messages = rows,
@@ -94,7 +89,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
                     }
                     if (inbox.more) refreshes.trySend(owner)
                 } catch (error: Exception) {
-                    report(owner, error, "Couldn’t refresh the conversation.")
+                    report(owner, error, R.string.error_chat_refresh)
                 }
             }
         }
@@ -143,10 +138,10 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    private fun report(owner: MobileSession, error: Exception, message: String) {
+    private fun report(owner: MobileSession, error: Exception, message: Int) {
         if (error is CancellationException) throw error
         if (owner === session) ui = ui.copy(problem =
-            if (error is MobileException.Conflict) "The conversation changed on another device. Reopen it to load the latest draft."
+            if (error is MobileException.Conflict) R.string.error_conflict
             else message)
     }
 
@@ -184,14 +179,14 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
                     unlocking = false,
                     secondFactor = error is MobileException.SecondFactor,
                     problem = when {
-                        error is MobileException.SecondFactor -> "Enter a valid authenticator or recovery code."
-                        error is MobileException.AccountExists -> "That login name is already used on this phone. Sign in or choose another name."
-                        name != null -> "Couldn’t create this account. Check your names and available storage."
-                        else -> "Couldn’t unlock. Check your sign-in details and try again."
+                        error is MobileException.SecondFactor -> R.string.error_factor
+                        error is MobileException.AccountExists -> R.string.error_existing
+                        name != null -> R.string.error_create
+                        else -> R.string.error_unlock
                     },
                 )
             } catch (_: LinkageError) {
-                if (ticket == generation) ui = ui.copy(unlocking = false, problem = "This build can’t load the messaging engine.")
+                if (ticket == generation) ui = ui.copy(unlocking = false, problem = R.string.error_engine)
             } finally {
                 opened?.let { withContext(io + NonCancellable) { retire(it) } }
             }
@@ -200,7 +195,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
 
     fun permissionDenied() {
         if (session == null) {
-            ui = ui.copy(problem = "Allow local network access to find your other device.")
+            ui = ui.copy(problem = R.string.error_lan)
         } else stopDiscovery(NetworkState.Denied)
     }
 
@@ -209,7 +204,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
         if (wifi != null) {
             if (ui.network == NetworkState.Active) viewModelScope.launch {
                 try { withContext(io) { owner.rescan() } }
-                catch (error: Exception) { report(owner, error, "Couldn’t refresh nearby people.") }
+                catch (error: Exception) { report(owner, error, R.string.error_nearby) }
             }
             return
         }
@@ -241,6 +236,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
                     } else {
                         owner.connect(object : MobileChanges {
                             override fun changed() { refreshes.trySend(owner) }
+                            override fun devicesChanged() { linking.devicesChanged(owner) }
                         }).also {
                             check(it.connected)
                             owner.rescan()
@@ -282,7 +278,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
             try {
                 val me = withContext(io) { owner.setInvisible(invisible); owner.identity() }
                 if (owner === session) ui = ui.copy(me = me)
-            } catch (error: Exception) { report(owner, error, "Couldn’t change visibility.") }
+            } catch (error: Exception) { report(owner, error, R.string.error_visibility) }
         }
     }
 
@@ -298,7 +294,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
             } catch (error: Exception) {
                 if (selection == screen) {
                     ui = ui.copy(peer = null, loading = false)
-                    report(owner, error, "Couldn’t open this conversation.")
+                    report(owner, error, R.string.error_chat_open)
                 }
             }
         }
@@ -324,7 +320,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     private suspend fun persist(owner: MobileSession, peer: Person, draft: Composer) {
         try {
             withContext(io) { owner.saveDraft(peer.accountId, draft.text, draft.replyTo) }
-        } catch (error: Exception) { report(owner, error, "Couldn’t save this draft.") }
+        } catch (error: Exception) { report(owner, error, R.string.error_draft) }
     }
 
     fun back() {
@@ -361,7 +357,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
             } catch (error: Exception) {
                 if (owner === session && selection == screen) {
                     ui = ui.copy(sending = false)
-                    report(owner, error, "Couldn’t confirm this send. Tap send to retry.")
+                    report(owner, error, R.string.error_retry_send)
                 }
             }
         }
@@ -397,7 +393,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
             // profile on the same queue before offering to create another one.
             val profile = signedOut(ticket)
             if (ticket == generation) ui = profile.copy(
-                problem = if (success) null else "Couldn’t finish saving. Unlock to check your draft.",
+                problem = if (success) null else R.string.error_finish,
             )
         }
     }

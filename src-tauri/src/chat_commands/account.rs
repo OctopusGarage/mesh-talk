@@ -129,17 +129,7 @@ async fn prepare_linking_sync(
     if sync_all == Some(true) {
         admission
             .with_runtime(|runtime| {
-                use mesh_talk_core::node::SyncCategory;
-                let node = runtime.handle();
-                for category in [
-                    SyncCategory::History,
-                    SyncCategory::Attachments,
-                    SyncCategory::Profile,
-                    SyncCategory::Appearance,
-                    SyncCategory::Contacts,
-                ] {
-                    node.set_device_sync_category(category, true)?;
-                }
+                mesh_talk_app::enable_full_sync(&runtime.handle())?;
                 Ok(())
             })
             .await?;

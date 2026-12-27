@@ -159,6 +159,64 @@ fn native_link_preserves_the_account_but_never_copies_device_keys_or_unlocks_the
 }
 
 #[test]
+fn all_sync_requires_credentials_and_respects_a_joiners_history_choice() {
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    let owner = MobileSession::register(
+        root(&first),
+        "alice".into(),
+        PASSWORD.into(),
+        "Alice".into(),
+    )
+    .unwrap();
+    let source = visible(&owner);
+    let issue =
+        |password: &str| owner.start_linking_with_sync("alice".into(), password.into(), true);
+    assert!(issue("incorrect password").is_err());
+    assert!(!owner.device_overview().unwrap().attachments_enabled);
+    let code = issue(PASSWORD).unwrap();
+    let all = owner.device_overview().unwrap();
+    assert!(
+        all.history_enabled
+            && all.attachments_enabled
+            && all.profile_enabled
+            && all.appearance_enabled
+            && all.contacts_enabled
+    );
+    assert_eq!(
+        owner.set_sync_category(SyncOption::Profile, false),
+        Err(MobileError::Busy)
+    );
+    assert_eq!(
+        join(&attempt(&second, &source), &source, &code, false).unwrap(),
+        "alice"
+    );
+    owner.lock().unwrap();
+    let linked = sign_in(&second, "alice", PASSWORD).unwrap();
+    let settings = linked.device_overview().unwrap();
+    assert!(!settings.history_enabled);
+    assert!(
+        settings.attachments_enabled
+            && settings.profile_enabled
+            && settings.appearance_enabled
+            && settings.contacts_enabled
+    );
+    assert_eq!(settings.siblings.len(), 1);
+    assert!(!settings.siblings[0].online);
+    linked
+        .set_sync_category(SyncOption::Contacts, false)
+        .unwrap();
+    linked.lock().unwrap();
+    let settings = sign_in(&second, "alice", PASSWORD)
+        .unwrap()
+        .device_overview()
+        .unwrap();
+    assert!(
+        !settings.contacts_enabled && !settings.history_enabled && settings.attachments_enabled
+    );
+}
+
+#[test]
 fn cancel_and_competing_creation_cannot_replace_a_local_profile() {
     let first = tempfile::tempdir().unwrap();
     let second = tempfile::tempdir().unwrap();
@@ -506,6 +564,16 @@ fn linked_participant_pulls_new_sign_in_even_when_history_is_off() {
         Some("new_alias")
     );
     assert!(!phone.device_overview().unwrap().history_enabled);
+    let status = phone.device_overview().unwrap();
+    assert!(status.siblings[0].online);
+    assert!(status.siblings[0].last_seen_seconds.is_some());
+    phone.disconnect().unwrap();
+    let offline = phone.device_overview().unwrap();
+    assert!(!offline.siblings[0].online);
+    assert_eq!(
+        offline.siblings[0].last_seen_seconds,
+        status.siblings[0].last_seen_seconds
+    );
     phone.lock().unwrap();
     owner.lock().unwrap();
     assert!(sign_in(&second, "alice", PASSWORD).is_err());

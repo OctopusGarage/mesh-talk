@@ -77,6 +77,9 @@ extend-exclude = [
   # so the English spell-checker would flag every localized word (foto, contactos, tema…).
   "frontend/src/locales/**",
   "site/locales/**",
+  # Keep Android's default English resources and code under spell check.
+  "android-native/app/src/main/res/values-*/client.xml",
+  "android-native/app/src/main/res/values-*/devices.xml",
   # Standalone Archify bundles embed third-party code, fonts and translations.
   "site/architecture/account-sync.html",
   "site/architecture/agent-access.html",

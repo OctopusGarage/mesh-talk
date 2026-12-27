@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Mesh-Talk</string>
+    <string translatable="false" name="app_name">Mesh-Talk</string>
     <style name="MeshTalkTheme" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:windowBackground">#F7F6F3</item>

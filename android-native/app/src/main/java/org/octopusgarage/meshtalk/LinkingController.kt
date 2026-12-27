@@ -5,25 +5,30 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
 import uniffi.mesh_talk_mobile.DeviceOverview
 import uniffi.mesh_talk_mobile.LinkSource
 import uniffi.mesh_talk_mobile.MobileEnrollment
 import uniffi.mesh_talk_mobile.MobileException
 import uniffi.mesh_talk_mobile.MobileSession
+import uniffi.mesh_talk_mobile.SyncOption
 
 internal data class JoinView(
     val sources: List<LinkSource> = emptyList(),
     val scanning: Boolean = false,
     val joining: Boolean = false,
-    val message: String? = null,
+    val message: Int? = null,
 )
 
 internal data class DevicesView(
     val overview: DeviceOverview? = null,
+    val saving: Boolean = false,
     val preparing: Boolean = false,
     val code: String? = null,
-    val message: String? = null,
-)
+    val message: Int? = null,
+) {
+    val editable get() = overview != null && !saving && !preparing && code == null && !overview.invitationActive
+}
 
 // Main-thread presentation. Never put invitation or credential material into
 // saved state. The only off-queue native call is the atomic cancellation signal.
@@ -43,12 +48,37 @@ internal class LinkingController(
     private var wifi: WifiDiscovery? = null
     private var generation = 0L
     private var expiry: Job? = null
+    private val deviceUpdates = Channel<MobileSession>(Channel.CONFLATED)
+
+    init {
+        // Sync status can change without any message or credential change.
+        // Only the visible device screen needs a snapshot for those wakes.
+        scope.launch {
+            for (owner in deviceUpdates) {
+                val current = devicesView ?: continue
+                if (owner !== session() || current.saving || current.preparing) continue
+                try {
+                    val overview = withContext(io) { owner.deviceOverview() }
+                    if (owner === session() && current === devicesView) updateDevices(overview)
+                } catch (error: Exception) {
+                    if (error is CancellationException) throw error
+                    if (owner === session() && current === devicesView) {
+                        devicesView = current.copy(message = R.string.error_device_read)
+                    }
+                }
+            }
+        }
+    }
+
+    fun devicesChanged(owner: MobileSession) {
+        deviceUpdates.trySend(owner)
+    }
 
     fun scan(additional: Boolean) {
         if (session() != null || joinView?.joining == true) return
         reset()
         val ticket = generation
-        joinView = JoinView(message = "Connect to the same Wi-Fi as your other device.")
+        joinView = JoinView(message = R.string.join_same_wifi)
         try {
             wifi = WifiDiscovery(app) { ready ->
                 if (ticket != generation) return@WifiDiscovery
@@ -59,7 +89,7 @@ internal class LinkingController(
                 }
             }.also { it.start() }
         } catch (_: RuntimeException) {
-            joinView = JoinView(message = "Couldn’t access Wi-Fi. Check local network permissions.")
+            joinView = JoinView(message = R.string.error_wifi)
         }
     }
 
@@ -79,10 +109,10 @@ internal class LinkingController(
                 pending = null
                 val sources = withContext(io) { current.scan() }
                 if (ticket == generation) joinView = JoinView(sources = sources,
-                    message = if (sources.isEmpty()) "No devices found. Enable discovery on your other device and try again." else null)
+                    message = if (sources.isEmpty()) R.string.error_no_device else null)
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
-                if (ticket == generation) joinView = JoinView(message = "Couldn’t scan this network. Try again.")
+                if (ticket == generation) joinView = JoinView(message = R.string.error_scan)
             } finally {
                 if (ticket == generation) releaseScan()
                 pending?.let { withContext(io + NonCancellable) { it.close() } }
@@ -111,10 +141,10 @@ internal class LinkingController(
                     published(null)
                 } else if (error is MobileException.AccountExists) {
                     joinView = view.copy(joining = false,
-                        message = "This account or login name is already on the phone. Cancel to sign in.")
+                        message = R.string.error_join_exists)
                 } else {
                     joinView = view.copy(joining = false,
-                        message = "Couldn’t link. Check the device and ask for a new code.")
+                        message = R.string.error_join)
                 }
             }
         }
@@ -148,41 +178,58 @@ internal class LinkingController(
     fun showDevices() {
         val owner = session() ?: return
         devicesView = DevicesView()
-        refresh(owner)
+        devicesChanged(owner)
     }
 
-    fun setHistorySync(enabled: Boolean) {
+    private fun changeSetting(change: (MobileSession) -> Unit) {
         val owner = session() ?: return
-        val ticket = generation
+        val view = devicesView?.takeIf { it.editable } ?: return
+        val saving = view.copy(saving = true, message = null)
+        devicesView = saving
         scope.launch {
             try {
-                withContext(io) { owner.setHistorySync(enabled) }
-                if (owner === session()) refresh(owner)
+                val updated = withContext(io) {
+                    change(owner)
+                    owner.deviceOverview()
+                }
+                if (owner === session() && devicesView === saving) {
+                    devicesView = saving.copy(saving = false, overview = updated)
+                }
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
-                if (ticket == generation) devicesView = devicesView?.copy(message = "Couldn’t change history sync.")
+                if (owner === session() && devicesView === saving) {
+                    devicesView = saving.copy(saving = false, message = R.string.error_device_write)
+                }
+            } finally {
+                if (owner === session()) devicesChanged(owner)
             }
         }
     }
 
-    fun updateDevices(overview: DeviceOverview) {
+    fun setSync(category: SyncOption, enabled: Boolean) =
+        changeSetting { it.setSyncCategory(category, enabled) }
+
+    fun renameDevice(label: String, share: Boolean) =
+        changeSetting { it.renameDevice(label, share) }
+
+    private fun updateDevices(overview: DeviceOverview) {
         val active = overview.invitationActive
         val view = devicesView ?: return
         val consumed = view.code != null && !active
         devicesView = view.copy(overview = overview, code = view.code.takeIf { active },
-            message = if (consumed) "This code is no longer active." else view.message)
+            message = if (consumed) R.string.code_expired else view.message)
         if (consumed) expiry?.cancel()
     }
 
-    fun invite(alias: String, password: String) {
+    fun invite(alias: String, password: String, syncAll: Boolean) {
         val owner = session() ?: return
         val view = devicesView ?: return
-        if (view.preparing || view.code != null) return
+        if (!view.editable) return
         val ticket = ++generation
         devicesView = view.copy(preparing = true, message = null)
         scope.launch {
             try {
-                val code = withContext(io) { owner.startLinking(alias, password) }
+                val code = withContext(io) { owner.startLinkingWithSync(alias, password, syncAll) }
                 if (ticket != generation || owner !== session()) return@launch
                 devicesView = devicesView?.copy(preparing = false, code = code)
                 refresh(owner)
@@ -195,8 +242,8 @@ internal class LinkingController(
                 if (ticket == generation) {
                     devicesView = devicesView?.copy(preparing = false,
                         message = if (error is MobileException.AccountExists)
-                            "That login name is already used on this phone. Choose another name."
-                        else "Check your login name, password and Nearby connection.")
+                            R.string.error_local_alias
+                        else R.string.error_invite)
                     refresh(owner)
                 }
             }
@@ -205,6 +252,7 @@ internal class LinkingController(
 
     fun stopInvite(close: Boolean = false) {
         val view = devicesView ?: return
+        if (!close && view.saving) return
         ++generation
         expiry?.cancel()
         devicesView = if (close) null else view.copy(code = null, preparing = false, message = null)
@@ -213,6 +261,7 @@ internal class LinkingController(
         scope.launch {
             try {
                 withContext(io) { owner.stopLinking() }
+                if (owner === session()) devicesChanged(owner)
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 if (owner === session()) refresh(owner)

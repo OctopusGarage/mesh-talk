@@ -1,12 +1,12 @@
 //! A single local storage owner and a replaceable account sign-in envelope.
 //! Raw account passwords are needed only during explicit authentication.
 use super::{MobileError, Result, profile::State};
-use mesh_talk_app::{AccountLogin, prepare_account_login, storage_password};
+use mesh_talk_app::{AccountLogin, enable_full_sync, prepare_account_login, storage_password};
 use mesh_talk_core::{
     identity::{
         account_login::ResolvedAccountLogin, keystore, manager::IdentityManager, user::User,
     },
-    node::{Node, SyncCategory},
+    node::Node,
     storage::file_manager::FileManager,
 };
 use std::{
@@ -226,26 +226,19 @@ impl State {
             .map_err(invalid)?;
         login.alias.clone_from(&value.login_name);
         if value.sync_all {
-            for category in [
-                SyncCategory::History,
-                SyncCategory::Attachments,
-                SyncCategory::Profile,
-                SyncCategory::Appearance,
-                SyncCategory::Contacts,
-            ] {
-                self.node
-                    .set_device_sync_category(category, true)
-                    .map_err(invalid)?;
-            }
+            enable_full_sync(&self.node).map_err(invalid)?;
         }
         record_revision(&root, snapshot.revision())?;
         login.revision = snapshot.revision();
         Ok(true)
     }
 
-    pub fn invite(&mut self, alias: &str, password: &str) -> Result<String> {
+    pub fn invite(&mut self, alias: &str, password: &str, sync_all: bool) -> Result<String> {
         if self.lan.is_none() || self.node.privacy_snapshot().invisible {
             return Err(MobileError::Network);
+        }
+        if self.node.native_link_pending() {
+            return Err(MobileError::Busy);
         }
         self.apply_login()?;
         let dir = &self.profile.directory;
@@ -276,6 +269,9 @@ impl State {
             .export_account_security(&login.owner, &login.identity_password)
             .map_err(invalid)?
             .into_policy();
+        if sync_all {
+            enable_full_sync(&self.node).map_err(invalid)?;
+        }
         self.node
             .authorize_legacy_channel_migration_if(|commit| commit())
             .map_err(invalid)?;

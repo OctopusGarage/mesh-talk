@@ -6,12 +6,20 @@
       "paths": ["crates/mesh-talk-mobile-ffi/", "android-native/"],
       "rust": [{ "package": "mesh-talk-mobile-ffi", "filters": ["tests::"] }],
       "escalation": [
-        "Run the Android build and phone checks in docs/requirements/android-client-readiness.md. Loopback does not establish multicast reachability, permission behavior or Android process recovery."
+        "Run the Android build, language resource checks and phone checks in docs/requirements/android-client-readiness.md. Loopback does not establish multicast reachability, permission behavior or Android process recovery."
       ],
       "capability": {
         "summary": "Run a foreground LAN participant with independent or shared account sign-in in an ARM64 Android APK.",
         "guide": "docs/architecture/android-client-design.md",
         "invariants": [
+          {
+            "name": "Keep the Android locale list aligned with desktop and preserve format arguments across built-in screens.",
+            "reference": "docs/architecture/android-client-design.md#shared-design-system"
+          },
+          {
+            "name": "Keep device labels and five sync choices local, respect enrollment consent and distinguish presence from account access and content progress.",
+            "reference": "docs/architecture/android-client-design.md#manage-linked-devices"
+          },
           {
             "name": "Retire one active local session before switching users and preserve separate device identities, encrypted history and drafts.",
             "reference": "docs/architecture/android-client-design.md#switch-local-users-on-android"

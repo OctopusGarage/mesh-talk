@@ -9,9 +9,9 @@ other again, they reconcile the retained data selected for synchronization.
 **Current build.** The [internal ARM64 APK](#build-the-rust-library-into-the-apk)
 supports multiple local users with one active session. Create an account or
 join one on another native device, then sign in offline. The phone can also
-issue a code, list certified devices and send text to Message Yourself.
-Changing an existing profile to another account, managing all sync categories and
-recovering a lost device remain outside this build.
+issue a code, manage five sync categories, review each linked device and
+send text to Message Yourself. Switching an existing profile to another
+account and recovering a lost device remain outside this build.
 [Native account acceptance](../requirements/android-client-readiness.md#native-account-acceptance)
 is required for the first user-facing Android release.
 
@@ -80,6 +80,14 @@ desktop CSS names and check resolved colors for each base theme. Keep platform l
 touch targets and font scaling in the host. Apply portable preferences under
 the appearance sync choice. Keep a missing theme selection and show a usable
 base theme until the asset arrives.
+
+The [Android locale list](../../android-native/app/src/main/res/xml/locale_config.xml)
+matches the [desktop languages](../../frontend/src/lib/i18n.ts). Android
+resources translate the built-in screens, accessibility labels and typed
+errors. Resolve strings at display time so a configuration change also
+updates an open screen. Keep names, message bodies and identifiers intact.
+Use the OS language or per-app selection where available. Applying a synced
+appearance preference to this selection is a separate step.
 
 | Desktop cue to keep | Phone interaction |
 | --- | --- |
@@ -218,8 +226,8 @@ to sync history. After linking, sign in with the same login name and
 password used on the original device. If prompted, supply an authenticator
 or recovery code. Each device keeps its own sessions and replay history.
 Open **Linked devices** from the account menu or the information button in
-**Message Yourself**. Review the access and history states independently.
-Turning off history sync leaves the local copy and account access intact.
+**Message Yourself**. Review [device activity and sync progress](#manage-linked-devices)
+independently. Turning off history sync leaves local copies and account access intact.
 
 The [Android enrollment adapter](../../crates/mesh-talk-mobile-ffi/src/enrollment.rs)
 keeps one device identity and at most 64 signed candidates for a foreground
@@ -267,6 +275,41 @@ of the selected local user. Bringing that operation to Android requires
 confirmation of both the current and target IDs. Preserve the local storage
 owner, reject login-name collisions and keep old-account work out of the
 new session. Never silently merge identities.
+
+### Manage linked devices
+
+Use **Linked devices** to rename this phone or change the five local sync
+choices while offline. The [Core preference owner](../../crates/mesh-talk-core/src/node/account_sync_policy.rs)
+stores those choices separately from the user's nickname and credentials.
+A blank name uses the OS type. Only certified siblings receive the private
+device name by default. The sharing switch allows authorized contacts to
+request it directly. Discovery continues to advertise the public profile.
+
+An explicit full-sync request checks the current password before enabling
+categories through the [shared sign-in workflow](../../crates/mesh-talk-app/src/lib.rs).
+The signed login record reflects the resulting policy. The joining device
+can still decline history. Canceling an invitation stops further enrollment
+and keeps saved settings. Cancel the active code before editing them.
+The switches govern Core replication. A complete Android editor or viewer
+for every replicated record remains a separate acceptance requirement.
+
+The [device screen](../../crates/mesh-talk-mobile-ffi/src/devices.rs)
+lists certified siblings and separates fresh presence, access progress,
+content, private documents and pending files. Show typed failure categories
+and the scheduled retry delay. Keep raw transport and storage errors in Rust.
+Sync-only changes use a conflated wake for the visible device screen. They
+never reread message history. A combined wake still refreshes the inbox.
+
+The [local observation store](../../crates/mesh-talk-mobile-ffi/src/device_activity.rs)
+keeps one encrypted snapshot per account in the selected profile. The
+certified roster bounds it to 64 devices. Read fresh routes on existing
+foreground updates or device queries. Record a baseline for unseen devices
+without inventing a last-seen time. Hide offline rows after 72 hours and
+restore them on fresh presence. Hidden devices retain their authority.
+Write on roster changes, first sighting, clock correction, five minutes
+of further activity and session close if dirty. A crash can lose recent
+display times. An unreadable observation file leaves an in-memory view
+until the next unlock. Neither case changes authorization or sign-in.
 
 ### What follows the account
 
@@ -397,13 +440,14 @@ unbounded byte arrays out of the interface.
 
 ### Send a message and recover a lost result
 
-The prototype [stores a pending request in the draft](../../crates/mesh-talk-mobile-ffi/src/chat.rs)
-and rejects sends to the local account. Before enabling sibling sync, separate
-device-local submission recovery from the [shared, versioned draft](../../src-tauri/src/drafts.rs).
-A sibling must never submit another device's unfinished action. Pass the draft
-version the editor actually read. Preserve concurrent edits or surface a
-[conflict](multi-device-sync-design.md#private-state-replication). An older
-completion may clear only the submitted revision.
+The [Android composer](../../crates/mesh-talk-mobile-ffi/src/chat.rs)
+accepts Message Yourself. Its pending request ID is usable only on the
+device that wrote the [versioned draft](../../src-tauri/src/drafts.rs).
+An importing sibling discards that ID. Edits use the version the editor
+actually read and surface a [conflict](multi-device-sync-design.md#private-state-replication)
+when another device has changed it. An older completion may clear only
+the submitted revision. Independent recovery after a shared draft is
+replaced still requires a device-local submission record.
 
 1. Persist the action with a stable request ID under its originating device,
    local user, account and conversation. Let Core select eligible devices using
