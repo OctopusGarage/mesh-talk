@@ -1,5 +1,15 @@
 //! Read projections are disposable. The core account document, outgoing
 //! request record and history remain authoritative after process death.
+mod directory;
+mod favorites;
+pub(crate) use directory::Contacts;
+pub use directory::{Inbox, SearchTargets};
+pub use favorites::{FavoriteCard, FavoriteLine, FavoritePage, FavoriteVersion};
+mod submissions;
+pub use submissions::PendingSend;
+pub(crate) use submissions::Submissions;
+mod timeline;
+mod unread;
 use super::{MobileError, Result, profile::State};
 use mesh_talk_core::{
     eventlog::EventId,
@@ -9,16 +19,11 @@ use mesh_talk_core::{
     },
 };
 use std::collections::BTreeMap;
+pub use timeline::{MessageMatches, MessageWindow};
 use tokio::runtime::Runtime;
+pub(crate) use unread::Reads;
 
 const MAX_TEXT: usize = 8 * 1024;
-const MAX_PEOPLE: usize = 128;
-
-#[derive(uniffi::Record)]
-pub struct Inbox {
-    pub people: Vec<Person>,
-    pub more: bool,
-}
 
 #[derive(uniffi::Record)]
 pub struct Person {
@@ -26,6 +31,10 @@ pub struct Person {
     pub name: String,
     pub nearby: bool,
     pub has_draft: bool,
+    pub has_pending_send: bool,
+    pub unread: u32,
+    pub first_unread: Option<String>,
+    pub draft_preview: Option<String>,
     pub has_history: bool,
 }
 
@@ -38,6 +47,8 @@ pub struct Message {
     pub confirmed: bool,
     pub reply_to: Option<String>,
     pub unavailable: bool,
+    pub unread: bool,
+    pub expires_in_ms: Option<u64>,
 }
 
 #[derive(Default, Clone, serde::Serialize, serde::Deserialize, uniffi::Record)]
@@ -95,121 +106,6 @@ fn key(account: &str) -> Result<AccountDocumentKey> {
 }
 
 impl State {
-    pub fn people(&mut self) -> Result<Vec<Person>> {
-        let mut by_account = BTreeMap::<String, Person>::new();
-        let own = self.node.account_id();
-        if self.lan.is_some() {
-            let mut peers = self.node.cached_peer_snapshot().map_err(unavailable)?;
-            peers.sort_by_key(|peer| peer.last_seen);
-            for peer in peers {
-                let Some(id) = peer.account_id.filter(|id| id != &own && !peer.post_office) else {
-                    continue;
-                };
-                // The participant publisher records verified discovery names.
-                // The current announcement is usable before its first wake.
-                by_account.insert(
-                    id.clone(),
-                    Person {
-                        name: peer.name,
-                        account_id: id,
-                        nearby: true,
-                        has_draft: false,
-                        has_history: false,
-                    },
-                );
-            }
-        }
-        let include = |id: String| {
-            let name = self
-                .node
-                .account_display_name(&id)
-                .map_err(unavailable)?
-                .or_else(|| self.names.lock().ok()?.name_for_account(&id))
-                .unwrap_or_else(|| id[..8].to_string());
-            Ok::<_, MobileError>(Person {
-                account_id: id,
-                name,
-                nearby: false,
-                has_draft: false,
-                has_history: false,
-            })
-        };
-        // A roster wake or keystroke must not re-enumerate unchanged history.
-        // Sample before the query so a concurrent commit invalidates this view.
-        let revision = self.node.account_history_revision();
-        if self.history_contacts.as_ref().map(|(r, _)| *r) != Some(revision) {
-            let ids = self
-                .node
-                .known_account_ids()
-                .map_err(unavailable)?
-                .into_iter()
-                .filter(|id| *id != own && key(id).is_ok())
-                .take(MAX_PEOPLE)
-                .collect();
-            self.history_contacts = Some((revision, ids));
-        }
-        for id in self.history_contacts.iter().flat_map(|(_, ids)| ids) {
-            if let Some(person) = by_account.get_mut(id) {
-                person.has_history = true;
-            } else {
-                let mut person = include(id.clone())?;
-                person.has_history = true;
-                by_account.insert(id.clone(), person);
-            }
-        }
-        by_account.insert(
-            own.clone(),
-            Person {
-                name: "Message Yourself".into(),
-                account_id: own.clone(),
-                nearby: false,
-                has_history: false,
-                has_draft: false,
-            },
-        );
-        let mut after = None;
-        for _ in 0..2 {
-            let page = self
-                .node
-                .account_documents(AccountDocumentDomain::Draft, after.as_ref(), 64)
-                .map_err(unavailable)?;
-            for meta in page.items {
-                if meta.tombstone {
-                    continue;
-                }
-                let AccountDocumentKey::Draft {
-                    conversation: DocumentConversation::Account(id),
-                } = meta.key
-                else {
-                    continue;
-                };
-                if key(&id).is_err() {
-                    continue;
-                }
-                if let Some(person) = by_account.get_mut(&id) {
-                    person.has_draft = true;
-                } else {
-                    let mut person = include(id.clone())?;
-                    person.has_draft = true;
-                    by_account.insert(id, person);
-                }
-            }
-            after = page.next;
-            if after.is_none() {
-                break;
-            }
-        }
-        let mut rows: Vec<_> = by_account.into_values().collect();
-        rows.sort_by(|a, b| {
-            (b.account_id == own)
-                .cmp(&(a.account_id == own))
-                .then(b.nearby.cmp(&a.nearby))
-                .then(a.name.cmp(&b.name))
-        });
-        rows.truncate(MAX_PEOPLE);
-        Ok(rows)
-    }
-
     pub fn history(&self, account: &str, limit: u32) -> Result<Vec<Message>> {
         key(account)?;
         if !(1..=160).contains(&limit) {
@@ -219,30 +115,7 @@ impl State {
             .node
             .account_history(account, limit as usize)
             .map_err(unavailable)?;
-        Ok(rows
-            .into_iter()
-            .map(|entry| {
-                let unavailable = entry.recalled
-                    || entry.protection.is_some()
-                    || entry.file.is_some()
-                    || entry.forwarded.is_some()
-                    || entry.text.len() > MAX_TEXT;
-                Message {
-                    id: hex::encode(entry.id.as_bytes()),
-                    mine: entry.from_me,
-                    text: if unavailable {
-                        String::new()
-                    } else {
-                        String::from_utf8_lossy(&entry.text).into_owned()
-                    },
-                    reply_to: entry.reply_to.map(|id| hex::encode(id.as_bytes())),
-                    sent_at_ms: entry.wall_clock,
-                    confirmed: entry.from_me
-                        && self.node.delivery_status(entry.id) == Some(DeliveryStatus::Delivered),
-                    unavailable,
-                }
-            })
-            .collect())
+        Ok(self.display_messages(account, rows))
     }
 
     pub fn draft(&mut self, account: &str) -> Result<Draft> {
@@ -338,7 +211,10 @@ impl State {
             let previous =
                 StoredDraft::read(doc.payload(), &doc.meta.writer_device, &self.node.user_id())?
                     .draft;
-            if previous.text == text && previous.reply_to == reply_to {
+            if previous.text == text
+                && previous.reply_to == reply_to
+                && previous.pending_request.is_none()
+            {
                 return Ok(());
             }
         }
@@ -376,7 +252,7 @@ impl State {
         reply_to: Option<String>,
         request_id: String,
     ) -> Result<String> {
-        let key = key(&account)?;
+        key(&account)?;
         let notes = account == self.node.account_id();
         if text.trim().is_empty() || text.len() > MAX_TEXT {
             return Err(MobileError::InvalidInput);
@@ -393,34 +269,16 @@ impl State {
             expires_at_ms: None,
             body: None,
         };
-        if !notes && self.lan.is_none() {
-            return Err(MobileError::Network);
-        }
-        let pending = if self
+        if self
             .node
             .message_request_receipt(&request.request_id)
-            .is_some()
+            .is_none()
         {
-            None // Let core validate the original payload, without replacing a later draft.
-        } else {
-            if !notes
-                && !self
-                    .people()?
-                    .iter()
-                    .any(|p| p.account_id == account && (p.nearby || p.has_history))
-            {
-                return Err(MobileError::Unavailable);
+            self.prepare_text(&account, &text, reply_to.as_deref(), &request_id)?;
+            if !notes && self.lan.is_none() {
+                self.offline_routes()?;
             }
-            Some(self.store(
-                &account,
-                key.clone(),
-                Draft {
-                    text,
-                    reply_to,
-                    pending_request: Some(request_id),
-                },
-            )?)
-        };
+        }
         let accepted = runtime
             .block_on(
                 self.node
@@ -432,8 +290,9 @@ impl State {
             })?;
         // Admission is durable. A failed draft cleanup must never report that
         // the send failed: the next read resolves this exact request again.
-        if let Some(version) = pending {
-            let _ = self.clear(&account, key, version);
+        let _ = self.finish_text(&account, &request_id);
+        if !accepted.duplicate {
+            self.refresh_sent_contact(account);
         }
         if !accepted.duplicate
             && let Ok(permit) = self.flush_slots.clone().try_acquire_owned()

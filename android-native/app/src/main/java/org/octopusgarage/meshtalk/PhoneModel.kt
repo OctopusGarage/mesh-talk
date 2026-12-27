@@ -17,6 +17,16 @@ import uniffi.mesh_talk_mobile.*
 
 internal enum class NetworkState { Off, Waiting, Starting, Active, Denied, Failed }
 
+internal data class DirectoryPage(
+    val nearby: Boolean = false,
+    val first: String? = null,
+    val previous: String? = null,
+    val next: String? = null,
+    val start: Int = 0,
+    val total: Int = 0,
+    val loading: Boolean = false,
+)
+
 internal data class PhoneState(
     val lockGeneration: Long = 0L,
     val entry: AccountEntry? = null,
@@ -29,15 +39,25 @@ internal data class PhoneState(
     val changingAppearance: Boolean = false,
     val appearanceUnavailable: Boolean = false,
     val network: NetworkState = NetworkState.Off,
+    val directory: DirectoryPage = DirectoryPage(),
     val people: List<Person> = emptyList(),
+    val unreadFull: Boolean = false,
+    val favoriteRevision: ULong = 0uL,
+    val openingMatch: ChatMatch? = null,
     val peer: Person? = null,
-    val messages: List<Message> = emptyList(),
+    val timeline: Timeline = Timeline(),
     val composer: Composer = Composer(),
+    val changedDraft: Boolean = false,
+    val pendingSend: PendingSend? = null,
     val loading: Boolean = false,
     val sending: Boolean = false,
-    val limit: Int = 40,
     val problem: Int? = null,
-)
+) {
+    val messages get() = timeline.messages
+    val staging get() = sending && pendingSend == null
+    val editable get() = !loading && !staging
+    val saveOnExit get() = editable && changedDraft
+}
 
 // The main thread owns presentation and session selection. All synchronous
 // UniFFI calls, including destruction, execute serially on the I/O dispatcher.
@@ -54,10 +74,12 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     private var session: MobileSession? = null
     private var generation = 0L
     private var screen = 0L
+    private var deferredPage: Long? = null
     private var networkRevision = 0L
     private var appearanceRevision = 0L
     private var wifi: WifiDiscovery? = null
     private var save: Job? = null
+    val favorites = FavoriteController(io, { session }) { refreshes.trySend(it) }
     val profile = ProfileController(app, viewModelScope, io, { session }, { ui.me }) { refreshes.trySend(it) }
     val security = SecurityController(app, viewModelScope, io, { session }, { ui.me }) { refreshes.trySend(it) }
     val switching = AccountSwitchController(viewModelScope, io, { session }, { ui.me?.accountId }, ::finishSession)
@@ -79,7 +101,9 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
                 val selection = screen
                 val revision = networkRevision
                 val peer = ui.peer
-                val limit = ui.limit
+                val directory = ui.directory
+                val page = ui.timeline.takeUnless { ui.loading || it.busy }
+                if (peer != null && page == null) deferredPage = selection
                 val preferences = appearanceRevision
                 // Retry a damaged file on an explicit edit or the next unlock,
                 // never on each incoming message.
@@ -89,17 +113,27 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
                     var appearance: PhoneAppearance? = null
                     var expired = false
                     val (inbox, rows, identity) = withContext(io) {
-                        val inbox = owner.inbox()
+                        val inbox = owner.inboxPage(directory.nearby, directory.first, peer?.accountId)
                         expired = watched?.isClosed() == true
                         if (readingAppearance) {
                             try { appearance = owner.appearance() } catch (_: MobileException) {
                                 // Failure of a preference file cannot lock the user out of chat.
                             }
                         }
-                        Triple(inbox, peer?.let { owner.history(it.accountId, limit.toUInt()) }, owner.identity())
+                        val timeline = if (peer != null && page != null) {
+                            page.load { owner.messageWindow(peer.accountId, it) }
+                        } else null
+                        Triple(inbox, timeline, owner.identity())
                     }
                     if (session !== owner || revision != networkRevision || switching.busy) continue
-                    ui = ui.copy(people = inbox.people, me = identity)
+                    ui = if (directory === ui.directory) ui.copy(
+                        people = inbox.people, me = identity, unreadFull = inbox.unreadFull,
+                        favoriteRevision = inbox.favoriteRevision,
+                        directory = directory.copy(
+                            previous = inbox.previous, next = inbox.next, loading = false,
+                            start = inbox.start.toInt(), total = inbox.total.toInt(),
+                        ),
+                    ) else ui.copy(me = identity)
                     if (watched != null && expired) security.invalidate(watched)
                     if (preferences == appearanceRevision && readingAppearance) {
                         ui = ui.copy(
@@ -109,18 +143,23 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
                         )
                     }
                     if (linking.devicesView != null) linking.devicesChanged(owner)
-                    if (switching.view?.sources?.isEmpty() == true && inbox.people.any { it.nearby }) {
+                    if (switching.view?.sources?.isEmpty() == true && inbox.hasNearby) {
                         switching.scan()
                     }
-                    if (selection == screen && peer != null && rows != null) {
+                    if (selection == screen && peer != null) {
+                        val current = rows?.takeIf { ui.timeline === page }
                         ui = ui.copy(
-                            messages = rows,
-                            peer = inbox.people.find { it.accountId == peer.accountId }
+                            timeline = current ?: ui.timeline,
+                            problem = if (current?.missing == true) R.string.missing_message else ui.problem,
+                            peer = inbox.selected?.takeIf { it.accountId == peer.accountId }
                                 ?: peer.copy(nearby = false),
                         )
                     }
                     if (inbox.more) refreshes.trySend(owner)
                 } catch (error: Exception) {
+                    if (owner === session && directory === ui.directory) {
+                        ui = ui.copy(directory = directory.copy(loading = false))
+                    }
                     report(owner, error, R.string.error_chat_refresh)
                 }
             }
@@ -165,7 +204,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
         linking.stopInvite()
         ui = ui.copy(
             network = next,
-            people = ui.people.filter { it.hasHistory || it.hasDraft || it.accountId == ui.me?.accountId }.map { it.copy(nearby = false) },
+            people = ui.people.filter { it.hasHistory || it.hasDraft || it.hasPendingSend || it.accountId == ui.me?.accountId }.map { it.copy(nearby = false) },
             peer = ui.peer?.copy(nearby = false),
         )
     }
@@ -343,34 +382,185 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun open(peer: Person) {
+    // A wake racing the first read or a page turn must survive the inbox
+    // acknowledgement. Coalesce it once and never poll while the page is busy.
+    private fun replayDeferredPage(owner: MobileSession, selection: Long) {
+        if (session === owner && selection == screen && deferredPage == selection) {
+            deferredPage = null
+            refreshes.trySend(owner)
+        }
+    }
+
+    fun browse(nearby: Boolean, first: String? = null) {
         val owner = session ?: return
+        if (ui.peer != null) return
+        ui = ui.copy(
+            directory = DirectoryPage(nearby, first, loading = true),
+            people = emptyList(),
+        )
+        refreshes.trySend(owner)
+    }
+
+    fun open(peer: Person, match: ChatMatch? = null) {
+        val owner = session ?: return
+        if (match != null && match.peer.accountId != peer.accountId) return
         val selection = ++screen
-        ui = ui.copy(peer = peer, messages = emptyList(), composer = Composer(), loading = true, limit = 40, problem = null)
+        ui = ui.copy(peer = peer, timeline = Timeline(), composer = Composer(), changedDraft = false,
+            pendingSend = null, sending = false, loading = true, problem = null, openingMatch = match)
         viewModelScope.launch {
             try {
-                val (rows, draft) = withContext(io) { owner.history(peer.accountId, 40u) to owner.draft(peer.accountId) }
+                val (pending, page, draft) = withContext(io) {
+                    val pending = owner.pendingSend(peer.accountId)
+                    val draft = owner.draft(peer.accountId)
+                    val target = match?.matches?.ids?.firstOrNull()
+                    val page = Timeline().load(target, target != null) { owner.messageWindow(peer.accountId, it) }
+                    val shown = if (page.missing) Timeline(window = owner.messageWindow(peer.accountId, null), missing = true) else page
+                    Triple(pending, shown, draft)
+                }
                 if (owner !== session || selection != screen) return@launch
-                ui = ui.copy(messages = rows, loading = false, composer = Composer(draft.text, draft.replyTo, draft.pendingRequest))
+                ui = ui.copy(timeline = page, loading = false, pendingSend = pending,
+                    problem = if (page.missing) R.string.missing_message else ui.problem,
+                    composer = Composer.open(draft, pending))
             } catch (error: Exception) {
                 if (selection == screen) {
-                    ui = ui.copy(peer = null, loading = false)
+                    ui = ui.copy(peer = null, loading = false, openingMatch = null)
                     report(owner, error, R.string.error_chat_open)
                 }
+            } finally {
+                replayDeferredPage(owner, selection)
             }
         }
     }
 
-    fun older() {
-        ui = ui.copy(limit = (ui.limit + 40).coerceAtMost(160))
-        session?.let { refreshes.trySend(it) }
+    fun consumedMatch() { ui = ui.copy(openingMatch = null) }
+
+    fun eraseLocalText(account: String, id: String) {
+        val owner = session ?: return
+        val selection = screen
+        if (ui.peer?.accountId != account || ui.loading || ui.timeline.busy) return
+        if (ui.messages.none { it.id == id && !it.unavailable }) return
+        val waiting = ui.timeline.copy(busy = true)
+        ui = ui.copy(timeline = waiting)
+        viewModelScope.launch {
+            try {
+                withContext(io) { owner.eraseLocalText(account, id) }
+            } catch (error: Exception) {
+                if (selection == screen) report(owner, error, R.string.erase_failed)
+            } finally {
+                // Suppression can outlive a failed physical cleanup. Drop the
+                // old body until a current projection is available again.
+                if (owner === session && selection == screen && ui.timeline === waiting) {
+                    ui = ui.copy(timeline = waiting.afterErasing(id))
+                    deferredPage = null
+                }
+                if (owner === session) refreshes.trySend(owner)
+            }
+        }
+    }
+
+    suspend fun searchChats(query: String, first: String?, progress: (ChatMatch) -> Unit): SearchCut? {
+        val owner = session ?: return null
+        val selection = screen
+        if (ui.peer != null) return null
+        var cursor = first
+        var hits = 0
+        return try {
+            // Release the serial dispatcher and recheck session ownership between
+            // conversations so a slow search cannot hold up lock across the roster.
+            repeat(4) {
+                val targets = withContext(io) { owner.searchTargets(cursor) }
+                if (session !== owner || screen != selection) return null
+                for ((index, peer) in targets.people.withIndex()) {
+                    val found = withContext(io) { owner.findMessages(peer.accountId, query) }
+                    if (session !== owner || screen != selection) return null
+                    if (found.ids.isNotEmpty()) {
+                        progress(ChatMatch(peer, query, found))
+                        if (++hits == 48) return SearchCut(targets.people.getOrNull(index + 1)?.accountId ?: targets.next)
+                    }
+                }
+                cursor = targets.next ?: return SearchCut(null)
+            }
+            SearchCut(cursor)
+        } catch (error: Exception) {
+            if (selection == screen) report(owner, error, R.string.error_search_chat)
+            null
+        }
+    }
+
+    suspend fun markVisible(account: String, ids: List<String>) {
+        val owner = session ?: return
+        val selection = screen
+        if (ui.peer?.accountId != account || ui.loading || ui.timeline.busy) return
+        val observed = ui.messages.filter { it.unread && !it.mine && !it.unavailable && it.id in ids }.map { it.id }
+        if (observed.isEmpty()) return
+        try {
+            withContext(io) { owner.markVisible(account, observed) }
+        } catch (error: Exception) {
+            if (selection == screen) report(owner, error, R.string.error_mark_read)
+        } finally {
+            if (session === owner) refreshes.trySend(owner)
+        }
+    }
+
+    suspend fun findMessages(query: String): MessageMatches? {
+        val owner = session ?: return null
+        val peer = ui.peer ?: return null
+        val selection = screen
+        return try {
+            val response = withContext(io) { owner.findMessages(peer.accountId, query) }
+            response.takeIf { owner === session && selection == screen }
+        } catch (error: Exception) {
+            if (selection == screen) report(owner, error, R.string.error_search_chat)
+            null
+        }
+    }
+
+    fun earlier() {
+        if (ui.timeline.hasEarlier) ui.messages.firstOrNull()?.let { navigate(it.id, false) }
+    }
+
+    fun later() {
+        if (ui.timeline.hasLater) ui.messages.lastOrNull()?.let { navigate(it.id, false) }
+    }
+
+    fun jumpTo(id: String) = navigate(id, true)
+    fun refreshTimeline() { session?.let { refreshes.trySend(it) } }
+    fun latest() = navigate(null, true)
+
+    private fun navigate(anchor: String?, scroll: Boolean) {
+        val owner = session ?: return
+        val peer = ui.peer ?: return
+        if (ui.loading || ui.timeline.busy) return
+        val selection = screen
+        val waiting = ui.timeline.copy(busy = true)
+        ui = ui.copy(timeline = waiting)
+        viewModelScope.launch {
+            try {
+                val result = withContext(io) {
+                    waiting.load(anchor, scroll) { owner.messageWindow(peer.accountId, it) }
+                }
+                if (owner === session && selection == screen && ui.timeline === waiting) {
+                    ui = ui.copy(
+                        timeline = result,
+                        problem = if (result.missing) R.string.missing_message else ui.problem,
+                    )
+                }
+            } catch (error: Exception) {
+                if (owner === session && selection == screen && ui.timeline === waiting) {
+                    ui = ui.copy(timeline = waiting.copy(busy = false))
+                    report(owner, error, R.string.error_chat_refresh)
+                }
+            } finally {
+                replayDeferredPage(owner, selection)
+            }
+        }
     }
 
     fun edit(next: Composer) {
         val owner = session ?: return
         val peer = ui.peer ?: return
-        if (ui.loading || ui.sending || next.text.toByteArray().size > Composer.MAX_BYTES) return
-        ui = ui.copy(composer = next)
+        if (!ui.editable || ui.composer == next || next.text.toByteArray().size > Composer.MAX_BYTES) return
+        ui = ui.copy(composer = next, changedDraft = true)
         save?.cancel()
         save = viewModelScope.launch {
             delay(300)
@@ -388,10 +578,11 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
         val owner = session ?: return
         val peer = ui.peer ?: return
         val pending = ui.composer
-        val shouldSave = !ui.loading && !ui.sending
+        val shouldSave = ui.saveOnExit
         ++screen
         save?.cancel()
-        ui = ui.copy(peer = null, messages = emptyList(), composer = Composer(), loading = false, sending = false)
+        ui = ui.copy(peer = null, timeline = Timeline(), composer = Composer(), changedDraft = false,
+            pendingSend = null, loading = false, sending = false, openingMatch = null)
         viewModelScope.launch {
             if (shouldSave) persist(owner, peer, pending)
             refreshes.trySend(owner)
@@ -402,24 +593,59 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
         val owner = session ?: return
         val peer = ui.peer ?: return
         val selection = screen
-        if (ui.sending || !ui.composer.valid || (ui.network != NetworkState.Active && peer.accountId != ui.me?.accountId)) return
+        if (ui.loading || ui.sending || ui.pendingSend != null || !ui.composer.valid) return
         save?.cancel()
         val request = ui.composer.submit()
         ui = ui.copy(composer = request, sending = true, problem = null)
         viewModelScope.launch {
             try {
+                val id = checkNotNull(request.requestId)
                 withContext(io) {
-                    owner.send(peer.accountId, request.text, request.replyTo, checkNotNull(request.requestId))
+                    owner.stageSend(peer.accountId, request.text, request.replyTo, id)
                 }
-                if (owner === session && selection == screen) {
-                    ui = ui.copy(sending = false, composer = ui.composer.accept(request))
-                }
-                refreshes.trySend(owner)
+                if (owner !== session || selection != screen) return@launch
+                val pending = PendingSend(id, request.text, request.replyTo, false)
+                ui = ui.copy(composer = ui.composer.accept(request), changedDraft = false, pendingSend = pending)
+                finishSend(owner, peer, selection, pending, discard = false)
             } catch (error: Exception) {
                 if (owner === session && selection == screen) {
                     ui = ui.copy(sending = false)
                     report(owner, error, R.string.error_retry_send)
                 }
+            } finally {
+                if (owner === session) refreshes.trySend(owner)
+            }
+        }
+    }
+
+    fun resolveSend(action: PendingSend, discard: Boolean) {
+        val owner = session ?: return
+        val peer = ui.peer ?: return
+        if (ui.sending || ui.pendingSend !== action || (!discard && action.needsReview)) return
+        val selection = screen
+        ui = ui.copy(sending = true, problem = null)
+        viewModelScope.launch {
+            finishSend(owner, peer, selection, action, discard)
+            if (owner === session) refreshes.trySend(owner)
+        }
+    }
+
+    private suspend fun finishSend(
+        owner: MobileSession, peer: Person, selection: Long, pending: PendingSend, discard: Boolean,
+    ) {
+        try {
+            withContext(io) {
+                if (discard) owner.discardSend(peer.accountId, pending.requestId)
+                else owner.send(peer.accountId, pending.text, pending.replyTo, pending.requestId)
+            }
+            if (owner === session && selection == screen) {
+                // An independent draft may already contain the next message.
+                ui = ui.copy(sending = false, pendingSend = null)
+            }
+        } catch (error: Exception) {
+            if (owner === session && selection == screen) {
+                ui = ui.copy(sending = false)
+                report(owner, error, R.string.error_pending_send)
             }
         }
     }
@@ -448,7 +674,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
             val success = withContext(io) {
                 if (owner == null) return@withContext true
                 val saved = try {
-                    if (!current.loading && !current.sending) current.peer?.let {
+                    if (current.saveOnExit) current.peer?.let {
                         owner.saveDraft(it.accountId, current.composer.text, current.composer.replyTo)
                     }
                     true

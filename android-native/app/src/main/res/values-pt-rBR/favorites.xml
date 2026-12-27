@@ -1,0 +1,21 @@
+<resources>
+    <string name="favorites">Favoritos</string>
+    <string name="search_favorites">Pesquisar favoritos</string>
+    <string name="favorite_add">Adicionar aos favoritos</string>
+    <string name="favorite_saved">Salvo nos favoritos</string>
+    <string name="favorites_empty">Nenhum favorito encontrado</string>
+    <string name="favorite_error">Os favoritos mudaram ou estão indisponíveis. Abra de novo para tentar.</string>
+    <string name="favorite_edit">Editar</string>
+    <string name="favorite_title">Título</string>
+    <string name="favorite_description">Descrição</string>
+    <string name="favorite_save">Salvar</string>
+    <string name="favorite_remove">Remover</string>
+    <string name="favorite_remove_confirm">Remover dos favoritos?</string>
+    <string name="favorite_remove_detail">As mensagens originais continuarão na conversa.</string>
+    <string name="favorite_note">Nota da mensagem</string>
+    <string name="favorite_note_add">Adicionar nota</string>
+    <string name="favorite_note_edit">Editar nota</string>
+    <string name="favorite_many">Salvar mensagens juntas</string>
+    <string name="favorite_selected">Salvar (%1$d)</string>
+    <string name="favorite_selection_changed">Uma mensagem selecionada não está mais disponível. Selecione de novo.</string>
+</resources>

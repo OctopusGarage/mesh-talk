@@ -188,8 +188,11 @@ targets desktop feature parity with native mobile interactions.
    per-device progress, category-specific catch-up and Message Yourself.
    Prove [independent operation and catch-up](requirements/android-client-readiness.md#native-account-acceptance)
    before the first user-facing release.
-2. **Everyday conversations.** Complete paged history, unread state, drafts,
-   search, Favorites and message actions. Cover groups, images and file
+2. **Everyday conversations.** Qualify [paged history and reply navigation](architecture/android-client-design.md#browse-conversations-and-follow-replies)
+   alongside draft previews, recent activity, in-chat search and offline
+   send recovery, unread state, private-chat search and
+   [text Favorites](architecture/android-client-design.md#save-and-browse-favorites)
+   on phones. Complete the remaining message actions. Cover groups, images and file
    transfers, notification privacy, network changes and offline recovery.
 3. **Wider connectivity and media.** Qualify routed chat, the post-office
    client, backup and recovery, calls and the remaining mobile workflows.

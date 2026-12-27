@@ -39,6 +39,17 @@ for nickname, bio and photo. Scope language and theme to the unlocked
 account. Following the phone's system defaults never resets another device.
 Native devices share [account authority and its loss consequences](architecture/android-client-design.md#device-loss).
 Keep individual browser grant revocation specific to the PWA.
+Use [logical message IDs](architecture/android-client-design.md#browse-conversations-and-follow-replies)
+to page across recalls and resolve quotes and search results. Apply phone
+visibility rules before ranking matches. Keep local admission independent
+of the current contact page and listener lifetime. Restore authenticated
+routing state on demand and attach transport only with permission.
+Keep the [unconfirmed send](architecture/android-client-design.md#send-a-message-and-recover-a-lost-result)
+on the submitting device until Core confirms acceptance or the user discards
+it. A shared draft can change independently while the user types again.
+Record [phone unread state](architecture/android-client-design.md#receive-while-the-screen-changes)
+by exact incoming message ID before the UI acknowledges the reception page.
+Publish a private read only with history sync enabled.
 
 ## Retry an interrupted Directory page once
 

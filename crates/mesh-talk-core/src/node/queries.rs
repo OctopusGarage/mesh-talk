@@ -10,6 +10,67 @@ use crate::eventlog::event::{ConversationId, EventId};
 use crate::identity::device::PublicIdentity;
 
 impl Node {
+    /// Recheck exact account DM arrivals previously obtained through
+    /// reception. Returns one retention flag per key, without message bodies.
+    pub fn retained_account_arrivals(
+        &self,
+        arrivals: &[(String, EventId)],
+    ) -> Result<Vec<bool>, super::NodeError> {
+        use super::transcript_repository::{MAX_PAGE_ROWS, TranscriptRepository};
+        if arrivals.len() > MAX_PAGE_ROWS {
+            return Err(crate::eventlog::LogError::InvalidPageBudget.into());
+        }
+        let own = self.account_id();
+        let keys: Vec<_> = arrivals
+            .iter()
+            .map(|(peer, id)| (account_conversation_id(&own, peer), *id))
+            .collect();
+        let metadata = TranscriptRepository::incoming_metadata(&self.storage, &keys)?;
+        let mut result = Vec::with_capacity(keys.len());
+        for (((peer, _), (conversation, id)), row) in arrivals.iter().zip(keys).zip(metadata) {
+            let visible = if let Some(row) = row {
+                peer != &own
+                    && !self.temporary_hidden(conversation)?
+                    && !row.deadline.is_some_and(|deadline| {
+                        self.recipient_metadata_expired(deadline, id, row.clock)
+                    })
+                    && !self.message_recalled_selected(
+                        conversation,
+                        id,
+                        Some(peer),
+                        Some(&row.sender),
+                    )?
+            } else {
+                false
+            };
+            result.push(visible);
+        }
+        Ok(result)
+    }
+
+    /// Latest retained message or file-card clock per canonical account chat,
+    /// in input order. Zero denotes no visible activity. This is a list order
+    /// hint only. Neither the clock nor the result is evidence of a read.
+    pub fn account_activity_ms(&self, accounts: &[String]) -> Result<Vec<u64>, super::NodeError> {
+        use super::transcript_repository::{MAX_PAGE_ROWS, TranscriptRepository};
+        if accounts.len() > MAX_PAGE_ROWS {
+            return Err(crate::eventlog::LogError::InvalidPageBudget.into());
+        }
+        let own = self.account_id();
+        let conversations: Vec<_> = accounts
+            .iter()
+            .map(|id| account_conversation_id(&own, id))
+            .collect();
+        let mut clocks =
+            TranscriptRepository::activity_ms(&self.storage, &conversations, self.expiry_now())?;
+        for (id, clock) in conversations.into_iter().zip(&mut clocks) {
+            if self.temporary_hidden(id)? {
+                *clock = 0;
+            }
+        }
+        Ok(clocks)
+    }
+
     /// Encoded message and file-card bytes retained in this local profile's
     /// transcript stores, including channel history and stored conversation aliases.
     pub fn history_data_bytes(&self) -> Result<u64, super::NodeError> {
@@ -247,6 +308,21 @@ impl Node {
         limit: usize,
     ) -> Result<Vec<HistoryEntry>, super::NodeError> {
         self.account_history_since(peer_account_id, limit, None)
+    }
+
+    /// Resolve a page by a logical message ID in this exact conversation.
+    /// A recall still occupies its original position. As with search context,
+    /// never export the original text of a recalled row.
+    pub fn account_history_window(
+        &self,
+        peer_account_id: &str,
+        anchor: EventId,
+    ) -> Result<Option<super::SearchContext>, super::NodeError> {
+        self.project_history(
+            account_conversation_id(&self.account.account_id(), peer_account_id),
+            Some(peer_account_id),
+            HistorySelection::Window(anchor),
+        )
     }
 
     pub fn account_history_since(
@@ -728,7 +804,9 @@ impl Node {
                 (generation.count.saturating_sub(limit), generation.count, 0)
             }
             HistorySelection::Selected(_) => (0, 0, 0),
-            HistorySelection::Context(id) | HistorySelection::Protected(id) => {
+            HistorySelection::Context(id)
+            | HistorySelection::Window(id)
+            | HistorySelection::Protected(id) => {
                 let Some(rank) = repository.history_rank(generation.job, id)? else {
                     return Ok(None);
                 };
@@ -736,8 +814,8 @@ impl Node {
                     (rank, rank + 1, generation.count - rank - 1)
                 } else {
                     (
-                        rank.saturating_sub(25),
-                        (rank + 26).min(generation.count),
+                        rank.saturating_sub(super::SearchContext::SIDE_LIMIT),
+                        (rank + super::SearchContext::SIDE_LIMIT + 1).min(generation.count),
                         generation.count - rank - 1,
                     )
                 }
@@ -945,7 +1023,9 @@ impl Node {
         tombstone_recalled(&mut messages, &recalled);
         if matches!(
             selection,
-            HistorySelection::Context(_) | HistorySelection::Protected(_)
+            HistorySelection::Context(_)
+                | HistorySelection::Window(_)
+                | HistorySelection::Protected(_)
         ) {
             for entry in &mut messages {
                 entry.recalled_text = None;
@@ -962,7 +1042,7 @@ impl Node {
             cutoff.is_none_or(|floor| entry.wall_clock > floor)
                 && entry.expires_at_ms.is_none_or(|deadline| deadline > now)
         });
-        if matches!(selection, HistorySelection::Context(id) | HistorySelection::Protected(id)
+        if matches!(selection, HistorySelection::Context(id) | HistorySelection::Window(id) | HistorySelection::Protected(id)
             if !messages.iter().any(|entry| entry.id == id))
         {
             return Ok(None);
@@ -979,6 +1059,7 @@ pub(in crate::node) enum HistorySelection<'a> {
     Selected(&'a [EventId]),
     Recent(usize, Option<u64>),
     Context(EventId),
+    Window(EventId),
     Protected(EventId),
 }
 

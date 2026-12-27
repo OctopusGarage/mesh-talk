@@ -1,0 +1,21 @@
+<resources>
+    <string name="favorites">お気に入り</string>
+    <string name="search_favorites">お気に入りを検索</string>
+    <string name="favorite_add">お気に入りに追加</string>
+    <string name="favorite_saved">お気に入りに追加しました</string>
+    <string name="favorites_empty">該当するお気に入りはありません</string>
+    <string name="favorite_error">お気に入りが変更されたか利用できません。開き直してください。</string>
+    <string name="favorite_edit">編集</string>
+    <string name="favorite_title">タイトル</string>
+    <string name="favorite_description">説明</string>
+    <string name="favorite_save">保存</string>
+    <string name="favorite_remove">削除</string>
+    <string name="favorite_remove_confirm">お気に入りから削除しますか？</string>
+    <string name="favorite_remove_detail">元のメッセージはチャットに残ります。</string>
+    <string name="favorite_note">メッセージのメモ</string>
+    <string name="favorite_note_add">メモを追加</string>
+    <string name="favorite_note_edit">メモを編集</string>
+    <string name="favorite_many">まとめてお気に入りに追加</string>
+    <string name="favorite_selected">保存（%1$d）</string>
+    <string name="favorite_selection_changed">選択したメッセージの一部が利用できなくなりました。選び直してください。</string>
+</resources>

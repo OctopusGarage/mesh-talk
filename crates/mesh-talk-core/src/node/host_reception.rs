@@ -405,6 +405,21 @@ mod tests {
         assert!(page.complete);
         assert_eq!(page.receipts.len(), 1);
         assert_eq!(page.next.sequence, 2);
+        let peer = "a".repeat(32);
+        let ids = [
+            (peer.clone(), EventId::new([101; 32])),
+            (peer.clone(), EventId::new([102; 32])),
+            ("b".repeat(32), EventId::new([102; 32])),
+            (peer, EventId::new([2; 32])),
+        ];
+        assert_eq!(
+            node.retained_account_arrivals(&ids).unwrap(),
+            [false, true, false, false]
+        );
+        assert!(
+            node.retained_account_arrivals(&vec![ids[1].clone(); 129])
+                .is_err()
+        );
         drop(received);
         node.close_profile().unwrap();
     }

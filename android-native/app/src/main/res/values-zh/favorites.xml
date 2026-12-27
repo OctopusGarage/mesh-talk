@@ -1,0 +1,21 @@
+<resources>
+    <string name="favorites">收藏</string>
+    <string name="search_favorites">搜索收藏</string>
+    <string name="favorite_add">添加到收藏</string>
+    <string name="favorite_saved">已添加到收藏</string>
+    <string name="favorites_empty">没有匹配的收藏</string>
+    <string name="favorite_error">收藏已更改或暂时不可用，请重新打开后重试。</string>
+    <string name="favorite_edit">编辑</string>
+    <string name="favorite_title">标题</string>
+    <string name="favorite_description">描述</string>
+    <string name="favorite_save">保存</string>
+    <string name="favorite_remove">移除</string>
+    <string name="favorite_remove_confirm">从收藏中移除？</string>
+    <string name="favorite_remove_detail">会话中的原消息会保留。</string>
+    <string name="favorite_note">消息备注</string>
+    <string name="favorite_note_add">添加备注</string>
+    <string name="favorite_note_edit">编辑备注</string>
+    <string name="favorite_many">合并收藏多条消息</string>
+    <string name="favorite_selected">收藏（%1$d）</string>
+    <string name="favorite_selection_changed">部分已选消息已不可用，请重新选择。</string>
+</resources>

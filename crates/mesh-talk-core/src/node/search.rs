@@ -43,6 +43,11 @@ pub struct SearchContext {
     pub newer_entries: usize,
 }
 
+impl SearchContext {
+    /// Maximum number of canonical neighbors projected on each side.
+    pub const SIDE_LIMIT: usize = 25;
+}
+
 /// Matches from a recent canonical-history window in each eligible conversation.
 /// This does not establish completeness over all retained or remote history.
 #[derive(Debug, Clone)]
@@ -102,6 +107,44 @@ impl Node {
         query: &str,
         limit: usize,
     ) -> Result<RecentSearchResults, super::NodeError> {
+        self.search_recent_in(query, limit, || self.search_conversations(), |_| true)
+    }
+
+    /// Search a single account conversation, including Message Yourself.
+    /// Use the same coverage and ordering as global search without enumerating
+    /// unrelated conversations or requiring the peer to be online.
+    /// The presentation filter runs before matching and ranking so unsupported
+    /// rows do not affect result counts, ordering or the truncation signal.
+    pub fn search_recent_account_where(
+        &self,
+        account: &str,
+        query: &str,
+        limit: usize,
+        visible: impl Fn(&super::HistoryEntry) -> bool,
+    ) -> Result<RecentSearchResults, super::NodeError> {
+        self.search_recent_in(
+            query,
+            limit,
+            || {
+                Ok(vec![SearchConversation {
+                    id: account_conversation_id(&self.account_id(), account),
+                    target: account.to_owned(),
+                    account_id: Some(account.to_owned()),
+                    label: account.to_owned(),
+                    source: SearchSource::Account(account.to_owned()),
+                }])
+            },
+            visible,
+        )
+    }
+
+    fn search_recent_in(
+        &self,
+        query: &str,
+        limit: usize,
+        conversations: impl FnOnce() -> Result<Vec<SearchConversation>, NodeError>,
+        visible: impl Fn(&super::HistoryEntry) -> bool,
+    ) -> Result<RecentSearchResults, NodeError> {
         let q = query.trim().to_lowercase();
         let mut response = RecentSearchResults {
             hits: Vec::new(),
@@ -113,9 +156,7 @@ impl Node {
         // The unlimited SDK path retains its stable sort. A capped query keeps
         // only the best candidates and uses traversal order to break clock ties.
         let mut newest = (limit != usize::MAX).then(std::collections::BTreeMap::new);
-        for (conversation_order, conversation) in
-            self.search_conversations()?.into_iter().enumerate()
-        {
+        for (conversation_order, conversation) in conversations()?.into_iter().enumerate() {
             let history = match &conversation.source {
                 SearchSource::Account(account) => {
                     self.account_history(account, RECENT_HISTORY_LIMIT)?
@@ -145,6 +186,7 @@ impl Node {
                     continue;
                 }
                 if entry.recalled
+                    || !visible(&entry)
                     || !String::from_utf8_lossy(&entry.text)
                         .to_lowercase()
                         .contains(&q)

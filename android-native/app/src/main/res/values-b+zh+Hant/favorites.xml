@@ -1,0 +1,21 @@
+<resources>
+    <string name="favorites">收藏</string>
+    <string name="search_favorites">搜尋收藏</string>
+    <string name="favorite_add">加入收藏</string>
+    <string name="favorite_saved">已加入收藏</string>
+    <string name="favorites_empty">沒有相符的收藏</string>
+    <string name="favorite_error">收藏已變更或暫時無法使用，請重新開啟後再試。</string>
+    <string name="favorite_edit">編輯</string>
+    <string name="favorite_title">標題</string>
+    <string name="favorite_description">說明</string>
+    <string name="favorite_save">儲存</string>
+    <string name="favorite_remove">移除</string>
+    <string name="favorite_remove_confirm">從收藏中移除？</string>
+    <string name="favorite_remove_detail">對話中的原始訊息會保留。</string>
+    <string name="favorite_note">訊息備註</string>
+    <string name="favorite_note_add">新增備註</string>
+    <string name="favorite_note_edit">編輯備註</string>
+    <string name="favorite_many">合併收藏多則訊息</string>
+    <string name="favorite_selected">收藏（%1$d）</string>
+    <string name="favorite_selection_changed">部分已選訊息已無法使用，請重新選取。</string>
+</resources>

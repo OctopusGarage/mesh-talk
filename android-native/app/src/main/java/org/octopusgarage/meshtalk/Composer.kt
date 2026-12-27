@@ -1,6 +1,8 @@
 package org.octopusgarage.meshtalk
 
 import java.security.SecureRandom
+import uniffi.mesh_talk_mobile.Draft
+import uniffi.mesh_talk_mobile.PendingSend
 
 internal data class Composer(
     val text: String = "",
@@ -21,6 +23,10 @@ internal data class Composer(
     fun accept(submitted: Composer) = if (this == submitted) Composer() else this
 
     companion object {
+        fun open(draft: Draft, pending: PendingSend?) =
+            if (pending != null && pending.requestId == draft.pendingRequest) Composer()
+            else Composer(draft.text, draft.replyTo, draft.pendingRequest)
+
         const val MAX_BYTES = 8 * 1024
         private val random = SecureRandom()
     }

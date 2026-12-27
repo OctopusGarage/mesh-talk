@@ -1,0 +1,68 @@
+package org.octopusgarage.meshtalk
+
+import android.os.SystemClock
+import uniffi.mesh_talk_mobile.Message
+import uniffi.mesh_talk_mobile.MessageWindow
+
+private fun sample(window: MessageWindow?) =
+    if (window?.messages?.any { it.expiresInMs != null } == true) SystemClock.elapsedRealtime() else 0L
+
+// A conversation has one visible window. A refresh may replace only the
+// window it started with. A page turn never reloads the draft or changes
+// the authority of a send already in progress.
+internal data class Timeline(
+    val window: MessageWindow? = null,
+    val anchor: String? = null,
+    val busy: Boolean = false,
+    val scrollRequest: Long = 0L,
+    val focus: String? = null,
+    val missing: Boolean = false,
+    val sampledAt: Long = sample(window),
+) {
+    val messages get() = window?.messages.orEmpty()
+    val hasEarlier get() = window?.older == true
+    val hasLater get() = window?.newer == true
+
+    fun afterErasing(id: String): Timeline {
+        val index = messages.indexOfFirst { it.id == id }
+        val remaining = messages.filterNot { it.id == id }
+        val next = if (anchor == id) (remaining.getOrNull(index) ?: remaining.lastOrNull())?.id else anchor
+        return copy(window = window?.copy(messages = remaining), anchor = next,
+            focus = focus?.takeUnless { it == id }, busy = false)
+    }
+
+    fun visible(now: Long) = if (sampledAt == 0L) messages else messages.filter { row ->
+        row.expiresInMs?.let { it > (now - sampledAt).coerceAtLeast(0).toULong() } ?: true
+    }
+
+    fun nextExpiry(now: Long): Long? {
+        val elapsed = (now - sampledAt).coerceAtLeast(0).toULong()
+        val next = messages.mapNotNull { it.expiresInMs }.filter { it > elapsed }.minOrNull() ?: return null
+        return (next - elapsed).coerceAtMost(Long.MAX_VALUE.toULong()).toLong()
+    }
+
+    fun position(rows: List<Message> = messages): Int? {
+        val id = focus ?: return if (scrollRequest > 0) 0 else null
+        val index = rows.indexOfFirst { it.id == id }
+        return if (index < 0) null else rows.lastIndex - index
+    }
+
+    fun load(
+        target: String? = anchor,
+        scroll: Boolean = false,
+        read: (String?) -> MessageWindow,
+    ): Timeline {
+        val page = read(target)
+        // A quote that has disappeared cannot silently jump to another row.
+        // If the current page itself became ineligible, discard it.
+        if (page.missing) {
+            if (anchor != target) return copy(busy = false, missing = true)
+            return Timeline(window = read(null), scrollRequest = scrollRequest + 1, missing = true)
+        }
+        return copy(
+            window = page, sampledAt = sample(page), anchor = target, busy = false, missing = false,
+            scrollRequest = if (scroll) scrollRequest + 1 else scrollRequest,
+            focus = if (scroll) target else focus?.takeIf { it == target },
+        )
+    }
+}

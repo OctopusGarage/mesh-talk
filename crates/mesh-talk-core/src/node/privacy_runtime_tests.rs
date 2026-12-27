@@ -1399,6 +1399,42 @@ async fn relay_discovery_cache_does_not_block_async_executor() {
 }
 
 #[test]
+fn offline_privacy_requires_complete_stores_and_the_current_device_proof() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("alice");
+    let (alice, _) = node(&path);
+    let (bob, _) = node(&dir.path().join("bob"));
+    let visibility = || Arc::new(DiscoveryVisibility::new(false));
+    let restore = || bob.restore_offline_privacy(&path, "pw", visibility());
+    assert!(restore().is_err());
+    assert!(!path.join("privacy.policy").exists());
+
+    alice
+        .configure_privacy(
+            &path,
+            "pw",
+            &alice.signed_announce("Alice", 1234),
+            visibility(),
+        )
+        .unwrap();
+    // Even with the same storage password, a different device may not use
+    // Alice's routes or replace her signed endpoint.
+    assert!(restore().is_err());
+    assert!(bob.own_presence().is_none());
+    assert!(
+        alice
+            .update_presence(&bob.signed_announce("Bob", 1235))
+            .is_err()
+    );
+    assert_eq!(alice.own_presence().unwrap().tcp_port, 1234);
+
+    std::fs::remove_file(path.join("privacy.policy")).unwrap();
+    assert!(restore().is_err());
+    assert!(!path.join("privacy.policy").exists());
+    assert!(bob.own_presence().is_none());
+}
+
+#[test]
 fn cached_peer_snapshot_excludes_arrivals_after_its_capture() {
     let dir = tempfile::tempdir().unwrap();
     let (bob, _) = node(&dir.path().join("bob"));

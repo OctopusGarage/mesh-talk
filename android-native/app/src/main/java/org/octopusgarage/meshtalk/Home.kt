@@ -18,7 +18,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -170,8 +171,19 @@ internal fun Home(
     nearby: () -> Unit,
 ) {
     val me = ui.me ?: return
+    var finding by remember(ui.lockGeneration, me.accountId) { mutableStateOf(false) }
+    if (finding) {
+        SearchChats(phone, me.accountId) { finding = false }
+        return
+    }
+    var favorites by remember(ui.lockGeneration, me.accountId) { mutableStateOf(false) }
+    if (favorites) {
+        Favorites(ui.favoriteRevision, phone.favorites) { favorites = false }
+        return
+    }
     val colors = LocalMeshColors.current
-    var showNearby by rememberSaveable { mutableStateOf(false) }
+    val directory = ui.directory
+    val showNearby = directory.nearby
     var menu by remember { mutableStateOf(false) }
     var language by remember { mutableStateOf(false) }
     if (language) {
@@ -180,8 +192,8 @@ internal fun Home(
             phone.chooseAppearance(uniffi.mesh_talk_mobile.AppearanceField.LANGUAGE, tag)
         }
     }
-    val listState = rememberLazyListState()
-    val people = ui.people.filter { if (showNearby) it.nearby else it.hasHistory || it.hasDraft || it.accountId == me.accountId }
+    val listState = key(showNearby, directory.first) { rememberLazyListState() }
+    val people = ui.people
     Row(
         Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 14.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -192,6 +204,7 @@ internal fun Home(
             Text(me.displayName, color = colors.muted_foreground, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodyMedium)
         }
+        IconButton(onClick = { finding = true }) { Icon(Icons.Default.Search, stringResource(R.string.search_chats)) }
         IconButton(onClick = phone::lock) { Icon(Icons.Default.Lock, stringResource(R.string.lock_profile)) }
         Box {
             IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, stringResource(R.string.appearance_identity)) }
@@ -199,6 +212,10 @@ internal fun Home(
                 DropdownMenuItem(text = { Text(stringResource(R.string.switch_account)) }, onClick = {
                     menu = false
                     phone.lock()
+                })
+                DropdownMenuItem(text = { Text(stringResource(R.string.favorites)) }, onClick = {
+                    menu = false
+                    favorites = true
                 })
                 DropdownMenuItem(text = { Text(stringResource(R.string.my_profile)) }, onClick = {
                     menu = false
@@ -237,11 +254,30 @@ internal fun Home(
         }
     }
     PrimaryTabRow(selectedTabIndex = if (showNearby) 1 else 0, containerColor = colors.conversation_surface) {
-        Tab(selected = !showNearby, onClick = { showNearby = false }, text = { Text(stringResource(R.string.chats)) })
-        Tab(selected = showNearby, onClick = { showNearby = true }, text = { Text(stringResource(R.string.nearby)) })
+        Tab(selected = !showNearby, onClick = { phone.browse(false) }, text = { Text(stringResource(R.string.chats)) })
+        Tab(selected = showNearby, onClick = { phone.browse(true) }, text = { Text(stringResource(R.string.nearby)) })
     }
     if (showNearby || ui.network != NetworkState.Active && people.isNotEmpty()) {
         DiscoveryPanel(ui, phone, nearby)
+    }
+    if (ui.unreadFull) Text(stringResource(R.string.unread_full), color = colors.destructive,
+        style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+    if (directory.loading) {
+        LinearProgressIndicator(Modifier.fillMaxWidth())
+        return
+    }
+    if (directory.previous != null || directory.next != null) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            IconButton(onClick = { phone.browse(showNearby, directory.previous) }, enabled = directory.previous != null) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.previous_page))
+            }
+            Text(stringResource(R.string.page_range, directory.start + 1, directory.start + people.size, directory.total),
+                color = colors.muted_foreground, style = MaterialTheme.typography.bodySmall)
+            IconButton(onClick = { phone.browse(showNearby, directory.next) }, enabled = directory.next != null) {
+                Icon(Icons.AutoMirrored.Filled.ArrowForward, stringResource(R.string.next_page))
+            }
+        }
     }
     if (people.isEmpty()) {
         val waiting = ui.network == NetworkState.Active
@@ -269,7 +305,7 @@ internal fun Home(
                 modifier = Modifier.widthIn(max = 300.dp), lineHeight = 22.sp)
             if (!showNearby) {
                 Spacer(Modifier.height(22.dp))
-                Button(onClick = { showNearby = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+                Button(onClick = { phone.browse(true) }, modifier = Modifier.heightIn(min = 48.dp)) {
                     Text(stringResource(R.string.find_people))
                 }
             }
@@ -284,11 +320,24 @@ internal fun Home(
                     Avatar(title, person.nearby, self)
                     Column(Modifier.padding(start = 14.dp).weight(1f)) {
                         Text(title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(person.accountId.take(10), fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = colors.muted_foreground)
+                        val preview = if (showNearby) null else person.draftPreview
+                        if (preview == null) {
+                            Text(person.accountId.take(10), fontFamily = FontFamily.Monospace, fontSize = 12.sp,
+                                color = colors.muted_foreground)
+                        } else {
+                            Text(preview, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.bodySmall, color = colors.muted_foreground)
+                        }
                     }
-                    Text(if (person.hasDraft) stringResource(R.string.draft) else if (self) stringResource(R.string.notes) else if (person.nearby) stringResource(R.string.nearby) else stringResource(R.string.device_offline),
+                    if (!showNearby && person.unread > 0u) {
+                        Badge(containerColor = colors.primary, modifier = Modifier.padding(end = 6.dp)) {
+                            Text(person.unread.toString())
+                        }
+                    }
+                    Text(if (!showNearby && person.hasPendingSend) stringResource(R.string.send_unconfirmed)
+                        else if (!showNearby && person.hasDraft) stringResource(R.string.draft) else if (self) stringResource(R.string.notes) else if (person.nearby) stringResource(R.string.nearby) else stringResource(R.string.device_offline),
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (person.nearby || person.hasDraft) colors.primary else colors.muted_foreground)
+                        color = if (person.nearby || person.hasDraft || person.hasPendingSend) colors.primary else colors.muted_foreground)
                 }
                 HorizontalDivider(Modifier.padding(start = 78.dp))
             }

@@ -1,0 +1,92 @@
+package org.octopusgarage.meshtalk
+
+import org.junit.Assert.*
+import org.junit.Test
+import uniffi.mesh_talk_mobile.Message
+import uniffi.mesh_talk_mobile.MessageWindow
+
+class TimelineTest {
+    @Test fun readVisibilityRequiresHalfOfTheRowOrHalfOfTheViewport() {
+        assertFalse(readable(-100, 100, 0, 500))
+        assertFalse(readable(-51, 100, 0, 500))
+        assertTrue(readable(-50, 100, 0, 500))
+        assertTrue(readable(450, 100, 0, 500))
+        assertFalse(readable(451, 100, 0, 500))
+        assertTrue(readable(-400, 1200, 0, 500))
+        assertFalse(readable(0, 0, 0, 500))
+        assertFalse(readable(0, 30, 0, 0))
+    }
+
+    @Test fun searchCursorUsesExactIdsAndRespectsTheEdges() {
+        val start = MatchCursor(listOf("new", "middle", "old"))
+        assertEquals("new", start.current)
+        assertNull(start.move(-1))
+        val second = requireNotNull(start.move(1))
+        assertEquals("middle", second.current)
+        val last = requireNotNull(second.move(1))
+        assertNull(last.move(1))
+        assertEquals(second, last.move(-1))
+        assertNull(MatchCursor(emptyList()).current)
+        assertNull(MatchCursor(emptyList()).move(1))
+    }
+
+    private fun page(vararg ids: String) = MessageWindow(
+        ids.map { Message(it, "hello", false, 0uL, false, null, false, false, null) },
+        false, false, ids.isEmpty(),
+    )
+
+    @Test fun offlineDeadlinesHideRowsImmediatelyAndScheduleOnlyTheNextChange() {
+        val rows = page("a", "b", "c")
+        val timed = rows.copy(messages = rows.messages.mapIndexed { i, m ->
+            m.copy(expiresInMs = listOf(400uL, 100uL, null)[i])
+        })
+        val view = Timeline(window = timed, sampledAt = 50)
+        assertEquals(100L, view.nextExpiry(50))
+        assertEquals(listOf("a", "c"), view.visible(150).map { it.id })
+        assertEquals(300L, view.nextExpiry(150))
+        assertEquals(listOf("c"), view.visible(451).map { it.id })
+        assertNull(view.nextExpiry(451))
+        assertNull(Timeline(window = rows).nextExpiry(10))
+    }
+
+    @Test fun exactJumpUsesReverseListPositionAndRefreshKeepsTheViewport() {
+        val latest = Timeline(window = page("d", "e"))
+        val earlier = latest.load("d") { page("b", "c", "d", "e") }
+        assertNull(earlier.position())
+        val jump = earlier.load("b", scroll = true) { page("a", "b", "c", "d") }
+        assertEquals(2, jump.position())
+        val updated = jump.load { id ->
+            assertEquals("b", id)
+            page("a", "b", "c", "d", "e")
+        }
+        assertEquals(jump.scrollRequest, updated.scrollRequest)
+        val end = updated.load(null, scroll = true) { page("d", "e") }
+        assertEquals(0, end.position())
+        assertNull(end.anchor)
+        assertNull(end.focus)
+    }
+
+    @Test fun missingQuoteRetainsTheCurrentPageAndAnExpiredAnchorDropsIt() {
+        val before = Timeline(window = page("a", "b"), anchor = "a", busy = true)
+        val absent = before.load("wrong", scroll = true) { page() }
+        assertTrue(absent.missing)
+        assertFalse(absent.busy)
+        assertEquals(before.messages, absent.messages)
+        val expired = absent.load { id -> if (id == null) page("b", "c") else page() }
+        assertTrue(expired.missing)
+        assertNull(expired.anchor)
+        assertEquals(listOf("b", "c"), expired.messages.map { it.id })
+    }
+
+    @Test fun erasureDropsOnlyTheSelectedRowAndKeepsTheOriginalExpirySample() {
+        val before = Timeline(page("first", "mid", "last"), anchor = "mid", focus = "mid", busy = true, sampledAt = 123)
+        val after = before.afterErasing("mid")
+        assertEquals(listOf("first", "last"), after.messages.map { it.id })
+        assertEquals("last", after.anchor)
+        assertEquals(123L, after.sampledAt)
+        assertNull(after.focus)
+        assertFalse(after.busy)
+        assertEquals("mid", before.afterErasing("last").anchor)
+        assertNull(Timeline(page("only"), anchor = "only").afterErasing("only").anchor)
+    }
+}

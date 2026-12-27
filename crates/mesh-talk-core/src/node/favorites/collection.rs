@@ -2,6 +2,15 @@
 use super::*;
 
 impl Node {
+    /// Coalesced invalidation for the account-owned collection. Consumers
+    /// re-read a bounded page and never receive snapshots through the watch.
+    pub fn subscribe_message_favorite_changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.favorites
+            .lock()
+            .expect("favorites mutex")
+            .subscribe_changes()
+    }
+
     /// Favorite snapshots have no reveal policy. Reject a retained canonical
     /// protected source rather than turning that snapshot into another reveal path.
     /// A failed canonical read is logged and denies local snapshot access too.

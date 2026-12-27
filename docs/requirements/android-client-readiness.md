@@ -23,9 +23,25 @@ applies only to the paired PWA. All Android release gates remain open.
   The loopback test supplies signed peer announcements directly and relaxes
   the physical-interface filter only for its two local participants. It
   exercises encrypted TCP delivery independently of multicast and Wi-Fi.
+- Run `tests::submissions::` for lost completion, reply preservation,
+  changed payload rejection, repeated text and an independent new draft.
+  Run `tests::paging::` with 137 drafts and 201 messages and
+  `tests::linking::personal::offline_send` across restart and reconnect.
+  Check that the original request and recipient confirmation agree. Run
+  `node::search::tests::search_context_rejects_recall_and_expiry` to check
+  that a recall remains navigable without restoring its text and an expired
+  row cannot be searched. Check the same visibility filter before counting.
+- Run `conversation_retries_replies_and_reopen`,
+  `saved_unread_cut_recovers_before_ack_and_honors_a_linked_read` and
+  `selected_deleted_body_advances_without_replaying_payload` for exact
+  incoming IDs, opt-out, encrypted progress, interrupted ACK and deletion.
+- Run `tests::favorites::` for exact and grouped capture, retry, offline search
+  after restart, per-message notes, stale editor rejection and removal.
+  Exercise the same operations in
+  `offlinePagesResolveTheOriginalMessageWithoutReplacingTheDraft`.
 - Run `./android-native/gradlew -p android-native :app:testDebugUnitTest` for
   login form transitions, account and authorizing device confirmation, UTF-8
-  limits, retries, edits, changing reply targets
+  limits, retries, edits, paging, disappearing anchors, changing reply targets
   and translations. Match the desktop locale list and all format arguments.
   Switch the app language on a phone. Check wrapping at large font sizes,
   spoken labels and messages containing user-provided names. Use
@@ -139,7 +155,15 @@ for the radio, power and process-lifetime results.
 | Lock the phone, rotate repeatedly, force process death and return offline. | No stale screen or alert consumes another user's work. Release multicast locks and callbacks. Restore committed drafts and catch up once after unlock and reconnect. |
 | Invalidate the unlock key, interrupt a write or exhaust storage. | Preserve recoverable files. Report an actionable failure without claiming acceptance, recreating identities or silently resetting the session. |
 | Submit to an eligible known contact while disconnected. Type a second message before the first send resolves. | Local acceptance survives restart. The second edit survives the first result. Reconnect and confirm one delivery. A refusal retains the draft. |
+| Interrupt a staged send before admission. Replace the shared draft, reopen, retry twice and repeat with discard. Advance beyond the request window and repeat with a backward clock change. | Keep the replacement draft, even for identical text. Only the original phone may retry the exact request. A missing receipt after the safe window requires manual review. |
 | Populate more than 128 accounts and more than 160 messages in a conversation. Load older pages during synchronization. | Reach every eligible row without gaps or duplicates. Preserve ordering, unread counts and scroll position. Moving a contact off the visible page never blocks an otherwise eligible send. |
+| Jump from a reply to a previous page while typing. Recall the boundary message, expire another target and repeat after relaunch. | Show the exact message, a redacted tombstone or an unavailable notice. Keep the current draft, allow navigation in both directions and return to the live tail. |
+| Receive while scrolled up. Search, switch apps, rotate and return. Read only the middle of a burst on a linked phone, then disable history sync. Repeat at 8,192 pending rows. | Only stable visible messages are read. An imported read affects the matching account and ID. Disabled sync keeps new reads local. A full ledger keeps the next reception page pending and resumes after reads free room. |
+| Search offline across a page boundary, including Message Yourself. Use 201 matches, protected text, a recalled result and an identical message in another chat. | Show the search range and truncation, navigate only visible matches in this chat, recheck the exact target after recall and keep the composer unchanged. Closing search, locking and switching users discard the query. |
+| Search all private chats across multiple account pages. Open a result, hide or expire it and repeat before the next paint. | Search history only, group by account and jump to the correct logical ID. A stale result never substitutes a neighboring row. A due message disappears even if the reload stalls. |
+| Save an eligible message, search Favorites offline and edit the same snapshot on a sibling before removing it here. | Recheck the exact eligible source and reject a stale change. Preserve per-message notes, hide expired bodies, and leave original messages untouched by removal. |
+| Select messages out of order. Let one expire before saving. Reselect and save twice, then add, edit and clear a note on one message. | Reject an incomplete selection. Save one snapshot in transcript order. Keep other notes and the chat draft unchanged. |
+| Delete one of two identical messages on this phone. Retry with another account, reopen, then rejoin the original sibling. | Only the selected logical message disappears here. Search and unread counts catch up. Favorites, other drafts and the sibling's copy remain. No recall or read receipt is sent for the deletion. |
 
 ### Phone experience
 

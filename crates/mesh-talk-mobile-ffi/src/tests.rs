@@ -1,7 +1,10 @@
 mod appearance;
 mod edit_profile;
+mod favorites;
 mod linking;
+mod paging;
 mod security;
+mod submissions;
 mod switching;
 use super::*;
 
@@ -145,7 +148,7 @@ fn conversation_retries_replies_and_reopen() {
     }
     assert!(
         alice
-            .inbox()
+            .inbox_page(true, None, None)
             .unwrap()
             .people
             .iter()
@@ -153,12 +156,67 @@ fn conversation_retries_replies_and_reopen() {
     );
     let submit = |body: &str| alice.send(bob_id.clone(), body.into(), None, "ab".repeat(32));
     let accepted = submit("Hello from a phone").unwrap();
+    // The Nearby read above primed the directory before the first send.
+    // A local admission must make it searchable even without a reply.
+    assert!(
+        alice
+            .search_targets(None)
+            .unwrap()
+            .people
+            .iter()
+            .any(|p| { p.account_id == bob_id && p.has_history })
+    );
     assert_eq!(accepted, submit("Hello from a phone").unwrap());
     assert_eq!(submit("a different body"), Err(MobileError::Conflict));
     wait_for(|| bob.history(alice_id.clone(), 32).unwrap().len() == 1);
     let incoming = bob.history(alice_id.clone(), 32).unwrap().pop().unwrap();
     assert_eq!(incoming.text, "Hello from a phone");
     assert!(!incoming.mine);
+    let count = |phone: &MobileSession, peer: &str| {
+        phone
+            .inbox()
+            .unwrap()
+            .people
+            .into_iter()
+            .find(|p| p.account_id == peer)
+            .unwrap()
+            .unread
+    };
+    assert_eq!(count(&bob, &alice_id), 1);
+    assert_eq!(count(&bob, &alice_id), 1);
+    let scope = bob.search_targets(None).unwrap();
+    assert_eq!(scope.people.len(), 2);
+    assert_eq!(scope.people[1].account_id, alice_id);
+    assert_eq!(
+        bob.find_messages(alice_id.clone(), "hello".into())
+            .unwrap()
+            .ids,
+        std::slice::from_ref(&incoming.id)
+    );
+    assert_eq!(count(&alice, &bob_id), 0);
+    assert!(bob.message_window(alice_id.clone(), None).unwrap().messages[0].unread);
+    bob.mark_visible(bob_id.clone(), vec![incoming.id.clone()])
+        .unwrap();
+    bob.mark_visible(alice_id.clone(), vec!["ff".repeat(32)])
+        .unwrap();
+    assert_eq!(count(&bob, &alice_id), 1);
+    bob.set_history_sync(false).unwrap();
+    bob.mark_visible(alice_id.clone(), vec![incoming.id.clone()])
+        .unwrap();
+    assert_eq!(count(&bob, &alice_id), 0);
+    bob.access(|s, _| {
+        use mesh_talk_core::node::{AccountDocumentKey, DocumentConversation};
+        assert!(
+            s.node
+                .account_document_meta(&AccountDocumentKey::ReadReceipt {
+                    conversation: DocumentConversation::Account(alice_id.clone()),
+                    message_id: incoming.id.clone(),
+                })
+                .is_none()
+        );
+        Ok(())
+    })
+    .unwrap();
     bob.send(
         alice_id.clone(),
         "Got it".into(),
@@ -170,6 +228,7 @@ fn conversation_retries_replies_and_reopen() {
         let rows = alice.history(bob_id.clone(), 32).unwrap();
         rows.len() == 2 && rows.iter().any(|row| row.mine && row.confirmed)
     });
+    assert_eq!(count(&alice, &bob_id), 1);
     // Recreate the durable cut after admission and before draft cleanup.
     // A new process must resolve the receipt before offering a retry.
     alice
@@ -207,6 +266,17 @@ fn conversation_retries_replies_and_reopen() {
             .any(|p| p.account_id == bob_id && p.name == "Same name" && !p.nearby)
     );
     reopened.access(|s, runtime| s.connect(runtime, 0)).unwrap();
+    assert_eq!(count(&reopened, &bob_id), 1);
+    let reply = reopened
+        .history(bob_id.clone(), 10)
+        .unwrap()
+        .into_iter()
+        .find(|m| !m.mine)
+        .unwrap();
+    reopened
+        .mark_visible(bob_id.clone(), vec![reply.id.clone()])
+        .unwrap();
+    assert_eq!(count(&reopened, &bob_id), 0);
     let retry = |id: &str| {
         reopened
             .send(

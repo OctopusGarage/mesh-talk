@@ -1,6 +1,81 @@
 //! Authenticated indexed facts used without fetching plaintext at startup.
 use super::*;
 impl TranscriptRepository {
+    /// Revalidate exact incoming identities in one bounded metadata read.
+    /// No recall or expiry owner is called while the database is borrowed.
+    pub(in crate::node) fn incoming_metadata(
+        profile: &ProfileStorage,
+        keys: &[(ConversationId, EventId)],
+    ) -> Result<Vec<Option<IncomingMetadata>>, LogError> {
+        if keys.len() > MAX_PAGE_ROWS {
+            return Err(LogError::InvalidPageBudget);
+        }
+        profile.database().read(|connection| {
+            let mut statement = connection.prepare_cached(
+                "SELECT sender,clock,deadline FROM transcript_rows t
+                 WHERE t.kind=?1 AND t.conversation=?2 AND t.logical_id=?3
+                 AND NOT EXISTS(SELECT 1 FROM transcript_suppression s WHERE
+                   s.conversation=t.conversation AND (s.id=t.row_key OR s.id=t.logical_id))
+                 ORDER BY ordinal LIMIT 1",
+            )?;
+            let mut result = Vec::with_capacity(keys.len());
+            for (conversation, id) in keys {
+                let mut rows = statement.query(params![
+                    RECEIVED,
+                    conversation.as_bytes().as_slice(),
+                    id.as_bytes().as_slice(),
+                ])?;
+                result.push(if let Some(row) = rows.next()? {
+                    Some(IncomingMetadata {
+                        sender: row.get(0)?,
+                        clock: u64::from_be_bytes(blob(row, 1)?),
+                        deadline: optional_blob::<8>(row, 2)?.map(u64::from_be_bytes),
+                    })
+                } else {
+                    None
+                });
+            }
+            Ok(result)
+        })
+    }
+
+    /// One metadata-only index seek per store and conversation. The big-endian
+    /// clock sorts chronologically, and expired rows cannot promote a chat.
+    pub(in crate::node) fn activity_ms(
+        profile: &ProfileStorage,
+        conversations: &[ConversationId],
+        now: u64,
+    ) -> Result<Vec<u64>, LogError> {
+        if conversations.len() > MAX_PAGE_ROWS {
+            return Err(LogError::InvalidPageBudget);
+        }
+        profile.database().read(|connection| {
+            let mut statement = connection.prepare_cached(
+                "SELECT clock FROM transcript_rows t INDEXED BY transcript_history
+                 WHERE kind=?1 AND conversation=?2 AND (deadline IS NULL OR deadline>?3)
+                 AND NOT EXISTS(SELECT 1 FROM transcript_suppression s WHERE
+                     s.conversation=t.conversation AND (s.id=t.row_key OR s.id=t.logical_id))
+                 ORDER BY clock DESC LIMIT 1",
+            )?;
+            let mut result = Vec::with_capacity(conversations.len());
+            for id in conversations {
+                let mut latest = 0;
+                for kind in [SENT, RECEIVED, FILES] {
+                    let mut rows = statement.query(params![
+                        kind,
+                        id.as_bytes().as_slice(),
+                        now.to_be_bytes().as_slice()
+                    ])?;
+                    if let Some(row) = rows.next()? {
+                        latest = latest.max(u64::from_be_bytes(blob(row, 0)?));
+                    }
+                }
+                result.push(latest);
+            }
+            Ok(result)
+        })
+    }
+
     /// Read the three current plaintext-length counters in one snapshot. File
     /// cards contain offer metadata, while file chunks live in the event store.
     pub(in crate::node) fn history_data_bytes(profile: &ProfileStorage) -> Result<u64, LogError> {

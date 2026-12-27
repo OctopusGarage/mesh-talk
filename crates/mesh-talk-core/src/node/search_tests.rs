@@ -654,6 +654,46 @@ fn search_context_selects_exact_old_account_id_and_bounded_canonical_neighbors()
     );
 }
 
+#[test]
+fn account_activity_preserves_input_order_and_skips_expired_newer_rows() {
+    use crate::node::DmEnvelope;
+    let dir = tempfile::tempdir().unwrap();
+    let node = recent_search_node(dir.path());
+    let own = node.account_id();
+    let first = "c".repeat(32);
+    let second = "a".repeat(32);
+    let now = node.expiry_now();
+    for (index, peer, clock) in [
+        (1u8, &first, now - 50),
+        (2, &second, now - 80),
+        (3, &second, now),
+    ] {
+        let body = MessageBody::new(b"activity".to_vec(), None).encode();
+        let body = if index == 3 {
+            crate::expiry::wrap(&body, Some(1))
+        } else {
+            body
+        };
+        let envelope = DmEnvelope::new(own.clone(), peer.clone(), [index; 32], body);
+        node.sentlog
+            .lock()
+            .unwrap()
+            .record(
+                account_conversation_id(&own, peer),
+                u64::from(index),
+                clock,
+                &envelope.encode(),
+            )
+            .unwrap();
+    }
+    assert_eq!(
+        node.account_activity_ms(&[second.clone(), first.clone(), "e".repeat(32), second])
+            .unwrap(),
+        [now - 80, now - 50, 0, now - 80],
+    );
+    assert!(node.account_activity_ms(&vec![first; 129]).is_err());
+}
+
 #[tokio::test]
 async fn search_context_rejects_recall_and_expiry_and_scrubs_neighbor_recalled_text() {
     use crate::{eventlog::event::EventId, node::DmEnvelope};
@@ -694,6 +734,38 @@ async fn search_context_rejects_recall_and_expiry_and_scrubs_neighbor_recalled_t
             .is_none()
         );
     }
+    let matches = node
+        .search_recent_account_where(&contact, "secret", 10, |_| true)
+        .unwrap();
+    assert!(
+        node.search_recent_account_where(&contact, "secret", 10, |_| false)
+            .unwrap()
+            .hits
+            .is_empty()
+    );
+    assert_eq!(matches.hits.len(), 1);
+    assert_eq!(
+        matches.hits[0].reference,
+        SearchReference::Account {
+            account_id: contact.clone(),
+            message_id: Some(EventId::new([2; 32])),
+        }
+    );
+    // A recalled anchor still has an ordered tombstone for paging. It
+    // grants no body or edit access, and search above still rejects it.
+    let page = node
+        .account_history_window(&contact, EventId::new([1; 32]))
+        .unwrap()
+        .unwrap();
+    assert_eq!(page.messages.len(), 2);
+    assert!(page.messages[0].recalled);
+    assert!(page.messages[0].text.is_empty());
+    assert!(page.messages.iter().all(|e| e.recalled_text.is_none()));
+    assert!(
+        node.account_history_window(&contact, EventId::new([3; 32]))
+            .unwrap()
+            .is_none()
+    );
     let context = node
         .search_context(&SearchReference::Account {
             account_id: contact,

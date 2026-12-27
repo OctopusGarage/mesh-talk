@@ -2,8 +2,22 @@ package org.octopusgarage.meshtalk
 
 import org.junit.Assert.*
 import org.junit.Test
+import uniffi.mesh_talk_mobile.Draft
+import uniffi.mesh_talk_mobile.PendingSend
 
 class ComposerTest {
+    @Test fun reopeningAnUnconfirmedSendPreservesTheNextDraftEvenWhenBothTextsMatch() {
+        val pending = PendingSend("id", "same", "reply", false)
+        assertEquals(Composer(), Composer.open(Draft("same", "reply", "id"), pending))
+        val newer = Composer.open(Draft("same", "reply", null), pending)
+        assertEquals(Composer("same", "reply"), newer)
+        val active = PhoneState(sending = true, pendingSend = pending, composer = newer, changedDraft = true)
+        assertTrue(active.editable)
+        assertTrue(active.saveOnExit)
+        assertFalse(active.copy(pendingSend = null).editable)
+        assertEquals(newer, active.copy(sending = false, pendingSend = null).composer)
+    }
+
     @Test fun retryPreservesIdentityAndSuccessConsumesOnlyTheSubmittedText() {
         val submitted = Composer(text = "hello", replyTo = "reply").submit()
         assertEquals(64, submitted.requestId!!.length)

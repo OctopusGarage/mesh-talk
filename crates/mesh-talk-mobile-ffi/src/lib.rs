@@ -17,7 +17,12 @@ pub use rebinding::MobileAccountSwitch;
 mod tests;
 
 pub use appearance::{AppearanceField, PhoneAppearance};
+pub use chat::SearchTargets;
 use chat::{Draft, Message};
+pub use chat::{
+    FavoriteCard, FavoriteLine, FavoritePage, FavoriteVersion, MessageMatches, MessageWindow,
+    PendingSend,
+};
 pub use devices::{AccessProblem, DeviceOverview, DeviceProgress, SyncOption, SyncProgress};
 pub use edit_profile::MyProfile;
 pub use enrollment::{LinkSource, MobileEnrollment};
@@ -222,7 +227,7 @@ impl MobileSession {
     }
 
     pub fn inbox(&self) -> Result<chat::Inbox> {
-        self.access(|s, _| s.refresh())
+        self.inbox_page(false, None, None)
     }
 
     pub fn history(&self, account: String, limit: u32) -> Result<Vec<Message>> {

@@ -202,3 +202,170 @@ fn committed_local_policy_survives_a_missing_publication_and_retries_only_after_
     .unwrap();
     assert!(!opened.security_status().unwrap().sync_pending);
 }
+
+#[test]
+fn saved_unread_cut_recovers_before_ack_and_honors_a_linked_read() {
+    use mesh_talk_core::node::{DocumentConversation, ReceptionConsumer, ReceptionLimit};
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let c = tempfile::tempdir().unwrap();
+    let owner = create(&a, "Alice");
+    let peer = create(&b, "Bob");
+    let own = owner.identity().unwrap().account_id;
+    let account = peer.identity().unwrap().account_id;
+    let source = visible(&owner);
+    visible(&peer);
+    observe(&owner, &peer);
+    observe(&peer, &owner);
+    let id = peer
+        .send(own, "Incoming".into(), None, "e5".repeat(32))
+        .unwrap();
+    wait_for(|| owner.history(account.clone(), 2).unwrap().len() == 1);
+    peer.lock().unwrap();
+    let code = owner
+        .start_linking_with_sync("alice".into(), PASSWORD.into(), true)
+        .unwrap();
+    join(&attempt(&c, &source), &source, &code, true).unwrap();
+    let phone = sign_in(&c, "alice", PASSWORD).unwrap();
+    owner
+        .access(|s, _| {
+            let cursor = s.node.reception_resume(ReceptionConsumer::Desktop).unwrap();
+            let page = s
+                .node
+                .reception_page(cursor, None, ReceptionLimit::default())
+                .unwrap();
+            assert!(!page.receipts.is_empty());
+            s.prepare_reads(cursor)?;
+            assert!(s.include_arrivals(&page)?);
+            assert_eq!(
+                s.node.reception_resume(ReceptionConsumer::Desktop).unwrap(),
+                cursor
+            );
+            Ok(())
+        })
+        .unwrap();
+    owner.lock().unwrap();
+    let owner = sign_in(&a, "alice", PASSWORD).unwrap();
+    let unread = || {
+        owner
+            .inbox_page(false, None, Some(account.clone()))
+            .unwrap()
+            .selected
+            .unwrap()
+            .unread
+    };
+    assert_eq!(unread(), 1);
+    assert_eq!(unread(), 1);
+    phone
+        .access(|s, _| {
+            s.node
+                .mark_account_message_seen_if(
+                    DocumentConversation::Account(account.clone()),
+                    id.clone(),
+                    |commit| commit(),
+                )
+                .unwrap();
+            Ok(())
+        })
+        .unwrap();
+    owner.set_history_sync(true).unwrap();
+    visible(&owner);
+    visible(&phone);
+    observe(&phone, &owner);
+    observe(&owner, &phone);
+    wait_for(|| unread() == 0);
+    assert_eq!(owner.history(account, 2).unwrap()[0].id, id);
+    phone.lock().unwrap();
+    owner.lock().unwrap();
+}
+
+#[test]
+fn offline_send_uses_stored_verified_routes_and_reconciles_on_return() {
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let alice = create(&a, "Alice");
+    let bob = create(&b, "Bob");
+    let first = alice.identity().unwrap().account_id;
+    let second = bob.identity().unwrap().account_id;
+    visible(&alice);
+    visible(&bob);
+    observe(&alice, &bob);
+    observe(&bob, &alice);
+    alice
+        .send(second.clone(), "Before".into(), None, "a1".repeat(32))
+        .unwrap();
+    wait_for(|| bob.history(first.clone(), 3).unwrap().len() == 1);
+    bob.send(first.clone(), "Reply".into(), None, "b1".repeat(32))
+        .unwrap();
+    wait_for(|| alice.history(second.clone(), 3).unwrap().len() == 2);
+    alice.lock().unwrap();
+    let alice = MobileSession::open(root(&a), PASSWORD.into(), None).unwrap();
+    assert!(!alice.identity().unwrap().connected);
+    // Only the test fixture permits loopback. The production host keeps its LAN policy.
+    alice
+        .access(|s, _| {
+            s.node.initialize_physical_lan_only(false);
+            Ok(())
+        })
+        .unwrap();
+    let sent = alice
+        .send(second.clone(), "Offline".into(), None, "a2".repeat(32))
+        .unwrap();
+    assert!(!alice.identity().unwrap().connected);
+    let page = alice.message_window(second.clone(), None).unwrap();
+    assert!(
+        page.messages
+            .iter()
+            .any(|m| m.id == sent && !m.confirmed && m.mine)
+    );
+    assert_eq!(bob.history(first.clone(), 3).unwrap().len(), 2);
+    assert!(
+        alice
+            .send("fe".repeat(16), "Unknown".into(), None, "a3".repeat(32))
+            .is_err()
+    );
+    assert!(alice.draft("fe".repeat(16)).unwrap().text.is_empty());
+    alice.lock().unwrap();
+    let restored = MobileSession::open(root(&a), PASSWORD.into(), None).unwrap();
+    assert_eq!(
+        sent,
+        restored
+            .send(second.clone(), "Offline".into(), None, "a2".repeat(32))
+            .unwrap()
+    );
+    restored
+        .access(|s, _| {
+            s.node.initialize_physical_lan_only(false);
+            s.offline_routes()?;
+            assert!(s.lan.is_none());
+            Ok(())
+        })
+        .unwrap();
+    assert!(
+        !restored
+            .inbox()
+            .unwrap()
+            .people
+            .iter()
+            .any(|person| person.nearby)
+    );
+    visible(&restored);
+    observe(&restored, &bob);
+    observe(&bob, &restored);
+    wait_for(|| {
+        bob.history(first.clone(), 5)
+            .unwrap()
+            .iter()
+            .any(|m| m.id == sent)
+    });
+    wait_for(|| {
+        restored
+            .history(second.clone(), 5)
+            .unwrap()
+            .iter()
+            .any(|m| m.id == sent && m.confirmed)
+    });
+    assert_eq!(bob.history(first, 5).unwrap().len(), 3);
+    restored.lock().unwrap();
+    bob.lock().unwrap();
+}

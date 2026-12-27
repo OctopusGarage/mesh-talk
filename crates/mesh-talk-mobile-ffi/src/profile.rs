@@ -34,8 +34,12 @@ pub(super) struct State {
     pub appearance: Option<super::appearance::AppearanceStore>,
     pub node: Arc<Node>,
     pub lan: Option<ParticipantRuntime>,
+    visibility: Option<Arc<DiscoveryVisibility>>,
     pub draft_base: Option<(String, Option<mesh_talk_core::node::DocumentVersion>)>,
-    pub history_contacts: Option<(u64, Vec<String>)>,
+    pub contacts: super::chat::Contacts,
+    pub submissions: Option<super::chat::Submissions>,
+    pub reads: Option<super::chat::Reads>,
+    pub favorites: tokio::sync::watch::Receiver<u64>,
     pub roster: Arc<Mutex<Roster>>,
     pub activity: Option<super::device_activity::Activity>,
     cursor: ReceptionCursor,
@@ -182,13 +186,17 @@ impl State {
             password,
             login,
             security_editor: std::sync::Weak::new(),
+            favorites: node.subscribe_message_favorite_changes(),
             node,
             name,
             names: Arc::new(Mutex::new(names)),
             appearance: None,
             lan: None,
+            visibility: None,
             draft_base: None,
-            history_contacts: None,
+            contacts: Default::default(),
+            submissions: None,
+            reads: None,
             cursor,
             roster,
             activity: None,
@@ -215,6 +223,21 @@ impl State {
         }
     }
 
+    pub(super) fn offline_routes(&mut self) -> Result<()> {
+        if self.visibility.is_none() {
+            let visibility = Arc::new(DiscoveryVisibility::new(false));
+            self.node
+                .restore_offline_privacy(
+                    &self.profile.directory,
+                    &self.password,
+                    visibility.clone(),
+                )
+                .map_err(|_| MobileError::Unavailable)?;
+            self.visibility = Some(visibility);
+        }
+        Ok(())
+    }
+
     pub fn connect(&mut self, runtime: &Runtime, discovery_port: u16) -> Result<()> {
         let listener = runtime
             .block_on(bind_dual_stack_listener(0))
@@ -222,7 +245,10 @@ impl State {
         let own = self
             .node
             .signed_announce(&self.name, listener.local_addr().map_err(network)?.port());
-        let visibility = Arc::new(DiscoveryVisibility::new(false));
+        let visibility = self
+            .visibility
+            .clone()
+            .unwrap_or_else(|| Arc::new(DiscoveryVisibility::new(false)));
         let prepared = PreparedParticipant::prepare(
             self.node.clone(),
             listener,
@@ -233,9 +259,19 @@ impl State {
             },
         )
         .map_err(network)?;
-        self.node
-            .configure_privacy(&self.profile.directory, &self.password, &own, visibility)
-            .map_err(profile)?;
+        if self.visibility.is_some() {
+            self.node.update_presence(&own).map_err(profile)?;
+        } else {
+            self.node
+                .configure_privacy(
+                    &self.profile.directory,
+                    &self.password,
+                    &own,
+                    visibility.clone(),
+                )
+                .map_err(profile)?;
+            self.visibility = Some(visibility);
+        }
         self.node
             .set_device_hostname(Some(self.node.device_label().display()))
             .map_err(profile)?;
@@ -251,6 +287,7 @@ impl State {
         let mut roster = self.node.subscribe_roster_changes();
         let mut access = self.node.subscribe_account_access();
         let mut documents = self.node.subscribe_account_documents();
+        let mut favorites = self.favorites.clone();
         let mut devices = self.node.subscribe_linked_devices();
         let mut profile = self.node.subscribe_own_account_profile_changes();
         let Some(lan) = self.lan.as_mut() else { return };
@@ -258,6 +295,7 @@ impl State {
             loop {
                 let closed = tokio::select! {
                     result = documents.changed() => result.is_err(),
+                    result = favorites.changed() => result.is_err(),
                     result = access.changed() => result.is_err(),
                     result = devices.changed() => result.is_err(),
                     result = profile.changed() => result.is_err(),
@@ -287,7 +325,12 @@ impl State {
 
     // Take the cut before producing the view. A wake racing the projection
     // remains pending and cannot be accidentally acknowledged by this turn.
-    pub fn refresh(&mut self) -> Result<super::chat::Inbox> {
+    pub fn refresh(
+        &mut self,
+        nearby: bool,
+        first: Option<String>,
+        selected: Option<String>,
+    ) -> Result<super::chat::Inbox> {
         self.apply_login()?;
         if let Some(name) = self
             .node
@@ -301,16 +344,22 @@ impl State {
             self.name = name;
         }
         let head = self.node.reception_head().map_err(profile)?;
-        let page = if head != self.cursor {
-            Some(
-                self.node
-                    .reception_page(self.cursor, Some(head), ReceptionLimit::default())
-                    .map_err(profile)?,
-            )
-        } else {
-            None
-        };
-        let people = self.people()?;
+        let (recovered, reviewing) = self.prepare_reads(self.cursor)?;
+        let mut acknowledge = recovered;
+        let mut full = false;
+        if recovered.is_none() && head != self.cursor {
+            let page = self
+                .node
+                .reception_page(self.cursor, Some(head), ReceptionLimit::default())
+                .map_err(profile)?;
+            if self.include_arrivals(&page)? {
+                acknowledge = Some(page.next);
+            } else {
+                full = true;
+            }
+        }
+        let mut inbox = self.people(nearby, first, selected)?;
+        inbox.unread_full = full;
         if self.lan.is_some() {
             self.observe_devices(
                 self.node
@@ -319,15 +368,14 @@ impl State {
                     .map(|d| d.public.user_id()),
             );
         }
-        let mut more = false;
-        if let Some(page) = page {
+        if let Some(next) = acknowledge {
             self.node
-                .acknowledge_reception(UI, self.cursor, page.next)
+                .acknowledge_reception(UI, self.cursor, next)
                 .map_err(profile)?;
-            self.cursor = page.next;
-            more = !page.complete;
+            self.cursor = next;
         }
-        Ok(super::chat::Inbox { people, more })
+        inbox.more = reviewing || (!full && self.cursor != head);
+        Ok(inbox)
     }
 
     pub fn stop(

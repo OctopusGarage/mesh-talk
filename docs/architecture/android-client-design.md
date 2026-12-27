@@ -526,12 +526,9 @@ conflated channel schedules projected reads. Rust alone advances the private
 profile's native UI reception cursor after materializing the inbox. This
 acknowledgement has no read-receipt meaning.
 
-The prototype returns up to 128 people, loads the last 40 messages and
-expands in steps of 40 to 160. Text and drafts are limited to 8 KiB of UTF-8.
-The host caches contact IDs by Core history revision and holds at most two
-immediate send flushes. Core owns deferred delivery. The target interface
-below replaces fixed list cutoffs with bounded pages. A contact's position
-in the current page must never decide whether a send is authorized.
+Text and drafts are limited to 8 KiB of UTF-8. The host holds at most two
+immediate send flushes. Core owns deferred delivery. The [conversation
+pages](#browse-conversations-and-follow-replies) are disposable views.
 
 | Operation | Result and failure semantics |
 | --- | --- |
@@ -550,6 +547,103 @@ Map typed errors to actions such as unlock, grant access, retry the same request
 or recover the profile. Keep private keys, database paths, live sockets and
 unbounded byte arrays out of the interface.
 
+### Browse conversations and follow replies
+
+[Chats and Nearby](../../crates/mesh-talk-mobile-ffi/src/chat/directory.rs)
+each return at most 48 rows plus the currently open contact. Keep Message
+Yourself first in Chats. Deduplicate devices by account. Use the first
+account ID as an inclusive cursor, so name changes cannot move a page
+boundary. Only a live human announcement supplies nearby status. Resolve a
+send from the full history index or live roster independently of the page.
+Core still selects authorized destination devices. A draft alone gives no
+permission to send. Order remaining chats by the latest retained message
+or file-card clock, then by account ID. Never infer read state from this
+clock. A moved anchor follows its account. A deleted anchor returns to
+the first page. Keep Nearby independent of activity order.
+
+Cache activity by history revision and draft IDs by complete document
+digest within one unlocked session. Refresh the submitting conversation
+on local acceptance, before any reply or remote confirmation. Read up to
+128 conversations per database turn. Seek sent, received and file-card
+metadata separately and
+skip expired rows without hydrating bodies. Rebuild from indexed metadata, including
+every 64-row draft page. The index and merge cost scale with the number of
+eligible accounts. Only the page and selected contact need display names.
+Keep up to 96 characters of plain draft text for at most one Chats page.
+Bind each preview to the current document version, drop it on a page
+change and never advance an open composer's version by browsing. Protected,
+oversized or unreadable drafts get a label only. Keep previews out of
+Nearby. Measure large rosters and expiry backlogs before release.
+
+The [timeline](../../crates/mesh-talk-mobile-ffi/src/chat/timeline.rs) starts
+with 40 recent entries. Read one extra row to prove that earlier entries
+exist. For either direction or a quoted reply, address the exact logical
+message in the selected account conversation. Core can return up to 25
+neighbors on either side. Use the outermost result on a full side as a
+continuation, leaving at most 49 rows in the phone window. The overlap
+retains stable Compose keys. A recall can anchor a page as an empty
+tombstone. Scrub re-edit text, protected content and unsupported bodies.
+Never substitute another message when a reference expires or is hidden.
+
+Keep one visible page and one outstanding turn. Apply a result only to the
+original session, screen and page. An incoming wake refreshes the selected
+anchor without reloading the draft. Return to the live tail explicitly or
+when the active anchor is gone. A missing quote leaves the current position
+intact. A visible window with expiring rows schedules a single wake for
+the earliest deadline. Hide due rows using elapsed time before requesting
+another projection. A window without deadlines schedules no work.
+
+Submit a [conversation search](../../android-native/app/src/main/java/org/octopusgarage/meshtalk/ConversationSearch.kt)
+explicitly. Search the selected account's latest 2,000 canonical rows,
+including Message Yourself, with Core's case-insensitive matcher. Apply the
+phone's visibility rules before matching or counting. Retain at most 200
+logical IDs, signal further matches with a plus sign and never cache bodies.
+Each jump resolves the current window again. A new query, closing search
+or leaving the conversation releases the results. No query enters a draft,
+saved activity state or account sync.
+
+The [all-chats search](../../android-native/app/src/main/java/org/octopusgarage/meshtalk/SearchChats.kt)
+uses the same matcher. Start with Message Yourself and enumerate history
+accounts by stable ID, independently of activity order. Never search draft
+text. Release the serialized dispatcher between conversations and cancel
+when the screen closes. Scan up to four 48-account pages or 48 matching
+chats per request. Continue with the first unscanned account. A selection
+opens the matching chat at its newest exact result, retaining navigation
+across that chat's matches. A missing target gets an explicit notice.
+
+For [local deletion](../help/topics/history.md), ask for confirmation and
+revalidate the exact visible text against its account conversation. Use
+Core's local suppression and delivery cancellation. Do not emit a recall,
+delete a saved snapshot, clear a draft or publish a read receipt. Remove
+the row from the current projection and reload from Core even on an
+uncertain cleanup result. If the row was the page anchor, keep a neighbor
+in view. Recheck chat activity and unread retention on the next refresh.
+The existing deletion owner scans the conversation in bounded metadata
+pages. The total time depends on the size of that conversation.
+
+### Save and browse Favorites
+
+Save one message or a group of texts from one conversation window. The
+selection contains only logical IDs and never survives leaving that chat.
+Recheck the entire selection against the current page before capture. A
+missing, expired or unavailable row cancels the save without silently
+reducing the selection. Core orders the snapshot by conversation order. The
+[Favorites adapter](../../crates/mesh-talk-mobile-ffi/src/chat/favorites.rs)
+passes no UI-provided body to Core. Use the account's existing snapshot,
+protected-content exclusion, expiry, synchronization and deletion rules.
+Opening Favorites reads at most 16 items within Core's 1 MiB page limit.
+Continue by the number actually returned. Skip unavailable attachment
+bodies and display a sticker's text fallback. A linked change invalidates
+the current page. Use one deadline for the first expiring message on that
+page and release the page on exit.
+
+Edit a title, description or individual note without dropping other fields.
+Bind notes to the source message ID. An empty edit removes just that note.
+Both edit and removal must supply the original revision and writer device.
+If another device won, reload and preserve its change. Removing a saved
+snapshot leaves the source transcript intact. Attachment access requires
+separate controls.
+
 ### Send a message and recover a lost result
 
 The [Android composer](../../crates/mesh-talk-mobile-ffi/src/chat.rs)
@@ -558,8 +652,34 @@ device that wrote the [versioned draft](../../src-tauri/src/drafts.rs).
 An importing sibling discards that ID. Edits use the version the editor
 actually read and surface a [conflict](multi-device-sync-design.md#private-state-replication)
 when another device has changed it. An older completion may clear only
-the submitted revision. Independent recovery after a shared draft is
-replaced still requires a device-local submission record.
+the submitted revision.
+
+Before releasing the editor, [stage the submission](../../crates/mesh-talk-mobile-ffi/src/chat/submissions.rs)
+under the active profile lease. Persist the exact request ID, body, reply
+target, preparation time and submitted document version in the existing
+encrypted record format. Bind the file and contents to the device and
+account. Keep at most one unresolved text action per chat and 64 per
+profile, each limited to 8 KiB of text. Full storage refuses a new action
+without evicting an older one. No worker, sync stream or timer owns this
+file. The user may type another draft while Core admits the staged action.
+The same words in a later draft still belong to a new revision.
+
+Restart checks Core's receipt before offering retry. A retry uses the
+same payload and ID, even if a sibling replaced the draft. An expired
+retry window or a clock earlier than preparation requires manual review.
+Retire the action after durable admission or explicit discard. Remove
+only the matching submitted draft version. A failed cleanup cannot turn
+acceptance into a negative result. Reopen the file after an ambiguous
+replacement error and never replay a request just because the app started.
+
+For a new offline send to a known contact, lazily restore the encrypted
+privacy policy, signed device proofs and cached routes. Verify the saved
+local binding against the current device and account. Start no listener,
+probe or discovery work. If Core cannot select an eligible recipient, keep
+the text for retry. A matching request receipt survives route loss. When
+the user enables networking, sign the newly bound endpoint and replace the
+local presence proof before launching one participant. Cached endpoints
+never imply current presence or recipient confirmation.
 
 1. Persist the action with a stable request ID under its originating device,
    local user, account and conversation. Let Core select eligible devices using
@@ -591,6 +711,32 @@ one in-flight page per consumer. Bound both rows and bytes. Apply each page
 by logical ID, persist progress and acknowledge only that page. Reconcile
 from the last durable cursor on launch, resume or a missed wake. An alert
 cannot advance the UI cursor. See the [reception sequence](event-driven-design.md#follow-the-reception-path).
+
+The [phone unread ledger](../../crates/mesh-talk-mobile-ffi/src/chat/unread.rs)
+stores the exact account and logical ID of incoming account messages,
+presentation clocks and the applied reception cut. It uses the encrypted
+record store under the active device and account. It contains no bodies.
+Ignore Message Yourself, outgoing messages, legacy envelopes without a
+logical ID and previously seen arrivals. An inactive or freshly upgraded
+phone resumes its existing cursor. Do not infer unread status for messages
+already acknowledged by a version that had no unread ledger.
+
+Commit a page before acknowledging it. After interruption, acknowledge a
+matching saved cut without reinserting a message read in the meantime.
+Retain up to 8,192 unread IDs. If the next page cannot fit, warn the user
+and leave it pending in Core until space becomes available. Check at most
+128 retained IDs per turn after history, recall, receipt or policy changes.
+Reuse the same coalesced wake for continuation. Deletion, recall, expiry
+and verified linked reads can remove evidence without opening a body.
+
+Mark only incoming, readable rows of the resumed conversation while the
+list is stationary. Require at least half of the row or half of the
+viewport for a row taller than the viewport. A search, preview, alert,
+page load or selection alone grants no read. Recheck membership in this
+account's pending set before writing. Use private, monotone account
+read receipts only with history sync enabled. With sync off, remove
+only the local unread entry. No public receipt goes to the sender.
+Measure encrypted rewrite cost and catch-up on a full ledger before release.
 
 ## LAN discovery and delivery
 

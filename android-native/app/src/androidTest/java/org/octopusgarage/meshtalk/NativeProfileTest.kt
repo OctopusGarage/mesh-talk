@@ -13,6 +13,83 @@ import uniffi.mesh_talk_mobile.SyncOption
 import uniffi.mesh_talk_mobile.localProfiles
 
 class NativeProfileTest {
+    @Test fun offlinePagesResolveTheOriginalMessageWithoutReplacingTheDraft() {
+        val base = InstrumentationRegistry.getInstrumentation().targetContext.noBackupFilesDir
+        val root = Files.createTempDirectory(base.toPath(), "history-").toFile()
+        val password = UUID.randomUUID().toString()
+        try {
+            val first = MobileSession.open(root.absolutePath, password, "Reader").use { phone ->
+                val own = phone.identity().accountId
+                val original = phone.send(own, "Original", null, "a1".repeat(32))
+                repeat(42) { index ->
+                    phone.send(own, "Note ${index / 2}", original, (index + 1).toString(16).padStart(64, '0'))
+                }
+                phone.stageSend(own, "Queued", original, "c2".repeat(32))
+                phone.saveDraft(own, "Still writing", original)
+                phone.lock()
+                original
+            }
+            MobileSession.open(root.absolutePath, password, null).use { phone ->
+                val own = phone.identity().accountId
+                val recent = phone.messageWindow(own, null)
+                assertEquals(40, recent.messages.size)
+                assertTrue(recent.older)
+                assertFalse(recent.newer)
+                assertEquals(first, recent.messages.last().replyTo)
+                val matches = phone.findMessages(own, " ORiginal ")
+                assertEquals(listOf(first), matches.ids)
+                assertEquals(2000, matches.coverage.toInt())
+                assertFalse(matches.truncated)
+                assertTrue(phone.findMessages(own, "absent").ids.isEmpty())
+                val quote = phone.messageWindow(own, matches.ids.single())
+                assertEquals("Original", quote.messages.first().text)
+                phone.favoriteText(own, first)
+                val favorite = phone.favorites("original", 0u).items.single()
+                assertEquals(first, favorite.messages.single().messageId)
+                phone.editFavorite(favorite.version, "List", "", mapOf(first to "Note"))
+                val updated = phone.favorites("List", 0u).items.single()
+                assertEquals("Note", updated.notes[first])
+                phone.removeFavorite(updated.version)
+                val other = quote.messages.last().id
+                val sameText = quote.messages.last().text
+                val twin = quote.messages.first { it.id != other && it.text == sameText }
+                phone.favoriteMessages(own, first, listOf(other, first))
+                phone.favoriteMessages(own, first, listOf(first, other))
+                val group = phone.favorites("", 0u).items.single()
+                assertEquals(listOf(first, other), group.messages.map { it.messageId })
+                phone.editFavorite(group.version, "", "", mapOf(other to "Pack"))
+                val annotated = phone.favorites("", 0u).items.single()
+                assertEquals(mapOf(other to "Pack"), annotated.notes)
+                phone.eraseLocalText(own, other)
+                assertTrue(phone.messageWindow(own, other).missing)
+                assertEquals(sameText, phone.messageWindow(own, twin.id).messages.single { it.id == twin.id }.text)
+                assertEquals(other, phone.favorites("", 0u).items.single().messages.last().messageId)
+                phone.removeFavorite(annotated.version)
+                assertTrue(phone.favorites("", 0u).items.isEmpty())
+                assertTrue(quote.newer)
+                assertFalse(quote.older)
+                assertTrue(phone.messageWindow("bb".repeat(16), first).missing)
+                val chats = phone.inboxPage(false, null, own)
+                assertEquals(own, chats.selected?.accountId)
+                assertTrue(chats.people.single().hasDraft)
+                assertTrue(chats.people.single().hasPendingSend)
+                assertTrue(phone.inboxPage(true, null, null).people.isEmpty())
+                val pending = requireNotNull(phone.pendingSend(own))
+                assertEquals("Queued", pending.text)
+                assertEquals(first, pending.replyTo)
+                assertFalse(pending.needsReview)
+                val accepted = phone.send(own, pending.text, pending.replyTo, pending.requestId)
+                assertEquals(accepted, phone.send(own, pending.text, pending.replyTo, pending.requestId))
+                assertNull(phone.pendingSend(own))
+                assertEquals("Still writing", phone.draft(own).text)
+                assertFalse(phone.identity().connected)
+                phone.lock()
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun privateAppearanceAndProfileSurviveLockWithNoNetwork() {
         val base = InstrumentationRegistry.getInstrumentation().targetContext.noBackupFilesDir
         val root = Files.createTempDirectory(base.toPath(), "edits-").toFile()

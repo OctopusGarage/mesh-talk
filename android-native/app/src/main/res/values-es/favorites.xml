@@ -1,0 +1,21 @@
+<resources>
+    <string name="favorites">Favoritos</string>
+    <string name="search_favorites">Buscar en favoritos</string>
+    <string name="favorite_add">Añadir a favoritos</string>
+    <string name="favorite_saved">Guardado en favoritos</string>
+    <string name="favorites_empty">No se encontraron favoritos</string>
+    <string name="favorite_error">Los favoritos cambiaron o no están disponibles. Vuelve a abrirlos.</string>
+    <string name="favorite_edit">Editar</string>
+    <string name="favorite_title">Título</string>
+    <string name="favorite_description">Descripción</string>
+    <string name="favorite_save">Guardar</string>
+    <string name="favorite_remove">Quitar</string>
+    <string name="favorite_remove_confirm">¿Quitar de favoritos?</string>
+    <string name="favorite_remove_detail">Los mensajes se conservarán en el chat.</string>
+    <string name="favorite_note">Nota del mensaje</string>
+    <string name="favorite_note_add">Añadir nota</string>
+    <string name="favorite_note_edit">Editar nota</string>
+    <string name="favorite_many">Guardar mensajes juntos</string>
+    <string name="favorite_selected">Guardar (%1$d)</string>
+    <string name="favorite_selection_changed">Un mensaje seleccionado ya no está disponible. Vuelve a seleccionar.</string>
+</resources>

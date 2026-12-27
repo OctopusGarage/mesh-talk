@@ -13,6 +13,22 @@
         "guide": "docs/architecture/android-client-design.md",
         "invariants": [
           {
+            "name": "Require an exact retained text for local erasure. Invalidate activity and unread projections without changing a draft, a saved snapshot or another device.",
+            "reference": "docs/architecture/android-client-design.md#browse-conversations-and-follow-replies"
+          },
+          {
+            "name": "Capture complete eligible text selections in Core, bind notes to logical IDs and require revision and writer identity on edits and deletion.",
+            "reference": "docs/architecture/android-client-design.md#save-and-browse-favorites"
+          },
+          {
+            "name": "Commit exact incoming unread identities before reception acknowledgement, recheck retention and share only private reads with history consent.",
+            "reference": "docs/architecture/android-client-design.md#receive-while-the-screen-changes"
+          },
+          {
+            "name": "Page by account and exact logical message ID, exclude unsupported text before ranking search results, retain redacted recall boundaries and keep offline send eligibility independent of the visible list.",
+            "reference": "docs/architecture/android-client-design.md#browse-conversations-and-follow-replies"
+          },
+          {
             "name": "Require fresh authentication and a current editor to change two-step verification. Preserve newer credentials and local recovery history.",
             "reference": "docs/architecture/android-client-design.md#manage-two-step-verification"
           },
@@ -45,7 +61,7 @@
             "reference": "docs/architecture/android-client-design.md#session-lifetime-and-resource-limits"
           },
           {
-            "name": "Use one request ID across retries and show recipient confirmation separately from local acceptance.",
+            "name": "Bind pending sends to the submitting device, preserve a later draft and retry only an exact request within its window. Separate local acceptance from recipient confirmation.",
             "reference": "docs/architecture/android-client-design.md#send-a-message-and-recover-a-lost-result"
           }
         ]

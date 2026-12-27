@@ -149,6 +149,11 @@ pub(crate) struct TranscriptHeader {
     /// Selector only; it carries no manifest authorization.
     pub file_conversation: Option<ConversationId>,
 }
+pub(in crate::node) struct IncomingMetadata {
+    pub sender: String,
+    pub clock: u64,
+    pub deadline: Option<u64>,
+}
 type Header = TranscriptHeader;
 pub(super) struct StoredRow {
     pub header: Header,

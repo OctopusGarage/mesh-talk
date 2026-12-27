@@ -356,7 +356,9 @@ impl Node {
                 || self.permits_observed_recall(peer, target, value.wall)?))
     }
 
-    pub(in crate::node) fn private_dm_control_revision(&self) -> (u64, [u8; 32]) {
+    /// Opaque invalidation token for private recall and personal-history controls.
+    /// Hosts must re-query visibility after a change.
+    pub fn private_dm_control_revision(&self) -> (u64, [u8; 32]) {
         let local = { self.recalls.lock().expect("recalls mutex").revision() };
         let canonical = {
             self.account_documents

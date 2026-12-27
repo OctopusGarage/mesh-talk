@@ -257,6 +257,33 @@ impl Node {
         {
             return Err(denied());
         }
+        self.open_privacy(directory, password, Some(own), visibility)
+    }
+
+    /// Restore the encrypted contact and routing state for local admission.
+    /// Never invent a listener or advertise a historical address. The host
+    /// must refresh its own signed endpoint before launching a participant.
+    pub fn restore_offline_privacy(
+        &self,
+        directory: &Path,
+        password: &str,
+        visibility: Arc<DiscoveryVisibility>,
+    ) -> io::Result<()> {
+        for store in ["privacy.policy", "peer-proofs", "peer-routes"] {
+            if !directory.join(store).try_exists()? {
+                return Err(io::ErrorKind::NotFound.into());
+            }
+        }
+        self.open_privacy(directory, password, None, visibility)
+    }
+
+    fn open_privacy(
+        &self,
+        directory: &Path,
+        password: &str,
+        announced: Option<&Announce>,
+        visibility: Arc<DiscoveryVisibility>,
+    ) -> io::Result<()> {
         let policy_path = directory.join("privacy.policy");
         let proof_path = directory.join("peer-proofs");
         let route_path = directory.join("peer-routes");
@@ -290,7 +317,20 @@ impl Node {
         visibility.initialize_public(!policy.invisible())?;
         visibility.initialize_physical_lan_only(self.physical_lan_only())?;
         let mut proofs = proofs.unwrap_or_else(open_proofs)?;
-        proofs.record_own(own, &self.identity.public())?;
+        let own = if let Some(current) = announced {
+            proofs.record_own(current, &self.identity.public())?;
+            current.clone()
+        } else {
+            proofs
+                .by_id(&self.user_id())
+                .filter(|current| {
+                    current.public() == self.identity.public()
+                        && current.account_id() == Some(self.account_id())
+                        && current.valid_presence()
+                })
+                .cloned()
+                .ok_or_else(denied)?
+        };
         for device in self.linked_devices() {
             proofs.authorize_linked_device(device.clone(), &self.account_id())?;
             self.roster
@@ -304,7 +344,7 @@ impl Node {
         let next = PrivacyState {
             policy,
             proofs,
-            own: own.clone(),
+            own,
             visibility,
             routes,
         };
@@ -1084,7 +1124,9 @@ impl Node {
             .fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
-    pub(in crate::node) fn update_presence(&self, own: &Announce) -> io::Result<()> {
+    /// Replace the stored local proof with this participant's bound endpoint.
+    /// The caller is responsible for starting discovery only after this succeeds.
+    pub fn update_presence(&self, own: &Announce) -> io::Result<()> {
         if !own.valid_presence()
             || own.public() != self.identity.public()
             || own.account_id() != Some(self.account_id())

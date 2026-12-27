@@ -689,6 +689,7 @@
             "recall_mode_binds_only_messages_between_signed_owner_changes",
             "direct_group_recall_must_respect_expiry_even_with_owner_grant",
             "search_context_rejects_recall_and_expiry_and_scrubs_neighbor_recalled_text",
+            "account_activity_preserves_input_order_and_skips_expired_newer_rows",
             "profile_publication_requires_host_commit",
             "skipped_group_commit_rejects_creation_and_rename",
             "signed_channel_replica_preference_survives_restart_and_ignores_outsiders",
@@ -1559,6 +1560,7 @@
             "node::privacy_runtime::tests::joined_group_protocol_snapshot_is_stable_before_single_shot_sync",
             "node::privacy_runtime::tests::failed_presence_cache_write_is_not_a_successful_empty_snapshot",
             "node::privacy_runtime::tests::cached_peer_snapshot_excludes_arrivals_after_its_capture",
+            "node::privacy_runtime::tests::offline_privacy_requires_complete_stores_and_the_current_device_proof",
             "node::privacy_runtime::tests::relay_discovery_cache_does_not_block_async_executor"
           ]
         }
@@ -4285,6 +4287,7 @@
             "receive_retry_reuses_complete_ids_until_queue_evidence_changes",
             "delete_clear_and_prune_erase_local_history",
             "demand_pages_preserve_logical_identity_and_independent_autosave_ack",
+            "selected_deleted_body_advances_without_replaying_payload",
             "rank_header_reuse_rechecks_finite_cutoff_and_current_order",
             "rank_header_run_charges_one_guard_and_stops_before_control_work",
             "rank_header_and_first_parent_page_share_one_guard_with_live_selection",
