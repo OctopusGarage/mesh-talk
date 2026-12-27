@@ -216,4 +216,13 @@
     <string name="message_alert_blocked">通知未開。請喺 Android 設定檢查通知權限。你仍然可以傾偈。</string>
     <string name="message_alert_on">今次連線開啟</string>
     <string name="message_alert_off">關閉通知</string>
+    <string name="voice_message">語音訊息 · %1$d 秒</string>
+    <string name="voice_record">錄語音訊息（最長 60 秒）</string>
+    <string name="voice_finish">停止錄音</string>
+    <string name="voice_play">播放語音 · %1$d 秒</string>
+    <string name="voice_stop">停止播放</string>
+    <string name="voice_caption">加文字說明（可選）</string>
+    <string name="voice_denied">請允許使用咪高峰錄語音訊息。</string>
+    <string name="voice_error">錄唔到音，請檢查咪高峰再試。</string>
+    <string name="voice_play_error">播放唔到呢段語音。</string>
 </resources>

@@ -895,6 +895,33 @@ count matches. Invalidate handles on lock, release the staging directory
 when its owner retires and clear abandoned staging on the next authenticated
 open. Never sweep other directories or require broad storage access.
 
+### Record and play voice messages
+
+Start from the attachment action. Request microphone access only for a
+tap on Record. A delayed grant belongs to the exact open page, account
+and device. Keep one unsent take and its optional text in memory. Offer
+preview, stop, discard and explicit send. Never use, update or clear the
+chat draft. Closing the page, locking or switching accounts discards the
+take. Do not restart recording after an interruption.
+
+Use [MediaRecorder](https://developer.android.com/media/platform/mediarecorder)
+for mono AAC in MP4 at 64 kbit/s. Stop at 60 seconds and enforce 2 MiB
+including text. Open a private descriptor and unlink the empty file before
+handing it to the codec. A worker owns one active codec and closes the
+descriptor on completion, failure or cancellation. The idle screen has
+no audio worker, capture, timer or focus request.
+
+Send the existing encrypted media attachment with the canonical
+`voice-note-<seconds>s.m4a` name. Encode explicit text using the
+[desktop caption format](../../frontend/src/lib/voiceCaption.ts).
+Recheck the retained message and receive consent through verified export
+on each Play. Match the name, encrypted media flag, MIME, byte count and
+signature for M4A, WebM or Ogg before playback. Ignore invalid embedded
+text. A local decoder may reject an unsupported codec. Never autoplay,
+forward a voice message or fetch an external URL. Take transient
+[audio focus](https://developer.android.com/media/optimize/audio-focus)
+only for playback and stop on focus loss.
+
 ### Use one group membership across devices
 
 Open Groups to see ordinary groups, live temporary chats and invitations. The

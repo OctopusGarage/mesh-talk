@@ -25,6 +25,7 @@ const MAX_BYTES: u64 = 128 * 1024 * 1024;
 pub struct FileCard {
     pub name: String,
     pub size: u64,
+    pub mime: String,
     pub media: bool,
     pub encrypted: bool,
     pub forwardable: bool,
@@ -60,6 +61,7 @@ pub(super) fn file_card(entry: &HistoryEntry) -> Option<FileCard> {
     entry.file.as_ref().map(|file| FileCard {
         name: sanitize_filename(&file.name),
         size: file.size,
+        mime: file.mime.clone(),
         media: file.media,
         encrypted: file.transfer_mode.is_encrypted(),
         forwardable: forwardable(entry, file),

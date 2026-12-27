@@ -1,6 +1,30 @@
 use super::*;
 
 #[test]
+fn encrypted_voice_media_keeps_the_exact_card_and_the_unsubmitted_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let phone = create(&dir, "Phone");
+    let own = phone.identity().unwrap().account_id;
+    phone
+        .save_draft(own.clone(), "not the caption".into(), None)
+        .unwrap();
+    let name = "voice-note-4s.m4a";
+    let upload = phone.begin_file(own.clone(), name.into(), true).unwrap();
+    let bytes = b"0000ftypM4A synthetic media";
+    upload.write_chunk(bytes.to_vec()).unwrap();
+    phone.submit_file(upload).unwrap();
+    let message = phone.history(own.clone(), 1).unwrap().pop().unwrap();
+    let card = message.attachment.unwrap();
+    assert_eq!(card.name, name);
+    assert_eq!(card.mime, "audio/mp4");
+    assert!(card.media && card.encrypted && !card.forwardable);
+    let read = phone.export_file(own.clone(), message.id).unwrap();
+    assert_eq!(read.read_chunk().unwrap(), bytes);
+    assert!(read.read_chunk().unwrap().is_empty());
+    assert_eq!(phone.draft(own).unwrap().text, "not the caption");
+}
+
+#[test]
 fn personal_file_survives_offline_restart_and_cancelled_export_without_spending_a_draft() {
     let dir = tempfile::tempdir().unwrap();
     let phone = create(&dir, "Phone");

@@ -249,6 +249,11 @@ Run the mobile binding tests under `tests::attachments::`,
 `tests::linking::personal::file_offer_can_be_declined` and
 `tests::linking::groups::group_image_can_be_previewed`, plus the Android
 `AttachmentTest` and `NativeProfileTest.attachmentBytesSurviveAnOfflineUploadAndVerifiedExport`.
+For [voice messages](../architecture/android-client-design.md#record-and-play-voice-messages),
+run `encrypted_voice_media_keeps_the_exact_card_and_the_unsubmitted_text`,
+`VoiceNoteTest`, `VoiceAudioTest`, `PhoneModelSwitchTest` and the desktop
+`voiceCaption.test.ts`. Check stale microphone grants, malformed audio,
+cancelled playback, caption bounds and the unchanged text draft.
 Check [the transfer limits](../architecture/android-client-design.md#send-and-save-attachments)
 against actual phone document providers.
 
@@ -377,6 +382,12 @@ the direct LAN path. Keep unsupported content intact and label it accurately.
 - **Files.** Share a test APK or log to Message Yourself in each direction.
   Stop the source after the card arrives. Verify the waiting state, resume
   and check the bytes after reconnect. Exercise cancellation and low space.
+- **Voice messages.** On hardware, deny and grant the microphone, preview
+  and discard a take, and record through the 60-second cutoff. Send with
+  and without text in each direction. Check the original chat draft,
+  offline queue, group membership, unsupported codecs, audio focus loss,
+  lock and cancellation. Confirm the microphone indicator clears and no
+  named plaintext recording or audio worker remains after close.
 - **Calls.** Ring both devices, answer on one and check the other stops
   ringing. Exercise denied media permissions, interruption and resource release.
 

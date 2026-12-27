@@ -216,4 +216,13 @@
     <string name="message_alert_blocked">通知がオフです。Android の設定で通知の権限を確認してください。チャットは引き続き利用できます。</string>
     <string name="message_alert_on">この接続で有効にする</string>
     <string name="message_alert_off">通知をオフにする</string>
+    <string name="voice_message">音声メッセージ · %1$d 秒</string>
+    <string name="voice_record">音声メッセージを録音（最大 60 秒）</string>
+    <string name="voice_finish">録音を停止</string>
+    <string name="voice_play">音声を再生 · %1$d 秒</string>
+    <string name="voice_stop">再生を停止</string>
+    <string name="voice_caption">説明を追加（任意）</string>
+    <string name="voice_denied">録音するにはマイクの使用を許可してください。</string>
+    <string name="voice_error">録音できません。マイクを確認して再試行してください。</string>
+    <string name="voice_play_error">この音声メッセージを再生できません。</string>
 </resources>

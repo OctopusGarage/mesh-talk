@@ -3048,6 +3048,12 @@ delivery as advisory. See
 
 ## Voice messages in chat
 
+On [Android](architecture/android-client-design.md#record-and-play-voice-messages),
+bind one temporary take to the open attachment page. Share the encrypted
+media path and desktop caption format. Keep the microphone, playback and
+temporary file descriptor local to the foreground phone. Closing the
+page discards unsent audio and leaves the conversation draft intact.
+
 On macOS, offer device-local transcription from the recorder's existing microphone
 stream. Keep interim words out of draft storage and translation. Commit only a
 final result to the unchanged originating selection. The composer sends text

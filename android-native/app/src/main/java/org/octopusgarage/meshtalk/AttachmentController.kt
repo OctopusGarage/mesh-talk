@@ -39,6 +39,7 @@ internal data class AttachmentView(
     val result: Int? = null,
     val error: Int? = null,
     val preview: Bitmap? = null,
+    val voiceText: String? = null,
 ) {
     val receiving get() = target.message != null
     val oversized get() = bytes?.let { it < 0 || it > MAX_ATTACHMENT_BYTES } == true
@@ -61,6 +62,7 @@ internal class AttachmentController(
         private set
     var copied by mutableLongStateOf(0L)
         private set
+    val voice = VoiceAudio(app)
     private val updates = Channel<MobileSession>(Channel.CONFLATED)
     private var pending: FilePickerRequest? = null
     private var document: Uri? = null
@@ -80,7 +82,9 @@ internal class AttachmentController(
                     null
                 }
                 if (session() === owner && view === page) {
-                    view = page.copy(status = status, preview = page.preview.takeIf { status?.ready == true },
+                    if (status?.ready != true) voice.clear()
+                    view = page.copy(voiceText = page.voiceText.takeIf { status?.ready == true },
+                        status = status, preview = page.preview.takeIf { status?.ready == true },
                         error = if (status == null) R.string.file_unavailable else null)
                 }
             }
@@ -102,6 +106,7 @@ internal class AttachmentController(
     fun pick(media: Boolean, launch: () -> Unit) {
         val page = view ?: return
         if (page.busy || pending != null || page.receiving && page.status?.ready != true) return
+        if (voice.take != null || voice.stage != VoiceStage.Idle) return
         pending = FilePickerRequest(page.target, media)
         try {
             launch()
@@ -173,28 +178,87 @@ internal class AttachmentController(
 
     fun refresh() { session()?.let(::filesChanged) }
 
-    fun confirm() = perform { owner, page ->
-        val uri = checkNotNull(document)
-        check(page.canConfirm)
-        var opened: MobileTransfer? = null
-        try {
-            withContext(io + NonCancellable) {
-                opened = if (page.receiving) {
-                    owner.exportFile(page.target.conversation, checkNotNull(page.target.message))
-                } else {
-                    owner.beginFile(page.target.conversation, checkNotNull(page.name), page.media)
+    fun microphone(target: AttachmentTarget, granted: Boolean) {
+        val page = view ?: return
+        if (page.target !== target || page.busy || page.result != null || page.receiving || page.selected ||
+            pending != null || session() == null || identity()?.let(target::matches) != true) return
+        if (granted) voice.record() else voice.permissionDenied()
+    }
+
+    fun playVoice() = perform { owner, page ->
+        val card = checkNotNull(page.target.card)
+        check(page.status?.ready == true && card.voiceSeconds() != null && !page.selected)
+        val (clip, caption) = useTransfer({
+            owner.exportFile(page.target.conversation, checkNotNull(page.target.message))
+        }) { handle ->
+            withContext(Dispatchers.IO) {
+                val data = ByteArray(card.size.toInt())
+                var position = 0
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val chunk = handle.readChunk()
+                    if (chunk.isEmpty()) break
+                    check(chunk.size <= data.size - position)
+                    chunk.copyInto(data, position)
+                    position += chunk.size
                 }
+                check(position == data.size)
+                VoiceClip.received(card, data) to voiceCaption(data, card.mime)
             }
-            currentCoroutineContext().ensureActive()
-            val handle = checkNotNull(opened)
-            transfer = handle
+        }
+        if (owner === session() && view === page) voice.play(clip)
+        page.copy(voiceText = caption)
+    }
+
+    fun confirm() = submit(null)
+
+    fun sendVoice() {
+        val take = voice.take ?: return
+        if (voice.stage == VoiceStage.Idle) submit(take)
+    }
+
+    private fun submit(take: VoiceClip?) = perform { owner, page ->
+        val uri = if (take == null) {
+            check(page.canConfirm)
+            checkNotNull(document)
+        } else {
+            check(!page.receiving && !page.selected && voice.take === take && voice.stage == VoiceStage.Idle)
+            null
+        }
+        val caption = voice.caption
+        val audio = take?.let { withContext(Dispatchers.Default) { it.withCaption(caption) } }
+        useTransfer({
+            if (page.receiving) {
+                owner.exportFile(page.target.conversation, checkNotNull(page.target.message))
+            } else {
+                owner.beginFile(page.target.conversation, take?.name ?: checkNotNull(page.name), take != null || page.media)
+            }
+        }) { handle ->
             val count = withContext(Dispatchers.IO) {
-                copyDocument(app.contentResolver, uri, handle, page.receiving) { bytes ->
-                    withContext(Dispatchers.Main) { if (view?.target === page.target) copied = bytes }
+                if (audio != null) {
+                    var position = 0
+                    while (position < audio.size) {
+                        currentCoroutineContext().ensureActive()
+                        val end = minOf(audio.size, position + ATTACHMENT_CHUNK)
+                        handle.writeChunk(audio.copyOfRange(position, end))
+                        position = end
+                    }
+                    position.toLong()
+                } else {
+                    copyDocument(app.contentResolver, checkNotNull(uri), handle, page.receiving) { bytes ->
+                        withContext(Dispatchers.Main) { if (view?.target === page.target) copied = bytes }
+                    }
                 }
             }
             check(page.bytes == null || page.bytes == count)
-            val status = if (page.receiving) null else withContext(io) { owner.submitFile(handle) }
+            val status = try {
+                if (page.receiving) null else withContext(io) { owner.submitFile(handle) }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                // A lost acknowledgement is not evidence that sending failed.
+                if (take != null && voice.take === take) voice.clear()
+                return@useTransfer page.copy(result = R.string.file_interrupted)
+            }
             if (owner === session() && !page.receiving) changed(owner)
             val receipt = when {
                 page.receiving -> R.string.file_saved
@@ -203,7 +267,19 @@ internal class AttachmentController(
                     R.string.file_not_sent
                 else -> R.string.file_group_pending
             }
+            if (take != null && voice.take === take) voice.clear()
             page.copy(result = receipt, bytes = count)
+        }
+    }
+
+    private suspend fun <T> useTransfer(open: () -> MobileTransfer, action: suspend (MobileTransfer) -> T): T {
+        var opened: MobileTransfer? = null
+        try {
+            withContext(io + NonCancellable) { opened = open() }
+            currentCoroutineContext().ensureActive()
+            val handle = checkNotNull(opened)
+            transfer = handle
+            return action(handle)
         } finally {
             if (transfer === opened) transfer = null
             opened?.let { withContext(io + NonCancellable) { it.cancel(); it.close() } }
@@ -222,7 +298,7 @@ internal class AttachmentController(
                 if (view === waiting && session() === owner) {
                     view = result.copy(busy = false)
                     // A final chunk may arrive during a consent change.
-                    if (result.receiving && result.status?.ready == false) filesChanged(owner)
+                    if (result.receiving && !result.selected) filesChanged(owner)
                 }
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
@@ -235,6 +311,7 @@ internal class AttachmentController(
     }
 
     fun close() {
+        voice.clear()
         view = null
         document = null
         transfer?.cancel()

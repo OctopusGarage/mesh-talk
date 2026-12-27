@@ -33,6 +33,10 @@
             "reference": "docs/architecture/android-client-design.md#send-and-save-attachments"
           },
           {
+            "name": "Keep bounded voice messages on the encrypted media path. Revalidate the selected source before playback and preserve the unrelated chat draft.",
+            "reference": "docs/architecture/android-client-design.md#record-and-play-voice-messages"
+          },
+          {
             "name": "Re-key only the selected offline account with fresh credentials. Recover the login from the durable keystore and preserve local device and factor state.",
             "reference": "docs/architecture/android-client-design.md#device-loss"
           },

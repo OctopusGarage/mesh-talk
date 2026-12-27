@@ -216,4 +216,13 @@
     <string name="message_alert_blocked">通知未開啟。請在 Android 設定中檢查通知權限。聊天不受影響。</string>
     <string name="message_alert_on">這次連線開啟</string>
     <string name="message_alert_off">關閉通知</string>
+    <string name="voice_message">語音訊息 · %1$d 秒</string>
+    <string name="voice_record">錄製語音訊息（最長 60 秒）</string>
+    <string name="voice_finish">結束錄音</string>
+    <string name="voice_play">播放語音 · %1$d 秒</string>
+    <string name="voice_stop">停止播放</string>
+    <string name="voice_caption">加入文字說明（選填）</string>
+    <string name="voice_denied">請允許使用麥克風以錄製語音訊息。</string>
+    <string name="voice_error">無法錄音，請檢查麥克風後再試。</string>
+    <string name="voice_play_error">無法播放這則語音訊息。</string>
 </resources>

@@ -269,7 +269,8 @@ internal fun ChatEditor(
 @Composable
 private fun Message.preview() = when {
     recalled -> stringResource(R.string.message_recalled)
-    attachment != null -> stringResource(R.string.file_card, attachment!!.name)
+    attachment != null -> attachment!!.voiceSeconds()?.let { stringResource(R.string.voice_message, it) }
+        ?: stringResource(R.string.file_card, attachment!!.name)
     forwardedCount > 0u -> stringResource(R.string.forward_record, forwardedCount.toInt())
     unavailable -> stringResource(R.string.message_unavailable)
     else -> text

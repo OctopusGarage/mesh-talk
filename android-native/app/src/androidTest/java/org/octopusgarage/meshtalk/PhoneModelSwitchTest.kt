@@ -69,17 +69,32 @@ class PhoneModelSwitchTest {
             val first = phone.state.value.me
             withContext(Dispatchers.Main) { phone.chooseAppearance(AppearanceField.LANGUAGE, "es") }
             await { it.appearance?.language == "es" && !it.changingAppearance }
-            withContext(Dispatchers.Main) {
+            val pendingMicrophone = withContext(Dispatchers.Main) {
                 phone.edit(Composer("Only Alice"))
                 phone.linking.showDevices()
+                phone.files.open(checkNotNull(first).accountId, "One")
+                checkNotNull(phone.files.view).target
             }
             switch()
+            assertNull(phone.files.view)
             withContext(Dispatchers.Main) {
                 phone.selectForm(AccountForm.Create)
                 phone.unlock("Two", "bob", password, null)
             }
             openNotes()
             assertNotEquals(first, phone.state.value.me)
+            withContext(Dispatchers.Main) {
+                val files = phone.files
+                files.open(checkNotNull(phone.state.value.me).accountId, "Two")
+                // An old grant cannot start a recorder on the new account.
+                files.microphone(pendingMicrophone, true)
+                assertEquals(VoiceStage.Idle, files.voice.stage)
+                files.microphone(checkNotNull(files.view).target, false)
+                assertEquals(R.string.voice_denied, files.voice.problem)
+                assertNull(files.voice.take)
+                files.close()
+                assertNull(files.voice.problem)
+            }
             assertNull(await { it.appearance != null }.appearance?.language)
             assertEquals(Composer(), phone.state.value.composer)
             switch()

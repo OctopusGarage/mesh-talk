@@ -216,4 +216,13 @@
     <string name="message_alert_blocked">Notifications are off. Check notification access in Android settings. Chat is still available.</string>
     <string name="message_alert_on">Turn on for this connection</string>
     <string name="message_alert_off">Turn off notifications</string>
+    <string name="voice_message">Voice message · %1$d s</string>
+    <string name="voice_record">Record a voice message (up to 60 s)</string>
+    <string name="voice_finish">Stop recording</string>
+    <string name="voice_play">Play voice message · %1$d s</string>
+    <string name="voice_stop">Stop playback</string>
+    <string name="voice_caption">Add a note (optional)</string>
+    <string name="voice_denied">Allow microphone access to record a voice message.</string>
+    <string name="voice_error">Could not record. Check the microphone and try again.</string>
+    <string name="voice_play_error">Could not play this voice message.</string>
 </resources>

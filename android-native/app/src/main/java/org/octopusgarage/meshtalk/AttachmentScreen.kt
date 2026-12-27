@@ -1,5 +1,8 @@
 package org.octopusgarage.meshtalk
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -48,13 +51,16 @@ internal fun AttachmentScreen(
                 } else if (page.receiving) {
                     ReceiveFile(page, files, forwarding, save)
                 } else {
-                    Text(stringResource(R.string.file_limit))
-                    Text(stringResource(R.string.file_picker))
-                    Button(onClick = { files.pick(false) { choose(false) } }) {
-                        Text(stringResource(R.string.file_choose))
-                    }
-                    OutlinedButton(onClick = { files.pick(true) { choose(true) } }) {
-                        Text(stringResource(R.string.file_photo))
+                    VoiceCapture(page.target, files)
+                    if (files.voice.stage == VoiceStage.Idle && files.voice.take == null) {
+                        Text(stringResource(R.string.file_limit))
+                        Text(stringResource(R.string.file_picker))
+                        Button(onClick = { files.pick(false) { choose(false) } }) {
+                            Text(stringResource(R.string.file_choose))
+                        }
+                        OutlinedButton(onClick = { files.pick(true) { choose(true) } }) {
+                            Text(stringResource(R.string.file_photo))
+                        }
                     }
                 }
                 TextButton(onClick = files::close) { Text(stringResource(R.string.cancel)) }
@@ -74,7 +80,14 @@ private fun ReceiveFile(
         }
         status.ready -> {
             if (!page.oversized && page.name != null) {
-                if (page.target.card?.media == true && (page.bytes ?: Long.MAX_VALUE) <= 8 * 1024 * 1024) {
+                val card = page.target.card
+                val seconds = card?.voiceSeconds()
+                if (seconds != null) {
+                    VoicePlayback(files.voice, seconds, files::playVoice)
+                    page.voiceText?.let { Text(it) }
+                    files.voice.problem?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
+                } else if (card?.media == true && card.mime.startsWith("image/") &&
+                    (page.bytes ?: Long.MAX_VALUE) <= 8 * 1024 * 1024) {
                     if (page.preview == null) {
                         OutlinedButton(onClick = files::preview) { Text(stringResource(R.string.file_preview)) }
                     } else {
@@ -82,7 +95,7 @@ private fun ReceiveFile(
                     }
                 }
                 Text(stringResource(R.string.file_picker))
-                Button(onClick = { files.pick(false) { save(page.name) } }) {
+                Button(onClick = { files.pick(false) { save(page.name) } }, enabled = files.voice.stage == VoiceStage.Idle) {
                     Text(stringResource(R.string.file_save_as))
                 }
                 if (page.target.card?.forwardable == true) {
@@ -112,5 +125,50 @@ private fun ReceiveFile(
     }
     if (status?.ready != true) {
         TextButton(onClick = files::refresh) { Text(stringResource(R.string.try_again)) }
+    }
+}
+
+@Composable
+private fun VoiceCapture(target: AttachmentTarget, files: AttachmentController) {
+    val voice = files.voice
+    val clip = voice.take
+    var request by remember(target) { mutableStateOf<AttachmentTarget?>(null) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        request?.let { files.microphone(it, granted) }
+        request = null
+    }
+    when {
+        voice.stage == VoiceStage.Recording -> {
+            Button(onClick = voice::stopRecording) { Text(stringResource(R.string.voice_finish)) }
+        }
+        clip != null -> {
+            VoicePlayback(voice, clip.seconds) { voice.play(clip) }
+            OutlinedTextField(
+                value = voice.caption, onValueChange = voice::editCaption,
+                modifier = Modifier.fillMaxWidth(), maxLines = 5,
+                label = { Text(stringResource(R.string.voice_caption)) },
+            )
+            Button(onClick = files::sendVoice, enabled = voice.stage == VoiceStage.Idle) {
+                Text(stringResource(R.string.send_message))
+            }
+            TextButton(onClick = voice::clear) { Text(stringResource(R.string.discard)) }
+        }
+        voice.stage == VoiceStage.Idle -> {
+            OutlinedButton(enabled = request == null, onClick = {
+                request = target
+                permission.launch(Manifest.permission.RECORD_AUDIO)
+            }) { Text(stringResource(R.string.voice_record)) }
+        }
+        else -> LinearProgressIndicator(Modifier.fillMaxWidth())
+    }
+    voice.problem?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
+}
+
+@Composable
+private fun VoicePlayback(voice: VoiceAudio, seconds: Int, play: () -> Unit) {
+    if (voice.stage == VoiceStage.Playing) {
+        OutlinedButton(onClick = voice::stopPlayback) { Text(stringResource(R.string.voice_stop)) }
+    } else {
+        OutlinedButton(onClick = play) { Text(stringResource(R.string.voice_play, seconds)) }
     }
 }

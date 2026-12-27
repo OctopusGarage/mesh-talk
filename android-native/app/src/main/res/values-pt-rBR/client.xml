@@ -216,4 +216,13 @@
     <string name="message_alert_blocked">As notificações estão desativadas. Confira as permissões nas configurações do Android. Você pode continuar conversando.</string>
     <string name="message_alert_on">Ativar nesta conexão</string>
     <string name="message_alert_off">Desativar avisos</string>
+    <string name="voice_message">Mensagem de voz · %1$d s</string>
+    <string name="voice_record">Gravar mensagem de voz (até 60 s)</string>
+    <string name="voice_finish">Parar gravação</string>
+    <string name="voice_play">Ouvir mensagem de voz · %1$d s</string>
+    <string name="voice_stop">Parar reprodução</string>
+    <string name="voice_caption">Adicionar uma nota (opcional)</string>
+    <string name="voice_denied">Permita o acesso ao microfone para gravar uma mensagem de voz.</string>
+    <string name="voice_error">Não foi possível gravar. Verifique o microfone e tente de novo.</string>
+    <string name="voice_play_error">Não foi possível reproduzir esta mensagem de voz.</string>
 </resources>
