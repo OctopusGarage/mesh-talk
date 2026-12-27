@@ -191,6 +191,18 @@ impl AccountPreferences {
 }
 
 impl super::Node {
+    /// A host projecting one setting should not clone unrelated preferences.
+    pub fn account_preference(
+        &self,
+        category: SyncCategory,
+        key: &str,
+    ) -> Option<AccountPreference> {
+        self.account_preferences
+            .lock()
+            .expect("account preferences mutex not poisoned")
+            .get(category, key)
+    }
+
     /// Seed a saved local choice without replacing any account value, including
     /// a tombstone received concurrently with the caller's earlier snapshot.
     pub fn set_account_preference_if_absent(

@@ -200,6 +200,9 @@ impl MobileSession {
                     .set_device_sync_category(category, enabled)
                     .map_err(|_| MobileError::Profile)?;
             }
+            if category == SyncCategory::Appearance && enabled {
+                s.preferences(None)?;
+            }
             Ok(())
         })
     }

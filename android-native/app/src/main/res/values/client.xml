@@ -85,4 +85,23 @@
     <string name="error_draft">Couldn’t save this draft.</string>
     <string name="error_retry_send">Couldn’t confirm this send. Tap send to retry.</string>
     <string name="error_finish">Couldn’t finish saving. Unlock to check your draft.</string>
+    <string name="my_profile">My profile</string>
+    <string name="profile_photo">Profile photo</string>
+    <string name="choose_photo">Choose photo</string>
+    <string name="remove_photo">Remove photo</string>
+    <string name="profile_bio">About me</string>
+    <string name="profile_bytes">%1$d / 2048 bytes</string>
+    <string name="photo_error">Couldn’t read this photo. Choose an image up to 8 MB.</string>
+    <string name="photo_privacy">Choosing a photo may lock the app. Sign back in to preview the square crop before saving.</string>
+    <string name="photo_save_first">Save or discard your changes before choosing another photo.</string>
+    <string name="profile_public">Other people on the network can see your display name, photo and bio.</string>
+    <string name="profile_conflict">Your profile changed on another device. Reload to see the latest version.</string>
+    <string name="profile_error">Couldn’t verify the saved profile. Reload to check your changes.</string>
+    <string name="profile_invalid">Check the display name, bio length and photo size.</string>
+    <string name="profile_reload">Reload saved profile</string>
+    <string name="discard_profile">Discard profile changes?</string>
+    <string name="discard">Discard</string>
+    <string name="language">Language</string>
+    <string name="language_privacy">The system setting applies only to this phone. Other choices follow your appearance sync setting.</string>
+    <string name="error_appearance">Couldn’t load or save your appearance settings.</string>
 </resources>

@@ -85,4 +85,23 @@
     <string name="error_draft">無法儲存草稿。</string>
     <string name="error_retry_send">無法確認這則訊息是否已送出。請點選傳送重試。</string>
     <string name="error_finish">未能完成儲存，請解鎖並檢查草稿。</string>
+    <string name="my_profile">個人資料</string>
+    <string name="profile_photo">大頭照</string>
+    <string name="choose_photo">選擇照片</string>
+    <string name="remove_photo">移除大頭照</string>
+    <string name="profile_bio">個人簡介</string>
+    <string name="profile_bytes">%1$d / 2048 位元組</string>
+    <string name="photo_error">無法讀取照片。請選擇不超過 8 MB 的圖片。</string>
+    <string name="photo_privacy">選擇照片時應用程式可能會鎖定。重新登入後可預覽正方形裁切效果，再決定是否儲存。</string>
+    <string name="photo_save_first">選擇其他照片前，請先儲存或捨棄目前的變更。</string>
+    <string name="profile_public">網路上的其他人可以看到你的暱稱、大頭照和簡介。</string>
+    <string name="profile_conflict">另一部裝置已更新個人資料。請重新載入最新版本。</string>
+    <string name="profile_error">無法確認個人資料是否已儲存，請重新載入後檢查。</string>
+    <string name="profile_invalid">請檢查暱稱、簡介長度及大頭照大小。</string>
+    <string name="profile_reload">重新載入已儲存的資料</string>
+    <string name="discard_profile">捨棄個人資料的變更？</string>
+    <string name="discard">捨棄</string>
+    <string name="language">語言</string>
+    <string name="language_privacy">「跟隨系統」只適用於此手機。其他選擇依外觀同步設定處理。</string>
+    <string name="error_appearance">無法讀取或儲存外觀設定。</string>
 </resources>

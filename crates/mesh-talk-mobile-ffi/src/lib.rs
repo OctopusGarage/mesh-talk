@@ -2,9 +2,11 @@
 //! a background dispatcher. Only the core owns encrypted history and delivery.
 #![cfg(feature = "participant")]
 mod adoption;
+mod appearance;
 mod chat;
 mod device_activity;
 mod devices;
+mod edit_profile;
 mod enrollment;
 mod login;
 mod profile;
@@ -14,8 +16,10 @@ pub use rebinding::MobileAccountSwitch;
 #[cfg(test)]
 mod tests;
 
+pub use appearance::{AppearanceField, PhoneAppearance};
 use chat::{Draft, Message};
 pub use devices::{AccessProblem, DeviceOverview, DeviceProgress, SyncOption, SyncProgress};
+pub use edit_profile::MyProfile;
 pub use enrollment::{LinkSource, MobileEnrollment};
 use login::LocalLogin;
 use mesh_talk_core::transport::net::DEFAULT_DISCOVERY_PORT;

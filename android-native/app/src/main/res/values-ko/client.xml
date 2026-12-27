@@ -85,4 +85,23 @@
     <string name="error_draft">초안을 저장하지 못했습니다.</string>
     <string name="error_retry_send">전송 여부를 확인하지 못했습니다. 보내기를 눌러 다시 시도하세요.</string>
     <string name="error_finish">저장을 완료하지 못했습니다. 잠금을 해제하고 초안을 확인하세요.</string>
+    <string name="my_profile">내 프로필</string>
+    <string name="profile_photo">프로필 사진</string>
+    <string name="choose_photo">사진 선택</string>
+    <string name="remove_photo">사진 삭제</string>
+    <string name="profile_bio">자기소개</string>
+    <string name="profile_bytes">%1$d / 2048바이트</string>
+    <string name="photo_error">사진을 읽을 수 없습니다. 8MB 이하의 이미지를 선택하세요.</string>
+    <string name="photo_privacy">사진을 선택할 때 앱이 잠길 수 있습니다. 다시 로그인하면 저장하기 전에 정사각형으로 잘린 사진을 확인할 수 있습니다.</string>
+    <string name="photo_save_first">다른 사진을 선택하기 전에 변경 사항을 저장하거나 취소하세요.</string>
+    <string name="profile_public">네트워크의 다른 사용자에게 표시 이름, 사진, 자기소개가 공개됩니다.</string>
+    <string name="profile_conflict">다른 기기에서 프로필이 변경되었습니다. 다시 불러와 최신 내용을 확인하세요.</string>
+    <string name="profile_error">저장된 프로필을 확인할 수 없습니다. 다시 불러와 변경 사항을 확인하세요.</string>
+    <string name="profile_invalid">표시 이름, 자기소개 길이와 사진 크기를 확인하세요.</string>
+    <string name="profile_reload">저장된 프로필 다시 불러오기</string>
+    <string name="discard_profile">프로필 변경 사항을 취소할까요?</string>
+    <string name="discard">변경 취소</string>
+    <string name="language">언어</string>
+    <string name="language_privacy">시스템 설정은 이 휴대폰에만 적용됩니다. 다른 선택은 테마 및 언어 동기화 설정을 따릅니다.</string>
+    <string name="error_appearance">테마 및 언어 설정을 불러오거나 저장할 수 없습니다.</string>
 </resources>

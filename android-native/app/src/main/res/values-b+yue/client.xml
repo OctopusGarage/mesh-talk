@@ -85,4 +85,23 @@
     <string name="error_draft">儲存唔到草稿。</string>
     <string name="error_retry_send">確認唔到訊息有冇傳送，請撳傳送再試。</string>
     <string name="error_finish">未能完成儲存，請解鎖再檢查草稿。</string>
+    <string name="my_profile">個人資料</string>
+    <string name="profile_photo">頭像</string>
+    <string name="choose_photo">揀相</string>
+    <string name="remove_photo">移除頭像</string>
+    <string name="profile_bio">個人簡介</string>
+    <string name="profile_bytes">%1$d / 2048 位元組</string>
+    <string name="photo_error">讀唔到呢張相。請揀一張唔超過 8 MB 嘅相。</string>
+    <string name="photo_privacy">揀相時應用程式可能會鎖定。重新登入後可以預覽裁剪成正方形嘅效果，再決定係咪儲存。</string>
+    <string name="photo_save_first">揀另一張相之前，請先儲存或者放棄而家嘅修改。</string>
+    <string name="profile_public">網絡上其他人可以睇到你嘅暱稱、頭像同簡介。</string>
+    <string name="profile_conflict">另一部裝置更新咗個人資料。請重新載入最新版本。</string>
+    <string name="profile_error">未能確認個人資料係咪儲存咗，請重新載入再檢查。</string>
+    <string name="profile_invalid">請檢查暱稱、簡介長度同頭像大小。</string>
+    <string name="profile_reload">重新載入已儲存嘅資料</string>
+    <string name="discard_profile">放棄個人資料嘅修改？</string>
+    <string name="discard">放棄修改</string>
+    <string name="language">語言</string>
+    <string name="language_privacy">「跟隨系統」只適用於呢部手機。其他選擇會跟外觀同步設定。</string>
+    <string name="error_appearance">讀取或儲存唔到外觀設定。</string>
 </resources>

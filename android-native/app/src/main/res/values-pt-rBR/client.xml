@@ -85,4 +85,23 @@
     <string name="error_draft">Não foi possível salvar este rascunho.</string>
     <string name="error_retry_send">Não foi possível confirmar o envio. Toque em enviar para tentar novamente.</string>
     <string name="error_finish">Não foi possível concluir o salvamento. Desbloqueie para conferir o rascunho.</string>
+    <string name="my_profile">Meu perfil</string>
+    <string name="profile_photo">Foto de perfil</string>
+    <string name="choose_photo">Escolher foto</string>
+    <string name="remove_photo">Remover foto</string>
+    <string name="profile_bio">Sobre mim</string>
+    <string name="profile_bytes">%1$d / 2048 bytes</string>
+    <string name="photo_error">Não foi possível ler a foto. Escolha uma imagem de até 8 MB.</string>
+    <string name="photo_privacy">O app pode ser bloqueado ao escolher uma foto. Entre novamente para ver o recorte quadrado antes de salvar.</string>
+    <string name="photo_save_first">Salve ou descarte as alterações antes de escolher outra foto.</string>
+    <string name="profile_public">Outras pessoas na rede podem ver seu nome, foto e biografia.</string>
+    <string name="profile_conflict">Seu perfil mudou em outro dispositivo. Recarregue para ver a versão mais recente.</string>
+    <string name="profile_error">Não foi possível verificar o perfil salvo. Recarregue para conferir as alterações.</string>
+    <string name="profile_invalid">Confira o nome, o tamanho da biografia e o da foto.</string>
+    <string name="profile_reload">Recarregar perfil salvo</string>
+    <string name="discard_profile">Descartar alterações no perfil?</string>
+    <string name="discard">Descartar</string>
+    <string name="language">Idioma</string>
+    <string name="language_privacy">A opção do sistema vale apenas para este celular. As demais opções seguem a configuração de sincronização da aparência.</string>
+    <string name="error_appearance">Não foi possível carregar ou salvar as configurações de aparência.</string>
 </resources>

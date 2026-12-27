@@ -34,6 +34,9 @@ from the account keystore and a device-bound intent before admitting a session.
 Store the [five sync choices and device label](architecture/android-client-design.md#manage-linked-devices)
 in Core. Only fresh presence makes a linked device online. Keep local
 last-seen times and sync progress independent of account authority.
+Use [one signed profile revision](architecture/android-client-design.md#edit-a-profile-and-choose-appearance)
+for nickname, bio and photo. Scope language and theme to the unlocked
+account. Following the phone's system defaults never resets another device.
 Native devices share [account authority and its loss consequences](architecture/android-client-design.md#device-loss).
 Keep individual browser grant revocation specific to the PWA.
 

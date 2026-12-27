@@ -9,8 +9,9 @@ other again, they reconcile the retained data selected for synchronization.
 **Current build.** The [internal ARM64 APK](#build-the-rust-library-into-the-apk)
 supports multiple local users with one active session. Create an account or
 join one on another native device, then sign in offline. The phone can also
-issue a code, manage five sync categories, review each linked device and
-send text to Message Yourself. An existing local user can also
+issue a code, manage five sync categories, review each linked device,
+[edit a profile and choose a language or theme](#edit-a-profile-and-choose-appearance)
+and send text to Message Yourself. An existing local user can also
 [link this phone to another account](#change-the-account-of-one-local-user).
 Lost-device recovery remains outside this build.
 [Native account acceptance](../requirements/android-client-readiness.md#native-account-acceptance)
@@ -87,8 +88,9 @@ matches the [desktop languages](../../frontend/src/lib/i18n.ts). Android
 resources translate the built-in screens, accessibility labels and typed
 errors. Resolve strings at display time so a configuration change also
 updates an open screen. Keep names, message bodies and identifiers intact.
-Use the OS language or per-app selection where available. Applying a synced
-appearance preference to this selection is a separate step.
+Use the OS language or per-app selection for sign-in and as the default
+after unlock. Scope an explicit account language to the unlocked screens.
+Leave the OS configuration and every other local user's choice unchanged.
 
 | Desktop cue to keep | Phone interaction |
 | --- | --- |
@@ -338,6 +340,43 @@ Write on roster changes, first sighting, clock correction, five minutes
 of further activity and session close if dirty. A crash can lose recent
 display times. An unreadable observation file leaves an in-memory view
 until the next unlock. Neither case changes authorization or sign-in.
+
+### Edit a profile and choose appearance
+
+**My profile** edits the signed account nickname, bio and public photo
+offline. The login name and device label have separate owners. The
+[editor](../../crates/mesh-talk-mobile-ffi/src/edit_profile.rs) submits
+the account ID and the exact signed revision it opened. Core checks the
+revision under the profile lock before committing all fields together.
+Reload after a concurrent edit. Retain an unrecognized legacy photo when
+only text changes. Names use at most 50 Unicode scalar values and bios use
+at most 2,048 UTF-8 bytes. The existing participant publisher distributes
+committed public profiles and retries missed peers when reachable. A local
+save does not imply delivery. Turning off private profile sync does not
+make the public nickname or photo private.
+
+Save text before opening the system photo picker. Backgrounding still locks
+the phone. Keep the transient result in memory and recheck the account,
+device and revision after unlock. Discard results for another session's
+identity, a superseded revision or a terminated process. The
+[photo adapter](../../android-native/app/src/main/java/org/octopusgarage/meshtalk/AvatarImage.kt)
+accepts a content URI of at most 8 MiB, checks dimensions, samples before
+decoding, applies orientation and crops a square JPEG of at most 256 pixels
+per side. Discard source metadata and limit the published data URL to 48 KiB.
+Never persist the picker grant or fetch an external image URL.
+
+The [appearance adapter](../../crates/mesh-talk-mobile-ffi/src/appearance.rs)
+keeps one encrypted snapshot per account in the local profile. Each of two
+fields records a selection, any pending edit and the last observed Core
+revision and device. Reconcile on unlock, explicit changes and existing
+foreground refreshes. Read two keys when enabled and skip unchanged writes.
+While sync is off, explicit choices remain local until the user enables it.
+Do not republish a matching value after an interrupted acknowledgement.
+Follow system consumes the current shared revision locally. It never sends
+a reset to another device. A newer supported choice can apply again.
+Unrecognized desktop theme packs stay intact in Core. Keep the last usable
+mobile choice while a pack is unavailable. Failure to read appearance
+settings must leave chat and sign-in available.
 
 ### What follows the account
 

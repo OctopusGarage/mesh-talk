@@ -85,4 +85,23 @@
     <string name="error_draft">No se pudo guardar el borrador.</string>
     <string name="error_retry_send">No se pudo confirmar el envío. Pulsa enviar para reintentar.</string>
     <string name="error_finish">No se pudo terminar de guardar. Desbloquea para revisar el borrador.</string>
+    <string name="my_profile">Mi perfil</string>
+    <string name="profile_photo">Foto de perfil</string>
+    <string name="choose_photo">Elegir foto</string>
+    <string name="remove_photo">Quitar foto</string>
+    <string name="profile_bio">Acerca de mí</string>
+    <string name="profile_bytes">%1$d / 2048 bytes</string>
+    <string name="photo_error">No se pudo leer la foto. Elige una imagen de hasta 8 MB.</string>
+    <string name="photo_privacy">La aplicación puede bloquearse al elegir una foto. Vuelve a iniciar sesión para ver el recorte cuadrado antes de guardar.</string>
+    <string name="photo_save_first">Guarda o descarta los cambios antes de elegir otra foto.</string>
+    <string name="profile_public">Otras personas de la red pueden ver tu nombre, foto y biografía.</string>
+    <string name="profile_conflict">Tu perfil cambió en otro dispositivo. Vuelve a cargarlo para ver la última versión.</string>
+    <string name="profile_error">No se pudo verificar el perfil guardado. Vuelve a cargarlo para comprobar los cambios.</string>
+    <string name="profile_invalid">Comprueba el nombre, la longitud de la biografía y el tamaño de la foto.</string>
+    <string name="profile_reload">Recargar perfil guardado</string>
+    <string name="discard_profile">¿Descartar los cambios del perfil?</string>
+    <string name="discard">Descartar</string>
+    <string name="language">Idioma</string>
+    <string name="language_privacy">La opción del sistema solo se aplica a este teléfono. Las demás opciones siguen el ajuste de sincronización de apariencia.</string>
+    <string name="error_appearance">No se pudieron cargar o guardar los ajustes de apariencia.</string>
 </resources>

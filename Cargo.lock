@@ -3951,6 +3951,7 @@ dependencies = [
 name = "mesh-talk-app"
 version = "0.4.10"
 dependencies = [
+ "base64 0.23.1",
  "hex",
  "mesh-talk-core",
  "rand_core 0.6.4",

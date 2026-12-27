@@ -42,11 +42,10 @@ fn valid(key: &str, value: &str, private: bool) -> bool {
         return false;
     }
     match key {
-        "language" => matches!(
-            value,
-            "en" | "es" | "pt-BR" | "ja" | "ko" | "zh-Hans" | "zh-Hant" | "yue"
-        ),
-        "theme" => matches!(value, "light" | "dark" | "oled") || (private && id(value)),
+        "language" | "theme" => {
+            mesh_talk_app::portable_appearance(key, value)
+                || (key == "theme" && private && id(value))
+        }
         "wallpaper_enabled" => matches!(value, "on" | "off"),
         "pack_wallpaper_ids" if private => {
             serde_json::from_str::<Choices>(value).is_ok_and(|values| {

@@ -85,4 +85,23 @@
     <string name="error_draft">下書きを保存できませんでした。</string>
     <string name="error_retry_send">送信を確認できません。送信ボタンをタップして再試行してください。</string>
     <string name="error_finish">保存が完了しませんでした。ロックを解除して下書きを確認してください。</string>
+    <string name="my_profile">マイプロフィール</string>
+    <string name="profile_photo">プロフィール写真</string>
+    <string name="choose_photo">写真を選択</string>
+    <string name="remove_photo">写真を削除</string>
+    <string name="profile_bio">自己紹介</string>
+    <string name="profile_bytes">%1$d / 2048 バイト</string>
+    <string name="photo_error">写真を読み込めませんでした。8 MB 以下の画像を選択してください。</string>
+    <string name="photo_privacy">写真の選択中にアプリがロックされることがあります。再度ログインして、正方形に切り取った写真を確認してから保存してください。</string>
+    <string name="photo_save_first">別の写真を選択する前に、変更を保存または破棄してください。</string>
+    <string name="profile_public">ネットワーク上の他のユーザーに表示名、写真、自己紹介が公開されます。</string>
+    <string name="profile_conflict">別の端末でプロフィールが変更されました。再読み込みして最新版を確認してください。</string>
+    <string name="profile_error">プロフィールの保存内容を確認できませんでした。再読み込みして確認してください。</string>
+    <string name="profile_invalid">表示名、自己紹介の長さ、写真のサイズを確認してください。</string>
+    <string name="profile_reload">保存済みのプロフィールを再読み込み</string>
+    <string name="discard_profile">プロフィールの変更を破棄しますか？</string>
+    <string name="discard">破棄</string>
+    <string name="language">言語</string>
+    <string name="language_privacy">システム設定はこの端末にのみ適用されます。他の選択肢には外観の同期設定が適用されます。</string>
+    <string name="error_appearance">外観設定の読み込みまたは保存ができませんでした。</string>
 </resources>

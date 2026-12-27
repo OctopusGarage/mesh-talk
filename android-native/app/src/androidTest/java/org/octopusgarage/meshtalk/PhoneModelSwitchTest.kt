@@ -14,6 +14,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Test
+import uniffi.mesh_talk_mobile.AppearanceField
 
 class PhoneModelSwitchTest {
     @Test fun switchDuringDraftDebounceClearsOldUiAndReopensTheRightDraft() = runBlocking {
@@ -52,6 +53,8 @@ class PhoneModelSwitchTest {
                 val locked = phone.state.value
                 assertNull(locked.me)
                 assertNull(locked.peer)
+                assertNull(locked.appearance)
+                assertNull(phone.profile.view)
                 assertTrue(locked.people.isEmpty() && locked.messages.isEmpty())
                 assertEquals(Composer(), locked.composer)
                 assertNull(phone.linking.devicesView)
@@ -64,6 +67,8 @@ class PhoneModelSwitchTest {
             withContext(Dispatchers.Main) { phone.unlock("One", "alice", password, null) }
             openNotes()
             val first = phone.state.value.me
+            withContext(Dispatchers.Main) { phone.chooseAppearance(AppearanceField.LANGUAGE, "es") }
+            await { it.appearance?.language == "es" && !it.changingAppearance }
             withContext(Dispatchers.Main) {
                 phone.edit(Composer("Only Alice"))
                 phone.linking.showDevices()
@@ -75,11 +80,13 @@ class PhoneModelSwitchTest {
             }
             openNotes()
             assertNotEquals(first, phone.state.value.me)
+            assertNull(await { it.appearance != null }.appearance?.language)
             assertEquals(Composer(), phone.state.value.composer)
             switch()
             withContext(Dispatchers.Main) { phone.unlock(null, "alice", password, null) }
             openNotes()
             assertEquals(first, phone.state.value.me)
+            assertEquals("es", await { it.appearance != null }.appearance?.language)
             assertEquals("Only Alice", phone.state.value.composer.text)
             switch()
         } finally {

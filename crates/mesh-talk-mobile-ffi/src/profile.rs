@@ -29,7 +29,8 @@ pub(super) struct State {
     pub password: Zeroizing<String>,
     pub login: Option<LocalLogin>,
     pub name: String,
-    pub names: NameDirectory,
+    pub names: Arc<Mutex<NameDirectory>>,
+    pub appearance: Option<super::appearance::AppearanceStore>,
     pub node: Arc<Node>,
     pub lan: Option<ParticipantRuntime>,
     pub draft_base: Option<(String, Option<mesh_talk_core::node::DocumentVersion>)>,
@@ -180,7 +181,8 @@ impl State {
             login,
             node,
             name,
-            names,
+            names: Arc::new(Mutex::new(names)),
+            appearance: None,
             lan: None,
             draft_base: None,
             history_contacts: None,
@@ -234,7 +236,9 @@ impl State {
         self.node
             .set_device_hostname(Some(self.node.device_label().display()))
             .map_err(profile)?;
-        self.lan = Some(prepared.launch_with_account_access(&self.name));
+        let mut participant = prepared.launch_with_account_access(&self.name);
+        participant.register_host_task(self.node.spawn_profile_publisher(Arc::clone(&self.names)));
+        self.lan = Some(participant);
         Ok(())
     }
 

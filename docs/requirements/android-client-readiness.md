@@ -14,7 +14,9 @@ applies only to the paired PWA. All Android release gates remain open.
   for native enrollment, code reuse, cancellation, credential rotation,
   second-factor recovery, profile migration, user switching, interrupted
   account adoption, alias collisions, device continuity, five sync choices,
-  device activity, offline sign-in, private notes and draft conflicts.
+  device activity, offline sign-in, signed profile edits, appearance
+  reconciliation, private notes and draft conflicts. Include
+  `tests::linking::personal::` for two live participants with separate stores.
   Run the desktop `device_enrollment::tests::` and
   `shared_account_login::tests::` filters against the shared workflow.
   The loopback test supplies signed peer announcements directly and relaxes
@@ -28,7 +30,8 @@ applies only to the paired PWA. All Android release gates remain open.
   spoken labels and messages containing user-provided names. Use
   `:app:connectedDebugAndroidTest` on an isolated ARM64 Android test device for
   library loading, canceled enrollment, account creation, switching, encrypted draft
-  recovery, offline device renaming, sync settings and invalid credentials.
+  recovery, offline device renaming, sync settings, image conversion,
+  profile and appearance persistence and invalid credentials.
   The binding test uses its own temporary directory under app-private storage.
 - Follow the [APK build and install steps](../architecture/android-client-design.md#build-the-rust-library-into-the-apk)
   for UI and network checks. Preserve the signed candidate and record build
@@ -105,6 +108,9 @@ test identities. Run both native hosts against the same account rules.
 | Cancel, lock or kill the joining app during enrollment. Interrupt immediately before and after profile publication. | An abandoned attempt cannot publish into a later session. Reopen either a complete verified profile or the original state. Never create a second account on retry. |
 | Link with history off and a second factor enabled. Change the shared credentials on the source and let access sync complete. | Enforce the current credentials and policy on both hosts. Old credentials fail after adoption. History stays off. Saved-login consent and storage keys remain local. |
 | Change each [sync category](../architecture/android-client-design.md#what-follows-the-account) independently. Reconnect after a change during a page read. | Respect both devices' selections. Keep explicit opt-outs after restart. Resume missed eligible pages without overwriting profile, remarks or theme with blank defaults. |
+| Edit nickname, multiline bio and photo offline. Change the signed record on the other device with an editor still open. Test both orderings and reopen after a save. | Save all fields together. Show a reload action on conflict. Preserve the winning revision, login and private device label. Check public propagation to a separate contact. |
+| Pick a rotated photo, a file over 8 MiB and a damaged image. Cancel, lock, change accounts and kill the app during selection. | Only accept the same device, account and revision. Check orientation, 256-pixel output, the 48 KiB publication limit and absence of source metadata. Preserve the previous photo on failure. |
+| Change language and theme offline with appearance disabled. Enable it, restart, select Follow system and try a desktop-only pack. Switch users and check locked screens. | No blank publication or overwritten desktop theme. A newer supported edit arrives once. OS language, other users and sign-in stay independent. An unreadable preference snapshot leaves chat available. |
 | Switch local users with an open chat and a pending invite. Separately, [change the account of one local user](../architecture/android-client-design.md#change-the-account-of-one-local-user). Try a duplicate name, a duplicate account and an incompatible security policy. | Clear stale UI, callbacks and notifications. Confirm both account IDs and the source device. A conflict preserves both users and their data. Success retains the same local user, device ID and five choices. |
 | Interrupt a device account change on each side of the keystore write. Repeat with a password-only profile and a target requiring a second factor. | Recover the binding selected by the durable keystore. Require the new credentials and factor after replacement. No old-account draft or send can enter the new session. |
 | Edit one draft concurrently. Send on the phone and edit on the desktop before acceptance. | Preserve both edits or report a conflict. Never clear a later revision or let the sibling submit an imported draft automatically. |

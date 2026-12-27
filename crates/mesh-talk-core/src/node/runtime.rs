@@ -312,6 +312,24 @@ fn pending_profile_retry_deadline(
         .min()
 }
 
+impl Node {
+    /// Run one roster-bounded publisher for this participant. The host
+    /// registers the returned task with its participant for retirement.
+    pub fn spawn_profile_publisher(
+        self: &Arc<Self>,
+        names: Arc<Mutex<NameDirectory>>,
+    ) -> JoinHandle<()> {
+        tokio::spawn(
+            crate::storage::work_summary::DbOwner::Profile.scope(run_profile_publisher(
+                Arc::clone(self),
+                Arc::clone(&self.roster),
+                names,
+                Duration::from_secs(PROFILE_PUBLICATION_REPAIR_SECS),
+            )),
+        )
+    }
+}
+
 async fn run_profile_publisher(
     node: Arc<Node>,
     roster: Arc<Mutex<Roster>>,
@@ -1199,21 +1217,7 @@ impl NodeRuntime {
                     }));
                 }
             }
-            // Publish to new peers and retry failed or outdated profile publications.
-            // Bounded by the live roster; no-op when neither public profile exists.
-            {
-                let node = Arc::clone(&node);
-                let roster = Arc::clone(&roster);
-                let names = Arc::clone(&names);
-                tasks.push(tokio::spawn(
-                    crate::storage::work_summary::DbOwner::Profile.scope(run_profile_publisher(
-                        node,
-                        roster,
-                        names,
-                        Duration::from_secs(PROFILE_PUBLICATION_REPAIR_SECS),
-                    )),
-                ));
-            }
+            tasks.push(node.spawn_profile_publisher(Arc::clone(&names)));
 
             for task in tasks {
                 participant.register_host_task(task);

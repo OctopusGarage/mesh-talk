@@ -167,12 +167,19 @@ internal fun Welcome(
 @Composable
 internal fun Home(
     ui: PhoneState, phone: PhoneModel, theme: AppTheme,
-    chooseTheme: (AppTheme) -> Unit, nearby: () -> Unit,
+    nearby: () -> Unit,
 ) {
     val me = ui.me ?: return
     val colors = LocalMeshColors.current
     var showNearby by rememberSaveable { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
+    var language by remember { mutableStateOf(false) }
+    if (language) {
+        LanguageDialog(ui.appearance?.language, { language = false }) { tag ->
+            language = false
+            phone.chooseAppearance(uniffi.mesh_talk_mobile.AppearanceField.LANGUAGE, tag)
+        }
+    }
     val listState = rememberLazyListState()
     val people = ui.people.filter { if (showNearby) it.nearby else it.hasHistory || it.hasDraft || it.accountId == me.accountId }
     Row(
@@ -193,20 +200,29 @@ internal fun Home(
                     menu = false
                     phone.lock()
                 })
+                DropdownMenuItem(text = { Text(stringResource(R.string.my_profile)) }, onClick = {
+                    menu = false
+                    phone.profile.open()
+                })
                 DropdownMenuItem(text = { Text(stringResource(R.string.linked_devices)) }, onClick = {
                     menu = false
                     phone.linking.showDevices()
                 })
                 HorizontalDivider()
                 Text(stringResource(R.string.appearance), modifier = Modifier.padding(16.dp), fontWeight = FontWeight.SemiBold)
+                DropdownMenuItem(text = { Text(stringResource(R.string.language)) },
+                    enabled = !ui.changingAppearance, onClick = {
+                        language = true
+                        menu = false
+                    })
                 AppTheme.entries.forEach { option ->
                     DropdownMenuItem(text = { Text(stringResource(when (option) {
                         AppTheme.System -> R.string.system
                         AppTheme.Light -> R.string.light
                         AppTheme.Dark -> R.string.dark
                         AppTheme.OLED -> R.string.oled
-                    })) }, onClick = {
-                        chooseTheme(option)
+                    })) }, enabled = !ui.changingAppearance, onClick = {
+                        phone.chooseAppearance(uniffi.mesh_talk_mobile.AppearanceField.THEME, option.value)
                         menu = false
                     }, trailingIcon = { if (option == theme) Icon(Icons.Default.Check, null) })
                 }

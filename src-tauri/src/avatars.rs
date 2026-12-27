@@ -4,7 +4,7 @@ use crate::{
     chat_commands::NodeState, commands::CommandError, config_store,
     runtime_admission::RuntimeAdmission, state::AppState,
 };
-use base64::Engine;
+use mesh_talk_app::valid_avatar_url as valid_url;
 use mesh_talk_core::node::{
     AccountDocumentDomain, AccountDocumentKey, DocumentConversation, Node, NodeRuntime,
 };
@@ -55,24 +55,6 @@ fn target(id: &str) -> Result<DocumentConversation, CommandError> {
 fn id(target: &DocumentConversation) -> &str {
     match target {
         DocumentConversation::Account(id) | DocumentConversation::Channel(id) => id,
-    }
-}
-fn valid_url(url: &str) -> bool {
-    if url.len() > 1024 * 1024 {
-        return false;
-    }
-    let Some((mime, encoded)) = url.split_once(";base64,") else {
-        return false;
-    };
-    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(encoded) else {
-        return false;
-    };
-    match mime {
-        "data:image/png" => bytes.starts_with(&[137, 80, 78, 71, 13, 10, 26, 10]),
-        "data:image/jpeg" => bytes.starts_with(&[255, 216, 255]),
-        "data:image/gif" => bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a"),
-        "data:image/webp" => bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"),
-        _ => false,
     }
 }
 fn check(runtime: &NodeRuntime, expected: &str) -> Result<(), CommandError> {

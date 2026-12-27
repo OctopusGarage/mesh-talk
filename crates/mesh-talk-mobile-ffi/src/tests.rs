@@ -1,3 +1,5 @@
+mod appearance;
+mod edit_profile;
 mod linking;
 mod switching;
 use super::*;
@@ -234,7 +236,7 @@ fn wait_for(mut check: impl FnMut() -> bool) {
     while !check() {
         assert!(
             std::time::Instant::now() < end,
-            "timed out waiting for a direct message"
+            "timed out waiting for the participant to converge"
         );
         std::thread::sleep(std::time::Duration::from_millis(25));
     }

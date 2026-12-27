@@ -1,5 +1,8 @@
 //! Shared native sign-in and enrollment. Hosts retain session authority,
 //! storage layout, cancellation and the atomic publication of a verified stage.
+mod profile;
+pub use profile::{portable_appearance, valid_avatar_url};
+
 use mesh_talk_core::{
     identity::{account_security::AccountSecurityPolicy, manager::IdentityManager},
     node::{

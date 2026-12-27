@@ -6,13 +6,17 @@
       "paths": ["crates/mesh-talk-app/"],
       "rust": [
         { "package": "mesh-talk-app", "filters": ["tests::"] },
-        { "package": "mesh-talk", "filters": ["device_enrollment::tests::", "shared_account_login::tests::"] },
-        { "package": "mesh-talk-mobile-ffi", "filters": ["tests::linking::"] }
+        { "package": "mesh-talk", "filters": ["device_enrollment::tests::", "shared_account_login::tests::", "settings::appearance::tests::", "avatars::tests::"] },
+        { "package": "mesh-talk-mobile-ffi", "filters": ["tests::linking::", "tests::appearance::", "tests::edit_profile::"] }
       ],
       "capability": {
-        "summary": "Link native devices to one account with distinct local storage and device identities.",
+        "summary": "Share native account enrollment and portable profile formats while keeping storage and device identities separate.",
         "guide": "docs/architecture/android-client-design.md",
         "invariants": [
+          {
+            "name": "Both native hosts recognize the same portable choices and inline photo formats without publishing a device default.",
+            "reference": "docs/architecture/android-client-design.md#edit-a-profile-and-choose-appearance"
+          },
           {
             "name": "Verify the credential envelope, account and profile in private staging before either host publishes the device.",
             "reference": "docs/architecture/android-client-design.md#preserve-existing-android-profiles"

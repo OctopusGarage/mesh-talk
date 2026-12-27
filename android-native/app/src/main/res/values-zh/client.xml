@@ -85,4 +85,23 @@
     <string name="error_draft">无法保存草稿。</string>
     <string name="error_retry_send">无法确认这条消息是否发出，请点按发送重试。</string>
     <string name="error_finish">未能完成保存，请解锁后检查草稿。</string>
+    <string name="my_profile">个人资料</string>
+    <string name="profile_photo">头像</string>
+    <string name="choose_photo">选择照片</string>
+    <string name="remove_photo">移除头像</string>
+    <string name="profile_bio">个人简介</string>
+    <string name="profile_bytes">%1$d / 2048 字节</string>
+    <string name="photo_error">无法读取照片。请选择不超过 8 MB 的图片。</string>
+    <string name="photo_privacy">选择照片时应用可能会锁定。重新登录后可预览方形裁剪效果，再决定是否保存。</string>
+    <string name="photo_save_first">选择其他照片前，请先保存或放弃当前修改。</string>
+    <string name="profile_public">网络中的其他人可以看到你的昵称、头像和简介。</string>
+    <string name="profile_conflict">另一台设备更新了资料。请重新加载最新版本。</string>
+    <string name="profile_error">无法确认资料是否已保存，请重新加载后检查。</string>
+    <string name="profile_invalid">请检查昵称、简介长度和头像大小。</string>
+    <string name="profile_reload">重新加载已保存的资料</string>
+    <string name="discard_profile">放弃资料修改？</string>
+    <string name="discard">放弃修改</string>
+    <string name="language">语言</string>
+    <string name="language_privacy">“跟随系统”只对本机生效。其他选择按外观同步设置处理。</string>
+    <string name="error_appearance">无法读取或保存外观设置。</string>
 </resources>

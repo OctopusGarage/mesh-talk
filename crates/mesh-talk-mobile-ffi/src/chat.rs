@@ -105,15 +105,12 @@ impl State {
                 let Some(id) = peer.account_id.filter(|id| id != &own && !peer.post_office) else {
                     continue;
                 };
-                // Remember verified names separately from current presence.
-                // Core deduplicates device observations across roster wakes.
-                self.names
-                    .record_peer_name(&peer.public.user_id(), Some(&id), &peer.name)
-                    .map_err(unavailable)?;
+                // The participant publisher records verified discovery names.
+                // The current announcement is usable before its first wake.
                 by_account.insert(
                     id.clone(),
                     Person {
-                        name: self.names.name_for_account(&id).unwrap_or(peer.name),
+                        name: peer.name,
                         account_id: id,
                         nearby: true,
                         has_draft: false,
@@ -127,7 +124,7 @@ impl State {
                 .node
                 .account_display_name(&id)
                 .map_err(unavailable)?
-                .or_else(|| self.names.name_for_account(&id))
+                .or_else(|| self.names.lock().ok()?.name_for_account(&id))
                 .unwrap_or_else(|| id[..8].to_string());
             Ok::<_, MobileError>(Person {
                 account_id: id,

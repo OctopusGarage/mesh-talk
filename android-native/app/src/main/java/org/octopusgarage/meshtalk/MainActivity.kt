@@ -9,12 +9,12 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -27,6 +27,15 @@ private const val LAN = "android.permission.ACCESS_LOCAL_NETWORK"
 
 class MainActivity : ComponentActivity() {
     private val phone by viewModels<PhoneModel>()
+    private val picker = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) {
+        phone.profile.receive(it)
+    }
+
+    private fun choosePhoto() {
+        phone.profile.pick {
+            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        }
+    }
     private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         if (it) phone.startDiscovery() else phone.permissionDenied()
     }
@@ -56,57 +65,62 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val state by phone.state.collectAsStateWithLifecycle()
-            var theme by rememberSaveable { mutableStateOf(AppTheme.System) }
-            val light = theme == AppTheme.Light || (theme == AppTheme.System && !isSystemInDarkTheme())
-            val colors = when {
-                light -> LightColors
-                theme == AppTheme.OLED -> OledColors
-                else -> DarkColors
-            }
-            SideEffect {
-                WindowCompat.getInsetsController(window, window.decorView).apply {
-                    isAppearanceLightStatusBars = light
-                    isAppearanceLightNavigationBars = light
+            AccountLanguage(state.appearance?.language) {
+                val theme = AppTheme.from(state.appearance?.theme)
+                val light = theme == AppTheme.Light || (theme == AppTheme.System && !isSystemInDarkTheme())
+                val colors = when {
+                    light -> LightColors
+                    theme == AppTheme.OLED -> OledColors
+                    else -> DarkColors
                 }
-            }
-            val scheme = if (light) lightColorScheme() else darkColorScheme()
-            MaterialTheme(colorScheme = scheme.copy(
-                primary = colors.primary, onPrimary = colors.primary_foreground,
-                background = colors.conversation_surface, onBackground = colors.foreground,
-                surface = colors.card, onSurface = colors.foreground,
-                surfaceVariant = colors.muted, onSurfaceVariant = colors.muted_foreground,
-                outline = colors.border, outlineVariant = colors.border, error = colors.destructive,
-                primaryContainer = colors.bubble_own, onPrimaryContainer = colors.bubble_own_foreground,
-                surfaceContainer = colors.card,
-            )) {
-                CompositionLocalProvider(LocalMeshColors provides colors) {
-                    Surface(modifier = Modifier.fillMaxSize(), color = colors.conversation_surface) {
-                        Column(Modifier.safeDrawingPadding().imePadding()) {
-                            state.problem?.let { problem ->
-                                TextButton(onClick = phone::dismissProblem, modifier = Modifier.fillMaxWidth()) {
-                                    Text(stringResource(problem), color = colors.destructive, modifier = Modifier.padding(horizontal = 8.dp))
+                SideEffect {
+                    WindowCompat.getInsetsController(window, window.decorView).apply {
+                        isAppearanceLightStatusBars = light
+                        isAppearanceLightNavigationBars = light
+                    }
+                }
+                val scheme = if (light) lightColorScheme() else darkColorScheme()
+                MaterialTheme(colorScheme = scheme.copy(
+                    primary = colors.primary, onPrimary = colors.primary_foreground,
+                    background = colors.conversation_surface, onBackground = colors.foreground,
+                    surface = colors.card, onSurface = colors.foreground,
+                    surfaceVariant = colors.muted, onSurfaceVariant = colors.muted_foreground,
+                    outline = colors.border, outlineVariant = colors.border, error = colors.destructive,
+                    primaryContainer = colors.bubble_own, onPrimaryContainer = colors.bubble_own_foreground,
+                    surfaceContainer = colors.card,
+                )) {
+                    CompositionLocalProvider(LocalMeshColors provides colors) {
+                        Surface(modifier = Modifier.fillMaxSize(), color = colors.conversation_surface) {
+                            Column(Modifier.safeDrawingPadding().imePadding()) {
+                                state.problem?.let { problem ->
+                                    TextButton(onClick = phone::dismissProblem, modifier = Modifier.fillMaxWidth()) {
+                                        Text(stringResource(problem), color = colors.destructive, modifier = Modifier.padding(horizontal = 8.dp))
+                                    }
                                 }
-                            }
-                            BackHandler(enabled = state.peer != null, onBack = phone::back)
-                            val join = phone.linking.joinView
-                            val switching = phone.switching.view
-                            val devices = phone.linking.devicesView
-                            val identity = state.me
-                            if (join != null) {
-                                JoinAccount(join, phone.linking, ::scanForDevices)
-                            } else if (identity == null) {
-                                key(state.lockGeneration, state.entry?.form) {
-                                    Welcome(state, phone::unlock, ::scanForDevices, phone::selectForm, phone::retryAccounts)
-                                }
-                            } else if (switching != null) {
-                                SwitchDevice(identity, switching, phone.switching)
-                            } else if (devices != null) {
-                                LinkedDevices(state, devices, phone.linking, phone.switching, ::enableNearby)
-                            } else {
-                                val screens = rememberSaveableStateHolder()
-                                if (state.peer != null) Conversation(state, phone)
-                                else screens.SaveableStateProvider(identity.deviceId) {
-                                    Home(state, phone, theme, { theme = it }, ::enableNearby)
+                                BackHandler(enabled = state.peer != null, onBack = phone::back)
+                                val join = phone.linking.joinView
+                                val switching = phone.switching.view
+                                val devices = phone.linking.devicesView
+                                val profile = phone.profile.view
+                                val identity = state.me
+                                if (join != null) {
+                                    JoinAccount(join, phone.linking, ::scanForDevices)
+                                } else if (identity == null) {
+                                    key(state.lockGeneration, state.entry?.form) {
+                                        Welcome(state, phone::unlock, ::scanForDevices, phone::selectForm, phone::retryAccounts)
+                                    }
+                                } else if (switching != null) {
+                                    SwitchDevice(identity, switching, phone.switching)
+                                } else if (devices != null) {
+                                    LinkedDevices(state, devices, phone.linking, phone.switching, ::enableNearby)
+                                } else if (profile != null) {
+                                    EditProfile(profile, phone.profile, ::choosePhoto)
+                                } else {
+                                    val screens = rememberSaveableStateHolder()
+                                    if (state.peer != null) Conversation(state, phone)
+                                    else screens.SaveableStateProvider(identity.deviceId) {
+                                        Home(state, phone, theme, ::enableNearby)
+                                    }
                                 }
                             }
                         }
@@ -132,8 +146,6 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 }
-
-internal enum class AppTheme { System, Light, Dark, OLED }
 
 internal data class MeshColors(
     val conversation_surface: Color, val foreground: Color, val card: Color,

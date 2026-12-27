@@ -5,6 +5,11 @@ use crate::discovery::roster::PeerRecord;
 use crate::eventlog::LogError;
 use crate::node::profile::ProfilePayload;
 
+enum AvatarUpdate {
+    Preserve,
+    Replace(Option<Vec<u8>>),
+}
+
 impl Node {
     /// Presentation-only identity lookup, including retained verified routes.
     /// Never use a display name as authentication or delivery authority.
@@ -177,7 +182,7 @@ impl Node {
                 .trust_card(&self.account_id())?
                 .map(|c| c.bio)
                 .unwrap_or_default();
-            self.save_profile_local(&mut store, display_name, bio)?;
+            self.save_profile_local(&mut store, display_name, bio, AvatarUpdate::Preserve)?;
         }
         if !store.set_status(&self.account, value, super::node::now_millis())? {
             return Err(NodeError::InvalidInput("Status capacity exceeded".into()));
@@ -227,6 +232,40 @@ impl Node {
         // Successful repair still owes consumers a coalesced invalidation.
         Ok(applied || pending.is_some())
     }
+    /// Commit text and photo as one signed revision. The version is the
+    /// exact profile the editor read, including the tie-breaker when two
+    /// devices wrote the same millisecond. None means another edit won.
+    /// The participant publisher owns propagation and retry after commit.
+    pub fn replace_own_profile_if_current(
+        &self,
+        expected: Option<&[u8; 64]>,
+        display_name: String,
+        bio: String,
+        avatar: Option<Vec<u8>>,
+    ) -> Result<Option<AccountProfile>, NodeError> {
+        if crate::identity::user::User::validate_display_name(&display_name).as_deref()
+            != Some(display_name.as_str())
+        {
+            return Err(NodeError::InvalidInput("invalid display name".into()));
+        }
+        let mut store = self.profiles.lock().expect("profiles mutex not poisoned");
+        let current = store.get(&self.account_id())?;
+        if current.as_ref().map(|value| &value.signature) != expected {
+            return Ok(None);
+        }
+        if current.as_ref().and_then(|value| value.avatar.as_ref()) != avatar.as_ref()
+            && avatar
+                .as_ref()
+                .is_some_and(|bytes| bytes.len() > super::MAX_PUBLISHED_AVATAR_BYTES)
+        {
+            return Err(NodeError::InvalidInput(
+                "avatar exceeds publication limit".into(),
+            ));
+        }
+        self.save_profile_local(&mut store, display_name, bio, AvatarUpdate::Replace(avatar))
+            .map(Some)
+    }
+
     /// Called under the publication lock. The profile is the durable intent;
     /// projection failures are repairable on retry/reopen before fanout resumes.
     fn save_profile_local(
@@ -234,6 +273,7 @@ impl Node {
         store: &mut IndexedAccountProfileStore,
         display_name: String,
         bio: String,
+        photo: AvatarUpdate,
     ) -> Result<AccountProfile, NodeError> {
         if display_name.trim().is_empty()
             || display_name.len() > 256
@@ -247,7 +287,10 @@ impl Node {
         if let Some(profile) = &old {
             self.project_account_profile(store, profile)?;
         }
-        let avatar = self.account_profiles.avatar(&self.account_id())?;
+        let avatar = match photo {
+            AvatarUpdate::Preserve => self.account_profiles.avatar(&self.account_id())?,
+            AvatarUpdate::Replace(avatar) => avatar,
+        };
         if let Some(profile) = &old
             && profile.display_name == display_name
             && profile.bio == bio
@@ -289,7 +332,12 @@ impl Node {
             .map(|profile| profile.bio)
             .or(self.trust_card(&self.account_id())?.map(|card| card.bio))
             .unwrap_or_default();
-        self.save_profile_local(&mut store, display_name.to_string(), bio)?;
+        self.save_profile_local(
+            &mut store,
+            display_name.to_string(),
+            bio,
+            AvatarUpdate::Preserve,
+        )?;
         Ok(())
     }
 
@@ -361,7 +409,7 @@ impl Node {
                 .ok_or_else(|| {
                     NodeError::InvalidInput("account profile is not initialized".into())
                 })?;
-            let profile = self.save_profile_local(&mut store, name, bio)?;
+            let profile = self.save_profile_local(&mut store, name, bio, AvatarUpdate::Preserve)?;
             drop(store);
             for peer in self.profile_fanout_targets() {
                 if let Some(conversation) = self.prepare_account_profile_delivery(&peer, &profile) {

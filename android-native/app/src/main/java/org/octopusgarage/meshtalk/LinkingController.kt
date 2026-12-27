@@ -194,6 +194,7 @@ internal class LinkingController(
                 }
                 if (owner === session() && devicesView === saving) {
                     devicesView = saving.copy(saving = false, overview = updated)
+                    refresh(owner)
                 }
             } catch (error: Exception) {
                 if (error is CancellationException) throw error

@@ -5,6 +5,7 @@ import java.nio.file.Files
 import java.util.UUID
 import org.junit.Assert.*
 import org.junit.Test
+import uniffi.mesh_talk_mobile.AppearanceField
 import uniffi.mesh_talk_mobile.MobileEnrollment
 import uniffi.mesh_talk_mobile.MobileException
 import uniffi.mesh_talk_mobile.MobileSession
@@ -12,6 +13,48 @@ import uniffi.mesh_talk_mobile.SyncOption
 import uniffi.mesh_talk_mobile.localProfiles
 
 class NativeProfileTest {
+    @Test fun privateAppearanceAndProfileSurviveLockWithNoNetwork() {
+        val base = InstrumentationRegistry.getInstrumentation().targetContext.noBackupFilesDir
+        val root = Files.createTempDirectory(base.toPath(), "edits-").toFile()
+        val password = UUID.randomUUID().toString()
+        try {
+            val saved = MobileSession.register(root.absolutePath, "alice", password, "Alice").use { phone ->
+                val current = phone.myProfile()
+                val image = android.graphics.Bitmap.createBitmap(320, 400, android.graphics.Bitmap.Config.ARGB_8888)
+                image.eraseColor(android.graphics.Color.CYAN)
+                val photo = java.io.ByteArrayOutputStream().use { stream ->
+                    check(image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, stream))
+                    image.recycle()
+                    AvatarImage.encode(stream.toByteArray())
+                }
+                assertTrue(photo.startsWith("data:image/jpeg;base64,"))
+                assertTrue(photo.length <= 48 * 1024)
+                checkNotNull(AvatarImage.decode(photo)).also { bitmap ->
+                    assertEquals(bitmap.width, bitmap.height)
+                    assertTrue(bitmap.width in 1..256)
+                    bitmap.recycle()
+                }
+                assertNull(AvatarImage.decode("data:image/svg+xml;base64,PHN2Zz4="))
+                val edited = phone.saveMyProfile(current.copy(displayName = "  小雨  ", bio = "Hello", avatar = photo))
+                assertEquals("小雨", phone.identity().displayName)
+                assertThrows(MobileException.Conflict::class.java) { phone.saveMyProfile(current) }
+                phone.setAppearance(current.accountId, AppearanceField.THEME, "oled")
+                phone.setAppearance(current.accountId, AppearanceField.LANGUAGE, "zh-Hans")
+                phone.lock()
+                edited
+            }
+            MobileSession.signIn(root.absolutePath, "alice", password, null).use { phone ->
+                assertEquals(saved, phone.myProfile())
+                assertEquals("oled", phone.appearance().theme)
+                assertEquals("zh-Hans", phone.appearance().language)
+                assertNull(phone.saveMyProfile(saved.copy(avatar = null)).avatar)
+                phone.lock()
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun changingSyncAndDeviceNameOfflineSurvivesReopen() {
         val base = InstrumentationRegistry.getInstrumentation().targetContext.noBackupFilesDir
         val root = Files.createTempDirectory(base.toPath(), "sync-").toFile()
