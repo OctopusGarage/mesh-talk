@@ -587,6 +587,14 @@ impl AccountDocumentStore {
     pub(super) fn meta(&self, key: &AccountDocumentKey) -> Option<AccountDocumentMeta> {
         self.current.get(key).cloned()
     }
+    /// Recheck a local publication under the store lock. The caller must have
+    /// read or committed its bytes in this turn. Metadata alone cannot prove them.
+    pub(super) fn inventory_still_current(&self, meta: &AccountDocumentMeta) -> bool {
+        matches!(meta.key, AccountDocumentKey::GroupInventory { .. })
+            && !meta.tombstone
+            && self.current.get(&meta.key) == Some(meta)
+            && !self.incomplete.contains(&meta.key)
+    }
     // Grant payloads are certified at merge. Listing needs only current signed
     // heads, including phones enrolled on another desktop.
     pub(in crate::node) fn granted_phone_ids(&self) -> Vec<String> {

@@ -1671,6 +1671,11 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    and repairs a missing or unreadable payload. A group access publication
    reads its unchanged local control document once per turn. Keep the signed
    revision floor if its body is missing or corrupt, and recheck on retry.
+   With optional history enabled and no sibling sources, an unchanged
+   directory publication reads one local inventory body and one activity
+   body. A wide directory without its local receipt still needs the merge.
+   Exercise `local_inventory_reads_once_with_activity_and_reopens_replaced_heads`
+   and `group_inventory_restored_exact_wide_head_recovers_its_local_receipt`.
    For sticker proofs,
    compare the indexed chunk count with the manifest before opening chunk bodies.
    At startup, after file changes and on five-minute recovery, group file

@@ -1439,6 +1439,11 @@ hydration. Computing that gate must not repeatedly materialize unchanged metadat
 Use the admitted descriptive header when a projection needs just one field.
 The group inventory publication regression counts profile body reads while
 checking the actual member name and lock boundary.
+Within a publication, count body reads across the initial check, merge and
+dependent projections. Reuse the check only for the exact complete head
+under the owner lock. Preserve repair of missing side records and test
+replacement between steps, as in the
+[group activity tests](../crates/mesh-talk-core/src/node/account_documents/group_activity.rs).
 Keep a bounded canonical digest at the existing content owner, invalidate it with
 all successful semantic mutations, and preserve separate live-authority and route
 observations. The [roster](../crates/mesh-talk-core/src/discovery/roster.rs),

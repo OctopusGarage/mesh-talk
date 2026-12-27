@@ -87,6 +87,14 @@ and one worker per partition. Firefox uses two workers in its Linux job after
 serial execution reached only 110 of 111 cases. Keep zero retries, the original
 job deadlines and complete coverage and report collection.
 
+## Share a verified group directory only within its publication
+
+The [directory publisher](../crates/mesh-talk-core/src/node/account_documents/inventory.rs)
+already reads the local body to preserve its signed floor. Reuse that check
+for an identical publication and its activity summary while the exact
+complete head remains current. A later pass must reopen the body to detect
+damage. Keep [repair and read limits](performance-requirements.md) with the owner.
+
 ## Bound local admission retries for mandatory group inventory
 
 Two consecutive authentication reservations could push the first inventory

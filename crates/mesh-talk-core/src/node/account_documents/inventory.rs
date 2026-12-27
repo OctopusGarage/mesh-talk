@@ -1182,13 +1182,15 @@ impl Node {
                     .iter()
                     .any(|member| member.public == binding.public)
             });
+            let complete_frontier = directory.complete_frontier;
             reference.sign_directory(&self.identity);
             let payload = serde_json::to_vec(&reference).expect("directory serializes");
+            let hash = content_hash(&payload);
             // Missing local blobs can heal the exact signed body, but cannot
             // discard a later unreadable source floor using a guessed snapshot.
             if previous
                 .as_ref()
-                .is_some_and(|meta| old.is_none() && meta.content_hash != content_hash(&payload))
+                .is_some_and(|meta| old.is_none() && meta.content_hash != hash)
             {
                 return Err(LogError::CorruptFile(
                     "unreadable group inventory source floor".into(),
@@ -1197,40 +1199,56 @@ impl Node {
             }
             let log = self.log.lock().expect("log mutex");
             view.check(log.repository()?)?;
+            // The first get verified the encrypted body and its exact hash.
+            // A restored wide head may still need its private frontier receipt.
+            if let Some(meta) = previous.as_ref().filter(|meta| {
+                old.is_some()
+                    && meta.content_hash == hash
+                    && (complete_frontier || receipt.is_some())
+            }) {
+                let current = self
+                    .account_documents
+                    .lock()
+                    .expect("documents mutex")
+                    .inventory_still_current(meta);
+                if current {
+                    drop(log);
+                    self.try_publish_group_activity_for(*id, Some(meta))?;
+                    continue;
+                }
+            }
             log.sync()?;
-            let changed = {
+            let (changed, published) = {
                 let mut store = self.account_documents.lock().expect("documents mutex");
                 if store.meta(&key) != previous {
                     return Err(LogError::StaleCursor.into());
                 }
-                let meta = if let Some(old) = previous
-                    .as_ref()
-                    .filter(|old| old.content_hash == content_hash(&payload))
-                {
-                    old.clone()
-                } else {
-                    let revision = previous
-                        .map_or(0, |meta| meta.revision)
-                        .saturating_add(1)
-                        .max(super::super::node::now_millis());
-                    AccountDocumentMeta::new(
-                        &self.account,
-                        own.clone(),
-                        key,
-                        revision,
-                        &payload,
-                        false,
-                    )
-                };
-                store.merge_local_group_inventory(meta, &payload, view.frontier)
+                let meta =
+                    if let Some(old) = previous.as_ref().filter(|old| old.content_hash == hash) {
+                        old.clone()
+                    } else {
+                        let revision = previous
+                            .map_or(0, |meta| meta.revision)
+                            .saturating_add(1)
+                            .max(super::super::node::now_millis());
+                        AccountDocumentMeta::new(
+                            &self.account,
+                            own.clone(),
+                            key,
+                            revision,
+                            &payload,
+                            false,
+                        )
+                    };
+                let changed =
+                    store.merge_local_group_inventory(meta.clone(), &payload, view.frontier)?;
+                (changed, meta)
             };
             drop(log);
-            match changed {
-                Ok(true) => self.documents_changed(),
-                Ok(false) => {}
-                Err(error) => return Err(error.into()),
+            if changed {
+                self.documents_changed();
             }
-            self.try_publish_group_activity_for(*id)?;
+            self.try_publish_group_activity_for(*id, Some(&published))?;
         }
         Ok(())
     }

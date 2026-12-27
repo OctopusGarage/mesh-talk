@@ -1096,6 +1096,7 @@
     {
       "id": "core-account-group-inventory",
       "paths": [
+        "crates/mesh-talk-core/src/node/account_documents/group_activity.rs",
         "crates/mesh-talk-core/src/node/account_documents/sync.rs",
         "crates/mesh-talk-core/src/node/account_documents/inventory.rs",
         "crates/mesh-talk-core/src/node/channel_account_maintenance.rs",
@@ -1158,7 +1159,7 @@
             "reference": "docs/network-design-reference.md#d-group-creation-distribution-and-member-recovery"
           },
           {
-            "name": "Inventory snapshots release channel state before profile lookup, and profile publication releases its store before delivery preparation. Repeated preparation reuses the matching signed avatar without relaxing retained event or parent checks.",
+            "name": "An unchanged local directory publication with history reads its inventory and activity bodies once each. Replacement reopens the current source and missing bodies or frontier receipts remain repairable. Inventory snapshots release channel state before profile lookup, and profile publication releases its store before delivery preparation. Repeated preparation reuses the matching signed avatar without relaxing retained event or parent checks.",
             "reference": "docs/architecture/module-boundaries.md#account-profiles-and-private-trust"
           },
           {
