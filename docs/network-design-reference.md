@@ -4771,6 +4771,16 @@ Actual expiry/quality deadlines and pending boot/group-control recovery are
 independent of these fallback intervals. Available receipt pages continue in
 bounded batches rather than waiting for another fallback tick.
 
+Linked contacts and appearance check the device policy before fetching account
+preferences. Hold outgoing edits while the check is unresolved or fails. A
+joining device captures its local contacts once so pre-existing choices do not
+become edits. While paused, keep that baseline and compare it with the latest
+committed choices on resumption. Acknowledge equal values without rewriting
+them. Favorites and hidden contacts advance their baselines independently
+after each native commit. Explicit source preparation before pairing remains
+separate. Native settings still recover local runtime state while appearance
+sync is paused.
+
 The desktop advertises push support through its owner identity snapshot. Supported
 clients refresh roster, delivery, file availability and sibling preferences on
 invalidations, with bounded fallback sweeps. Presence evidence still ages locally;

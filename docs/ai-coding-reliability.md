@@ -3226,6 +3226,11 @@ from the first through the terminal page. A resumed suffix alone cannot
 establish coverage. Test mixed revisions, incomplete markers, failed pages
 and consent changes as in the
 [linked receipt tests](../frontend/src/lib/linkedReadReceipts.test.ts).
+Track local publication separately. Test an unchanged ledger, a replaced
+snapshot with a missed notification and a failed write against the same
+snapshot. When one import spans independent stores, inject failure in the
+second store after the first commits. The [contact tests](../frontend/src/lib/linkedContacts.test.ts)
+verify that retrying the import cannot echo the successful batch as a local edit.
 
 Validate at the owning trust boundary before allocation and side effects, using
 existing frame, file, count, depth and byte limits. Preserve exact account/device

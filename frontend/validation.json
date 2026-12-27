@@ -2016,7 +2016,7 @@
             "reference": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization"
           },
           {
-            "name": "Renderer recovery, native read watchdogs, chat and contact expiry, and trailing contact refresh share one timer. Visible-only recovery parks when hidden. Cancellation retires individual callbacks while native read capacity remains held through settlement.",
+            "name": "Renderer recovery, native read watchdogs, chat and contact expiry, and trailing contact refresh share one timer. Hidden views park presentation work and preserve durable deadlines. Cancellation retires individual callbacks while native read capacity remains held through settlement.",
             "reference": "docs/architecture/scheduled-work.md#choose-an-existing-owner"
           },
           {
@@ -2024,11 +2024,11 @@
             "reference": "docs/network-design-reference.md#push-driven-reconciliation-and-recovery"
           },
           {
-            "name": "Linked read receipt pages and bounded local publication turns apply exact identities together per conversation. Replay cannot echo remote receipts, and successful local writes are applied before a failed write is retried.",
+            "name": "Linked read receipt pages and bounded local publication turns apply exact identities once per conversation. Only a fully drained, unchanged ledger skips enumeration. Successful local writes are applied before a failed write is retried.",
             "reference": "docs/architecture/event-driven-design.md#event-catalog-and-registration"
           },
           {
-            "name": "Preference projection uses the same revision and author ordering as the core; imported complete contact records publish after bounded batch persistence.",
+            "name": "Reconciliation checks current category consent before reading preferences. Contact projection preserves core revision and author order, skips equal values and acknowledges each batch after native commit.",
             "reference": "docs/network-design-reference.md#push-driven-reconciliation-and-recovery"
           },
           {

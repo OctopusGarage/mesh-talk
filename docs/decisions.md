@@ -2326,7 +2326,10 @@ the shared timer. Each business owner retains its clock, visibility, retry, and
 stale-result policy. View-owned list reads apply the same visibility rule to
 scoped events, paged continuations and recovery wakes. A local favorites
 mutation owns its list refresh and identifies its notification to other readers.
-See [scheduled work and recovery](architecture/scheduled-work.md).
+Only delivered activations reset durable deadlines. Linked preferences check
+the current category before reading account records and preserve local edits
+across a pause. See [scheduled work](architecture/scheduled-work.md) and
+[preference recovery](network-design-reference.md#push-driven-reconciliation-and-recovery).
 
 ## Drive and Bridge work wake from their lifecycle owners
 

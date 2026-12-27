@@ -320,9 +320,11 @@ export function startLinkedAppearance(owner: string): () => void {
         await restore();
         if (!current()) return;
       }
-      const [policy, records, settings] = await Promise.all([
+      // A failed policy refresh must not leave the last opt-in in effect.
+      // Native settings still reconcile local runtime state while sync is off.
+      publisher.setEnabled(false);
+      const [policy, settings] = await Promise.all([
         readWithDeadline(() => chat.getDeviceSyncPolicy(owner)),
-        readWithDeadline(() => chat.getAccountPreferences("appearance", owner)),
         readWithDeadline(() => reconcileAccountSettings(owner, accountId!)),
       ]);
       if (!current()) return;
@@ -333,8 +335,12 @@ export function startLinkedAppearance(owner: string): () => void {
         store.setRingtone(asRingtoneId(settings.ringtone));
         store.setPrivacy(privacyFromSettings(settings));
       }
-      publisher.setEnabled(policy.appearance);
       if (policy.appearance) {
+        publisher.setEnabled(true);
+        const records = await readWithDeadline(() =>
+          chat.getAccountPreferences("appearance", owner),
+        );
+        if (!current()) return;
         for (const record of records) {
           if (
             !publisher.shouldApply(

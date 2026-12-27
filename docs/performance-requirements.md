@@ -857,8 +857,17 @@ Linked receipt recovery reads at most eight pages per turn. Keep only the
 current and last completed scan digests for this owner. In the
 [24-page regression](../frontend/src/lib/linkedReadReceipts.test.ts), a
 repeat wake with unchanged content needs one page. Changed or incomplete
-domains still require traversal. This bounds IPC calls on a hit. Measure
-physical reads independently on the installed app.
+domains still require traversal. Local publication retains one fully drained
+ledger identity per session. The same snapshot needs zero entry visits on
+repeat wakes. A replacement or an incomplete write pass remains eligible even
+on a remote digest hit. Each write turn still admits at most 64 marks.
+Measure physical reads independently on the installed app.
+
+After the initial local baseline, [paused contact recovery](../frontend/src/lib/linkedContacts.test.ts)
+checks policy without rereading favorites, hidden contacts or account
+preferences. [Paused appearance recovery](../frontend/src/lib/linkedAppearance.test.ts)
+skips account records and retains the local settings check. On resumption,
+test a changed value, an equal projection and a prior partial commit.
 
 Contact history eligibility uses up to 128 conversation keys per profile
 read. Reuse at most eight statement shapes in the existing connection cache.
