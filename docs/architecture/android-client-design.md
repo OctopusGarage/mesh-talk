@@ -1113,6 +1113,28 @@ read receipts only with history sync enabled. With sync off, remove
 only the local unread entry. No public receipt goes to the sender.
 Measure encrypted rewrite cost and catch-up on a full ledger before release.
 
+### Mute a group on this phone
+
+An active member of a permanent group can change its alert policy from
+the group menu. Store up to 4,096 muted group IDs with this account's
+encrypted, device-local unread snapshot. The choice has no effect on
+the other devices, delivery, the first unread position or read receipts.
+Leave notification permission and the connection opt-in independent.
+
+For each new group arrival, keep a single mention flag with the unread
+ID. Use the [shared native matcher](../../crates/mesh-talk-app/src/mentions.rs)
+with the local display name at reception. A whole-message code block
+never counts. On upgrade, verify the old account, device, epoch and
+bounds. Reopen the staged encrypted replacement before publishing it
+atomically. Preserve the prior cut and all raw counts. Old IDs lack
+mention evidence and never cause a retroactive alert.
+
+Only explicit mentions in muted groups count toward the attention badge
+or a live notification. Keep the raw unread count visible on the muted
+row and inside the chat. Recheck mute state on the existing inbox wake,
+retire suppressed hints, and discard a mention flag with its unread ID.
+No separate content cache, scan of message bodies or timer is needed.
+
 ### Private message notifications
 
 With Nearby connected, open **More → Message notifications** to opt in

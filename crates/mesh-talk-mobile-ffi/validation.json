@@ -13,6 +13,10 @@
         "guide": "docs/architecture/android-client-design.md",
         "invariants": [
           {
+            "name": "Keep mixed-version unread cuts and counts intact. A muted group contributes only explicit mentions to attention on this phone.",
+            "reference": "docs/architecture/android-client-design.md#mute-a-group-on-this-phone"
+          },
+          {
             "name": "Use fresh offline credentials for archive export and verify the external copy. Authenticate a bounded restore before preview and publish only a new, collision-free, reopened profile.",
             "reference": "docs/architecture/android-client-design.md#back-up-and-restore-a-phone"
           },

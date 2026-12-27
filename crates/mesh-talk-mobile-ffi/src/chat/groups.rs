@@ -43,6 +43,8 @@ pub struct GroupInfo {
     pub role: GroupRole,
     pub route: GroupRoute,
     pub unread: u32,
+    pub muted: bool,
+    pub attention: u32,
     pub first_unread: Option<String>,
     pub temporary: Option<TemporaryWindow>,
 }
@@ -155,8 +157,11 @@ impl State {
                 GroupRole::Unknown | GroupRole::Invited => (0, None),
                 _ => self.read_summary(&id),
             };
+            let (muted, attention) = self.group_attention(&id, unread);
             GroupInfo {
                 id,
+                muted,
+                attention,
                 role,
                 route,
                 unread,
@@ -218,6 +223,7 @@ impl MobileSession {
     pub fn groups(&self, after: Option<String>) -> Result<GroupPage> {
         let cursor = after.as_deref().map(channel).transpose()?;
         self.access(|s, _| {
+            s.load_reads()?;
             let mut rows = s.node.list_channels().map_err(unavailable)?;
             rows.sort_unstable_by_key(|row| *row.id.as_bytes());
             let mut items = Vec::new();
@@ -246,6 +252,7 @@ impl MobileSession {
             if s.temporary_window(id)?.is_some_and(|t| t.remaining_ms == 0) {
                 return Err(MobileError::ChatEnded);
             }
+            s.load_reads()?;
             let summary = s
                 .node
                 .list_channels()

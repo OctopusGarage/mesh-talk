@@ -59,10 +59,10 @@ impl State {
         let mut groups = BTreeMap::new();
         alerts.hints.retain_mut(|hint| {
             let chat = &hint.chat;
-            if !self
-                .unread(chat)
-                .is_some_and(|ids| ids.contains_key(&hint.id))
-            {
+            let Some(arrival) = self.unread(chat).and_then(|ids| ids.get(&hint.id)) else {
+                return false;
+            };
+            if self.group_muted(chat) && !arrival.mentioned {
                 return false;
             }
             if hint.fresh {

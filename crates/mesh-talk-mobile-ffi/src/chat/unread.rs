@@ -12,6 +12,14 @@ const MAX_UNREAD: usize = 8192;
 const TURN: usize = 128;
 type Id = [u8; 32];
 type Row = (String, Id);
+mod snapshot;
+use snapshot::{Ledger, MAGIC};
+
+#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(super) struct Arrival {
+    clock: u64,
+    pub(super) mentioned: bool,
+}
 
 #[derive(PartialEq, Eq, Clone, Copy)]
 struct Visibility {
@@ -20,16 +28,6 @@ struct Visibility {
     controls: (u64, [u8; 32]),
     read_receipts: u64,
     shared: bool,
-}
-
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
-struct Ledger {
-    account: String,
-    device: String,
-    through: ReceptionCursor,
-    // The existing canonical keys cannot overlap: 32 lowercase hex digits
-    // for accounts and 64 for groups. No message bodies or secondary cursor.
-    chats: BTreeMap<String, BTreeMap<Id, u64>>,
 }
 
 impl Ledger {
@@ -96,31 +94,7 @@ impl Reads {
             .profile
             .directory
             .join(format!("unread-{account}-{device}.log"));
-        let mut ledger = Ledger {
-            account,
-            device,
-            through: cursor,
-            chats: BTreeMap::new(),
-        };
-        let mut file = None;
-        if path.try_exists().map_err(unavailable)? {
-            let (opened, mut entries) =
-                EncryptedRecordLog::<Ledger>::open(&path, &state.password, b"MTURD1")
-                    .map_err(unavailable)?;
-            if let Some(saved) = entries.pop() {
-                if !entries.is_empty()
-                    || saved.account != ledger.account
-                    || saved.device != ledger.device
-                    || saved.through.epoch != cursor.epoch
-                    || saved.len() > MAX_UNREAD
-                    || saved.chats.keys().any(|chat| target(chat).is_err())
-                {
-                    return Err(MobileError::Unavailable);
-                }
-                ledger = saved;
-            }
-            file = Some(opened);
-        }
+        let (ledger, file) = Ledger::load(&path, &state.password, account, device, cursor)?;
         Ok(Self {
             has_groups: ledger.chats.keys().any(|key| key.len() == 64),
             ledger,
@@ -134,7 +108,7 @@ impl Reads {
     fn commit(&mut self, next: Ledger, password: &str) -> Result<()> {
         if self.file.is_none() {
             self.file = Some(
-                EncryptedRecordLog::open(&self.path, password, b"MTURD1")
+                EncryptedRecordLog::open(&self.path, password, MAGIC)
                     .map_err(unavailable)?
                     .0,
             );
@@ -203,6 +177,7 @@ impl Reads {
         node: &Node,
         password: &str,
         page: &HostReceptionPage,
+        name: &str,
         alerts: Option<&mut MessageAlerts>,
     ) -> Result<bool> {
         let shared = node.device_sync_policy().history;
@@ -210,7 +185,7 @@ impl Reads {
         let mut added = Vec::new();
         let mut next = None;
         for event in &page.receipts {
-            let (chat, id, clock, eligible) = match event {
+            let (chat, id, clock, eligible, group_text) = match event {
                 HostReception::DirectMessage(dm) => {
                     let (Some(chat), Some(id)) = (&dm.from_account, dm.message_id) else {
                         continue;
@@ -223,6 +198,7 @@ impl Reads {
                         id,
                         dm.authored_at,
                         dm.protection.is_none() && dm.text.len() <= MAX_TEXT,
+                        None,
                     )
                 }
                 HostReception::ChannelMessage(row)
@@ -244,6 +220,7 @@ impl Reads {
                         row.event_id,
                         row.wall_clock,
                         true,
+                        std::str::from_utf8(&row.text).ok(),
                     )
                 }
                 _ => continue,
@@ -256,7 +233,9 @@ impl Reads {
             let rows = ledger.chats.entry(chat);
             let candidate = (live && eligible).then(|| rows.key().clone());
             if let std::collections::btree_map::Entry::Vacant(entry) = rows.or_default().entry(id) {
-                entry.insert(clock);
+                let mentioned =
+                    group_text.is_some_and(|text| mesh_talk_app::mentions_display_name(text, name));
+                entry.insert(Arrival { clock, mentioned });
                 if let Some(chat) = candidate {
                     added.push((chat, id));
                 }
@@ -277,13 +256,18 @@ impl Reads {
 }
 
 impl State {
+    pub(super) fn load_reads(&mut self) -> Result<()> {
+        if self.reads.is_none() {
+            self.reads = Some(Reads::open(self, self.cursor)?);
+        }
+        Ok(())
+    }
+
     pub(crate) fn prepare_reads(
         &mut self,
         cursor: ReceptionCursor,
     ) -> Result<(Option<ReceptionCursor>, bool)> {
-        if self.reads.is_none() {
-            self.reads = Some(Reads::open(self, cursor)?);
-        }
+        self.load_reads()?;
         let reads = self.reads.as_mut().ok_or(MobileError::Unavailable)?;
         let more = reads.review_turn(&self.node, &self.password)?;
         let saved = reads.ledger.through;
@@ -294,11 +278,33 @@ impl State {
         self.reads
             .as_mut()
             .ok_or(MobileError::Unavailable)?
-            .include(&self.node, &self.password, page, self.alerts.as_mut())
+            .include(
+                &self.node,
+                &self.password,
+                page,
+                &self.name,
+                self.alerts.as_mut(),
+            )
     }
 
-    pub(super) fn unread(&self, account: &str) -> Option<&BTreeMap<Id, u64>> {
+    pub(super) fn unread(&self, account: &str) -> Option<&BTreeMap<Id, Arrival>> {
         self.reads.as_ref()?.ledger.chats.get(account)
+    }
+
+    pub(super) fn group_muted(&self, group: &str) -> bool {
+        self.reads
+            .as_ref()
+            .is_some_and(|reads| reads.ledger.muted.contains(group))
+    }
+
+    pub(super) fn group_attention(&self, group: &str, unread: u32) -> (bool, u32) {
+        if !self.group_muted(group) {
+            return (false, unread);
+        }
+        let mentions = self.unread(group).map_or(0, |rows| {
+            rows.values().filter(|r| r.mentioned).count() as u32
+        });
+        (true, unread.min(mentions))
     }
 
     pub(super) fn read_summary(&self, chat: &str) -> (u32, Option<String>) {
@@ -307,7 +313,7 @@ impl State {
             unread.map_or(0, |rows| rows.len() as u32),
             unread.and_then(|rows| {
                 rows.iter()
-                    .min_by_key(|(_, clock)| **clock)
+                    .min_by_key(|(_, arrival)| arrival.clock)
                     .map(|(id, _)| hex::encode(id))
             }),
         )
@@ -358,6 +364,31 @@ impl State {
 
 #[uniffi::export]
 impl MobileSession {
+    /// Local attention never advances the reception cursor or sends a read receipt.
+    pub fn set_group_muted(&self, group: String, muted: bool) -> Result<()> {
+        self.access(|s, _| {
+            let id = s.active_group(&group)?;
+            if s.temporary_window(id)?.is_some() {
+                return Err(MobileError::InvalidInput);
+            }
+            s.load_reads()?;
+            let reads = s.reads.as_mut().ok_or(MobileError::Unavailable)?;
+            if reads.ledger.muted.contains(&group) == muted {
+                return Ok(());
+            }
+            let mut next = reads.ledger.clone();
+            if muted {
+                if next.muted.len() >= snapshot::MAX_MUTED {
+                    return Err(MobileError::InvalidInput);
+                }
+                next.muted.insert(group);
+            } else {
+                next.muted.remove(&group);
+            }
+            reads.commit(next, &s.password)
+        })
+    }
+
     pub fn mark_visible(&self, account_id: String, ids: Vec<String>) -> Result<()> {
         key(&account_id)?;
         self.access(|s, _| s.mark_visible(account_id, ids))

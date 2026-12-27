@@ -84,6 +84,14 @@ applies only to the paired PWA. All Android release gates remain open.
   clears only the group receipt and that a recalled match disappears.
   Verify `paused_group_assistance_reports_authorized_have_without_offering_payloads`
   for authorized inventory, excluded bodies and outsider isolation.
+- Run `muting_preserves_group_unread_and_only_alerts_for_explicit_mentions`,
+  `chat::unread::snapshot::tests::`, the shared `mentions::tests::` and
+  desktop `events::notification_policy_tests::`. Distinguish ordinary
+  messages, whole-message code and explicit mentions. Verify the raw
+  count after muting, after restart and after marking just the mention
+  visible. Interrupt upgrade and test a different account, device,
+  credential and epoch. On a phone confirm the muted badge, generic
+  notification, no replay after unmuting and no change on a sibling.
 - Run `tests::linking::temporary::`, `temporary_chat_rules_and_terminal_cleanup`,
   `GroupViewTest` and `TemporaryRuleTest`. Compare both devices' deadlines
   before accepting, then send text and end the chat. Reopen offline to
@@ -407,6 +415,13 @@ format. Compare clean APKs. If an incremental build grows much faster than its
 entries, check for unused space between ZIP entries and repackage from clean
 outputs before attributing the increase to a library. Keep signing credentials
 outside the repository.
+
+For the internal ARM64 debug baseline, adding the shared Unicode mention
+matcher changed the repackaged APK from 62,440,777 to 64,114,545 bytes.
+Native libraries accounted for 1,658,752 of the 1,673,768 added bytes.
+On the same API 36 emulator, readable installed code grew from 60,984 to
+62,608 KiB. These figures exclude private ART output and profile data.
+Measure the signed release separately before setting a distribution budget.
 
 Attach results to the candidate review or CI artifacts. Record revision, build
 variant, device model, OS, peer versions, topology, permissions and outcomes.

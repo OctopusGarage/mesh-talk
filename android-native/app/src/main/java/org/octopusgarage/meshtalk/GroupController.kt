@@ -252,6 +252,25 @@ internal class GroupController(
         if (!here.saving) open(id)
     }
 
+    fun toggleMute() {
+        val owner = session() ?: return
+        val here = view ?: return
+        val id = here.id ?: return
+        val info = here.info ?: return
+        if (here.saving || here.loading || !info.role.active || info.temporary != null) return
+        val version = ++revision
+        // This local preference never submits, flushes or replaces the editor.
+        view = here.copy(loading = true, error = null)
+        scope.launch {
+            try {
+                withContext(io) { owner.setGroupMuted(id, !info.muted) }
+                if (session() === owner) wake(owner)
+            } catch (error: Exception) {
+                failure(error, owner, version, R.string.group_failed)
+            }
+        }
+    }
+
     fun send() = submit()
     fun act(action: GroupAction, value: String? = null) = submit(action == GroupAction.DECLINE) { owner, id, operation ->
         owner.groupAction(id, operation, action, value)

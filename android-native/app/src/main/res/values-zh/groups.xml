@@ -55,4 +55,7 @@
     <string name="temp_hours">小时</string>
     <string name="temp_days">天</string>
     <string name="temp_draft">离开此会话将清除未发送的文字。</string>
+    <string name="group_mute">本机仅在有人提到我时提醒</string>
+    <string name="group_unmute">在本机取消免打扰</string>
+    <string name="group_muted">仅提醒提及我的消息 · %1$d 条未读</string>
 </resources>

@@ -69,12 +69,16 @@ internal fun GroupDirectory(view: GroupView, groups: GroupController, online: Bo
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(stringResource(row.role.label()), style = MaterialTheme.typography.bodySmall,
                                     color = if (row.role == GroupRole.INVITED) colors.primary else colors.muted_foreground)
+                                if (row.muted) {
+                                    Text(stringResource(R.string.group_muted, row.unread.toInt()),
+                                        style = MaterialTheme.typography.bodySmall, color = colors.muted_foreground)
+                                }
                                 row.temporary?.let { time ->
                                     Text(stringResource(R.string.temp_expires, localDateTime(time.expiresAtMs.toLong())),
                                         style = MaterialTheme.typography.bodySmall, color = colors.muted_foreground)
                                 }
                             }
-                            if (row.unread > 0u) Badge(containerColor = colors.primary) { Text(row.unread.toString()) }
+                            if (row.attention > 0u) Badge(containerColor = colors.primary) { Text(row.attention.toString()) }
                             Icon(Icons.AutoMirrored.Filled.ArrowForward, null, tint = colors.muted_foreground)
                         }
                         HorizontalDivider(Modifier.padding(start = 74.dp))

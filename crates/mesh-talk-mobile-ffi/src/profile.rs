@@ -47,7 +47,7 @@ pub(super) struct State {
     pub favorites: tokio::sync::watch::Receiver<u64>,
     pub roster: Arc<Mutex<Roster>>,
     pub activity: Option<super::device_activity::Activity>,
-    cursor: ReceptionCursor,
+    pub(super) cursor: ReceptionCursor,
     pub flush_slots: Arc<tokio::sync::Semaphore>,
     pub profile: LocalProfile,
 }

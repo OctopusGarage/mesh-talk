@@ -5,7 +5,7 @@ import org.junit.Test
 import uniffi.mesh_talk_mobile.*
 
 class GroupViewTest {
-    private fun info(role: GroupRole) = GroupInfo("group", "Trip", role, GroupRoute.LOCAL, 0u, null, null)
+    private fun info(role: GroupRole) = GroupInfo("group", "Trip", role, GroupRoute.LOCAL, 0u, false, 0u, null, null)
 
     @Test fun temporaryGroupsUseOneDeadlineAndNeverStageAnAccountDraft() {
         val regular = info(GroupRole.OWNER)

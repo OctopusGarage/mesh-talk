@@ -143,54 +143,7 @@ pub fn set_notification_context(
     Ok(())
 }
 
-/// Match the frontend whole-message code-card contract before mention classification.
-fn is_code_message(text: &str) -> bool {
-    let Some((opening, rest)) = text.split_once('\n') else {
-        return false;
-    };
-    let fence_len = opening.bytes().take_while(|byte| *byte == b'`').count();
-    if fence_len < 3 {
-        return false;
-    }
-    let language = &opening[fence_len..];
-    if language.len() > 32
-        || !language
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"_+-".contains(&byte))
-    {
-        return false;
-    }
-    let fence = &opening[..fence_len];
-    let ending = format!("\n{fence}");
-    rest.strip_suffix(&ending)
-        .is_some_and(|code| !code.split('\n').any(|line| line == fence))
-}
-
-/// Preserve the existing display-name mention convention; this is not identity metadata.
-fn mentions_display_name(text: &str, name: &str) -> bool {
-    if name.is_empty() || is_code_message(text) {
-        return false;
-    }
-    // Bound the cache to one display name; never retain message content.
-    static MATCHER: std::sync::OnceLock<Mutex<Option<(String, regex::Regex)>>> =
-        std::sync::OnceLock::new();
-    let Ok(mut cache) = MATCHER.get_or_init(|| Mutex::new(None)).lock() else {
-        return false;
-    };
-    if cache.as_ref().is_none_or(|(cached, _)| cached != name) {
-        let pattern = format!(
-            r"(?i)(?:^|[^\p{{L}}\p{{N}}_@])@{}(?:$|[^\p{{L}}\p{{N}}_-])",
-            regex::escape(name)
-        );
-        let Ok(matcher) = regex::Regex::new(&pattern) else {
-            return false;
-        };
-        *cache = Some((name.to_owned(), matcher));
-    }
-    cache
-        .as_ref()
-        .is_some_and(|(_, matcher)| matcher.is_match(text))
-}
+use mesh_talk_app::mentions_display_name;
 
 fn notification_payload(
     settings: &crate::settings::AppSettings,

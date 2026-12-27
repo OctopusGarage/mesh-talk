@@ -151,6 +151,11 @@ internal fun GroupChat(
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text(stringResource(R.string.group_members)) },
                         onClick = { menu = false; members = true })
+                    if (info.temporary == null) {
+                        DropdownMenuItem(text = {
+                            Text(stringResource(if (info.muted) R.string.group_unmute else R.string.group_mute))
+                        }, onClick = { menu = false; groups.toggleMute() })
+                    }
                     val actions = if (info.role == GroupRole.OWNER)
                         listOfNotNull(GroupAction.RENAME, GroupAction.INVITE.takeUnless { info.temporary?.fixedPair == true },
                             GroupAction.DISSOLVE) else listOf(GroupAction.LEAVE)

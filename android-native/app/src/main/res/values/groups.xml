@@ -55,4 +55,7 @@
     <string name="temp_hours">h</string>
     <string name="temp_days">d</string>
     <string name="temp_draft">Leaving this chat discards unsent text.</string>
+    <string name="group_mute">Only notify me of mentions on this phone</string>
+    <string name="group_unmute">Unmute on this phone</string>
+    <string name="group_muted">Mentions only · %1$d unread</string>
 </resources>

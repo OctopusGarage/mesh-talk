@@ -55,4 +55,7 @@
     <string name="temp_hours">시간</string>
     <string name="temp_days">일</string>
     <string name="temp_draft">채팅을 나가면 보내지 않은 내용이 사라집니다.</string>
+    <string name="group_mute">이 휴대전화에서 나를 멘션할 때만 알림</string>
+    <string name="group_unmute">이 휴대전화에서 알림 다시 켜기</string>
+    <string name="group_muted">멘션만 알림 · 읽지 않음 %1$d개</string>
 </resources>

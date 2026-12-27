@@ -2260,6 +2260,11 @@ See [inline media presentation](architecture/module-boundaries.md#inline-media-p
 
 ## Group notification muting preserves unread history
 
+Both native hosts use one display-name matcher. On
+[Android](architecture/android-client-design.md#mute-a-group-on-this-phone),
+keep the local mute choice and per-arrival mention evidence in the
+encrypted unread snapshot. Reopening or unmuting never replays an alert.
+
 Group muting is an account-local device preference, separate from message reception
 and read state. Ordinary muted messages retain recoverable unread history while
 row and application badges project only attention-worthy messages. Existing

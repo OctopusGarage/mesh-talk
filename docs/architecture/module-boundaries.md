@@ -1877,6 +1877,11 @@ other-host Chromium and DOM assertions do not establish native visual acceptance
 
 ## Group notification attention
 
+The [native matcher](../../crates/mesh-talk-app/src/mentions.rs) owns
+display-name boundaries and whole-message code exclusion for desktop
+and Android. The [phone unread ledger](android-client-design.md#mute-a-group-on-this-phone)
+owns local mute choices and one flag per incoming unread row.
+
 `frontend/src/store/groupMute.ts` projects attention without changing reception or
 read receipts. Group-row and app/tray badges exclude muted ordinary unread; the
 unread review still lists raw unread for recovery. Local account settings own

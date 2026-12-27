@@ -55,4 +55,7 @@
     <string name="temp_hours">時間</string>
     <string name="temp_days">日</string>
     <string name="temp_draft">このチャットを閉じると未送信の文は破棄されます。</string>
+    <string name="group_mute">この端末では自分宛のメンションのみ通知</string>
+    <string name="group_unmute">この端末でミュートを解除</string>
+    <string name="group_muted">メンションのみ通知 · 未読 %1$d 件</string>
 </resources>

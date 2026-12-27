@@ -55,4 +55,7 @@
     <string name="temp_hours">小時</string>
     <string name="temp_days">天</string>
     <string name="temp_draft">離開此對話會清除未傳送的文字。</string>
+    <string name="group_mute">這支手機只在有人提及我時通知</string>
+    <string name="group_unmute">在這支手機取消靜音</string>
+    <string name="group_muted">只通知提及我的訊息 · %1$d 則未讀</string>
 </resources>

@@ -414,12 +414,12 @@ fn group_creation_invitation_and_account_messages_use_the_participant() {
     peer.lock().unwrap();
 }
 
-#[test]
-fn group_image_can_be_previewed_and_forwarded_once_to_self() {
-    let a = tempfile::tempdir().unwrap();
-    let b = tempfile::tempdir().unwrap();
-    let owner = create(&a, "Owner");
-    let phone = create(&b, "Member");
+fn joined_group(
+    a: &tempfile::TempDir,
+    b: &tempfile::TempDir,
+) -> (Arc<MobileSession>, Arc<MobileSession>, String) {
+    let owner = create(a, "Owner");
+    let phone = create(b, "Member");
     let account = phone.identity().unwrap().account_id;
     visible(&owner);
     visible(&phone);
@@ -453,6 +453,80 @@ fn group_image_can_be_previewed_and_forwarded_once_to_self() {
             .group_members(group.clone())
             .is_ok_and(|rows| rows.iter().any(|r| r.account_id == account))
     });
+    (owner, phone, group)
+}
+
+#[test]
+fn muting_preserves_group_unread_and_only_alerts_for_explicit_mentions() {
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let (owner, phone, group) = joined_group(&a, &b);
+    phone.set_message_alerts(true).unwrap();
+    assert!(phone.set_group_muted("00".repeat(32), true).is_err());
+    phone.set_group_muted(group.clone(), true).unwrap();
+    assert!(phone.group_info(group.clone()).unwrap().muted);
+    assert!(!owner.group_info(group.clone()).unwrap().muted);
+    let mut alerts = Vec::new();
+    for (index, text) in ["ordinary", "```text\n@Member\n```", "@member, ready?"]
+        .iter()
+        .enumerate()
+    {
+        owner
+            .group_text(
+                group.clone(),
+                owner.group_operation_id().unwrap(),
+                (*text).into(),
+                None,
+            )
+            .unwrap();
+        wait_for(|| {
+            alerts.extend(phone.inbox().unwrap().new_alerts);
+            phone.group_info(group.clone()).unwrap().unread == (index + 1) as u32
+        });
+        let row = phone.group_info(group.clone()).unwrap();
+        assert_eq!(row.attention, u32::from(index == 2));
+        assert_eq!(alerts.len(), usize::from(index == 2));
+    }
+    assert_eq!(alerts, [group.clone()]);
+    let original = phone
+        .group_info(group.clone())
+        .unwrap()
+        .first_unread
+        .unwrap();
+    phone.set_group_muted(group.clone(), false).unwrap();
+    assert_eq!(phone.group_info(group.clone()).unwrap().attention, 3);
+    assert!(phone.inbox().unwrap().new_alerts.is_empty());
+    phone.set_group_muted(group.clone(), true).unwrap();
+    phone.lock().unwrap();
+    let phone = MobileSession::open(root(&b), PASSWORD.into(), None).unwrap();
+    let row = phone.group_info(group.clone()).unwrap();
+    assert!(row.muted);
+    assert_eq!((row.unread, row.attention), (3, 1));
+    assert_eq!(row.first_unread, Some(original));
+    let mention = phone
+        .group_history(group.clone(), None)
+        .unwrap()
+        .messages
+        .into_iter()
+        .find(|message| message.text.contains("ready?"))
+        .unwrap();
+    phone
+        .mark_group_visible(group.clone(), vec![mention.id])
+        .unwrap();
+    let row = phone.group_info(group.clone()).unwrap();
+    assert_eq!((row.unread, row.attention), (2, 0));
+    phone.set_group_muted(group.clone(), false).unwrap();
+    assert_eq!(phone.group_info(group).unwrap().attention, 2);
+    phone.lock().unwrap();
+    owner.lock().unwrap();
+}
+
+#[test]
+fn group_image_can_be_previewed_and_forwarded_once_to_self() {
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let (owner, phone, group) = joined_group(&a, &b);
+    let account = phone.identity().unwrap().account_id;
     let image = hex::decode("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c63f8cfc0f01f00050001ff89993d1d0000000049454e44ae426082").unwrap();
     let upload = owner
         .begin_file(group.clone(), "star.png".into(), true)
