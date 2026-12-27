@@ -23,6 +23,14 @@ internal data class Timeline(
     val hasEarlier get() = window?.older == true
     val hasLater get() = window?.newer == true
 
+    fun afterRecall(id: String): Timeline {
+        val changed = messages.map { row ->
+            if (row.id == id) row.copy(text = "", recalled = true, unavailable = true)
+            else row
+        }
+        return copy(window = window?.copy(messages = changed), busy = false)
+    }
+
     fun afterErasing(id: String): Timeline {
         val index = messages.indexOfFirst { it.id == id }
         val remaining = messages.filterNot { it.id == id }

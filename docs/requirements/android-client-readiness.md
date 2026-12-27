@@ -35,6 +35,17 @@ applies only to the paired PWA. All Android release gates remain open.
   `saved_unread_cut_recovers_before_ack_and_honors_a_linked_read` and
   `selected_deleted_body_advances_without_replaying_payload` for exact
   incoming IDs, opt-out, encrypted progress, interrupted ACK and deletion.
+- Run `reactions_and_recalls_follow_the_exact_live_conversation_without_changing_the_draft`
+  with signed loopback peers. Check add, remove, unauthorized recall,
+  sender recall, tombstone persistence and the surviving draft. Exercise
+  `account_controls_commit_before_the_participant_flush_and_recheck_authority`
+  for local commit and revoked authority without a running transport.
+  Run `offline_self_reaction_and_recall_leave_independent_copies_alone`
+  to verify a local saved copy and a later draft survive. On a phone,
+  add and remove a reaction, check the count on a second device, cancel
+  recall, then confirm. The other device must retain a redacted navigation
+  target with the original body excluded from quotes and search. Repeat
+  with Wi-Fi disabled, then reconnect and compare both views.
 - Run `tests::favorites::` for exact and grouped capture, retry, offline search
   after restart, per-message notes, stale editor rejection and removal.
   Exercise the same operations in

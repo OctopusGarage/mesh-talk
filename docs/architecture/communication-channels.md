@@ -148,7 +148,12 @@ own [network contracts](../network-design-reference.md#module-inventory-and-cont
   offer and its destinations together. Personal file evidence uses its own
   detached proof. A retry must retain the accepted identities.
 - Account reactions and recalls use per-device signed appends and best-effort
-  synchronization. If every attempted append fails, reactions return the last
+  synchronization. The synchronous acceptance methods return an
+  `AccountControlDispatch` bound to the original node and accepted targets.
+  The async methods await its flush. Android registers the same flush with
+  the participant outside the local commit. Dropping this dispatch skips
+  the immediate attempt and leaves committed effects intact.
+  If every attempted append fails, reactions return the last
   error. An authorized recall can still commit its local tombstone. Both allow
   a local effect with zero targets. The legacy device-addressed reaction has
   its own wire payload. The DM owner selects the recipient, seals the payload

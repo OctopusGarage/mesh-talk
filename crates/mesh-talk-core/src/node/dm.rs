@@ -14,6 +14,21 @@ pub(super) enum AccountControl {
     Recall(RecallEnvelope),
 }
 
+/// Best-effort network work for a control that has already committed.
+/// The originating participant owns its lifetime. Dropping the work leaves
+/// signed events and local effects intact and cannot authorize another write.
+#[must_use = "flush on the owning participant, or drop when offline"]
+pub struct AccountControlDispatch {
+    node: std::sync::Arc<Node>,
+    targets: Vec<(PeerRecord, ConversationId)>,
+}
+
+impl AccountControlDispatch {
+    pub async fn flush(self) {
+        self.node.sync_published_device_events(self.targets).await;
+    }
+}
+
 impl Node {
     pub(in crate::node) fn account_fanout_targets(
         &self,
@@ -47,13 +62,13 @@ impl Node {
         Ok(())
     }
 
-    pub(super) async fn publish_account_control(
+    pub(super) fn commit_account_control(
         self: &std::sync::Arc<Self>,
         control: AccountControl,
         authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>
         + Send,
         commit_effect: impl FnOnce() -> Result<(), NodeError> + Send,
-    ) -> Result<(), NodeError> {
+    ) -> Result<AccountControlDispatch, NodeError> {
         // Sample reaction destinations before host admission. Recalls sample
         // inside the commit and retain their local tombstone on fanout failure.
         let route = match &control {
@@ -75,8 +90,10 @@ impl Node {
             }
             commit_effect()
         })?;
-        self.sync_published_device_events(accepted).await;
-        Ok(())
+        Ok(AccountControlDispatch {
+            node: self.clone(),
+            targets: accepted,
+        })
     }
 
     /// Append each sealed control inside the caller's authorization boundary.

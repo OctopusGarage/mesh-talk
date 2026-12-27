@@ -369,3 +369,178 @@ fn offline_send_uses_stored_verified_routes_and_reconciles_on_return() {
     restored.lock().unwrap();
     bob.lock().unwrap();
 }
+
+#[test]
+fn reactions_and_recalls_follow_the_exact_live_conversation_without_changing_the_draft() {
+    use crate::chat::ReactionCount;
+    fn read(phone: &MobileSession, account: &str, target: &str) -> Vec<ReactionCount> {
+        let mut cursor = None;
+        let mut rows = Vec::new();
+        let mut restarted = false;
+        for _ in 0..64 {
+            let page = match phone.reaction_counts(account.into(), vec![target.into()], cursor) {
+                Err(MobileError::Conflict) if !restarted => {
+                    restarted = true;
+                    cursor = None;
+                    rows.clear();
+                    continue;
+                }
+                other => other.unwrap(),
+            };
+            assert!(!page.pending || (page.next.is_some() && page.items.is_empty()));
+            rows.extend(page.items);
+            if page.next.is_none() {
+                return rows;
+            }
+            cursor = page.next;
+        }
+        panic!("a single message must converge");
+    }
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let alice = create(&a, "Alice");
+    let bob = create(&b, "Bob");
+    let first = alice.identity().unwrap().account_id;
+    let second = bob.identity().unwrap().account_id;
+    visible(&alice);
+    visible(&bob);
+    observe(&alice, &bob);
+    observe(&bob, &alice);
+    let id = alice
+        .send(second.clone(), "original".into(), None, "1f".repeat(32))
+        .unwrap();
+    wait_for(|| bob.history(first.clone(), 2).unwrap().len() == 1);
+    bob.save_draft(first.clone(), "later".into(), None).unwrap();
+    assert!(bob.recall_text(first.clone(), id.clone()).is_err());
+    assert!(
+        bob.react_text(first.clone(), id.clone(), "bad".into(), false)
+            .is_err()
+    );
+    assert!(
+        bob.react_text(second.clone(), id.clone(), "👍".into(), false)
+            .is_err()
+    );
+    assert!(
+        bob.reaction_counts(first.clone(), vec![id.clone(); 65], None)
+            .is_err()
+    );
+    assert!(
+        bob.reaction_counts(first.clone(), vec![id.clone()], Some("x".repeat(4097)))
+            .is_err()
+    );
+    let revision = bob
+        .message_window(first.clone(), None)
+        .unwrap()
+        .history_revision;
+    bob.react_text(first.clone(), id.clone(), "👍".into(), false)
+        .unwrap();
+    assert!(
+        bob.message_window(first.clone(), None)
+            .unwrap()
+            .history_revision
+            > revision
+    );
+    let mine = read(&bob, &first, &id);
+    assert_eq!(mine.len(), 1);
+    assert!(mine[0].mine && mine[0].count == 1 && mine[0].emoji == "👍");
+    wait_for(|| {
+        read(&alice, &second, &id)
+            .iter()
+            .any(|r| !r.mine && r.id == id && r.count == 1)
+    });
+    bob.react_text(first.clone(), id.clone(), "👍".into(), true)
+        .unwrap();
+    assert!(read(&bob, &first, &id).is_empty());
+    wait_for(|| read(&alice, &second, &id).is_empty());
+    alice.recall_text(second.clone(), id.clone()).unwrap();
+    let my_row = alice.history(second.clone(), 1).unwrap().pop().unwrap();
+    assert!(my_row.recalled && my_row.text.is_empty());
+    wait_for(|| {
+        bob.history(first.clone(), 1)
+            .unwrap()
+            .last()
+            .is_some_and(|row| row.recalled && row.text.is_empty())
+    });
+    assert!(
+        bob.react_text(first.clone(), id.clone(), "👍".into(), false)
+            .is_err()
+    );
+    assert!(
+        bob.find_messages(first.clone(), "original".into())
+            .unwrap()
+            .ids
+            .is_empty()
+    );
+    assert_eq!(bob.draft(first).unwrap().text, "later");
+    bob.lock().unwrap();
+    alice.lock().unwrap();
+    let alice = MobileSession::open(root(&a), PASSWORD.into(), None).unwrap();
+    assert!(alice.message_window(second, Some(id)).unwrap().messages[0].recalled);
+    alice.lock().unwrap();
+}
+
+#[test]
+fn offline_self_reaction_and_recall_leave_independent_copies_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let phone = create(&dir, "Me");
+    let account = phone.identity().unwrap().account_id;
+    let id = phone
+        .send(account.clone(), "saved".into(), None, "cf".repeat(32))
+        .unwrap();
+    phone.favorite_text(account.clone(), id.clone()).unwrap();
+    phone
+        .save_draft(account.clone(), "new".into(), Some(id.clone()))
+        .unwrap();
+    let before = phone
+        .message_window(account.clone(), None)
+        .unwrap()
+        .history_revision;
+    phone
+        .react_text(account.clone(), id.clone(), "🎉".into(), false)
+        .unwrap();
+    assert!(
+        phone
+            .message_window(account.clone(), None)
+            .unwrap()
+            .history_revision
+            > before
+    );
+    let mut cursor = None;
+    let mut items = Vec::new();
+    for _ in 0..24 {
+        let page = phone
+            .reaction_counts(account.clone(), vec![id.clone()], cursor)
+            .unwrap();
+        items.extend(page.items);
+        cursor = page.next;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert!(cursor.is_none());
+    assert_eq!(items.len(), 1);
+    assert!(items[0].mine && items[0].emoji == "🎉");
+    phone
+        .react_text(account.clone(), id.clone(), "🎉".into(), true)
+        .unwrap();
+    phone.recall_text(account.clone(), id.clone()).unwrap();
+    let row = phone
+        .message_window(account.clone(), Some(id.clone()))
+        .unwrap()
+        .messages
+        .pop()
+        .unwrap();
+    assert!(row.recalled && row.unavailable && row.text.is_empty());
+    assert!(
+        phone
+            .find_messages(account.clone(), "saved".into())
+            .unwrap()
+            .ids
+            .is_empty()
+    );
+    assert!(phone.favorite_text(account.clone(), id).is_err());
+    assert_eq!(phone.favorites("saved".into(), 0).unwrap().items.len(), 1);
+    assert_eq!(phone.draft(account).unwrap().text, "new");
+    assert!(!phone.identity().unwrap().connected);
+    phone.lock().unwrap();
+}

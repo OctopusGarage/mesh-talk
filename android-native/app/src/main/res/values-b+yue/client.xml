@@ -134,4 +134,14 @@
     <string name="erase_title">要喺呢部手機刪除呢個訊息？</string>
     <string name="erase_detail">呢部手機會停止傳送呢個訊息。已送達嘅副本同收藏會保留。</string>
     <string name="erase_failed">未能確認刪除結果，請檢查對話再試。</string>
+    <string name="reaction_add">用 %1$s 回應</string>
+    <string name="reaction_remove">移除你嘅 %1$s 回應</string>
+    <string name="reactions_more">載入更多回應</string>
+    <string name="reactions_retry">重新載入回應</string>
+    <string name="reaction_failed">無法更改回應，請檢查訊息再試。</string>
+    <string name="message_recalled">訊息已撤回</string>
+    <string name="recall">撤回訊息</string>
+    <string name="recall_title">要撤回呢個訊息？</string>
+    <string name="recall_detail">其他裝置同步後可以撤回訊息。另存嘅副本可能會保留。</string>
+    <string name="recall_failed">撤回唔到呢個訊息，可能已經過咗撤回時限。</string>
 </resources>

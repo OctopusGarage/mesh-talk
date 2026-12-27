@@ -47,6 +47,7 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
     var saving by remember(peer.accountId) { mutableStateOf(false) }
     var picking by remember(peer.accountId) { mutableStateOf<String?>(null) }
     var erasing by remember(peer.accountId) { mutableStateOf<String?>(null) }
+    var recalling by remember(peer.accountId) { mutableStateOf<String?>(null) }
     var notice by remember(peer.accountId) { mutableStateOf<Int?>(null) }
     val list = rememberLazyListState()
     val notes = peer.accountId == ui.me?.accountId
@@ -58,6 +59,8 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
     var clock by remember(page.window, page.sampledAt) { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     val visible = remember(page.window, page.sampledAt, clock) { page.visible(clock) }
     val messages = remember(visible) { visible.associateBy { it.id } }
+    val targets = remember(visible) { visible.filterNot { it.unavailable }.map { it.id } }
+    val reactions = rememberReactions(peer.accountId, targets, page.window?.historyRevision, phone.reactions)
     val previous = ui.composer.replyTo
     val sending = ui.sending
     val canSend = !sending && !ui.loading && ui.pendingSend == null && ui.composer.valid
@@ -75,7 +78,7 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
         }
     }
     if (!ui.loading && !page.busy && !detail && !searching && picking == null &&
-        erasing == null && page.messages.any { it.unread }) {
+        erasing == null && recalling == null && page.messages.any { it.unread }) {
         VisibleReads(peer.accountId, page, list, phone)
     }
 
@@ -96,19 +99,24 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
             saveFavorite { phone.favorites.saveSelection(peer.accountId, page.anchor, ids) }
         }
     }
-    erasing?.let { id ->
+    (erasing ?: recalling)?.let { id ->
+        val recall = recalling != null
+        fun close() {
+            erasing = null
+            recalling = null
+        }
         AlertDialog(
-            onDismissRequest = { erasing = null },
-            title = { Text(stringResource(R.string.erase_title)) },
-            text = { Text(stringResource(R.string.erase_detail)) },
+            onDismissRequest = ::close,
+            title = { Text(stringResource(if (recall) R.string.recall_title else R.string.erase_title)) },
+            text = { Text(stringResource(if (recall) R.string.recall_detail else R.string.erase_detail)) },
             confirmButton = {
                 TextButton(enabled = !page.busy && messages[id]?.unavailable == false, onClick = {
-                    erasing = null
+                    close()
                     searching = false
-                    phone.eraseLocalText(peer.accountId, id)
-                }) { Text(stringResource(R.string.erase_local), color = colors.destructive) }
+                    if (recall) phone.recall(peer.accountId, id) else phone.eraseLocalText(peer.accountId, id)
+                }) { Text(stringResource(if (recall) R.string.recall else R.string.erase_local), color = colors.destructive) }
             },
-            dismissButton = { TextButton(onClick = { erasing = null }) { Text(stringResource(R.string.close)) } },
+            dismissButton = { TextButton(onClick = ::close) { Text(stringResource(R.string.close)) } },
         )
     }
 
@@ -134,6 +142,11 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
         }
         HorizontalDivider()
         if (ui.loading || page.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (!reactions.loading && !reactions.batch.complete) {
+            TextButton(onClick = { reactions.turn++ }) {
+                Text(stringResource(if (reactions.batch.failed) R.string.reactions_retry else R.string.reactions_more))
+            }
+        }
         notice?.let { text ->
             TextButton(onClick = { notice = null }, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(text))
@@ -149,7 +162,9 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
             contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             items(visible.asReversed(), key = { it.id }) { row ->
                 MessageBubble(row, row.replyTo?.let { messages[it] }, notes, page.focus == row.id,
-                    phone::jumpTo, saving, favorite = {
+                    phone::jumpTo, saving || page.busy, reactions.batch,
+                    react = { emoji, remove -> phone.react(peer.accountId, row.id, emoji, remove) },
+                    recall = { recalling = row.id }, favorite = {
                         saveFavorite { phone.favorites.save(peer.accountId, row.id) }
                     }, pick = { picking = row.id }, erase = { erasing = row.id }) {
                     phone.edit(ui.composer.reply(row.id))
@@ -227,31 +242,36 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
 }
 
 @Composable
-private fun Message.preview() = if (unavailable) stringResource(R.string.message_unavailable) else text
+private fun Message.preview() = when {
+    recalled -> stringResource(R.string.message_recalled)
+    unavailable -> stringResource(R.string.message_unavailable)
+    else -> text
+}
 
 @Composable
 private fun MessageBubble(
     message: Message, parent: Message?, notes: Boolean, focused: Boolean,
-    jumpTo: (String) -> Unit, saving: Boolean, favorite: () -> Unit, pick: () -> Unit,
-    erase: () -> Unit, reply: () -> Unit,
+    jumpTo: (String) -> Unit, saving: Boolean, reactions: ReactionBatch, react: (String, Boolean) -> Unit,
+    recall: () -> Unit, favorite: () -> Unit, pick: () -> Unit, erase: () -> Unit, reply: () -> Unit,
 ) {
     val colors = LocalMeshColors.current
     val width = LocalConfiguration.current.screenWidthDp.dp
     val time = remember(message.sentAtMs) { DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(message.sentAtMs.toLong())) }
     val mine = message.mine
     var showActions by remember { mutableStateOf(false) }
+    val counts = if (reactions.complete) reactions.byMessage[message.id].orEmpty() else emptyList()
     val status = if (message.confirmed) stringResource(R.string.delivered) else stringResource(R.string.awaiting)
     Box(Modifier.fillMaxWidth(), contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
         Surface(
             modifier = Modifier.widthIn(max = width * 0.78f)
-                .clickable(onClickLabel = stringResource(R.string.actions)) { showActions = true },
+                .clickable(enabled = !message.recalled, onClickLabel = stringResource(R.string.actions)) { showActions = true },
             color = if (mine) colors.bubble_own else colors.card,
             contentColor = if (mine) colors.bubble_own_foreground else colors.foreground,
             border = if (focused) BorderStroke(2.dp, colors.primary) else null,
             shape = RoundedCornerShape(17.dp, 17.dp, if (mine) 4.dp else 17.dp, if (mine) 17.dp else 4.dp),
         ) {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 9.dp)) {
-                message.replyTo?.let { id ->
+                message.replyTo?.takeUnless { message.recalled }?.let { id ->
                     Text(parent?.preview() ?: stringResource(R.string.earlier_message),
                         modifier = Modifier.clickable(onClickLabel = stringResource(R.string.jump_to_message)) { jumpTo(id) }
                             .padding(vertical = 6.dp), fontWeight = FontWeight.Medium, color = colors.primary,
@@ -259,9 +279,14 @@ private fun MessageBubble(
                     Spacer(Modifier.height(4.dp))
                 }
                 Text(message.preview(), fontSize = 16.sp, lineHeight = 23.sp)
+                if (!message.unavailable && counts.isNotEmpty()) {
+                    Text(counts.joinToString("   ") { it.emoji + " " + it.count + if (it.mine) " ✓" else "" },
+                        color = colors.primary, style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(top = 6.dp))
+                }
                 Row(Modifier.align(Alignment.End).padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(time, color = colors.muted_foreground, fontSize = 12.sp)
-                    if (mine && !notes) {
+                    if (mine && !notes && !message.recalled) {
                         Spacer(Modifier.width(4.dp))
                         if (message.confirmed) Icon(Icons.Default.Check, status, Modifier.size(15.dp), tint = colors.primary)
                         else Text(stringResource(R.string.pending), fontSize = 12.sp, color = colors.muted_foreground)
@@ -269,7 +294,24 @@ private fun MessageBubble(
                 }
             }
         }
-        DropdownMenu(expanded = showActions, onDismissRequest = { showActions = false }) {
+        DropdownMenu(expanded = showActions && !message.recalled, onDismissRequest = { showActions = false }) {
+            if (reactions.complete && !message.unavailable) {
+                reactions.choices.chunked(4).forEach { choices ->
+                    Row(Modifier.padding(horizontal = 8.dp)) {
+                        choices.forEach { emoji ->
+                            val remove = counts.any { it.emoji == emoji && it.mine }
+                            val label = stringResource(if (remove) R.string.reaction_remove else R.string.reaction_add, emoji)
+                            IconButton(enabled = !saving, onClick = {
+                                showActions = false
+                                react(emoji, remove)
+                            }, modifier = Modifier.semantics { contentDescription = label }) {
+                                Text(emoji + if (remove) "✓" else "")
+                            }
+                        }
+                    }
+                }
+                HorizontalDivider()
+            }
             if (mine && !notes) Text(status, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                 color = colors.muted_foreground, style = MaterialTheme.typography.bodySmall)
             DropdownMenuItem(text = { Text(stringResource(R.string.reply)) }, onClick = {
@@ -287,6 +329,10 @@ private fun MessageBubble(
             if (!message.unavailable) DropdownMenuItem(
                 text = { Text(stringResource(R.string.erase_local), color = colors.destructive) },
                 enabled = !saving, onClick = { showActions = false; erase() },
+            )
+            if (mine && !message.unavailable) DropdownMenuItem(
+                text = { Text(stringResource(R.string.recall), color = colors.destructive) },
+                enabled = !saving, onClick = { showActions = false; recall() },
             )
         }
     }

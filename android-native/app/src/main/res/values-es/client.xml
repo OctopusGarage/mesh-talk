@@ -134,4 +134,14 @@
     <string name="erase_title">¿Eliminar este mensaje de este teléfono?</string>
     <string name="erase_detail">Se detendrá el envío de este mensaje desde el teléfono. Las copias entregadas o guardadas en Favoritos se conservarán.</string>
     <string name="erase_failed">No se pudo confirmar la eliminación. Revisa el chat e inténtalo de nuevo.</string>
+    <string name="reaction_add">Reaccionar con %1$s</string>
+    <string name="reaction_remove">Quitar tu reacción %1$s</string>
+    <string name="reactions_more">Cargar más reacciones</string>
+    <string name="reactions_retry">Volver a cargar las reacciones</string>
+    <string name="reaction_failed">No se pudo cambiar la reacción. Revisa el mensaje e inténtalo de nuevo.</string>
+    <string name="message_recalled">Mensaje retirado</string>
+    <string name="recall">Retirar mensaje</string>
+    <string name="recall_title">¿Retirar este mensaje?</string>
+    <string name="recall_detail">Los demás dispositivos podrán aplicar la retirada al sincronizarse. Las copias guardadas aparte pueden permanecer.</string>
+    <string name="recall_failed">No se pudo retirar el mensaje. Es posible que haya vencido el plazo.</string>
 </resources>

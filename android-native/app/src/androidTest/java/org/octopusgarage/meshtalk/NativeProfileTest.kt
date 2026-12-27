@@ -81,6 +81,22 @@ class NativeProfileTest {
                 val accepted = phone.send(own, pending.text, pending.replyTo, pending.requestId)
                 assertEquals(accepted, phone.send(own, pending.text, pending.replyTo, pending.requestId))
                 assertNull(phone.pendingSend(own))
+                val beforeAction = phone.messageWindow(own, accepted).historyRevision
+                phone.reactText(own, accepted, "👍", false)
+                assertTrue(phone.messageWindow(own, accepted).historyRevision > beforeAction)
+                var page = phone.reactionCounts(own, listOf(accepted), null)
+                assertTrue("👍" in page.choices)
+                var steps = 0
+                while (page.pending) {
+                    assertTrue(++steps <= 24)
+                    page = phone.reactionCounts(own, listOf(accepted), requireNotNull(page.next))
+                }
+                assertTrue(page.items.single().mine)
+                phone.reactText(own, accepted, "👍", true)
+                phone.recallText(own, accepted)
+                val recalled = phone.messageWindow(own, accepted).messages.single { it.id == accepted }
+                assertTrue(recalled.unavailable && recalled.recalled && recalled.text.isEmpty())
+                assertTrue(phone.findMessages(own, "Queued").ids.isEmpty())
                 assertEquals("Still writing", phone.draft(own).text)
                 assertFalse(phone.identity().connected)
                 phone.lock()

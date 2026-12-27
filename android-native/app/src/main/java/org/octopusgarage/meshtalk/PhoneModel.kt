@@ -80,6 +80,9 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     private var wifi: WifiDiscovery? = null
     private var save: Job? = null
     val favorites = FavoriteController(io, { session }) { refreshes.trySend(it) }
+    val reactions = ReactionReader(io) { account ->
+        session?.takeIf { ui.peer?.accountId == account }
+    }
     val profile = ProfileController(app, viewModelScope, io, { session }, { ui.me }) { refreshes.trySend(it) }
     val security = SecurityController(app, viewModelScope, io, { session }, { ui.me }) { refreshes.trySend(it) }
     val switching = AccountSwitchController(viewModelScope, io, { session }, { ui.me?.accountId }, ::finishSession)
@@ -434,7 +437,19 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
 
     fun consumedMatch() { ui = ui.copy(openingMatch = null) }
 
-    fun eraseLocalText(account: String, id: String) {
+    fun eraseLocalText(account: String, id: String) =
+        changeMessage(account, id, R.string.erase_failed, erase = true) { it.eraseLocalText(account, id) }
+
+    fun react(account: String, id: String, emoji: String, remove: Boolean) =
+        changeMessage(account, id, R.string.reaction_failed) { it.reactText(account, id, emoji, remove) }
+
+    fun recall(account: String, id: String) =
+        changeMessage(account, id, R.string.recall_failed, recall = true) { it.recallText(account, id) }
+
+    private fun changeMessage(
+        account: String, id: String, errorText: Int, erase: Boolean = false,
+        recall: Boolean = false, change: (MobileSession) -> Unit,
+    ) {
         val owner = session ?: return
         val selection = screen
         if (ui.peer?.accountId != account || ui.loading || ui.timeline.busy) return
@@ -442,15 +457,22 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
         val waiting = ui.timeline.copy(busy = true)
         ui = ui.copy(timeline = waiting)
         viewModelScope.launch {
+            var committed = false
             try {
-                withContext(io) { owner.eraseLocalText(account, id) }
+                withContext(io) { change(owner) }
+                committed = true
             } catch (error: Exception) {
-                if (selection == screen) report(owner, error, R.string.erase_failed)
+                if (selection == screen) report(owner, error, errorText)
             } finally {
                 // Suppression can outlive a failed physical cleanup. Drop the
                 // old body until a current projection is available again.
                 if (owner === session && selection == screen && ui.timeline === waiting) {
-                    ui = ui.copy(timeline = waiting.afterErasing(id))
+                    val updated = when {
+                        erase -> waiting.afterErasing(id)
+                        recall && committed -> waiting.afterRecall(id)
+                        else -> waiting.copy(busy = false)
+                    }
+                    ui = ui.copy(timeline = updated)
                     deferredPage = null
                 }
                 if (owner === session) refreshes.trySend(owner)

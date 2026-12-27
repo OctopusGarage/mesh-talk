@@ -22,6 +22,7 @@ pub struct MessageWindow {
     pub older: bool,
     pub newer: bool,
     pub missing: bool,
+    pub history_revision: u64,
 }
 
 pub(super) fn visible_text(entry: &HistoryEntry) -> bool {
@@ -47,6 +48,7 @@ impl State {
                     unread: !entry.from_me
                         && unread.is_some_and(|m| m.contains_key(entry.id.as_bytes())),
                     mine: entry.from_me,
+                    recalled: entry.recalled,
                     text: if unavailable {
                         String::new()
                     } else {
@@ -62,8 +64,25 @@ impl State {
             .collect()
     }
 
+    pub(super) fn require_text(&self, account: &str, id: EventId) -> Result<()> {
+        key(account)?;
+        if id == EventId::new([0; 32]) {
+            return Err(MobileError::InvalidInput);
+        }
+        let selected = self
+            .node
+            .account_history_window(account, id)
+            .map_err(unavailable)?;
+        if !selected.is_some_and(|page| page.messages.iter().any(|m| m.id == id && visible_text(m)))
+        {
+            return Err(MobileError::Unavailable);
+        }
+        Ok(())
+    }
+
     pub(super) fn window(&self, account: String, anchor: Option<String>) -> Result<MessageWindow> {
         key(&account)?;
+        let history_revision = self.node.account_history_revision();
         let Some(anchor) = anchor else {
             let mut messages = self.history(&account, RECENT as u32 + 1)?;
             let older = messages.len() > RECENT;
@@ -75,6 +94,7 @@ impl State {
                 older,
                 newer: false,
                 missing: false,
+                history_revision,
             });
         };
         let target = EventId::new(decode(&anchor)?);
@@ -108,6 +128,7 @@ impl State {
             older,
             newer,
             missing: false,
+            history_revision,
         })
     }
 }
@@ -117,21 +138,9 @@ impl MobileSession {
     /// Erase only this profile's retained text. Core owns suppression and
     /// cancellation. Never turn a stale or foreign ID into a suppression marker.
     pub fn erase_local_text(&self, account_id: String, message_id: String) -> Result<()> {
-        key(&account_id)?;
         let id = EventId::new(decode(&message_id)?);
-        if id == EventId::new([0; 32]) {
-            return Err(MobileError::InvalidInput);
-        }
         self.access(|s, _| {
-            let selected = s
-                .node
-                .account_history_window(&account_id, id)
-                .map_err(unavailable)?;
-            if !selected
-                .is_some_and(|page| page.messages.iter().any(|m| m.id == id && visible_text(m)))
-            {
-                return Err(MobileError::Unavailable);
-            }
+            s.require_text(&account_id, id)?;
             // Suppression may commit before a later cleanup step fails.
             s.invalidate_chat_history();
             s.node

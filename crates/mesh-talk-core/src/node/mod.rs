@@ -85,6 +85,7 @@ pub mod direct_file;
 pub use delivery_store::REQUEST_RETRY_WINDOW_DAYS;
 pub(crate) mod discovery_origin;
 pub(crate) mod dm;
+pub use dm::AccountControlDispatch;
 pub(crate) mod dm_envelope;
 pub(crate) mod dm_ratchet;
 pub(crate) mod drive;

@@ -192,7 +192,8 @@ targets desktop feature parity with native mobile interactions.
    alongside draft previews, recent activity, in-chat search and offline
    send recovery, unread state, private-chat search and
    [text Favorites](architecture/android-client-design.md#save-and-browse-favorites)
-   on phones. Complete the remaining message actions. Cover groups, images and file
+   on phones. Check [reactions and recall](architecture/android-client-design.md#react-to-a-message-and-recall-a-sent-text)
+   across devices. Complete forwarding, groups, images and file
    transfers, notification privacy, network changes and offline recovery.
 3. **Wider connectivity and media.** Qualify routed chat, the post-office
    client, backup and recovery, calls and the remaining mobile workflows.

@@ -134,4 +134,14 @@
     <string name="erase_title">Delete this message from this phone?</string>
     <string name="erase_detail">This stops further delivery attempts for this message from this phone. Copies already delivered or saved to Favorites will remain.</string>
     <string name="erase_failed">Could not confirm deletion. Check the chat and try again.</string>
+    <string name="reaction_add">React with %1$s</string>
+    <string name="reaction_remove">Remove your %1$s reaction</string>
+    <string name="reactions_more">Load more reactions</string>
+    <string name="reactions_retry">Retry loading reactions</string>
+    <string name="reaction_failed">Could not change this reaction. Check the message and try again.</string>
+    <string name="message_recalled">Message recalled</string>
+    <string name="recall">Recall message</string>
+    <string name="recall_title">Recall this message?</string>
+    <string name="recall_detail">Other devices can apply the recall when they sync. Copies saved separately may remain.</string>
+    <string name="recall_failed">Could not recall this message. The recall period may have ended.</string>
 </resources>

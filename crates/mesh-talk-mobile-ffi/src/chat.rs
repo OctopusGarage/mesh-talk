@@ -1,5 +1,7 @@
 //! Read projections are disposable. The core account document, outgoing
 //! request record and history remain authoritative after process death.
+mod actions;
+pub use actions::{ReactionCount, ReactionCounts};
 mod directory;
 mod favorites;
 pub(crate) use directory::Contacts;
@@ -47,6 +49,7 @@ pub struct Message {
     pub confirmed: bool,
     pub reply_to: Option<String>,
     pub unavailable: bool,
+    pub recalled: bool,
     pub unread: bool,
     pub expires_in_ms: Option<u64>,
 }

@@ -134,4 +134,14 @@
     <string name="erase_title">要從本機刪除這則訊息嗎？</string>
     <string name="erase_detail">本機會停止傳送這則訊息。已送達的副本和收藏會保留。</string>
     <string name="erase_failed">無法確認刪除結果，請檢查聊天後重試。</string>
+    <string name="reaction_add">用 %1$s 回應</string>
+    <string name="reaction_remove">移除你的 %1$s 回應</string>
+    <string name="reactions_more">載入更多回應</string>
+    <string name="reactions_retry">重新載入回應</string>
+    <string name="reaction_failed">無法變更回應，請檢查訊息後再試。</string>
+    <string name="message_recalled">訊息已撤回</string>
+    <string name="recall">撤回訊息</string>
+    <string name="recall_title">要撤回這則訊息嗎？</string>
+    <string name="recall_detail">其他裝置同步後可套用撤回。另存的副本可能仍會保留。</string>
+    <string name="recall_failed">無法撤回這則訊息，可能已超過撤回時限。</string>
 </resources>

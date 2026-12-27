@@ -134,4 +134,14 @@
     <string name="erase_title">Excluir esta mensagem deste celular?</string>
     <string name="erase_detail">O envio desta mensagem pelo celular será interrompido. As cópias já entregues ou salvas nos Favoritos serão mantidas.</string>
     <string name="erase_failed">Não foi possível confirmar a exclusão. Verifique a conversa e tente novamente.</string>
+    <string name="reaction_add">Reagir com %1$s</string>
+    <string name="reaction_remove">Remover sua reação %1$s</string>
+    <string name="reactions_more">Carregar mais reações</string>
+    <string name="reactions_retry">Recarregar reações</string>
+    <string name="reaction_failed">Não foi possível alterar a reação. Verifique a mensagem e tente novamente.</string>
+    <string name="message_recalled">Mensagem removida pelo remetente</string>
+    <string name="recall">Desfazer envio</string>
+    <string name="recall_title">Desfazer o envio desta mensagem?</string>
+    <string name="recall_detail">Outros dispositivos podem aplicar a remoção ao sincronizar. Cópias salvas separadamente podem permanecer.</string>
+    <string name="recall_failed">Não foi possível desfazer o envio. O prazo pode ter acabado.</string>
 </resources>

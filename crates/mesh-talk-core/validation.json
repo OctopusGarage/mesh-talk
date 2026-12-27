@@ -616,6 +616,7 @@
             "account_reaction_aggregates_on_the_peer_account",
             "own_account_reactions_survive_restart_and_removal",
             "rejected_reaction_append_does_not_create_durable_projection",
+            "account_controls_commit_before_the_participant_flush_and_recheck_authority",
             "sender_can_recall_pending_ordinary_attachment",
             "account_sync_sibling_recalls_imported_protected_saved_card",
             "account_recall_over_the_wire_tombstones_for_the_receiver",

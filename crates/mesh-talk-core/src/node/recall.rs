@@ -270,9 +270,22 @@ impl Node {
         self: &std::sync::Arc<Self>,
         target_account_id: &str,
         target: EventId,
+        authorize: impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError> + Send,
+    ) -> Result<(), NodeError> {
+        self.accept_account_recall_if(target_account_id, target, authorize)?
+            .flush()
+            .await;
+        Ok(())
+    }
+
+    /// Check authorship, lifetime and host authority before committing a recall.
+    pub fn accept_account_recall_if(
+        self: &std::sync::Arc<Self>,
+        target_account_id: &str,
+        target: EventId,
         mut authorize: impl FnMut(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>
         + Send,
-    ) -> Result<(), NodeError> {
+    ) -> Result<super::AccountControlDispatch, NodeError> {
         authorize(&mut || Ok(()))?;
         let my_account = self.account.account_id();
         let acct_conv = account_conversation_id(&my_account, target_account_id);
@@ -332,7 +345,7 @@ impl Node {
             target_account_id.to_string(),
             *target.as_bytes(),
         ));
-        self.publish_account_control(
+        self.commit_account_control(
             control,
             |commit| {
                 authorize(&mut || {
@@ -364,7 +377,6 @@ impl Node {
                 self.publish_own_account_recall(target_account_id, target, wall)
             },
         )
-        .await
     }
 
     /// Recall (unsend) one of OUR OWN channel messages by its event id. Fails if the message

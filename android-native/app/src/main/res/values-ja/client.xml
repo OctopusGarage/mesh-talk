@@ -134,4 +134,14 @@
     <string name="erase_title">この端末からメッセージを削除しますか？</string>
     <string name="erase_detail">この端末からの再送も停止します。配信済みのメッセージとお気に入りは残ります。</string>
     <string name="erase_failed">削除を確認できませんでした。チャットを確認してからやり直してください。</string>
+    <string name="reaction_add">%1$s でリアクション</string>
+    <string name="reaction_remove">自分の %1$s を取り消す</string>
+    <string name="reactions_more">リアクションをさらに読み込む</string>
+    <string name="reactions_retry">リアクションを再読み込み</string>
+    <string name="reaction_failed">リアクションを更新できませんでした。メッセージを確認してからやり直してください。</string>
+    <string name="message_recalled">送信が取り消されました</string>
+    <string name="recall">送信を取り消す</string>
+    <string name="recall_title">このメッセージの送信を取り消しますか？</string>
+    <string name="recall_detail">他の端末には同期時に反映されます。別途保存されたコピーは残る場合があります。</string>
+    <string name="recall_failed">送信を取り消せませんでした。期限が過ぎている可能性があります。</string>
 </resources>

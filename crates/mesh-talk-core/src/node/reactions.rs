@@ -79,6 +79,22 @@ impl Node {
         authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>
         + Send,
     ) -> Result<(), NodeError> {
+        self.accept_account_reaction_if(target_account_id, target, emoji, remove, authorize)?
+            .flush()
+            .await;
+        Ok(())
+    }
+
+    /// Commit under the current host authority. No transport runs until flush.
+    pub fn accept_account_reaction_if(
+        self: &std::sync::Arc<Self>,
+        target_account_id: &str,
+        target: EventId,
+        emoji: &str,
+        remove: bool,
+        authorize: impl FnOnce(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError>
+        + Send,
+    ) -> Result<AccountControlDispatch, NodeError> {
         let my_account = self.account.account_id();
         let control = super::dm::AccountControl::Reaction(ReactionEnvelope::new(
             my_account.clone(),
@@ -88,7 +104,7 @@ impl Node {
             remove,
         ));
         let acct_conv = account_conversation_id(&my_account, target_account_id);
-        self.publish_account_control(control, authorize, || {
+        self.commit_account_control(control, authorize, || {
             let wall = now_millis();
             let payload = ReactionPayload {
                 target,
@@ -98,7 +114,6 @@ impl Node {
             self.record_my_reaction(acct_conv, wall, payload.clone())?;
             self.publish_own_account_reaction(target_account_id, wall, &payload)
         })
-        .await
     }
 
     /// Aggregated reactions for the account conversation with `peer_account_id`. Scans
@@ -605,6 +620,52 @@ mod acceptance_tests {
             );
             assert!(node.recalls.lock().unwrap().targets(&channel).is_empty());
         }
+    }
+
+    #[tokio::test]
+    async fn account_controls_commit_before_the_participant_flush_and_recheck_authority() {
+        let dir = tempfile::tempdir().unwrap();
+        let peer = DeviceIdentity::generate();
+        let account = Account::generate();
+        let recipient = account.account_id();
+        let proof = Announce::new_with_account(&peer, &account, "peer", 1);
+        let (node, _, _) = super::super::test_support::node_with_files(
+            dir.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &proof,
+        );
+        let id = node
+            .enqueue_to_account(&recipient, b"original", None)
+            .await
+            .unwrap();
+        let reaction = node
+            .accept_account_reaction_if(&recipient, id, "👍", false, |commit| commit())
+            .unwrap();
+        let views = node.account_reactions(&recipient).unwrap();
+        assert!(
+            views
+                .iter()
+                .any(|row| row.target == id.to_hex() && row.emoji == "👍")
+        );
+        drop(reaction);
+        let mut checks = 0;
+        let denied = node.accept_account_recall_if(&recipient, id, |commit| {
+            checks += 1;
+            if checks == 1 {
+                commit()
+            } else {
+                Err(NodeError::Authorization("retired".into()))
+            }
+        });
+        assert!(matches!(denied, Err(NodeError::Authorization(_))));
+        assert!(!node.account_history(&recipient, 1).unwrap()[0].recalled);
+        let recall = node
+            .accept_account_recall_if(&recipient, id, |commit| commit())
+            .unwrap();
+        let row = node.account_history(&recipient, 1).unwrap().pop().unwrap();
+        assert!(row.recalled && row.text.is_empty());
+        drop(recall);
     }
 
     #[tokio::test]

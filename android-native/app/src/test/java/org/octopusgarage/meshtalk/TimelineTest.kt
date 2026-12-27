@@ -31,9 +31,31 @@ class TimelineTest {
     }
 
     private fun page(vararg ids: String) = MessageWindow(
-        ids.map { Message(it, "hello", false, 0uL, false, null, false, false, null) },
-        false, false, ids.isEmpty(),
+        ids.map { Message(it, "hello", false, 0uL, false, null, false, false, false, null) },
+        false, false, ids.isEmpty(), 0uL,
     )
+
+    @Test fun recallKeepsTheExactAnchorWhileLocalErasureMovesToItsNeighbor() {
+        val start = Timeline(
+            window = page("left", "chosen", "right"), anchor = "chosen",
+            focus = "chosen", busy = true, sampledAt = 89,
+        )
+        val recalled = start.afterRecall("chosen")
+        assertEquals("chosen", recalled.anchor)
+        assertEquals("chosen", recalled.focus)
+        assertFalse(recalled.busy)
+        assertEquals(89L, recalled.sampledAt)
+        val selected = recalled.messages[1]
+        assertTrue(selected.unavailable && selected.recalled && selected.text.isEmpty())
+        assertEquals("hello", recalled.messages[0].text)
+        assertEquals("hello", recalled.messages[2].text)
+        val local = start.afterErasing("chosen")
+        assertEquals("right", local.anchor)
+        assertNull(local.focus)
+        assertEquals(89L, local.sampledAt)
+        assertEquals(listOf("left", "right"), local.messages.map { it.id })
+        assertEquals("hello", start.messages[1].text)
+    }
 
     @Test fun offlineDeadlinesHideRowsImmediatelyAndScheduleOnlyTheNextChange() {
         val rows = page("a", "b", "c")

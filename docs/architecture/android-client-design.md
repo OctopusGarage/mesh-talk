@@ -621,6 +621,30 @@ in view. Recheck chat activity and unread retention on the next refresh.
 The existing deletion owner scans the conversation in bounded metadata
 pages. The total time depends on the size of that conversation.
 
+### React to a message and recall a sent text
+
+Use the [same account controls](communication-channels.md) as desktop.
+Recheck the account, exact logical ID and visible text before admitting
+an action. Only the authoring account can recall a message, including a
+copy imported by a sibling. Let Core enforce the original send window,
+expiry and any applicable unlimited recall grant. A tombstone can remain
+a history anchor. Never present its previous body in a quote or search.
+
+Commit locally within the unlocked session. One of the two existing
+foreground flush slots must be available before an online action commits.
+Hand the resulting dispatch to the current participant and release the
+session without waiting for network I/O. Lock and network retirement
+cancel that work. An offline action can commit with no listener. As on
+desktop, the local effect is no proof that another device applied it.
+
+Read [reaction summaries](../../crates/mesh-talk-core/src/node/reactions/selected.rs)
+for the current window's eligible IDs. Display the eight desktop quick
+reactions and distinguish the current account's choices. Take up to 24
+projection steps per request, releasing the serial dispatcher between
+steps. A pending page cannot contribute counts. Restart a stale cursor
+once, then offer explicit continuation or retry. Release results on
+window, revision, account or session changes. No timer owns this query.
+
 ### Save and browse Favorites
 
 Save one message or a group of texts from one conversation window. The

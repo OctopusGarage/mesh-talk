@@ -50,6 +50,10 @@ it. A shared draft can change independently while the user types again.
 Record [phone unread state](architecture/android-client-design.md#receive-while-the-screen-changes)
 by exact incoming message ID before the UI acknowledges the reception page.
 Publish a private read only with history sync enabled.
+Commit [reactions and recalls](architecture/android-client-design.md#react-to-a-message-and-recall-a-sent-text)
+under the same authority as desktop. The current participant owns the
+immediate network attempt. Never hold the phone session through a network
+wait or let a replacement session flush the old participant's work.
 
 ## Retry an interrupted Directory page once
 
