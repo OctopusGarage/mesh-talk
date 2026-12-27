@@ -103,6 +103,15 @@ broad repair. A newly started full sweep consumes older roster hints.
 
 ## Desktop identity recovery
 
+The main window starts hidden. Track successful native show and hide operations
+independently of focus. While hidden, consume scoped roster renewals without
+arming a timer or sending a WebView event. Check again under current session
+authority before dispatch since a hide can occur during either wait. Restore
+reads the current roster through activation. No queue of missed renewals is
+needed. In `roster_watch_skips_hidden_renewals_and_checks_visibility_at_dispatch`,
+30 hidden renewals and one interrupted batch emit zero events. A fresh renewal
+after each show reaches the renderer. Runtime retirement still ends the watch.
+
 The desktop host batches roster changes for one second. For the scoped
 presentation event, an unfocused main window also spaces emissions at least
 three seconds apart. The first batch after a quiet period keeps the ordinary

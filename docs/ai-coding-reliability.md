@@ -1168,6 +1168,12 @@ before marking the scan complete. Account maintenance covers this with
 
 ### Missed wakes and incomplete observations
 
+For presentation hints discarded by a hidden consumer, check visibility at
+the producer before scheduling and again after waiting. Use successful window
+transitions since a hidden launch can receive no blur event. Verify recovery
+from the authoritative snapshot and exercise a hide during dispatch delay in
+`roster_watch_skips_hidden_renewals_and_checks_visibility_at_dispatch`.
+
 When readiness shares a wake with ordinary changes, retain the dependency's
 publication epoch across the attempt. Recheck it on failure and on the wake.
 Release only a matching wait, including after a wake raced completion.

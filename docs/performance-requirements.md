@@ -1291,6 +1291,12 @@ separately on a populated profile.
 
 ## Design and review rules
 
+Count presentation-only notifications at the sending boundary. Discarding a
+hint in a hidden renderer still incurs delivery and JavaScript work. Require
+zero WebView roster events for 30 hidden renewals and a batch interrupted by
+hide. Check both [host and renderer recovery](architecture/scheduled-work.md#desktop-identity-recovery)
+without deferring durable reception.
+
 Keep recording time independent of optional visualization. During a visible
 recording allow at most one waveform sampler at 80 ms intervals. Release the
 sampler and its AudioContext when hidden, when reduced motion is requested or

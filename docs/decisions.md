@@ -1614,6 +1614,11 @@ sidebar contents and message view, so its footprint delta cannot set a universal
 desktop limit. The headless node keeps its separate private-commit budget.
 Measure recovery separately from quiet idle.
 
+The native host suppresses [roster hints](architecture/scheduled-work.md#desktop-identity-recovery)
+during hidden startup and after a successful hide. Visibility and focus carry
+different information. Activation can reconstruct this presentation from the
+current roster. Durable reception continues independently.
+
 ## Preserve native installer compatibility when reducing downloads
 
 Keep Intel DMGs compatible with older macOS by optimizing the desktop binary

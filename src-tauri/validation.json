@@ -1524,6 +1524,7 @@
             "tray::",
             "window_geometry::",
             "window_visibility::tests::",
+            "runtime_bootstrap::tests::roster_watch_",
             "desktop_exit::tests::",
             "exit_waits_for_profile_work_and_fences_subsequent_installation",
             "app_lock::tests::locked_commands_allow_only_unlock_and_preferences"
@@ -1999,6 +2000,10 @@
           {
             "name": "Native reception observation parks on the existing change signal when idle. Incomplete eight-receipt pages continue from their own cursor at the one-second limit without requiring new traffic.",
             "reference": "docs/performance-requirements.md#design-and-review-rules"
+          },
+          {
+            "name": "Scoped roster hints stay in the host while the main window is hidden, including an in-flight batch. Activation reads current state and durable wakes remain independent.",
+            "reference": "docs/architecture/scheduled-work.md#desktop-identity-recovery"
           },
           {
             "name": "ACK-qualified fixed invalidation domains preserve newer pending changes; committed receipt-only wakes do not create global state, roster-only hints avoid unrelated payload reloads and legacy consumers retain full repair.",
