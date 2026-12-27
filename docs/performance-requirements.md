@@ -2628,7 +2628,13 @@ leaves the page cursor unchanged. Release storage before checking membership
 or signing. Before a migration write, release the document lock, read live
 event scope and retirement again, then compare the latest document head
 under its own lock. An unchanged readable positive observation needs no
-second scope read. This keeps cold selection and the existing sparse repair
+second scope read. Build the local observer certificate at most once per
+page. Reuse successful body checks by content hash and length only after
+checking each signed key, holder, role and completeness. Drop the evidence
+at page exit or error. In
+`sparse_custody_repair_visits_only_one_page_and_retains_failed_cursor`,
+65 complete heads for one holder require three body reads and three
+observer certificates across pages of 32, 32 and one. This keeps cold selection and the existing sparse repair
 bounded without retaining evidence between turns. See
 `custody_scope_page_preserves_positions_and_rechecks_before_publish`.
 

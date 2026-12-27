@@ -13,6 +13,14 @@ have an ADR in `docs/adr/`.
 See the [ADR index](adr/README.md) for the small set of decisions promoted to
 long-term records.
 
+## Validate repeated custody bodies within one migration page
+
+Different event keys can point to the same content-addressed holder
+observation. The [migration owner](../crates/mesh-talk-core/src/node/account_documents/custody.rs)
+can share one local observer certificate and successful payload checks
+within a page. It must still decide membership, scope, revocation and
+incomplete storage separately for each key. See the [page limits](performance-requirements.md).
+
 ## Capture download demand before rotating tickets
 
 The [download queue](network-design-reference.md#ordinary-file-custody) checks

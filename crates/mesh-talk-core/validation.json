@@ -1242,6 +1242,8 @@
             "channel_custody_retry_skips_own_siblings_and_already_confirmed_account",
             "custody_repair_page_rechecks_mutations_and_never_consumes_partial_sets",
             "channel_custody_retry_turn_verifies_shared_certificate_once_across_rows",
+            "sparse_custody_repair_visits_only_one_page_and_retains_failed_cursor",
+            "custody_scope_page_preserves_positions_and_rechecks_before_publish",
             "channel_custody_scheduling_tracks_group_rows_without_restarting_for_private_messages",
             "custody_retry_classes_each_rotate_through_all_competing_peers",
             "failed_initial_sibling_custody_is_repaired_after_history_recovers",
