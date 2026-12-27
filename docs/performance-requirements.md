@@ -437,6 +437,11 @@ needs its own lookup.
 For a mixed restart, recheck at most 64 exact volatile IDs before the
 first 64-ID delta page without reserving pending slots or adding a timer.
 Use the normal page save and release the exception queue as entries finish.
+For a shared file offer, select one signed row by account, manifest and
+recipient. Never enumerate the other recipients to decide whether to reuse
+this wrapper. Require zero additional GETs after reopening with conflicting
+decisions from two devices in
+`incremental_receive_shared_manifest_reuses_only_the_exact_device_decision`.
 In `incremental_receive_mixed_unknown_control_keeps_restart_repair`, require
 zero repeated retained lookups for 32 retained IDs, one authenticated GET for
 the unknown control and no more GETs on an unchanged warm exchange. Compare
@@ -1447,8 +1452,11 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    use eight policy read guards versus sixteen separate admissions. Reuse
    compiled statements only. Read the current generation and explicit decision
    on every offer, with no startup scan, timer or retained authorization.
-   Read the signed body and action provenance together. Preserve fresh checks
-   on selection and the policy fence on replacement. Exercise
+   Read the signed body and action provenance together.
+   Count one signature verification per newly published control and no extra
+   verification to queue an unchanged prepared decision for incremental upload.
+   Preserve fresh checks on selection and the policy fence on replacement.
+   Exercise
    `consent_publication_reads_each_offer_once_and_rejects_missing_action` and
    `incremental_mailbox_revalidates_only_the_selected_consent_offer`.
    Legacy file identity repair advances over at most 16 archive headers per turn.

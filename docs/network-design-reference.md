@@ -1665,6 +1665,10 @@ bodies or authorization snapshots. Eviction requires verification again; failed
 verification is not cached, and successful owner recapture clears the memo.
 Outgoing reuse compares that verified value with the complete freshly computed
 Decision and current durable policy generation under their existing guards.
+Verify a new control once before opening the write transaction. The transaction
+rechecks the current owner and policy generation and writes that same immutable
+event. Derive the queue entry from the prepared decision. Before sending, select
+the current offer again and require the exact event ID.
 
 This worker deposits the original sender's retained chunks. Existing authorized
 sharing-member recovery still works over reachable application routes; it does
@@ -4052,6 +4056,13 @@ until the page commits. A repair save during rechecks drops the old cursor.
 A relay reset discards the list. Legacy session-only receipts, overflow,
 untracked repair or invalid evidence retain conservative replay. Older
 readers reject the local tag and recover normally. Wire cursors are unchanged.
+
+A group file manifest can have several independent recipient decisions.
+For an incoming consent hint, use the authenticated mailbox peer to select
+the current signed decision for that manifest and require the exact event ID.
+A different device or a replacement decision cannot cover this wrapper.
+An authenticated local echo still checks the current account and storage
+generation. Neither classification grants custody or permits file transfer.
 
 Volatile classification uses
 explicitly named TEMP tables on the existing serialized profile connection,

@@ -544,6 +544,7 @@ async fn assert_incremental_consent_offer_selection(send_only: bool) {
         );
         // Continue from the original check time. A quiet read must not renew it:
         // 75 + 226 seconds crosses the finite 300-second repair deadline.
+        super::super::file_consent::signature_observations::reset();
         assert_eq!(
             node.age_quiet_consent_hints_for_test(std::time::Duration::from_secs(226)),
             expected.len()
@@ -562,6 +563,11 @@ async fn assert_incremental_consent_offer_selection(send_only: bool) {
         assert!(
             super::super::file_consent::offered_observations::count() >= expected.len(),
             "301-second sparse repair must recheck the actual offers"
+        );
+        assert_eq!(
+            super::super::file_consent::signature_observations::count(),
+            0,
+            "queuing unchanged verified controls must not verify their signatures again"
         );
         assert!(
             custody >= expected.len(),
@@ -751,13 +757,21 @@ async fn assert_incremental_consent_offer_selection(send_only: bool) {
     }
     node.set_attachment_global_auto(true).unwrap();
     expected = node.file_consent_events(&sender.public()).unwrap();
-    let progress = OpaqueMailboxProgress::new(
+    let mut progress = OpaqueMailboxProgress::new(
         &relay.public(),
         &sender.public(),
         Some(conversation),
         mailbox,
     );
-    let selected = SelectedOpaqueControl::from_event(&expected[0]).unwrap();
+    let selected = node
+        .opaque_controls(
+            &mut progress,
+            &|| true,
+            SelectedOpaqueControl::from_prepared,
+        )
+        .unwrap()
+        .remove(&expected[0].id)
+        .expect("the queued control must refer to this exact signed decision");
     assert_eq!(
         node.selected_opaque_control(&progress, &selected, &|| true)
             .unwrap()
@@ -788,7 +802,8 @@ async fn assert_incremental_consent_offer_selection(send_only: bool) {
         .pop()
         .unwrap();
     assert_ne!(replacement.id, selected.id);
-    let replacement = SelectedOpaqueControl::from_event(&replacement).unwrap();
+    let replacement =
+        SelectedOpaqueControl::from_prepared(replacement, Some((decision.file, decision.manifest)));
     assert!(
         node.selected_opaque_control(&progress, &replacement, &|| true)
             .unwrap()
@@ -815,7 +830,10 @@ async fn assert_incremental_consent_offer_selection(send_only: bool) {
         .unwrap()
         .pop()
         .unwrap();
-    let other = SelectedOpaqueControl::from_event(&other).unwrap();
+    let other = SelectedOpaqueControl::from_prepared(
+        other,
+        Some((other_decision.file, other_decision.manifest)),
+    );
     assert!(
         node.selected_opaque_control(&progress, &other, &|| true)
             .unwrap()
@@ -977,7 +995,7 @@ async fn incremental_selected_identity_control_rechecks_current_binding() {
         .await
         .unwrap();
     let bundle = node.file_message_identity_bundle(card).unwrap().unwrap();
-    let selected = SelectedOpaqueControl::from_event(&bundle).unwrap();
+    let selected = SelectedOpaqueControl::from_prepared(bundle.clone(), None);
     let SelectedOpaqueControlKind::Identity(references) = &selected.kind else {
         panic!("fixture must exercise the selected identity descriptor branch");
     };

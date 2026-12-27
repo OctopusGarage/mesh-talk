@@ -465,17 +465,16 @@ enum SelectedOpaqueControlKind {
 }
 
 impl SelectedOpaqueControl {
-    fn from_event(event: &Event) -> Result<Self, LogError> {
-        let kind = if super::file_message_identity::is_bundle(event) {
-            SelectedOpaqueControlKind::Identity(super::file_message_identity::bundle_references(
-                event,
-            ))
-        } else {
-            let decision = super::file_consent::Decision::open(event)
-                .ok_or_else(|| LogError::Serialization("invalid selected opaque control".into()))?;
-            SelectedOpaqueControlKind::Consent(decision.file, decision.manifest)
+    // A prepared consent already binds this exact offer. Queue only its IDs.
+    // Selection still resolves the live control and requires the same event ID.
+    fn from_prepared(event: Event, consent: Option<(ConversationId, EventId)>) -> Self {
+        let kind = match consent {
+            Some((file, manifest)) => SelectedOpaqueControlKind::Consent(file, manifest),
+            None => SelectedOpaqueControlKind::Identity(
+                super::file_message_identity::bundle_references(&event),
+            ),
         };
-        Ok(Self { id: event.id, kind })
+        Self { id: event.id, kind }
     }
 }
 
@@ -1198,7 +1197,7 @@ impl Node {
                     .expect("projection lock not poisoned")
                     .authorized_event_ids(&conv)?;
             }
-            controls = self.opaque_controls(progress, authorize_upload)?;
+            controls = self.opaque_controls(progress, authorize_upload, |event, _| event)?;
         }
         let requested: HashSet<_> = source_ids.iter().copied().collect();
         source_ids.extend(controls.keys().copied());
@@ -1284,11 +1283,12 @@ impl Node {
         }
         Ok(complete)
     }
-    fn opaque_controls<F: Fn() -> bool + Sync>(
+    fn opaque_controls<T>(
         &self,
         progress: &mut OpaqueMailboxProgress,
-        authorize_upload: &F,
-    ) -> Result<HashMap<EventId, Event>, LogError> {
+        authorize_upload: &(impl Fn() -> bool + Sync),
+        select: impl Fn(Event, Option<(ConversationId, EventId)>) -> T,
+    ) -> Result<HashMap<EventId, T>, LogError> {
         let mut controls = HashMap::new();
         if RelayMailbox::short_expiry(&progress.mailbox.id()).is_some() {
             return Ok(controls);
@@ -1305,7 +1305,7 @@ impl Node {
                         bundle.id,
                         &super::file_message_identity::bundle_references(bundle),
                     )? {
-                        controls.insert(current.id, current);
+                        controls.insert(current.id, select(current, None));
                     }
                 }
             }
@@ -1328,8 +1328,8 @@ impl Node {
                 let mut no_control_due = Vec::new();
                 for outcome in prepared {
                     match outcome {
-                        super::file_consent::ConsentControlOutcome::Prepared(event) => {
-                            controls.insert(event.id, event);
+                        super::file_consent::ConsentControlOutcome::Prepared(event, offer) => {
+                            controls.insert(event.id, select(event, Some(offer)));
                         }
                         super::file_consent::ConsentControlOutcome::PendingNoPublishedControl(
                             file,
@@ -1493,11 +1493,20 @@ impl Node {
                 }
                 match self.accept_file_consent_event(&event, &progress.recipient) {
                     Ok(true) => {
-                        self.remember_consent_transport(progress.mailbox.id(), outer_id, &event)?;
+                        self.remember_consent_transport(
+                            progress.mailbox.id(),
+                            outer_id,
+                            &event,
+                            &progress.recipient,
+                        )?;
                         // Recognized controls include ineligible/malformed ones.
                         // Only an exact durable decision or authenticated own echo
                         // qualifies this cursor for reuse in another runtime.
-                        if self.consent_transport_seen(progress.mailbox.id(), outer_id)? {
+                        if self.consent_transport_seen(
+                            progress.mailbox.id(),
+                            outer_id,
+                            &progress.recipient,
+                        )? {
                             semantic.push((outer_id, event.id));
                         }
                         self.observe_mailbox_work(

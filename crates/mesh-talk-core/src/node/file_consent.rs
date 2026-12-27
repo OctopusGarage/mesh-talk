@@ -157,7 +157,8 @@ impl Decision {
 /// An absent result is unqualified; only this explicit pending branch proves
 /// that a background publication currently owes no control.
 pub(in crate::node) enum ConsentControlOutcome {
-    Prepared(Event),
+    // These IDs come from the exact signed decision checked at publication.
+    Prepared(Event, (ConversationId, EventId)),
     PendingNoPublishedControl(ConversationId, EventId),
 }
 
@@ -235,7 +236,7 @@ impl Node {
             .prepare_file_consent_controls(sender, offers, include_pending)?
             .into_iter()
             .filter_map(|outcome| match outcome {
-                ConsentControlOutcome::Prepared(event) => Some(event),
+                ConsentControlOutcome::Prepared(event, ..) => Some(event),
                 ConsentControlOutcome::PendingNoPublishedControl(..) => None,
             })
             .collect())
@@ -400,7 +401,7 @@ impl Node {
                     store.publish_control_for_action(event.clone(), generation, action_sequence)?;
                     event
                 };
-                controls.push(ConsentControlOutcome::Prepared(event));
+                controls.push(ConsentControlOutcome::Prepared(event, (file, manifest)));
             }
         }
         Ok(controls)

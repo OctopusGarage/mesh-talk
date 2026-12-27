@@ -354,10 +354,9 @@ impl Node {
                 state_mut(p).control_scope = self.consent_control_scope(p)?;
             }
             let selected = self
-                .opaque_controls(p, current)?
-                .values()
-                .map(SelectedOpaqueControl::from_event)
-                .collect::<Result<VecDeque<_>, _>>()?;
+                .opaque_controls(p, current, SelectedOpaqueControl::from_prepared)?
+                .into_values()
+                .collect::<VecDeque<_>>();
             state_mut(p).controls_initially_empty = selected.is_empty();
             state_mut(p).controls = Some(selected);
         }

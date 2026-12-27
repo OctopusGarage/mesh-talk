@@ -3056,7 +3056,10 @@ a restart, reclassify every volatile exception under current authority or
 rescan from the beginning. Never warm a failed read as an empty checkpoint.
 Exercise interruption before the first save and recovery after the storage
 barrier returns in `validated_cold_receipt_warms_existing_owner_without_writes`.
-Only fresh proof can release a deferred retry. Semantic evidence must never
+Only fresh proof can release a deferred retry. Keep the same recipient
+scope from admission through replay. Test two signers with different
+decisions for one manifest so a unique-row assumption cannot silently
+discard valid progress. Semantic evidence must never
 enter HAVE or custody. The
 [incremental receive regressions](../crates/mesh-talk-core/src/node/opaque_relay/incremental_receive_tests.rs)
 retain the actual checkpoint through reopen instead of deleting it before testing.

@@ -250,7 +250,7 @@ async fn incremental_unfinished_upload_survives_fifth_scope_pressure() {
         join(task).await;
         assert!(received.is_ok(), "protected uploads must not starve receive-only GET: {received:?}");
         assert_ne!(office.state.body_read_counts(), reads, "receive-only round must perform actual GET");
-        assert!(node.consent_transport_seen(receive_mailbox_id, outer_id).unwrap(),
+        assert!(node.consent_transport_seen(receive_mailbox_id, outer_id, &remote.public()).unwrap(),
             "receive-only GET must authenticate and process its Decision");
         assert!(!node.log.lock().unwrap().has(&consent.id).unwrap(),
             "transport classification must not manufacture retained custody");
@@ -553,25 +553,45 @@ async fn incremental_receive_imported_identity_cursor_survives_reopen() {
 
 #[tokio::test]
 async fn incremental_receive_exact_consent_mapping_survives_reopen() {
-    assert_consent_mapping_survives_reopen(false, false, false).await;
+    assert_consent_mapping_survives_reopen(ConsentCase::Peer).await;
 }
 
 #[tokio::test]
 async fn incremental_receive_own_consent_mapping_survives_reopen() {
-    assert_consent_mapping_survives_reopen(true, false, false).await;
+    assert_consent_mapping_survives_reopen(ConsentCase::Own).await;
 }
 
 #[tokio::test]
 async fn incremental_receive_mixed_unknown_control_keeps_restart_repair() {
-    assert_consent_mapping_survives_reopen(true, true, false).await;
+    assert_consent_mapping_survives_reopen(ConsentCase::Mixed).await;
 }
 
 #[tokio::test]
 async fn incremental_receive_failed_consent_hint_keeps_restart_repair() {
-    assert_consent_mapping_survives_reopen(true, false, true).await;
+    assert_consent_mapping_survives_reopen(ConsentCase::FailedHint).await;
 }
 
-async fn assert_consent_mapping_survives_reopen(own: bool, unknown: bool, cache_failure: bool) {
+#[tokio::test]
+async fn incremental_receive_shared_manifest_reuses_only_the_exact_device_decision() {
+    assert_consent_mapping_survives_reopen(ConsentCase::SharedManifest).await;
+}
+
+#[derive(Clone, Copy)]
+enum ConsentCase {
+    Peer,
+    Own,
+    Mixed,
+    FailedHint,
+    SharedManifest,
+}
+
+async fn assert_consent_mapping_survives_reopen(case: ConsentCase) {
+    let own = matches!(
+        case,
+        ConsentCase::Own | ConsentCase::Mixed | ConsentCase::FailedHint
+    );
+    let unknown = matches!(case, ConsentCase::Mixed);
+    let cache_failure = matches!(case, ConsentCase::FailedHint);
     use crate::eventlog::sync::network::NetworkSyncStore;
     use crate::node::work_observation::{OrderWorkObserver, RetainedOrigin};
     let observe = |node: &mut std::sync::Arc<Node>| {
@@ -648,6 +668,26 @@ async fn assert_consent_mapping_survives_reopen(own: bool, unknown: bool, cache_
             .receive_control(event.clone())
             .unwrap();
     }
+    let other_recipient = if matches!(case, ConsentCase::SharedManifest) {
+        let other = DeviceIdentity::generate();
+        let mut decision = payload.clone();
+        decision.recipient = other.public();
+        decision.recipient_account = Account::generate().account_id();
+        decision.decision = crate::node::ReceiveDecision::Declined;
+        let mut store = node.file_consent.lock().unwrap();
+        assert!(
+            store
+                .receive_control(decision.event(&other, 1).unwrap())
+                .unwrap()
+        );
+        assert!(
+            store.received_control(payload.manifest).unwrap().is_none(),
+            "the manifest alone cannot identify either signed decision"
+        );
+        Some(other.public())
+    } else {
+        None
+    };
     let outer = mailbox.wrap(&event).unwrap();
     let outer_id = outer.id;
     office.ingest(outer).unwrap();
@@ -804,6 +844,14 @@ async fn assert_consent_mapping_survives_reopen(own: bool, unknown: bool, cache_
             .is_empty(),
         "consent classification must never grant retained custody"
     );
+    if let Some(other) = other_recipient {
+        assert!(
+            !node
+                .consent_transport_seen(mailbox.id(), outer_id, &other)
+                .unwrap(),
+            "a different recipient's current decision must not cover this wrapper"
+        );
+    }
     let database = node.storage.database();
     let changes = database.read(|c| Ok(c.total_changes())).unwrap();
     let commits = database.successful_write_commits();
@@ -815,7 +863,10 @@ async fn assert_consent_mapping_survives_reopen(own: bool, unknown: bool, cache_
         .unwrap()
         .body_read_counts();
     for _ in 0..8 {
-        assert!(node.consent_transport_seen(mailbox.id(), outer_id).unwrap());
+        assert!(
+            node.consent_transport_seen(mailbox.id(), outer_id, &remote.public())
+                .unwrap()
+        );
     }
     assert_eq!(database.read(|c| Ok(c.total_changes())).unwrap(), changes);
     assert_eq!(database.successful_write_commits(), commits);
@@ -855,7 +906,10 @@ async fn assert_consent_mapping_survives_reopen(own: bool, unknown: bool, cache_
                 .unwrap()
                 > before
         );
-        assert!(node.consent_transport_seen(mailbox.id(), outer_id).unwrap());
+        assert!(
+            node.consent_transport_seen(mailbox.id(), outer_id, &remote.public())
+                .unwrap()
+        );
     }
     if !unknown {
         exchange_receive_only(&node, office.clone(), &relay, &remote.public()).await;
@@ -881,7 +935,11 @@ async fn assert_consent_mapping_survives_reopen(own: bool, unknown: bool, cache_
         .unwrap()
         .put_wrapper_hint(&hint_key, b"corrupt")
         .unwrap();
-    assert!(!node.consent_transport_seen(mailbox.id(), outer_id).unwrap());
+    assert!(
+        !node
+            .consent_transport_seen(mailbox.id(), outer_id, &remote.public())
+            .unwrap()
+    );
     node.opaque_receive_cache
         .lock()
         .unwrap()
@@ -897,7 +955,7 @@ async fn assert_consent_mapping_survives_reopen(own: bool, unknown: bool, cache_
         })
         .unwrap();
     assert!(matches!(
-        node.consent_transport_seen(mailbox.id(), outer_id),
+        node.consent_transport_seen(mailbox.id(), outer_id, &remote.public()),
         Err(LogError::StaleCursor)
     ));
     database
@@ -918,7 +976,8 @@ async fn assert_consent_mapping_survives_reopen(own: bool, unknown: bool, cache_
         })
         .unwrap();
     assert!(
-        node.consent_transport_seen(mailbox.id(), outer_id).is_err(),
+        node.consent_transport_seen(mailbox.id(), outer_id, &remote.public())
+            .is_err(),
         "authoritative failure cannot acknowledge an own echo either"
     );
     database
@@ -935,11 +994,11 @@ async fn assert_consent_mapping_survives_reopen(own: bool, unknown: bool, cache_
         malformed_identity.recipient.x25519_pub[0] ^= 1;
         let other = malformed_identity.event(&node.identity, 1).unwrap();
         let other_outer = EventId::new([183; 32]);
-        node.remember_consent_transport(mailbox.id(), other_outer, &other)
+        node.remember_consent_transport(mailbox.id(), other_outer, &other, &remote.public())
             .unwrap();
         assert!(
             !node
-                .consent_transport_seen(mailbox.id(), other_outer)
+                .consent_transport_seen(mailbox.id(), other_outer, &remote.public())
                 .unwrap(),
             "same Ed key with a different recipient X key is not an own echo"
         );
@@ -950,7 +1009,9 @@ async fn assert_consent_mapping_survives_reopen(own: bool, unknown: bool, cache_
             .receive_control(payload.event(&remote, 2).unwrap())
             .unwrap();
         assert!(
-            !node.consent_transport_seen(mailbox.id(), outer_id).unwrap(),
+            !node
+                .consent_transport_seen(mailbox.id(), outer_id, &remote.public())
+                .unwrap(),
             "supersession is not exact evidence"
         );
         database
@@ -962,7 +1023,11 @@ async fn assert_consent_mapping_survives_reopen(own: bool, unknown: bool, cache_
                 Ok(())
             })
             .unwrap();
-        assert!(!node.consent_transport_seen(mailbox.id(), outer_id).unwrap());
+        assert!(
+            !node
+                .consent_transport_seen(mailbox.id(), outer_id, &remote.public())
+                .unwrap()
+        );
     }
     let ordinary = ConversationId::new([184; 32]);
     node.append_event(ordinary, EventKind::Message, vec![0; 64])
@@ -975,7 +1040,9 @@ async fn assert_consent_mapping_survives_reopen(own: bool, unknown: bool, cache_
         .drop_conversation(&ordinary)
         .unwrap();
     assert!(
-        !node.consent_transport_seen(mailbox.id(), outer_id).unwrap(),
+        !node
+            .consent_transport_seen(mailbox.id(), outer_id, &remote.public())
+            .unwrap(),
         "real destruction invalidates own classifications too"
     );
 }

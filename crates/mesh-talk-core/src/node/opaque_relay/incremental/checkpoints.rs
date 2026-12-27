@@ -376,6 +376,7 @@ impl Node {
         &self,
         mailbox: ConversationId,
         outer: EventId,
+        peer: &PublicIdentity,
     ) -> Result<bool, LogError> {
         let account = self.account.public().ed25519_pub;
         let keys = [
@@ -393,7 +394,7 @@ impl Node {
         };
         Ok(
             self.current_semantic_profile(&keys[0], values[0].as_deref())?
-                || self.current_consent_transport(&keys[1], values[1].as_deref())?,
+                || self.current_consent_transport(&keys[1], values[1].as_deref(), peer)?,
         )
     }
 
@@ -401,6 +402,7 @@ impl Node {
         &self,
         mailbox: ConversationId,
         outer: EventId,
+        peer: &PublicIdentity,
     ) -> Result<bool, LogError> {
         let key = consent_hint_key(&self.account.public().ed25519_pub, mailbox, outer);
         let bytes = self
@@ -410,13 +412,14 @@ impl Node {
             .get_wrapper_hint(&key)
             .ok()
             .flatten();
-        self.current_consent_transport(&key, bytes.as_deref())
+        self.current_consent_transport(&key, bytes.as_deref(), peer)
     }
 
     fn current_consent_transport(
         &self,
         key: &[u8],
         bytes: Option<&[u8]>,
+        peer: &PublicIdentity,
     ) -> Result<bool, LogError> {
         let Some(body) = bytes.and_then(|bytes| self.open_mailbox_hint(key, bytes)) else {
             return Ok(false);
@@ -434,14 +437,26 @@ impl Node {
         {
             return Ok(false);
         }
-        // Even the unconditional own-recipient exclusion must cross the current
-        // account/generation fence. A missing current fact is safe only for it.
+        self.consent_revision_matches(EventId::new(manifest), EventId::new(inner), own, peer)
+    }
+
+    fn consent_revision_matches(
+        &self,
+        manifest: EventId,
+        inner: EventId,
+        own: bool,
+        peer: &PublicIdentity,
+    ) -> Result<bool, LogError> {
+        // A group manifest has independent signed decisions for each device.
+        // The mailbox peer signed an incoming decision. Even a local echo must
+        // cross the storage and account fences before it can be skipped.
+        let local = own.then(|| self.identity.public());
         let current = self
             .file_consent
             .lock()
             .expect("file consent lock")
-            .received_control(EventId::new(manifest))?;
-        Ok(own || current.is_some_and(|event| event.id == EventId::new(inner)))
+            .received_decision_snapshot_for(manifest, local.as_ref().unwrap_or(peer))?;
+        Ok(own || current.is_some_and(|(id, _)| id == inner))
     }
 
     pub(in crate::node::opaque_relay) fn remember_consent_transport(
@@ -449,6 +464,7 @@ impl Node {
         mailbox: ConversationId,
         outer: EventId,
         event: &Event,
+        peer: &PublicIdentity,
     ) -> Result<(), LogError> {
         let Some(payload) = crate::node::file_consent::Decision::open(event) else {
             return Ok(());
@@ -456,12 +472,9 @@ impl Node {
         // Decision::open proves sender != recipient. Full recipient equality
         // therefore proves this node can never apply its own echoed decision.
         let own = payload.recipient == self.identity.public();
-        let current = self
-            .file_consent
-            .lock()
-            .expect("file consent lock")
-            .received_control(payload.manifest)?;
-        if !own && current.is_none_or(|current| current.id != event.id) {
+        if (!own && payload.recipient != *peer)
+            || !self.consent_revision_matches(payload.manifest, event.id, own, peer)?
+        {
             return Ok(());
         }
         let epoch = self
@@ -917,12 +930,9 @@ mod tests {
     #[tokio::test]
     async fn semantic_pair_misses_share_one_read_and_corrupt_consent_does_not_hide_profile() {
         let dir = tempfile::tempdir().unwrap();
-        let peer = crate::discovery::Announce::new_with_account(
-            &DeviceIdentity::generate(),
-            &Account::generate(),
-            "peer",
-            9,
-        );
+        let remote = DeviceIdentity::generate();
+        let peer =
+            crate::discovery::Announce::new_with_account(&remote, &Account::generate(), "peer", 9);
         let (node, _, _) = crate::node::test_support::node_with_files(
             dir.path(),
             DeviceIdentity::generate(),
@@ -934,23 +944,37 @@ mod tests {
         let outer = EventId::new([44; 32]);
         let before = READ_GUARDS.get();
         assert!(!node.semantic_profile_seen(mailbox, outer).unwrap());
-        assert!(!node.consent_transport_seen(mailbox, outer).unwrap());
+        assert!(
+            !node
+                .consent_transport_seen(mailbox, outer, &remote.public())
+                .unwrap()
+        );
         assert_eq!(READ_GUARDS.get() - before, 2);
         for id in [outer, EventId::new([45; 32])] {
             let before = READ_GUARDS.get();
-            assert!(!node.semantic_transport_seen(mailbox, id).unwrap());
+            assert!(
+                !node
+                    .semantic_transport_seen(mailbox, id, &remote.public())
+                    .unwrap()
+            );
             assert_eq!(READ_GUARDS.get() - before, 1);
         }
         node.remember_semantic_profile(mailbox, outer, EventId::new([46; 32]), true)
             .unwrap();
-        assert!(node.semantic_transport_seen(mailbox, outer).unwrap());
+        assert!(
+            node.semantic_transport_seen(mailbox, outer, &remote.public())
+                .unwrap()
+        );
         let key = consent_hint_key(&node.account.public().ed25519_pub, mailbox, outer);
         node.opaque_receive_cache
             .lock()
             .unwrap()
             .put_wrapper_hint(&key, b"broken")
             .unwrap();
-        assert!(node.semantic_transport_seen(mailbox, outer).unwrap());
+        assert!(
+            node.semantic_transport_seen(mailbox, outer, &remote.public())
+                .unwrap()
+        );
         // A wrong SQLite storage class invalidates the entire page. Retry
         // each key independently so a valid profile still qualifies.
         node.storage
@@ -966,10 +990,13 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        assert!(node.semantic_transport_seen(mailbox, outer).unwrap());
+        assert!(
+            node.semantic_transport_seen(mailbox, outer, &remote.public())
+                .unwrap()
+        );
         assert!(
             !node
-                .semantic_transport_seen(ConversationId::new([47; 32]), outer)
+                .semantic_transport_seen(ConversationId::new([47; 32]), outer, &remote.public())
                 .unwrap()
         );
     }

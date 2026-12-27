@@ -340,7 +340,9 @@ the remaining hints whenever admission stops.
 
 Group file discovery checks the durable consent source once per bounded
 recipient page of one manifest. Keep signed decisions and errors specific to
-each device. A discovery result may enqueue work but cannot authorize a
+each device. Mailbox replay already knows the peer. Use that device and the
+exact event ID to validate a decision even when other recipients have replied
+to the same offer. A discovery result may enqueue work but cannot authorize a
 network transfer. The transfer owner checks the latest consent, membership
 and source again. Preserve the periodic repair for missed wakes.
 

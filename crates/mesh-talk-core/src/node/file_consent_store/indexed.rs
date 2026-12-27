@@ -636,8 +636,8 @@ impl IndexedFileConsentStore {
         policy_generation: u64,
         action_sequence: u64,
     ) -> Result<(), LogError> {
-        let payload =
-            Decision::open(&event).ok_or_else(|| invalid("invalid file consent control"))?;
+        let control =
+            SignedControl::open(&event).ok_or_else(|| invalid("invalid file consent control"))?;
         self.check_write()?;
         self.source.profile().database().transaction(|c| {
             let owner = self.check_on(c)?;
@@ -647,8 +647,9 @@ impl IndexedFileConsentStore {
             if current != policy_generation {
                 return Err(invalid("attachment policy changed before consent publication"));
             }
-            apply_on(c, &account, Record::Published(event), self.limit)?;
-            c.execute("UPDATE file_consent_published SET session=?3,generation=?4 WHERE account=?1 AND manifest=?2", params![account, payload.manifest.as_bytes().as_slice(), FILE_ACTION_MARKER.as_slice(), action_sequence.to_be_bytes().as_slice()])?;
+            initialize_on(c, &account)?;
+            apply_signed_on(c, &account, &control, true, false, self.limit)?;
+            c.execute("UPDATE file_consent_published SET session=?3,generation=?4 WHERE account=?1 AND manifest=?2", params![account, control.decision().manifest.as_bytes().as_slice(), FILE_ACTION_MARKER.as_slice(), action_sequence.to_be_bytes().as_slice()])?;
             Ok(())
         })
     }
@@ -914,6 +915,7 @@ impl IndexedFileConsentStore {
             }
         })
     }
+    #[cfg(test)]
     pub(crate) fn received_control(&self, id: EventId) -> Result<Option<Event>, LogError> {
         Ok(self.unique_received_decision(id)?.map(|(event, _)| event))
     }
@@ -1297,14 +1299,22 @@ mod tests {
 
     #[test]
     fn consent_publication_reads_each_offer_once_and_rejects_missing_action() {
+        use crate::node::file_consent::signature_observations;
+
         let (_directory, node, sender) = consent_offer_fixture(8);
         let offers = node.file_consent_offers(&sender.public()).unwrap();
         assert_eq!(offers.len(), 8);
         let prepare = || node.file_consent_controls(&sender.public(), &offers, false);
         let take_reads = || node.file_consent.lock().unwrap().publication_reads.take();
         take_reads();
+        signature_observations::reset();
         let first = prepare().unwrap();
         assert_eq!(first.len(), offers.len());
+        assert_eq!(
+            signature_observations::count(),
+            offers.len(),
+            "verify each new immutable control once, outside the write transaction"
+        );
         assert_eq!(take_reads(), offers.len());
         assert_eq!(prepare().unwrap(), first);
         assert_eq!(take_reads(), offers.len());
