@@ -3245,3 +3245,10 @@ focus while checking when the current user's loaded settings disable both
 automatic triggers. Cover the shell and portals while checking any automatic
 or unknown policy, since native locking can precede notification. A failed
 status read still locks the session.
+
+## Preserve the plugin D-Bus API during the security migration
+
+Use the [reviewed D-Bus backport](ci-maintenance.md#linux-d-bus-dependency-review)
+only for Linux plugins still tied to the blocking 5.x API. Use the fixed
+upstream release for the native asynchronous clients. Retire the backport
+when the final plugin migrates. Keep new security advisories blocking review.

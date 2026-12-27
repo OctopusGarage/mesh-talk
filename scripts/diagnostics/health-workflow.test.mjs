@@ -124,3 +124,29 @@ test("health primes fresh frontend dependencies before capturing supervised inpu
   assert.equal(result.status, 17, result.stderr || result.stdout);
   assert.equal(JSON.parse(readFileSync(trace, "utf8")).primed, true);
 });
+
+test("the Tauri zbus backport requires review of new or missing RustSec records", async t => {
+  const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { spawnSync } = await import("node:child_process");
+  const home = mkdtempSync(join(tmpdir(), "mesh dbus advisories "));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const run = () => spawnSync(process.platform === "win32" ? "python" : "python3", ["scripts/ci/check-zbus-backport.py"], {
+    env: { ...process.env, CARGO_HOME: home }, encoding: "utf8",
+  });
+  assert.match(run().stderr, /Missing zbus advisory/);
+  const db = join(home, "advisory-dbs", "advisory-db-test", "crates", "zbus");
+  mkdirSync(db, { recursive: true });
+  writeFileSync(join(db, "RUSTSEC-2026-0724.md"), "");
+  const reviewed = run();
+  assert.equal(reviewed.status, 0, reviewed.stderr);
+  writeFileSync(join(db, "RUSTSEC-2099-0123.md"), "");
+  const fresh = run();
+  assert.notEqual(fresh.status, 0);
+  assert.match(fresh.stderr, /RUSTSEC-2099-0123/);
+  for (const file of ["../../.github/workflows/check-health.yml", "../check-health.sh"]) {
+    const script = readFileSync(new URL(file, import.meta.url), "utf8");
+    assert.match(script, /cargo deny check[\s\S]*python3 scripts\/ci\/check-zbus-backport\.py/u);
+  }
+});

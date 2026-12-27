@@ -789,14 +789,16 @@ for (const [pkg, name] of [
   ["mesh-talk-core", "node::account_documents::tests::group_inventory_publication_progresses_while_unrelated_peer_sync_is_held"],
   ["mesh-talk-core", "node::account_sync::selection_tests::account_wake_requires_fresh_inventory_despite_received_owner_access"],
 ]) {
-  test(`Linux reserves four slots without changing deadlines for ${name}`, () => {
+  const alsoMac = name.includes("account_wake_requires_fresh_inventory") ||
+    name.endsWith("::legacy_reference_owner_policy_and_dissolve_commit_real_source_effects_over_noise");
+  test(`${alsoMac ? "Linux and macOS reserve" : "Linux reserves"} four slots without changing deadlines for ${name}`, () => {
     const config = readFileSync(new URL("../../.config/nextest.toml", import.meta.url), "utf8");
     const overrides = config.split("[[profile.default.overrides]]").slice(1)
       .map(section => section.split(/^\[/mu)[0])
       .filter(section => section.includes(name));
     assert.equal(overrides.length, 1);
     const [entry] = overrides;
-    const platform = name.includes("account_wake_requires_fresh_inventory")
+    const platform = alsoMac
       ? 'cfg(any(target_os = "linux", target_os = "macos"))'
       : 'cfg(target_os = "linux")';
     assert.ok(entry.includes(`platform = '${platform}'`));

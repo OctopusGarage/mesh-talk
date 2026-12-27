@@ -534,6 +534,35 @@ artifacts. GitHub's download action reports a digest mismatch as a warning;
 the evidence consumer must explicitly reject it. See [artifact validation](https://docs.github.com/en/actions/tutorials/store-and-share-data#validating-artifacts)
 for the platform behavior.
 
+## Linux D-Bus dependency review
+
+Keep the desktop and portal clients on zbus 6.9.0 or newer. The released
+Tauri notification, opener and single-instance plugins still require the
+[5.x blocking API](https://github.com/tauri-apps/plugins-workspace/issues/3716).
+The Cargo patch in [vendor/zbus-5](../vendor/zbus-5/Cargo.toml) preserves that
+API and the existing execution model until those consumers migrate.
+
+The source is the [zbus 5.19.0 registry archive](https://static.crates.io/crates/zbus/zbus-5.19.0.crate),
+SHA-256 `5db4be7c075cb421e4b7ee645541604239bd243ba7c357511f4ff3a74b555907`.
+Compare its `src/`, README and MIT license with the vendored files. The
+normalized manifest omits upstream development targets and dependencies,
+disables publication and marks the local build with `+mesh.1`. Apart from
+comment spelling, the only source changes are under `src/message/`.
+Following [the upstream fix](https://github.com/z-galaxy/zbus/pull/2251),
+`field_code.rs` and `fields.rs` consume unknown fields without losing known
+ones. In 5.x, `header.rs` must also mask unsupported flag bits. Linux
+`dbus_tests::` checks both extensions and rejection of invalid known fields.
+
+Cargo omits a registry checksum for a path patch. After `cargo deny check`,
+[the backport check](../scripts/ci/check-zbus-backport.py) verifies the
+reviewed files, lock identity and the zbus advisories in the same RustSec
+checkout. Review any additional record against the backport before accepting
+it. Keep [RUSTSEC-2026-0724](https://rustsec.org/advisories/RUSTSEC-2026-0724.html)
+active for every registry dependency. When the last plugin migrates, remove
+the patch, its sources, the test-only alias and the additional check together.
+Verify the Linux dependency tree and exercise notifications, file reveal,
+single-instance activation, screenshots and network cost observation.
+
 ## Frontend dependency audit exceptions
 
 The existing `frontend/audit-ci.json` owner blocks high and critical advisories,
@@ -1166,13 +1195,13 @@ same-source preparation, hidden-contact delivery, retired file copy, concurrent 
 chunk, reference invitation decline, legacy and modern reference owner controls,
 inventory publication during a held peer sync, and held inventory wake
 fixtures each start at high priority and reserve all four default Nextest
-slots during their Noise exchanges. The held inventory wake fixture also
-reserves all four slots on macOS, where it can otherwise
-overlap the positive wake fixture and a large inventory test. Keep operation,
-checkpoint recovery and Inventory recovery deadlines intact. Verify each
-exact case in its Linux default shard and check
-the complete union. Isolation limits contention without establishing the cause
-of an individual recovery timeout.
+slots during their Noise exchanges. On macOS reserve all four slots for
+the held inventory wake and the legacy reference owner control. This keeps
+large inventory and file transfers out of their convergence windows. Keep
+operation, checkpoint recovery and Inventory recovery deadlines intact.
+Verify each case in its applicable default shard and check the complete union.
+Isolation limits contention without establishing the cause of an individual
+recovery timeout.
 
 ## Fix instability at the owning boundary
 
