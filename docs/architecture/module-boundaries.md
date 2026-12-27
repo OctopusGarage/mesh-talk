@@ -11,6 +11,35 @@ The [canonical glossary](../../GLOSSARY.md) defines domain concepts;
 The layers and owners below are implementation responsibilities, not declarations
 that every module or crate is a separate DDD bounded context.
 
+## One typed adapter per IPC command
+
+Before adding a public entry point, locate the existing decision and migrate
+internal callers together when they share the same semantics. Keep distinct
+authority, lifetime and completion guarantees explicit. Review compatibility
+for published SDKs, external integrations, wire identifiers and stored data
+before removing any surface. `make standards-check` checks literal Tauri
+commands across production modules under `frontend/src/lib/api/`, including
+named import aliases and namespace calls. Dynamic dispatch, wrappers and
+semantic overlap still require review.
+
+## Review compiler-resolved Rust exports
+
+For a changed public library, generate a fresh rustdoc JSON file in the same
+checkout. Substitute the affected package and its library name as needed.
+
+```bash
+cargo +nightly rustdoc --locked -p mesh-talk-protocol --lib -- -Z unstable-options --output-format json
+node scripts/validation/standards.mjs --rustdoc target/doc/mesh_talk_protocol.json
+```
+
+Repeat the flag for multiple libraries. This opt-in review reports multiple
+names for one resolved target in the same module and matching public function
+signatures with version, new, legacy, compatibility or optimization suffixes.
+Parameter names do not distinguish signatures. Inherent methods are grouped
+by receiver type. Review intent before merging or retiring an API. Different
+feature sets, glob exports, trait methods and arbitrary semantic equivalence
+need separate review. The normal structural gate requires no nightly compiler.
+
 ## 1. Dependency direction
 
 | Layer                                       | Owns                                                                                          | Depends on                                              | Must delegate                                                        |

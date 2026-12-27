@@ -82,14 +82,14 @@ class RetentionTests(unittest.TestCase):
         wrapper = SCRIPT.resolve().with_name("limit-rustc.py")
         self.assertIn(str(wrapper), output.splitlines())
 
-        def launch(name, crate):
+        def launch(name, crate, manifest=None):
             directory = self.base / name
             directory.mkdir()
             child = subprocess.Popen(
                 [wrapper, sys.executable, "-c",
                  "import time; open('ready', 'w').close(); time.sleep(60)",
                  "--crate-name", crate],
-                cwd=directory, env=self.env,
+                cwd=directory, env=dict(self.env, CARGO_MANIFEST_DIR=str(manifest or "")),
             )
             self.addCleanup(child.wait, timeout=5)
             self.addCleanup(child.kill)
@@ -101,11 +101,19 @@ class RetentionTests(unittest.TestCase):
                 self.assertLess(time.monotonic(), deadline, name)
                 time.sleep(0.05)
 
-        first = launch("first", "mesh_talk")
+        first = launch("first", "mesh_talk", self.root / "src-tauri")
         launch("second", "mesh_talk_core")
         ready("first")
         ready("second")
-        waiting = launch("third", "mesh_talk_node")
+        core = self.root / "crates/mesh-talk-core"
+        core.mkdir(parents=True)
+        (core / "Cargo.toml").write_text('[package]\nname="mesh-talk-core"\n')
+        waiting = launch("third", "mesh_talk_node", core)
+        synthetic = self.base / "coverage-fixture"
+        synthetic.mkdir()
+        (synthetic / "Cargo.toml").write_text('[package]\nname="mesh-talk-core"\n')
+        launch("fixture", "mesh_talk_core", synthetic)
+        ready("fixture")
         launch("other", "unrelated")
         ready("other")
         self.assertIsNone(waiting.poll())
@@ -177,6 +185,17 @@ class RetentionTests(unittest.TestCase):
             self.assertTrue(RETENTION.project(self.root))
             with patch.dict(os.environ, self.env, clear=True):
                 self.assertFalse(RETENTION.custom_cargo_output(self.root, []))
+
+    def test_dry_run_measures_incremental_even_under_budget(self):
+        cache = self.root / "target/debug/incremental"
+        cache.mkdir(parents=True)
+        item = cache / "query-cache.bin"
+        item.write_bytes(b"x" * 8192)
+        size, _ = RETENTION.tree_stats(cache)
+        preview = self.run_cli("clean", "--dry-run")
+        self.assertIn(f"Incremental cache: {size} bytes at {cache}", preview.stdout)
+        self.assertNotIn("Incremental cache:", self.run_cli("clean").stdout)
+        self.assertTrue(item.exists())
 
     def test_budget_discovers_worktrees_and_preserves_binaries(self):
         other = self.base / "other"

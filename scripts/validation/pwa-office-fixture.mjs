@@ -1,3 +1,4 @@
+import { checkRuntime } from "../evals/pwa-runtime.mjs";
 import { capturePhone } from "./pwa-capture.mjs";
 // HTTPS façade over the local Workers runtime. Chromium trusts only the test
 // certificate installed by the enclosing enrollment scenario.
@@ -431,8 +432,10 @@ export async function verifyOffice(page, origin, tls, listen, native) {
   );
   const grant = JSON.parse(await page.locator("#grant-data").inputValue());
   await capturePhone(page, "grant");
-  await page.locator("#grant-info").click();
-  assert.equal(await page.locator("#grant-data").inputValue(), "");
+  await checkRuntime("MT-PWA-020", "browser_runtime", async () => {
+    await page.locator("#grant-info").click();
+    assert.equal(await page.locator("#grant-data").inputValue(), "");
+  });
   await page.locator("#history-grant").click();
   await page.waitForFunction(
     () => document.getElementById("grant-data").value.length > 0,
@@ -500,32 +503,34 @@ export async function verifyOffice(page, origin, tls, listen, native) {
     );
     const attempts = Number(process.env.PWA_TEST_DENIAL_ROUNDS ?? 1);
     assert.ok(Number.isInteger(attempts) && attempts >= 1 && attempts <= 50);
-    for (let attempt = 1; attempt <= attempts; attempt++) {
-      // Distinguish a missing or unexpected mailbox response from a UI failure.
-      const [denial] = await Promise.all([
-        page.waitForResponse(
-          (response) =>
-            response.url() === office + "/v1/challenge" &&
-            response.request().method() === "POST",
-        ),
-        suggestion.click(),
-      ]);
-      assert.equal(
-        denial.status(),
-        403,
-        "Unapproved mailbox must deny the challenge",
-      );
-      // The click clears the previous result synchronously and disables the
-      // control until its own request has finished updating the UI.
-      await page
-        .locator("#office-options > button:first-of-type:enabled")
-        .waitFor();
-      await page
-        .locator("#office-status")
-        .filter({ hasText: /mailbox access.*403/ })
-        .waitFor();
-      assert.ok(await page.locator("#office-guide").isHidden());
-    }
+    await checkRuntime("MT-PWA-019", "backend_runtime", async () => {
+      for (let attempt = 1; attempt <= attempts; attempt++) {
+        // Distinguish a missing or unexpected mailbox response from a UI failure.
+        const [denial] = await Promise.all([
+          page.waitForResponse(
+            (response) =>
+              response.url() === office + "/v1/challenge" &&
+              response.request().method() === "POST",
+          ),
+          suggestion.click(),
+        ]);
+        assert.equal(
+          denial.status(),
+          403,
+          "Unapproved mailbox must deny the challenge",
+        );
+        // The click clears the previous result synchronously and disables the
+        // control until its own request has finished updating the UI.
+        await page
+          .locator("#office-options > button:first-of-type:enabled")
+          .waitFor();
+        await page
+          .locator("#office-status")
+          .filter({ hasText: /mailbox access.*403/ })
+          .waitFor();
+        assert.ok(await page.locator("#office-guide").isHidden());
+      }
+    });
     console.log("Verified HTTP and visible mailbox denials", attempts);
     await capturePhone(page, "office-denied");
     const { stdout } = await promisify(execFile)(process.execPath, [
@@ -578,14 +583,16 @@ export async function verifyOffice(page, origin, tls, listen, native) {
     await page.locator("#verify-all").click();
     await page.locator("#verify-all:enabled").waitFor();
     await page.evaluate(() => window.restoreSetup());
-    assert.match(
-      await page.locator("#setup-result").innerText(),
-      /Verified 1.*desktop.local/,
-    );
-    assert.equal(
-      await page.locator("#route-status").innerText(),
-      "Automatic · My computer",
-    );
+    await checkRuntime("MT-PWA-019", "browser_runtime", async () => {
+      assert.match(
+        await page.locator("#setup-result").innerText(),
+        /Verified 1.*desktop.local/,
+      );
+      assert.equal(
+        await page.locator("#route-status").innerText(),
+        "Automatic · My computer",
+      );
+    });
     await capturePhone(page, "partial-setup");
     await page.evaluate(async () => {
       const { orderedOffices } = await import("./routes.js");
@@ -685,23 +692,27 @@ export async function verifyOffice(page, origin, tls, listen, native) {
     await page.locator("#compose:visible").waitFor();
     await page.locator("#settings").click();
     await page.locator("#office-settings > summary").click();
-    await page.getByText("Check post-office replies", { exact: true }).click();
-    await page.getByText("Post-office check complete.").waitFor();
-    await capturePhone(page, "pull");
-    await page.getByText("Deposit pending messages", { exact: true }).click();
-    await page
-      .getByText("Post office confirmed custody of 1 message(s).")
-      .waitFor();
+    await checkRuntime("MT-PWA-022", "browser_runtime", async () => {
+      await page.getByText("Check post-office replies", { exact: true }).click();
+      await page.getByText("Post-office check complete.").waitFor();
+      await capturePhone(page, "pull");
+      await page.getByText("Deposit pending messages", { exact: true }).click();
+      await page
+        .getByText("Post office confirmed custody of 1 message(s).")
+        .waitFor();
+    });
     if (native.endpoint.historyWires) {
-      if (native.endpoint.dropHistoryUploads) {
-        native.endpoint.dropHistoryUploads = false;
-        native.endpoint.beforeReceipt = native.endpoint.historyWires.length;
-        assert.ok(native.endpoint.beforeReceipt >= 2);
-      } else assert.equal(native.endpoint.historyWires.length, 2);
-      assert.ok(
-        native.endpoint.historyWires[0] === native.endpoint.historyWires[1],
-        "Lost history response must retry identical ciphertext after reload",
-      );
+      await checkRuntime("MT-PWA-022", "backend_runtime", async () => {
+        if (native.endpoint.dropHistoryUploads) {
+          native.endpoint.dropHistoryUploads = false;
+          native.endpoint.beforeReceipt = native.endpoint.historyWires.length;
+          assert.ok(native.endpoint.beforeReceipt >= 2);
+        } else assert.equal(native.endpoint.historyWires.length, 2);
+        assert.ok(
+          native.endpoint.historyWires[0] === native.endpoint.historyWires[1],
+          "Lost history response must retry identical ciphertext after reload",
+        );
+      });
     }
     await capturePhone(page, "deposit");
     if (process.env.PWA_TEST_NATIVE_OFFICE === "1") {

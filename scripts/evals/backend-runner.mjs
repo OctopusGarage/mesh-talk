@@ -38,9 +38,9 @@ export function backendCargoArgs(target, coverage = false, ciProfile = false) {
   return [...(coverage ? ["llvm-cov", "--no-report"] : ["test"]), "--locked", ...profile, "-p", "mesh-talk-core", "--test", target, "--", "--ignored", "--test-threads=1", "--nocapture"];
 }
 
-export async function runCargo(target, { env = process.env, ciProfile = false, command = ["cargo", ...backendCargoArgs(target, env.EVAL_COVERAGE === "1", ciProfile)], maxOutputBytes = 16 * 1024 * 1024, timeoutMs = 20 * 60 * 1000, signal, cwd } = {}) {
+export async function runCargo(target, { env = process.env, ciProfile = false, command = ["cargo", ...backendCargoArgs(target, env.EVAL_COVERAGE === "1", ciProfile)], maxOutputBytes = 16 * 1024 * 1024, timeoutMs = 20 * 60 * 1000, signal, cwd, onStderr } = {}) {
   const result = await runCommand(command[0], command.slice(1), {
-    cwd, env: { ...env, CARGO_TERM_COLOR: "never" }, timeoutMs, maxOutputBytes, outputLimitIsFailure: true, signal,
+    cwd, env: { ...env, CARGO_TERM_COLOR: "never" }, timeoutMs, maxOutputBytes, outputLimitIsFailure: true, signal, onStderr,
   });
   return { ...result, failure: result.timedOut ? `Backend suite timeout: ${target}` : result.cancelled ? "Backend evaluation cancelled" : result.error };
 }

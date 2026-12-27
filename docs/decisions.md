@@ -13,6 +13,35 @@ have an ADR in `docs/adr/`.
 See the [ADR index](adr/README.md) for the small set of decisions promoted to
 long-term records.
 
+## Preserve interrupted Control priority across local deferral
+
+The [Control scheduler](network-design-reference.md#g-linking-and-ongoing-account-synchronization)
+keeps the existing per-peer resume marker with the checkpoint. Dispatch can
+return without obtaining a socket. Retain the marker across local deferral
+only, preserving backoff and the separate paired comparison rules.
+
+## Allow live channel sends to reach reserved TCP capacity
+
+An ordinary dial can spend the full two-second capacity wait owning the
+endpoint. Use the existing [delivery admission budget](network-design-reference.md#session-reuse-contract)
+for direct live channel fanout so it can follow that owner. Keep the peer
+deadline, reservations and background repair policy unchanged.
+
+## Replay existing fixtures without recording user sessions
+
+[Native backend](testing-feedback-loop.md#replay-a-native-backend-scenario)
+and [browser](testing-feedback-loop.md#replay-one-browser-scenario) runs
+resolve registered test identities in the current checkout. Only bounded
+observations enter comparison reports. Keep acceptance with the owning test
+and its evidence validator. Never interpret a replay file as a command.
+
+## Keep PR observations outside the desktop
+
+The agent host owns [PR notifications and task handoff](testing-feedback-loop.md#continue-independent-work-during-pr-checks).
+Reconcile the event SHA and attempt against GitHub before diagnosis. A timing
+snapshot cannot authorize a retry or merge. This avoids an idle polling loop
+and keeps the existing first-failure workflow as the only automated retry owner.
+
 ## Retry an interrupted Directory page once
 
 A lost v4 session can hide a newly published inventory from a current sibling
@@ -1051,6 +1080,19 @@ Different installed Codex versions can expose different catalogs for the same
 account. Use the newest stable CLI on PATH and its preferred visible model.
 Keep explicit provider commands authoritative and require one in CI. See the
 [evaluation workflow](evals/README.md#evaluation-workflow-and-limits).
+
+## Keep evaluation evidence scoped to the observed assertion
+
+Record each executed browser and backend check independently. Compare
+matching run profiles and track missing observations separately from product
+failures. Synthetic judge controls cannot establish user impact or device
+acceptance. Keep run evidence outside the maintained
+[product regression suite](evals/README.md#product-regressions).
+
+Reuse the PR enrollment fixture for Chromium evidence. Run the broader product
+matrix on a schedule or explicit request. Compare only compatible runs and
+keep provider credentials on trusted main runs. The [project skill and
+recurring goal](evals/README.md#automated-product-evaluation) share this runner.
 
 ## Keep asynchronous collections in a stable dialog frame
 

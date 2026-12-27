@@ -11,7 +11,7 @@ if [[ "${1:-}" == "--changed" ]]; then
     "$ROOT_DIR"/*) changed="${changed#"$ROOT_DIR"/}" ;;
   esac
   case "$changed" in
-    AGENTS.md | Makefile | hooks/* | scripts/* | .claude/* | \
+    AGENTS.md | Makefile | hooks/* | scripts/* | .claude/* | .agents/skills/mesh-talk-evals/SKILL.md | \
       .github/* | docs/evals/* | docs/ARCHITECTURE.md | docs/README.md | \
       specifications/testing_guidelines.md | specifications/task_completion_criteria.md | \
       crates/mesh-talk-core/src/node/* | crates/mesh-talk-core/src/transport/* | \
@@ -71,6 +71,9 @@ require_file "docs/evals/ai-eval-suite.json"
 require_file "docs/evals/module-coverage.json"
 require_file "docs/evals/mobile-pwa-ai-eval-suite.json"
 require_file "docs/evals/mobile-pwa-evidence-coverage.json"
+require_file ".agents/skills/mesh-talk-evals/SKILL.md"
+require_file "docs/evals/product-regression-suite.json"
+require_file "scripts/evals/run.mjs"
 require_file "docs/evals/prompts/agent-contract-evaluator.md"
 require_contains "docs/evals/README.md" "MT-AI-001" "AI eval case registry"
 require_contains "docs/evals/README.md" "make eval-smoke" "delivery eval runbook"

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { coordinate, prFeedback, stepArea, triage } from "../ci/pr-feedback.mjs";
 import test from "node:test";
 import { percentile, summarizeRun, buildReport, readPages, collectReport, mainPushHistory } from "../ci/timing-report.mjs";
 
@@ -126,4 +127,103 @@ test("main push history records the first failure and retry even if the third at
   assert.equal(partial.firstPass, false);
   assert.equal(partial.retryDelaySeconds, null);
   assert.equal(partial.timeToGreenSeconds, null);
+});
+
+
+const inspect = (runs, checks = [], statuses = []) => triage(buildReport({ runs, checks, statuses }), 7);
+test("PR feedback surfaces failed steps during other work and never infers a retry", () => {
+  const failed = job(2, 0, 10, 41, { conclusion: "failure", steps: [
+    { name: "Run Playwright", conclusion: "failure", completed_at: stamp(38) },
+  ] });
+  const result = inspect([run({ run_attempt: 2, run_started_at: stamp(8), status: "in_progress", conclusion: null, jobs: [failed] })]);
+  assert.equal(result.action, "diagnose");
+  assert.equal(result.pending, true);
+  assert.equal(result.issues[0].area, "scenario");
+  assert.equal(result.earliestFailureSecondsFromAttempt, 30);
+  assert.equal(inspect([run({ run_attempt: 2, jobs: [failed] })]).earliestFailureSecondsFromAttempt, null);
+});
+
+test("PR feedback distinguishes absent, cancelled, failed external and completed evidence", () => {
+  const good = run({ jobs: [job(1, 0, 10, 20)] });
+  const check = { id: 1, name: "check", status: "completed", conclusion: "success" };
+  assert.equal(inspect([]).action, "await-evidence");
+  assert.equal(inspect([good]).action, "await-evidence");
+  assert.equal(inspect([good], [check]).action, "review-required-checks");
+  assert.equal(inspect([{ ...good, conclusion: "cancelled" }], [check]).action, "inspect-cancellation");
+  assert.equal(inspect([good], [check], [{ id: 3, context: "external", state: "error" }]).action, "diagnose");
+  assert.equal(inspect([{ ...good, pull_requests: [{ number: 8 }] }], [check]).action, "await-evidence");
+  assert.equal(inspect([good], [{ ...check, status: "queued" }]).action, "await-evidence");
+});
+
+test("PR event feedback drops closed or replaced heads before and after collection", async () => {
+  const sha = run().head_sha;
+  const pr = { number: 7, state: "open", head: { sha } };
+  const read = async (rows) => prFeedback("o/r", 7, sha, () => rows.shift(), async () => {
+    assert.ok(rows.length);
+    return buildReport({ runs: [], checks: [], statuses: [] });
+  });
+  assert.equal((await read([{ ...pr, state: "closed" }])).action, "discard-stale");
+  assert.equal((await read([pr, { ...pr, head: { sha: "b".repeat(40) } }])).action, "discard-stale");
+  assert.equal((await read([pr, pr])).candidateReady, false);
+});
+
+test("same-head rerun invalidates a failure while collecting the report", async () => {
+  const sha = run().head_sha;
+  const get = endpoint => endpoint.endsWith("/pulls/7")
+    ? { number: 7, state: "open", head: { sha } }
+    : run({ run_attempt: 2 });
+  const result = await prFeedback("o/r", 7, sha, get, collect);
+  async function collect() {
+    return buildReport({ runs: [run({ conclusion: "failure", jobs: [] })], checks: [], statuses: [] });
+  }
+  assert.equal(result.action, "refresh-snapshot");
+  assert.equal(result.issues, undefined);
+});
+
+test("classify the operation and exclude jobs associated with another PR on the same SHA", () => {
+  assert.equal(stepArea("Install nextest"), "environment");
+  assert.equal(stepArea("Build test archive"), "build");
+  assert.equal(stepArea("Run ESLint"), "static");
+  assert.equal(stepArea("Upload coverage"), "coverage");
+  assert.equal(stepArea("Unknown operation"), "unknown");
+  const unrelated = run({ pull_requests: [{ number: 9 }], conclusion: "failure",
+    jobs: [job(20, 0, 10, 20, { conclusion: "failure" })] });
+  const result = inspect([unrelated], [{ id: 20, name: "test", status: "completed", conclusion: "failure" }]);
+  assert.equal(result.action, "await-evidence");
+  assert.deepEqual(result.issues, []);
+});
+
+test("event coordination reserves overlapping paths, respects dependencies and routes repairs to the originating PR", async () => {
+  const sha = run().head_sha;
+  const active = [{ id: "network", paths: ["core/node"], number: 7, sha }];
+  const tasks = ["core", "CORE/node/send.rs", "ui", "core/nodes"].map((path, i) =>
+    ({ id: "task-" + i, paths: [path], state: "ready", dependsOn: i === 2 ? ["network"] : [] }));
+  const get = () => ({ number: 7, state: "open", head: { sha } });
+  let checks = [];
+  const next = () => coordinate("o/r", { active, tasks }, get, async () => buildReport({ runs: [], checks, statuses: [] }));
+  assert.equal((await next()).task, "task-3");
+  tasks[0].state = "working";
+  assert.equal((await next()).action, "resolve-conflict");
+  tasks[0].state = "ready";
+  tasks[3].state = "working";
+  assert.equal((await next()).action, "continue");
+  checks = [{ id: 1, name: "external", status: "completed", conclusion: "failure" }];
+  const repair = await next();
+  assert.equal(repair.action, "repair");
+  assert.equal(repair.number, 7);
+  assert.equal(repair.sha, sha);
+  active[0].corrections = 2;
+  assert.equal((await next()).action, "isolate-failure");
+  assert.equal((await coordinate("o/r", { active, tasks, mainBlocked: true })).action, "restore-main");
+  active[0].sha = "b".repeat(40);
+  assert.equal((await next()).action, "discard-stale");
+  tasks[1].paths = ["../escape"];
+  await assert.rejects(next, /literal/);
+});
+
+test("a broken API or oversized queue cannot silently admit new work", async () => {
+  const active = [{ id: "one", number: 1, paths: ["docs"], sha: run().head_sha }];
+  await assert.rejects(coordinate("o/r", { active, tasks: [] }, () => { throw Error("offline"); }), /offline/);
+  await assert.rejects(coordinate("o/r", { active: Array(3).fill(active[0]), tasks: [] }), /two/);
+  assert.equal((await coordinate("o/r", { active: [], tasks: [] })).action, "idle");
 });

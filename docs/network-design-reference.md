@@ -2546,6 +2546,9 @@ original resume page and an active locally selected executor remain protected.
 The replacement page is followed by the owed interrupted page before more sender
 hints; a hint storm cannot repeatedly cancel either turn. Completed initial
 credits do not protect every later page of an unfinished pair.
+For an unpaired interrupted read, local admission deferral preserves its
+resume priority until the next eligible attempt. The existing retry deadline
+still applies. An admitted attempt spends that priority even on remote failure.
 Partial-page and parked-comparison retry deadlines remain in force,
 and policy/identity changes retire stale tokens. Hints confer no read or mutation
 authority; every replacement exchange performs normal session admission.
@@ -4437,6 +4440,10 @@ contention before its own deadline and preserve verified progress. Bounded
 delivery exchanges explicitly select RouteProgress admission: at most the exact
 route's adaptive authentication deadline plus the two-second outbound TCP
 capacity wait, while their enclosing dial/control deadlines remain authoritative.
+Immediate direct channel fanout uses this budget inside its 15-second peer
+turn. An ordinary dial can own the same endpoint for the entire TCP capacity
+wait before the live sender can request its reserved slot. Background channel
+repair retains ordinary backpressure. Both paths still check for reuse first.
 This policy is separate from priority and does not apply to unrelated account,
 background or interactive consumers. Generic TCP capacity admission retains its
 two-second wait; the actual handshake retains its adaptive route deadline.

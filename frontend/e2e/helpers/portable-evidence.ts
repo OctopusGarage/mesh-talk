@@ -44,6 +44,26 @@ export const test = mocked.extend<{ portableEvidence: void }>({
         fixtureError = String(error);
         throw error;
       } finally {
+        // Only the isolated replay command requests this body-free observation.
+        const runtime =
+          process.env.MESH_SCENARIO_SNAPSHOT === "1"
+            ? await page
+                .evaluate(() => ({
+                  dialogs: document.querySelectorAll('[role="dialog"]').length,
+                  messageRows:
+                    document.querySelectorAll("[data-message-id]").length,
+                  logs: document.querySelectorAll('[role="log"]').length,
+                  composerFocused: !!document.activeElement?.closest(
+                    '[data-testid="composer-input"]',
+                  ),
+                  shellMounted: !!document.querySelector(
+                    '[data-testid="chat-shell"]',
+                  ),
+                  horizontalOverflow:
+                    document.documentElement.scrollWidth > window.innerWidth,
+                }))
+                .catch(() => null)
+            : undefined;
         const screenshotPath = testInfo.outputPath("screenshot.png");
         try {
           await page.screenshot({ path: screenshotPath });
@@ -66,6 +86,7 @@ export const test = mocked.extend<{ portableEvidence: void }>({
         await writeFile(
           evidencePath,
           JSON.stringify({
+            runtime,
             platform: process.platform,
             browser: browserName,
             sourceSha,

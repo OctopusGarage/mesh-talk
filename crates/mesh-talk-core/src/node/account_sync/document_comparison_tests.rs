@@ -371,5 +371,91 @@ fn restored_comparison_repays_the_exact_interrupted_page_through_dispatch() {
     let next = comparisons.finish(&key, foreground, None, DeviceSyncPolicy::default());
     assert!(next.continuation);
     assert!(comparisons.paid_resume(&key, true));
+    assert!(
+        !comparisons.resume_pending(&key),
+        "only the pair owns the next credit"
+    );
     assert_eq!(comparisons.dispatch(&key, &inputs), original);
+}
+
+#[test]
+fn interrupted_control_keeps_resume_priority_only_through_local_deferral() {
+    use crate::node::account_documents::sync::DocumentSyncCursor as Cursor;
+    let public = PublicIdentity {
+        ed25519_pub: [3; 32],
+        x25519_pub: [4; 32],
+    };
+    let key = DocumentPeer::new(&public, DocumentLane::Control);
+    let requests = HashMap::new();
+    let inputs = ControlInputs::new(&requests, &[]);
+    let mut comparisons = DocumentComparisons::default();
+    let original = comparisons.dispatch(&key, &inputs);
+    assert!(!comparisons.resume_pending(&key));
+    assert!(
+        comparisons
+            .restore(&key, original, None, DeviceSyncPolicy::default)
+            .is_none()
+    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let mut state = comparisons.dispatch(&key, &inputs);
+    assert!(comparisons.resume_pending(&key));
+    state.cursor = Cursor::control_test_deferral(deadline);
+    assert!(
+        comparisons
+            .finish(&key, state, None, DeviceSyncPolicy::default())
+            .continuation
+    );
+    assert_eq!(comparisons.deadline(&key), Some(deadline));
+    assert!(comparisons.resume_pending(&key));
+    let mut retry = comparisons.dispatch(&key, &inputs);
+    retry.cursor = Cursor::control_test_page(None);
+    comparisons.finish(&key, retry, None, DeviceSyncPolicy::default());
+    assert!(!comparisons.resume_pending(&key));
+    let next = comparisons.dispatch(&key, &inputs);
+    comparisons.restore(&key, next, None, DeviceSyncPolicy::default);
+    let mut failed = comparisons.dispatch(&key, &inputs);
+    failed.cursor = Cursor::control_test_timeout(std::time::Instant::now());
+    comparisons.finish(&key, failed, None, DeviceSyncPolicy::default());
+    assert!(
+        !comparisons.resume_pending(&key),
+        "remote errors cannot renew priority"
+    );
+    let next = comparisons.dispatch(&key, &inputs);
+    comparisons.restore(&key, next, None, DeviceSyncPolicy::default);
+    assert!(comparisons.resume_pending(&key));
+    comparisons.retain(&HashSet::new());
+    assert!(!comparisons.resume_pending(&key));
+}
+
+#[test]
+fn removing_one_control_peer_clears_only_its_deferred_resume() {
+    use crate::node::account_documents::sync::DocumentSyncCursor as Cursor;
+    let [removed, retained] = [1, 2].map(|id| {
+        DocumentPeer::new(
+            &PublicIdentity {
+                ed25519_pub: [id; 32],
+                x25519_pub: [id + 2; 32],
+            },
+            DocumentLane::Control,
+        )
+    });
+    let requests = HashMap::new();
+    let inputs = ControlInputs::new(&requests, &[]);
+    let mut comparisons = DocumentComparisons::default();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    for key in [&removed, &retained] {
+        let state = comparisons.dispatch(key, &inputs);
+        comparisons.restore(key, state, None, DeviceSyncPolicy::default);
+        let mut resume = comparisons.dispatch(key, &inputs);
+        resume.cursor = Cursor::control_test_deferral(deadline);
+        comparisons.finish(key, resume, None, DeviceSyncPolicy::default());
+        assert!(comparisons.resume_pending(key));
+        assert_eq!(comparisons.deadline(key), Some(deadline));
+    }
+
+    comparisons.remove(&removed);
+    assert!(!comparisons.resume_pending(&removed));
+    assert_eq!(comparisons.deadline(&removed), None);
+    assert!(comparisons.resume_pending(&retained));
+    assert_eq!(comparisons.deadline(&retained), Some(deadline));
 }

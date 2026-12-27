@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { stepArea } from "./pr-feedback.mjs";
 import { archiveProfile } from "./windows-coverage.mjs";
 
 const allocationMessage = "The job was not acquired by Runner of type hosted even after multiple attempts";
@@ -152,7 +153,7 @@ export function inspectPrFailure({ run, repository, server = "https://github.com
   for (const job of failed) {
     const jobUrl = `${url}/job/${job.id}`;
     const steps = (job.steps ?? []).filter((step) => unsuccessful.has(step.conclusion) && positiveId(step.number));
-    const links = steps.map((step) => `[${label(step.name)}](${jobUrl}#step:${step.number}:1)`);
+    const links = steps.map((step) => `${stepArea(step.name)} [${label(step.name)}](${jobUrl}#step:${step.number}:1)`);
     lines.push(`- [${label(job.name)}](${jobUrl}) (${label(job.conclusion)})${links.length ? " — " + links.join(", ") : ""}`);
   }
 
