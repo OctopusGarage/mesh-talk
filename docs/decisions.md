@@ -1605,9 +1605,10 @@ Measure recovery separately from quiet idle.
 
 ## Preserve native installer compatibility when reducing downloads
 
-Keep the same DMG format on Apple Silicon and Intel Macs. Optimize both
-desktop binaries for size and limit Rust exports before signing. Measure both the download
-and the installed executable. Use ULFO compression and retain standard Deflate for
+Keep Intel DMGs compatible with older macOS by optimizing the desktop binary
+for size and limiting Rust exports before signing. Measure both the download
+and the installed executable. Keep Apple Silicon speed optimization and use
+LZMA for its manual DMG. Retain LZFSE for Intel and standard Deflate for
 headless ZIP consumers. Prefer the signed standalone Windows installer when
 the website knows the architecture. The [package size budgets](updates.md#manual-package-size-budgets)
 own format selection and verification.

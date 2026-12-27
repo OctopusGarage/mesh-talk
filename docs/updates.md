@@ -243,13 +243,14 @@ installed in temporary staging only. Offline builds can supply those wheels
 with `PIP_NO_INDEX=1` and `PIP_FIND_LINKS`. The background and Finder metadata
 stay outside the signed application and updater.
 
-The macOS collector verifies and
-compresses it to ULFO (LZFSE) before checksumming and signing the ZIP. ULFO is
-supported on current macOS versions and avoids legacy ULMO/UDBZ compression
-paths that can fail with `hdiutil` temporary-volume errors. It verifies the
-converted image and keeps it only when smaller. The macOS desktop release uses
+The macOS collector converts the staged read-only image to ULMO (LZMA) on
+Apple Silicon and ULFO (LZFSE) on Intel before checksumming and signing the ZIP.
+Apple Silicon retains `opt-level = 3` for the application and its dependencies.
+A conversion failure, including a temporary-volume error, stops packaging before
+publication. The collector verifies the
+converted image and keeps it only when smaller. The Intel Mac desktop release uses
 Cargo's size optimization (`opt-level = "s"`) for the application and its dependencies
-to keep the compressed image within budget. Before signing, the desktop linker on both Mac architectures
+to keep the compressed image within budget. Before signing, the Intel desktop linker
 hides the Rust v0 generic and nested symbol names (`__RI*` and `__RN*`) so
 their export tables do not inflate the installed binary. It preserves the
 native entry points and C exports. Other desktop targets and the separate
