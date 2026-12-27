@@ -3648,6 +3648,14 @@ when its publication ends, even if arrival came first. Exercise cancellation,
 overflow and unrelated recipients in
 `node::channels::fanout_tests::live_channel_relay_`.
 
+When several devices can accept a file, distinguish two pending decisions
+from a late answer after withdrawal. In the
+[direct file test](../crates/mesh-talk-core/src/node/direct_file/tests.rs)
+`account_invitation_decline_does_not_veto_another_device`, queue both local
+answers before the next network turn. Match the sender's selected device to
+the only saved copy and check its bytes. Separately observe withdrawal of the
+exact invitation and require a late answer to fail without creating a file.
+
 For linked profiles, subscribe before sending and check the receiving store
 for the target revision after each wake, within one deadline. A sender's
 best-effort flush cannot prove receiver projection. The [loopback test](../crates/mesh-talk-core/src/node/node_tests.rs)

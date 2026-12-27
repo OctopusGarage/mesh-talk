@@ -130,7 +130,7 @@
         "guide": "docs/architecture/attachment-transfer.md#live-direct-transfer",
         "invariants": [
           {
-            "name": "Only fresh direct routes qualify, including after admission waits. Only explicit consent permits a body. Encryption defaults on without downgrade. Optional SHA-256 defaults off. An authenticated save receipt completes the send. Personal downloads must match a live authorized card and its digest. Recall blocks subsequent release.",
+            "name": "Only fresh direct routes qualify, including after admission waits. Only explicit consent permits a body. A decline affects only that device. The first valid acceptance selects one recipient and withdraws the other offers. Encryption defaults on without downgrade. Optional SHA-256 defaults off. An authenticated save receipt completes the send. Personal downloads must match a live authorized card and its digest. Recall blocks subsequent release.",
             "reference": "docs/architecture/attachment-transfer.md#live-direct-transfer"
           }
         ]
