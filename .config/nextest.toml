@@ -39,6 +39,19 @@ filter = 'package(=mesh-talk-core) & test(=node::account_group::tests::selected_
 priority = 100
 threads-required = 4
 
+# Keep competing macOS tests out of the private-copy and custody exchanges.
+[[profile.default.overrides]]
+platform = 'cfg(target_os = "macos")'
+filter = 'package(=mesh-talk-core) & test(=node::account_group::tests::messages::failed_private_send_copy_retries_the_same_source_frame_before_terminal_adoption)'
+priority = 100
+threads-required = 4
+
+[[profile.default.overrides]]
+platform = 'cfg(target_os = "macos")'
+filter = 'package(=mesh-talk-core) & test(=node::account_group::tests::optional_custody_latency::external_custody_reaches_sibling_while_authenticated_history_is_held)'
+priority = 100
+threads-required = 4
+
 # Keep multi-device setup, file retirement and control exchanges clear of competing peer rigs.
 [[profile.default.overrides]]
 platform = 'cfg(target_os = "linux")'

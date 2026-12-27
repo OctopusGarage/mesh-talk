@@ -1206,10 +1206,13 @@ modern reference owner controls, inventory publication during a held peer sync,
 and held inventory wake fixtures each start at high priority and reserve all
 four default Nextest slots during their Noise exchanges. Keep the legacy leave's
 15-second commit window and signed departure proof with history off.
-On macOS reserve all four slots for
-the held inventory wake and the legacy reference owner control. This keeps
-large inventory and file transfers out of their convergence windows. Keep
-operation, checkpoint recovery and Inventory recovery deadlines intact.
+On macOS reserve all four slots for the held inventory wake, legacy reference
+owner control, failed private send copy and custody during held History.
+The latter two keep their peers running together inside each test while
+unrelated inventory and file transfers wait. The private copy must still
+retry the same signed frame within the original completion budget. Custody
+must still reach the sibling during the live History hold and survive release.
+Keep operation, checkpoint recovery and Inventory recovery deadlines intact.
 Verify each case in its applicable default shard and check the complete union.
 Isolation limits contention without establishing the cause of an individual
 recovery timeout.

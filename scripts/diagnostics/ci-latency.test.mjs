@@ -776,37 +776,44 @@ test("ordinary process hang policy preserves heavy-case margin and dedicated exc
   assert.doesNotMatch(config, /on-timeout\s*=\s*"pass"/u);
 });
 
-for (const [pkg, name] of [
+const reservationPlatforms = {
+  Linux: 'cfg(target_os = "linux")',
+  macOS: 'cfg(target_os = "macos")',
+  "Linux and macOS": 'cfg(any(target_os = "linux", target_os = "macos"))',
+};
+
+for (const [pkg, name, hosts = "Linux"] of [
   ["mesh-talk-core", "node::account_group::tests::selected_source_control_latency::selected_source_receipt_overtakes_another_siblings_held_control_over_noise"],
   ["mesh-talk-core", "node::account_group::tests::messages::reference_member_sends_over_noise_without_public_membership_or_optional_history"],
+  ["mesh-talk-core", "node::account_group::tests::messages::failed_private_send_copy_retries_the_same_source_frame_before_terminal_adoption", "macOS"],
+  ["mesh-talk-core", "node::account_group::tests::optional_custody_latency::external_custody_reaches_sibling_while_authenticated_history_is_held", "macOS"],
   ["mesh-talk-core", "node::account_group::tests::selected_same_source_control_latency::same_source_cold_preparation_replaces_a_retired_partial_candidate"],
   ["mesh-talk", "contact_policy::native_mesh_tests::registered_hide_keeps_real_multi_device_delivery_and_restart_history"],
   ["mesh-talk-core", "node::account_group::tests::files::retired_file_copy_cannot_publish_a_prepared_managed_cache"],
   ["mesh-talk-core", "node::account_group::tests::files::concurrent_signed_public_chunk_cannot_corrupt_a_same_account_file_result"],
   ["mesh-talk-core", "node::channels::account_self_control::tests::reference_modern_decline_uses_noise_and_keeps_left_without_acceptance_or_archive"],
   ["mesh-talk-core", "node::account_group::tests::legacy_leave_reference::reference_only_legacy_account_leave_uses_original_source_over_noise_with_history_off"],
-  ["mesh-talk-core", "node::account_group::tests::simple_controls::legacy_reference_owner_policy_and_dissolve_commit_real_source_effects_over_noise"],
+  ["mesh-talk-core", "node::account_group::tests::simple_controls::legacy_reference_owner_policy_and_dissolve_commit_real_source_effects_over_noise", "Linux and macOS"],
   ["mesh-talk-core", "node::account_group::tests::simple_controls::modern_reference_owner_policy_and_dissolve_commit_real_source_effects_over_noise"],
   ["mesh-talk-core", "node::account_documents::tests::group_inventory_publication_progresses_while_unrelated_peer_sync_is_held"],
-  ["mesh-talk-core", "node::account_sync::selection_tests::account_wake_requires_fresh_inventory_despite_received_owner_access"],
+  ["mesh-talk-core", "node::account_sync::selection_tests::account_wake_requires_fresh_inventory_despite_received_owner_access", "Linux and macOS"],
 ]) {
-  const alsoMac = name.includes("account_wake_requires_fresh_inventory") ||
-    name.endsWith("::legacy_reference_owner_policy_and_dissolve_commit_real_source_effects_over_noise");
-  test(`${alsoMac ? "Linux and macOS reserve" : "Linux reserves"} four slots without changing deadlines for ${name}`, () => {
+  test(`Reserve four slots on ${hosts} without changing deadlines for ${name}`, () => {
     const config = readFileSync(new URL("../../.config/nextest.toml", import.meta.url), "utf8");
     const overrides = config.split("[[profile.default.overrides]]").slice(1)
       .map(section => section.split(/^\[/mu)[0])
       .filter(section => section.includes(name));
     assert.equal(overrides.length, 1);
     const [entry] = overrides;
-    const platform = alsoMac
-      ? 'cfg(any(target_os = "linux", target_os = "macos"))'
-      : 'cfg(target_os = "linux")';
-    assert.ok(entry.includes(`platform = '${platform}'`));
-    assert.ok(entry.includes(`filter = 'package(=${pkg}) & test(=${name})'`));
-    assert.match(entry, /^priority = 100$/mu);
-    assert.match(entry, /^threads-required = 4$/mu);
-    assert.doesNotMatch(entry, /retries|slow-timeout|skip/u);
+    // Compare complete settings because the private-copy test name contains "retries".
+    const settings = entry.split(/\r?\n/u).map(line => line.trim())
+      .filter(line => line && !line.startsWith("#"));
+    assert.deepEqual(settings.sort(), [
+      `filter = 'package(=${pkg}) & test(=${name})'`,
+      `platform = '${reservationPlatforms[hosts]}'`,
+      "priority = 100",
+      "threads-required = 4",
+    ]);
   });
 }
 
