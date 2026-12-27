@@ -51,6 +51,8 @@ impl AccountPreference {
 pub(crate) struct AccountPreferences {
     file: EncryptedRecordLog<AccountPreference>,
     current: HashMap<(u8, String), AccountPreference>,
+    // A host projection is scoped to the same unlocked Node as this counter.
+    revisions: [u64; 2],
 }
 
 fn category_tag(category: SyncCategory) -> u8 {
@@ -106,7 +108,11 @@ impl AccountPreferences {
                 current.insert(key, record);
             }
         }
-        Ok(Self { file, current })
+        Ok(Self {
+            file,
+            current,
+            revisions: [0; 2],
+        })
     }
 
     pub(crate) fn get(&self, category: SyncCategory, key: &str) -> Option<AccountPreference> {
@@ -154,6 +160,22 @@ impl AccountPreferences {
         Ok(record)
     }
 
+    fn replace_local(
+        &mut self,
+        category: SyncCategory,
+        key: String,
+        expected: Option<(u64, &str)>,
+        value: Option<String>,
+        device: String,
+        now: u64,
+    ) -> Result<Option<AccountPreference>, LogError> {
+        let current = self.get(category, &key);
+        if current.as_ref().map(AccountPreference::order) != expected {
+            return Ok(None);
+        }
+        self.set_local(category, key, value, device, now).map(Some)
+    }
+
     fn seed_local(
         &mut self,
         category: SyncCategory,
@@ -185,12 +207,70 @@ impl AccountPreferences {
             return Ok(false);
         }
         self.file.append_durable(&record)?;
+        let revision = &mut self.revisions[usize::from(key.0)];
+        *revision = revision.wrapping_add(1);
         self.current.insert(key, record);
         Ok(true)
     }
 }
 
 impl super::Node {
+    /// Unchanged and unsupported categories return no snapshot. The revision
+    /// belongs to this Node only, so a new session must start with None.
+    pub fn account_preferences_since(
+        &self,
+        category: SyncCategory,
+        observed: Option<u64>,
+    ) -> Option<(u64, Vec<AccountPreference>)> {
+        if !matches!(category, SyncCategory::Appearance | SyncCategory::Contacts) {
+            return None;
+        }
+        let store = self
+            .account_preferences
+            .lock()
+            .expect("account preferences mutex not poisoned");
+        let revision = store.revisions[usize::from(category_tag(category))];
+        (Some(revision) != observed).then(|| (revision, store.entries(category)))
+    }
+
+    /// The entire multi-field record, including a clear, has one authoring
+    /// revision. Require it to match at the same lock as the durable append.
+    /// None as an expected value means the record has never been written.
+    /// Ok(None) means another device or editor has changed it.
+    pub fn replace_account_preference(
+        &self,
+        category: SyncCategory,
+        key: String,
+        expected: Option<(u64, &str)>,
+        value: Option<String>,
+    ) -> Result<Option<AccountPreference>, super::NodeError> {
+        let record = self
+            .account_preferences
+            .lock()
+            .expect("account preferences mutex not poisoned")
+            .replace_local(
+                category,
+                key,
+                expected,
+                value,
+                self.user_id(),
+                super::node::now_millis().max(1),
+            )
+            .map_err(super::NodeError::Log)?;
+        if record.is_some() {
+            self.note_preference_commit(category);
+        }
+        Ok(record)
+    }
+
+    pub(in crate::node) fn note_preference_commit(&self, category: SyncCategory) {
+        if self.device_sync_policy().enabled(category) {
+            self.account_sync_notify.notify_one();
+        }
+        self.note_ui_change();
+        self.note_account_local_change();
+    }
+
     /// A host projecting one setting should not clone unrelated preferences.
     pub fn account_preference(
         &self,
@@ -223,11 +303,7 @@ impl super::Node {
             .seed_local(category, key, value, self.user_id(), now_ms)
             .map_err(super::NodeError::Log)?;
         if created {
-            if self.device_sync_policy().enabled(category) {
-                self.account_sync_notify.notify_one();
-            }
-            self.note_ui_change();
-            self.note_account_local_change();
+            self.note_preference_commit(category);
         }
         Ok(record)
     }
@@ -236,6 +312,66 @@ impl super::Node {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn contact_edits_compare_the_writer_and_keep_an_intervening_tombstone() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("choices.log");
+        let mut preferences = AccountPreferences::open(&path, "pw").unwrap();
+        let category = SyncCategory::Contacts;
+        let key = format!("favorite:{}", "cd".repeat(16));
+        let author = "ab".repeat(16);
+        let first = preferences
+            .replace_local(
+                category,
+                key.clone(),
+                None,
+                Some("one".into()),
+                author.clone(),
+                10,
+            )
+            .unwrap()
+            .unwrap();
+        let clear = AccountPreference {
+            device_id: "bb".repeat(16),
+            value: None,
+            ..first.clone()
+        };
+        assert!(preferences.merge(clear.clone()).unwrap());
+        assert!(!preferences.merge(first.clone()).unwrap());
+        for stale in [Some(first.order()), None] {
+            assert!(
+                preferences
+                    .replace_local(
+                        category,
+                        key.clone(),
+                        stale,
+                        Some("two".into()),
+                        author.clone(),
+                        20
+                    )
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        assert_eq!(preferences.revisions, [0, 2]);
+        drop(preferences);
+        let mut preferences = AccountPreferences::open(&path, "pw").unwrap();
+        assert_eq!(preferences.get(category, &key), Some(clear.clone()));
+        let updated = preferences
+            .replace_local(
+                category,
+                key,
+                Some(clear.order()),
+                Some("three".into()),
+                author,
+                1,
+            )
+            .unwrap()
+            .unwrap();
+        assert!(updated.revision > clear.revision);
+        assert_eq!(preferences.revisions, [0, 1]);
+    }
 
     #[test]
     fn atomic_seed_preserves_existing_tombstone_and_record_arriving_after_snapshot() {

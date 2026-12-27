@@ -1,4 +1,5 @@
 mod appearance;
+mod contacts;
 mod edit_profile;
 mod favorites;
 mod linking;

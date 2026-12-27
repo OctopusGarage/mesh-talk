@@ -144,4 +144,9 @@
     <string name="recall_title">撤回这条消息？</string>
     <string name="recall_detail">其他设备同步后可应用撤回。另行保存的副本可能仍会保留。</string>
     <string name="recall_failed">无法撤回这条消息，可能已超过撤回时限。</string>
+    <string name="contact_alias">联系人备注</string>
+    <string name="contact_pin">置顶会话</string>
+    <string name="contact_pinned">置顶 · %1$s</string>
+    <string name="contact_privacy">仅你可见。开启联系人偏好同步后，其他已开启同步的设备也会显示这些设置。</string>
+    <string name="contact_unavailable">联系人信息已变更或暂时不可用，请重新打开此页。</string>
 </resources>

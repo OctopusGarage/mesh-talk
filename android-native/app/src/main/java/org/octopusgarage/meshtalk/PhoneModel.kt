@@ -437,6 +437,22 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
 
     fun consumedMatch() { ui = ui.copy(openingMatch = null) }
 
+    suspend fun editContact(account: String, expected: ContactLabel, pinned: Boolean, alias: String): Boolean {
+        val owner = session ?: return false
+        val selection = screen
+        if (ui.peer?.accountId != account || ui.peer?.label != expected) return false
+        return try {
+            withContext(io) { owner.editContact(account, expected, pinned, alias) }
+            owner === session && selection == screen
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: MobileException) {
+            false
+        } finally {
+            if (owner === session) refreshes.trySend(owner)
+        }
+    }
+
     fun eraseLocalText(account: String, id: String) =
         changeMessage(account, id, R.string.erase_failed, erase = true) { it.eraseLocalText(account, id) }
 

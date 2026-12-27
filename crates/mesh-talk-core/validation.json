@@ -602,6 +602,29 @@
       ]
     },
     {
+      "id": "native-contact-preferences",
+      "paths": [
+        "crates/mesh-talk-core/src/node/account_preferences.rs",
+        "crates/mesh-talk-app/src/contact.rs",
+        "crates/mesh-talk-mobile-ffi/src/chat/contacts.rs"
+      ],
+      "rust": [
+        { "package": "mesh-talk-core", "filters": ["node::account_preferences::tests::", "account_preference_local_edit_wakes_sibling_before_periodic_retry"] },
+        { "package": "mesh-talk-app", "filters": ["contact::tests::"] },
+        { "package": "mesh-talk-mobile-ffi", "filters": ["tests::contacts::", "tests::linking::personal::contact_"] }
+      ],
+      "capability": {
+        "summary": "Keep private contact names and pins consistent with the selected account and device policy.",
+        "guide": "docs/architecture/android-client-design.md",
+        "invariants": [
+          {
+            "name": "Compare writer and revision within the encrypted preference commit. Keep local presentation separate from identity and send authority.",
+            "reference": "docs/architecture/android-client-design.md#name-and-pin-a-contact"
+          }
+        ]
+      }
+    },
+    {
       "id": "core-account-message-actions",
       "paths": [
         "crates/mesh-talk-core/src/node/dm.rs",

@@ -17,7 +17,7 @@ pub use rebinding::MobileAccountSwitch;
 mod tests;
 
 pub use appearance::{AppearanceField, PhoneAppearance};
-pub use chat::SearchTargets;
+pub use chat::{ContactLabel, SearchTargets};
 use chat::{Draft, Message};
 pub use chat::{
     FavoriteCard, FavoriteLine, FavoritePage, FavoriteVersion, MessageMatches, MessageWindow,

@@ -14,24 +14,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-/// What we persist about one contact's local UI preferences.
-///
-/// Self-describing JSON-at-rest, so per-field `#[serde(default)]` is the forward-compat
-/// tool: a file written by an older build still loads (missing fields fall back to
-/// their defaults) instead of failing the whole parse.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FavoriteRecord {
-    /// Pinned contacts sort to the top of the sidebar.
-    #[serde(default)]
-    pub pinned: bool,
-    /// A user-set alias that overrides the announced name in the UI. `None` = use the
-    /// announced name.
-    #[serde(default)]
-    pub custom_alias: Option<String>,
-    /// Local-only channel visibility; does not change membership or delete history.
-    #[serde(default)]
-    pub hidden: bool,
-}
+pub use mesh_talk_app::ContactPreference as FavoriteRecord;
 
 /// The on-disk shape: `id` (account_id / channel_id) -> record.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -113,7 +96,7 @@ async fn update_favorite(
         update_favorites_at(&app, &lease, revision, &state, &path, |file| {
             let record = file.contacts.entry(id.clone()).or_default();
             edit(record);
-            if !record.pinned && record.custom_alias.is_none() && !record.hidden {
+            if record.is_empty() {
                 file.contacts.remove(&id);
             }
             Ok(())
@@ -211,9 +194,7 @@ pub async fn set_alias(
     id: String,
     alias: Option<String>,
 ) -> Result<(), CommandError> {
-    let trimmed = alias
-        .map(|value| value.trim().to_owned())
-        .filter(|value| !value.is_empty());
+    let trimmed = FavoriteRecord::normalize_alias(alias);
     update_favorite(
         app.inner().clone(),
         state.inner().clone(),
@@ -330,7 +311,7 @@ fn apply_records(file: &mut FavoritesFile, records: Vec<FavoriteInfo>) -> Result
                 || record
                     .custom_alias
                     .as_ref()
-                    .is_some_and(|alias| alias.len() > 1024 || alias.chars().count() > 256)
+                    .is_some_and(|alias| !FavoriteRecord::valid_alias(alias))
         })
     {
         return Err(CommandError::InvalidInput(
@@ -338,10 +319,7 @@ fn apply_records(file: &mut FavoritesFile, records: Vec<FavoriteInfo>) -> Result
         ));
     }
     for record in records {
-        let alias = record
-            .custom_alias
-            .map(|value| value.trim().to_owned())
-            .filter(|value| !value.is_empty());
+        let alias = FavoriteRecord::normalize_alias(record.custom_alias);
         if !record.pinned && alias.is_none() && !record.hidden {
             file.contacts.remove(&record.id);
         } else {

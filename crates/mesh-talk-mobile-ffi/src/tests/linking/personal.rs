@@ -544,3 +544,92 @@ fn offline_self_reaction_and_recall_leave_independent_copies_alone() {
     assert!(!phone.identity().unwrap().connected);
     phone.lock().unwrap();
 }
+
+#[test]
+fn contact_edits_follow_explicit_sibling_consent_without_history() {
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    let owner = create(&first, "Owner");
+    let source = visible(&owner);
+    let code = owner
+        .start_linking_with_sync("alice".into(), PASSWORD.into(), false)
+        .unwrap();
+    join(&attempt(&second, &source), &source, &code, false).unwrap();
+    let phone = sign_in(&second, "alice", PASSWORD).unwrap();
+    let account = "cc".repeat(16);
+    let key = format!("favorite:{account}");
+    let read = |device: &MobileSession| {
+        device
+            .access(|s, _| {
+                Ok(s.node
+                    .account_preference(mesh_talk_core::node::SyncCategory::Contacts, &key))
+            })
+            .unwrap()
+    };
+    for device in [&phone, &owner] {
+        device.set_history_sync(false).unwrap();
+        device
+            .set_sync_category(SyncOption::Appearance, true)
+            .unwrap();
+        device
+            .set_sync_category(SyncOption::Contacts, false)
+            .unwrap();
+        device
+            .save_draft(account.clone(), "private".into(), None)
+            .unwrap();
+    }
+    phone
+        .edit_contact(
+            account.clone(),
+            ContactLabel::default(),
+            true,
+            "Sister".into(),
+        )
+        .unwrap();
+    let edited = read(&phone).unwrap();
+    visible(&phone);
+    observe(&owner, &phone);
+    observe(&phone, &owner);
+    owner.set_sync_category(SyncOption::Contacts, true).unwrap();
+    // Wait for another category to traverse this same route. Checking the
+    // absence of an unshared pin before a round starts proves nothing.
+    phone
+        .set_appearance(
+            phone.identity().unwrap().account_id,
+            AppearanceField::Language,
+            Some("ko".into()),
+        )
+        .unwrap();
+    wait_for(|| owner.appearance().unwrap().language.as_deref() == Some("ko"));
+    assert!(read(&owner).is_none());
+    phone.set_sync_category(SyncOption::Contacts, true).unwrap();
+    wait_for(|| read(&owner).as_ref() == Some(&edited));
+    let person = owner
+        .inbox_page(false, None, Some(account.clone()))
+        .unwrap()
+        .selected
+        .unwrap();
+    assert_eq!(person.name, "Sister");
+    assert!(person.label.as_ref().unwrap().pinned);
+    owner
+        .edit_contact(account.clone(), person.label.unwrap(), false, String::new())
+        .unwrap();
+    wait_for(|| read(&phone).is_some_and(|row| row.value.is_none()));
+    assert_eq!(
+        phone.edit_contact(
+            account,
+            ContactLabel {
+                pinned: true,
+                alias: Some("Sister".into()),
+                revision: edited.revision,
+                device_id: edited.device_id,
+            },
+            false,
+            "stale".into(),
+        ),
+        Err(MobileError::Conflict)
+    );
+    assert!(!phone.device_overview().unwrap().history_enabled);
+    owner.lock().unwrap();
+    phone.lock().unwrap();
+}

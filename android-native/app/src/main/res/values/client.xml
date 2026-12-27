@@ -144,4 +144,9 @@
     <string name="recall_title">Recall this message?</string>
     <string name="recall_detail">Other devices can apply the recall when they sync. Copies saved separately may remain.</string>
     <string name="recall_failed">Could not recall this message. The recall period may have ended.</string>
+    <string name="contact_alias">Private nickname</string>
+    <string name="contact_pin">Pin this chat</string>
+    <string name="contact_pinned">Pinned · %1$s</string>
+    <string name="contact_privacy">Only you see these changes. Turn on contact sync to share them across your devices.</string>
+    <string name="contact_unavailable">Contact details changed or are unavailable. Reopen this screen to try again.</string>
 </resources>

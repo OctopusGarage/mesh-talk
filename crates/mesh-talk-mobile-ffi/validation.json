@@ -13,6 +13,10 @@
         "guide": "docs/architecture/android-client-design.md",
         "invariants": [
           {
+            "name": "Apply contact remarks and pins only to the active account's presentation, preserving the original identity and independent send checks.",
+            "reference": "docs/architecture/android-client-design.md#name-and-pin-a-contact"
+          },
+          {
             "name": "Recheck the exact text before committing a reaction or recall. Keep network waits outside the session and release selected summaries on a page change.",
             "reference": "docs/architecture/android-client-design.md#react-to-a-message-and-recall-a-sent-text"
           },

@@ -807,11 +807,7 @@ impl Node {
             .expect("account preferences mutex not poisoned")
             .set_local(category, key, value, self.user_id(), now_ms)
             .map_err(NodeError::Log)?;
-        if self.device_sync_policy().enabled(category) {
-            self.account_sync_notify.notify_one();
-        }
-        self.note_ui_change();
-        self.note_account_local_change();
+        self.note_preference_commit(category);
         Ok(record)
     }
 

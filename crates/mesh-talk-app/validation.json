@@ -6,8 +6,8 @@
       "paths": ["crates/mesh-talk-app/"],
       "rust": [
         { "package": "mesh-talk-app", "filters": ["tests::"] },
-        { "package": "mesh-talk", "filters": ["device_enrollment::tests::", "shared_account_login::tests::", "settings::appearance::tests::", "avatars::tests::", "account_security::tests::"] },
-        { "package": "mesh-talk-mobile-ffi", "filters": ["tests::linking::", "tests::appearance::", "tests::edit_profile::", "tests::security::"] }
+        { "package": "mesh-talk", "filters": ["device_enrollment::tests::", "shared_account_login::tests::", "settings::appearance::tests::", "avatars::tests::", "account_security::tests::", "favorites::batch_tests::"] },
+        { "package": "mesh-talk-mobile-ffi", "filters": ["tests::linking::", "tests::appearance::", "tests::edit_profile::", "tests::security::", "tests::contacts::"] }
       ],
       "capability": {
         "summary": "Share native account enrollment and portable profile formats while keeping storage and device identities separate.",

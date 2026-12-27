@@ -54,6 +54,9 @@ Commit [reactions and recalls](architecture/android-client-design.md#react-to-a-
 under the same authority as desktop. The current participant owns the
 immediate network attempt. Never hold the phone session through a network
 wait or let a replacement session flush the old participant's work.
+Use the [shared contact record](architecture/android-client-design.md#name-and-pin-a-contact)
+for nicknames and pins. Write to the account's encrypted preference log
+under the original writer and revision. Keep labels out of routing decisions.
 
 ## Retry an interrupted Directory page once
 

@@ -2,6 +2,8 @@
 //! request record and history remain authoritative after process death.
 mod actions;
 pub use actions::{ReactionCount, ReactionCounts};
+mod contacts;
+pub use contacts::ContactLabel;
 mod directory;
 mod favorites;
 pub(crate) use directory::Contacts;
@@ -31,6 +33,8 @@ const MAX_TEXT: usize = 8 * 1024;
 pub struct Person {
     pub account_id: String,
     pub name: String,
+    pub original_name: String,
+    pub label: Option<ContactLabel>,
     pub nearby: bool,
     pub has_draft: bool,
     pub has_pending_send: bool,

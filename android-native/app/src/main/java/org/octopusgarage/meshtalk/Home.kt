@@ -319,7 +319,10 @@ internal fun Home(
                     val title = if (self) stringResource(R.string.message_self) else person.name
                     Avatar(title, person.nearby, self)
                     Column(Modifier.padding(start = 14.dp).weight(1f)) {
-                        Text(title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val display = if (!showNearby && person.label?.pinned == true) {
+                            stringResource(R.string.contact_pinned, title)
+                        } else title
+                        Text(display, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         val preview = if (showNearby) null else person.draftPreview
                         if (preview == null) {
                             Text(person.accountId.take(10), fontFamily = FontFamily.Monospace, fontSize = 12.sp,

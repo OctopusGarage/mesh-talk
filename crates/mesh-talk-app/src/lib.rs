@@ -1,7 +1,9 @@
 //! Shared native sign-in and enrollment. Hosts retain session authority,
 //! storage layout, cancellation and the atomic publication of a verified stage.
+mod contact;
 mod profile;
 mod security;
+pub use contact::ContactPreference;
 pub use profile::{portable_appearance, valid_avatar_url};
 pub use security::{authenticator_seed, prepare_security_update};
 

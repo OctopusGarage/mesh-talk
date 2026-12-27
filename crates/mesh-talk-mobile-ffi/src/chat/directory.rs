@@ -22,6 +22,7 @@ pub struct Inbox {
 
 #[derive(Default)]
 pub(crate) struct Contacts {
+    labels: contacts::Labels,
     history: Option<(u64, BTreeMap<String, u64>)>,
     drafts: Option<([u8; 32], BTreeSet<String>)>,
     previews: BTreeMap<String, (DocumentVersion, Option<String>)>,
@@ -144,6 +145,18 @@ impl State {
         Ok(self.history_contacts()?.contains_key(id) || self.nearby()?.contains_key(id))
     }
 
+    pub(super) fn listed_contact(&mut self, id: &str) -> Result<bool> {
+        if self.known_recipient(id)? || self.pending_contacts()?.contains(id) {
+            return Ok(true);
+        }
+        self.index_drafts()?;
+        Ok(self
+            .contacts
+            .drafts
+            .as_ref()
+            .is_some_and(|(_, ids)| ids.contains(id)))
+    }
+
     // Opening the composer changes its compare-and-swap base. Never do that
     // while projecting the list, even when a newer draft has arrived.
     fn preview(&self, id: &str) -> Option<(DocumentVersion, Option<String>)> {
@@ -189,7 +202,7 @@ impl State {
         pending: &BTreeSet<String>,
         search: bool,
     ) -> Result<Person> {
-        let name = if id == own {
+        let original_name = if id == own {
             "Message Yourself".to_owned()
         } else if let Some(name) = nearby.get(id) {
             name.clone()
@@ -200,6 +213,15 @@ impl State {
                 .or_else(|| self.names.lock().ok()?.name_for_account(id))
                 .unwrap_or_else(|| id[..8].to_owned())
         };
+        let label = if id == own {
+            None
+        } else {
+            self.contacts.labels.get(id)
+        };
+        let name = label
+            .as_ref()
+            .and_then(|label| label.alias.clone())
+            .unwrap_or_else(|| original_name.clone());
         let unread = self.unread(id);
         Ok::<_, MobileError>(Person {
             unread: unread.map_or(0, |m| m.len() as u32),
@@ -210,6 +232,8 @@ impl State {
             }),
             account_id: id.to_string(),
             name,
+            original_name,
+            label,
             nearby: nearby.contains_key(id),
             has_history: self
                 .contacts
@@ -228,6 +252,7 @@ impl State {
     }
 
     fn search_targets(&mut self, first: Option<String>) -> Result<SearchTargets> {
+        self.contacts.labels.refresh(&self.node);
         let own = self.node.account_id();
         let nearby = self.nearby()?;
         let start = match first {
@@ -271,6 +296,7 @@ impl State {
         let nearby = self.nearby()?;
         self.history_contacts()?;
         self.index_drafts()?;
+        self.contacts.labels.refresh(&self.node);
         let pending = self.pending_contacts()?;
         let history = &self.contacts.history.as_ref().expect("history loaded").1;
         let drafts = &self.contacts.drafts.as_ref().expect("drafts loaded").1;
@@ -288,6 +314,7 @@ impl State {
                 .collect();
             chats.sort_unstable_by_key(|id| {
                 (
+                    !self.contacts.labels.pinned(id),
                     std::cmp::Reverse(history.get(*id).copied().unwrap_or(0)),
                     *id,
                 )

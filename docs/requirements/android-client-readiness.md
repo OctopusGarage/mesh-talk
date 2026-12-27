@@ -46,6 +46,13 @@ applies only to the paired PWA. All Android release gates remain open.
   recall, then confirm. The other device must retain a redacted navigation
   target with the original body excluded from quotes and search. Repeat
   with Wi-Fi disabled, then reconnect and compare both views.
+- Run `tests::contacts::`, `contact::tests::`, `favorites::batch_tests::` and
+  `contact_edits_follow_explicit_sibling_consent_without_history`.
+  Pin a later-page contact, change its nickname offline and restart.
+  Verify the original identity remains visible, the saved pin stays below
+  Message Yourself and no draft-only recipient gains a route. Enable
+  Contacts on both devices while History stays off. Check an edit and a
+  clear in each direction and a stale editor after a sibling update.
 - Run `tests::favorites::` for exact and grouped capture, retry, offline search
   after restart, per-message notes, stale editor rejection and removal.
   Exercise the same operations in

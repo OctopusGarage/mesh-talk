@@ -144,4 +144,9 @@
     <string name="recall_title">¿Retirar este mensaje?</string>
     <string name="recall_detail">Los demás dispositivos podrán aplicar la retirada al sincronizarse. Las copias guardadas aparte pueden permanecer.</string>
     <string name="recall_failed">No se pudo retirar el mensaje. Es posible que haya vencido el plazo.</string>
+    <string name="contact_alias">Apodo privado</string>
+    <string name="contact_pin">Fijar este chat</string>
+    <string name="contact_pinned">Fijado · %1$s</string>
+    <string name="contact_privacy">Solo tú ves estos cambios. Activa la sincronización de contactos para compartirlos entre tus dispositivos.</string>
+    <string name="contact_unavailable">Los datos del contacto cambiaron o no están disponibles. Vuelve a abrir esta pantalla.</string>
 </resources>

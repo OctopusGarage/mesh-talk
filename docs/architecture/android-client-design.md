@@ -547,6 +547,35 @@ Map typed errors to actions such as unlock, grant access, retry the same request
 or recover the profile. Keep private keys, database paths, live sockets and
 unbounded byte arrays out of the interface.
 
+### Name and pin a contact
+
+Open a private conversation's account details to see the original name
+and full account ID. A nickname changes the title in Chats, Nearby and
+search. Pinning changes the Chats order only. Neither choice can add a
+recipient, authorize delivery, advertise a nickname or grant presence.
+
+Use the [native contact record](../../crates/mesh-talk-app/src/contact.rs)
+and the [desktop linked preference](../../frontend/src/lib/linkedContacts.ts)
+`favorite:<account_id>` in the Contacts category. Store changes in the
+existing encrypted account preference journal even when disconnected.
+Both devices must enable contact sync for exchange. Turning it on later
+can share earlier edits. History sync is independent. A saved message,
+a hidden-contact rule and a pin are three different records.
+
+Apply the same 256-code-point and 1,024-byte limits as desktop import.
+Trim a blank nickname to no override. Preserve the channel visibility
+field, reject malformed records and write a clear when all fields are
+empty. Under the same preference lock, check the captured revision and
+writer before the durable append. Clear records also have a version.
+Release the lock before notifying the UI or checking sync policy. On a
+conflict, keep the newer edit and prompt the user to reopen the contact.
+
+The directory requests a snapshot on the first read and after the
+Contacts generation changes. Core bounds the journal index at 2,048 keys
+across categories. The phone keeps only account labels for this session.
+An unchanged read skips cloning and decoding the records. Drop the
+projection on lock and reopen from the journal. No polling is needed.
+
 ### Browse conversations and follow replies
 
 [Chats and Nearby](../../crates/mesh-talk-mobile-ffi/src/chat/directory.rs)
@@ -556,8 +585,9 @@ account ID as an inclusive cursor, so name changes cannot move a page
 boundary. Only a live human announcement supplies nearby status. Resolve a
 send from the full history index or live roster independently of the page.
 Core still selects authorized destination devices. A draft alone gives no
-permission to send. Order remaining chats by the latest retained message
-or file-card clock, then by account ID. Never infer read state from this
+permission to send. Put pinned contacts next, then the other chats.
+Within each section sort by the latest retained message or file-card
+clock, then by account ID. Never infer read state from this
 clock. A moved anchor follows its account. A deleted anchor returns to
 the first page. Keep Nearby independent of activity order.
 

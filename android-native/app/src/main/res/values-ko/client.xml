@@ -144,4 +144,9 @@
     <string name="recall_title">이 메시지의 전송을 취소할까요?</string>
     <string name="recall_detail">다른 기기에서는 동기화 시 전송 취소가 반영될 수 있습니다. 별도로 저장한 사본은 남을 수 있습니다.</string>
     <string name="recall_failed">전송을 취소하지 못했습니다. 취소 기한이 지났을 수 있습니다.</string>
+    <string name="contact_alias">나만의 별명</string>
+    <string name="contact_pin">채팅 상단 고정</string>
+    <string name="contact_pinned">고정됨 · %1$s</string>
+    <string name="contact_privacy">나만 볼 수 있습니다. 연락처 동기화를 켜면 내 다른 기기와 공유할 수 있습니다.</string>
+    <string name="contact_unavailable">연락처 정보가 변경되었거나 사용할 수 없습니다. 이 화면을 다시 열어 주세요.</string>
 </resources>

@@ -9,7 +9,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -26,7 +25,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -233,12 +231,7 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
             }
         }
     }
-    if (detail) AlertDialog(
-        onDismissRequest = { detail = false },
-        title = { Text(title) },
-        text = { SelectionContainer { Text(peer.accountId, fontFamily = FontFamily.Monospace) } },
-        confirmButton = { TextButton(onClick = { detail = false }) { Text(stringResource(R.string.close)) } },
-    )
+    if (detail) ContactDetails(peer, phone::editContact) { detail = false }
 }
 
 @Composable

@@ -290,7 +290,13 @@ class NativeProfileTest {
                 val me = phone.identity()
                 assertFalse(me.connected)
                 phone.saveDraft(account, "offline draft", null)
-                assertTrue(phone.inbox().people.single { it.accountId == account }.hasDraft)
+                val contact = phone.inbox().people.single { it.accountId == account }
+                assertTrue(contact.hasDraft)
+                val baseLabel = requireNotNull(contact.label)
+                phone.editContact(account, baseLabel, true, "  旅伴  ")
+                assertThrows(MobileException.Conflict::class.java) {
+                    phone.editContact(account, baseLabel, false, "stale")
+                }
                 phone.lock()
                 me
             }
@@ -300,6 +306,13 @@ class NativeProfileTest {
             MobileSession.open(root.absolutePath, password, null).use { phone ->
                 assertEquals(original, phone.identity())
                 assertEquals("offline draft", phone.draft(account).text)
+                val current = phone.inbox().people.single { it.accountId == account }
+                assertEquals("旅伴", current.name)
+                assertNotEquals(current.originalName, current.name)
+                val label = requireNotNull(current.label)
+                assertTrue(label.pinned)
+                phone.editContact(account, label, false, "")
+                assertEquals(current.originalName, phone.inbox().people.single { it.accountId == account }.name)
                 phone.saveDraft(account, "", null)
                 assertTrue(phone.draft(account).text.isEmpty())
                 phone.lock()

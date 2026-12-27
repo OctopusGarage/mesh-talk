@@ -144,4 +144,9 @@
     <string name="recall_title">Desfazer o envio desta mensagem?</string>
     <string name="recall_detail">Outros dispositivos podem aplicar a remoção ao sincronizar. Cópias salvas separadamente podem permanecer.</string>
     <string name="recall_failed">Não foi possível desfazer o envio. O prazo pode ter acabado.</string>
+    <string name="contact_alias">Apelido privado</string>
+    <string name="contact_pin">Fixar esta conversa</string>
+    <string name="contact_pinned">Fixada · %1$s</string>
+    <string name="contact_privacy">Só você vê essas alterações. Ative a sincronização de contatos para compartilhá-las entre seus dispositivos.</string>
+    <string name="contact_unavailable">Os dados do contato mudaram ou estão indisponíveis. Abra esta tela novamente.</string>
 </resources>

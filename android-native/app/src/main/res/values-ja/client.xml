@@ -144,4 +144,9 @@
     <string name="recall_title">このメッセージの送信を取り消しますか？</string>
     <string name="recall_detail">他の端末には同期時に反映されます。別途保存されたコピーは残る場合があります。</string>
     <string name="recall_failed">送信を取り消せませんでした。期限が過ぎている可能性があります。</string>
+    <string name="contact_alias">自分だけの表示名</string>
+    <string name="contact_pin">このチャットを固定</string>
+    <string name="contact_pinned">固定 · %1$s</string>
+    <string name="contact_privacy">自分にだけ表示されます。連絡先の同期をオンにすると、自分の他の端末にも反映できます。</string>
+    <string name="contact_unavailable">連絡先の情報が変更されたか、利用できません。この画面を開き直してください。</string>
 </resources>
