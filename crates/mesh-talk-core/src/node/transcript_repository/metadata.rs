@@ -5,21 +5,33 @@ impl TranscriptRepository {
     /// No recall or expiry owner is called while the database is borrowed.
     pub(in crate::node) fn incoming_metadata(
         profile: &ProfileStorage,
-        keys: &[(ConversationId, EventId)],
+        keys: &[(ConversationId, EventId, IncomingKey)],
     ) -> Result<Vec<Option<IncomingMetadata>>, LogError> {
         if keys.len() > MAX_PAGE_ROWS {
             return Err(LogError::InvalidPageBudget);
         }
         profile.database().read(|connection| {
-            let mut statement = connection.prepare_cached(
-                "SELECT sender,clock,deadline FROM transcript_rows t
-                 WHERE t.kind=?1 AND t.conversation=?2 AND t.logical_id=?3
+            // DM envelopes have a logical ID. Ordinary channel messages
+            // use the event key itself. Preserve the indexed seek for each
+            // and never fall back to matching a DM by its transport event.
+            let lookup = |predicate: &str| {
+                format!(
+                    "SELECT sender,clock,deadline FROM transcript_rows t
+                 WHERE t.kind=?1 AND t.conversation=?2 AND {predicate}
                  AND NOT EXISTS(SELECT 1 FROM transcript_suppression s WHERE
                    s.conversation=t.conversation AND (s.id=t.row_key OR s.id=t.logical_id))
                  ORDER BY ordinal LIMIT 1",
-            )?;
+                )
+            };
+            let mut direct = connection.prepare_cached(&lookup("t.logical_id=?3"))?;
+            let mut channel =
+                connection.prepare_cached(&lookup("t.row_key=?3 AND t.logical_id IS NULL"))?;
             let mut result = Vec::with_capacity(keys.len());
-            for (conversation, id) in keys {
+            for (conversation, id, key) in keys {
+                let statement = match key {
+                    IncomingKey::AccountMessage => &mut direct,
+                    IncomingKey::ChannelEvent => &mut channel,
+                };
                 let mut rows = statement.query(params![
                     RECEIVED,
                     conversation.as_bytes().as_slice(),

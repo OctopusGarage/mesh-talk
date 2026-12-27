@@ -33,24 +33,25 @@ impl Node {
         &self,
         arrivals: &[(MessageDestination, EventId)],
     ) -> Result<Vec<bool>, super::NodeError> {
-        use super::transcript_repository::{MAX_PAGE_ROWS, TranscriptRepository};
+        use super::transcript_repository::{IncomingKey, MAX_PAGE_ROWS, TranscriptRepository};
         if arrivals.len() > MAX_PAGE_ROWS {
             return Err(crate::eventlog::LogError::InvalidPageBudget.into());
         }
         let own = self.account_id();
         let keys: Vec<_> = arrivals
             .iter()
-            .map(|(target, id)| {
-                let conversation = match target {
-                    MessageDestination::Account(peer) => account_conversation_id(&own, peer),
-                    MessageDestination::Channel(group) => *group,
-                };
-                (conversation, *id)
+            .map(|(target, id)| match target {
+                MessageDestination::Account(peer) => (
+                    account_conversation_id(&own, peer),
+                    *id,
+                    IncomingKey::AccountMessage,
+                ),
+                MessageDestination::Channel(group) => (*group, *id, IncomingKey::ChannelEvent),
             })
             .collect();
         let metadata = TranscriptRepository::incoming_metadata(&self.storage, &keys)?;
         let mut result = Vec::with_capacity(keys.len());
-        for (((target, _), (conversation, id)), row) in arrivals.iter().zip(keys).zip(metadata) {
+        for (((target, _), (conversation, id, _)), row) in arrivals.iter().zip(keys).zip(metadata) {
             let peer = match target {
                 MessageDestination::Account(peer) => Some(peer.as_str()),
                 MessageDestination::Channel(_) => None,

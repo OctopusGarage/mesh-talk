@@ -2327,6 +2327,13 @@ When a selected recall needs both the logical ID and aliases, resolve their
 shared binding once. Preserve the requested ID on a miss or foreign scope
 and derive aliases only from a verified bundle. The [file identity tests](../crates/mesh-talk-core/src/node/file_message_identity.rs)
 cover sibling offers and the connection guard count.
+Preserve the identity type of each receipt through batch revalidation.
+The [transcript index](../crates/mesh-talk-core/src/node/transcript_repository/metadata.rs)
+uses logical IDs for account messages and event keys for groups. Recheck
+a mixed page with equal key bytes, a transport alias and a deleted row.
+Run `unread_revalidation_keeps_channel_events_distinct_from_account_message_ids`
+and repeat inbox refresh before the visible read in
+`group_creation_invitation_and_account_messages_use_the_participant`.
 When consolidating repeated database reads, keep reuse inside the current
 synchronous connection owner. Preserve identity/generation error precedence and
 retirement-job integrity before reading capability metadata, and repeat live

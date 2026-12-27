@@ -384,6 +384,55 @@ mod tests {
         node.close_profile().unwrap();
     }
     #[test]
+    fn unread_revalidation_keeps_channel_events_distinct_from_account_message_ids() {
+        use crate::{eventlog::ConversationId, node::MessageDestination};
+        let dir = tempfile::tempdir().unwrap();
+        let node = open(dir.path());
+        let mut received = ReceivedStore::from_profile(
+            node.storage.clone(),
+            &dir.path().join("received.log"),
+            "pw",
+        )
+        .unwrap();
+        receive(&node, &mut received, 1);
+        let peer = "a".repeat(32);
+        let direct = super::super::conversation::account_conversation_id(&node.account_id(), &peer);
+        let group = ConversationId::new([72; 32]);
+        let event_id = EventId::new([101; 32]);
+        received
+            .record_durable(&ReceivedEntry {
+                event_id,
+                conversation: group,
+                from: peer.clone(),
+                wall_clock: 200,
+                plaintext: MessageBody::new(b"group".to_vec(), None).encode(),
+            })
+            .unwrap();
+        let keys = [
+            (MessageDestination::Channel(group), event_id),
+            (MessageDestination::Account(peer.clone()), event_id),
+            (MessageDestination::Channel(direct), event_id),
+            (MessageDestination::Channel(direct), EventId::new([1; 32])),
+            (MessageDestination::Account(peer), EventId::new([1; 32])),
+            (
+                MessageDestination::Channel(ConversationId::new([73; 32])),
+                event_id,
+            ),
+        ];
+        assert_eq!(
+            node.retained_message_arrivals(&keys).unwrap(),
+            [true, true, false, false, false, false]
+        );
+        received
+            .remove_where(|entry| entry.conversation == group)
+            .unwrap();
+        assert_eq!(
+            node.retained_message_arrivals(&keys).unwrap(),
+            [false, true, false, false, false, false]
+        );
+    }
+
+    #[test]
     fn selected_deleted_body_advances_without_replaying_payload() {
         let dir = tempfile::tempdir().unwrap();
         let node = open(dir.path());

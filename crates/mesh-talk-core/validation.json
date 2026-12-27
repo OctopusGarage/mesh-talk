@@ -4194,6 +4194,8 @@
     {
       "id": "core-reception-effects",
       "paths": [
+        "crates/mesh-talk-core/src/node/queries.rs",
+        "crates/mesh-talk-core/src/node/transcript_repository/metadata.rs",
         "crates/mesh-talk-core/src/storage/profile/context.rs",
         "crates/mesh-talk-core/src/node/reception_effects/",
         "crates/mesh-talk-core/src/node/runtime_delivery.rs",
@@ -4239,6 +4241,10 @@
         "summary": "Isolate private delivery from broad UI wakes and deliver durable reception work through bounded runtime observations, on-demand materialization and fixed consumer acknowledgement without changing read-state ownership.",
         "guide": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets",
         "invariants": [
+          {
+            "name": "Revalidate exact account messages by logical envelope ID and group arrivals by event key within their original conversation. An unrelated transport alias or deleted row cannot satisfy either check.",
+            "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"
+          },
           {
             "name": "Receipt source identity, first reception provenance and terminal batch metadata commit with transcript processing before existing journal/checkpoint completion; exact installation evidence survives pending-metadata retirement. Authenticated local ingress records atomically with raw admission and transfers to account-fenced transcript children; duplicate, unknown/imported alias and canonical DM relocation paths preserve first-source truth without new polling or payload retention.",
             "reference": "docs/ARCHITECTURE.md#storage-replay-and-query-budgets"

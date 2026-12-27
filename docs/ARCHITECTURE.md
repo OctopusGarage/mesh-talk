@@ -2945,6 +2945,13 @@ order differs from authored time; pending accepted rows follow durable rows.
 Signed DAG ancestry is not pruned to satisfy a local memory
 limit; authenticated checkpoint compaction remains a separate protocol decision.
 
+Revalidate unread arrivals by their original conversation and key type.
+Select an account message by its logical envelope ID and a group event by
+its row key. Use the existing two indexes and one bounded metadata read
+for up to 128 keys. Release the database before checking recall or expiry.
+Even when the bytes coincide, a transport alias cannot stand in for a
+logical message and removal in one conversation cannot erase another.
+
 Automatic desktop history refreshes share one running native-read bundle and one
 coalesced pending invalidation. The running slot remains occupied until every
 original history and context read settles, even after a presentation
