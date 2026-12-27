@@ -4,7 +4,10 @@ import { promisify } from "node:util";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join as pathJoin } from "node:path";
-import { officeModules } from "../../scripts/validation/pwa-office-fixture.mjs";
+import {
+  officeModules,
+  startOfficeRuntime,
+} from "../../scripts/validation/pwa-office-fixture.mjs";
 import { once } from "node:events";
 import test from "node:test";
 import {
@@ -15,7 +18,6 @@ import {
 } from "../../scripts/validation/pwa-bridge-fixture.mjs";
 import { build } from "esbuild";
 import { isoCBOR } from "@simplewebauthn/server/helpers";
-import { Miniflare } from "miniflare";
 import { sendNodeOfficeFrame } from "./node-socket-output.mjs";
 import { openOfficeStorage } from "./node-office-storage.mjs";
 import { accountClass, office } from "./office-core.mjs";
@@ -596,11 +598,9 @@ test("custody survives process replacement, retries and account revocation", asy
   ).toString("base64url");
   const source = await officeModules();
   function start(origins = "https://example.org") {
-    return new Miniflare({
-      ...source,
-      compatibilityDate: "2026-07-01",
-      durableObjects: { MAIL: { className: "AccountMail", useSQLite: true } },
-      durableObjectsPersist: dir,
+    return startOfficeRuntime({
+      source,
+      resourcePersistencePath: dir,
       bindings: {
         ADMIN_TOKEN_HASH: hash,
         NODE_SIGNING_PKCS8: nodePkcs8,
@@ -1228,49 +1228,39 @@ test("custody survives process replacement, retries and account revocation", asy
     let provider;
     async function startProvider(maintenance, folder = "migration-worker", alerts = false, origins = settings.PWA_ORIGIN) {
       await provider?.dispose();
-      provider = new Miniflare({
-        durableObjectsPersist: pathJoin(dir, folder),
-        workers: [
-          {
-            ...source,
-            name: "office",
-            routes: ["office.test/*"],
-            compatibilityDate: "2026-07-01",
-            durableObjects: {
-              MAIL: { className: "AccountMail", useSQLite: true },
-            },
-            bindings: {
-              ...settings,
-              PWA_ORIGIN: origins,
-              ...(alerts ? {
-                VAPID_PUBLIC_KEY: pubKey, VAPID_PRIVATE_KEY: "disabled-for-test",
-                VAPID_SUBJECT: "https://example.org",
-              } : {}),
-              OFFICE_MIGRATION_ACCOUNT: maintenance ? account : "",
-            },
+      provider = startOfficeRuntime({
+        source,
+        resourcePersistencePath: pathJoin(dir, folder),
+        bindings: {
+          ...settings,
+          PWA_ORIGIN: origins,
+          ...(alerts ? {
+            VAPID_PUBLIC_KEY: pubKey, VAPID_PRIVATE_KEY: "disabled-for-test",
+            VAPID_SUBJECT: "https://example.org",
+          } : {}),
+          OFFICE_MIGRATION_ACCOUNT: maintenance ? account : "",
+        },
+        operator: {
+          name: "test-operator",
+          routes: ["operator.test/*"],
+          compatibilityDate: "2026-07-01",
+          modules: true,
+          durableObjects: {
+            MAIL: { className: "AccountMail", scriptName: "office" },
           },
-          {
-            name: "test-operator",
-            routes: ["operator.test/*"],
-            compatibilityDate: "2026-07-01",
-            modules: true,
-            durableObjects: {
-              MAIL: { className: "AccountMail", scriptName: "office" },
-            },
-            script: `export default {
-            async fetch(request, env) {
-              const { name, account, identity, snapshot, operation } = await request.json();
-              const stub = env.MAIL.getByName(name);
-              try {
-                if (operation === "export") return Response.json(await stub.exportSnapshot(account, identity));
-                if (operation === "import") await stub.importSnapshot(account, identity, snapshot);
-                if (operation === "rearm") await stub.rearmMigratedAccount(account);
-                return Response.json({});
-              } catch { return Response.json({}, { status: 409 }); }
-            },
-          }`,
+          script: `export default {
+          async fetch(request, env) {
+            const { name, account, identity, snapshot, operation } = await request.json();
+            const stub = env.MAIL.getByName(name);
+            try {
+              if (operation === "export") return Response.json(await stub.exportSnapshot(account, identity));
+              if (operation === "import") await stub.importSnapshot(account, identity, snapshot);
+              if (operation === "rearm") await stub.rearmMigratedAccount(account);
+              return Response.json({});
+            } catch { return Response.json({}, { status: 409 }); }
           },
-        ],
+        }`,
+        },
       });
       runtime = provider;
     }

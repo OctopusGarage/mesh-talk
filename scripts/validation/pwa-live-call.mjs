@@ -15,15 +15,17 @@ import { join, resolve } from "node:path";
 import { createServer } from "node:net";
 import { createSocket } from "node:dgram";
 import { setTimeout as delay } from "node:timers/promises";
-import { createRequire } from "node:module";
 import {
   chromium,
   devices,
 } from "../../frontend/node_modules/playwright/index.mjs";
-import { prepareOffice, officeModules, nativeOfficeAdapter } from "./pwa-office-fixture.mjs";
-const { Miniflare } = createRequire(
-  new URL("../../services/public-post-office/package.json", import.meta.url),
-)("miniflare");
+import {
+  nativeOfficeAdapter,
+  officeModules,
+  prepareOffice,
+  startOfficeRuntime,
+} from "./pwa-office-fixture.mjs";
+
 const site = resolve(process.argv[2] ?? "tmp/site", "pwa");
 const root = await mkdtemp(resolve("tmp/live-call-"));
 let server, worker, native, exited, relay, stopped;
@@ -193,10 +195,8 @@ try {
     await writeFile(issuerFile, JSON.stringify(issuer), { mode: 0o600 });
   }
   if (!nativePublic) {
-    worker = endpoint.worker = new Miniflare({
-      ...(await officeModules()),
-      compatibilityDate: "2026-07-01",
-      durableObjects: { MAIL: { className: "AccountMail", useSQLite: true } },
+    worker = endpoint.worker = startOfficeRuntime({
+      source: await officeModules(),
       bindings: {
         ADMIN_TOKEN_HASH: createHash("sha256").update(admin).digest("hex"),
         ACCOUNT_KEYS: account,
