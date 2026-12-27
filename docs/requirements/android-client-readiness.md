@@ -166,6 +166,12 @@ account and device identity for comparison across restarts.
 
 ## Native account acceptance
 
+Run `PermissionTransitionTest` and verify on Android that a denied
+microphone, local network or notification permission returns to the
+requesting screen. Try an immediate denial, a system dialog, Home and
+a fast return, and Home while the prompt is open. A background stop
+must still lock. Verify a stale grant cannot restart work after lock.
+
 Use a desktop and a fresh Android phone for Alice, plus an independent
 device for Bob. Use a LAN with no internet, browser gateway or post office.
 Record the account and device IDs before and after each transition using

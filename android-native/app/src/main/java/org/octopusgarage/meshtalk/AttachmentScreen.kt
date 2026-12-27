@@ -1,6 +1,7 @@
 package org.octopusgarage.meshtalk
 
 import android.Manifest
+import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -9,6 +10,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import uniffi.mesh_talk_mobile.FileConsent
@@ -130,10 +132,13 @@ private fun ReceiveFile(
 
 @Composable
 private fun VoiceCapture(target: AttachmentTarget, files: AttachmentController) {
+    val prompt = LocalPermissionTransition.current
+    val context = LocalContext.current
     val voice = files.voice
     val clip = voice.take
     var request by remember(target) { mutableStateOf<AttachmentTarget?>(null) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        prompt.end()
         request?.let { files.microphone(it, granted) }
         request = null
     }
@@ -155,8 +160,18 @@ private fun VoiceCapture(target: AttachmentTarget, files: AttachmentController) 
         }
         voice.stage == VoiceStage.Idle -> {
             OutlinedButton(enabled = request == null, onClick = {
-                request = target
-                permission.launch(Manifest.permission.RECORD_AUDIO)
+                val mic = Manifest.permission.RECORD_AUDIO
+                if (context.checkSelfPermission(mic) == PackageManager.PERMISSION_GRANTED) {
+                    files.microphone(target, true)
+                } else {
+                    request = target
+                    try {
+                        prompt.launch { permission.launch(mic) }
+                    } catch (_: RuntimeException) {
+                        request = null
+                        files.microphone(target, false)
+                    }
+                }
             }) { Text(stringResource(R.string.voice_record)) }
         }
         else -> LinearProgressIndicator(Modifier.fillMaxWidth())

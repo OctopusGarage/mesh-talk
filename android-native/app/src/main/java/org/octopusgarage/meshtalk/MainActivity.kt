@@ -26,6 +26,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 private const val LAN = "android.permission.ACCESS_LOCAL_NETWORK"
 
 class MainActivity : ComponentActivity() {
+    private val prompt = PermissionTransition()
     private val phone by viewModels<PhoneModel>()
     private val saveArchive = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) {
         phone.archives.receive(it, restoring = false)
@@ -59,10 +60,12 @@ class MainActivity : ComponentActivity() {
         }
     }
     private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        prompt.end()
         if (it) phone.startDiscovery() else phone.permissionDenied()
     }
 
     private val joinPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        prompt.end()
         if (it) scanForDevices() else phone.permissionDenied()
     }
 
@@ -70,7 +73,7 @@ class MainActivity : ComponentActivity() {
         val state = phone.state.value
         val entry = state.entry ?: return
         if (entry.form != AccountForm.Create || state.unlocking) return
-        if (needsPermission()) joinPermission.launch(LAN) else phone.linking.scan(entry.hasAccounts)
+        if (needsPermission()) prompt.launch { joinPermission.launch(LAN) } else phone.linking.scan(entry.hasAccounts)
     }
 
     // Platform enforcement starts with API 37 for apps targeting that SDK.
@@ -78,7 +81,7 @@ class MainActivity : ComponentActivity() {
         applicationInfo.targetSdkVersion >= 37 && checkSelfPermission(LAN) != PackageManager.PERMISSION_GRANTED
 
     private fun enableNearby() {
-        if (needsPermission()) permission.launch(LAN) else phone.startDiscovery()
+        if (needsPermission()) prompt.launch { permission.launch(LAN) } else phone.startDiscovery()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -111,7 +114,7 @@ class MainActivity : ComponentActivity() {
                     primaryContainer = colors.bubble_own, onPrimaryContainer = colors.bubble_own_foreground,
                     surfaceContainer = colors.card,
                 )) {
-                    CompositionLocalProvider(LocalMeshColors provides colors) {
+                CompositionLocalProvider(LocalMeshColors provides colors, LocalPermissionTransition provides prompt) {
                         Surface(modifier = Modifier.fillMaxSize(), color = colors.conversation_surface) {
                             Column(Modifier.safeDrawingPadding().imePadding()) {
                                 state.problem?.let { problem ->
@@ -178,8 +181,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         // A fast Home / return can resume the Activity before onStop runs.
-        phone.lock()
+        if (!prompt.consumeLeaveHint()) phone.lock()
         super.onUserLeaveHint()
+    }
+
+    override fun onPause() {
+        prompt.end()
+        super.onPause()
     }
 
     override fun onStop() {

@@ -1296,6 +1296,13 @@ after unlock. The target preserves explicit visibility, discovery and lock
 preferences per device. Resume discovery after unlock only with consent and
 current OS permission. Keep the suspended state free of LAN activity.
 
+The foreground Activity distinguishes the first
+[leave hint](https://developer.android.com/reference/android/app/Activity#onUserLeaveHint())
+while entering its own runtime permission window from Home. End that
+exception on pause, result or failure to launch. It never covers document
+pickers, another leave hint or a background stop. A permission grant
+does not unlock an account or authorize work for a replacement screen.
+
 | Transition | Work and completion |
 | --- | --- |
 | Locked to unlocked | Acquire the profile lease and verify the local user and device. Read indexed summaries and the selected chat's first page. Allow offline use if network setup fails. |

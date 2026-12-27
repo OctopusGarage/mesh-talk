@@ -188,8 +188,10 @@ internal class MessageAlerts(
 @Composable
 internal fun MessageAlertDialog(alerts: MessageAlerts, close: () -> Unit) {
     val context = LocalContext.current
+    val prompt = LocalPermissionTransition.current
     var request by remember { mutableStateOf<Long?>(null) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        prompt.end()
         request?.let { alerts.permissionResult(it, granted) }
         request = null
     }
@@ -218,7 +220,7 @@ internal fun MessageAlertDialog(alerts: MessageAlerts, close: () -> Unit) {
                     ) {
                         request = ticket
                         try {
-                            launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            prompt.launch { launcher.launch(Manifest.permission.POST_NOTIFICATIONS) }
                         } catch (_: RuntimeException) {
                             request = null
                             alerts.permissionResult(ticket, false)

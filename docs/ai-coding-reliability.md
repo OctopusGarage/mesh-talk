@@ -569,6 +569,14 @@ replacement can proceed while the batch is held and can fence its result.
 
 ## R03: Actual work owns its lifetime
 
+An Android runtime permission window can trigger the same leave hint as
+Home. The foreground Activity owns one transition into a requested prompt.
+Consume it once and retire it on pause, result or launch failure. Never
+exempt a stopped Activity, external picker or later leave. Check denial in
+the real system window as well as a stale grant after account replacement.
+See `PermissionTransitionTest` and the
+[phone checks](requirements/android-client-readiness.md#native-account-acceptance).
+
 A pooled connection can outlive its last page. Keep the selection pinned
 while a cursor still needs it. After the final reply, test that a second
 consumer can check out the same qualified work before disconnect, as in

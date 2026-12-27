@@ -13,6 +13,10 @@
         "guide": "docs/architecture/android-client-design.md",
         "invariants": [
           {
+            "name": "An Android permission prompt may consume one leave hint. A background stop and a later Home press still lock.",
+            "reference": "docs/requirements/android-client-readiness.md#native-account-acceptance"
+          },
+          {
             "name": "Keep mixed-version unread cuts and counts intact. A muted group contributes only explicit mentions to attention on this phone.",
             "reference": "docs/architecture/android-client-design.md#mute-a-group-on-this-phone"
           },
