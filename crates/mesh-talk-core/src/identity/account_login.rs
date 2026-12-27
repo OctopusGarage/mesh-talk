@@ -19,6 +19,15 @@ const ENVELOPE_PATH: &str = "meta/account_login.bin";
 const ENVELOPE_VERSION: u32 = 1;
 const MAX_ENVELOPE_BYTES: u64 = 64 * 1024;
 
+/// Public routing information. These fields become trustworthy only when the
+/// signed-in user authenticates the corresponding credential envelope.
+pub struct AccountLoginHint {
+    pub storage_username: String,
+    pub local_user_id: String,
+    pub login_name: String,
+    pub account_id: String,
+}
+
 /// Resolved credentials for distinct identity and node-storage owners.
 /// Passwords are never included in Debug output and are zeroized on drop.
 pub struct ResolvedAccountLogin {
@@ -254,6 +263,25 @@ impl IdentityManager {
     ) -> Result<(), IdentityError> {
         let _lock = self.account_login_namespace_lock()?;
         self.ensure_account_login_available(storage_username, canonical_login_name)
+    }
+
+    /// Inspect public bindings without trying a password against unrelated users.
+    /// Never return the sealed credentials, salts or account security policy.
+    pub fn account_login_hints(&self) -> Result<Vec<AccountLoginHint>, IdentityError> {
+        let _lock = self.account_login_namespace_lock()?;
+        Ok(self
+            .account_login_envelopes()?
+            .into_iter()
+            .map(|envelope| {
+                let binding = envelope.binding;
+                AccountLoginHint {
+                    storage_username: binding.storage_username,
+                    local_user_id: binding.local_user_id,
+                    login_name: binding.login_name,
+                    account_id: binding.account_id,
+                }
+            })
+            .collect())
     }
 
     /// The public alias is a discovery hint, never proof of authenticated access.
@@ -565,6 +593,13 @@ mod tests {
                 " shared ",
             )
             .unwrap();
+        let hints = manager.account_login_hints().unwrap();
+        assert_eq!(hints.len(), 1);
+        let hint = &hints[0];
+        assert_eq!(hint.storage_username, "local");
+        assert_eq!(hint.local_user_id, user.user_id);
+        assert_eq!(hint.login_name, "Federer");
+        assert_eq!(hint.account_id, ACCOUNT);
         let resolved = manager
             .authenticate_account_login("Federer", " shared ")
             .unwrap();

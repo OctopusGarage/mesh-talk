@@ -36,8 +36,9 @@ class MainActivity : ComponentActivity() {
 
     private fun scanForDevices() {
         val state = phone.state.value
-        if (state.hasProfile != false || state.unlocking) return
-        if (needsPermission()) joinPermission.launch(LAN) else phone.linking.scan()
+        val entry = state.entry ?: return
+        if (entry.form != AccountForm.Create || state.unlocking) return
+        if (needsPermission()) joinPermission.launch(LAN) else phone.linking.scan(entry.hasAccounts)
     }
 
     // Platform enforcement starts with API 37 for apps targeting that SDK.
@@ -88,16 +89,19 @@ class MainActivity : ComponentActivity() {
                             BackHandler(enabled = state.peer != null, onBack = phone::back)
                             val join = phone.linking.joinView
                             val devices = phone.linking.devicesView
+                            val identity = state.me
                             if (join != null) {
                                 JoinAccount(join, phone.linking, ::scanForDevices)
-                            } else if (state.me == null) {
-                                key(state.lockGeneration) { Welcome(state, phone::unlock, ::scanForDevices) }
+                            } else if (identity == null) {
+                                key(state.lockGeneration, state.entry?.form) {
+                                    Welcome(state, phone::unlock, ::scanForDevices, phone::selectForm, phone::retryAccounts)
+                                }
                             } else if (devices != null) {
                                 LinkedDevices(state, devices, phone.linking, ::enableNearby)
                             } else {
                                 val screens = rememberSaveableStateHolder()
                                 if (state.peer != null) Conversation(state, phone)
-                                else screens.SaveableStateProvider("home") {
+                                else screens.SaveableStateProvider(identity.deviceId) {
                                     Home(state, phone, theme, { theme = it }, ::enableNearby)
                                 }
                             }

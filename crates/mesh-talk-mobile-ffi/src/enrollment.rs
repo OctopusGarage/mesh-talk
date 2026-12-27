@@ -1,5 +1,6 @@
 //! Signed-out enrollment never advertises a provisional account. Candidates
 //! and the fresh device identity live only for one foreground attempt.
+use super::profiles::{LocalProfiles, PhoneStore};
 use super::{MobileError, Result, login::record_revision, new_runtime};
 use mesh_talk_core::{
     identity::device::DeviceIdentity,
@@ -27,6 +28,7 @@ pub struct LinkSource {
 #[derive(uniffi::Object)]
 pub struct MobileEnrollment {
     root: PathBuf,
+    additional: bool,
     runtime: Runtime,
     device: DeviceEnrollment,
     sources: Mutex<Vec<EnrollmentSource>>,
@@ -39,12 +41,7 @@ impl MobileEnrollment {
         if self.finished.load(Ordering::Acquire) {
             return Err(MobileError::Locked);
         }
-        if self
-            .root
-            .join("profile")
-            .try_exists()
-            .map_err(|_| MobileError::Profile)?
-        {
+        if LocalProfiles::inspect(&self.root)?.any() != self.additional {
             return Err(MobileError::Profile);
         }
         Ok(())
@@ -63,17 +60,13 @@ impl MobileEnrollment {
         *self.sources.try_lock().map_err(|_| MobileError::Busy)? = sources;
         Ok(mapped)
     }
-}
-
-#[uniffi::export]
-impl MobileEnrollment {
-    #[uniffi::constructor]
-    pub fn begin(root: String) -> Result<Arc<Self>> {
+    fn prepare(root: String, additional: bool) -> Result<Arc<Self>> {
         if root.is_empty() {
             return Err(MobileError::InvalidInput);
         }
         let this = Self {
             root: root.into(),
+            additional,
             runtime: new_runtime()?,
             device: DeviceEnrollment::new(DeviceIdentity::generate()),
             sources: Mutex::new(Vec::new()),
@@ -82,6 +75,21 @@ impl MobileEnrollment {
         };
         this.active()?;
         Ok(Arc::new(this))
+    }
+}
+
+#[uniffi::export]
+impl MobileEnrollment {
+    #[uniffi::constructor]
+    pub fn begin(root: String) -> Result<Arc<Self>> {
+        Self::prepare(root, false)
+    }
+
+    /// An explicit Add account may append a profile. A scan started on a
+    /// fresh install cannot silently turn into an addition after a race.
+    #[uniffi::constructor]
+    pub fn begin_additional(root: String) -> Result<Arc<Self>> {
+        Self::prepare(root, true)
     }
 
     pub fn scan(&self) -> Result<Vec<LinkSource>> {
@@ -119,6 +127,9 @@ impl MobileEnrollment {
             .find(|s| s.account_id() == account_id && s.public_identity().user_id() == device_id)
             .cloned()
             .ok_or(MobileError::Unavailable)?;
+        let store = PhoneStore::acquire(&self.root)?;
+        self.active()?;
+        store.available(None, None, Some(&account_id))?;
         let enrolled = self.runtime.block_on(async {
             tokio::select! {
                 _ = self.canceled.notified() => Err(MobileError::Locked),
@@ -130,19 +141,23 @@ impl MobileEnrollment {
         let _enter = self.runtime.enter();
         let stage = tempfile::tempdir_in(&self.root).map_err(|_| MobileError::Profile)?;
         let login_root = stage.path().join("login");
+        let incoming = mesh_talk_app::AccountLogin::decode(enrolled.access_snapshot())
+            .map_err(|_| MobileError::Profile)?;
+        store.available(None, Some(&incoming.login_name), Some(&account_id))?;
+        drop(incoming);
         let staged =
             mesh_talk_app::stage_device(&enrolled, &login_root, |_| stage.path().join("node"))
                 .map_err(|_| MobileError::Profile)?;
         record_revision(&login_root, enrolled.access_snapshot().revision())?;
         fs::rename(login_root, staged.directory.join("login")).map_err(|_| MobileError::Profile)?;
+        let destination = store.destination(&staged.directory)?;
         self.active()?;
         // Cancellation and publication have one linearization point. Nothing
         // blocks the UI behind the network, KDF, or profile I/O.
         if self.finished.swap(true, Ordering::AcqRel) {
             return Err(MobileError::Locked);
         }
-        fs::rename(staged.directory, self.root.join("profile"))
-            .map_err(|_| MobileError::Profile)?;
+        fs::rename(staged.directory, destination).map_err(|_| MobileError::Profile)?;
         Ok(staged.login.login_name.clone())
     }
 

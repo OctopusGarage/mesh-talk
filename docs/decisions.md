@@ -23,7 +23,11 @@ for the first user-facing release. Follow desktop behavior by default and
 Both hosts use [the shared Rust workflow](../crates/mesh-talk-app/src/lib.rs)
 for private sign-in records and verified enrollment. Each host controls the
 final storage transaction and cancellation. An Android upgrade keeps the original
-keys and introduces the login envelope on explicit authorization. Native devices share [account authority and its loss consequences](architecture/android-client-design.md#device-loss).
+keys and introduces the login envelope on explicit authorization.
+[Switching local users](architecture/android-client-design.md#switch-local-users-on-android)
+retires the active session before the next sign-in. Keep the first phone profile
+in place and give each additional user a separate private directory.
+Native devices share [account authority and its loss consequences](architecture/android-client-design.md#device-loss).
 Keep individual browser grant revocation specific to the PWA.
 
 ## Retry an interrupted Directory page once

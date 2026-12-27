@@ -13,6 +13,10 @@
         "guide": "docs/architecture/android-client-design.md",
         "invariants": [
           {
+            "name": "Retire one active local session before switching users and preserve separate device identities, encrypted history and drafts.",
+            "reference": "docs/architecture/android-client-design.md#switch-local-users-on-android"
+          },
+          {
             "name": "Sign in offline with a verified account envelope, preserve an old profile and keep local send retries bound to the originating device.",
             "reference": "docs/architecture/android-client-design.md#preserve-existing-android-profiles"
           },

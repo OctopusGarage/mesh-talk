@@ -1,4 +1,5 @@
 mod linking;
+mod switching;
 use super::*;
 
 const PASSWORD: &str = "a private test phrase";

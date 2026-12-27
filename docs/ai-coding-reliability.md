@@ -2679,6 +2679,13 @@ prevents Core from opening its bounded encrypted query pager. Keep the
 in the host build. Exercise profile creation, draft readback and failed unlock
 against the packaged library in [NativeProfileTest](../android-native/app/src/androidTest/java/org/octopusgarage/meshtalk/NativeProfileTest.kt).
 
+Separate opening one authenticated profile from changing a shared login
+namespace. The [Android profile store](../crates/mesh-talk-mobile-ffi/src/profiles.rs)
+can open a healthy user when a neighbor is unreadable. It must reject additions
+and renames if it cannot check every reserved name. The [switching tests](../crates/mesh-talk-mobile-ffi/src/tests/switching.rs)
+damage the original and additional profiles in turn and check that a broken
+login cannot enable password-only access.
+
 Apply nested settings patches to the latest acknowledged fields under the
 native writer. Migration defaults belong to legacy reads. Omitted choices
 in a patch must keep their current values, particularly sharing permissions.

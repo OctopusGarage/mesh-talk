@@ -28,7 +28,7 @@ fn invalid<T>(_: T) -> MobileError {
     MobileError::Profile
 }
 
-fn manager(path: &Path) -> IdentityManager {
+pub(super) fn manager(path: &Path) -> IdentityManager {
     IdentityManager::new(FileManager::new(path.to_owned()))
 }
 
@@ -132,7 +132,7 @@ impl LocalLogin {
 impl State {
     pub fn verify_factor(&self, proof: Option<&str>) -> Result<()> {
         let login = self.login.as_ref().ok_or(MobileError::Profile)?;
-        let manager = manager(&self.root.join("profile/login"));
+        let manager = manager(&self.profile.directory.join("login"));
         let security = manager
             .export_account_security(&login.owner, &login.identity_password)
             .map_err(invalid)?;
@@ -183,7 +183,14 @@ impl State {
             return Err(MobileError::Profile);
         }
         let mut value = AccountLogin::decode(&snapshot).map_err(invalid)?;
-        let root = self.root.join("profile/login");
+        if login.alias != value.login_name {
+            self.profile.store.available(
+                Some(&self.profile.directory),
+                Some(&value.login_name),
+                None,
+            )?;
+        }
+        let root = self.profile.directory.join("login");
         let manager = manager(&root);
         if let Some(policy) = value.security.take() {
             let current = manager
@@ -241,7 +248,7 @@ impl State {
             return Err(MobileError::Network);
         }
         self.apply_login()?;
-        let dir = self.root.join("profile");
+        let dir = &self.profile.directory;
         let root = dir.join("login");
         if let Some(login) = &self.login {
             let verified = resolve(&root, alias, password)?;
@@ -252,8 +259,11 @@ impl State {
             }
         } else {
             keystore::load(&dir.join("identity.keystore"), password).map_err(invalid)?;
+            self.profile
+                .store
+                .available(Some(dir), Some(alias), Some(&self.node.account_id()))?;
             self.login = Some(LocalLogin::install(
-                &dir,
+                dir,
                 &self.node,
                 &self.password,
                 alias,

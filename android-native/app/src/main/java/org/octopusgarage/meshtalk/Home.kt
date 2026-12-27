@@ -1,5 +1,6 @@
 package org.octopusgarage.meshtalk
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -40,6 +41,8 @@ internal fun Welcome(
     ui: PhoneState,
     unlock: (String?, String?, String, String?) -> Unit,
     scan: () -> Unit,
+    selectForm: (AccountForm) -> Unit,
+    retry: () -> Unit,
 ) {
     val colors = LocalMeshColors.current
     var name by remember { mutableStateOf("") }
@@ -47,8 +50,12 @@ internal fun Welcome(
     var proof by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf("") }
-    val creating = ui.hasProfile == false
-    val named = creating || ui.hasLogin
+    val entry = ui.entry
+    val creating = entry?.form == AccountForm.Create
+    val named = entry?.form != AccountForm.Unlock
+    if (entry != null && entry.back() != entry) {
+        BackHandler(enabled = !ui.unlocking) { selectForm(entry.back().form) }
+    }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -57,12 +64,16 @@ internal fun Welcome(
         Column(Modifier.widthIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) form@{
             Image(painterResource(R.mipmap.ic_launcher), null, Modifier.size(72.dp))
             Text("Mesh-Talk", fontWeight = FontWeight.Bold, fontSize = 32.sp, letterSpacing = (-1).sp)
-            if (ui.hasProfile == null) {
-                LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (entry == null) {
+                if (ui.entryUnavailable) {
+                    Text("Couldn’t read the accounts on this phone.")
+                    OutlinedButton(onClick = retry) { Text("Try again") }
+                } else LinearProgressIndicator(Modifier.fillMaxWidth())
                 return@form
             }
             Text(
                 when {
+                    creating && entry.hasAccounts -> "Add an account. Your other accounts and chats stay on this phone."
                     creating -> "Create an account or link this phone to a device you already use."
                     ui.suggestedLogin != null -> "Device linked. Sign in with your existing account."
                     named -> "Sign in to read your chats on this phone."
@@ -71,6 +82,11 @@ internal fun Welcome(
                 color = colors.muted_foreground, lineHeight = 22.sp,
             )
             if (creating) {
+                if (entry.hasAccounts) {
+                    TextButton(onClick = { selectForm(entry.back().form) }, enabled = !ui.unlocking) {
+                        Text(if (entry.back().form == AccountForm.Unlock) "Back to unlock" else "Back to sign in")
+                    }
+                }
                 OutlinedButton(onClick = scan, enabled = !ui.unlocking,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp), shape = RoundedCornerShape(14.dp)) {
                     Text("Use an account from another device")
@@ -78,7 +94,10 @@ internal fun Welcome(
                 HorizontalDivider()
                 Text("Create an account", style = MaterialTheme.typography.titleMedium)
             }
-            if (named) LoginName(alias, !ui.unlocking) { alias = it }
+            if (named) LoginName(alias, !ui.unlocking && !ui.secondFactor) {
+                if (!creating && alias != it) password = ""
+                alias = it
+            }
             if (creating) OutlinedTextField(
                 name, { name = it }, label = { Text("Display name") },
                 modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !ui.unlocking,
@@ -110,7 +129,7 @@ internal fun Welcome(
                 onClick = {
                     unlock(if (creating) name.trim() else null, alias.trim().takeIf { named }, password,
                         proof.trim().takeIf { ui.secondFactor })
-                    if (!ui.hasLogin || ui.secondFactor) password = ""
+                    if (entry.form != AccountForm.SignIn || ui.secondFactor) password = ""
                     proof = ""
                     confirm = ""
                 },
@@ -122,6 +141,22 @@ internal fun Welcome(
             ) {
                 if (ui.unlocking) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                 else Text(if (creating) "Create account" else if (named) "Sign in" else "Unlock", fontSize = 16.sp)
+            }
+            if (!creating) {
+                if (ui.secondFactor) {
+                    TextButton(onClick = { selectForm(AccountForm.SignIn) },
+                        enabled = !ui.unlocking, modifier = Modifier.fillMaxWidth()) { Text("Use another login") }
+                }
+                if (entry.legacy && entry.named) {
+                    TextButton(
+                        onClick = { selectForm(if (named) AccountForm.Unlock else AccountForm.SignIn) },
+                        enabled = !ui.unlocking, modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(if (named) "Unlock original profile with password" else "Sign in with a login name")
+                    }
+                }
+                OutlinedButton(onClick = { selectForm(AccountForm.Create) },
+                    enabled = !ui.unlocking, modifier = Modifier.fillMaxWidth()) { Text("Add account") }
             }
         }
     }
@@ -153,6 +188,10 @@ internal fun Home(
         Box {
             IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Appearance and identity") }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(text = { Text("Switch account") }, onClick = {
+                    menu = false
+                    phone.lock()
+                })
                 DropdownMenuItem(text = { Text("Linked devices") }, onClick = {
                     menu = false
                     phone.linking.showDevices()

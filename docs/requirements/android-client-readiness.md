@@ -12,16 +12,16 @@ applies only to the paired PWA. All Android release gates remain open.
 
 - Run `cargo test --locked -p mesh-talk-app -p mesh-talk-mobile-ffi --lib`
   for native enrollment, code reuse, cancellation, credential rotation,
-  second-factor recovery, profile migration, offline sign-in, private notes
+  second-factor recovery, profile migration, user switching, offline sign-in, private notes
   and draft conflicts. Run the desktop `device_enrollment::tests::` and
   `shared_account_login::tests::` filters against the shared workflow.
   The loopback test supplies signed peer announcements directly and relaxes
   the physical-interface filter only for its two local participants. It
   exercises encrypted TCP delivery independently of multicast and Wi-Fi.
 - Run `./android-native/gradlew -p android-native :app:testDebugUnitTest` for
-  UTF-8 limits, retries, edits and changing reply targets. Use
+  login form transitions, UTF-8 limits, retries, edits and changing reply targets. Use
   `:app:connectedDebugAndroidTest` on an isolated ARM64 Android test device for
-  library loading, canceled enrollment, account creation, encrypted draft
+  library loading, canceled enrollment, account creation, switching, encrypted draft
   recovery and invalid credentials.
   The binding test uses its own temporary directory under app-private storage.
 - Follow the [APK build and install steps](../architecture/android-client-design.md#build-the-rust-library-into-the-apk)
@@ -34,6 +34,11 @@ applies only to the paired PWA. All Android release gates remain open.
   Sign in again and compare all three IDs. A shared emulator network can
   exercise this flow. Physical Wi-Fi and desktop interoperability still need
   the checks below.
+- On one phone, create two local users with the same nickname. Save a
+  different draft for the same peer under each user. Switch twice and
+  restart. Verify each user's ID, draft and private notes. Repeat by adding
+  a linked account to a password-only installation. Test a duplicate login,
+  a canceled scan and an expired code. The original user must still unlock.
 
 ## Pick the smallest useful port
 

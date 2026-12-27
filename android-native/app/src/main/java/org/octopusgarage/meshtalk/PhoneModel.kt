@@ -3,7 +3,6 @@ package org.octopusgarage.meshtalk
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -20,9 +19,9 @@ internal enum class NetworkState { Off, Waiting, Starting, Active, Denied, Faile
 
 internal data class PhoneState(
     val lockGeneration: Long = 0L,
-    val hasProfile: Boolean? = null,
+    val entry: AccountEntry? = null,
+    val entryUnavailable: Boolean = false,
     val unlocking: Boolean = false,
-    val hasLogin: Boolean = false,
     val suggestedLogin: String? = null,
     val secondFactor: Boolean = false,
     val me: PhoneIdentity? = null,
@@ -102,8 +101,35 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun signedOut(ticket: Long) = withContext(io) {
-        val profile = File(root, "profile")
-        PhoneState(lockGeneration = ticket, hasProfile = profile.exists(), hasLogin = File(profile, "login").exists())
+        val options = try {
+            localProfiles(root.absolutePath)
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            null
+        } catch (_: LinkageError) {
+            null
+        }
+        PhoneState(
+            lockGeneration = ticket,
+            entry = options?.let { AccountEntry(it.named, it.legacy) },
+            entryUnavailable = options == null,
+        )
+    }
+
+    fun retryAccounts() {
+        if (!ui.entryUnavailable || session != null) return
+        val ticket = ++generation
+        ui = PhoneState(lockGeneration = ticket)
+        viewModelScope.launch {
+            val profile = signedOut(ticket)
+            if (ticket == generation) ui = profile
+        }
+    }
+
+    fun selectForm(form: AccountForm) {
+        val entry = ui.entry ?: return
+        if (session != null || ui.unlocking || linking.joinView != null) return
+        ui = PhoneState(lockGeneration = ++generation, entry = entry.select(form))
     }
 
     // Never retain a presence indicator from a retired network while Rust
@@ -125,7 +151,10 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun unlock(name: String?, alias: String?, password: String, proof: String?) {
-        if (session != null || ui.unlocking || ui.hasProfile == null || linking.joinView != null) return
+        val entry = ui.entry ?: return
+        if (session != null || ui.unlocking || linking.joinView != null) return
+        if ((entry.form == AccountForm.Create) != (name != null) ||
+            (entry.form == AccountForm.Unlock) != (alias == null)) return
         val ticket = ++generation
         ui = ui.copy(unlocking = true, problem = null)
         viewModelScope.launch {
@@ -142,18 +171,21 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
                 val owner = checkNotNull(opened)
                 session = owner
                 opened = null
-                ui = PhoneState(hasProfile = true, hasLogin = me.loginName != null, me = me)
+                ui = PhoneState(lockGeneration = ticket, me = me)
                 refreshes.trySend(owner)
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 val profile = signedOut(ticket)
                 if (ticket == generation) ui = ui.copy(
-                    hasProfile = profile.hasProfile,
-                    hasLogin = profile.hasLogin,
+                    entry = profile.entry?.let {
+                        if (it.named == entry.named && it.legacy == entry.legacy) entry else it
+                    },
+                    entryUnavailable = profile.entryUnavailable,
                     unlocking = false,
                     secondFactor = error is MobileException.SecondFactor,
                     problem = when {
                         error is MobileException.SecondFactor -> "Enter a valid authenticator or recovery code."
+                        error is MobileException.AccountExists -> "That login name is already used on this phone. Sign in or choose another name."
                         name != null -> "Couldn’t create this account. Check your names and available storage."
                         else -> "Couldn’t unlock. Check your sign-in details and try again."
                     },
@@ -338,7 +370,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     fun dismissProblem() { ui = ui.copy(problem = null) }
 
     fun lock() {
-        if (ui.hasProfile == null && session == null) return
+        if (ui.entry == null && session == null) return
         val ticket = ++generation
         ++screen
         ++networkRevision

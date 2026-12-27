@@ -7,10 +7,10 @@ the computer and keep chatting on the LAN. When the devices can reach each
 other again, they reconcile the retained data selected for synchronization.
 
 **Current build.** The [internal ARM64 APK](#build-the-rust-library-into-the-apk)
-supports one local profile. Create an account or join one on another native
-device, then sign in offline. The phone can also issue a code, list certified
-devices and send text to Message Yourself. Switching local users, changing an
-existing profile to another account, managing all sync categories and
+supports multiple local users with one active session. Create an account or
+join one on another native device, then sign in offline. The phone can also
+issue a code, list certified devices and send text to Message Yourself.
+Changing an existing profile to another account, managing all sync categories and
 recovering a lost device remain outside this build.
 [Native account acceptance](../requirements/android-client-readiness.md#native-account-acceptance)
 is required for the first user-facing Android release.
@@ -210,8 +210,9 @@ in either direction. The device showing the code keeps its account. A phone
 can issue a code to a computer or another phone.
 
 On Android, open **Linked devices** from the account menu. Enable Nearby,
-make the device visible and confirm the current password. On a phone with
-no local profile, choose **Use an account from another device**. Compare
+make the device visible and confirm the current password. On the joining
+phone, choose **Use an account from another device**. If there is already
+a local user, open **Add account** from the sign-in screen first. Compare
 the full account and device IDs before entering the code. Select whether
 to sync history. After linking, sign in with the same login name and
 password used on the original device. If prompted, supply an authenticator
@@ -252,11 +253,20 @@ or expiry. Cancellation cannot withdraw authority already granted to a peer.
    offline. Once linked, it can talk directly to other reachable peers
    while the source is off.
 
-**Switch account** selects another local user. **Switch this device to another
-account** changes the account of the selected local user. Require the desktop
-confirmation of current and target IDs for the latter. Preserve the local
-storage owner, reject login-name collisions and keep old-account work out of
-the new session. Never silently merge identities.
+### Switch local users on Android
+
+Choose **Switch account** from the account menu. The phone locks the current
+session and stops Nearby. Enter the other account's login name, password and
+any required second factor. The sign-in screen keeps saved names private.
+**Add account** offers both creation and device linking. Back returns to the
+previous sign-in method. Where a password-only profile remains, choose
+**Unlock original profile with password** to reopen it.
+
+On desktop, **Switch this device to another account** changes the account
+of the selected local user. Bringing that operation to Android requires
+confirmation of both the current and target IDs. Preserve the local storage
+owner, reject login-name collisions and keep old-account work out of the
+new session. Never silently merge identities.
 
 ### What follows the account
 
@@ -311,6 +321,22 @@ password and add `profile/login/` on first explicit source authorization.
 The presence of this directory requires a valid login envelope. An unreadable
 envelope blocks sign-in. A staged enrollment publishes both stores together
 and cannot replace an existing profile.
+
+The [phone store](../../crates/mesh-talk-mobile-ffi/src/profiles.rs) keeps
+the original directory in place. Additional profiles use
+`profiles/<local-user-uuid>/` with the same layout. The app holds an
+exclusive installation lease before opening a profile, publishing a staged
+directory or changing a login. Disconnect keeps the lease across the offline
+reopen. Lock retires the participant and its writer before releasing it.
+
+At startup, the phone checks which sign-in methods are available. On explicit
+sign-in, Rust matches the login name against public envelope metadata and
+authenticates only the selected profile. The signed-out UI receives no user
+list. No second index or last-user credential is stored. Reject a duplicate
+account, a login name already in use or a name reserved by an existing
+storage owner. A new login name never moves the profile. If another profile
+is unreadable, allow a healthy user to sign in. Block additions and renames
+until the app can check every reserved name.
 
 Core owns signed account access. An access change, unlock or participant
 retirement reconciles a newer revision on the serialized I/O dispatcher.

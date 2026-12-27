@@ -1,5 +1,6 @@
 //! Profile operations run on the host's serialized I/O dispatcher. Opening
 //! storage never binds a socket. A single participant owns every LAN task.
+use super::profiles::{LocalProfile, LocalProfiles, PhoneStore};
 use super::{MobileChanges, MobileError, PhoneIdentity, Result, login::LocalLogin};
 use mesh_talk_core::{
     discovery::{DiscoveryVisibility, Roster},
@@ -25,7 +26,6 @@ use zeroize::Zeroizing;
 const UI: ReceptionConsumer = ReceptionConsumer::Desktop;
 
 pub(super) struct State {
-    pub root: PathBuf,
     pub password: Zeroizing<String>,
     pub login: Option<LocalLogin>,
     pub name: String,
@@ -38,6 +38,7 @@ pub(super) struct State {
     pub roster: Arc<Mutex<Roster>>,
     cursor: ReceptionCursor,
     pub flush_slots: Arc<tokio::sync::Semaphore>,
+    pub profile: LocalProfile,
 }
 
 fn profile<T>(_: T) -> MobileError {
@@ -95,47 +96,51 @@ impl State {
         if password.len() < 8 {
             return Err(MobileError::InvalidInput);
         }
-        let dir = root.join("profile");
-        if dir.join("login").try_exists().map_err(profile)? {
+        let Some(name) = new_name else {
+            return Self::resume(PhoneStore::legacy(&root)?, password, None);
+        };
+        let name = User::validate_display_name(&name).ok_or(MobileError::InvalidInput)?;
+        if alias.as_ref().is_some_and(|a| !User::validate_username(a)) {
+            return Err(MobileError::InvalidInput);
+        }
+        let store = PhoneStore::acquire(&root)?;
+        if let Some(alias) = alias.as_deref() {
+            store.available(None, Some(alias), None)?;
+        } else if LocalProfiles::inspect(&root)?.any() {
             return Err(MobileError::Profile);
         }
         let mut login = None;
         let storage = alias
             .as_ref()
             .map(|_| Zeroizing::new(mesh_talk_app::storage_password()));
-        if let Some(name) = new_name {
-            let name = User::validate_display_name(&name).ok_or(MobileError::InvalidInput)?;
-            if dir.try_exists().map_err(profile)? {
-                return Err(MobileError::Profile);
-            }
-            let stage = tempfile::tempdir_in(&root).map_err(profile)?;
-            let node_password = storage.as_ref().unwrap_or(&password);
-            let node = open_store(stage.path(), node_password, Default::default(), true)?;
-            node.set_profile_display_name(&name).map_err(profile)?;
-            if let Some(alias) = alias {
-                login = Some(LocalLogin::install(
-                    stage.path(),
-                    &node,
-                    node_password,
-                    &alias,
-                    &password,
-                    &name,
-                )?);
-            }
-            node.close_profile().map_err(profile)?;
-            fs::rename(stage.path(), &dir).map_err(profile)?;
+        let stage = tempfile::tempdir_in(&root).map_err(profile)?;
+        let node_password = storage.as_ref().unwrap_or(&password);
+        let node = open_store(stage.path(), node_password, Default::default(), true)?;
+        node.set_profile_display_name(&name).map_err(profile)?;
+        if let Some(alias) = alias {
+            login = Some(LocalLogin::install(
+                stage.path(),
+                &node,
+                node_password,
+                &alias,
+                &password,
+                &name,
+            )?);
         }
-        Self::resume(root, storage.unwrap_or(password), login)
+        node.close_profile().map_err(profile)?;
+        let dir = store.destination(stage.path())?;
+        fs::rename(stage.path(), &dir).map_err(profile)?;
+        Self::resume(store.select(dir), storage.unwrap_or(password), login)
     }
 
     pub fn resume(
-        root: PathBuf,
+        selected: LocalProfile,
         password: Zeroizing<String>,
         login: Option<LocalLogin>,
     ) -> Result<Self> {
-        let dir = root.join("profile");
+        let dir = &selected.directory;
         let roster = Arc::new(Mutex::new(Roster::default()));
-        let node = open_store(&dir, &password, roster.clone(), false)?;
+        let node = open_store(dir, &password, roster.clone(), false)?;
         if login.is_none() && node.account_access_snapshot().is_some() {
             return Err(MobileError::Profile);
         }
@@ -162,7 +167,7 @@ impl State {
         }
         let cursor = node.reception_resume(UI).map_err(profile)?;
         Ok(Self {
-            root,
+            profile: selected,
             password,
             login,
             node,
@@ -211,7 +216,7 @@ impl State {
         )
         .map_err(network)?;
         self.node
-            .configure_privacy(&self.root.join("profile"), &self.password, &own, visibility)
+            .configure_privacy(&self.profile.directory, &self.password, &own, visibility)
             .map_err(profile)?;
         self.lan = Some(prepared.launch_with_account_access(&self.name));
         Ok(())
@@ -283,7 +288,7 @@ impl State {
     pub fn stop(
         mut self,
         runtime: &Runtime,
-    ) -> Result<(PathBuf, Zeroizing<String>, Option<LocalLogin>)> {
+    ) -> Result<(LocalProfile, Zeroizing<String>, Option<LocalLogin>)> {
         self.node.stop_linking();
         if let Some(participant) = self.lan.take() {
             runtime.block_on(participant.stop());
@@ -292,6 +297,6 @@ impl State {
         drop(self.names);
         self.node.close_profile().map_err(profile)?;
         applied?;
-        Ok((self.root, self.password, self.login))
+        Ok((self.profile, self.password, self.login))
     }
 }

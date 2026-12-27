@@ -8,8 +8,56 @@ import org.junit.Test
 import uniffi.mesh_talk_mobile.MobileEnrollment
 import uniffi.mesh_talk_mobile.MobileException
 import uniffi.mesh_talk_mobile.MobileSession
+import uniffi.mesh_talk_mobile.localProfiles
 
 class NativeProfileTest {
+    @Test fun switchingReleasesThePreviousSessionAndPreservesItsPrivateDraft() {
+        val base = InstrumentationRegistry.getInstrumentation().targetContext.noBackupFilesDir
+        val root = Files.createTempDirectory(base.toPath(), "switch-").toFile()
+        val path = root.absolutePath
+        val first = UUID.randomUUID().toString()
+        val second = UUID.randomUUID().toString()
+        val peer = "65".repeat(16)
+        try {
+            assertFalse(localProfiles(path).named)
+            val original = MobileSession.open(path, first, "Original").use { phone ->
+                phone.saveDraft(peer, "Original draft", null)
+                val id = phone.identity()
+                assertThrows(MobileException.Busy::class.java) {
+                    MobileSession.register(path, "second", second, "Second").close()
+                }
+                phone.lock()
+                assertThrows(MobileException.Locked::class.java) { phone.inbox() }
+                id
+            }
+            assertTrue(localProfiles(path).legacy)
+            MobileEnrollment.beginAdditional(path).use { it.cancel() }
+            val other = MobileSession.register(path, "second", second, "Second").use { phone ->
+                assertTrue(phone.draft(peer).text.isEmpty())
+                val id = phone.identity()
+                phone.lock()
+                id
+            }
+            assertNotEquals(original.accountId, other.accountId)
+            assertTrue(localProfiles(path).let { it.named && it.legacy })
+            assertThrows(MobileException.AccountExists::class.java) {
+                MobileSession.register(path, "second", first, "Collision").close()
+            }
+            MobileSession.open(path, first, null).use { phone ->
+                assertEquals(original, phone.identity())
+                assertEquals("Original draft", phone.draft(peer).text)
+                phone.lock()
+            }
+            MobileSession.signIn(path, "second", second, null).use { phone ->
+                assertEquals(other, phone.identity())
+                assertTrue(phone.draft(peer).text.isEmpty())
+                phone.lock()
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun enrollmentCannotReplaceNamedAccountAndSignInIsOffline() {
         val base = InstrumentationRegistry.getInstrumentation().targetContext.noBackupFilesDir
         val root = Files.createTempDirectory(base.toPath(), "named-").toFile()

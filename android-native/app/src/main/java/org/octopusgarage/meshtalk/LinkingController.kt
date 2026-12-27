@@ -44,7 +44,7 @@ internal class LinkingController(
     private var generation = 0L
     private var expiry: Job? = null
 
-    fun scan() {
+    fun scan(additional: Boolean) {
         if (session() != null || joinView?.joining == true) return
         reset()
         val ticket = generation
@@ -55,7 +55,7 @@ internal class LinkingController(
                 if (!ready) {
                     cancelJoin()
                 } else if (attempt == null && joinView?.scanning == false) {
-                    discover(ticket)
+                    discover(ticket, additional)
                 }
             }.also { it.start() }
         } catch (_: RuntimeException) {
@@ -63,14 +63,16 @@ internal class LinkingController(
         }
     }
 
-    private fun discover(ticket: Long) {
+    private fun discover(ticket: Long, additional: Boolean) {
         joinView = JoinView(scanning = true)
         scope.launch {
             var pending: MobileEnrollment? = null
             try {
                 wifi?.acquire()
                 val current = withContext(io + NonCancellable) {
-                    MobileEnrollment.begin(app.noBackupFilesDir.absolutePath).also { pending = it }
+                    val root = app.noBackupFilesDir.absolutePath
+                    (if (additional) MobileEnrollment.beginAdditional(root) else MobileEnrollment.begin(root))
+                        .also { pending = it }
                 }
                 if (ticket != generation) return@launch
                 attempt = current
@@ -107,6 +109,9 @@ internal class LinkingController(
                 if (error is MobileException.Profile) {
                     reset()
                     published(null)
+                } else if (error is MobileException.AccountExists) {
+                    joinView = view.copy(joining = false,
+                        message = "This account or login name is already on the phone. Cancel to sign in.")
                 } else {
                     joinView = view.copy(joining = false,
                         message = "Couldn’t link. Check the device and ask for a new code.")
@@ -189,7 +194,9 @@ internal class LinkingController(
                 if (error is CancellationException) throw error
                 if (ticket == generation) {
                     devicesView = devicesView?.copy(preparing = false,
-                        message = "Check your login name, password and Nearby connection.")
+                        message = if (error is MobileException.AccountExists)
+                            "That login name is already used on this phone. Choose another name."
+                        else "Check your login name, password and Nearby connection.")
                     refresh(owner)
                 }
             }

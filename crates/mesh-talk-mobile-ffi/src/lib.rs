@@ -1,4 +1,4 @@
-//! Single-profile host for the Android application. Kotlin serializes calls on
+//! Single-session host for the Android application. Kotlin serializes calls on
 //! a background dispatcher. Only the core owns encrypted history and delivery.
 #![cfg(feature = "participant")]
 mod chat;
@@ -6,6 +6,7 @@ mod devices;
 mod enrollment;
 mod login;
 mod profile;
+mod profiles;
 #[cfg(test)]
 mod tests;
 
@@ -15,6 +16,8 @@ pub use enrollment::{LinkSource, MobileEnrollment};
 use login::LocalLogin;
 use mesh_talk_core::transport::net::DEFAULT_DISCOVERY_PORT;
 use profile::State;
+use profiles::PhoneStore;
+pub use profiles::{LocalProfiles, local_profiles};
 use std::sync::{Arc, Mutex};
 use tokio::runtime::Runtime;
 use zeroize::Zeroizing;
@@ -27,6 +30,8 @@ pub enum MobileError {
     Locked,
     #[error("Could not open the encrypted profile")]
     Profile,
+    #[error("The login name or account is already used on this phone")]
+    AccountExists,
     #[error("Invalid input")]
     InvalidInput,
     #[error("Verify the account with an authenticator or recovery code")]
@@ -135,9 +140,13 @@ impl MobileSession {
     ) -> Result<Arc<Self>> {
         let proof = proof.map(Zeroizing::new);
         Self::start(root, password, |root, password| {
-            let path = root.join("profile/login");
+            let (profile, hint) = PhoneStore::named(&root, &login_name)?;
+            let path = profile.directory.join("login");
             let (login, storage) = LocalLogin::authenticate(&path, &login_name, &password)?;
-            let mut state = State::resume(root, storage, Some(login))?;
+            let mut state = State::resume(profile, storage, Some(login))?;
+            if state.node.account_id() != hint.account_id {
+                return Err(MobileError::Profile);
+            }
             if state.apply_login()? {
                 // A newer signed revision may have been persisted just before
                 // process death. The old password must not open the new login.

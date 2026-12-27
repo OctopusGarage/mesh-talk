@@ -197,6 +197,122 @@ fn cancel_and_competing_creation_cannot_replace_a_local_profile() {
 }
 
 #[test]
+fn adding_a_linked_user_preserves_an_old_profile_and_refuses_duplicate_accounts() {
+    let source_dir = tempfile::tempdir().unwrap();
+    let phone_dir = tempfile::tempdir().unwrap();
+    let source_user = MobileSession::register(
+        root(&source_dir),
+        "linked".into(),
+        PASSWORD.into(),
+        "Source".into(),
+    )
+    .unwrap();
+    let source = visible(&source_user);
+    let source_id = source_user.identity().unwrap();
+    let original = create(&phone_dir, "Original");
+    let original_id = original.identity().unwrap();
+    original.lock().unwrap();
+    let build_attempt = || {
+        let next = MobileEnrollment::begin_additional(root(&phone_dir)).unwrap();
+        next.set_sources(vec![source.clone()]).unwrap();
+        next
+    };
+    let canceled = build_attempt();
+    canceled.cancel();
+    let code = source_user
+        .start_linking("linked".into(), PASSWORD.into())
+        .unwrap();
+    assert!(join(&canceled, &source, &code, false).is_err());
+    assert!(source_user.device_overview().unwrap().invitation_active);
+    assert!(!local_profiles(root(&phone_dir)).unwrap().named);
+    let pending = build_attempt();
+    let active = MobileSession::open(root(&phone_dir), PASSWORD.into(), None).unwrap();
+    assert!(matches!(
+        join(&pending, &source, &code, false),
+        Err(MobileError::Busy)
+    ));
+    assert!(source_user.device_overview().unwrap().invitation_active);
+    active.lock().unwrap();
+    assert_eq!(join(&pending, &source, &code, false).unwrap(), "linked");
+    let options = local_profiles(root(&phone_dir)).unwrap();
+    assert!(options.named && options.legacy);
+    let linked = sign_in(&phone_dir, "linked", PASSWORD).unwrap();
+    assert_eq!(linked.identity().unwrap().account_id, source_id.account_id);
+    assert_ne!(linked.identity().unwrap().device_id, source_id.device_id);
+    linked.lock().unwrap();
+    let code = source_user
+        .start_linking("linked".into(), PASSWORD.into())
+        .unwrap();
+    assert!(matches!(
+        join(&build_attempt(), &source, &code, true),
+        Err(MobileError::AccountExists)
+    ));
+    assert!(source_user.device_overview().unwrap().invitation_active);
+    source_user.lock().unwrap();
+    let original = MobileSession::open(root(&phone_dir), PASSWORD.into(), None).unwrap();
+    assert_eq!(original.identity().unwrap(), original_id);
+    let _nearby = visible(&original);
+    assert!(matches!(
+        original.start_linking("linked".into(), PASSWORD.into()),
+        Err(MobileError::AccountExists)
+    ));
+    assert!(!phone_dir.path().join("profile/login").exists());
+    original
+        .start_linking("first".into(), PASSWORD.into())
+        .unwrap();
+    assert!(original.device_overview().unwrap().invitation_active);
+    original.lock().unwrap();
+    let options = local_profiles(root(&phone_dir)).unwrap();
+    assert!(options.named && !options.legacy);
+    let first = sign_in(&phone_dir, "first", PASSWORD).unwrap();
+    assert_eq!(first.identity().unwrap().device_id, original_id.device_id);
+    assert!(!first.device_overview().unwrap().invitation_active);
+    first.lock().unwrap();
+    assert_eq!(
+        sign_in(&phone_dir, "linked", PASSWORD)
+            .unwrap()
+            .identity()
+            .unwrap()
+            .account_id,
+        source_id.account_id
+    );
+}
+
+#[test]
+fn a_linked_login_name_collision_preserves_the_existing_local_user() {
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    let source_user =
+        MobileSession::register(root(&first), "shared".into(), PASSWORD.into(), "New".into())
+            .unwrap();
+    let source = visible(&source_user);
+    let phone = MobileSession::register(
+        root(&second),
+        "shared".into(),
+        "local password".into(),
+        "Old".into(),
+    )
+    .unwrap();
+    let local = phone.identity().unwrap();
+    phone.lock().unwrap();
+    let attempt = MobileEnrollment::begin_additional(root(&second)).unwrap();
+    attempt.set_sources(vec![source.clone()]).unwrap();
+    let code = source_user
+        .start_linking("shared".into(), PASSWORD.into())
+        .unwrap();
+    assert!(matches!(
+        join(&attempt, &source, &code, false),
+        Err(MobileError::AccountExists)
+    ));
+    assert!(!second.path().join("profiles").exists());
+    assert!(sign_in(&second, "shared", PASSWORD).is_err());
+    let reopened = sign_in(&second, "shared", "local password").unwrap();
+    assert_eq!(reopened.identity().unwrap(), local);
+    reopened.lock().unwrap();
+    source_user.lock().unwrap();
+}
+
+#[test]
 fn signed_login_changes_and_second_factor_survive_restarts_and_enrollment() {
     let first = tempfile::tempdir().unwrap();
     let second = tempfile::tempdir().unwrap();
