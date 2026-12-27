@@ -28,7 +28,14 @@ internal data class MatchCursor(val ids: List<String>, val index: Int = 0) {
 // The caller keys this subtree by session and peer. Keep queries out of
 // saved state and drafts. Only a submission asks Rust to read history.
 @Composable
-internal fun ConversationSearch(phone: PhoneModel, blocked: Boolean, initial: ChatMatch?, close: () -> Unit) {
+internal fun ConversationSearch(
+    blocked: Boolean,
+    find: suspend (String) -> MessageMatches?,
+    jump: (String) -> Unit,
+    initial: ChatMatch? = null,
+    consume: () -> Unit = {},
+    close: () -> Unit,
+) {
     BackHandler(onBack = close)
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
@@ -36,12 +43,12 @@ internal fun ConversationSearch(phone: PhoneModel, blocked: Boolean, initial: Ch
     var busy by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf(initial?.matches) }
     var cursor by remember { mutableStateOf(MatchCursor(initial?.matches?.ids.orEmpty())) }
-    LaunchedEffect(Unit) { if (initial != null) phone.consumedMatch() }
+    LaunchedEffect(Unit) { if (initial != null) consume() }
     val allowed = query.isNotBlank() && !blocked && !busy
     fun select(next: MatchCursor?) {
         if (next == null) return
         cursor = next
-        next.current?.let(phone::jumpTo)
+        next.current?.let(jump)
     }
     fun submit() {
         if (!allowed || busy) return
@@ -49,7 +56,7 @@ internal fun ConversationSearch(phone: PhoneModel, blocked: Boolean, initial: Ch
         busy = true
         scope.launch {
             try {
-                val found = phone.findMessages(query)
+                val found = find(query)
                 result = found
                 select(MatchCursor(found?.ids.orEmpty()))
             } finally {

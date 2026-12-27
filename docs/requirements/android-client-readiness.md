@@ -59,6 +59,38 @@ applies only to the paired PWA. All Android release gates remain open.
   after restart, per-message notes, stale editor rejection and removal.
   Exercise the same operations in
   `offlinePagesResolveTheOriginalMessageWithoutReplacingTheDraft`.
+- Run `tests::forwarding::` and `ForwardingTest`. Select out of order,
+  forward offline, retry the same operation across restart and compare
+  the two new IDs and the original draft. Try a foreign account, a
+  draft-only recipient and a recalled message. In the Android binding
+  fixture, verify an accepted retry without a duplicate. On a phone,
+  change tabs after paging, inspect the full destination identity, cancel,
+  repeat and confirm. Change membership during confirmation. Check
+  partial results and independent receipt on the selected account.
+  For a merged record, require one accepted ID, transcript order across
+  pages, retry without duplication and a conflict on a mode change.
+  Confirm the record survives an original recall, cannot be opened under
+  a different conversation and closes when its own card disappears.
+- Run `tests::linking::groups::` with separate stores and signed loopback
+  announcements. Verify invitation consent, duplicate and foreign operation
+  IDs, replies, unread counts, group-only search, recall, offline replay, a later draft and owner actions from
+  a linked device. Verify cancellation and unavailable invitation targets
+  leave no group. Run `search_context_channel_uses_canonical_exact_identity`
+  for redaction, exact navigation and cross-group isolation. Include
+  `GroupViewTest` for permission loss and pending operation states.
+  Keep history assistance off at both ends. Require a received invitation,
+  acceptance observed by the owner, a readable reply and a remote recall.
+  Check that a search alone preserves the count, that a visible read
+  clears only the group receipt and that a recalled match disappears.
+  Verify `paused_group_assistance_reports_authorized_have_without_offering_payloads`
+  for authorized inventory, excluded bodies and outsider isolation.
+- Run `tests::linking::temporary::`, `temporary_chat_rules_and_terminal_cleanup`,
+  `GroupViewTest` and `TemporaryRuleTest`. Compare both devices' deadlines
+  before accepting, then send text and end the chat. Reopen offline to
+  check the terminal marker. On a phone, exercise all three lifetime modes,
+  switch time zones, cancel the picker and leave a stale confirmation open
+  through expiry. Confirm the temporary draft never becomes an account
+  document. Verify no extra timer survives a closed directory.
 - Run `lostDeviceStepsUseTheDesktopCommandInEachLanguage` when either host
   renames its recovery controls. Open **Lost a device?** before accepting
   an invitation, before creating a linking code and during account change.
@@ -200,6 +232,40 @@ for the radio, power and process-lifetime results.
 | Save an eligible message, search Favorites offline and edit the same snapshot on a sibling before removing it here. | Recheck the exact eligible source and reject a stale change. Preserve per-message notes, hide expired bodies, and leave original messages untouched by removal. |
 | Select messages out of order. Let one expire before saving. Reselect and save twice, then add, edit and clear a note on one message. | Reject an incomplete selection. Save one snapshot in transcript order. Keep other notes and the chat draft unchanged. |
 | Delete one of two identical messages on this phone. Retry with another account, reopen, then rejoin the original sibling. | Only the selected logical message disappears here. Search and unread counts catch up. Favorites, other drafts and the sibling's copy remain. No recall or read receipt is sent for the deletion. |
+
+### Group conversations
+
+| Exercise | Required evidence |
+| --- | --- |
+| Invite two devices signed into the same account, then accept on one. | Show one member account. A linked phone sees the same role and can submit through its authorized sibling. An unaccepted invitation reveals no messages. |
+| Start creation with an unavailable account. Cancel during verification, then lock and change users. | No partial group appears before admission. A late result cannot open a screen in the next session. Check committed creations in the original account before retrying. |
+| Reply while disconnected, reopen, edit another draft, then reconnect. | Observe one logical operation, distinguish waiting from a committed result, and preserve the newer text. |
+| React on one device and recall on another. Page across the recalled message and open a saved copy. | Resolve the same logical ID with no original text in the timeline or quote. Keep the independent Favorite. |
+| Transfer ownership, remove a member or dissolve during catch-up. | Recheck account and group identity at confirmation. Old controls and stale drafts cannot authorize a new send. Retained history follows Core policy. |
+
+### Attachment transfer
+
+Run the mobile binding tests under `tests::attachments::`,
+`tests::linking::personal::file_offer_can_be_declined` and
+`tests::linking::groups::group_image_can_be_previewed`, plus the Android
+`AttachmentTest` and `NativeProfileTest.attachmentBytesSurviveAnOfflineUploadAndVerifiedExport`.
+Check [the transfer limits](../architecture/android-client-design.md#send-and-save-attachments)
+against actual phone document providers.
+
+1. Send a photo and a document to a desktop, an active group and Message
+   Yourself. Verify the destination after picker lock. Cancel and retry,
+   then switch users during selection. No stale grant may send or save.
+2. Decline a file, check that export fails and then accept it. Interrupt
+   the source and restore connectivity. Compare bytes after saving and
+   verify that previewing a rotated photo leaves the original intact. Forward
+   it to Message Yourself and retry the same operation. Verify one exact copy.
+3. Exercise unknown and incorrect sizes, an empty file, the 128 MiB limit
+   and one byte more. Revoke access, exhaust space, cancel mid-copy and
+   kill the process during staging. Check for a partial destination,
+   retry from the original and confirm cleanup on authenticated reopen.
+4. Measure provider latency, peak staging bytes, memory and frame times
+   while copying. Verify that opening a large chat does not decode its
+   images and that work stops after closing the selected card.
 
 ### Phone experience
 

@@ -1,11 +1,15 @@
 //! Read projections are disposable. The core account document, outgoing
 //! request record and history remain authoritative after process death.
 mod actions;
+pub(crate) mod attachments;
 pub use actions::{ReactionCount, ReactionCounts};
 mod contacts;
 pub use contacts::ContactLabel;
 mod directory;
 mod favorites;
+mod forwarding;
+pub use forwarding::{ForwardOutcome, ForwardSelection, ForwardedLine, ForwardedRecord};
+pub(crate) mod groups;
 pub(crate) use directory::Contacts;
 pub use directory::{Inbox, SearchTargets};
 pub use favorites::{FavoriteCard, FavoriteLine, FavoritePage, FavoriteVersion};
@@ -46,6 +50,7 @@ pub struct Person {
 
 #[derive(uniffi::Record)]
 pub struct Message {
+    pub author: Option<String>,
     pub id: String,
     pub text: String,
     pub mine: bool,
@@ -56,6 +61,8 @@ pub struct Message {
     pub recalled: bool,
     pub unread: bool,
     pub expires_in_ms: Option<u64>,
+    pub forwarded_count: u32,
+    pub attachment: Option<attachments::FileCard>,
 }
 
 #[derive(Default, Clone, serde::Serialize, serde::Deserialize, uniffi::Record)]
@@ -122,11 +129,20 @@ impl State {
             .node
             .account_history(account, limit as usize)
             .map_err(unavailable)?;
-        Ok(self.display_messages(account, rows))
+        Ok(self.display_messages(&MessageDestination::Account(account.into()), rows))
     }
 
     pub fn draft(&mut self, account: &str) -> Result<Draft> {
         let key = key(account)?;
+        self.open_draft(account, key, MessageDestination::Account(account.into()))
+    }
+
+    fn open_draft(
+        &mut self,
+        account: &str,
+        key: AccountDocumentKey,
+        destination: MessageDestination,
+    ) -> Result<Draft> {
         let Some(doc) = self.node.account_document(&key).map_err(unavailable)? else {
             let version = self
                 .node
@@ -136,15 +152,26 @@ impl State {
             self.draft_base = Some((account.into(), version));
             return Ok(Draft::default());
         };
-        let stored =
+        let mut stored =
             StoredDraft::read(doc.payload(), &doc.meta.writer_device, &self.node.user_id())?;
         self.draft_base = Some((account.into(), Some(doc.meta.version())));
-        if let Some(id) = &stored.draft.pending_request
-            && let Some((dest, _)) = self.node.message_request_receipt(&decode(id)?)
-            && dest == MessageDestination::Account(account.into())
-        {
-            self.clear(account, key, doc.meta.version())?;
-            return Ok(Draft::default());
+        if let Some(id) = &stored.draft.pending_request {
+            let accepted = match destination {
+                MessageDestination::Account(_) => self
+                    .node
+                    .message_request_receipt(&decode(id)?)
+                    .is_some_and(|(dest, _)| dest == destination),
+                MessageDestination::Channel(group) => self.group_text_accepted(group, id)?,
+            };
+            if accepted {
+                self.clear(account, key, doc.meta.version())?;
+                return Ok(Draft::default());
+            }
+            // Unadmitted group text stays editable. Never replay an
+            // operation solely because a synchronized document names it.
+            if matches!(destination, MessageDestination::Channel(_)) {
+                stored.draft.pending_request = None;
+            }
         }
         Ok(stored.draft)
     }
@@ -212,7 +239,16 @@ impl State {
         text: String,
         reply_to: Option<String>,
     ) -> Result<()> {
-        let key = key(account)?;
+        self.save_conversation_draft(account, key(account)?, text, reply_to)
+    }
+
+    fn save_conversation_draft(
+        &mut self,
+        account: &str,
+        key: AccountDocumentKey,
+        text: String,
+        reply_to: Option<String>,
+    ) -> Result<()> {
         let expected = self.draft_version(account, &key)?;
         if let Some(doc) = self.node.account_document(&key).map_err(unavailable)? {
             let previous =

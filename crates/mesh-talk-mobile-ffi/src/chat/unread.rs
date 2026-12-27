@@ -16,6 +16,7 @@ type Row = (String, Id);
 #[derive(PartialEq, Eq, Clone, Copy)]
 struct Visibility {
     history: u64,
+    group_state: u64,
     controls: (u64, [u8; 32]),
     read_receipts: u64,
     shared: bool,
@@ -26,7 +27,8 @@ struct Ledger {
     account: String,
     device: String,
     through: ReceptionCursor,
-    // Only logical IDs and presentation clocks. Never store message bodies.
+    // The existing canonical keys cannot overlap: 32 lowercase hex digits
+    // for accounts and 64 for groups. No message bodies or secondary cursor.
     chats: BTreeMap<String, BTreeMap<Id, u64>>,
 }
 
@@ -47,6 +49,7 @@ impl Ledger {
 
 pub(crate) struct Reads {
     ledger: Ledger,
+    has_groups: bool,
     path: PathBuf,
     file: Option<EncryptedRecordLog<Ledger>>,
     checked: Option<Visibility>,
@@ -55,9 +58,26 @@ pub(crate) struct Reads {
     review: Vec<Row>,
 }
 
+fn target(chat: &str) -> Result<MessageDestination> {
+    if chat.len() == 32 {
+        key(chat)?;
+        Ok(MessageDestination::Account(chat.into()))
+    } else {
+        groups::channel(chat).map(MessageDestination::Channel)
+    }
+}
+
+fn scope(chat: &str) -> DocumentConversation {
+    if chat.len() == 32 {
+        DocumentConversation::Account(chat.into())
+    } else {
+        DocumentConversation::Channel(chat.into())
+    }
+}
+
 fn linked(node: &Node, chat: &str, id: &Id) -> bool {
     node.account_document_meta(&AccountDocumentKey::ReadReceipt {
-        conversation: DocumentConversation::Account(chat.to_owned()),
+        conversation: scope(chat),
         message_id: hex::encode(id),
     })
     .is_some()
@@ -93,6 +113,7 @@ impl Reads {
                     || saved.device != ledger.device
                     || saved.through.epoch != cursor.epoch
                     || saved.len() > MAX_UNREAD
+                    || saved.chats.keys().any(|chat| target(chat).is_err())
                 {
                     return Err(MobileError::Unavailable);
                 }
@@ -101,6 +122,7 @@ impl Reads {
             file = Some(opened);
         }
         Ok(Self {
+            has_groups: ledger.chats.keys().any(|key| key.len() == 64),
             ledger,
             path,
             file,
@@ -122,6 +144,7 @@ impl Reads {
             .ok_or(MobileError::Unavailable)?
             .rewrite(std::slice::from_ref(&next))
             .map_err(unavailable)?;
+        self.has_groups = next.chats.keys().any(|key| key.len() == 64);
         self.ledger = next;
         Ok(())
     }
@@ -135,6 +158,7 @@ impl Reads {
         let revisions = *node.subscribe_desktop_ui_changes().borrow();
         let shared = node.device_sync_policy().history;
         let stamp = Visibility {
+            group_state: if self.has_groups { revisions.state } else { 0 },
             history: node.account_history_revision(),
             controls: node.private_dm_control_revision(),
             read_receipts: revisions.read_receipts,
@@ -154,11 +178,11 @@ impl Reads {
         }
         let start = self.review.len().saturating_sub(TURN);
         let batch = &self.review[start..];
-        let keys: Vec<_> = batch
+        let keys = batch
             .iter()
-            .map(|(chat, id)| (chat.clone(), EventId::new(*id)))
-            .collect();
-        let retained = node.retained_account_arrivals(&keys).map_err(unavailable)?;
+            .map(|(chat, id)| Ok((target(chat)?, EventId::new(*id))))
+            .collect::<Result<Vec<_>>>()?;
+        let retained = node.retained_message_arrivals(&keys).map_err(unavailable)?;
         let mut next = None;
         for (row, present) in batch.iter().zip(retained) {
             if !present || (shared && linked(node, &row.0, &row.1)) {
@@ -178,27 +202,49 @@ impl Reads {
         let shared = node.device_sync_policy().history;
         let mut next = None;
         for event in &page.receipts {
-            let HostReception::DirectMessage(dm) = event else {
-                continue;
-            };
-            let (Some(chat), Some(id)) = (&dm.from_account, dm.message_id) else {
-                continue;
+            let (chat, id, clock) = match event {
+                HostReception::DirectMessage(dm) => {
+                    let (Some(chat), Some(id)) = (&dm.from_account, dm.message_id) else {
+                        continue;
+                    };
+                    if chat == &self.ledger.account || key(chat).is_err() {
+                        continue;
+                    }
+                    (chat.clone(), id, dm.authored_at)
+                }
+                HostReception::ChannelMessage(row)
+                    if !row.own_device
+                        && !row.reception_only
+                        && row.arrival_kind != "history_sync"
+                        && row.protection.is_none()
+                        && row.text.len() <= MAX_TEXT =>
+                {
+                    if node
+                        .temporary_chat_info(row.channel_id)
+                        .map_err(unavailable)?
+                        .is_some()
+                    {
+                        continue;
+                    }
+                    (
+                        hex::encode(row.channel_id.as_bytes()),
+                        row.event_id,
+                        row.wall_clock,
+                    )
+                }
+                _ => continue,
             };
             let id = *id.as_bytes();
-            if chat == &self.ledger.account
-                || key(chat).is_err()
-                || id == [0; 32]
-                || (shared && linked(node, chat, &id))
-            {
+            if id == [0; 32] || (shared && linked(node, &chat, &id)) {
                 continue;
             }
             let ledger = next.get_or_insert_with(|| self.ledger.clone());
             ledger
                 .chats
-                .entry(chat.clone())
+                .entry(chat)
                 .or_default()
                 .entry(id)
-                .or_insert(dm.authored_at);
+                .or_insert(clock);
         }
         if let Some(mut next) = next {
             if next.len() > MAX_UNREAD {
@@ -236,8 +282,19 @@ impl State {
         self.reads.as_ref()?.ledger.chats.get(account)
     }
 
-    fn mark_visible(&mut self, account: String, ids: Vec<String>) -> Result<()> {
-        key(&account)?;
+    pub(super) fn read_summary(&self, chat: &str) -> (u32, Option<String>) {
+        let unread = self.unread(chat);
+        (
+            unread.map_or(0, |rows| rows.len() as u32),
+            unread.and_then(|rows| {
+                rows.iter()
+                    .min_by_key(|(_, clock)| **clock)
+                    .map(|(id, _)| hex::encode(id))
+            }),
+        )
+    }
+
+    fn mark_visible(&mut self, chat: String, ids: Vec<String>) -> Result<()> {
         if ids.len() > TURN {
             return Err(MobileError::InvalidInput);
         }
@@ -245,35 +302,36 @@ impl State {
             .iter()
             .map(|id| decode(id))
             .collect::<Result<BTreeSet<_>>>()?;
-        let Some(unread) = self.unread(&account) else {
+        let Some(unread) = self.unread(&chat) else {
             return Ok(());
         };
+        let destination = target(&chat)?;
         let observed: Vec<_> = ids
             .into_iter()
             .filter(|id| unread.contains_key(id))
-            .map(|id| (account.clone(), EventId::new(id)))
+            .map(|id| (destination.clone(), EventId::new(id)))
             .collect();
         if observed.is_empty() {
             return Ok(());
         }
         let retained = self
             .node
-            .retained_account_arrivals(&observed)
+            .retained_message_arrivals(&observed)
             .map_err(unavailable)?;
         let reads = self.reads.as_mut().ok_or(MobileError::Unavailable)?;
         let mut next = reads.ledger.clone();
         let shared = self.node.device_sync_policy().history;
-        for ((chat, id), present) in observed.into_iter().zip(retained) {
+        for ((_, id), present) in observed.into_iter().zip(retained) {
             if present && shared {
                 self.node
                     .mark_account_message_seen_if(
-                        DocumentConversation::Account(chat.clone()),
+                        scope(&chat),
                         hex::encode(id.as_bytes()),
                         |commit| commit(),
                     )
                     .map_err(unavailable)?;
             }
-            next.remove(&(chat, *id.as_bytes()));
+            next.remove(&(chat.clone(), *id.as_bytes()));
         }
         reads.commit(next, &self.password)
     }
@@ -282,6 +340,14 @@ impl State {
 #[uniffi::export]
 impl MobileSession {
     pub fn mark_visible(&self, account_id: String, ids: Vec<String>) -> Result<()> {
+        key(&account_id)?;
         self.access(|s, _| s.mark_visible(account_id, ids))
+    }
+
+    pub fn mark_group_visible(&self, group: String, ids: Vec<String>) -> Result<()> {
+        self.access(|s, _| {
+            s.readable_group(&group)?;
+            s.mark_visible(group, ids)
+        })
     }
 }

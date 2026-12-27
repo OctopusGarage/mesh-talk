@@ -64,6 +64,14 @@ wait or let a replacement session flush the old participant's work.
 Use the [shared contact record](architecture/android-client-design.md#name-and-pin-a-contact)
 for nicknames and pins. Write to the account's encrypted preference log
 under the original writer and revision. Keep labels out of routing decisions.
+Use [one account membership](architecture/android-client-design.md#use-one-group-membership-across-devices)
+for Android and desktop groups. Keep membership independent of execution
+availability. Resolve a phone submission against its native operation ID,
+and never consume a draft on the strength of a foreign lookup.
+Keep [Android document grants](architecture/android-client-design.md#send-and-save-attachments)
+in the phone UI. Use one bounded, disposable stream per profile and the
+same verified copy operation as Drive. A failed provider write must leave
+the original bytes available for another export.
 
 ## Retry an interrupted Directory page once
 

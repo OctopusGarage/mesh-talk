@@ -17,8 +17,9 @@ import uniffi.mesh_talk_mobile.Message
 
 // Retain only the selection. The conversation owns body visibility and expiry.
 @Composable
-internal fun FavoritePicker(
-    initial: String, rows: List<Message>, close: () -> Unit, save: (Set<String>) -> Unit,
+internal fun MessagePicker(
+    initial: String, rows: List<Message>, close: () -> Unit,
+    title: Int = R.string.favorite_many, confirm: Int = R.string.favorite_selected, save: (Set<String>) -> Unit,
 ) {
     val options = rows.filterNot { it.unavailable }
     var selected by remember(initial) { mutableStateOf(setOf(initial)) }
@@ -30,7 +31,7 @@ internal fun FavoritePicker(
     }
     AlertDialog(
         onDismissRequest = close,
-        title = { Text(stringResource(R.string.favorite_many)) },
+        title = { Text(stringResource(title)) },
         text = {
             Column {
                 if (!allowed && selected.isNotEmpty()) {
@@ -56,7 +57,7 @@ internal fun FavoritePicker(
         },
         confirmButton = {
             TextButton(enabled = allowed, onClick = { save(selected) }) {
-                Text(stringResource(R.string.favorite_selected, selected.size))
+                Text(stringResource(confirm, selected.size))
             }
         },
         dismissButton = { TextButton(onClick = close) { Text(stringResource(R.string.close)) } },

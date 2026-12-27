@@ -1,7 +1,9 @@
 mod appearance;
+mod attachments;
 mod contacts;
 mod edit_profile;
 mod favorites;
+mod forwarding;
 mod linking;
 mod paging;
 mod security;
@@ -33,6 +35,7 @@ fn detached_profile_retains_drafts_and_releases_event_observers() {
     impl MobileChanges for Wake {
         fn changed(&self) {}
         fn devices_changed(&self) {}
+        fn files_changed(&self) {}
     }
     let dir = tempfile::tempdir().unwrap();
     let phone = create(&dir, "Mobile");

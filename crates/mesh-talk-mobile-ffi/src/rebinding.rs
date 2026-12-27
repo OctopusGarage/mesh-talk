@@ -235,6 +235,15 @@ impl MobileSession {
             {
                 return Err(MobileError::Locked);
             }
+            // A creation that won authorization may still be committing.
+            // Its reservation dies only after Core returns. Keep the old
+            // session intact instead of racing adoption with that writer.
+            if slot
+                .as_ref()
+                .is_some_and(|s| s.group_creation.upgrade().is_some())
+            {
+                return Err(MobileError::Busy);
+            }
             slot.take().ok_or(MobileError::Locked)?
         };
         let outcome =

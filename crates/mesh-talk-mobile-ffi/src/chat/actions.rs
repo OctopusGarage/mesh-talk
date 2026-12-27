@@ -6,7 +6,7 @@ use mesh_talk_core::node::{AccountControlDispatch, Node};
 
 const MAX_TARGETS: usize = 64;
 const MAX_CURSOR: usize = 4096;
-const QUICK_REACTIONS: [&str; 8] = ["👍", "❤️", "😂", "🎉", "🙏", "🔥", "😮", "😢"];
+pub(super) const QUICK_REACTIONS: [&str; 8] = ["👍", "❤️", "😂", "🎉", "🙏", "🔥", "😮", "😢"];
 
 #[derive(uniffi::Record)]
 pub struct ReactionCount {
@@ -70,51 +70,16 @@ impl MobileSession {
         cursor: Option<String>,
     ) -> Result<ReactionCounts> {
         key(&account_id)?;
-        if targets.is_empty()
-            || targets.len() > MAX_TARGETS
-            || cursor.as_ref().is_some_and(|c| c.len() > MAX_CURSOR)
-        {
-            return Err(MobileError::InvalidInput);
-        }
-        let selected = targets
-            .iter()
-            .map(|id| decode(id).map(EventId::new))
-            .collect::<Result<Vec<_>>>()?;
-        self.access(|s, _| {
-            let page = s
-                .node
-                .account_reaction_summaries(&account_id, &selected, cursor.as_deref())
-                .map_err(|error| match error {
-                    NodeError::Log(mesh_talk_core::eventlog::LogError::StaleCursor) => {
-                        MobileError::Conflict
-                    }
-                    _ => MobileError::Unavailable,
-                })?;
-            let items = page
-                .items
-                .into_iter()
-                .filter(|item| {
-                    targets.contains(&item.target) && QUICK_REACTIONS.contains(&item.emoji.as_str())
-                })
-                .map(|item| ReactionCount {
-                    id: item.target,
-                    emoji: item.emoji,
-                    count: item.count,
-                    mine: item.from_me,
-                })
-                .collect();
-            let choices = if cursor.is_none() {
-                QUICK_REACTIONS.iter().map(|s| (*s).to_owned()).collect()
-            } else {
-                Vec::new()
-            };
-            Ok(ReactionCounts {
-                choices,
-                items,
-                next: page.next,
-                pending: page.pending,
-            })
-        })
+        self.read_reactions(&account_id, false, targets, cursor)
+    }
+
+    pub fn group_reaction_counts(
+        &self,
+        group: String,
+        targets: Vec<String>,
+        cursor: Option<String>,
+    ) -> Result<ReactionCounts> {
+        self.read_reactions(&group, true, targets, cursor)
     }
 
     pub fn react_text(
@@ -140,6 +105,70 @@ impl MobileSession {
         self.access(|s, runtime| {
             s.control(runtime, &account_id, id, |node| {
                 node.accept_account_recall_if(&account_id, id, |commit| commit())
+            })
+        })
+    }
+}
+
+impl MobileSession {
+    fn read_reactions(
+        &self,
+        account_id: &str,
+        is_group: bool,
+        targets: Vec<String>,
+        cursor: Option<String>,
+    ) -> Result<ReactionCounts> {
+        if targets.is_empty()
+            || targets.len() > MAX_TARGETS
+            || cursor.as_ref().is_some_and(|c| c.len() > MAX_CURSOR)
+        {
+            return Err(MobileError::InvalidInput);
+        }
+        let selected = targets
+            .iter()
+            .map(|id| decode(id).map(EventId::new))
+            .collect::<Result<Vec<_>>>()?;
+        self.access(|s, _| {
+            let page = match is_group {
+                true => s.node.reaction_summaries(
+                    s.active_group(account_id)?,
+                    &selected,
+                    cursor.as_deref(),
+                ),
+                false => {
+                    s.node
+                        .account_reaction_summaries(account_id, &selected, cursor.as_deref())
+                }
+            }
+            .map_err(|error| match error {
+                NodeError::Log(mesh_talk_core::eventlog::LogError::StaleCursor) => {
+                    MobileError::Conflict
+                }
+                _ => MobileError::Unavailable,
+            })?;
+            let items = page
+                .items
+                .into_iter()
+                .filter(|item| {
+                    targets.contains(&item.target) && QUICK_REACTIONS.contains(&item.emoji.as_str())
+                })
+                .map(|item| ReactionCount {
+                    id: item.target,
+                    emoji: item.emoji,
+                    count: item.count,
+                    mine: item.from_me,
+                })
+                .collect();
+            let choices = if cursor.is_none() {
+                QUICK_REACTIONS.iter().map(|s| (*s).to_owned()).collect()
+            } else {
+                Vec::new()
+            };
+            Ok(ReactionCounts {
+                choices,
+                items,
+                next: page.next,
+                pending: page.pending,
             })
         })
     }

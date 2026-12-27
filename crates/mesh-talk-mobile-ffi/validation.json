@@ -13,6 +13,10 @@
         "guide": "docs/architecture/android-client-design.md",
         "invariants": [
           {
+            "name": "Bind a single bounded attachment stream to its originating profile. Reject partial uploads, enforce consent and preserve a verified source after interrupted export.",
+            "reference": "docs/architecture/android-client-design.md#send-and-save-attachments"
+          },
+          {
             "name": "Re-key only the selected offline account with fresh credentials. Recover the login from the durable keystore and preserve local device and factor state.",
             "reference": "docs/architecture/android-client-design.md#device-loss"
           },
@@ -21,8 +25,20 @@
             "reference": "docs/architecture/android-client-design.md#unlock-with-biometrics-on-one-phone"
           },
           {
+            "name": "Disclose the signed lifetime before temporary membership. Drop expired views, respect early closure and keep unsent text out of shared drafts.",
+            "reference": "docs/architecture/android-client-design.md#start-and-end-temporary-chats"
+          },
+          {
+            "name": "Resolve forwarding from the eligible selection and authenticated destination. Keep mode and operation ID on retry, preserve the composer, page the exact merged record and separate local acceptance from delivery.",
+            "reference": "docs/architecture/android-client-design.md#forward-selected-text"
+          },
+          {
             "name": "Explain retained access on a lost device before linking and identify the actual trusted-desktop recovery command in the selected language.",
             "reference": "docs/architecture/android-client-design.md#device-loss"
+          },
+          {
+            "name": "Respect the account group role independently of signer availability. Verify invitation targets before admission and retire the exact draft only after the local operation is accepted.",
+            "reference": "docs/architecture/android-client-design.md#use-one-group-membership-across-devices"
           },
           {
             "name": "Apply contact remarks and pins only to the active account's presentation, preserving the original identity and independent send checks.",
@@ -41,7 +57,7 @@
             "reference": "docs/architecture/android-client-design.md#save-and-browse-favorites"
           },
           {
-            "name": "Commit exact incoming unread identities before reception acknowledgement, recheck retention and share only private reads with history consent.",
+            "name": "Commit exact incoming account and group identities before reception acknowledgement. Recheck retention, group authority and history consent before sharing private reads. Searching alone cannot mark a message read.",
             "reference": "docs/architecture/android-client-design.md#receive-while-the-screen-changes"
           },
           {

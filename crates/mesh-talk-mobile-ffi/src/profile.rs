@@ -34,6 +34,8 @@ pub(super) struct State {
     pub appearance: Option<super::appearance::AppearanceStore>,
     pub node: Arc<Node>,
     pub lan: Option<ParticipantRuntime>,
+    pub group_creation: std::sync::Weak<std::sync::atomic::AtomicBool>,
+    pub transfer: std::sync::Weak<super::MobileTransfer>,
     visibility: Option<Arc<DiscoveryVisibility>>,
     pub draft_base: Option<(String, Option<mesh_talk_core::node::DocumentVersion>)>,
     pub contacts: super::chat::Contacts,
@@ -153,6 +155,7 @@ impl State {
         let dir = &selected.directory;
         let roster = Arc::new(Mutex::new(Roster::default()));
         let node = open_store(dir, &password, roster.clone(), false)?;
+        super::chat::attachments::clear_staging(dir)?;
         super::adoption::recover_rekey(&selected, &node, &password, &mut login)?;
         if login.is_none()
             && node.account_access_snapshot().is_some()
@@ -193,6 +196,8 @@ impl State {
             names: Arc::new(Mutex::new(names)),
             appearance: None,
             lan: None,
+            group_creation: std::sync::Weak::new(),
+            transfer: std::sync::Weak::new(),
             visibility: None,
             draft_base: None,
             contacts: Default::default(),
@@ -289,6 +294,8 @@ impl State {
         let mut access = self.node.subscribe_account_access();
         let mut documents = self.node.subscribe_account_documents();
         let mut favorites = self.favorites.clone();
+        let mut groups = self.node.subscribe_channel_changes();
+        let mut files = self.node.subscribe_file_changes();
         let mut devices = self.node.subscribe_linked_devices();
         let mut profile = self.node.subscribe_own_account_profile_changes();
         let Some(lan) = self.lan.as_mut() else { return };
@@ -296,6 +303,12 @@ impl State {
             loop {
                 let closed = tokio::select! {
                     result = documents.changed() => result.is_err(),
+                    result = files.changed() => {
+                        if result.is_err() { break; }
+                        changes.files_changed();
+                        continue;
+                    },
+                    result = groups.recv() => matches!(result, Err(tokio::sync::broadcast::error::RecvError::Closed)),
                     result = favorites.changed() => result.is_err(),
                     result = access.changed() => result.is_err(),
                     result = devices.changed() => result.is_err(),
@@ -392,6 +405,12 @@ impl State {
         reconcile: bool,
     ) -> Result<(LocalProfile, Zeroizing<String>, Option<LocalLogin>)> {
         self.cancel_security_editor();
+        if let Some(transfer) = self.transfer.upgrade() {
+            transfer.retire();
+        }
+        if let Some(live) = self.group_creation.upgrade() {
+            live.store(false, std::sync::atomic::Ordering::Release);
+        }
         self.node.stop_linking();
         if let Some(participant) = self.lan.take() {
             runtime.block_on(participant.stop());

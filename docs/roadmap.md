@@ -195,8 +195,13 @@ targets desktop feature parity with native mobile interactions.
    [text Favorites](architecture/android-client-design.md#save-and-browse-favorites)
    on phones. Check [reactions and recall](architecture/android-client-design.md#react-to-a-message-and-recall-a-sent-text)
    and [private nicknames and pins](architecture/android-client-design.md#name-and-pin-a-contact)
-   across devices. Complete forwarding, groups, images and file
-   transfers, notification privacy, network changes and offline recovery.
+   across devices. Qualify [group conversations](requirements/android-client-readiness.md#group-conversations),
+   including authority loss during catch-up, unread state and group search.
+   Verify [individual and merged text forwarding](architecture/android-client-design.md#forward-selected-text)
+   and [temporary chats](architecture/android-client-design.md#start-and-end-temporary-chats).
+   Qualify [photo and file transfer](architecture/android-client-design.md#send-and-save-attachments)
+   with Android document providers and single-file forwarding. Complete
+   notification privacy, network changes and offline recovery.
 3. **Wider connectivity and media.** Qualify routed chat, the post-office
    client, backup and recovery, calls and the remaining mobile workflows.
 

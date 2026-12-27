@@ -16,9 +16,12 @@ internal fun readable(offset: Int, size: Int, start: Int, end: Int): Boolean {
 }
 
 @Composable
-internal fun VisibleReads(account: String, page: Timeline, list: LazyListState, phone: PhoneModel) {
+internal fun VisibleReads(
+    conversation: String, page: Timeline, list: LazyListState,
+    mark: suspend (String, List<String>) -> Unit,
+) {
     val owner = LocalLifecycleOwner.current
-    LaunchedEffect(owner, account, page.messages, list) {
+    LaunchedEffect(owner, conversation, page.messages, list) {
         val eligible = page.messages.filter { it.unread && !it.mine && !it.unavailable }.map { it.id }.toSet()
         if (eligible.isEmpty()) return@LaunchedEffect
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -31,7 +34,7 @@ internal fun VisibleReads(account: String, page: Timeline, list: LazyListState, 
                         layout.viewportStartOffset, layout.viewportEndOffset) }
                 }
             }.collect { ids ->
-                if (ids.isNotEmpty()) phone.markVisible(account, ids)
+                if (ids.isNotEmpty()) mark(conversation, ids)
             }
         }
     }

@@ -1,0 +1,408 @@
+//! Android owns content grants. This adapter owns a single temporary stream
+//! under the unlocked profile lease. No provider path crosses the boundary.
+use super::*;
+use crate::MobileSession;
+use mesh_talk_core::{
+    file::manifest::FileKind,
+    node::{FileHistoryInfo, HistoryEntry, ReceiveDecision},
+    util::savename::sanitize_filename,
+};
+use std::{
+    fs::{self, File},
+    io::{Read, Write},
+    path::Path,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+const STAGE: &str = "mobile-transfer";
+const CHUNK: usize = 256 * 1024;
+const MAX_BYTES: u64 = 128 * 1024 * 1024;
+
+#[derive(uniffi::Record)]
+pub struct FileCard {
+    pub name: String,
+    pub size: u64,
+    pub media: bool,
+    pub encrypted: bool,
+    pub forwardable: bool,
+}
+
+#[derive(uniffi::Enum)]
+pub enum FileConsent {
+    Automatic,
+    Ask,
+    Accepted,
+    Declined,
+}
+
+#[derive(uniffi::Record)]
+pub struct AttachmentStatus {
+    pub ready: bool,
+    pub done: u32,
+    pub total: u32,
+    pub consent: FileConsent,
+}
+
+fn forwardable(entry: &HistoryEntry, file: &FileHistoryInfo) -> bool {
+    entry.expires_at_ms.is_none()
+        && file.size <= 48 * 1024 * 1024
+        && !file.name.to_ascii_lowercase().ends_with(".mtchat")
+        && !file.mime.starts_with("audio/")
+}
+
+pub(super) fn file_card(entry: &HistoryEntry) -> Option<FileCard> {
+    if entry.recalled || entry.protection.is_some() {
+        return None;
+    }
+    entry.file.as_ref().map(|file| FileCard {
+        name: sanitize_filename(&file.name),
+        size: file.size,
+        media: file.media,
+        encrypted: file.transfer_mode.is_encrypted(),
+        forwardable: forwardable(entry, file),
+    })
+}
+
+// A process may die before TempDir can drop. Only this dedicated directory
+// belongs to the adapter. The installation and Core profile leases are held.
+pub(crate) fn clear_staging(dir: &Path) -> Result<()> {
+    match fs::remove_dir_all(dir.join(STAGE)) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(MobileError::Profile),
+        _ => Ok(()),
+    }
+}
+
+struct Upload {
+    target: String,
+    path: std::path::PathBuf,
+    media: bool,
+    written: u64,
+}
+
+struct Stream {
+    file: File,
+    upload: Option<Upload>,
+    _dir: tempfile::TempDir,
+}
+
+#[derive(uniffi::Object)]
+pub struct MobileTransfer {
+    closed: AtomicBool,
+    stream: Mutex<Option<Stream>>,
+}
+
+impl MobileTransfer {
+    pub(crate) fn retire(&self) {
+        self.cancel();
+        // A provider may keep its wrapper alive past lock. Reclaim an idle
+        // stream now without waiting on any in-flight read or write.
+        if let Ok(mut slot) = self.stream.try_lock() {
+            slot.take();
+        }
+    }
+
+    fn active(&self) -> Result<()> {
+        if self.closed.load(Ordering::Acquire) {
+            Err(MobileError::Locked)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn authorize(
+        &self,
+        commit: &mut dyn FnMut() -> std::result::Result<(), NodeError>,
+    ) -> std::result::Result<(), NodeError> {
+        self.active()
+            .map_err(|_| NodeError::Authorization("attachment canceled".into()))?;
+        commit()
+    }
+}
+
+#[uniffi::export]
+impl MobileTransfer {
+    /// No waiting for a provider, disk write, participant or session lock.
+    pub fn cancel(&self) {
+        self.closed.store(true, Ordering::Release);
+    }
+
+    pub fn write_chunk(&self, bytes: Vec<u8>) -> Result<()> {
+        self.active()?;
+        let mut slot = self.stream.try_lock().map_err(|_| MobileError::Busy)?;
+        let stream = slot.as_mut().ok_or(MobileError::Locked)?;
+        let upload = stream.upload.as_mut().ok_or(MobileError::InvalidInput)?;
+        if bytes.is_empty()
+            || bytes.len() > CHUNK
+            || upload.written + bytes.len() as u64 > MAX_BYTES
+        {
+            self.cancel();
+            return Err(MobileError::InvalidInput);
+        }
+        if let Err(error) = stream.file.write_all(&bytes) {
+            // A short write must never leave a submittable prefix.
+            self.cancel();
+            return Err(unavailable(error));
+        }
+        upload.written += bytes.len() as u64;
+        self.active()
+    }
+
+    pub fn read_chunk(&self) -> Result<Vec<u8>> {
+        self.active()?;
+        let mut slot = self.stream.try_lock().map_err(|_| MobileError::Busy)?;
+        let stream = slot.as_mut().ok_or(MobileError::Locked)?;
+        if stream.upload.is_some() {
+            return Err(MobileError::InvalidInput);
+        }
+        let mut bytes = vec![0; CHUNK];
+        let count = stream.file.read(&mut bytes).map_err(|error| {
+            self.cancel();
+            unavailable(error)
+        })?;
+        self.active()?;
+        bytes.truncate(count);
+        Ok(bytes)
+    }
+}
+
+impl State {
+    pub(super) fn attachment_source(
+        &self,
+        source: String,
+        id: String,
+    ) -> Result<mesh_talk_core::node::FavoriteSource> {
+        let group = source.len() != 32;
+        if group
+            && self
+                .temporary_window(self.active_group(&source)?)?
+                .is_some()
+        {
+            return Err(MobileError::Unavailable);
+        }
+        let entry = self.retained_message(&source, &id)?;
+        let file = entry.file.as_ref().ok_or(MobileError::Unavailable)?;
+        if !forwardable(&entry, file) || !self.file_available(file)? {
+            return Err(MobileError::Unavailable);
+        }
+        Ok(mesh_talk_core::node::FavoriteSource {
+            kind: if group { "channel" } else { "account" }.into(),
+            target: source,
+            message_ids: vec![id],
+        })
+    }
+
+    fn file_available(&self, info: &FileHistoryInfo) -> Result<bool> {
+        Ok(!matches!(
+            self.node
+                .attachment_consent_status(info.file_conv)
+                .map_err(unavailable)?,
+            Some(ReceiveDecision::Pending | ReceiveDecision::Declined)
+        ) && self
+            .node
+            .file_ready_to_save(info.file_conv)
+            .map_err(unavailable)?)
+    }
+
+    fn selected_file(&self, source: &str, id: &str) -> Result<FileHistoryInfo> {
+        self.retained_message(source, id)?
+            .file
+            .ok_or(MobileError::Unavailable)
+    }
+
+    fn stage_dir(&self) -> Result<tempfile::TempDir> {
+        if self.transfer.upgrade().is_some() {
+            return Err(MobileError::Busy);
+        }
+        let dir = self.profile.directory.join(STAGE);
+        fs::create_dir_all(&dir).map_err(unavailable)?;
+        tempfile::tempdir_in(dir).map_err(unavailable)
+    }
+
+    fn stream(
+        &mut self,
+        dir: tempfile::TempDir,
+        file: File,
+        upload: Option<Upload>,
+    ) -> Arc<MobileTransfer> {
+        let active = Arc::new(MobileTransfer {
+            closed: AtomicBool::new(false),
+            stream: Mutex::new(Some(Stream {
+                file,
+                upload,
+                _dir: dir,
+            })),
+        });
+        self.transfer = Arc::downgrade(&active);
+        active
+    }
+}
+
+#[uniffi::export]
+impl MobileSession {
+    pub fn attachment_preview(&self, source: String, message_id: String) -> Result<Vec<u8>> {
+        self.access(|s, _| {
+            let file = s.selected_file(&source, &message_id)?;
+            if !file.media || !file.mime.starts_with("image/") || file.size > 8 * 1024 * 1024 {
+                return Err(MobileError::Unavailable);
+            }
+            s.node
+                .read_media_preview(file.file_conv)
+                .map_err(unavailable)
+        })
+    }
+
+    pub fn attachment_status(
+        &self,
+        source: String,
+        message_id: String,
+    ) -> Result<AttachmentStatus> {
+        self.access(|s, _| {
+            let file = s.selected_file(&source, &message_id)?.file_conv;
+            let status = s
+                .node
+                .attachment_card_status(file)
+                .map_err(unavailable)?
+                .ok_or(MobileError::Unavailable)?;
+            let consent = match s
+                .node
+                .attachment_consent_status(file)
+                .map_err(unavailable)?
+            {
+                Some(ReceiveDecision::Pending) => FileConsent::Ask,
+                Some(ReceiveDecision::Declined) => FileConsent::Declined,
+                Some(ReceiveDecision::Accepted) => FileConsent::Accepted,
+                None => FileConsent::Automatic,
+            };
+            Ok(AttachmentStatus {
+                ready: status.ready
+                    && matches!(consent, FileConsent::Automatic | FileConsent::Accepted),
+                done: status.progress.done,
+                total: status.progress.total,
+                consent,
+            })
+        })
+    }
+
+    pub fn decide_file(&self, source: String, message_id: String, accept: bool) -> Result<()> {
+        self.access(|s, _| {
+            let info = s.selected_file(&source, &message_id)?;
+            if accept && info.size > MAX_BYTES {
+                return Err(MobileError::InvalidInput);
+            }
+            s.node
+                .decide_attachment(info.file_conv, accept)
+                .map_err(unavailable)
+        })
+    }
+
+    pub fn begin_file(
+        &self,
+        destination: String,
+        name: String,
+        media: bool,
+    ) -> Result<Arc<MobileTransfer>> {
+        if name.len() > 255 || name != sanitize_filename(&name) {
+            return Err(MobileError::InvalidInput);
+        }
+        self.access(|s, _| {
+            let dir = s.stage_dir()?;
+            s.forward_target(destination.clone())?;
+            let path = dir.path().join(name);
+            let file = File::create_new(&path).map_err(unavailable)?;
+            Ok(s.stream(
+                dir,
+                file,
+                Some(Upload {
+                    target: destination,
+                    path,
+                    media,
+                    written: 0,
+                }),
+            ))
+        })
+    }
+
+    /// One use. Successful return means local admission, never remote receipt.
+    pub fn submit_file(
+        &self,
+        transfer: Arc<MobileTransfer>,
+    ) -> Result<Option<groups::GroupStatus>> {
+        self.access(|s, runtime| {
+            if !s.transfer.ptr_eq(&Arc::downgrade(&transfer)) {
+                return Err(MobileError::Locked);
+            }
+            transfer.active()?;
+            let stream = transfer
+                .stream
+                .try_lock()
+                .map_err(|_| MobileError::Busy)?
+                .take()
+                .ok_or(MobileError::Locked)?;
+            let upload = stream.upload.ok_or(MobileError::InvalidInput)?;
+            if upload.written == 0 {
+                return Err(MobileError::InvalidInput);
+            }
+            drop(stream.file);
+            let target = s.forward_target(upload.target)?;
+            let kind = if upload.media {
+                FileKind::Media
+            } else {
+                FileKind::File
+            };
+            if target.kind == "channel" {
+                let group = s.active_group(&target.target)?;
+                let account = s.node.account_id();
+                let id = s
+                    .node
+                    .new_account_group_operation_id(&account)
+                    .map_err(unavailable)?;
+                let outcome = runtime
+                    .block_on(s.node.submit_account_group_file_if(
+                        &account,
+                        id,
+                        group,
+                        &upload.path,
+                        kind,
+                        None,
+                        None,
+                        |_| {},
+                        |commit| transfer.authorize(commit),
+                    ))
+                    .map_err(unavailable)?;
+                return Ok(Some(outcome.into()));
+            }
+            runtime
+                .block_on(s.node.enqueue_file_to_account_progress_if(
+                    &target.target,
+                    &upload.path,
+                    kind,
+                    |_| {},
+                    |commit| transfer.authorize(commit),
+                ))
+                .map_err(unavailable)?;
+            s.refresh_sent_contact(target.target);
+            Ok(None)
+        })
+    }
+
+    pub fn export_file(&self, source: String, message_id: String) -> Result<Arc<MobileTransfer>> {
+        self.access(|s, _| {
+            let info = s.selected_file(&source, &message_id)?;
+            if info.size > MAX_BYTES || !s.file_available(&info)? {
+                return Err(MobileError::Unavailable);
+            }
+            let dir = s.stage_dir()?;
+            let path = dir.path().join("verified");
+            s.node
+                .stage_attachment_copy(info.file_conv, &path)
+                .map_err(unavailable)?;
+            if s.selected_file(&source, &message_id)?.file_conv != info.file_conv {
+                return Err(MobileError::Unavailable);
+            }
+            Ok(s.stream(dir, File::open(path).map_err(unavailable)?, None))
+        })
+    }
+}

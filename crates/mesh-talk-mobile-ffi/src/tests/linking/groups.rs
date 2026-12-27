@@ -1,0 +1,608 @@
+use super::{personal::observe, *};
+use crate::{GroupAction, GroupRole, OperationState};
+
+#[test]
+fn group_creation_and_account_replacement_do_not_share_commit_authority() {
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    let phone = create(&first, "Current");
+    let other = create(&second, "Other");
+    visible(&phone);
+    visible(&other);
+    observe(&phone, &other);
+    let target = other.identity().unwrap();
+    let me = phone.identity().unwrap();
+    let switch = phone
+        .prepare_account_switch(target.account_id.clone(), target.device_id)
+        .unwrap();
+    // Hold the same reservation as a task inside authorization. There is
+    // no timing dependency on the network handshake or task scheduler.
+    let reservation = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    phone
+        .access(|s, _| {
+            s.group_creation = Arc::downgrade(&reservation);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        phone.switch_account(
+            switch,
+            me.account_id.clone(),
+            PASSWORD.into(),
+            String::new()
+        ),
+        Err(MobileError::Busy)
+    );
+    assert_eq!(phone.identity().unwrap().account_id, me.account_id);
+    drop(reservation);
+    phone.lock().unwrap();
+    other.lock().unwrap();
+}
+
+#[test]
+fn group_creation_invitation_and_account_messages_use_the_participant() {
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    let owner = create(&first, "Alice");
+    let peer = create(&second, "Bob");
+    let my_id = owner.identity().unwrap().account_id;
+    let his_id = peer.identity().unwrap().account_id;
+    assert!(
+        owner
+            .begin_group("Offline".into(), vec![his_id.clone()])
+            .is_err()
+    );
+    visible(&owner);
+    visible(&peer);
+    observe(&owner, &peer);
+    observe(&peer, &owner);
+    assert!(
+        owner
+            .begin_group("  ".into(), vec![his_id.clone()])
+            .is_err()
+    );
+    assert!(
+        owner
+            .begin_group("Self".into(), vec![my_id.clone()])
+            .is_err()
+    );
+    assert!(owner.groups(None).unwrap().items.is_empty());
+    // Navigation can be cancelled while the handle is travelling back
+    // from the serial dispatcher. Even a reachable target must not start.
+    let abandoned = owner
+        .begin_group("Abandoned".into(), vec![his_id.clone()])
+        .unwrap();
+    abandoned.cancel();
+    assert!(abandoned.finish().is_err());
+    wait_for(|| {
+        owner
+            .access(|s, _| Ok(s.group_creation.upgrade().is_none()))
+            .unwrap()
+    });
+    assert!(owner.groups(None).unwrap().items.is_empty());
+    assert!(peer.groups(None).unwrap().items.is_empty());
+    assert!(
+        owner
+            .begin_group("Repeated".into(), vec![his_id.clone(), his_id.clone()])
+            .is_err()
+    );
+    let opening = owner
+        .begin_group("Trip".into(), vec![his_id.clone()])
+        .unwrap();
+    let group = opening.finish().unwrap();
+    assert!(opening.finish().is_err());
+    let first_group = owner.groups(None).unwrap().items.pop().unwrap();
+    assert_eq!(first_group.id, group);
+    assert_eq!(first_group.role, GroupRole::Owner);
+    wait_for(|| {
+        peer.groups(None)
+            .unwrap()
+            .items
+            .iter()
+            .any(|row| row.id == group && row.role == GroupRole::Invited)
+    });
+    assert!(peer.group_history(group.clone(), None).is_err());
+    assert!(
+        peer.find_group_messages(group.clone(), "Trip".into())
+            .is_err()
+    );
+    assert!(peer.mark_group_visible(group.clone(), vec![]).is_err());
+    let op = peer.group_operation_id().unwrap();
+    assert!(
+        peer.group_text(group.clone(), op.clone(), "too soon".into(), None)
+            .is_err()
+    );
+    let join = peer.group_operation_id().unwrap();
+    let status = peer
+        .group_action(group.clone(), join.clone(), GroupAction::Accept, None)
+        .unwrap();
+    assert_eq!(status.id, join);
+    wait_for(|| {
+        peer.groups(None)
+            .unwrap()
+            .items
+            .iter()
+            .any(|g| g.id == group && g.role == GroupRole::Member)
+    });
+    assert!(
+        peer.group_action(
+            group.clone(),
+            peer.group_operation_id().unwrap(),
+            GroupAction::Rename,
+            Some("Mine".into())
+        )
+        .is_err()
+    );
+    wait_for(|| {
+        owner
+            .group_members(group.clone())
+            .is_ok_and(|a| a.iter().any(|v| v.account_id == his_id))
+    });
+    let send = owner.group_operation_id().unwrap();
+    let text = "Mont Blanc".to_owned();
+    let result = owner
+        .group_text(group.clone(), send.clone(), text.clone(), None)
+        .unwrap();
+    assert_eq!(result.id, send);
+    assert_eq!(
+        owner
+            .group_text(group.clone(), send.clone(), text.clone(), None)
+            .unwrap()
+            .id,
+        send
+    );
+    assert!(
+        owner
+            .group_text(group.clone(), send.clone(), "another".into(), None)
+            .is_err()
+    );
+    wait_for(|| {
+        owner
+            .group_operation(group.clone(), send.clone())
+            .unwrap()
+            .state
+            == OperationState::Committed
+    });
+    wait_for(|| {
+        peer.group_history(group.clone(), None)
+            .is_ok_and(|page| page.messages.iter().any(|r| r.text == text))
+    });
+    let incoming = peer.group_history(group.clone(), None).unwrap().messages;
+    assert_eq!(incoming.len(), 1);
+    assert!(!incoming[0].mine);
+    assert!(incoming[0].author.is_some());
+    let reply_to = incoming[0].id.clone();
+    wait_for(|| {
+        peer.inbox().unwrap();
+        peer.group_info(group.clone())
+            .unwrap()
+            .first_unread
+            .as_ref()
+            == Some(&reply_to)
+    });
+    let unread = || peer.group_info(group.clone()).unwrap().unread;
+    assert_eq!(unread(), 1);
+    assert!(peer.group_history(group.clone(), None).unwrap().messages[0].unread);
+    let matches = peer
+        .find_group_messages(group.clone(), "BLANC".into())
+        .unwrap();
+    assert_eq!(matches.ids, std::slice::from_ref(&reply_to));
+    assert_eq!(matches.coverage, 2_000);
+    assert!(!matches.truncated);
+    // Looking up exact context, a private-chat read with the same ID, and
+    // a stale visible row have no read authority for this group.
+    assert!(
+        peer.mark_visible(group.clone(), vec![reply_to.clone()])
+            .is_err()
+    );
+    peer.mark_group_visible(group.clone(), vec!["00".repeat(32)])
+        .unwrap();
+    assert_eq!(unread(), 1);
+    peer.mark_group_visible(group.clone(), vec![reply_to.clone(), reply_to.clone()])
+        .unwrap();
+    assert_eq!(unread(), 0);
+    assert!(!peer.group_history(group.clone(), None).unwrap().messages[0].unread);
+    peer.favorite_group_messages(group.clone(), None, vec![reply_to.clone()])
+        .unwrap();
+    assert!(
+        peer.group_recall(
+            group.clone(),
+            peer.group_operation_id().unwrap(),
+            reply_to.clone()
+        )
+        .is_err()
+    );
+    let before_reaction = owner
+        .group_history(group.clone(), None)
+        .unwrap()
+        .history_revision;
+    let reaction = peer.group_operation_id().unwrap();
+    peer.group_react(
+        group.clone(),
+        reaction.clone(),
+        reply_to.clone(),
+        "👍".into(),
+        false,
+    )
+    .unwrap();
+    wait_for(|| {
+        peer.group_operation(group.clone(), reaction.clone())
+            .unwrap()
+            .state
+            == OperationState::Committed
+    });
+    wait_for(|| {
+        let mut cursor = None;
+        for _ in 0..32 {
+            let Ok(page) =
+                owner.group_reaction_counts(group.clone(), vec![reply_to.clone()], cursor)
+            else {
+                return false;
+            };
+            if page
+                .items
+                .iter()
+                .any(|r| r.id == reply_to && r.emoji == "👍" && r.count == 1 && !r.mine)
+            {
+                return true;
+            }
+            if page.next.is_none() {
+                break;
+            }
+            cursor = page.next;
+        }
+        false
+    });
+    assert_ne!(
+        owner
+            .group_history(group.clone(), None)
+            .unwrap()
+            .history_revision,
+        before_reaction
+    );
+    peer.save_group_draft(group.clone(), "Meet here".into(), Some(reply_to.clone()))
+        .unwrap();
+    assert!(peer.draft(group.clone()).is_err());
+    assert!(peer.group_history(my_id, None).is_err());
+    assert!(
+        peer.group_text(group.clone(), send.clone(), "Foreign ID".into(), None)
+            .is_err()
+    );
+    assert_eq!(peer.group_draft(group.clone()).unwrap().text, "Meet here");
+    let answer = peer.group_operation_id().unwrap();
+    peer.group_text(
+        group.clone(),
+        answer,
+        "Meet here".into(),
+        Some(reply_to.clone()),
+    )
+    .unwrap();
+    wait_for(|| {
+        owner.group_history(group.clone(), None).is_ok_and(|page| {
+            page.messages
+                .iter()
+                .any(|r| r.reply_to.as_ref() == Some(&reply_to) && !r.mine)
+        })
+    });
+    assert!(peer.group_draft(group.clone()).unwrap().text.is_empty());
+    owner
+        .group_recall(
+            group.clone(),
+            owner.group_operation_id().unwrap(),
+            reply_to.clone(),
+        )
+        .unwrap();
+    wait_for(|| {
+        peer.group_history(group.clone(), Some(reply_to.clone()))
+            .is_ok_and(|page| {
+                page.messages
+                    .iter()
+                    .any(|m| m.id == reply_to && m.recalled && m.text.is_empty())
+            })
+    });
+    assert!(
+        peer.find_group_messages(group.clone(), "Blanc".into())
+            .unwrap()
+            .ids
+            .is_empty()
+    );
+    assert_eq!(
+        peer.favorites("Mont Blanc".into(), 0).unwrap().items.len(),
+        1
+    );
+    peer.save_group_draft(group.clone(), "Later".into(), None)
+        .unwrap();
+    assert!(peer.group_operation("a".repeat(64), join).is_err());
+    peer.lock().unwrap();
+    owner.lock().unwrap();
+    let peer = MobileSession::open(root(&second), PASSWORD.into(), None).unwrap();
+    assert!(!peer.identity().unwrap().connected);
+    peer.inbox().unwrap();
+    assert_eq!(peer.group_info(group.clone()).unwrap().unread, 0);
+    assert_eq!(
+        peer.find_group_messages(group.clone(), "Meet".into())
+            .unwrap()
+            .ids
+            .len(),
+        1
+    );
+    assert_eq!(
+        peer.group_history(group.clone(), None)
+            .unwrap()
+            .messages
+            .len(),
+        2
+    );
+    assert_eq!(peer.group_draft(group.clone()).unwrap().text, "Later");
+    let offline = peer.group_operation_id().unwrap();
+    peer.group_text(group.clone(), offline.clone(), "Later".into(), None)
+        .unwrap();
+    peer.save_group_draft(group.clone(), "Tomorrow".into(), None)
+        .unwrap();
+    // A lost completion, even with identical words, never consumes a later edit.
+    peer.group_text(group.clone(), offline.clone(), "Later".into(), None)
+        .unwrap();
+    assert_eq!(peer.group_draft(group.clone()).unwrap().text, "Tomorrow");
+    peer.lock().unwrap();
+    let peer = MobileSession::open(root(&second), PASSWORD.into(), None).unwrap();
+    assert_eq!(peer.group_draft(group.clone()).unwrap().text, "Tomorrow");
+    assert_eq!(
+        peer.group_operation(group.clone(), offline.clone())
+            .unwrap()
+            .id,
+        offline
+    );
+    visible(&peer);
+    wait_for(|| {
+        peer.group_operation(group.clone(), offline.clone())
+            .unwrap()
+            .state
+            == OperationState::Committed
+    });
+    // Journal commitment can precede publication of the readable history
+    // prefix. Require the exact accepted event and a single visible copy.
+    let accepted = peer
+        .group_operation(group.clone(), offline)
+        .unwrap()
+        .primary_event
+        .unwrap();
+    wait_for(|| {
+        peer.group_history(group.clone(), None).is_ok_and(|page| {
+            page.messages
+                .iter()
+                .any(|r| r.id == accepted && r.text == "Later")
+        })
+    });
+    let page = peer.group_history(group.clone(), None).unwrap();
+    assert_eq!(
+        page.messages.iter().filter(|r| r.text == "Later").count(),
+        1
+    );
+    let own = peer.identity().unwrap().account_id;
+    let copy = ForwardSelection {
+        merged: false,
+        operation_id: peer.forward_operation_id("1b".repeat(32)).unwrap(),
+        source: group.clone(),
+        anchor: Some(accepted.clone()),
+        message_ids: vec![accepted],
+        destination: own.clone(),
+    };
+    assert_eq!(peer.forward_text(copy).unwrap().accepted, 1);
+    let note = peer.history(own.clone(), 1).unwrap().pop().unwrap();
+    assert_eq!(note.text, "Later");
+    let back = ForwardSelection {
+        merged: false,
+        operation_id: peer.forward_operation_id("2b".repeat(32)).unwrap(),
+        source: own,
+        anchor: None,
+        message_ids: vec![note.id],
+        destination: group.clone(),
+    };
+    let receipt = peer.forward_text(back.clone()).unwrap();
+    assert_eq!(receipt.accepted + receipt.pending, 1);
+    wait_for(|| {
+        peer.group_history(group.clone(), None)
+            .is_ok_and(|page| page.messages.iter().filter(|r| r.text == "Later").count() == 2)
+    });
+    assert_eq!(peer.forward_text(back).unwrap().accepted, 1);
+    assert_eq!(peer.group_draft(group).unwrap().text, "Tomorrow");
+    peer.lock().unwrap();
+}
+
+#[test]
+fn group_image_can_be_previewed_and_forwarded_once_to_self() {
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let owner = create(&a, "Owner");
+    let phone = create(&b, "Member");
+    let account = phone.identity().unwrap().account_id;
+    visible(&owner);
+    visible(&phone);
+    observe(&owner, &phone);
+    observe(&phone, &owner);
+    let group = owner
+        .begin_group("Album".into(), vec![account.clone()])
+        .unwrap()
+        .finish()
+        .unwrap();
+    wait_for(|| {
+        phone
+            .group_info(group.clone())
+            .is_ok_and(|g| g.role == GroupRole::Invited)
+    });
+    phone
+        .group_action(
+            group.clone(),
+            phone.group_operation_id().unwrap(),
+            GroupAction::Accept,
+            None,
+        )
+        .unwrap();
+    wait_for(|| {
+        phone
+            .group_info(group.clone())
+            .is_ok_and(|g| g.role == GroupRole::Member)
+    });
+    wait_for(|| {
+        owner
+            .group_members(group.clone())
+            .is_ok_and(|rows| rows.iter().any(|r| r.account_id == account))
+    });
+    let image = hex::decode("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c63f8cfc0f01f00050001ff89993d1d0000000049454e44ae426082").unwrap();
+    let upload = owner
+        .begin_file(group.clone(), "star.png".into(), true)
+        .unwrap();
+    upload.write_chunk(image.clone()).unwrap();
+    let submission = owner.submit_file(upload).unwrap().unwrap();
+    wait_for(|| {
+        let status = owner
+            .group_operation(group.clone(), submission.id.clone())
+            .unwrap();
+        assert!(
+            !matches!(
+                status.state,
+                OperationState::Rejected | OperationState::Cancelled | OperationState::Attention
+            ),
+            "{:?}",
+            status.state
+        );
+        status.state == OperationState::Committed
+    });
+    let mut received = None;
+    wait_for(|| {
+        received = phone
+            .group_history(group.clone(), None)
+            .ok()
+            .and_then(|page| {
+                page.messages.into_iter().find(|m| {
+                    m.attachment
+                        .as_ref()
+                        .is_some_and(|f| f.media && f.forwardable)
+                })
+            });
+        received.is_some()
+    });
+    let message = received.unwrap().id;
+    wait_for(|| {
+        phone
+            .attachment_status(group.clone(), message.clone())
+            .is_ok_and(|s| s.ready)
+    });
+    let preview = phone
+        .attachment_preview(group.clone(), message.clone())
+        .unwrap();
+    assert!(!preview.is_empty());
+    let request = ForwardSelection {
+        operation_id: phone.forward_operation_id("b7".repeat(32)).unwrap(),
+        source: group,
+        anchor: None,
+        message_ids: vec![message],
+        destination: account.clone(),
+        merged: false,
+    };
+    assert!(
+        phone
+            .forward_attachment(ForwardSelection {
+                merged: true,
+                ..request.clone()
+            })
+            .is_err()
+    );
+    for _ in 0..2 {
+        assert_eq!(
+            phone.forward_attachment(request.clone()).unwrap().accepted,
+            1
+        );
+    }
+    let copies = phone.history(account.clone(), 4).unwrap();
+    assert_eq!(copies.len(), 1);
+    let stream = phone.export_file(account, copies[0].id.clone()).unwrap();
+    assert_eq!(stream.read_chunk().unwrap(), image);
+    phone.lock().unwrap();
+    owner.lock().unwrap();
+}
+
+#[test]
+fn invalid_or_retired_group_creation_never_publishes_a_local_group() {
+    let first = tempfile::tempdir().unwrap();
+    let owner = create(&first, "Alice");
+    visible(&owner);
+    let other = "0".repeat(32);
+    assert!(owner.begin_group("Trip".into(), vec![]).is_err());
+    assert!(
+        owner
+            .begin_group("Unbound".into(), vec![other.clone()])
+            .unwrap()
+            .finish()
+            .is_err()
+    );
+    let attempt = owner.begin_group("Retired".into(), vec![other]).unwrap();
+    attempt.cancel();
+    owner.lock().unwrap();
+    assert!(attempt.finish().is_err());
+    assert!(owner.groups(None).is_err());
+    let reopened = MobileSession::open(root(&first), PASSWORD.into(), None).unwrap();
+    assert!(reopened.groups(None).unwrap().items.is_empty());
+    reopened.lock().unwrap();
+}
+
+#[test]
+fn group_on_a_linked_device_uses_the_owner_account_without_a_second_membership() {
+    let one = tempfile::tempdir().unwrap();
+    let two = tempfile::tempdir().unwrap();
+    let three = tempfile::tempdir().unwrap();
+    let desktop = create(&one, "Alice");
+    let source = visible(&desktop);
+    let code = desktop
+        .start_linking_with_sync("alice".into(), PASSWORD.into(), true)
+        .unwrap();
+    join(&attempt(&two, &source), &source, &code, true).unwrap();
+    let phone = sign_in(&two, "alice", PASSWORD).unwrap();
+    let bob = create(&three, "Bob");
+    visible(&phone);
+    visible(&bob);
+    for (a, b) in [(&desktop, &phone), (&desktop, &bob), (&phone, &bob)] {
+        observe(a, b);
+        observe(b, a);
+    }
+    let id = desktop
+        .begin_group("Snow".into(), vec![bob.identity().unwrap().account_id])
+        .unwrap()
+        .finish()
+        .unwrap();
+    wait_for(|| {
+        phone
+            .groups(None)
+            .unwrap()
+            .items
+            .iter()
+            .any(|g| g.id == id && g.role == GroupRole::Owner)
+    });
+    let op = phone.group_operation_id().unwrap();
+    let result = phone
+        .group_action(
+            id.clone(),
+            op.clone(),
+            GroupAction::Rename,
+            Some("Winter".into()),
+        )
+        .unwrap();
+    assert_eq!(result.id, op);
+    wait_for(|| desktop.group_info(id.clone()).unwrap().name == "Winter");
+    wait_for(|| {
+        phone.group_operation(id.clone(), op.clone()).unwrap().state == OperationState::Committed
+    });
+    let members = desktop.group_members(id.clone()).unwrap();
+    assert_eq!(
+        members.iter().filter(|member| member.self_account).count(),
+        1
+    );
+    assert!(
+        members
+            .iter()
+            .any(|member| member.owner && member.self_account)
+    );
+    phone.lock().unwrap();
+    desktop.lock().unwrap();
+    bob.lock().unwrap();
+}

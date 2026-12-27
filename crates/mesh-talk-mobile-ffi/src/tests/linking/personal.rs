@@ -2,7 +2,7 @@ use super::*;
 
 // Exercise the real participant tasks, without sharing a database or relying
 // on multicast between test processes.
-fn observe(observer: &MobileSession, peer: &MobileSession) {
+pub(super) fn observe(observer: &MobileSession, peer: &MobileSession) {
     let announce = peer
         .access(|s, _| {
             Ok(s.node
@@ -19,6 +19,74 @@ fn observe(observer: &MobileSession, peer: &MobileSession) {
             Ok(())
         })
         .unwrap();
+}
+
+#[test]
+fn file_offer_can_be_declined_then_accepted_over_a_live_private_route() {
+    use crate::chat::attachments::FileConsent;
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let sender = create(&a, "Sender");
+    let reader = create(&b, "Reader");
+    let first = sender.identity().unwrap().account_id;
+    let second = reader.identity().unwrap().account_id;
+    reader
+        .access(|s, _| {
+            s.node.set_attachment_global_auto(false).unwrap();
+            Ok(())
+        })
+        .unwrap();
+    visible(&sender);
+    visible(&reader);
+    observe(&sender, &reader);
+    observe(&reader, &sender);
+    let upload = sender
+        .begin_file(second, "report.bin".into(), false)
+        .unwrap();
+    let block = vec![7; 256 * 1024];
+    upload.write_chunk(block.clone()).unwrap();
+    upload.write_chunk(vec![8; 19]).unwrap();
+    sender.submit_file(upload).unwrap();
+    let cards = || reader.history(first.clone(), 5).unwrap();
+    wait_for(|| cards().iter().any(|m| m.attachment.is_some()));
+    let card = cards()
+        .into_iter()
+        .find(|m| m.attachment.is_some())
+        .unwrap();
+    let status = || {
+        reader
+            .attachment_status(first.clone(), card.id.clone())
+            .unwrap()
+    };
+    assert!(matches!(status().consent, FileConsent::Ask));
+    assert!(!status().ready);
+    reader
+        .decide_file(first.clone(), card.id.clone(), false)
+        .unwrap();
+    assert!(matches!(status().consent, FileConsent::Declined));
+    assert!(reader.export_file(first.clone(), card.id.clone()).is_err());
+    assert!(
+        reader
+            .forward_attachment(ForwardSelection {
+                operation_id: reader.forward_operation_id("7d".repeat(32)).unwrap(),
+                source: first.clone(),
+                anchor: None,
+                message_ids: vec![card.id.clone()],
+                destination: reader.identity().unwrap().account_id,
+                merged: false,
+            })
+            .is_err()
+    );
+    reader
+        .decide_file(first.clone(), card.id.clone(), true)
+        .unwrap();
+    wait_for(|| status().ready);
+    let download = reader.export_file(first.clone(), card.id).unwrap();
+    assert_eq!(download.read_chunk().unwrap(), block);
+    assert_eq!(download.read_chunk().unwrap(), vec![8; 19]);
+    assert!(download.read_chunk().unwrap().is_empty());
+    reader.lock().unwrap();
+    sender.lock().unwrap();
 }
 
 #[test]
@@ -409,7 +477,19 @@ fn reactions_and_recalls_follow_the_exact_live_conversation_without_changing_the
     let id = alice
         .send(second.clone(), "original".into(), None, "1f".repeat(32))
         .unwrap();
-    wait_for(|| bob.history(first.clone(), 2).unwrap().len() == 1);
+    wait_for(|| {
+        bob.history(first.clone(), 2)
+            .unwrap()
+            .iter()
+            .any(|row| row.id == id && row.text == "original")
+    });
+    wait_for(|| {
+        alice
+            .history(second.clone(), 2)
+            .unwrap()
+            .iter()
+            .any(|row| row.id == id && row.confirmed)
+    });
     bob.save_draft(first.clone(), "later".into(), None).unwrap();
     assert!(bob.recall_text(first.clone(), id.clone()).is_err());
     assert!(
@@ -432,6 +512,10 @@ fn reactions_and_recalls_follow_the_exact_live_conversation_without_changing_the
         .message_window(first.clone(), None)
         .unwrap()
         .history_revision;
+    // This fixture supplies signed LAN observations itself. Refresh them
+    // before each live control, including after expensive projection reads.
+    observe(&bob, &alice);
+    observe(&alice, &bob);
     bob.react_text(first.clone(), id.clone(), "👍".into(), false)
         .unwrap();
     assert!(
@@ -448,10 +532,14 @@ fn reactions_and_recalls_follow_the_exact_live_conversation_without_changing_the
             .iter()
             .any(|r| !r.mine && r.id == id && r.count == 1)
     });
+    observe(&bob, &alice);
+    observe(&alice, &bob);
     bob.react_text(first.clone(), id.clone(), "👍".into(), true)
         .unwrap();
     assert!(read(&bob, &first, &id).is_empty());
     wait_for(|| read(&alice, &second, &id).is_empty());
+    observe(&alice, &bob);
+    observe(&bob, &alice);
     alice.recall_text(second.clone(), id.clone()).unwrap();
     let my_row = alice.history(second.clone(), 1).unwrap().pop().unwrap();
     assert!(my_row.recalled && my_row.text.is_empty());

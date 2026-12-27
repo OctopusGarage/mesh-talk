@@ -68,6 +68,14 @@ internal object AvatarImage {
         }
     }
 
+    fun preview(bytes: ByteArray): Bitmap {
+        require(bytes.size in 1..MAX_SOURCE)
+        val source = sampled(bytes)
+        val image = Bitmap.createBitmap(source, 0, 0, source.width, source.height, rotation(bytes), true)
+        if (image !== source) source.recycle()
+        return image
+    }
+
     fun encode(bytes: ByteArray): String {
         require(bytes.size in 1..MAX_SOURCE)
         val source = sampled(bytes)

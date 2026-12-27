@@ -34,6 +34,7 @@ internal data class ReactionBatch(
 
 internal class ReactionReader(
     private val io: CoroutineDispatcher,
+    private val group: Boolean = false,
     private val owner: (String) -> MobileSession?,
 ) {
     // Release the serial dispatcher after every bounded query turn. Core's
@@ -44,7 +45,10 @@ internal class ReactionReader(
         var restarted = false
         repeat(24) {
             try {
-                val page = withContext(io) { session.reactionCounts(account, targets, result.cursor) }
+                val page = withContext(io) {
+                    if (group) session.groupReactionCounts(account, targets, result.cursor)
+                    else session.reactionCounts(account, targets, result.cursor)
+                }
                 if (owner(account) !== session) return ReactionBatch()
                 result = result.append(page, targets)
                 if (result.complete) return result

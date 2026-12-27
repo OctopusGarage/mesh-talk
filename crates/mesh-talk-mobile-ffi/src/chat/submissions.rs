@@ -37,7 +37,7 @@ pub(crate) struct Submissions {
     snapshot: Snapshot,
 }
 
-fn now_ms() -> Result<u64> {
+pub(super) fn now_ms() -> Result<u64> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(unavailable)?

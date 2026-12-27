@@ -222,14 +222,10 @@ impl State {
             .as_ref()
             .and_then(|label| label.alias.clone())
             .unwrap_or_else(|| original_name.clone());
-        let unread = self.unread(id);
+        let (unread, first_unread) = self.read_summary(id);
         Ok::<_, MobileError>(Person {
-            unread: unread.map_or(0, |m| m.len() as u32),
-            first_unread: unread.and_then(|m| {
-                m.iter()
-                    .min_by_key(|(_, clock)| **clock)
-                    .map(|(id, _)| hex::encode(id))
-            }),
+            unread,
+            first_unread,
             account_id: id.to_string(),
             name,
             original_name,

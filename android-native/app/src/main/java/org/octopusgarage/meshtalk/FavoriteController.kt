@@ -28,12 +28,12 @@ internal data class FavoriteEdit(
 internal fun canSaveSelection(ids: Set<String>, eligible: Set<String>) =
     ids.isNotEmpty() && eligible.containsAll(ids)
 
-internal class FavoriteController(
+internal class MessageAccess(
     private val io: CoroutineDispatcher,
     private val current: () -> MobileSession?,
     private val changed: (MobileSession) -> Unit,
 ) {
-    private suspend fun <T> access(write: Boolean, action: (MobileSession) -> T): T? {
+    suspend operator fun <T> invoke(write: Boolean, action: (MobileSession) -> T): T? {
         val owner = current() ?: return null
         return try {
             withContext(io) { action(owner) }.takeIf { owner === current() }
@@ -46,6 +46,9 @@ internal class FavoriteController(
         }
     }
 
+}
+
+internal class FavoriteController(private val access: MessageAccess) {
     suspend fun load(query: String, offset: UInt): FavoritePage? =
         access(false) { it.favorites(query, offset) }
 

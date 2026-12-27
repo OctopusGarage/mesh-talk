@@ -16,6 +16,8 @@ to enable or disable an authenticator. An existing local user can also
 [link this phone to another account](#change-the-account-of-one-local-user).
 After [device loss](#device-loss), replace the account on a trusted
 phone. The lost device retains the old account and any local copies.
+The client also supports [group chat](#use-one-group-membership-across-devices)
+and [sending and saving attachments](#send-and-save-attachments).
 [Native account acceptance](../requirements/android-client-readiness.md#native-account-acceptance)
 is required for the first user-facing Android release.
 
@@ -761,6 +763,184 @@ If another device won, reload and preserve its change. Removing a saved
 snapshot leaves the source transcript intact. Attachment access requires
 separate controls.
 
+### Forward selected text
+
+Select one or more visible messages, choose one destination from Chats,
+Groups or Nearby and compare its name and full identifier. Include Message
+Yourself. A private remark may help identify a person but never chooses a
+route. A draft alone cannot establish a recipient. Only an active member
+can forward into or out of a group. Pause visible reads behind every step.
+
+The [Android adapter](../../crates/mesh-talk-mobile-ffi/src/chat/forwarding.rs)
+shares the Favorites selection check. Require every selected logical ID
+exactly once in a window of up to 49 rows, re-read it in transcript order
+and reject missing, protected, expired, recalled and unsupported messages.
+Only pass identifiers to [Core](../../crates/mesh-talk-core/src/node/forwarding.rs).
+Keep individual sending as the default. Offer a single merged record
+for multiple non-expiring messages. Explain that the record includes the
+conversation title, authors and times. The resulting copy survives recall
+of an original. Freeze the mode together with the selection and operation
+ID. A merged request has one outcome per destination. Keep attachments
+and multiple destinations out of this picker.
+
+Show only the record count in the timeline. When a user opens a card or
+changes pages, resolve the exact retained ID again in the same private or
+readable group history. Read up to ten lines at once, each at most 8 KiB.
+Show an unavailable line for unsupported content. Keep embedded names
+for display only. Close the viewer when the card disappears, access changes
+or the phone locks. Pause read marking behind the viewer. A record cannot
+be selected as a plain message for a second forward.
+
+One explicit confirmation starts one local batch. The account-bound ID
+and selection stay fixed through retries in the dialog. Core owns the
+encrypted progress and conflict checks across restarts. Reopening the
+picker starts a new action. No foreground timer replays incomplete batches.
+Check the destination history before creating another operation after a
+lost result. Report accepted, pending and failed items separately. Local
+acceptance cannot confirm recipient delivery. Preserve both composers.
+Measure the longest offline admission and lock latency at the window limit
+on a physical phone before release.
+
+### Send and save attachments
+
+Open the attachment action in a private chat, Message Yourself or an
+active, permanent group. Keep the text draft intact. Show the destination
+name and ID and require an explicit send after selection. Treat the picker
+name and size as hints. Strip directories, control characters and directional
+overrides. Reject unsafe names again in Rust. Photos retain original
+metadata, which can include location.
+
+Android owns the temporary system document grant. Never forward a URI or
+provider path to Rust. Opening the picker can lock the app. Keep the pending
+choice in memory for the same account, device, destination and direction.
+Recheck the source message before saving. Discard the grant on a different
+login or process exit. A picker result never unlocks the app or sends a file.
+
+The [mobile adapter](../../crates/mesh-talk-mobile-ffi/src/chat/attachments.rs)
+admits one private staging directory under the current profile lease.
+Move at most 256 KiB per call and report progress per MiB. Reject empty
+uploads, sizes above 128 MiB and mismatches with a known length. A failed
+write invalidates the whole upload. Consume the stream once and recheck
+destination authority at submission. Use the existing account queue or a
+single group operation. After an ambiguous result, check the conversation
+before sending again. Local acceptance does not imply recipient delivery.
+
+Show a card independently of the bytes. Resolve consent, availability
+and progress through Core. A user can decline a pending offer and accept
+it later. Keep protected and recalled payloads out of the picker. A file
+notification wakes the selected card through one conflated signal. Do
+no periodic work. Preview images on demand only, up to 8 MiB encoded,
+with a sampled decode and orientation correction. Release the visible
+preview on close. Label any unencrypted content explicitly.
+
+Forward a single available file from its card. Require a retained source,
+active group authority where applicable, current receive consent, a complete
+copy and a non-expiring file of at most 48 MiB. Exclude audio and nested
+chat records. Reuse the [forwarding journal](#forward-selected-text) and
+its destination confirmation. Never export to the document provider just
+to forward, or treat a missing file as an empty text message.
+
+For export, stage a verified copy using the same Core check as Drive.
+Preserve the source if the provider refuses access, runs out of space
+or closes only after a cancellation. The provider may leave a partial
+document. Report success only after the stream closes and the byte
+count matches. Invalidate handles on lock, release the staging directory
+when its owner retires and clear abandoned staging on the next authenticated
+open. Never sweep other directories or require broad storage access.
+
+### Use one group membership across devices
+
+Open Groups to see ordinary groups, live temporary chats and invitations. The
+[group directory](../../crates/mesh-talk-mobile-ffi/src/chat/groups.rs)
+reads the same local and linked-device summaries as desktop. Skip completed
+local cleanup, declined invitations without retained history, ended temporary chats
+and groups belonging to an earlier account. A descriptive reference cannot
+grant membership. Resolve the current role separately from the device able
+to carry out a request. A member can wait for an authorized sibling without
+losing their role. Unknown authority and pending invitations expose no
+transcript. A former member can view retained history without a composer.
+
+Choose nearby accounts by their stable account IDs, one per account. Require
+a name and verify the entire selection before creating a group. Temporary
+chats may use the suggested title. Keep personal contact names out of
+the invitation. Core verifies account bindings, compatibility and the
+membership limit within its existing deadline. One creation per participant
+may wait off the session queue. Start verification only after the current
+screen accepts the returned handle and starts its one waiter. Dropping a
+handle in transit cannot publish a group. Cancellation and retirement race the same
+single-use admission flag. The participant joins the network task before
+closing storage. After a lost completion, check the group list before trying
+again. Closing the dialog cannot undo a committed creation.
+
+Use [account operations](../../crates/mesh-talk-core/src/node/account_group/operations.rs)
+for joining, declining, naming, inviting, removing an account, transferring
+ownership, leaving, dissolving, posting, reacting and recalling. Confirm
+destructive actions with the group and, where applicable, the affected
+account. The group owner must transfer ownership before leaving. The
+mobile host never chooses a substitute signer. A journal entry proves
+admission, and a committed group effect still needs separate recipient
+delivery evidence.
+
+Keep message assistance off on the phone. Core uses an
+[authorized inventory](../network-design-reference.md#d-group-creation-distribution-and-member-recovery)
+for direct publications when the recipient must already hold a third
+party's parent event. Accepting a group invitation gives no permission to
+serve other members' cached messages, files or calls.
+
+If membership changes during a read, show the affected entry as updating
+without its name or history. Suspend actions until the next authoritative
+read. Preserve an in-progress edit through this transient state. Drop the
+editor on confirmed loss of membership. Group search examines the same
+bounded recent window as private search and retains at most 200 exact IDs
+from this group. Recheck role, group ID, expiry and recall on each jump.
+Opening search, a result or a modal never records a read by itself.
+
+Use Core's channel draft key and compare the writer's observed version.
+Check that each proposed send ID belongs to this device before touching the
+draft. Save the operation ID with the submitted text. A retained receipt
+for the same group and text operation resolves an interrupted cleanup.
+Clear only that submitted version. Editing on a sibling never authorizes
+replaying the original operation. Recheck live membership and the selected
+text when replying, reacting, recalling or capturing a Favorite.
+
+Read at most 32 group rows per page. The underlying inventory walk still
+scales with retained groups. Reuse the 40-message tail and exact-ID history
+windows, monotonic expiry, selected reaction summaries and shared composer
+from private chat. Keep at most 32 pending operation summaries for the
+selected group. Reload through the existing conflated session wake,
+including a full reread after a lagged metadata signal. Use passive journal
+reads during refresh so observing pending work never becomes a retry timer.
+Take the selected channel's retained event revision before projecting a
+window. A reaction can change without a new bubble or a general UI wake.
+Leave the group to release the visible window and selection. Measure large
+directories, encrypted-store reads, slow authorization and the return to idle
+on physical devices before enabling public distribution.
+
+### Start and end temporary chats
+
+In **New group**, choose **Temporary chat** before creating the invitation.
+Suggest a title using only the local date and time. Offer the desktop
+three-day inactivity default with an optional ceiling, a fixed interval
+from creation, or a device-local date and time. Resolve local input to an
+absolute deadline and show the resulting time before confirmation. Check
+the limits again in the [native adapter](../../crates/mesh-talk-mobile-ffi/src/chat/groups/temporary.rs).
+Only Core creates the [signed lifetime](communication-channels.md#temporary-chats).
+
+Show the current deadline and any inactivity rule before accepting.
+Only eligible activity advances the deadline. Keep ownership fixed and
+disable member changes for old fixed pairs. **End chat now** uses the
+existing signed dissolution. An offline peer can learn of it on sync.
+Keep the unsent editor in memory until the user leaves. Exclude these
+conversations from account drafts, the phone's unread ledger, Favorites
+and the forwarding picker. A separately retained copy can survive expiry.
+
+Take a monotonic clock sample before asking Core for the remaining time.
+Schedule one wake for the earliest deadline on the current directory page
+or in the open chat. Replace it on a refreshed deadline and cancel it on
+exit. Drop the expired view before requesting a fresh page. Core checks
+visibility on reads and admission independently of the UI wake and owns
+storage cleanup. No new periodic work starts at unlock or while idle.
+
 ### Send a message and recover a lost result
 
 The [Android composer](../../crates/mesh-talk-mobile-ffi/src/chat.rs)
@@ -830,11 +1010,15 @@ from the last durable cursor on launch, resume or a missed wake. An alert
 cannot advance the UI cursor. See the [reception sequence](event-driven-design.md#follow-the-reception-path).
 
 The [phone unread ledger](../../crates/mesh-talk-mobile-ffi/src/chat/unread.rs)
-stores the exact account and logical ID of incoming account messages,
+stores the exact conversation and logical ID of incoming messages,
 presentation clocks and the applied reception cut. It uses the encrypted
 record store under the active device and account. It contains no bodies.
 Ignore Message Yourself, outgoing messages, legacy envelopes without a
-logical ID and previously seen arrivals. An inactive or freshly upgraded
+logical ID and previously seen arrivals. Private accounts use their
+32-digit hex keys and groups use 64-digit hex keys in the same ledger.
+Ignore group batch markers, own-device and history-sync imports and
+temporary chats. Validate group authority before displaying counts or
+publishing a private read. An inactive or freshly upgraded
 phone resumes its existing cursor. Do not infer unread status for messages
 already acknowledged by a version that had no unread ledger.
 

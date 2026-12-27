@@ -49,38 +49,16 @@ impl MobileSession {
         message_ids: Vec<String>,
     ) -> Result<()> {
         key(&account_id)?;
-        if message_ids.is_empty()
-            || message_ids.len() >= mesh_talk_core::node::SearchContext::SIDE_LIMIT * 2
-            || message_ids.iter().any(|id| decode(id).is_err())
-        {
-            return Err(MobileError::InvalidInput);
-        }
-        self.access(|s, _| {
-            // Filter in transcript order, never tap order. Missing, redacted
-            // or duplicate IDs reject the entire operation before capture.
-            let current = s.window(account_id.clone(), anchor)?;
-            let requested: std::collections::BTreeSet<_> = message_ids.iter().collect();
-            let ordered: Vec<_> = current
-                .messages
-                .into_iter()
-                .filter(|message| !message.unavailable && requested.contains(&message.id))
-                .map(|message| message.id)
-                .collect();
-            if ordered.len() != message_ids.len() {
-                return Err(MobileError::Unavailable);
-            }
-            let source = FavoriteSource {
-                kind: "account".into(),
-                target: account_id,
-                message_ids: ordered,
-            };
-            s.node
-                .save_message_favorite_guarded(source, FavoriteMetadata::default(), |commit| {
-                    commit()
-                })
-                .map_err(unavailable)?;
-            Ok(())
-        })
+        self.capture_favorites(account_id, false, anchor, message_ids)
+    }
+
+    pub fn favorite_group_messages(
+        &self,
+        group: String,
+        anchor: Option<String>,
+        message_ids: Vec<String>,
+    ) -> Result<()> {
+        self.capture_favorites(group, true, anchor, message_ids)
     }
 
     pub fn favorites(&self, query: String, offset: u32) -> Result<FavoritePage> {
@@ -177,6 +155,66 @@ impl MobileSession {
                     |commit| commit(),
                 )
                 .map_err(unavailable)
+        })
+    }
+}
+
+impl MobileSession {
+    fn capture_favorites(
+        &self,
+        target: String,
+        is_group: bool,
+        anchor: Option<String>,
+        message_ids: Vec<String>,
+    ) -> Result<()> {
+        self.access(|s, _| {
+            let source = s.selected_text_source(target, is_group, anchor, message_ids)?;
+            s.node
+                .save_message_favorite_guarded(source, FavoriteMetadata::default(), |commit| {
+                    commit()
+                })
+                .map_err(unavailable)?;
+            Ok(())
+        })
+    }
+}
+
+impl State {
+    pub(super) fn selected_text_source(
+        &self,
+        target: String,
+        is_group: bool,
+        anchor: Option<String>,
+        message_ids: Vec<String>,
+    ) -> Result<FavoriteSource> {
+        if message_ids.is_empty()
+            || message_ids.len() >= mesh_talk_core::node::SearchContext::SIDE_LIMIT * 2
+            || message_ids.iter().any(|id| decode(id).is_err())
+        {
+            return Err(MobileError::InvalidInput);
+        }
+        // Filter in transcript order, never tap order. Missing, redacted
+        // or duplicate IDs reject the entire operation before capture.
+        let current = if is_group {
+            let channel = self.active_group(&target)?;
+            self.read_window(super::MessageDestination::Channel(channel), anchor)?
+        } else {
+            self.window(target.clone(), anchor)?
+        };
+        let requested: std::collections::BTreeSet<_> = message_ids.iter().collect();
+        let ordered: Vec<_> = current
+            .messages
+            .into_iter()
+            .filter(|message| !message.unavailable && requested.contains(&message.id))
+            .map(|message| message.id)
+            .collect();
+        if ordered.len() != message_ids.len() {
+            return Err(MobileError::Unavailable);
+        }
+        Ok(FavoriteSource {
+            kind: if is_group { "channel" } else { "account" }.into(),
+            target,
+            message_ids: ordered,
         })
     }
 }

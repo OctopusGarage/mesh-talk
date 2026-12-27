@@ -34,19 +34,65 @@ pub(super) fn visible_text(entry: &HistoryEntry) -> bool {
 }
 
 impl State {
-    pub(super) fn display_messages(&self, account: &str, rows: Vec<HistoryEntry>) -> Vec<Message> {
-        let unread = self.unread(account);
+    pub(super) fn retained_message(&self, source: &str, message_id: &str) -> Result<HistoryEntry> {
+        let target = EventId::new(decode(message_id)?);
+        let context = if source.len() == 32 {
+            key(source)?;
+            self.node.account_history_window(source, target)
+        } else {
+            let group = self.readable_group(source)?;
+            self.node.channel_history_window(group, target)
+        }
+        .map_err(unavailable)?
+        .ok_or(MobileError::Unavailable)?;
+        context
+            .messages
+            .into_iter()
+            .find(|entry| entry.id == target && !entry.recalled && entry.protection.is_none())
+            .ok_or(MobileError::Unavailable)
+    }
+
+    pub(super) fn display_messages(
+        &self,
+        destination: &MessageDestination,
+        rows: Vec<HistoryEntry>,
+    ) -> Vec<Message> {
+        let unread = match destination {
+            MessageDestination::Account(peer) => self.unread(peer),
+            MessageDestination::Channel(group) => self.unread(&hex::encode(group.as_bytes())),
+        };
+        // Resolve only visible authors. A device name is never routing or
+        // membership evidence and local contact labels are never published.
+        let mut authors = BTreeMap::new();
+        if let MessageDestination::Channel(group) = destination {
+            let selected: std::collections::BTreeSet<_> =
+                rows.iter().filter(|m| !m.from_me).map(|m| &m.who).collect();
+            for member in self.node.channel_members(*group) {
+                let device = member.user_id();
+                if selected.contains(&device)
+                    && let Some(account) = self.node.channel_member_account_binding(*group, &member)
+                    && let Ok(Some(name)) = self.node.account_display_name(&account)
+                {
+                    authors.insert(device, name);
+                }
+            }
+        }
         let now = self.node.expiry_now();
         rows.into_iter()
             .map(|entry| {
                 let unavailable = !visible_text(&entry);
                 Message {
+                    attachment: attachments::file_card(&entry),
+                    forwarded_count: forwarding::record_count(&entry),
                     id: hex::encode(entry.id.as_bytes()),
                     expires_in_ms: entry
                         .expires_at_ms
                         .map(|deadline| deadline.saturating_sub(now)),
                     unread: !entry.from_me
                         && unread.is_some_and(|m| m.contains_key(entry.id.as_bytes())),
+                    author: (!entry.from_me
+                        && matches!(destination, MessageDestination::Channel(_)))
+                    .then(|| authors.get(&entry.who).cloned().unwrap_or(entry.who)),
                     mine: entry.from_me,
                     recalled: entry.recalled,
                     text: if unavailable {
@@ -56,7 +102,8 @@ impl State {
                     },
                     reply_to: entry.reply_to.map(|id| hex::encode(id.as_bytes())),
                     sent_at_ms: entry.wall_clock,
-                    confirmed: entry.from_me
+                    confirmed: matches!(destination, MessageDestination::Account(_))
+                        && entry.from_me
                         && self.node.delivery_status(entry.id) == Some(DeliveryStatus::Delivered),
                     unavailable,
                 }
@@ -82,15 +129,37 @@ impl State {
 
     pub(super) fn window(&self, account: String, anchor: Option<String>) -> Result<MessageWindow> {
         key(&account)?;
-        let history_revision = self.node.account_history_revision();
+        self.read_window(MessageDestination::Account(account), anchor)
+    }
+
+    pub(super) fn read_window(
+        &self,
+        destination: MessageDestination,
+        anchor: Option<String>,
+    ) -> Result<MessageWindow> {
+        // Sample the source before reading. Group changes have their own
+        // broadcast and need not advance the host's general UI watch.
+        let history_revision = match &destination {
+            MessageDestination::Account(_) => self.node.account_history_revision(),
+            MessageDestination::Channel(group) => self
+                .node
+                .channel_history_revision(*group)
+                .map_err(unavailable)?,
+        };
         let Some(anchor) = anchor else {
-            let mut messages = self.history(&account, RECENT as u32 + 1)?;
-            let older = messages.len() > RECENT;
+            let mut entries = match &destination {
+                MessageDestination::Account(account) => {
+                    self.node.account_history(account, RECENT + 1)
+                }
+                MessageDestination::Channel(group) => self.node.channel_history(*group, RECENT + 1),
+            }
+            .map_err(unavailable)?;
+            let older = entries.len() > RECENT;
             if older {
-                messages.remove(0);
+                entries.remove(0);
             }
             return Ok(MessageWindow {
-                messages,
+                messages: self.display_messages(&destination, entries),
                 older,
                 newer: false,
                 missing: false,
@@ -98,11 +167,14 @@ impl State {
             });
         };
         let target = EventId::new(decode(&anchor)?);
-        let Some(context) = self
-            .node
-            .account_history_window(&account, target)
-            .map_err(unavailable)?
-        else {
+        let context = match &destination {
+            MessageDestination::Account(account) => {
+                self.node.account_history_window(account, target)
+            }
+            MessageDestination::Channel(group) => self.node.channel_history_window(*group, target),
+        }
+        .map_err(unavailable)?;
+        let Some(context) = context else {
             return Ok(MessageWindow {
                 missing: true,
                 ..Default::default()
@@ -124,7 +196,7 @@ impl State {
             rows.remove(0);
         }
         Ok(MessageWindow {
-            messages: self.display_messages(&account, rows),
+            messages: self.display_messages(&destination, rows),
             older,
             newer,
             missing: false,
@@ -152,34 +224,13 @@ impl MobileSession {
 
     pub fn find_messages(&self, account_id: String, query: String) -> Result<MessageMatches> {
         key(&account_id)?;
-        if query.len() > 4096 || query.trim().is_empty() {
-            return Err(MobileError::InvalidInput);
-        }
-        self.access(|state, _| {
-            let matches = state
-                .node
-                .search_recent_account_where(&account_id, &query, MATCH_LIMIT + 1, |entry| {
-                    entry.id != EventId::new([0; 32]) && visible_text(entry)
-                })
-                .map_err(unavailable)?;
-            let truncated = matches.hits.len() > MATCH_LIMIT;
-            let ids = matches
-                .hits
-                .into_iter()
-                .take(MATCH_LIMIT)
-                .filter_map(|hit| match hit.reference {
-                    SearchReference::Account {
-                        account_id: selected,
-                        message_id: Some(id),
-                    } if selected == account_id => Some(hex::encode(id.as_bytes())),
-                    _ => None,
-                })
-                .collect();
-            Ok(MessageMatches {
-                ids,
-                coverage: matches.per_conversation_limit as u32,
-                truncated,
-            })
+        self.access(|s, _| s.matches_in(MessageDestination::Account(account_id), &query))
+    }
+
+    pub fn find_group_messages(&self, group: String, query: String) -> Result<MessageMatches> {
+        self.access(|s, _| {
+            let group = s.readable_group(&group)?;
+            s.matches_in(MessageDestination::Channel(group), &query)
         })
     }
 
@@ -189,5 +240,54 @@ impl MobileSession {
         anchor: Option<String>,
     ) -> Result<MessageWindow> {
         self.access(|state, _| state.window(account_id, anchor))
+    }
+}
+
+impl State {
+    fn matches_in(&self, target: MessageDestination, query: &str) -> Result<MessageMatches> {
+        if query.len() > 4096 || query.trim().is_empty() {
+            return Err(MobileError::InvalidInput);
+        }
+        let visible =
+            |entry: &HistoryEntry| entry.id != EventId::new([0; 32]) && visible_text(entry);
+        let matches = match &target {
+            MessageDestination::Account(peer) => {
+                self.node
+                    .search_recent_account_where(peer, query, MATCH_LIMIT + 1, visible)
+            }
+            MessageDestination::Channel(id) => {
+                self.node
+                    .search_recent_channel_where(*id, query, MATCH_LIMIT + 1, visible)
+            }
+        }
+        .map_err(unavailable)?;
+        let truncated = matches.hits.len() > MATCH_LIMIT;
+        let ids = matches
+            .hits
+            .into_iter()
+            .take(MATCH_LIMIT)
+            .filter_map(|hit| match (&target, hit.reference) {
+                (
+                    MessageDestination::Account(peer),
+                    SearchReference::Account {
+                        account_id,
+                        message_id: Some(id),
+                    },
+                ) if *peer == account_id => Some(hex::encode(id.as_bytes())),
+                (
+                    MessageDestination::Channel(group),
+                    SearchReference::Channel {
+                        channel_id,
+                        message_id: Some(id),
+                    },
+                ) if *group == channel_id => Some(hex::encode(id.as_bytes())),
+                _ => None,
+            })
+            .collect();
+        Ok(MessageMatches {
+            ids,
+            coverage: matches.per_conversation_limit as u32,
+            truncated,
+        })
     }
 }

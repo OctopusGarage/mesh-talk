@@ -90,7 +90,7 @@ impl MobileSession {
         let _enter = self.runtime.enter();
         let mut slot = self.state.try_lock().map_err(|_| MobileError::Busy)?;
         let state = slot.as_mut().ok_or(MobileError::Locked)?;
-        if state.lan.is_some() {
+        if state.lan.is_some() || state.group_creation.upgrade().is_some() {
             return Err(MobileError::Busy);
         }
         state.apply_login()?;

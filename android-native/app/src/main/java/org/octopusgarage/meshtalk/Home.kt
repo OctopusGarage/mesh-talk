@@ -209,6 +209,23 @@ internal fun Home(
     nearby: () -> Unit,
 ) {
     val me = ui.me ?: return
+    val groups = phone.groups.view
+    // One scheduled wake for the displayed directory or conversation.
+    // Retire the old view even if the phone cannot currently reach a peer.
+    val deadline = groups?.deadline
+    if (deadline != null) {
+        LaunchedEffect(deadline) {
+            kotlinx.coroutines.delay((deadline - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+            phone.groups.expire(deadline)
+        }
+        if (android.os.SystemClock.elapsedRealtime() >= deadline) return
+    }
+    if (groups?.id != null) {
+        key(ui.lockGeneration, groups.id) {
+            GroupChat(groups, phone.groups, phone.forwarding, phone.files, ui.network == NetworkState.Active)
+        }
+        return
+    }
     var finding by remember(ui.lockGeneration, me.accountId) { mutableStateOf(false) }
     if (finding) {
         SearchChats(phone, me.accountId) { finding = false }
@@ -291,9 +308,14 @@ internal fun Home(
             }
         }
     }
-    PrimaryTabRow(selectedTabIndex = if (showNearby) 1 else 0, containerColor = colors.conversation_surface) {
-        Tab(selected = !showNearby, onClick = { phone.browse(false) }, text = { Text(stringResource(R.string.chats)) })
-        Tab(selected = showNearby, onClick = { phone.browse(true) }, text = { Text(stringResource(R.string.nearby)) })
+    PrimaryTabRow(selectedTabIndex = if (groups != null) 1 else if (showNearby) 2 else 0, containerColor = colors.conversation_surface) {
+        Tab(selected = groups == null && !showNearby, onClick = { phone.groups.reset(); phone.browse(false) }, text = { Text(stringResource(R.string.chats)) })
+        Tab(selected = groups != null, onClick = { phone.groups.list() }, text = { Text(stringResource(R.string.groups)) })
+        Tab(selected = groups == null && showNearby, onClick = { phone.groups.reset(); phone.browse(true) }, text = { Text(stringResource(R.string.nearby)) })
+    }
+    if (groups != null) {
+        GroupDirectory(groups, phone.groups, ui.network == NetworkState.Active, nearby)
+        return
     }
     if (showNearby || ui.network != NetworkState.Active && people.isNotEmpty()) {
         DiscoveryPanel(ui, phone, nearby)

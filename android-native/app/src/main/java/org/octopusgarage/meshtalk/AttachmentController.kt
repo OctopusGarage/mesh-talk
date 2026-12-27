@@ -1,0 +1,294 @@
+package org.octopusgarage.meshtalk
+
+import android.app.Application
+import android.content.ContentResolver
+import android.graphics.Bitmap
+import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.compose.runtime.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import uniffi.mesh_talk_mobile.*
+
+internal const val MAX_ATTACHMENT_BYTES = 128L * 1024 * 1024
+internal const val ATTACHMENT_CHUNK = 256 * 1024
+
+internal fun documentName(raw: String?): String {
+    val name = raw.orEmpty().substringAfterLast('/').substringAfterLast('\\')
+        .filterNot { it.isISOControl() || it in '\u202a'..'\u202e' || it in '\u2066'..'\u2069' }
+        .trim().trimEnd('.')
+    return name.takeIf { it.isNotEmpty() && it.length <= 255 && it.encodeToByteArray().size <= 255 }
+        ?: "attachment"
+}
+
+internal data class AttachmentTarget(
+    val account: String, val device: String, val conversation: String, val label: String,
+    val message: String? = null, val card: FileCard? = null,
+) {
+    fun matches(identity: PhoneIdentity) = identity.accountId == account && identity.deviceId == device
+}
+
+internal data class AttachmentView(
+    val target: AttachmentTarget,
+    val status: AttachmentStatus? = null,
+    val busy: Boolean = false,
+    val selected: Boolean = false,
+    val media: Boolean = false,
+    val name: String? = target.card?.name,
+    val bytes: Long? = target.card?.size?.toLong(),
+    val result: Int? = null,
+    val error: Int? = null,
+    val preview: Bitmap? = null,
+) {
+    val receiving get() = target.message != null
+    val oversized get() = bytes?.let { it < 0 || it > MAX_ATTACHMENT_BYTES } == true
+    val canConfirm get() = selected && !oversized && bytes != 0L && (!receiving || status?.ready == true)
+}
+
+private data class FilePickerRequest(val target: AttachmentTarget, val media: Boolean, val uri: Uri? = null)
+
+// The picker can lock the phone. Retain only a transient provider grant and
+// its intended owner until the same account and device sign in again.
+internal class AttachmentController(
+    private val app: Application,
+    private val scope: CoroutineScope,
+    private val io: CoroutineDispatcher,
+    private val session: () -> MobileSession?,
+    private val identity: () -> PhoneIdentity?,
+    private val changed: (MobileSession) -> Unit,
+) {
+    var view by mutableStateOf<AttachmentView?>(null, referentialEqualityPolicy())
+        private set
+    var copied by mutableLongStateOf(0L)
+        private set
+    private val updates = Channel<MobileSession>(Channel.CONFLATED)
+    private var pending: FilePickerRequest? = null
+    private var document: Uri? = null
+    private var work: Job? = null
+    private var transfer: MobileTransfer? = null
+
+    init {
+        scope.launch {
+            for (owner in updates) {
+                val page = view ?: continue
+                val id = page.target.message ?: continue
+                if (owner !== session() || page.busy || page.result != null || page.selected) continue
+                val status = try {
+                    withContext(io) { owner.attachmentStatus(page.target.conversation, id) }
+                } catch (error: Exception) {
+                    if (error is CancellationException) throw error
+                    null
+                }
+                if (session() === owner && view === page) {
+                    view = page.copy(status = status, preview = page.preview.takeIf { status?.ready == true },
+                        error = if (status == null) R.string.file_unavailable else null)
+                }
+            }
+        }
+    }
+
+    // Native callbacks only wake a selected card. Never refresh the full inbox for a chunk.
+    fun filesChanged(owner: MobileSession) { updates.trySend(owner) }
+
+    fun open(conversation: String, label: String, row: Message? = null) {
+        val me = identity() ?: return
+        val owner = session() ?: return
+        if (view != null || pending != null || row != null && row.attachment == null) return
+        view = AttachmentView(AttachmentTarget(me.accountId, me.deviceId, conversation, label,
+            row?.id, row?.attachment))
+        if (row != null) filesChanged(owner)
+    }
+
+    fun pick(media: Boolean, launch: () -> Unit) {
+        val page = view ?: return
+        if (page.busy || pending != null || page.receiving && page.status?.ready != true) return
+        pending = FilePickerRequest(page.target, media)
+        try {
+            launch()
+        } catch (_: RuntimeException) {
+            pending = null
+            view = page.copy(error = R.string.file_provider_error)
+        }
+    }
+
+    fun receive(uri: Uri?) {
+        val request = pending ?: return
+        pending = if (uri?.scheme == ContentResolver.SCHEME_CONTENT) request.copy(uri = uri) else null
+        resumePicker()
+    }
+
+    fun resumePicker() {
+        val request = pending ?: return
+        val uri = request.uri ?: return
+        val me = identity() ?: return
+        pending = null
+        if (!request.target.matches(me)) return
+        val owner = session() ?: return
+        document = uri
+        val waiting = AttachmentView(request.target, selected = true, media = request.media, busy = true)
+        view = waiting
+        work = scope.launch {
+            try {
+                val page = if (waiting.receiving) {
+                    val status = withContext(io) {
+                        owner.attachmentStatus(request.target.conversation, checkNotNull(request.target.message))
+                    }
+                    check(status.ready)
+                    waiting.copy(status = status)
+                } else {
+                    val (name, size) = withContext(Dispatchers.IO) {
+                        val fields = arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
+                        app.contentResolver.query(uri, fields, null, null, null)?.use { data ->
+                            if (!data.moveToFirst()) return@use null
+                            val title = data.getColumnIndex(fields[0])
+                            val length = data.getColumnIndex(fields[1])
+                            documentName(if (title >= 0) data.getString(title) else null) to
+                                if (length < 0 || data.isNull(length)) null else data.getLong(length)
+                        } ?: ("attachment" to null)
+                    }
+                    waiting.copy(name = name, bytes = size)
+                }
+                if (session() === owner && view === waiting) view = page.copy(busy = false)
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                if (view === waiting) view = waiting.copy(busy = false, selected = false,
+                    error = R.string.file_provider_error)
+            }
+        }
+    }
+
+    fun decide(accept: Boolean) = perform { owner, page ->
+        withContext(io) {
+            owner.decideFile(page.target.conversation, checkNotNull(page.target.message), accept)
+            page.copy(status = owner.attachmentStatus(page.target.conversation, page.target.message))
+        }
+    }
+
+    fun preview() = perform { owner, page ->
+        val bytes = withContext(io) { owner.attachmentPreview(page.target.conversation,
+            checkNotNull(page.target.message)) }
+        val image = withContext(Dispatchers.Default) { AvatarImage.preview(bytes) }
+        page.copy(preview = image)
+    }
+
+    fun refresh() { session()?.let(::filesChanged) }
+
+    fun confirm() = perform { owner, page ->
+        val uri = checkNotNull(document)
+        check(page.canConfirm)
+        var opened: MobileTransfer? = null
+        try {
+            withContext(io + NonCancellable) {
+                opened = if (page.receiving) {
+                    owner.exportFile(page.target.conversation, checkNotNull(page.target.message))
+                } else {
+                    owner.beginFile(page.target.conversation, checkNotNull(page.name), page.media)
+                }
+            }
+            currentCoroutineContext().ensureActive()
+            val handle = checkNotNull(opened)
+            transfer = handle
+            val count = withContext(Dispatchers.IO) {
+                copyDocument(app.contentResolver, uri, handle, page.receiving) { bytes ->
+                    withContext(Dispatchers.Main) { if (view?.target === page.target) copied = bytes }
+                }
+            }
+            check(page.bytes == null || page.bytes == count)
+            val status = if (page.receiving) null else withContext(io) { owner.submitFile(handle) }
+            if (owner === session() && !page.receiving) changed(owner)
+            val receipt = when {
+                page.receiving -> R.string.file_saved
+                status == null || status.state == OperationState.COMMITTED -> R.string.file_queued
+                status.state == OperationState.REJECTED || status.state == OperationState.CANCELLED ->
+                    R.string.file_not_sent
+                else -> R.string.file_group_pending
+            }
+            page.copy(result = receipt, bytes = count)
+        } finally {
+            if (transfer === opened) transfer = null
+            opened?.let { withContext(io + NonCancellable) { it.cancel(); it.close() } }
+        }
+    }
+
+    private fun perform(action: suspend (MobileSession, AttachmentView) -> AttachmentView) {
+        val page = view?.takeIf { !it.busy && it.result == null } ?: return
+        val owner = session() ?: return
+        val waiting = page.copy(busy = true, error = null)
+        view = waiting
+        copied = 0
+        work = scope.launch {
+            try {
+                val result = action(owner, waiting)
+                if (view === waiting && session() === owner) {
+                    view = result.copy(busy = false)
+                    // A final chunk may arrive during a consent change.
+                    if (result.receiving && result.status?.ready == false) filesChanged(owner)
+                }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                if (view === waiting && owner === session()) {
+                    view = if (page.selected) page.copy(result = R.string.file_interrupted)
+                    else page.copy(error = R.string.file_unavailable)
+                }
+            }
+        }
+    }
+
+    fun close() {
+        view = null
+        document = null
+        transfer?.cancel()
+        transfer = null
+        work?.cancel()
+        work = null
+        copied = 0
+    }
+
+    fun clear() {
+        close()
+        pending = null
+        updates.close()
+    }
+}
+
+private suspend fun copyDocument(
+    resolver: ContentResolver, uri: Uri, handle: MobileTransfer, exporting: Boolean,
+    progress: suspend (Long) -> Unit,
+): Long {
+    currentCoroutineContext().ensureActive()
+    var copied = 0L
+    var reported = 0L
+    suspend fun advance(bytes: Int) {
+        copied += bytes
+        if (copied - reported >= 1024 * 1024) {
+            reported = copied
+            progress(copied)
+        }
+    }
+    if (exporting) {
+        checkNotNull(resolver.openOutputStream(uri, "wt")).use { out ->
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val data = handle.readChunk()
+                if (data.isEmpty()) break
+                currentCoroutineContext().ensureActive()
+                out.write(data)
+                advance(data.size)
+            }
+        }
+    } else {
+        checkNotNull(resolver.openInputStream(uri)).use { input ->
+            val buffer = ByteArray(ATTACHMENT_CHUNK)
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val n = input.read(buffer)
+                if (n < 0) break
+                check(n > 0 && copied + n <= MAX_ATTACHMENT_BYTES)
+                currentCoroutineContext().ensureActive()
+                handle.writeChunk(if (n == buffer.size) buffer else buffer.copyOf(n))
+                advance(n)
+            }
+        }
+    }
+    return copied
+}

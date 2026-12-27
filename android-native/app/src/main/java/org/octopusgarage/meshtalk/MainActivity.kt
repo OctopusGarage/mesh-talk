@@ -27,6 +27,12 @@ private const val LAN = "android.permission.ACCESS_LOCAL_NETWORK"
 
 class MainActivity : ComponentActivity() {
     private val phone by viewModels<PhoneModel>()
+    private val chooseFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) {
+        phone.files.receive(it)
+    }
+    private val saveFile = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) {
+        phone.files.receive(it)
+    }
     private val recoveryFile = registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) {
         phone.security.receive(it)
     }
@@ -106,6 +112,7 @@ class MainActivity : ComponentActivity() {
                                 val devices = phone.linking.devicesView
                                 val profile = phone.profile.view
                                 val security = phone.security.view
+                                val attachment = phone.files.view
                                 val identity = state.me
                                 if (join != null) {
                                     JoinAccount(join, phone.linking, ::scanForDevices)
@@ -114,6 +121,10 @@ class MainActivity : ComponentActivity() {
                                         Welcome(state, phone::unlock, phone::unlockOnDevice,
                                             ::scanForDevices, phone::selectForm, phone::retryAccounts)
                                     }
+                                } else if (attachment != null) {
+                                    AttachmentScreen(attachment, phone.files, phone.forwarding,
+                                        choose = { media -> chooseFile.launch(arrayOf(if (media) "image/*" else "*/*")) },
+                                        save = { name -> saveFile.launch(name) })
                                 } else if (switching != null) {
                                     SwitchDevice(identity, switching, phone.switching)
                                 } else if (devices != null) {

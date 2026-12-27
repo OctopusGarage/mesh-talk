@@ -17,7 +17,14 @@ pub use rebinding::MobileAccountSwitch;
 mod tests;
 
 pub use appearance::{AppearanceField, PhoneAppearance};
-pub use chat::{ContactLabel, SearchTargets};
+pub use chat::attachments::{AttachmentStatus, FileCard, FileConsent, MobileTransfer};
+pub use chat::groups::{
+    GroupAction, GroupInfo, GroupMember, GroupPage, GroupRole, GroupRoute, GroupStatus,
+    MobileGroupCreation, OperationState, TemporaryRule, TemporaryWindow,
+};
+pub use chat::{
+    ContactLabel, ForwardOutcome, ForwardSelection, ForwardedLine, ForwardedRecord, SearchTargets,
+};
 use chat::{Draft, Message};
 pub use chat::{
     FavoriteCard, FavoriteLine, FavoritePage, FavoriteVersion, MessageMatches, MessageWindow,
@@ -62,6 +69,8 @@ pub enum MobileError {
     Conflict,
     #[error("The profile is busy")]
     Busy,
+    #[error("The temporary chat has ended")]
+    ChatEnded,
 }
 
 type Result<T> = std::result::Result<T, MobileError>;
@@ -81,6 +90,7 @@ pub struct PhoneIdentity {
 pub trait MobileChanges: Send + Sync {
     fn changed(&self);
     fn devices_changed(&self);
+    fn files_changed(&self);
 }
 
 #[derive(uniffi::Object)]

@@ -1,5 +1,7 @@
 mod adopting;
+mod groups;
 mod personal;
+mod temporary;
 
 use super::*;
 use mesh_talk_core::node::EnrollmentSource;

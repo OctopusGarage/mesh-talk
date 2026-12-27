@@ -4,6 +4,13 @@ import java.security.SecureRandom
 import uniffi.mesh_talk_mobile.Draft
 import uniffi.mesh_talk_mobile.PendingSend
 
+private val random = SecureRandom()
+
+internal fun newRequestId(): String {
+    val bytes = ByteArray(32).also { random.nextBytes(it) }
+    return bytes.joinToString("") { "%02x".format(it) }
+}
+
 internal data class Composer(
     val text: String = "",
     val replyTo: String? = null,
@@ -16,8 +23,7 @@ internal data class Composer(
 
     fun submit(): Composer {
         if (requestId != null) return this
-        val bytes = ByteArray(32).also { random.nextBytes(it) }
-        return copy(requestId = bytes.joinToString("") { "%02x".format(it) })
+        return copy(requestId = newRequestId())
     }
 
     fun accept(submitted: Composer) = if (this == submitted) Composer() else this
@@ -28,6 +34,5 @@ internal data class Composer(
             else Composer(draft.text, draft.replyTo, draft.pendingRequest)
 
         const val MAX_BYTES = 8 * 1024
-        private val random = SecureRandom()
     }
 }

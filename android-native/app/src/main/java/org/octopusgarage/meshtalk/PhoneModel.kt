@@ -74,6 +74,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
 
     private val refreshes = Channel<MobileSession>(Channel.CONFLATED)
     private var session: MobileSession? = null
+    val groups = GroupController(viewModelScope, io, { session }) { refreshes.trySend(it) }
     private var generation = 0L
     private var screen = 0L
     private var deferredPage: Long? = null
@@ -81,7 +82,10 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     private var appearanceRevision = 0L
     private var wifi: WifiDiscovery? = null
     private var save: Job? = null
-    val favorites = FavoriteController(io, { session }) { refreshes.trySend(it) }
+    private val messageAccess = MessageAccess(io, { session }) { refreshes.trySend(it) }
+    val favorites = FavoriteController(messageAccess)
+    val forwarding = ForwardController(messageAccess)
+    val files = AttachmentController(app, viewModelScope, io, { session }, { ui.me }) { refreshes.trySend(it) }
     val reactions = ReactionReader(io) { account ->
         session?.takeIf { ui.peer?.accountId == account }
     }
@@ -164,6 +168,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
                         )
                     }
                     if (inbox.more) refreshes.trySend(owner)
+                    groups.refresh(owner)
                 } catch (error: Exception) {
                     if (owner === session && directory === ui.directory) {
                         ui = ui.copy(directory = directory.copy(loading = false))
@@ -263,6 +268,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
                 ui = PhoneState(lockGeneration = ticket, me = me)
                 profile.resumePicker()
                 security.resumeDestination()
+                files.resumePicker()
                 refreshes.trySend(owner)
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
@@ -337,6 +343,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
                         owner.connect(object : MobileChanges {
                             override fun changed() { refreshes.trySend(owner) }
                             override fun devicesChanged() { linking.devicesChanged(owner) }
+                            override fun filesChanged() { files.filesChanged(owner) }
                         }).also {
                             check(it.connected)
                             owner.rescan()
@@ -720,6 +727,8 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
         ++screen
         ++networkRevision
         val current = ui
+        val groupDraft = groups.reset()
+        files.close()
         profile.close()
         security.close()
         switching.reset()
@@ -734,6 +743,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
             val success = withContext(io) {
                 if (owner == null) return@withContext true
                 val saved = try {
+                    groupDraft?.persist(owner)
                     if (current.saveOnExit) current.peer?.let {
                         owner.saveDraft(it.accountId, current.composer.text, current.composer.replyTo)
                     }
@@ -757,6 +767,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        files.clear()
         profile.clear()
         security.clear()
         if (session != null || linking.joinView != null) lock()

@@ -63,6 +63,11 @@ Keep the isolated directory guarded through file creation and the entire write.
 The desktop `failed_media_staging_reclaims_only_its_own_partial_write`
 regression injects both open and partial write errors alongside a successful
 same-name staging operation.
+For a chunked upload, invalidate the stream on a rejected chunk or failed
+write. A caller must never be able to publish the accepted prefix by
+submitting the handle again. The mobile
+`file_admission_rejects_cancel_replacement_and_unknown_recipients`
+test exercises this boundary after a successful first chunk.
 
 Treat free-space admission as a snapshot. Check the volume that will own
 each write before accepting an offer and again at publication. Preserve the
@@ -3089,6 +3094,14 @@ repeat lookup after moving from a read miss to a write. Exercise the warmed
 cursor, a real removal and trigger rejection with
 `reaction_query_writes_stay_local_and_real_appends_wake_receivers` and
 `reaction_query_guard_rejects_cached_and_indirect_source_writes`.
+
+For a visible reaction page, key reuse to the retained conversation revision
+sampled before reading. A group control can advance the conversation while
+the bubble IDs and general UI watch both stay unchanged. In
+[`group_creation_invitation_and_account_messages_use_the_participant`](../crates/mesh-talk-mobile-ffi/src/tests/linking/groups.rs)
+require a changed revision after the remote count appears. Resolve an
+already admitted operation by its exact ID and payload during projection
+catch-up. Check current membership again for each new admission.
 
 A directed lookup must select its target before hydrating every cached peer or
 consulting unrelated group authority. Preserve live-roster precedence and the

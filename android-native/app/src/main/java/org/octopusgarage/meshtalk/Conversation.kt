@@ -12,6 +12,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
@@ -44,40 +45,31 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
     val actions = rememberCoroutineScope()
     var saving by remember(peer.accountId) { mutableStateOf(false) }
     var picking by remember(peer.accountId) { mutableStateOf<String?>(null) }
+    var forwarding by remember(ui.lockGeneration, peer.accountId) { mutableStateOf<String?>(null) }
+    var record by remember(ui.lockGeneration, peer.accountId) { mutableStateOf<String?>(null) }
     var erasing by remember(peer.accountId) { mutableStateOf<String?>(null) }
     var recalling by remember(peer.accountId) { mutableStateOf<String?>(null) }
     var notice by remember(peer.accountId) { mutableStateOf<Int?>(null) }
     val list = rememberLazyListState()
     val notes = peer.accountId == ui.me?.accountId
     val title = if (notes) stringResource(R.string.message_self) else peer.name
-    val placeholder = stringResource(R.string.message)
     val active = ui.network == NetworkState.Active
     val online = peer.nearby && active
     val page = ui.timeline
-    var clock by remember(page.window, page.sampledAt) { mutableLongStateOf(SystemClock.elapsedRealtime()) }
-    val visible = remember(page.window, page.sampledAt, clock) { page.visible(clock) }
+    val visible = visibleRows(page, phone::refreshTimeline)
     val messages = remember(visible) { visible.associateBy { it.id } }
     val targets = remember(visible) { visible.filterNot { it.unavailable }.map { it.id } }
     val reactions = rememberReactions(peer.accountId, targets, page.window?.historyRevision, phone.reactions)
-    val previous = ui.composer.replyTo
     val sending = ui.sending
     val canSend = !sending && !ui.loading && ui.pendingSend == null && ui.composer.valid
-    // A missed wake or slow reload must not extend a message's lifetime.
-    if (page.sampledAt != 0L) LaunchedEffect(page.window, page.sampledAt, clock) {
-        page.nextExpiry(clock)?.let {
-            delay((it - (SystemClock.elapsedRealtime() - clock)).coerceAtLeast(0))
-            clock = SystemClock.elapsedRealtime()
-            phone.refreshTimeline()
-        }
-    }
     LaunchedEffect(page.scrollRequest) {
         if (page.scrollRequest > 0 && visible.isNotEmpty()) {
             page.position(visible)?.let { list.scrollToItem(it) }
         }
     }
-    if (!ui.loading && !page.busy && !detail && !searching && picking == null &&
-        erasing == null && recalling == null && page.messages.any { it.unread }) {
-        VisibleReads(peer.accountId, page, list, phone)
+    if (!ui.loading && !page.busy && !detail && !searching && picking == null && forwarding == null &&
+        record == null && erasing == null && recalling == null && page.messages.any { it.unread }) {
+        VisibleReads(peer.accountId, page, list, phone::markVisible)
     }
 
     fun saveFavorite(write: suspend () -> Boolean) {
@@ -92,10 +84,16 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
         }
     }
     picking?.let { initial ->
-        FavoritePicker(initial, visible, close = { picking = null }) { ids ->
+        MessagePicker(initial, visible, close = { picking = null }) { ids ->
             picking = null
             saveFavorite { phone.favorites.saveSelection(peer.accountId, page.anchor, ids) }
         }
+    }
+    forwarding?.let { initial ->
+        ForwardPicker(initial, peer.accountId, visible, phone.forwarding) { forwarding = null }
+    }
+    record?.let { id ->
+        ForwardedViewer(peer.accountId, id, messages[id], phone.forwarding) { record = null }
     }
     (erasing ?: recalling)?.let { id ->
         val recall = recalling != null
@@ -121,7 +119,8 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
     Column(Modifier.fillMaxSize()) {
         Surface(color = colors.card) {
             if (searching) key(ui.lockGeneration, peer.accountId) {
-                ConversationSearch(phone, ui.loading || page.busy, ui.openingMatch) { searching = false }
+                ConversationSearch(ui.loading || page.busy, phone::findMessages, phone::jumpTo,
+                    ui.openingMatch, phone::consumedMatch) { searching = false }
             } else Row(Modifier.fillMaxWidth().padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = phone::back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back_chats)) }
                 Avatar(title, online, notes)
@@ -161,10 +160,12 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
             items(visible.asReversed(), key = { it.id }) { row ->
                 MessageBubble(row, row.replyTo?.let { messages[it] }, notes, page.focus == row.id,
                     phone::jumpTo, saving || page.busy, reactions.batch,
+                    openRecord = { record = row.id },
+                    openFile = { phone.files.open(peer.accountId, title, row) },
                     react = { emoji, remove -> phone.react(peer.accountId, row.id, emoji, remove) },
                     recall = { recalling = row.id }, favorite = {
                         saveFavorite { phone.favorites.save(peer.accountId, row.id) }
-                    }, pick = { picking = row.id }, erase = { erasing = row.id }) {
+                    }, pick = { picking = row.id }, forward = { forwarding = row.id }, erase = { erasing = row.id }) {
                     phone.edit(ui.composer.reply(row.id))
                 }
             }
@@ -190,62 +191,98 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
         ui.pendingSend?.let { pending ->
             key(pending.requestId) { SendReview(pending, sending, phone::resolveSend) }
         }
-        Surface(color = colors.composer_surface) {
-            Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                if (!active && !notes) Text(stringResource(R.string.offline_send),
-                    style = MaterialTheme.typography.bodySmall, color = colors.muted_foreground,
-                    modifier = Modifier.padding(bottom = 8.dp))
-                if (previous != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.replying_to, messages[previous]?.preview() ?: stringResource(R.string.earlier_reply)),
-                            Modifier.weight(1f).clickable(
-                                enabled = !page.busy, onClickLabel = stringResource(R.string.jump_to_message),
-                            ) { phone.jumpTo(previous) }, maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.primary)
-                        IconButton(onClick = { phone.edit(ui.composer.reply(null)) }) {
-                            Icon(Icons.Default.Close, stringResource(R.string.cancel_reply))
-                        }
-                    }
-                }
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Surface(Modifier.weight(1f), shape = RoundedCornerShape(22.dp), color = colors.muted) {
-                        BasicTextField(
-                            value = ui.composer.text, onValueChange = { phone.edit(ui.composer.edit(it)) },
-                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.foreground),
-                            enabled = ui.editable, maxLines = 5, cursorBrush = SolidColor(colors.primary),
-                            modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = placeholder }
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            decorationBox = { field ->
-                                Box {
-                                    if (ui.composer.text.isEmpty()) Text(placeholder, color = colors.muted_foreground)
-                                    field()
-                                }
-                            },
-                        )
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    FilledIconButton(onClick = phone::send, enabled = canSend, modifier = Modifier.size(48.dp)) {
-                        if (sending) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                        else Icon(Icons.AutoMirrored.Filled.Send, stringResource(R.string.send_message))
-                    }
-                }
-            }
-        }
+        ChatEditor(ui.composer, messages, ui.editable, !active && !notes, page.busy, sending, canSend,
+            phone::jumpTo, phone::edit, phone::send, attach = { phone.files.open(peer.accountId, title) })
     }
     if (detail) ContactDetails(peer, phone::editContact) { detail = false }
 }
 
 @Composable
+internal fun visibleRows(page: Timeline, reload: () -> Unit): List<Message> {
+    var clock by remember(page.window, page.sampledAt) { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    val visible = remember(page.window, page.sampledAt, clock) { page.visible(clock) }
+    // A missed wake or slow reload must not extend a message's lifetime.
+    if (page.sampledAt != 0L) LaunchedEffect(page.window, page.sampledAt, clock) {
+        page.nextExpiry(clock)?.let {
+            delay((it - (SystemClock.elapsedRealtime() - clock)).coerceAtLeast(0))
+            clock = SystemClock.elapsedRealtime()
+            reload()
+        }
+    }
+    return visible
+}
+
+@Composable
+internal fun ChatEditor(
+    composer: Composer, messages: Map<String, Message>, editable: Boolean, offline: Boolean,
+    paging: Boolean, sending: Boolean, canSend: Boolean, jump: (String) -> Unit,
+    edit: (Composer) -> Unit, send: () -> Unit, attach: (() -> Unit)?,
+) {
+    val colors = LocalMeshColors.current
+    val previous = composer.replyTo
+    val placeholder = stringResource(R.string.message)
+    Surface(color = colors.composer_surface) {
+        Column(Modifier.fillMaxWidth().padding(12.dp)) {
+            if (offline) Text(stringResource(R.string.offline_send),
+                style = MaterialTheme.typography.bodySmall, color = colors.muted_foreground,
+                modifier = Modifier.padding(bottom = 8.dp))
+            if (previous != null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.replying_to, messages[previous]?.preview() ?: stringResource(R.string.earlier_reply)),
+                        Modifier.weight(1f).clickable(
+                            enabled = !paging, onClickLabel = stringResource(R.string.jump_to_message),
+                        ) { jump(previous) }, maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.primary)
+                    IconButton(onClick = { edit(composer.reply(null)) }, enabled = editable) {
+                        Icon(Icons.Default.Close, stringResource(R.string.cancel_reply))
+                    }
+                }
+            }
+            Row(verticalAlignment = Alignment.Bottom) {
+                if (attach != null) IconButton(onClick = attach, enabled = editable && !paging && !sending) {
+                    Icon(Icons.Default.Add, stringResource(R.string.file_attach))
+                }
+                Surface(Modifier.weight(1f), shape = RoundedCornerShape(22.dp), color = colors.muted) {
+                    BasicTextField(
+                        value = composer.text, onValueChange = { edit(composer.edit(it)) },
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.foreground),
+                        enabled = editable, maxLines = 5, cursorBrush = SolidColor(colors.primary),
+                        modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = placeholder }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        decorationBox = { field ->
+                            Box {
+                                if (composer.text.isEmpty()) Text(placeholder, color = colors.muted_foreground)
+                                field()
+                            }
+                        },
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                FilledIconButton(onClick = send, enabled = canSend, modifier = Modifier.size(48.dp)) {
+                    if (sending) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    else Icon(Icons.AutoMirrored.Filled.Send, stringResource(R.string.send_message))
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun Message.preview() = when {
     recalled -> stringResource(R.string.message_recalled)
+    attachment != null -> stringResource(R.string.file_card, attachment!!.name)
+    forwardedCount > 0u -> stringResource(R.string.forward_record, forwardedCount.toInt())
     unavailable -> stringResource(R.string.message_unavailable)
     else -> text
 }
 
 @Composable
-private fun MessageBubble(
+internal fun MessageBubble(
     message: Message, parent: Message?, notes: Boolean, focused: Boolean,
-    jumpTo: (String) -> Unit, saving: Boolean, reactions: ReactionBatch, react: (String, Boolean) -> Unit,
-    recall: () -> Unit, favorite: () -> Unit, pick: () -> Unit, erase: () -> Unit, reply: () -> Unit,
+    jumpTo: (String) -> Unit, saving: Boolean, reactions: ReactionBatch = ReactionBatch(), react: ((String, Boolean) -> Unit)? = null,
+    openRecord: () -> Unit,
+    openFile: () -> Unit,
+    recall: (() -> Unit)? = null, favorite: (() -> Unit)? = null, pick: (() -> Unit)? = null,
+    forward: (() -> Unit)? = null, erase: (() -> Unit)? = null, group: Boolean = false, reply: (() -> Unit)?,
 ) {
     val colors = LocalMeshColors.current
     val width = LocalConfiguration.current.screenWidthDp.dp
@@ -257,13 +294,26 @@ private fun MessageBubble(
     Box(Modifier.fillMaxWidth(), contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
         Surface(
             modifier = Modifier.widthIn(max = width * 0.78f)
-                .clickable(enabled = !message.recalled, onClickLabel = stringResource(R.string.actions)) { showActions = true },
+                .clickable(enabled = !message.recalled &&
+                    (message.forwardedCount > 0u || message.attachment != null || !group || reply != null),
+                    onClickLabel = if (message.forwardedCount > 0u || message.attachment != null)
+                        message.preview() else stringResource(R.string.actions)) {
+                    when {
+                        message.attachment != null -> openFile()
+                        message.forwardedCount > 0u -> openRecord()
+                        else -> showActions = true
+                    }
+                },
             color = if (mine) colors.bubble_own else colors.card,
             contentColor = if (mine) colors.bubble_own_foreground else colors.foreground,
             border = if (focused) BorderStroke(2.dp, colors.primary) else null,
             shape = RoundedCornerShape(17.dp, 17.dp, if (mine) 4.dp else 17.dp, if (mine) 17.dp else 4.dp),
         ) {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 9.dp)) {
+                message.author?.let { author ->
+                    Text(author, color = colors.primary, style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = 4.dp))
+                }
                 message.replyTo?.takeUnless { message.recalled }?.let { id ->
                     Text(parent?.preview() ?: stringResource(R.string.earlier_message),
                         modifier = Modifier.clickable(onClickLabel = stringResource(R.string.jump_to_message)) { jumpTo(id) }
@@ -279,7 +329,7 @@ private fun MessageBubble(
                 }
                 Row(Modifier.align(Alignment.End).padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(time, color = colors.muted_foreground, fontSize = 12.sp)
-                    if (mine && !notes && !message.recalled) {
+                    if (mine && !notes && !group && !message.recalled) {
                         Spacer(Modifier.width(4.dp))
                         if (message.confirmed) Icon(Icons.Default.Check, status, Modifier.size(15.dp), tint = colors.primary)
                         else Text(stringResource(R.string.pending), fontSize = 12.sp, color = colors.muted_foreground)
@@ -288,7 +338,7 @@ private fun MessageBubble(
             }
         }
         DropdownMenu(expanded = showActions && !message.recalled, onDismissRequest = { showActions = false }) {
-            if (reactions.complete && !message.unavailable) {
+            if (react != null && reactions.complete && !message.unavailable) {
                 reactions.choices.chunked(4).forEach { choices ->
                     Row(Modifier.padding(horizontal = 8.dp)) {
                         choices.forEach { emoji ->
@@ -305,25 +355,29 @@ private fun MessageBubble(
                 }
                 HorizontalDivider()
             }
-            if (mine && !notes) Text(status, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            if (mine && !notes && !group) Text(status, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                 color = colors.muted_foreground, style = MaterialTheme.typography.bodySmall)
-            DropdownMenuItem(text = { Text(stringResource(R.string.reply)) }, onClick = {
+            if (reply != null) DropdownMenuItem(text = { Text(stringResource(R.string.reply)) }, onClick = {
                 showActions = false
                 reply()
             })
-            if (!message.unavailable) DropdownMenuItem(
+            if (favorite != null && !message.unavailable) DropdownMenuItem(
                 text = { Text(stringResource(R.string.favorite_add)) }, enabled = !saving,
                 onClick = { showActions = false; favorite() },
             )
-            if (!message.unavailable) DropdownMenuItem(
+            if (pick != null && !message.unavailable) DropdownMenuItem(
                 text = { Text(stringResource(R.string.favorite_many)) }, enabled = !saving,
                 onClick = { showActions = false; pick() },
             )
-            if (!message.unavailable) DropdownMenuItem(
+            if (forward != null && !message.unavailable) DropdownMenuItem(
+                text = { Text(stringResource(R.string.forward_messages)) }, enabled = !saving,
+                onClick = { showActions = false; forward() },
+            )
+            if (erase != null && !message.unavailable) DropdownMenuItem(
                 text = { Text(stringResource(R.string.erase_local), color = colors.destructive) },
                 enabled = !saving, onClick = { showActions = false; erase() },
             )
-            if (mine && !message.unavailable) DropdownMenuItem(
+            if (recall != null && mine && !message.unavailable) DropdownMenuItem(
                 text = { Text(stringResource(R.string.recall), color = colors.destructive) },
                 enabled = !saving, onClick = { showActions = false; recall() },
             )

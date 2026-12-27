@@ -6,13 +6,42 @@ import java.util.UUID
 import org.junit.Assert.*
 import org.junit.Test
 import uniffi.mesh_talk_mobile.AppearanceField
+import uniffi.mesh_talk_mobile.ForwardSelection
 import uniffi.mesh_talk_mobile.MobileEnrollment
 import uniffi.mesh_talk_mobile.MobileException
 import uniffi.mesh_talk_mobile.MobileSession
 import uniffi.mesh_talk_mobile.SyncOption
+import uniffi.mesh_talk_mobile.TemporaryRule
 import uniffi.mesh_talk_mobile.localProfiles
 
 class NativeProfileTest {
+    @Test fun attachmentBytesSurviveAnOfflineUploadAndVerifiedExport() {
+        val base = InstrumentationRegistry.getInstrumentation().targetContext.noBackupFilesDir
+        val root = Files.createTempDirectory(base.toPath(), "files-").toFile()
+        try {
+            MobileSession.open(root.absolutePath, UUID.randomUUID().toString(), "Files").use { phone ->
+                val own = phone.identity().accountId
+                val bytes = ByteArray(256 * 1024) { it.toByte() }
+                phone.beginFile(own, "sample.bin", false).use { upload ->
+                    upload.writeChunk(bytes)
+                    upload.writeChunk(byteArrayOf(9, 11))
+                    phone.submitFile(upload)
+                }
+                val card = phone.history(own, 1u).single()
+                assertEquals("sample.bin", card.attachment?.name)
+                assertTrue(phone.attachmentStatus(own, card.id).ready)
+                phone.exportFile(own, card.id).use { download ->
+                    assertArrayEquals(bytes, download.readChunk())
+                    assertArrayEquals(byteArrayOf(9, 11), download.readChunk())
+                    assertTrue(download.readChunk().isEmpty())
+                }
+                phone.lock()
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun offlineReplacementRetiresTheSessionAndRejectsTheOldBiometricBinding() {
         val base = InstrumentationRegistry.getInstrumentation().targetContext.noBackupFilesDir
         val root = Files.createTempDirectory(base.toPath(), "replace-").toFile()
@@ -51,6 +80,17 @@ class NativeProfileTest {
         try {
             val first = MobileSession.open(root.absolutePath, password, "Reader").use { phone ->
                 val own = phone.identity().accountId
+                assertTrue(phone.groups(null).items.isEmpty())
+                assertTrue(phone.groupCandidates(null).people.isEmpty())
+                assertThrows(MobileException.InvalidInput::class.java) {
+                    phone.beginTemporaryGroup("Trip", listOf("0".repeat(32)), TemporaryRule(90u, 60u, null)).close()
+                }
+                assertThrows(MobileException.Network::class.java) {
+                    phone.beginGroup("Trip", listOf("0".repeat(32))).close()
+                }
+                assertThrows(MobileException.InvalidInput::class.java) { phone.groupHistory(own, null) }
+                assertNotEquals(phone.groupOperationId(), phone.groupOperationId())
+                assertFalse(phone.identity().connected)
                 val original = phone.send(own, "Original", null, "a1".repeat(32))
                 repeat(42) { index ->
                     phone.send(own, "Note ${index / 2}", original, (index + 1).toString(16).padStart(64, '0'))
@@ -128,6 +168,22 @@ class NativeProfileTest {
                 val recalled = phone.messageWindow(own, accepted).messages.single { it.id == accepted }
                 assertTrue(recalled.unavailable && recalled.recalled && recalled.text.isEmpty())
                 assertTrue(phone.findMessages(own, "Queued").ids.isEmpty())
+                val operation = phone.forwardOperationId("1a".repeat(32))
+                val selected = ForwardSelection(operation, own, first, listOf(first), own, false)
+                assertEquals(1, phone.forwardText(selected).accepted.toInt())
+                assertEquals(1, phone.forwardText(selected).accepted.toInt())
+                assertEquals(2, phone.findMessages(own, "Original").ids.size)
+                assertThrows(MobileException.Unavailable::class.java) {
+                    phone.forwardText(selected.copy(anchor = accepted, messageIds = listOf(accepted)))
+                }
+                val lines = phone.history(own, 10u).filterNot { it.unavailable }.takeLast(2)
+                assertEquals(2, lines.size)
+                val merged = selected.copy(operationId = phone.forwardOperationId("1b".repeat(32)),
+                    anchor = null, messageIds = lines.map { it.id }.reversed(), merged = true)
+                assertEquals(1, phone.forwardText(merged).accepted.toInt())
+                val card = phone.history(own, 1u).single()
+                assertEquals(2, card.forwardedCount.toInt())
+                assertEquals(lines.map { it.text }, phone.forwardedRecord(own, card.id, 0u).lines.map { it.text })
                 assertEquals("Still writing", phone.draft(own).text)
                 assertFalse(phone.identity().connected)
                 phone.lock()
