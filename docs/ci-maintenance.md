@@ -546,12 +546,21 @@ The source is the [zbus 5.19.0 registry archive](https://static.crates.io/crates
 SHA-256 `5db4be7c075cb421e4b7ee645541604239bd243ba7c357511f4ff3a74b555907`.
 Compare its `src/`, README and MIT license with the vendored files. The
 normalized manifest omits upstream development targets and dependencies,
-disables publication and marks the local build with `+mesh.1`. Apart from
-comment spelling, the only source changes are under `src/message/`.
-Following [the upstream fix](https://github.com/z-galaxy/zbus/pull/2251),
+disables publication and marks the local build with `+mesh.1`. Review the
+message and Unix socket changes below. Other source edits fix comment spelling.
+
+Under `src/message/`, following [the upstream fix](https://github.com/z-galaxy/zbus/pull/2251),
 `field_code.rs` and `fields.rs` consume unknown fields without losing known
 ones. In 5.x, `header.rs` must also mask unsupported flag bits. Linux
 `dbus_tests::` checks both extensions and rejection of invalid known fields.
+
+In `src/connection/socket/unix.rs`, accept a [password database lookup](https://man7.org/linux/man-pages/man3/getpwuid.3.html)
+only when the call succeeds and identifies the caller's record. The
+[peer name helper](../vendor/zbus-5/src/connection/socket/unix/peer_name.rs)
+borrows a terminated name within the existing 16 KiB buffer. Omit optional
+group information on lookup failure and keep names out of diagnostics.
+The `dbus_tests::peer_name_` cases exercise the same helper with invalid
+records, boundary offsets, missing terminators and non-UTF-8 names.
 
 Cargo omits a registry checksum for a path patch. After `cargo deny check`,
 [the backport check](../scripts/ci/check-zbus-backport.py) verifies the

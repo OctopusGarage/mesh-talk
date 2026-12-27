@@ -3136,6 +3136,12 @@ recursive traversal, decode work, fanout or task creation; a file path crosses i
 allowed namespace; a convenient new IPC endpoint bypasses the existing admission
 or authorization owner.
 
+When a native lookup fills a caller-owned record and buffer, check the
+return status and record identity before using any output. Derive strings
+from bounded slices of the live buffer. Test an error with a non-null result,
+a different record, out-of-range offsets and an unterminated value, as in
+the [Linux peer credential tests](../src-tauri/src/dbus_tests.rs).
+
 Check a bounded reader's overflow sentinel before discarding ineligible rows.
 Filtering a truncated prefix cannot establish that the full result is valid.
 The [marketplace tests](../src-tauri/src/marketplace.rs) cover a discarded DNS

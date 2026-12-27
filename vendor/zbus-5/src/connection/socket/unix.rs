@@ -366,6 +366,9 @@ async fn get_unix_peer_creds(fd: &impl AsFd) -> std::io::Result<crate::fdo::Conn
         .await?
 }
 
+#[cfg(any(target_os = "android", target_os = "linux"))]
+mod peer_name;
+
 #[cfg(unix)]
 fn get_unix_peer_creds_blocking(fd: RawFd) -> std::io::Result<crate::fdo::ConnectionCredentials> {
     // TODO: get this BorrowedFd directly from get_unix_peer_creds(), but this requires a
@@ -397,23 +400,23 @@ fn get_unix_peer_creds_blocking(fd: RawFd) -> std::io::Result<crate::fdo::Connec
         let mut buf = vec![0u8; 16384];
         let mut result: *mut libc::passwd = std::ptr::null_mut();
 
-        unsafe {
+        // SAFETY: passwd and result are writable, and buf owns the advertised space.
+        let status = unsafe {
             libc::getpwuid_r(
                 uid,
                 &mut passwd,
                 buf.as_mut_ptr() as *mut libc::c_char,
                 buf.len(),
                 &mut result,
-            );
-        }
+            )
+        };
 
-        if !result.is_null() {
-            let username = unsafe { std::ffi::CStr::from_ptr((*result).pw_name) };
-
+        if let Some(username) = peer_name::from_lookup(status, &passwd, result, &buf) {
             // Get supplementary groups.
             let mut ngroups = 64i32;
             let mut groups = vec![0u32; ngroups as usize];
 
+            // SAFETY: username borrows buf for the call, and ngroups matches groups.
             unsafe {
                 if libc::getgrouplist(
                     username.as_ptr(),
@@ -429,7 +432,7 @@ fn get_unix_peer_creds_blocking(fd: RawFd) -> std::io::Result<crate::fdo::Connec
                         creds = creds.add_unix_group_id(group);
                     }
                 } else {
-                    debug!("Group lookup failed for user {:?}", username);
+                    debug!("Group lookup failed");
                 }
             }
         }

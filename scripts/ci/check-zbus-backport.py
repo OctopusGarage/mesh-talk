@@ -28,7 +28,7 @@ def check():
     for path in sorted(files, key=lambda f: f.relative_to(vendor).as_posix()):
         digest.update(path.relative_to(vendor).as_posix().encode() + b"\0")
         digest.update(hashlib.sha256(path.read_bytes()).digest())
-    if digest.hexdigest() != "5d220e8ee251d22490546a1e124b111ce37a55afeda9ee03d088b5f7d148c14f":
+    if digest.hexdigest() != "c4618748addb830d58713f9756fb1b5586fe1b18cc88ec0bcd1e47eec78b9cd7":
         sys.exit("Review changed zbus 5 sources against the registry archive and backport.")
 
     packages = tomllib.loads((root / "Cargo.lock").read_text(encoding="utf-8"))["package"]

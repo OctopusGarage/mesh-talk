@@ -1,5 +1,5 @@
-//! D-Bus header compatibility for the blocking Tauri plugins (RUSTSEC-2026-0724).
-//! Only serialize typed headers in memory. No connection to the desktop bus is needed.
+//! Linux D-Bus compatibility and peer credential checks for the blocking Tauri plugins.
+//! These fixtures do not contact the desktop bus or the system account database.
 use zbus5::{
     message::{Flags, Header},
     zvariant::{LE, ObjectPath, Value, serialized::Context, to_bytes},
@@ -47,4 +47,36 @@ fn known_header_fields_still_require_their_declared_types() {
     )
     .unwrap();
     assert!(wire.deserialize::<Header<'_>>().is_err());
+}
+
+// Exercise the private vendor helper without exposing a new zbus API.
+#[path = "../../vendor/zbus-5/src/connection/socket/unix/peer_name.rs"]
+mod peer_name;
+
+#[test]
+fn peer_name_requires_a_successful_lookup_of_the_supplied_record() {
+    // SAFETY: libc::passwd contains integer fields and nullable raw pointers.
+    let mut record: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut bytes = *b"x\xffuser\0tail";
+    record.pw_name = bytes[1..].as_mut_ptr().cast();
+    let found = peer_name::from_lookup(0, &record, &record, &bytes).unwrap();
+    assert_eq!(found.to_bytes(), b"\xffuser");
+    assert!(peer_name::from_lookup(libc::ERANGE, &record, &record, &bytes).is_none());
+    assert!(peer_name::from_lookup(0, &record, std::ptr::null(), &bytes).is_none());
+    let other = record;
+    assert!(peer_name::from_lookup(0, &record, &other, &bytes).is_none());
+}
+
+#[test]
+fn peer_name_must_be_terminated_inside_the_lookup_buffer() {
+    // SAFETY: all fields are integers or nullable raw pointers.
+    let mut record: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut bytes = *b"ab\0";
+    assert!(peer_name::from_lookup(0, &record, &record, &bytes).is_none());
+    record.pw_name = bytes[1..].as_mut_ptr().cast();
+    for invalid in [&bytes[2..], &bytes[..1], &bytes[..2]] {
+        assert!(peer_name::from_lookup(0, &record, &record, invalid).is_none());
+    }
+    record.pw_name = bytes[2..].as_mut_ptr().cast();
+    assert!(peer_name::from_lookup(0, &record, &record, &bytes).is_none());
 }
