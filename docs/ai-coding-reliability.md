@@ -2768,6 +2768,12 @@ the next event has resolvable parents and that the recipient sees each message
 once. The HTTP-only upgrade case in `scripts/e2e-pwa-enrollment.mjs` covers
 this boundary with the native office enabled.
 
+When a fixture forwards a buffered HTTP body with fetch, let the outgoing
+client set the authority and body length. Preserve the browser's origin and
+preflight headers. The [office proxy regression](../services/public-post-office/custody.test.mjs)
+checks the bytes received over loopback and rejection of an unrelated origin
+with the Worker runtime loaded.
+
 Treat positional bincode fields and enum discriminants as persisted identifiers,
 including nested records. A default on an inserted field cannot recover an
 untagged sequence. Freeze the previous writer's bytes independently of the new
@@ -3661,9 +3667,12 @@ requester. The [file fixture](../crates/mesh-talk-core/src/node/account_group/te
 checks the imported role independently of reverse File capability negotiation.
 A failed comparison can retire forward support after role import. Recheck it
 under the reverse hold and request one real pull if missing, within the same
-cold budget. Start requester Wake after the reverse Control page retires
-and before submitting the file. Keep both
-history workers live and retain simultaneous startup in ordinary roundtrips.
+cold budget. In the cache and retry race fixtures, start requester Wake
+after the reverse Control page retires and before submitting the file.
+Keep both history workers live. Retain simultaneous startup in
+`reference_file_and_fresh_sibling_retry_save_the_original_bytes_without_optional_history`.
+The signed public chunk and matching retry cases must reach their respective
+faults through a real initial File operation within the original deadline.
 The [reference-only legacy leave](../crates/mesh-talk-core/src/node/account_group/tests/legacy_leave_reference.rs)
 requires current support on both devices before admission. A signed role
 on the requester alone cannot prove the executor has negotiated the reverse
