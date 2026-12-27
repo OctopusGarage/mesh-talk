@@ -86,4 +86,13 @@
     <string name="device_no_siblings">Todavía no hay otros dispositivos vinculados.</string>
     <string name="device_hidden">Los dispositivos desconectados desde hace tiempo están ocultos. Siguen teniendo acceso a la cuenta.</string>
     <string name="device_actions">Detalles del dispositivo</string>
+    <string name="switch_device">Vincular este teléfono a otra cuenta</string>
+    <string name="switch_explanation">Conserva el ID del dispositivo y cambia la cuenta de este usuario local. Para mantener las dos cuentas separadas, elige Añadir cuenta al iniciar sesión.</string>
+    <string name="switch_current">ID de la cuenta actual</string>
+    <string name="switch_target">ID de la nueva cuenta</string>
+    <string name="switch_consequences">Se sustituirán los datos de acceso actuales. Se conservarán el ID del dispositivo y los ajustes de sincronización. Después, inicia sesión con la nueva cuenta.</string>
+    <string name="switch_confirm">He comprobado los dos ID de cuenta y quiero sustituir el acceso actual.</string>
+    <string name="switch_submit">Vincular y cerrar sesión</string>
+    <string name="switch_policy_conflict">Los ajustes de seguridad son incompatibles. Tu acceso original sigue intacto. Usa Añadir cuenta para mantenerlas separadas.</string>
+    <string name="switch_recovery">No se pudo confirmar el cambio. Comprueba la contraseña actual. Si se interrumpió el proceso, intenta acceder una vez con la cuenta anterior y luego con la nueva.</string>
 </resources>

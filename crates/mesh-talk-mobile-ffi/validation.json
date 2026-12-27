@@ -13,6 +13,10 @@
         "guide": "docs/architecture/android-client-design.md",
         "invariants": [
           {
+            "name": "Require both account IDs and a verified direct source before replacing a login. Recover only the committed device binding and retain local sync choices.",
+            "reference": "docs/architecture/android-client-design.md#change-the-account-of-one-local-user"
+          },
+          {
             "name": "Keep the Android locale list aligned with desktop and preserve format arguments across built-in screens.",
             "reference": "docs/architecture/android-client-design.md#shared-design-system"
           },

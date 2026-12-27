@@ -1,6 +1,7 @@
 //! Single-session host for the Android application. Kotlin serializes calls on
 //! a background dispatcher. Only the core owns encrypted history and delivery.
 #![cfg(feature = "participant")]
+mod adoption;
 mod chat;
 mod device_activity;
 mod devices;
@@ -8,6 +9,8 @@ mod enrollment;
 mod login;
 mod profile;
 mod profiles;
+mod rebinding;
+pub use rebinding::MobileAccountSwitch;
 #[cfg(test)]
 mod tests;
 

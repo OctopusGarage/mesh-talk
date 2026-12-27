@@ -86,4 +86,13 @@
     <string name="device_no_siblings">还没有关联其他设备。</string>
     <string name="device_hidden">已隐藏长时间离线的设备。这些设备仍保有账号权限。</string>
     <string name="device_actions">设备详情</string>
+    <string name="switch_device">将本机改绑到其他账号</string>
+    <string name="switch_explanation">保留设备 ID，更换当前本地用户绑定的账号。想分别使用两个账号，请在登录页选择“添加账号”。</string>
+    <string name="switch_current">当前账号 ID</string>
+    <string name="switch_target">目标账号 ID</string>
+    <string name="switch_consequences">这会替换当前登录信息，保留设备 ID 和同步设置。改绑后，请用目标账号重新登录。</string>
+    <string name="switch_confirm">我已核对两个账号 ID，确认替换当前登录信息。</string>
+    <string name="switch_submit">改绑并退出登录</string>
+    <string name="switch_policy_conflict">安全设置冲突，原登录信息已保留。请用“添加账号”分别登录。</string>
+    <string name="switch_recovery">未能确认改绑结果。请检查当前密码。若改绑中断，请先用原账号尝试登录一次，再用目标账号登录。</string>
 </resources>

@@ -19,6 +19,11 @@ class NativeProfileTest {
         try {
             val original = MobileSession.open(root.absolutePath, password, "Alice").use { phone ->
                 val me = phone.identity()
+                assertThrows(MobileException.Network::class.java) { phone.switchSources() }
+                assertThrows(MobileException.Network::class.java) {
+                    phone.prepareAccountSwitch("11".repeat(16), "22".repeat(16)).close()
+                }
+                assertEquals(me, phone.identity())
                 assertThrows(MobileException.InvalidInput::class.java) {
                     phone.renameDevice("界".repeat(43), true)
                 }

@@ -86,4 +86,13 @@
     <string name="device_no_siblings">他にリンク済みのデバイスはありません。</string>
     <string name="device_hidden">長期間オフラインのデバイスは非表示ですが、アカウントへのアクセス権は残っています。</string>
     <string name="device_actions">デバイスの詳細</string>
+    <string name="switch_device">この端末を別のアカウントにリンク</string>
+    <string name="switch_explanation">端末 ID を保ったまま、このローカルユーザーのアカウントを変更します。両方のアカウントを別々に使う場合は、ログイン画面で「アカウントを追加」を選択してください。</string>
+    <string name="switch_current">現在のアカウント ID</string>
+    <string name="switch_target">新しいアカウント ID</string>
+    <string name="switch_consequences">現在のログイン情報が置き換わります。端末 ID と同期設定は変わりません。リンク後、新しいアカウントでログインしてください。</string>
+    <string name="switch_confirm">両方のアカウント ID を確認し、ログイン情報の変更に同意します。</string>
+    <string name="switch_submit">リンクしてログアウト</string>
+    <string name="switch_policy_conflict">セキュリティ設定が競合しています。元のログイン情報は変更されていません。「アカウントを追加」で別々に使用してください。</string>
+    <string name="switch_recovery">変更を確認できませんでした。現在のパスワードをご確認ください。処理が中断した場合は、元のアカウントで一度ログインを試してから新しいアカウントでログインしてください。</string>
 </resources>

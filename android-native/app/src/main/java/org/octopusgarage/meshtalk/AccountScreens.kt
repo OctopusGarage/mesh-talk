@@ -62,14 +62,7 @@ internal fun JoinAccount(view: JoinView, linking: LinkingController, scan: () ->
         if (!view.joining && !view.scanning) {
             if (source == null) {
                 view.sources.forEach { candidate ->
-                    OutlinedCard(Modifier.fillMaxWidth().selectable(false, role = Role.Button,
-                        onClick = { selected = candidate })) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(candidate.displayName, style = MaterialTheme.typography.titleMedium)
-                            IdentityText(stringResource(R.string.account), candidate.accountId)
-                            IdentityText(stringResource(R.string.device), candidate.deviceId)
-                        }
-                    }
+                    LinkSourceCard(candidate) { selected = candidate }
                 }
                 OutlinedButton(onClick = scan, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.scan_again)) }
             } else {
@@ -77,18 +70,12 @@ internal fun JoinAccount(view: JoinView, linking: LinkingController, scan: () ->
                 IdentityText(stringResource(R.string.compare_account_id), source.accountId)
                 IdentityText(stringResource(R.string.source_device), source.deviceId)
                 Text(stringResource(R.string.join_warning))
-                OutlinedTextField(
-                    code, { code = it.filterNot { c -> c.isWhitespace() || c == '-' }.take(33) },
-                    label = { Text(stringResource(R.string.one_time_code)) }, supportingText = { Text(stringResource(R.string.code_hint)) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    visualTransformation = PasswordVisualTransformation(),
-                    singleLine = true, modifier = Modifier.fillMaxWidth(),
-                )
+                PairingCodeField(code) { code = it }
                 ChoiceRow(stringResource(R.string.sync_history), history, true) { history = it }
                 Button(onClick = {
                     linking.join(source, code, history)
                     code = ""
-                }, enabled = code.matches(Regex("[0-9a-fA-F]{32}")), modifier = Modifier.fillMaxWidth()) {
+                }, enabled = validPairingCode(code), modifier = Modifier.fillMaxWidth()) {
                     Text(stringResource(R.string.link_phone))
                 }
                 TextButton(onClick = { selected = null }) { Text(stringResource(R.string.choose_another_device)) }
@@ -99,7 +86,9 @@ internal fun JoinAccount(view: JoinView, linking: LinkingController, scan: () ->
 }
 
 @Composable
-internal fun LinkedDevices(ui: PhoneState, view: DevicesView, linking: LinkingController, nearby: () -> Unit) {
+internal fun LinkedDevices(ui: PhoneState, view: DevicesView, linking: LinkingController,
+    switching: AccountSwitchController, nearby: () -> Unit,
+) {
     val me = ui.me ?: return
     val loginName = me.loginName
     var alias by remember(loginName) { mutableStateOf(loginName.orEmpty()) }
@@ -162,5 +151,34 @@ internal fun LinkedDevices(ui: PhoneState, view: DevicesView, linking: LinkingCo
                 }
             }
         }
+        HorizontalDivider()
+        Text(stringResource(R.string.switch_explanation), style = MaterialTheme.typography.bodySmall)
+        OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = { switching.scan() },
+            enabled = view.editable && ui.network == NetworkState.Active && !me.invisible) {
+            Text(stringResource(R.string.switch_device))
+        }
     }
+}
+
+@Composable
+internal fun LinkSourceCard(candidate: LinkSource, choose: () -> Unit) {
+    OutlinedCard(Modifier.fillMaxWidth().selectable(false, role = Role.Button,
+        onClick = choose)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(candidate.displayName, style = MaterialTheme.typography.titleMedium)
+            IdentityText(stringResource(R.string.account), candidate.accountId)
+            IdentityText(stringResource(R.string.device), candidate.deviceId)
+        }
+    }
+}
+
+@Composable
+internal fun PairingCodeField(code: String, change: (String) -> Unit) {
+    OutlinedTextField(
+        code, { change(it.filterNot { c -> c.isWhitespace() || c == '-' }.take(33)) },
+        label = { Text(stringResource(R.string.one_time_code)) }, supportingText = { Text(stringResource(R.string.code_hint)) },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        visualTransformation = PasswordVisualTransformation(),
+        singleLine = true, modifier = Modifier.fillMaxWidth(),
+    )
 }

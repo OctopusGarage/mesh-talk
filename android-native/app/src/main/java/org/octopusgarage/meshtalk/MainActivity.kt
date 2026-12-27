@@ -89,6 +89,7 @@ class MainActivity : ComponentActivity() {
                             }
                             BackHandler(enabled = state.peer != null, onBack = phone::back)
                             val join = phone.linking.joinView
+                            val switching = phone.switching.view
                             val devices = phone.linking.devicesView
                             val identity = state.me
                             if (join != null) {
@@ -97,8 +98,10 @@ class MainActivity : ComponentActivity() {
                                 key(state.lockGeneration, state.entry?.form) {
                                     Welcome(state, phone::unlock, ::scanForDevices, phone::selectForm, phone::retryAccounts)
                                 }
+                            } else if (switching != null) {
+                                SwitchDevice(identity, switching, phone.switching)
                             } else if (devices != null) {
-                                LinkedDevices(state, devices, phone.linking, ::enableNearby)
+                                LinkedDevices(state, devices, phone.linking, phone.switching, ::enableNearby)
                             } else {
                                 val screens = rememberSaveableStateHolder()
                                 if (state.peer != null) Conversation(state, phone)

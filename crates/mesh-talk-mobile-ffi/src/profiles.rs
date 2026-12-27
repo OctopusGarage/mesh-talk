@@ -208,9 +208,19 @@ impl PhoneStore {
         name: Option<&str>,
         account: Option<&str>,
     ) -> Result<()> {
+        // An interrupted switch may have committed its account keystore
+        // without publishing its destination alias. Reserve the namespace
+        // until that user resumes. Other sign-ins remain available.
+        let first = self.root().join("profile");
+        if owner != Some(first.as_path()) && super::adoption::pending(&first)? {
+            return Err(MobileError::Busy);
+        }
         self.visit(|path, binding| {
             if Some(path.as_path()) == owner {
                 return Ok(());
+            }
+            if super::adoption::pending(&path)? {
+                return Err(MobileError::Busy);
             }
             let hint = binding?;
             if name.is_some_and(|n| n == hint.login_name || n == hint.storage_username)

@@ -174,13 +174,14 @@ and the current protocol across all release targets.
 ## Native Android client
 
 The [internal ARM64 APK](architecture/android-client-design.md#build-the-rust-library-into-the-apk)
-supports independent LAN chat, local user switching, native device linking
+supports independent LAN chat, local user switching, native device linking,
+[changing a device’s account](architecture/android-client-design.md#change-the-account-of-one-local-user)
 and [device sync controls](architecture/android-client-design.md#manage-linked-devices).
 The [Android design](architecture/android-client-design.md#product-boundary)
 targets desktop feature parity with native mobile interactions.
 
-1. **One account across native devices.** Extend the shared login and enrollment
-   path with account adoption. Qualify upgrades, linking in both directions,
+1. **One account across native devices.** Complete profile editing, account
+   security and preferences. Qualify upgrades, account replacement, linking in both directions,
    per-device progress, category-specific catch-up and Message Yourself.
    Prove [independent operation and catch-up](requirements/android-client-readiness.md#native-account-acceptance)
    before the first user-facing release.

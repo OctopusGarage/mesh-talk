@@ -2,7 +2,9 @@
 //! storage layout, cancellation and the atomic publication of a verified stage.
 use mesh_talk_core::{
     identity::{account_security::AccountSecurityPolicy, manager::IdentityManager},
-    node::{AccountAccessSnapshot, EnrolledDevice, Node, NodeError, SyncCategory},
+    node::{
+        AccountAccessSnapshot, DeviceSyncPolicy, EnrolledDevice, Node, NodeError, SyncCategory,
+    },
     storage::file_manager::FileManager,
 };
 use rand_core::{OsRng, RngCore};
@@ -77,6 +79,20 @@ impl AccountLogin {
 /// Called by a verified source or when first applying a signed login revision.
 /// Enrollment applies the joining device's independent history choice instead.
 pub fn enable_full_sync(node: &Node) -> Result<(), NodeError> {
+    apply_sync_choices(
+        node,
+        DeviceSyncPolicy {
+            history: true,
+            attachments: true,
+            profile: true,
+            appearance: true,
+            contacts: true,
+        },
+    )
+}
+
+/// Preserve the exact receiving device's consent during account adoption.
+pub fn apply_sync_choices(node: &Node, choices: DeviceSyncPolicy) -> Result<(), NodeError> {
     for category in [
         SyncCategory::History,
         SyncCategory::Attachments,
@@ -84,8 +100,9 @@ pub fn enable_full_sync(node: &Node) -> Result<(), NodeError> {
         SyncCategory::Appearance,
         SyncCategory::Contacts,
     ] {
-        if !node.device_sync_policy().enabled(category) {
-            node.set_device_sync_category(category, true)?;
+        let enabled = choices.enabled(category);
+        if node.device_sync_policy().enabled(category) != enabled {
+            node.set_device_sync_category(category, enabled)?;
         }
     }
     Ok(())

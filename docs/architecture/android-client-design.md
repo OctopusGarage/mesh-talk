@@ -10,8 +10,9 @@ other again, they reconcile the retained data selected for synchronization.
 supports multiple local users with one active session. Create an account or
 join one on another native device, then sign in offline. The phone can also
 issue a code, manage five sync categories, review each linked device and
-send text to Message Yourself. Switching an existing profile to another
-account and recovering a lost device remain outside this build.
+send text to Message Yourself. An existing local user can also
+[link this phone to another account](#change-the-account-of-one-local-user).
+Lost-device recovery remains outside this build.
 [Native account acceptance](../requirements/android-client-readiness.md#native-account-acceptance)
 is required for the first user-facing Android release.
 
@@ -171,8 +172,8 @@ and mobile adapters.
 
 1. Keep the desktop [enrollment transaction](../../src-tauri/src/device_enrollment.rs)
    and [sign-in admission](../../src-tauri/src/shared_account_login.rs) around the
-   shared operations. Extract [account adoption](../../src-tauri/src/linked_account.rs)
-   separately when Android supports switching an existing profile. Keep biometric
+   shared operations. Both hosts commit [account adoption](../../crates/mesh-talk-core/src/node/account_transition_adoption.rs)
+   in Core. Keep session retirement, biometric
    prompts, OS credential storage and window state in the respective hosts.
 2. Share device inventory, sync choices, progress, Message Yourself and
    conversation summaries. Use [Core account sync](../../crates/mesh-talk-core/src/node/account_sync.rs)
@@ -270,11 +271,38 @@ any required second factor. The sign-in screen keeps saved names private.
 previous sign-in method. Where a password-only profile remains, choose
 **Unlock original profile with password** to reopen it.
 
-On desktop, **Switch this device to another account** changes the account
-of the selected local user. Bringing that operation to Android requires
-confirmation of both the current and target IDs. Preserve the local storage
-owner, reject login-name collisions and keep old-account work out of the
-new session. Never silently merge identities.
+### Change the account of one local user
+
+Use **Linked devices → Link this phone to another account** to replace the
+login of the active local user. This is the mobile equivalent of desktop’s
+**Switch this device to another account**. To retain independent logins, use
+**Add account** on the sign-in screen instead.
+
+1. Enable Nearby and stay visible. Generate a code on the device whose account
+   you want to keep. Select that device, compare both account IDs and check
+   the authorizing device ID. Enter the current phone password and the code,
+   then confirm the replacement. Back cancels an uncommitted exchange.
+2. The [mobile adapter](../../crates/mesh-talk-mobile-ffi/src/rebinding.rs)
+   rechecks the session, direct route, password and selected identity. The
+   signed login must fit the local namespace and security policy. A duplicate
+   account, reserved name, older policy or conflicting equal-generation
+   policy leaves the original binding intact. A source code may already have
+   been redeemed by the time its signed login is checked.
+3. Keep the local user directory, device identity, storage password and all
+   five local sync selections. Close the old participant before reopening.
+   Require the target login and any second factor, even when both accounts
+   use the same login name. Keep drafts and pending sends with their owner.
+
+The [recovery record](../../crates/mesh-talk-mobile-ffi/src/adoption.rs) is
+one encrypted intent per profile containing the device, both account IDs,
+the target access revision and local choices. Publish it before changing
+the account keystore. While an intent exists, reserve the installation’s
+login namespace for recovery and let unaffected local users sign in.
+If interrupted, first try the login that last worked on this phone. The
+loaded keystore decides whether to keep the previous login or finish the
+verified replacement. The previous password cannot unlock the new account.
+Remove the intent only after the new login and choices are durable or the
+old keystore is confirmed unchanged. Reject any unrelated device or account.
 
 ### Manage linked devices
 

@@ -1718,57 +1718,13 @@ impl NodeRuntime {
         if access_required && peer.account_id.as_deref() != Some(linked.account_id.as_str()) {
             return Err(NodeError::Linking(super::LinkingError::InvalidResponse));
         }
-        let mut adopted = false;
-        authorize(&mut || {
-            let account = crate::identity::account::Account::from_secret_bytes_with_created_at(
-                linked.secret,
-                linked.created_at_ms,
-            )
-            .ok_or_else(|| NodeError::InvalidInput("invalid linked creation metadata".into()))?;
-            let device_dir = self
-                .account_path
-                .parent()
-                .ok_or_else(|| NodeError::Channel("account path has no parent".into()))?;
-            let mut devices = super::account_devices::AccountDevices::open(
-                &super::account_devices::file_path(device_dir, &linked.account_id),
-                &self.password,
-                &linked.account_id,
-            )
-            .map_err(NodeError::Log)?;
-            for public in [self.node.identity.public(), peer.public.clone()] {
-                devices
-                    .insert(super::account_devices::AccountDevice {
-                        certificate: account.certify(&public.ed25519_pub),
-                        public,
-                    })
-                    .map_err(NodeError::Log)?;
-            }
-            self.node.prepare_account_transition(&account)?;
-            self.node.persist_account_adoption(
-                &account.public(),
-                || {
-                    crate::identity::account_keystore::save(
-                        &self.account_path,
-                        &self.password,
-                        &account,
-                    )
-                    .map_err(|e| NodeError::Channel(format!("persist linked account: {e}")))
-                },
-                || {
-                    crate::identity::account_keystore::load(&self.account_path, &self.password)
-                        .map(|account| account.public())
-                        .map_err(|e| NodeError::Channel(e.to_string()))
-                },
-            )?;
-            adopted = true;
-            Ok(())
-        })?;
-        if !adopted {
-            return Err(NodeError::Authorization(
-                "account adoption was not authorized".into(),
-            ));
-        }
-        Ok(linked.account_id)
+        self.node.adopt_linked_account_if(
+            linked,
+            &peer.public,
+            &self.account_path,
+            &self.password,
+            authorize,
+        )
     }
 
     /// Create a legacy device-only channel; returns its conversation id.

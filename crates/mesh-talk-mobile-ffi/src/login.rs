@@ -4,7 +4,8 @@ use super::{MobileError, Result, profile::State};
 use mesh_talk_app::{AccountLogin, enable_full_sync, prepare_account_login, storage_password};
 use mesh_talk_core::{
     identity::{
-        account_login::ResolvedAccountLogin, keystore, manager::IdentityManager, user::User,
+        account_login::ResolvedAccountLogin, account_security::AccountSecurityPolicy, keystore,
+        manager::IdentityManager, user::User,
     },
     node::Node,
     storage::file_manager::FileManager,
@@ -21,7 +22,7 @@ pub(super) struct LocalLogin {
     owner: String,
     identity_password: Zeroizing<String>,
     pub alias: String,
-    revision: u64,
+    pub(super) revision: u64,
 }
 
 fn invalid<T>(_: T) -> MobileError {
@@ -62,6 +63,81 @@ fn resolve(root: &Path, alias: &str, password: &str) -> Result<ResolvedAccountLo
 }
 
 impl LocalLogin {
+    pub(super) fn verify_password(&self, root: &Path, password: &str, storage: &str) -> Result<()> {
+        let verified = resolve(root, &self.alias, password)?;
+        if verified.user.username != self.owner || verified.node_storage_password != storage {
+            return Err(MobileError::Profile);
+        }
+        Ok(())
+    }
+
+    pub(super) fn adopt(
+        &self,
+        auth: &IdentityManager,
+        storage: &str,
+        previous: &str,
+        target: &str,
+        value: &AccountLogin,
+    ) -> Result<()> {
+        auth.install_account_login_for_adoption_if(
+            &self.owner,
+            &self.identity_password,
+            storage,
+            target,
+            &value.login_name,
+            &value.password,
+            previous,
+            |commit| commit(),
+        )
+        .map_err(invalid)
+    }
+
+    /// Preserve local replay and throttle state. Reject older policy or a
+    /// conflicting key at the same generation before committing a new binding.
+    pub(super) fn check_security(
+        &self,
+        root: &Path,
+        incoming: Option<&AccountSecurityPolicy>,
+    ) -> Result<Option<u64>> {
+        let local = manager(root)
+            .export_account_security(&self.owner, &self.identity_password)
+            .map_err(invalid)?
+            .into_policy();
+        let Some(policy) = incoming else {
+            return if local.generation == 0 {
+                Ok(None)
+            } else {
+                Err(MobileError::Conflict)
+            };
+        };
+        if local.generation > policy.generation {
+            return Err(MobileError::Conflict);
+        }
+        if local.generation == policy.generation {
+            if serde_json::to_vec(&local).map_err(invalid)?
+                != serde_json::to_vec(policy).map_err(invalid)?
+            {
+                return Err(MobileError::Conflict);
+            }
+            return Ok(None);
+        }
+        Ok(Some(local.generation))
+    }
+
+    pub(super) fn apply_security(&self, root: &Path, policy: AccountSecurityPolicy) -> Result<()> {
+        if let Some(generation) = self.check_security(root, Some(&policy))? {
+            manager(root)
+                .import_account_security(
+                    &self.owner,
+                    &self.identity_password,
+                    generation,
+                    policy.into_state(),
+                )
+                .map_err(invalid)?;
+        }
+        Ok(())
+    }
+
     pub fn authenticate(
         root: &Path,
         alias: &str,
@@ -193,26 +269,7 @@ impl State {
         let root = self.profile.directory.join("login");
         let manager = manager(&root);
         if let Some(policy) = value.security.take() {
-            let current = manager
-                .export_account_security(&login.owner, &login.identity_password)
-                .map_err(invalid)?
-                .into_policy();
-            if current.generation == policy.generation {
-                if serde_json::to_vec(&current).map_err(invalid)?
-                    != serde_json::to_vec(&policy).map_err(invalid)?
-                {
-                    return Err(MobileError::Profile);
-                }
-            } else {
-                manager
-                    .import_account_security(
-                        &login.owner,
-                        &login.identity_password,
-                        current.generation,
-                        policy.into_state(),
-                    )
-                    .map_err(invalid)?;
-            }
+            login.apply_security(&root, policy).map_err(invalid)?;
         }
         manager
             .install_account_login(
@@ -244,12 +301,10 @@ impl State {
         let dir = &self.profile.directory;
         let root = dir.join("login");
         if let Some(login) = &self.login {
-            let verified = resolve(&root, alias, password)?;
-            if verified.user.username != login.owner
-                || verified.node_storage_password != *self.password
-            {
+            if login.alias != alias {
                 return Err(MobileError::Profile);
             }
+            login.verify_password(&root, password, &self.password)?;
         } else {
             keystore::load(&dir.join("identity.keystore"), password).map_err(invalid)?;
             self.profile

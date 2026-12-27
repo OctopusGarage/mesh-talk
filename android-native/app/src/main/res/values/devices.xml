@@ -86,4 +86,13 @@
     <string name="device_no_siblings">No other devices linked yet.</string>
     <string name="device_hidden">Older offline devices are hidden. They still have account access.</string>
     <string name="device_actions">Device details</string>
+    <string name="switch_device">Link this phone to another account</string>
+    <string name="switch_explanation">Keep the same device ID and change the account of this local user. To keep both accounts separate, choose Add account at sign-in.</string>
+    <string name="switch_current">Current account ID</string>
+    <string name="switch_target">New account ID</string>
+    <string name="switch_consequences">This replaces your current login. Your device ID and sync choices stay the same. After linking, sign in with the new account.</string>
+    <string name="switch_confirm">I checked both account IDs and want to replace this login.</string>
+    <string name="switch_submit">Link and sign out</string>
+    <string name="switch_policy_conflict">Security settings conflict. Your original login is unchanged. Use Add account to keep the two accounts separate.</string>
+    <string name="switch_recovery">Couldn’t confirm the change. Check your current password. If linking was interrupted, try your previous login once, then sign in with the new account.</string>
 </resources>

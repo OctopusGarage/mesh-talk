@@ -97,7 +97,12 @@ impl State {
             return Err(MobileError::InvalidInput);
         }
         let Some(name) = new_name else {
-            return Self::resume(PhoneStore::legacy(&root)?, password, None);
+            let state = Self::resume(PhoneStore::legacy(&root)?, password, None)?;
+            // A recovered adoption can publish a new login, never a new session.
+            if state.login.is_some() {
+                return Err(MobileError::Profile);
+            }
+            return Ok(state);
         };
         let name = User::validate_display_name(&name).ok_or(MobileError::InvalidInput)?;
         if alias.as_ref().is_some_and(|a| !User::validate_username(a)) {
@@ -141,7 +146,10 @@ impl State {
         let dir = &selected.directory;
         let roster = Arc::new(Mutex::new(Roster::default()));
         let node = open_store(dir, &password, roster.clone(), false)?;
-        if login.is_none() && node.account_access_snapshot().is_some() {
+        if login.is_none()
+            && node.account_access_snapshot().is_some()
+            && !super::adoption::pending(dir)?
+        {
             return Err(MobileError::Profile);
         }
         let names = NameDirectory::open(&dir.join("names.log"), &password).map_err(profile)?;
@@ -166,7 +174,7 @@ impl State {
             node.set_optional_feature(feature, false);
         }
         let cursor = node.reception_resume(UI).map_err(profile)?;
-        Ok(Self {
+        let mut state = Self {
             profile: selected,
             password,
             login,
@@ -180,7 +188,12 @@ impl State {
             roster,
             activity: None,
             flush_slots: Arc::new(tokio::sync::Semaphore::new(2)),
-        })
+        };
+        state.recover_switch()?;
+        if state.login.is_none() && state.node.account_access_snapshot().is_some() {
+            return Err(MobileError::Profile);
+        }
+        Ok(state)
     }
 
     pub fn identity(&self) -> PhoneIdentity {
@@ -311,14 +324,26 @@ impl State {
     }
 
     pub fn stop(
+        self,
+        runtime: &Runtime,
+    ) -> Result<(LocalProfile, Zeroizing<String>, Option<LocalLogin>)> {
+        self.retire(runtime, true)
+    }
+
+    pub(super) fn retire(
         mut self,
         runtime: &Runtime,
+        reconcile: bool,
     ) -> Result<(LocalProfile, Zeroizing<String>, Option<LocalLogin>)> {
         self.node.stop_linking();
         if let Some(participant) = self.lan.take() {
             runtime.block_on(participant.stop());
         }
-        let applied = self.apply_login();
+        let applied = if reconcile {
+            self.apply_login()
+        } else {
+            Ok(false)
+        };
         if let Some(mut activity) = self.activity.take() {
             activity.flush();
         }

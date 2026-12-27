@@ -86,4 +86,13 @@
     <string name="device_no_siblings">未連結其他裝置。</string>
     <string name="device_hidden">長時間離線嘅裝置已經隱藏。呢啲裝置仍然有帳戶存取權。</string>
     <string name="device_actions">裝置詳情</string>
+    <string name="switch_device">將呢部手機改綁去另一個帳戶</string>
+    <string name="switch_explanation">保留裝置 ID，更改目前本機用戶綁定嘅帳戶。想分開用兩個帳戶，請喺登入頁揀「新增帳戶」。</string>
+    <string name="switch_current">而家嘅帳戶 ID</string>
+    <string name="switch_target">新帳戶 ID</string>
+    <string name="switch_consequences">改綁會取代而家嘅登入資料，保留裝置 ID 同同步設定。完成後請用新帳戶重新登入。</string>
+    <string name="switch_confirm">我已經核對兩個帳戶 ID，確認取代而家嘅登入資料。</string>
+    <string name="switch_submit">改綁並登出</string>
+    <string name="switch_policy_conflict">安全設定有衝突，已保留原本嘅登入資料。請用「新增帳戶」分開登入。</string>
+    <string name="switch_recovery">未能確認改綁結果。請檢查而家嘅密碼。如果中途斷咗，請先用原帳戶試登入一次，再用新帳戶登入。</string>
 </resources>

@@ -12,7 +12,8 @@ applies only to the paired PWA. All Android release gates remain open.
 
 - Run `cargo test --locked -p mesh-talk-app -p mesh-talk-mobile-ffi --lib`
   for native enrollment, code reuse, cancellation, credential rotation,
-  second-factor recovery, profile migration, user switching, five sync choices,
+  second-factor recovery, profile migration, user switching, interrupted
+  account adoption, alias collisions, device continuity, five sync choices,
   device activity, offline sign-in, private notes and draft conflicts.
   Run the desktop `device_enrollment::tests::` and
   `shared_account_login::tests::` filters against the shared workflow.
@@ -20,7 +21,8 @@ applies only to the paired PWA. All Android release gates remain open.
   the physical-interface filter only for its two local participants. It
   exercises encrypted TCP delivery independently of multicast and Wi-Fi.
 - Run `./android-native/gradlew -p android-native :app:testDebugUnitTest` for
-  login form transitions, UTF-8 limits, retries, edits, changing reply targets
+  login form transitions, account and authorizing device confirmation, UTF-8
+  limits, retries, edits, changing reply targets
   and translations. Match the desktop locale list and all format arguments.
   Switch the app language on a phone. Check wrapping at large font sizes,
   spoken labels and messages containing user-provided names. Use
@@ -103,7 +105,8 @@ test identities. Run both native hosts against the same account rules.
 | Cancel, lock or kill the joining app during enrollment. Interrupt immediately before and after profile publication. | An abandoned attempt cannot publish into a later session. Reopen either a complete verified profile or the original state. Never create a second account on retry. |
 | Link with history off and a second factor enabled. Change the shared credentials on the source and let access sync complete. | Enforce the current credentials and policy on both hosts. Old credentials fail after adoption. History stays off. Saved-login consent and storage keys remain local. |
 | Change each [sync category](../architecture/android-client-design.md#what-follows-the-account) independently. Reconnect after a change during a page read. | Respect both devices' selections. Keep explicit opt-outs after restart. Resume missed eligible pages without overwriting profile, remarks or theme with blank defaults. |
-| Switch local users with an open chat and a pending invite. Separately, switch a device to another account and test a local login-name collision. | Clear stale UI, callbacks and notifications. Require confirmation of the target account. A collision preserves both users and their data. |
+| Switch local users with an open chat and a pending invite. Separately, [change the account of one local user](../architecture/android-client-design.md#change-the-account-of-one-local-user). Try a duplicate name, a duplicate account and an incompatible security policy. | Clear stale UI, callbacks and notifications. Confirm both account IDs and the source device. A conflict preserves both users and their data. Success retains the same local user, device ID and five choices. |
+| Interrupt a device account change on each side of the keystore write. Repeat with a password-only profile and a target requiring a second factor. | Recover the binding selected by the durable keystore. Require the new credentials and factor after replacement. No old-account draft or send can enter the new session. |
 | Edit one draft concurrently. Send on the phone and edit on the desktop before acceptance. | Preserve both edits or report a conflict. Never clear a later revision or let the sibling submit an imported draft automatically. |
 | Interrupt a send, restart both devices and retry inside and outside the request retention window. Read the reply on the other device. | Resolve the original request or require review if an expired request remains unresolved. Synchronize private read state separately from recipient confirmation. |
 | Upgrade a populated single-profile APK with the same signer and package ID. Interrupt migration, then reopen and retry. | Preserve the account and device IDs, nickname, history, drafts and pending work. A missing login name requires an explicit choice. No automatic linking or data reset. |

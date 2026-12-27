@@ -1,3 +1,5 @@
+mod adopting;
+
 use super::*;
 use mesh_talk_core::node::EnrollmentSource;
 use std::net::Ipv4Addr;

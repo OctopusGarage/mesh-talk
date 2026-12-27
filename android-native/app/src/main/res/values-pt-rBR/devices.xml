@@ -86,4 +86,13 @@
     <string name="device_no_siblings">Ainda não há outros dispositivos vinculados.</string>
     <string name="device_hidden">Dispositivos offline há muito tempo ficam ocultos. Eles continuam com acesso à conta.</string>
     <string name="device_actions">Detalhes do dispositivo</string>
+    <string name="switch_device">Vincular este celular a outra conta</string>
+    <string name="switch_explanation">Mantenha o ID do dispositivo e mude a conta deste usuário local. Para manter as duas contas separadas, escolha Adicionar conta na tela de login.</string>
+    <string name="switch_current">ID da conta atual</string>
+    <string name="switch_target">ID da nova conta</string>
+    <string name="switch_consequences">Os dados de login atuais serão substituídos. O ID do dispositivo e as opções de sincronização serão mantidos. Depois, entre com a nova conta.</string>
+    <string name="switch_confirm">Conferi os dois IDs de conta e quero substituir o login atual.</string>
+    <string name="switch_submit">Vincular e sair</string>
+    <string name="switch_policy_conflict">As configurações de segurança são incompatíveis. Seu login original foi mantido. Use Adicionar conta para manter as contas separadas.</string>
+    <string name="switch_recovery">Não foi possível confirmar a mudança. Confira a senha atual. Se houve uma interrupção, tente entrar uma vez com a conta anterior e depois com a nova.</string>
 </resources>

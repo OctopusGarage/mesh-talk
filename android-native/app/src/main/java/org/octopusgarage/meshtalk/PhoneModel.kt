@@ -54,6 +54,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     private var networkRevision = 0L
     private var wifi: WifiDiscovery? = null
     private var save: Job? = null
+    val switching = AccountSwitchController(viewModelScope, io, { session }, { ui.me?.accountId }, ::finishSession)
     val linking = LinkingController(app, viewModelScope, io, { session }, { refreshes.trySend(it) }) { alias ->
         val ticket = ++generation
         ui = PhoneState(lockGeneration = ticket)
@@ -68,7 +69,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
             val profile = signedOut(0)
             if (generation == 0L) ui = profile
             for (owner in refreshes) {
-                if (session !== owner) continue
+                if (session !== owner || switching.busy) continue
                 val selection = screen
                 val revision = networkRevision
                 val peer = ui.peer
@@ -77,9 +78,12 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
                     val (inbox, rows, identity) = withContext(io) {
                         Triple(owner.inbox(), peer?.let { owner.history(it.accountId, limit.toUInt()) }, owner.identity())
                     }
-                    if (session !== owner || revision != networkRevision) continue
+                    if (session !== owner || revision != networkRevision || switching.busy) continue
                     ui = ui.copy(people = inbox.people, me = identity)
                     if (linking.devicesView != null) linking.devicesChanged(owner)
+                    if (switching.view?.sources?.isEmpty() == true && inbox.people.any { it.nearby }) {
+                        switching.scan()
+                    }
                     if (selection == screen && peer != null && rows != null) {
                         ui = ui.copy(
                             messages = rows,
@@ -219,6 +223,8 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun networkChanged(owner: MobileSession, ready: Boolean) {
+        if (switching.busy) return lock()
+        switching.reset()
         val revision = ++networkRevision
         if (ready) {
             try { wifi?.acquire() } catch (_: RuntimeException) {
@@ -257,6 +263,8 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
 
     fun stopDiscovery(next: NetworkState = NetworkState.Off) {
         val owner = session ?: return
+        if (switching.busy) return lock()
+        switching.reset()
         val revision = ++networkRevision
         wifi?.close()
         wifi = null
@@ -365,12 +373,15 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
 
     fun dismissProblem() { ui = ui.copy(problem = null) }
 
-    fun lock() {
+    fun lock() = finishSession(null, null)
+
+    private fun finishSession(alias: String?, reason: Int?) {
         if (ui.entry == null && session == null) return
         val ticket = ++generation
         ++screen
         ++networkRevision
         val current = ui
+        switching.reset()
         linking.reset()
         val owner = session
         session = null
@@ -393,7 +404,8 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
             // profile on the same queue before offering to create another one.
             val profile = signedOut(ticket)
             if (ticket == generation) ui = profile.copy(
-                problem = if (success) null else R.string.error_finish,
+                suggestedLogin = alias,
+                problem = if (success) reason else R.string.error_finish,
             )
         }
     }

@@ -27,6 +27,10 @@ keys and introduces the login envelope on explicit authorization.
 [Switching local users](architecture/android-client-design.md#switch-local-users-on-android)
 retires the active session before the next sign-in. Keep the first phone profile
 in place and give each additional user a separate private directory.
+[Changing one user’s account](architecture/android-client-design.md#change-the-account-of-one-local-user)
+requires confirmation of both account IDs. Reuse the Core adoption transaction,
+retain the device and local sync choices, and require fresh sign-in. Recover
+from the account keystore and a device-bound intent before admitting a session.
 Store the [five sync choices and device label](architecture/android-client-design.md#manage-linked-devices)
 in Core. Only fresh presence makes a linked device online. Keep local
 last-seen times and sync progress independent of account authority.
