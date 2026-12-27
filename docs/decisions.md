@@ -889,6 +889,12 @@ export can still lack recipient completion. Recover the signed chunks in
 that case. Keep the existing local completion rules for media without a
 recipient binding.
 
+When a managed copy is present and the same peer repeatedly supplies no
+missing chunks, pace background repair per file and source. Keep consent,
+durable demand and verification with the receiver. Unrelated notifications
+must neither redial a parked source nor extend its wait. See the
+[receive schedule](architecture/scheduled-work.md).
+
 A saved media copy and its verified original-author completion can end local
 recovery without retaining another ciphertext copy. Recheck the current offer
 and managed copy on replay and preserve explicit dependency repair. Keep the

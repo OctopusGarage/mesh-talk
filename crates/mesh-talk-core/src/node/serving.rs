@@ -39,6 +39,35 @@ struct ChunkRound {
 pub(super) const DOWNLOAD_SLOTS: usize = 2;
 const DOWNLOAD_BULK_RESUME_GRACE: Duration = Duration::from_secs(3);
 
+// Only background repairs for an already exportable copy may wait. The
+// bounded schedule holds no consent, completion, payload or durable cursor.
+type RepairKey = (ConversationId, [u8; 32]);
+pub(super) type CachedMediaRetries = super::delivery_retry::RetrySchedule<RepairKey, RepairSource>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct RepairEpoch {
+    demand: u64,
+    network: u64,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct RepairSource {
+    epoch: RepairEpoch,
+    revision: i64,
+    retained: u32,
+    exchange_key: [u8; 32],
+    account: Option<String>,
+    endpoints: crate::discovery::roster::SchedulingEndpoints,
+    available: bool,
+    recovered: Option<std::time::Instant>,
+}
+
+struct RepairAttempt {
+    key: RepairKey,
+    source: RepairSource,
+    delay: Duration,
+}
+
 struct DownloadJob {
     work: super::filebook::FileDownload,
     manifest: Result<Option<crate::file::AnyManifest>, LogError>,
@@ -2175,6 +2204,11 @@ impl Node {
         // Subscribe before observing the durable queue. Progress-only
         // notifications are separate from this attachment demand signal.
         let mut changes = self.file_download_demand.subscribe();
+        // A notification racing this pass must invalidate even a late result.
+        let epoch = runtime.map(|_| RepairEpoch {
+            demand: *changes.borrow(),
+            network: *self.network_changes.borrow(),
+        });
         let generation = self
             .attachment_consent
             .lock()
@@ -2234,7 +2268,13 @@ impl Node {
                         let mut worker = tokio::task::JoinSet::new();
                         worker.spawn(permit.track(async move {
                             Abortable::new(
-                                runtime.run_download_job(&book, job, cursor, inventory_limit),
+                                runtime.run_download_job(
+                                    &book,
+                                    job,
+                                    cursor,
+                                    inventory_limit,
+                                    epoch,
+                                ),
                                 registration,
                             )
                             .await
@@ -2246,7 +2286,8 @@ impl Node {
                             }
                         }
                     } else {
-                        let attempt = self.run_download_job(book, job, cursor, inventory_limit);
+                        let attempt =
+                            self.run_download_job(book, job, cursor, inventory_limit, None);
                         Abortable::new(attempt, registration).await
                     };
                     (file, outcome)
@@ -2351,6 +2392,7 @@ impl Node {
         job: DownloadJob,
         cursor: usize,
         inventory_limit: usize,
+        epoch: Option<RepairEpoch>,
     ) -> Result<(), NodeError> {
         if job.wait_for_previous_receive {
             self.raw_receive_claims
@@ -2374,8 +2416,14 @@ impl Node {
                 self.pull_native_attachment(&manifest, cursor).await?
             }
             manifest => {
+                let repair = epoch.filter(|_| {
+                    manifest.as_ref().is_some_and(|m| {
+                        m.size() <= crate::postoffice::LARGE_ATTACHMENT_BYTES
+                            && super::media_store::manifest_is_media(m)
+                    })
+                });
                 self.pull_encrypted_attachment(
-                    work.file,
+                    work,
                     cursor,
                     inventory_limit,
                     manifest.is_some_and(|m| m.size() > crate::postoffice::LARGE_ATTACHMENT_BYTES),
@@ -2384,6 +2432,7 @@ impl Node {
                     } else {
                         super::session_pool::AuthenticationAdmission::Backpressure
                     },
+                    repair,
                 )
                 .await?
             }
@@ -2436,29 +2485,80 @@ impl Node {
         &self,
         file: ConversationId,
     ) -> Result<Option<FileProgress>, NodeError> {
+        Ok(self.encrypted_receive_state(file)?.0)
+    }
+
+    fn encrypted_receive_state(
+        &self,
+        file: ConversationId,
+    ) -> Result<(Option<FileProgress>, bool), NodeError> {
         let Some(manifest) = self.active_attachment_manifest(file)? else {
-            return Ok(None);
+            return Ok((None, false));
         };
         let mut progress = self.retained_attachment_progress(&manifest)?;
-        if progress.done < progress.total
+        let cached = progress.done < progress.total
             && manifest.transfer_mode().is_encrypted()
-            && self.media.path_for(file, manifest.name()).is_file()
-            && self.has_verified_file_completion(file)
-        {
+            && self.media.path_for(file, manifest.name()).is_file();
+        if cached && self.has_verified_file_completion(file) {
             progress.done = progress.total;
         }
-        Ok(Some(progress))
+        Ok((Some(progress), cached))
+    }
+
+    fn select_cached_media_repairs(
+        &self,
+        work: super::filebook::FileDownload,
+        epoch: RepairEpoch,
+        retained: u32,
+        candidates: &mut Vec<PeerRecord>,
+        now: std::time::Instant,
+    ) -> Vec<RepairAttempt> {
+        let mut attempts = Vec::with_capacity(candidates.len());
+        // The usual source selector has already rotated and capped this page
+        // at three peers. Snapshot recovery before taking the schedule lock.
+        candidates.retain(|peer| {
+            let key = (work.file, peer.public.ed25519_pub);
+            let source = RepairSource {
+                epoch,
+                revision: work.revision,
+                retained,
+                exchange_key: peer.public.x25519_pub,
+                account: peer.account_id.clone(),
+                endpoints: peer.scheduling_endpoints(),
+                available: peer.scheduling_deadline(now).is_some(),
+                recovered: self
+                    .roster
+                    .lock()
+                    .expect("roster lock")
+                    .last_direct_repair(&peer.public.user_id()),
+            };
+            let mut retries = self.cached_media_retries.lock().expect("media retries");
+            if !retries.ready(&key, &source, now) {
+                return false;
+            }
+            // Do not delay the producer's first 500 ms publication repair.
+            let delay = if retries.status(&key).is_none() || retries.routes_changed(&key, &source) {
+                Duration::from_millis(500)
+            } else {
+                Duration::from_secs(60)
+            };
+            attempts.push(RepairAttempt { key, source, delay });
+            true
+        });
+        attempts
     }
 
     async fn pull_encrypted_attachment(
         &self,
-        fc: ConversationId,
+        work: super::filebook::FileDownload,
         cursor: usize,
         inventory_limit: usize,
         short_custody: bool,
         admission: super::session_pool::AuthenticationAdmission,
+        repair: Option<RepairEpoch>,
     ) -> Result<AttachmentPullStatus, NodeError> {
         use futures_util::stream::{self, StreamExt};
+        let fc = work.file;
         if self.local_media_recovery_complete(fc)? {
             let progressed = match self.complete_sticker_aliases(fc) {
                 Ok(progressed) => progressed,
@@ -2478,25 +2578,36 @@ impl Node {
                 });
             }
         }
-        if self
-            .encrypted_receive_progress(fc)?
-            .is_none_or(|p| p.done < p.total)
+        let (initial, cached) = self.encrypted_receive_state(fc)?;
+        let mut attempts = Vec::new();
+        if initial.is_none_or(|p| p.done < p.total)
             && self.encrypted_attachment_receive_available(fc)?
         {
             let offer = self.incoming_offer(fc, None, None)?;
             let original = offer.as_ref().map(|(_, _, _, original)| original);
-            let candidates = match self.file_recovery_sources(fc, cursor, original) {
+            let mut candidates = match self.file_recovery_sources(fc, cursor, original) {
                 Ok(candidates) => candidates,
                 Err(error) => {
                     log::warn!("file recovery deferred: {error}");
                     return Ok(AttachmentPullStatus::default());
                 }
             };
-            let progress = self.encrypted_receive_progress(fc)?;
-            let range_required = progress
+            if cached && let (Some(epoch), Some(progress)) = (repair, initial) {
+                attempts = self.select_cached_media_repairs(
+                    work,
+                    epoch,
+                    progress.done,
+                    &mut candidates,
+                    std::time::Instant::now(),
+                );
+                if candidates.is_empty() {
+                    return Ok(AttachmentPullStatus::default());
+                }
+            }
+            let range_required = initial
                 .as_ref()
                 .is_some_and(|progress| progress.total as usize > inventory_limit);
-            let mut received = progress.map(|progress| progress.done);
+            let mut received = initial.map(|progress| progress.done);
             // A replica can hold the original author's signed
             // blocks even though it did not issue its own offer.
             let signed_author = offer
@@ -2552,10 +2663,8 @@ impl Node {
                 }
             }
         }
-        if self
-            .encrypted_receive_progress(fc)?
-            .is_some_and(|p| p.done >= p.total)
-        {
+        let (progress, cached) = self.encrypted_receive_state(fc)?;
+        if progress.is_some_and(|p| p.done >= p.total) {
             let saved = self.persist_media_if_complete(fc);
             let managed = self
                 .files
@@ -2571,6 +2680,20 @@ impl Node {
                 notify: saved || complete,
             });
         }
+        // Only a finished, unchanged turn earns a delay. A skip, cancellation,
+        // failed progress read or advance cannot move a deadline forward.
+        if cached
+            && !attempts.is_empty()
+            && let Some(progress) = progress
+        {
+            let now = std::time::Instant::now();
+            let mut retries = self.cached_media_retries.lock().expect("media retries");
+            for attempt in attempts {
+                if progress.done == attempt.source.retained {
+                    retries.settled(attempt.key, attempt.source, attempt.delay, now);
+                }
+            }
+        }
         Ok(AttachmentPullStatus::default())
     }
 
@@ -2583,6 +2706,8 @@ impl Node {
         range_required: bool,
         admission: super::session_pool::AuthenticationAdmission,
     ) {
+        #[cfg(test)]
+        self.trace_account_client(&peer.public, || "signed_attachment_source".into());
         let dial = || async {
             self.privacy_sync_dial_with_admission(peer.addr, &peer.public, admission)
                 .await
@@ -5040,6 +5165,50 @@ mod file_recovery_tests {
             &peer,
         )
         .0
+    }
+
+    #[test]
+    fn cached_media_retry_preserves_deadline_and_wakes_on_progress_or_network_change() {
+        use crate::storage::database::observations::READ_GUARDS;
+        use std::time::{Duration, Instant};
+        let dir = tempfile::tempdir().unwrap();
+        let node = recovery_node(dir.path());
+        let peers = node.roster.lock().unwrap().peers();
+        assert_eq!(peers.len(), 1);
+        let work = crate::node::filebook::FileDownload {
+            file: super::ConversationId::new([13; 32]),
+            revision: 7,
+        };
+        let start = Instant::now();
+        let select = |ms, retained, network| {
+            let epoch = super::RepairEpoch { demand: 3, network };
+            let mut selected = peers.clone();
+            let result = node.select_cached_media_repairs(
+                work,
+                epoch,
+                retained,
+                &mut selected,
+                start + Duration::from_millis(ms),
+            );
+            assert_eq!(result.len(), selected.len());
+            result
+        };
+        let before = READ_GUARDS.get();
+        let first = select(0, 0, 1).pop().unwrap();
+        assert_eq!(first.delay, Duration::from_millis(500));
+        node.cached_media_retries.lock().unwrap().settled(
+            first.key,
+            first.source,
+            first.delay,
+            start,
+        );
+        assert!(select(0, 0, 1).is_empty());
+        assert_eq!(select(100, 1, 1).len(), 1);
+        assert_eq!(select(200, 0, 2).len(), 1);
+        assert!(select(499, 0, 1).is_empty());
+        let second = select(500, 0, 1).pop().unwrap();
+        assert_eq!(second.delay, Duration::from_secs(60));
+        assert_eq!(READ_GUARDS.get(), before);
     }
 
     #[test]

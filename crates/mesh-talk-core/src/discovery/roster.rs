@@ -480,6 +480,11 @@ impl Roster {
         self.direct_repairs.subscribe()
     }
 
+    /// Qualify a scheduling hint without consuming the DM worker's repair.
+    pub(crate) fn last_direct_repair(&self, id: &str) -> Option<Instant> {
+        self.recovery.get(id).copied()
+    }
+
     pub(crate) fn take_repairs(&mut self) -> (Vec<PublicIdentity>, Option<Announce>) {
         let now = Instant::now();
         let opened = self
@@ -1793,19 +1798,23 @@ mod routed_tests {
         assert_eq!(roster.take_repairs().0, vec![device.public()]);
         assert!(repairs.has_changed().unwrap());
         repairs.mark_unchanged();
+        let first_repair = roster.last_direct_repair(id).unwrap();
         roster.peers.get_mut(id).unwrap().routes[1].last_seen -= Duration::from_secs(20);
         roster.update_routed(&proof, ip, "self");
         assert!(roster.take_online_peers().is_empty());
         assert!(roster.take_repairs().0.is_empty());
         assert!(!repairs.has_changed().unwrap());
+        assert_eq!(roster.last_direct_repair(id), Some(first_repair));
         // A fresh office must not mask recovery at the same direct address.
         roster.set_directory_expiry(id, relay, Instant::now() + PUBLIC_PRESENCE_TTL, 32);
         *roster.recovery.get_mut(id).unwrap() -= Duration::from_secs(61);
+        let aged = roster.last_direct_repair(id);
         roster.peers.get_mut(id).unwrap().routes[1].last_seen -= Duration::from_secs(20);
         roster.update_routed(&proof, ip, "self");
         assert!(roster.take_online_peers().is_empty());
         assert_eq!(roster.take_repairs().0, vec![device.public()]);
         assert!(repairs.has_changed().unwrap());
+        assert!(roster.last_direct_repair(id) > aged);
         for route in &mut roster.peers.get_mut(id).unwrap().routes {
             route.last_seen -= CROSS_NETWORK_PRESENCE_TTL;
             route.presence_expires_at = Some(Instant::now() - CROSS_NETWORK_PRESENCE_TTL);

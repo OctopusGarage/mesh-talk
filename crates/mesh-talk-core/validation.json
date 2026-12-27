@@ -3932,7 +3932,7 @@
         "guide": "docs/network-design-reference.md#ordinary-file-custody",
         "invariants": [
           {
-            "name": "An exportable managed copy cannot mask missing signed chunks on an accepted incoming transfer that still requires recipient completion. Resume from retained progress and retire verified work.",
+            "name": "An exportable managed copy cannot mask missing signed chunks on an accepted incoming transfer that still requires recipient completion. Pace unchanged background repairs per source, resume on fresh demand or a returning source and retire only verified work.",
             "reference": "docs/network-design-reference.md#incremental-opaque-mailbox-synchronization"
           },
           {

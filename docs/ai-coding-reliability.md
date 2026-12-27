@@ -2975,7 +2975,10 @@ checks valid local export, zero relay attempts and no false custody after raw
 retirement, then restores the original signed chunks through the owning queue.
 Apply the same separation to the receiving queue. A restored media file can
 be exportable before the recipient has verified the original chunks. Exercise
-the signed pull, completion and removal of that download after rediscovery in
+an unavailable source and unrelated wakes before the signed pull, completion
+and removal of that download after rediscovery. Count source admissions,
+check that a skipped turn preserves the pending revision and restore a live
+endpoint during the wait. See
 `cached_group_media_without_completion_recovers_signed_chunks_and_retires_work`.
 
 Give finite buffer dispatch an explicit settled state. A remote buffer's

@@ -802,6 +802,42 @@ async fn cached_group_media_without_completion_recovers_signed_chunks_and_retire
     assert!(!f.b.has_verified_file_completion(file));
     f.b.files.lock().unwrap().request_download(file).unwrap();
     assert!(f.b.files.lock().unwrap().pending_for_test(file));
+    // The existing source accepts TCP and closes without a handshake.
+    // Count admissions, including those rejected by transport pacing.
+    let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let observed = Arc::clone(&attempts);
+    let original = f.a.identity.public();
+    *f.b.account_client_test_hook.lock().unwrap() = Some(Arc::new(move |peer, stage| {
+        if peer == original && stage == "signed_attachment_source" {
+            observed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }));
+    let attempts = || attempts.load(std::sync::atomic::Ordering::Relaxed);
+    f.b.pull_pending_files_in_runtime().await;
+    assert_eq!(attempts(), 1);
+    // Preserve the prompt first retry for a sender still publishing its chunks.
+    tokio::time::sleep(Duration::from_millis(550)).await;
+    f.b.pull_pending_files_in_runtime().await;
+    assert_eq!(attempts(), 2);
+    for _ in 0..8 {
+        f.b.pull_pending_files_in_runtime().await;
+    }
+    assert_eq!(
+        attempts(),
+        2,
+        "unrelated wakes must leave the source parked"
+    );
+    assert!(!f.b.has_verified_file_completion(file));
+    assert!(f.b.files.lock().unwrap().pending_for_test(file));
+    f.b.pull_pending_files_direct().await;
+    assert_eq!(attempts(), 3, "explicit pulls bypass background pacing");
+    f.b.files.lock().unwrap().request_download(file).unwrap();
+    f.b.pull_pending_files_in_runtime().await;
+    assert_eq!(attempts(), 4, "a newer durable revision is new work");
+    f.b.note_file_download_demand();
+    f.b.pull_pending_files_in_runtime().await;
+    assert_eq!(attempts(), 5, "new demand must interrupt the wait");
+    *f.b.account_client_test_hook.lock().unwrap() = None;
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let current = Announce::new_with_account(
         &f.a.identity,
@@ -816,7 +852,7 @@ async fn cached_group_media_without_completion_recovers_signed_chunks_and_retire
     f.tasks
         .push(tokio::spawn(f.a.clone().run_accept_loop(listener)));
     for _ in 0..8 {
-        f.b.pull_pending_files_direct().await;
+        f.b.pull_pending_files_in_runtime().await;
         if f.b.has_verified_file_completion(file) {
             break;
         }

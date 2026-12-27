@@ -3998,6 +3998,15 @@ If a concurrent save reclaims them, require the verified completion and
 the managed file before treating the transfer as complete. UI availability
 alone cannot retire the receive job or grant a receipt.
 
+For a managed copy still missing signed chunks, pace repeated background
+attempts against the same unproductive peer. Check consent and select eligible
+sources on each turn. A wait applies only to the matching file, work revision,
+retained count, demand and network generations, peer identity, account,
+route set, availability and direct recovery observation. Explicit pulls and
+large attachments with short custody bypass this wait. A new source can
+proceed even when every previously selected peer is waiting. See the
+[receive schedule](architecture/scheduled-work.md) for retry limits.
+
 Replaying an incoming media chunk through incremental receive can re-create
 ciphertext that verified completion already reclaimed. Before ordinary admission,
 the file completion owner checks the current unexpired, unprotected encrypted

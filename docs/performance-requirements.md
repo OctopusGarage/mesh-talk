@@ -1634,9 +1634,13 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    On a queued encrypted receive, count retained chunks even if a restored
    group copy makes UI progress complete. Recognize a concurrent verified
    save after chunk reclamation. Avoid reloading export rows to decide
-   transport progress. Keep startup and retry scheduling unchanged. With
-   a reachable sender, recover a three-chunk file in at most eight direct
-   turns and require its download to stay retired after rediscovery. See
+   transport progress. For cached media below the short custody threshold,
+   retain at most 256 file and peer retry hints in memory. Check only the
+   existing three-source page. After two unchanged attempts, eight unrelated
+   wakes inside the next minute must cause zero new source admissions.
+   Explicit pulls, a new revision and fresh demand each admit a new attempt.
+   With a returning sender, recover a three-chunk file in at most eight
+   background turns and keep its download retired after rediscovery. See
    `cached_group_media_without_completion_recovers_signed_chunks_and_retires_work`.
    During one group attachment admission pass, read the signed decision once per
    candidate and verify the retained file source once per manifest. Skip queued
