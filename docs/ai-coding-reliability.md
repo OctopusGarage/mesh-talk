@@ -4466,8 +4466,10 @@ resume is held. Acknowledgement alone can coexist with a retry deadline.
 In the [held cold message test](../crates/mesh-talk-core/src/node/account_group/tests/messages.rs),
 start the requester Wake worker after cold Control setup. Keep the ordinary
 and private-copy retry variants on the full simultaneous host startup path.
-The interrupted-preparation variant keeps the real owner Wake and starts the
-reverse Wake worker at admission within the original receipt budget.
+Both single-executor partial-page cases keep the real owner Wake. Check that
+no requester Wake reached the owner during prefix setup, then start that
+publisher at admission within the original receipt budget. Multi-executor
+cases keep simultaneous startup.
 When a protected continuation takes the initial demand for a natural read, renew
 that demand at most once after the observed unpaired child retires. An older
 page, missing lifetime, or outstanding pair cannot establish this condition.
@@ -4605,6 +4607,11 @@ from reading later state. The exact-peer hostname hold in
 [account document tests](../crates/mesh-talk-core/src/node/account_documents/tests.rs)
 preserves that ordering while measuring independent custody progress.
 
+For held-peer group inventory, finish authenticated Control and Directory
+pages in both directions before releasing the source Wake publisher. Require
+its first acknowledgement before introducing the third peer. A failed,
+partial or deferred page cannot prove readiness. Exercise this ordering in
+`inventory_setup_requires_both_sibling_directions_before_the_source_wake`.
 The group-inventory held-peer fixture rejects a real authenticated setup
 exchange before admitting its independent publication measurement. Snapshot
 exact-peer/group begin and end counters only after the actual Fingerprint hold

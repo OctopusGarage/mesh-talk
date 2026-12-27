@@ -5341,6 +5341,61 @@ async fn channel_custody_refreshes_holder_certificates_and_deduplicates_explicit
     );
 }
 
+#[derive(Default, Debug)]
+struct InventorySetup {
+    // Source and target each pull their own Control and Directory scopes.
+    terminal: [[bool; 2]; 2],
+    source_ack: bool,
+}
+
+impl InventorySetup {
+    fn documents_ready(&self) -> bool {
+        self.terminal == [[true; 2]; 2]
+    }
+
+    fn observe(&mut self, direction: usize, phase: &str) -> bool {
+        if direction == 0 && phase.starts_with("wake_send_ack ") && self.documents_ready() {
+            return !std::mem::replace(&mut self.source_ack, true);
+        }
+        let lane = match crate::node::test_support::terminal_document_scope(phase) {
+            Some("Control") => 0,
+            Some("Directory") => 1,
+            _ => return false,
+        };
+        !std::mem::replace(&mut self.terminal[direction][lane], true)
+    }
+}
+
+#[test]
+fn inventory_setup_requires_both_sibling_directions_before_the_source_wake() {
+    let mut setup = InventorySetup::default();
+    let control =
+        "page_end outcome=ok scope=Control completed=true pending=false after=false deferred=false";
+    let directory = "page_end outcome=ok scope=Directory completed=true pending=false after=false deferred=false";
+    setup.observe(0, control);
+    setup.observe(0, directory);
+    setup.observe(1, control);
+    for invalid in [
+        "wake_send_ack revision=1".to_owned(),
+        directory.replace("outcome=ok", "outcome=transport"),
+        directory.replace("completed=true", "completed=false"),
+        directory.replace("pending=false", "pending=true"),
+        directory.replace("after=false", "after=true"),
+        directory.replace("deferred=false", "deferred=true"),
+        directory.replace("Directory", "Optional"),
+    ] {
+        setup.observe(1, &invalid);
+        assert!(!setup.documents_ready());
+    }
+    setup.observe(0, "wake_send_ack revision=1");
+    setup.observe(1, directory);
+    assert!(setup.documents_ready());
+    setup.observe(1, "wake_send_ack revision=2");
+    assert!(!setup.source_ack);
+    setup.observe(0, "wake_send_ack revision=2");
+    assert!(setup.source_ack);
+}
+
 #[tokio::test]
 async fn group_inventory_publication_progresses_while_unrelated_peer_sync_is_held() {
     use crate::{
@@ -5424,7 +5479,6 @@ async fn group_inventory_publication_progresses_while_unrelated_peer_sync_is_hel
     for (node, proof) in [
         (&source, &target_proof),
         (&target, &source_proof),
-        (&source, &peer_proof),
         (&peer, &source_proof),
     ] {
         node.roster
@@ -5502,6 +5556,24 @@ async fn group_inventory_publication_progresses_while_unrelated_peer_sync_is_hel
     let peer_ends = Arc::new(AtomicUsize::new(0));
     let phases = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
     let started = std::time::Instant::now();
+    let (setup, mut startup) = tokio::sync::watch::channel(InventorySetup::default());
+    let wakes_during_hold = Arc::new(AtomicUsize::new(0));
+    *target.account_client_test_hook.lock().unwrap() = Some(Arc::new({
+        let setup = setup.clone();
+        let armed = armed.clone();
+        let wakes = wakes_during_hold.clone();
+        let sibling = source.identity.public();
+        move |remote, phase| {
+            if remote != sibling {
+                return;
+            }
+            if phase.starts_with("page_end ") {
+                setup.send_if_modified(|state| state.observe(1, &phase));
+            } else if armed.load(Ordering::Acquire) && phase.starts_with("wake_received ") {
+                wakes.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }));
     *source.account_client_test_hook.lock().unwrap() = Some(Arc::new({
         let weak = Arc::downgrade(&source);
         let armed = armed.clone();
@@ -5511,9 +5583,15 @@ async fn group_inventory_publication_progresses_while_unrelated_peer_sync_is_hel
         let peer_ends = peer_ends.clone();
         let phases = phases.clone();
         let expected_peer = peer.identity.public();
+        let sibling = target.identity.public();
         let begin = format!("channel_recovery_peer_begin channel={held_group:?}");
         let end = format!("channel_recovery_peer_end channel={held_group:?}");
         move |remote, phase| {
+            if remote == sibling
+                && (phase.starts_with("page_end ") || phase.starts_with("wake_send_ack "))
+            {
+                setup.send_if_modified(|state| state.observe(0, &phase));
+            }
             if remote == expected_peer {
                 if phase == begin {
                     peer_begins.fetch_add(1, Ordering::Relaxed);
@@ -5544,12 +5622,14 @@ async fn group_inventory_publication_progresses_while_unrelated_peer_sync_is_hel
             }
         }
     }));
-    source.schedule_channel_recovery(held_group);
-    let mut source_host = crate::node::test_support::IndependentPeerRuntime::start_multithreaded(
-        source.clone(),
-        source_listener,
-    )
-    .await;
+    let (start_wake, gate) = tokio::sync::oneshot::channel();
+    let mut source_host =
+        crate::node::test_support::IndependentPeerRuntime::start_multithreaded_with(
+            source.clone(),
+            source_listener,
+            move |node, listener| node.run_accept_loop_with_wake_gate(listener, gate),
+        )
+        .await;
     let mut target_host = crate::node::test_support::IndependentPeerRuntime::start_multithreaded(
         target.clone(),
         target_listener,
@@ -5558,10 +5638,33 @@ async fn group_inventory_publication_progresses_while_unrelated_peer_sync_is_hel
     source_host.launch();
     target_host.launch();
     let observed = std::panic::AssertUnwindSafe(async {
-        tokio::time::timeout(Duration::from_secs(30), entry)
-            .await
-            .expect("the unrelated authenticated sync request must enter its real peer hold")
-            .unwrap();
+        // Spend one setup budget. Authenticate both directions before the
+        // source's first Wake, then expose the unrelated peer. No cold work
+        // should consume the held transport's own deadline.
+        tokio::time::timeout(Duration::from_secs(30), async {
+            drop(
+                startup
+                    .wait_for(InventorySetup::documents_ready)
+                    .await
+                    .unwrap(),
+            );
+            start_wake.send(()).expect("source must survive setup");
+            drop(startup.wait_for(|state| state.source_ack).await.unwrap());
+            source.roster.lock().unwrap().update(
+                &peer_proof,
+                "127.0.0.1".parse().unwrap(),
+                &source.user_id(),
+            );
+            source.schedule_channel_recovery(held_group);
+            entry.await.unwrap();
+        })
+        .await
+        .unwrap_or_else(|_| {
+            panic!(
+                "authenticated peer hold did not start after sibling setup: {:?}",
+                startup.borrow()
+            )
+        });
         assert!(active.load(Ordering::Acquire));
         let ends_before = peer_ends.load(Ordering::Relaxed);
         let begins_before = peer_begins.load(Ordering::Relaxed);
@@ -5666,11 +5769,12 @@ async fn group_inventory_publication_progresses_while_unrelated_peer_sync_is_hel
     .catch_unwind()
     .await;
     eprintln!(
-        "held peer publication turns={} first_pending={} peer_ends={} held={} source_head={} target_head={} policy_ready={} phases={:?}",
+        "held peer publication turns={} first_pending={} peer_ends={} held={} wakes_during_hold={} source_head={} target_head={} policy_ready={} phases={:?}",
         turns.load(Ordering::Relaxed),
         first_pending.load(Ordering::Relaxed),
         peer_ends.load(Ordering::Relaxed),
         active.load(Ordering::Acquire),
+        wakes_during_hold.load(Ordering::Relaxed),
         source.account_document_meta(&key).is_some(),
         target.account_document_meta(&key).is_some(),
         source
@@ -5680,6 +5784,7 @@ async fn group_inventory_publication_progresses_while_unrelated_peer_sync_is_hel
         phases.lock().unwrap()
     );
     *source.account_client_test_hook.lock().unwrap() = None;
+    *target.account_client_test_hook.lock().unwrap() = None;
     for node in [&source, &target, &peer] {
         node.runtime_work.close();
         node.sessions.clear();

@@ -2311,6 +2311,7 @@
             "directory_admission_bounds_inventory_retries_then_preserves_backoff",
             "group_inventory_worker_shares_two_legacy_groups_without_owner_and_survives_restart",
             "group_inventory_worker_keeps_directory_when_all_optional_categories_are_off",
+            "inventory_setup_requires_both_sibling_directions_before_the_source_wake",
             "group_inventory_publication_progresses_while_unrelated_peer_sync_is_held"
           ]
         }
@@ -2330,6 +2331,10 @@
           {
             "name": "The production accept host has one control-recovery producer; unchanged source and identical presence do not rescan below five-minute repair, while semantic route or control changes retain recovery and explicit public retries remain immediate.",
             "reference": "docs/network-design-reference.md#d-group-creation-distribution-and-member-recovery"
+          },
+          {
+            "name": "The held-peer inventory fixture requires terminal Control and Directory pages in both sibling directions and a source Wake acknowledgement before discovery of the unrelated peer. The new signed Directory must still arrive within eight seconds while the same authenticated exchange remains held.",
+            "reference": "docs/testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress"
           },
           {
             "name": "A finite ordered cut visits at most 32 existing channel IDs and prepares/distributes at most one pending group per turn, retains an unfinished tail and coalesced resweep, rereads current recipients after preparation and retries only failed groups without restarting healthy or settled local lanes. Durable replay flags are not acknowledgements; departed-group outbound control, current authority, cancellation and held-remote local progress remain intact.",

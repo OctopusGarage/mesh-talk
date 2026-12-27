@@ -2167,11 +2167,13 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
     };
     refresh_presence();
     let mut servers = tokio::task::JoinSet::new();
+    let requester_boot = reference.account_wake_token_for_test();
     let mut requester_start = None;
     for (target, listener) in listeners {
-        if preparation_wake && Arc::ptr_eq(&target, &reference) {
-            // This case injects an owner-to-requester Wake during setup.
-            // Isolate the reverse publisher from that cold socket contention.
+        if !other_selected && Arc::ptr_eq(&target, &reference) {
+            // Both single-executor cases publish the owner's tail during setup.
+            // Start the reverse publisher at admission so a cold failure cannot
+            // put the measured request into the earlier route's cooldown.
             let (start, gate) = oneshot::channel();
             requester_start = Some(start);
             servers.spawn(async move {
@@ -3078,6 +3080,12 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
     );
     record_b_trace(&abort_trace, b_clock, "fixture", "A_admission_begin".into());
     let a_admission = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if !other_selected {
+            assert!(
+                !owner.received_wake_for_test(&reference, requester_boot),
+                "the requester Wake must not race cold prefix replication"
+            );
+        }
         reference
             .submit_account_group_operation_if(
                 &account.account_id(),
@@ -3119,7 +3127,7 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
         if let Some(start) = requester_start {
             start
                 .send(())
-                .expect("requester must survive the interrupted preparation");
+                .expect("requester must survive cold prefix preparation");
         }
         let mut observed_committed = false;
         loop {
@@ -3173,6 +3181,7 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
     let before_release_source = owner
         .account_group_operation_status(&account.account_id(), id)
         .unwrap();
+    let requester_wake_received = owner.received_wake_for_test(&reference, requester_boot);
     let mut second_id = None;
     let mut executor_boundary = None;
     let other_receipt = if let Some(other) = &other {
@@ -3970,7 +3979,7 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
     }
     assert!(
         recovered.is_ok(),
-        "releasing the old metadata read must restore ordinary progress and public receipt: {recovery_snapshot:?}; B_failure_snapshot={b_failure_snapshot:?}; paid_boundary={paid_boundary_evidence:?}; abort_tail={:?}",
+        "releasing the old metadata read must restore ordinary progress and public receipt: {recovery_snapshot:?}; requester_wake_received={requester_wake_received}; B_failure_snapshot={b_failure_snapshot:?}; paid_boundary={paid_boundary_evidence:?}; abort_tail={:?}",
         abort_trace
             .lock()
             .unwrap()
