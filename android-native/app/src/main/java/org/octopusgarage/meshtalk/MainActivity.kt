@@ -114,7 +114,7 @@ class MainActivity : ComponentActivity() {
                     primaryContainer = colors.bubble_own, onPrimaryContainer = colors.bubble_own_foreground,
                     surfaceContainer = colors.card,
                 )) {
-                CompositionLocalProvider(LocalMeshColors provides colors, LocalPermissionTransition provides prompt) {
+                    CompositionLocalProvider(LocalMeshColors provides colors, LocalPermissionTransition provides prompt) {
                         Surface(modifier = Modifier.fillMaxSize(), color = colors.conversation_surface) {
                             Column(Modifier.safeDrawingPadding().imePadding()) {
                                 state.problem?.let { problem ->
@@ -131,7 +131,10 @@ class MainActivity : ComponentActivity() {
                                 val attachment = phone.files.view
                                 val identity = state.me
                                 val archive = phone.archives.view
-                                if (join != null) {
+                                val call = phone.calls.view
+                                if (identity != null && call != null) {
+                                    key(call.id, call.account) { CallScreen(call, phone.calls) }
+                                } else if (join != null) {
                                     JoinAccount(join, phone.linking, ::scanForDevices)
                                 } else if (identity == null && archive != null) {
                                     ArchiveScreen(archive, phone.archives)

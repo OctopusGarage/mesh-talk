@@ -2789,6 +2789,12 @@ message in its conversation. It does not erase copies already saved by recipient
 
 The device participating in a direct call checkpoints a private account document on connection and finalizes it at termination. Its monotonic clock measures elapsed time. The peer and local account scope the record, and the personal conversation deletion floor scopes its visibility after clearing history. Certified siblings exchange summaries under the History sync policy after advertising support. Signaling and media remain ephemeral. See [direct call history](help/topics/calls.md#direct-call-history).
 
+On [Android](architecture/android-client-design.md#make-and-answer-direct-calls),
+keep media behind explicit foreground pickup. Use the desktop selection
+protocol so a ringing sibling needs no camera or microphone grant. Stop
+capture on lock or a network session change. Direct calls use host ICE
+candidates and require a viable media route even when chat is reachable.
+
 ## Large attachment transfer and retention
 
 Ordinary file and folder transfers accept up to 118 GiB of encoded payload.

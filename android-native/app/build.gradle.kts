@@ -34,6 +34,9 @@ android {
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 
 dependencies {
+    // Require CallMediaDeviceTest on upgrades. Some native builds log ICE
+    // credentials even when the Java API explicitly disables logging.
+    implementation("io.github.webrtc-sdk:android:144.7559.15")
     implementation(platform("androidx.compose:compose-bom:2025.09.01"))
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")

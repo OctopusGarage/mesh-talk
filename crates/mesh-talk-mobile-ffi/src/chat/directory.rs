@@ -18,6 +18,7 @@ pub struct Inbox {
     pub unread_full: bool,
     pub new_alerts: Vec<String>,
     pub active_alerts: Vec<String>,
+    pub call_signals: Vec<IncomingCallSignal>,
     pub favorite_revision: u64,
     pub more: bool,
 }
@@ -364,6 +365,7 @@ impl State {
             unread_full: false,
             new_alerts: Vec::new(),
             active_alerts: Vec::new(),
+            call_signals: Vec::new(),
             favorite_revision: *self.favorites.borrow(),
             more: false,
         })

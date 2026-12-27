@@ -183,7 +183,7 @@ fn group_creation_invitation_and_account_messages_use_the_participant() {
             == Some(&reply_to)
     });
     let unread = || peer.group_info(group.clone()).unwrap().unread;
-    assert_eq!(alerts, [group.clone()]);
+    assert_eq!(alerts, std::slice::from_ref(&group));
     assert!(peer.inbox().unwrap().new_alerts.is_empty());
     assert_eq!(unread(), 1);
     assert!(peer.group_history(group.clone(), None).unwrap().messages[0].unread);
@@ -487,7 +487,7 @@ fn muting_preserves_group_unread_and_only_alerts_for_explicit_mentions() {
         assert_eq!(row.attention, u32::from(index == 2));
         assert_eq!(alerts.len(), usize::from(index == 2));
     }
-    assert_eq!(alerts, [group.clone()]);
+    assert_eq!(alerts, std::slice::from_ref(&group));
     let original = phone
         .group_info(group.clone())
         .unwrap()

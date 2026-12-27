@@ -312,11 +312,11 @@ fn alerts_start_at_consent_and_do_not_replay_unread_or_local_messages() {
     assert!(backlog.new_alerts.is_empty());
     assert_eq!(backlog.selected.unwrap().unread, 1);
     let live = page();
-    assert_eq!(live.new_alerts, [chat.clone()]);
+    assert_eq!(live.new_alerts, std::slice::from_ref(&chat));
     assert_eq!(live.selected.unwrap().unread, 2);
     let later = page();
     assert!(later.new_alerts.is_empty());
-    assert_eq!(later.active_alerts, [chat.clone()]);
+    assert_eq!(later.active_alerts, std::slice::from_ref(&chat));
     phone.mark_visible(chat.clone(), vec![second]).unwrap();
     let read = page();
     assert!(read.active_alerts.is_empty());
@@ -330,7 +330,7 @@ fn alerts_start_at_consent_and_do_not_replay_unread_or_local_messages() {
     assert!(page().new_alerts.is_empty());
     phone.set_message_alerts(true).unwrap();
     send(4);
-    assert_eq!(page().new_alerts, [chat.clone()]);
+    assert_eq!(page().new_alerts, std::slice::from_ref(&chat));
     phone.disconnect().unwrap();
     assert!(page().active_alerts.is_empty());
     phone.lock().unwrap();
@@ -790,4 +790,118 @@ fn contact_edits_follow_explicit_sibling_consent_without_history() {
     assert!(!phone.device_overview().unwrap().history_enabled);
     owner.lock().unwrap();
     phone.lock().unwrap();
+}
+
+#[test]
+fn live_calls_bind_each_signal_to_the_verified_device_without_chat_history() {
+    use crate::DirectSignal;
+    use std::sync::mpsc;
+
+    struct Wake(mpsc::SyncSender<()>);
+    impl MobileChanges for Wake {
+        fn changed(&self) {
+            let _ = self.0.try_send(());
+        }
+        fn devices_changed(&self) {}
+        fn files_changed(&self) {}
+    }
+
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let caller = create(&a, "Alice");
+    let callee = create(&b, "Bob");
+    let me = caller.identity().unwrap();
+    let peer = callee.identity().unwrap();
+    assert!(caller.call_targets(peer.account_id.clone()).is_err());
+    visible(&caller);
+    visible(&callee);
+    observe(&caller, &callee);
+    observe(&callee, &caller);
+    let targets = caller.call_targets(peer.account_id.clone()).unwrap();
+    assert_eq!(targets, std::slice::from_ref(&peer.device_id));
+    let offer = || DirectSignal::Offer {
+        sdp: "v=0\r\n".into(),
+        video: false,
+        acknowledge: true,
+        select_before_media: true,
+    };
+    let id = "call-17".to_owned();
+    assert!(
+        caller
+            .begin_call_signal(
+                me.account_id.clone(),
+                peer.device_id.clone(),
+                id.clone(),
+                offer()
+            )
+            .is_err()
+    );
+    let send = || {
+        caller
+            .begin_call_signal(
+                peer.account_id.clone(),
+                peer.device_id.clone(),
+                id.clone(),
+                offer(),
+            )
+            .unwrap()
+    };
+    let cancelled = send();
+    cancelled.cancel();
+    assert!(cancelled.finish().is_err());
+    let (changed, wake) = mpsc::sync_channel(1);
+    callee
+        .access(|state, _| {
+            state.observe(Arc::new(Wake(changed)));
+            Ok(())
+        })
+        .unwrap();
+    let pending = send();
+    assert!(caller.identity().unwrap().connected);
+    pending.finish().unwrap();
+    assert!(pending.finish().is_err());
+    let mut received = Vec::new();
+    wait_for(|| {
+        if wake.try_recv().is_ok() {
+            received.extend(callee.inbox().unwrap().call_signals);
+        }
+        !received.is_empty()
+    });
+    assert_eq!(received.len(), 1);
+    let event = &received[0];
+    assert_eq!(event.device, me.device_id);
+    assert_eq!(event.account, me.account_id);
+    assert_eq!(event.call_id, id);
+    assert_eq!(event.signal, offer());
+    callee
+        .begin_call_signal(
+            me.account_id.clone(),
+            me.device_id.clone(),
+            id.clone(),
+            DirectSignal::Request,
+        )
+        .unwrap()
+        .finish()
+        .unwrap();
+    wait_for(|| {
+        caller
+            .inbox()
+            .unwrap()
+            .call_signals
+            .iter()
+            .any(|e| e.signal == DirectSignal::Request && e.device == peer.device_id)
+    });
+    assert!(
+        caller
+            .history(peer.account_id.clone(), 2)
+            .unwrap()
+            .is_empty()
+    );
+    let stale = send();
+    caller.disconnect().unwrap();
+    assert!(stale.finish().is_err());
+    assert!(caller.inbox().unwrap().call_signals.is_empty());
+    assert!(caller.call_targets(peer.account_id).is_err());
+    caller.lock().unwrap();
+    callee.lock().unwrap();
 }

@@ -44,6 +44,7 @@ pub(super) struct State {
     pub submissions: Option<super::chat::Submissions>,
     pub reads: Option<super::chat::Reads>,
     pub alerts: Option<super::chat::MessageAlerts>,
+    pub call_slots: Arc<tokio::sync::Semaphore>,
     pub favorites: tokio::sync::watch::Receiver<u64>,
     pub roster: Arc<Mutex<Roster>>,
     pub activity: Option<super::device_activity::Activity>,
@@ -209,6 +210,7 @@ impl State {
             submissions: None,
             reads: None,
             alerts: None,
+            call_slots: Arc::new(tokio::sync::Semaphore::new(8)),
             cursor,
             roster,
             activity: None,
@@ -405,6 +407,7 @@ impl State {
         }
         self.project_alerts(&mut inbox);
         inbox.more = reviewing || (!full && self.cursor != head);
+        self.receive_calls(&mut inbox)?;
         Ok(inbox)
     }
 

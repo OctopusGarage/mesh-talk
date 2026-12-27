@@ -208,7 +208,8 @@ targets desktop feature parity with native mobile interactions.
 3. **Wider connectivity and media.** Qualify [routed chat](architecture/android-client-design.md#beyond-one-lan)
    and the [post-office client](architecture/android-client-design.md#use-a-post-office)
    on separate physical networks. Qualify [single-file recovery](architecture/android-client-design.md#back-up-and-restore-a-phone)
-   in both directions with desktop. Complete calls and the remaining mobile workflows.
+   in both directions with desktop. Qualify [direct voice and video calls](requirements/android-client-readiness.md#direct-voice-and-video-calls)
+   across a desktop and two phones on the same LAN.
 
 Run [physical phone, responsiveness and distribution checks](requirements/android-client-readiness.md)
 throughout. Keep unverified features out of the published capability list.

@@ -118,6 +118,13 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    val calls = DirectCalls(app, viewModelScope, io, {
+        session?.takeIf { ui.network == NetworkState.Active && !switching.busy }
+    }) {
+        files.view == null && security.view == null && switching.view == null &&
+            profile.view == null && linking.devicesView == null && linking.joinView == null
+    }
+
     init {
         viewModelScope.launch {
             val profile = signedOut(0)
@@ -152,6 +159,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
                         Triple(inbox, timeline, owner.identity())
                     }
                     if (session !== owner || revision != networkRevision || switching.busy) continue
+                    calls.receive(owner, inbox.callSignals)
                     alerts.receive(inbox, ui.peer?.accountId ?: groups.view?.id)
                     ui = if (directory === ui.directory) ui.copy(
                         people = inbox.people, me = identity, unreadFull = inbox.unreadFull,
@@ -340,6 +348,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun networkChanged(owner: MobileSession, ready: Boolean) {
+        calls.reset()
         if (switching.busy) return lock()
         if (alerts.mode != AlertMode.Off) alerts.disable()
         switching.reset()
@@ -386,6 +395,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun stopDiscovery(next: NetworkState = NetworkState.Off) {
+        calls.reset()
         val owner = session ?: return
         if (switching.busy) return lock()
         alerts.reset()
@@ -803,6 +813,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     fun lock() = finishSession(null, null)
 
     private fun finishSession(alias: String?, reason: Int?, rekeyed: Boolean = false) {
+        calls.reset()
         archives.close(keepPicker = true)
         if (ui.entry == null && session == null) return
         val ticket = ++generation
@@ -850,6 +861,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        calls.reset()
         archives.close()
         files.clear()
         profile.clear()

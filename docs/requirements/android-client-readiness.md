@@ -402,8 +402,39 @@ the direct LAN path. Keep unsupported content intact and label it accurately.
   offline queue, group membership, unsupported codecs, audio focus loss,
   lock and cancellation. Confirm the microphone indicator clears and no
   named plaintext recording or audio worker remains after close.
-- **Calls.** Ring both devices, answer on one and check the other stops
-  ringing. Exercise denied media permissions, interruption and resource release.
+
+### Direct voice and video calls
+
+Run `live_calls_bind_each_signal_to_the_verified_device_without_chat_history`,
+`desktop_signal_shapes_distinguish_pickup_and_other_protocols`,
+`CallSelectionTest` and the desktop `src/store/calls.test.ts`. Check that
+an early empty ICE round cannot publish a useless description. Force a
+busy sibling, a duplicate pickup, late answer, early hangup and fast redial.
+Disconnect during dispatch. No signaling payload may enter chat history.
+
+On an isolated ARM64 emulator with virtual cameras and test-only microphone
+access, install the debug and instrumentation APKs. Grant both media
+permissions to the test application for the duration of this check. Run
+`am instrument -w -e mediaFixture isolated -e class org.octopusgarage.meshtalk.CallMediaDeviceTest org.octopusgarage.meshtalk.internal.test/androidx.test.runner.AndroidJUnitRunner`
+in the device shell. Revoke the grants afterwards. The ordinary suite skips
+capture. Require a decoded frame on the second peer, an audio track,
+restored audio mode and a subsequent incoming audio connection. This
+single-process check cannot establish cross-host interoperability.
+
+Require the process-local diagnostics assertion on every SDK change.
+Treat any ICE credentials in logcat as a blocker. The internal build
+pins 144.7559.15. Recheck maintained security fixes and the
+[upstream logging correction](https://webrtc.googlesource.com/src/+/8c02832bd5dd8732ac25bc99eab9f6fd3f01a741)
+before distribution. A Java log setting alone cannot demonstrate that
+the compiled native library honors it.
+
+On a physical LAN, call a desktop and a phone in each direction. Ring two
+devices of one account and answer on either one. Only the winner may open
+capture. Deny access, remove the camera, interrupt focus, change outputs,
+mute, stop and restart video, switch networks, lock and leave the app.
+Verify audible two-way audio, remote video, cleared privacy indicators,
+bounded recovery and return to idle. Check that no candidate, SDP, media
+or account secret appears in application logs or exports.
 
 ## Packaging gate
 
@@ -428,6 +459,12 @@ Native libraries accounted for 1,658,752 of the 1,673,768 added bytes.
 On the same API 36 emulator, readable installed code grew from 60,984 to
 62,608 KiB. These figures exclude private ART output and profile data.
 Measure the signed release separately before setting a distribution budget.
+
+The direct-call build adds 12,683,718 bytes to that debug APK
+(76,798,263 bytes total), including 12,094,648 bytes for the ARM64 WebRTC
+library. Total native libraries occupy 64,308,344 bytes. Readable installed
+code on the same emulator occupies 74,996 KiB. Check both ZIP placement
+and ELF load segment alignment for every packaged native library.
 
 Attach results to the candidate review or CI artifacts. Record revision, build
 variant, device model, OS, peer versions, topology, permissions and outcomes.

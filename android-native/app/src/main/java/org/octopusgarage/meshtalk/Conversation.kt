@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
@@ -128,6 +129,24 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
                     Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
                     Text(if (notes) stringResource(R.string.private_notes) else if (online) stringResource(R.string.nearby) else stringResource(R.string.device_offline), color = if (online) colors.primary else colors.muted_foreground,
                         style = MaterialTheme.typography.bodySmall)
+                }
+                if (!notes && online) {
+                    var dialing by remember(peer.accountId) { mutableStateOf(false) }
+                    Box {
+                        IconButton(onClick = { dialing = true }) {
+                            Icon(Icons.Default.Call, stringResource(R.string.call_start))
+                        }
+                        DropdownMenu(expanded = dialing, onDismissRequest = { dialing = false }) {
+                            for (video in listOf(false, true)) {
+                                DropdownMenuItem(text = {
+                                    Text(stringResource(if (video) R.string.call_video else R.string.call_audio))
+                                }, onClick = {
+                                    dialing = false
+                                    phone.calls.dial(peer.accountId, title, video)
+                                })
+                            }
+                        }
+                    }
                 }
                 IconButton(onClick = { searching = true }) {
                     Icon(Icons.Default.Search, stringResource(R.string.search_chat))

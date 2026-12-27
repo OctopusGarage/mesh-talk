@@ -922,6 +922,47 @@ forward a voice message or fetch an external URL. Take transient
 [audio focus](https://developer.android.com/media/optimize/audio-focus)
 only for playback and stop on focus loss.
 
+### Make and answer direct calls
+
+Open a personal conversation while the foreground participant is online.
+[The binding](../../crates/mesh-talk-mobile-ffi/src/chat/calls.rs) resolves
+the account to at most 64 other verified devices. Each send checks the
+current device binding again. Core delivers authenticated, device-addressed
+signaling. Receive at most 16 envelopes and 256 KiB per inbox turn. Ignore
+unknown senders, local accounts, post offices, unrelated protocols and
+malformed or oversized envelopes. Display the directory identity. An offer's
+display name, transport address and session description confer no authority.
+
+[DirectCalls](../../android-native/app/src/main/java/org/octopusgarage/meshtalk/DirectCalls.kt)
+owns one attempt. Ring available siblings, retry unacknowledged offers
+once after six seconds and select the first eligible pickup. Send a grant
+to that device and an answered-elsewhere hangup to the others. A repeated
+request can recover a lost grant. A legacy answer can select its sender
+directly. A busy sibling cannot terminate another device's call. Remember
+up to 128 terminal device and call pairs for a minute within the session.
+Cap pending signals at 128 and use six send lanes. The session actor reserves
+one of eight native permits. Waiting for the ten-second delivery deadline
+occurs outside the actor. Disconnect retires its tasks.
+
+Ask for the microphone on dial or answer and the camera only for video.
+On a negotiated pickup, the answering phone waits for its grant before
+opening media. [CallMedia](../../android-native/app/src/main/java/org/octopusgarage/meshtalk/CallMedia.kt)
+loads the [WebRTC binding](https://github.com/webrtc-sdk/android/releases/tag/v144.7559.15)
+on demand. Request 640 × 480 video at 24 fps. Gather host candidates
+without an external ICE service and exclude cellular, VPN and loopback
+adapters. An empty first gathering round waits for a network callback
+within the setup deadline. Exchange one complete description per side.
+Do not store or log session descriptions, candidates, audio or video.
+
+The live screen supports microphone mute, camera pause and
+[speaker routing](https://developer.android.com/reference/android/media/AudioManager#setCommunicationDevice(android.media.AudioDeviceInfo)).
+One serial worker owns native peer creation and release. A lost connection
+gets eight seconds to recover. End capture and release tracks, audio focus,
+routing and graphics on hangup, denial, failure, lock or a session change.
+Retire stale permission and media callbacks. No call timer, worker job or
+capture runs at idle. There is no background ringing, group conference,
+screen sharing, whiteboard or TURN fallback in this direct path.
+
 ### Use one group membership across devices
 
 Open Groups to see ordinary groups, live temporary chats and invitations. The

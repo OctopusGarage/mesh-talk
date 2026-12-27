@@ -2,7 +2,9 @@
 //! request record and history remain authoritative after process death.
 mod actions;
 mod alerts;
+mod calls;
 pub(crate) use alerts::MessageAlerts;
+pub use calls::{CallDispatch, DirectSignal, IncomingCallSignal};
 pub(crate) mod attachments;
 pub use actions::{ReactionCount, ReactionCounts};
 mod contacts;

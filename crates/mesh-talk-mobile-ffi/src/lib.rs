@@ -4,6 +4,7 @@
 mod adoption;
 mod appearance;
 mod chat;
+pub use chat::{CallDispatch, DirectSignal, IncomingCallSignal};
 mod device_activity;
 mod devices;
 mod edit_profile;
