@@ -13,6 +13,10 @@
         "guide": "docs/architecture/android-client-design.md",
         "invariants": [
           {
+            "name": "Announce only fresh eligible unread arrivals after the opt-in cursor and durable commit. Retire notification consent on disconnect without advancing read state or exposing content.",
+            "reference": "docs/architecture/android-client-design.md#private-message-notifications"
+          },
+          {
             "name": "Require independent office permissions and an exact manually verified sender device for automatic private recovery. Custody never confirms delivery.",
             "reference": "docs/architecture/android-client-design.md#use-a-post-office"
           },

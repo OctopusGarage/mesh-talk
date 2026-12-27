@@ -325,7 +325,7 @@ the direct LAN path. Keep unsupported content intact and label it accurately.
   and `trust::tests::` in the shared app and desktop. Test receipt with
   a missing pin, an exact verified device and a second linked device.
   Check a stale comparison, removal offline, damage and restart. Verify
-  that closing Nearby or changing networks ends the session grants.
+  that disconnecting Nearby or changing networks ends the session grants.
   Block direct peer traffic. Allow both peers to reach
   one authorized office with directory introductions disabled. Stop the
   known recipient, confirm encrypted custody, restart the office, then
@@ -335,9 +335,20 @@ the direct LAN path. Keep unsupported content intact and label it accurately.
 - **Conversation actions.** Verify search, Favorites, reply, forwarding,
   reaction and recall against the same retained conversation on both hosts.
   Apply the same access and expiration rules to both devices, including previews.
-- **Notifications.** Test permission denial, duplicate opaque wakeups,
-  process death and revoked access. A wake alone grants no content access.
-  Record screen-off delays and battery cost by device and OS.
+- **[Notifications](../architecture/android-client-design.md#private-message-notifications).**
+  Run `alerts_start_at_consent_and_do_not_replay_unread_or_local_messages`,
+  `unread_revalidation_keeps_channel_events_distinct_from_account_message_ids`,
+  `MessageAlertsTest` and `MessageNotificationTest`. With unread work
+  queued, opt in and receive a new private and group message. Require a
+  single generic alert with no account, peer or content, even on the lock
+  screen or a companion device. Opening the app alone must leave unread
+  evidence intact. Check linked reads, repeated refresh, current chat,
+  blocked channel, permission denial and a stale grant after switching
+  users. Rotate, disconnect, lock, kill the process and relaunch. Confirm
+  the old summary clears and no old alert is replayed. Check a fresh
+  connection starts with alerts off. For future wake support, test duplicate
+  opaque hints and revoked access. Record screen-off delays and battery
+  cost by device and OS.
 - **Groups.** Join on one device and continue on the other. Verify one member
   per account, the same role and enforcement of membership loss during catch-up.
 - **Files.** Share a test APK or log to Message Yourself in each direction.

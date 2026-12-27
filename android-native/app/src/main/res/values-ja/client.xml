@@ -210,4 +210,10 @@
     <string name="verify_remove">確認を解除</string>
     <string name="verify_remove_detail">この端末からの個人メッセージの自動取得を停止します。既存のメッセージは残ります。</string>
     <string name="verify_offline">照合できる端末がありません。両方の端末を接続してからもう一度お試しください。</string>
+    <string name="message_alerts">メッセージ通知</string>
+    <string name="message_alert_body">新しいメッセージがあります。</string>
+    <string name="message_alert_detail">アプリを開いている間、他のチャットの新着を名前や内容を伏せて通知します。アプリをロックしたり、ネットワークを切断または変更したりするとオフになります。</string>
+    <string name="message_alert_blocked">通知がオフです。Android の設定で通知の権限を確認してください。チャットは引き続き利用できます。</string>
+    <string name="message_alert_on">この接続で有効にする</string>
+    <string name="message_alert_off">通知をオフにする</string>
 </resources>

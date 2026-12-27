@@ -9,5 +9,6 @@ class MeshTalkApplication : Application() {
         // Set the private spill directory before the first SQLCipher connection.
         // Only the disposable encrypted query pager uses temporary files.
         Os.setenv("SQLITE_TMPDIR", cacheDir.absolutePath, true)
+        clearMessageNotification(this)
     }
 }

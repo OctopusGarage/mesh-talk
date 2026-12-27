@@ -210,4 +210,10 @@
     <string name="verify_remove">移除驗證</string>
     <string name="verify_remove_detail">停止自動補收呢部裝置嘅私訊。已有訊息會保留。</string>
     <string name="verify_offline">暫時冇裝置可以核對。請等雙方裝置上線後再試。</string>
+    <string name="message_alerts">新訊息通知</string>
+    <string name="message_alert_body">你有新訊息。</string>
+    <string name="message_alert_detail">開住 Mesh-Talk 嗰陣，其他對話有新訊息就會通知你，唔會顯示姓名同內容。鎖定程式、斷線或者轉網絡就會自動關閉。</string>
+    <string name="message_alert_blocked">通知未開。請喺 Android 設定檢查通知權限。你仍然可以傾偈。</string>
+    <string name="message_alert_on">今次連線開啟</string>
+    <string name="message_alert_off">關閉通知</string>
 </resources>

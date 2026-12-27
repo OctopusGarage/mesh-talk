@@ -198,11 +198,19 @@ impl Reads {
 
     // Stop at the durable high-water limit. The existing reception cursor
     // keeps the unconsumed page until visible reads free capacity.
-    fn include(&mut self, node: &Node, password: &str, page: &HostReceptionPage) -> Result<bool> {
+    fn include(
+        &mut self,
+        node: &Node,
+        password: &str,
+        page: &HostReceptionPage,
+        alerts: Option<&mut MessageAlerts>,
+    ) -> Result<bool> {
         let shared = node.device_sync_policy().history;
+        let live = alerts.as_ref().is_some_and(|a| a.accepts(page.after));
+        let mut added = Vec::new();
         let mut next = None;
         for event in &page.receipts {
-            let (chat, id, clock) = match event {
+            let (chat, id, clock, eligible) = match event {
                 HostReception::DirectMessage(dm) => {
                     let (Some(chat), Some(id)) = (&dm.from_account, dm.message_id) else {
                         continue;
@@ -210,7 +218,12 @@ impl Reads {
                     if chat == &self.ledger.account || key(chat).is_err() {
                         continue;
                     }
-                    (chat.clone(), id, dm.authored_at)
+                    (
+                        chat.clone(),
+                        id,
+                        dm.authored_at,
+                        dm.protection.is_none() && dm.text.len() <= MAX_TEXT,
+                    )
                 }
                 HostReception::ChannelMessage(row)
                     if !row.own_device
@@ -230,6 +243,7 @@ impl Reads {
                         hex::encode(row.channel_id.as_bytes()),
                         row.event_id,
                         row.wall_clock,
+                        true,
                     )
                 }
                 _ => continue,
@@ -239,12 +253,14 @@ impl Reads {
                 continue;
             }
             let ledger = next.get_or_insert_with(|| self.ledger.clone());
-            ledger
-                .chats
-                .entry(chat)
-                .or_default()
-                .entry(id)
-                .or_insert(clock);
+            let rows = ledger.chats.entry(chat);
+            let candidate = (live && eligible).then(|| rows.key().clone());
+            if let std::collections::btree_map::Entry::Vacant(entry) = rows.or_default().entry(id) {
+                entry.insert(clock);
+                if let Some(chat) = candidate {
+                    added.push((chat, id));
+                }
+            }
         }
         if let Some(mut next) = next {
             if next.len() > MAX_UNREAD {
@@ -252,6 +268,9 @@ impl Reads {
             }
             next.through = page.next;
             self.commit(next, password)?;
+            if let Some(alerts) = alerts {
+                alerts.record(added);
+            }
         }
         Ok(true)
     }
@@ -275,7 +294,7 @@ impl State {
         self.reads
             .as_mut()
             .ok_or(MobileError::Unavailable)?
-            .include(&self.node, &self.password, page)
+            .include(&self.node, &self.password, page, self.alerts.as_mut())
     }
 
     pub(super) fn unread(&self, account: &str) -> Option<&BTreeMap<Id, u64>> {

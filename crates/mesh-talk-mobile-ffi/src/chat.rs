@@ -1,6 +1,8 @@
 //! Read projections are disposable. The core account document, outgoing
 //! request record and history remain authoritative after process death.
 mod actions;
+mod alerts;
+pub(crate) use alerts::MessageAlerts;
 pub(crate) mod attachments;
 pub use actions::{ReactionCount, ReactionCounts};
 mod contacts;

@@ -74,6 +74,9 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
 
     private val refreshes = Channel<MobileSession>(Channel.CONFLATED)
     private var session: MobileSession? = null
+    val alerts = MessageAlerts(app, viewModelScope, io) {
+        session?.takeIf { ui.network == NetworkState.Active }
+    }
     val groups = GroupController(viewModelScope, io, { session }) { refreshes.trySend(it) }
     private var generation = 0L
     private var screen = 0L
@@ -138,6 +141,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
                         Triple(inbox, timeline, owner.identity())
                     }
                     if (session !== owner || revision != networkRevision || switching.busy) continue
+                    alerts.receive(inbox, ui.peer?.accountId ?: groups.view?.id)
                     ui = if (directory === ui.directory) ui.copy(
                         people = inbox.people, me = identity, unreadFull = inbox.unreadFull,
                         favoriteRevision = inbox.favoriteRevision,
@@ -324,6 +328,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
 
     private fun networkChanged(owner: MobileSession, ready: Boolean) {
         if (switching.busy) return lock()
+        if (alerts.mode != AlertMode.Off) alerts.disable()
         switching.reset()
         val revision = ++networkRevision
         if (ready) {
@@ -370,6 +375,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     fun stopDiscovery(next: NetworkState = NetworkState.Off) {
         val owner = session ?: return
         if (switching.busy) return lock()
+        alerts.reset()
         switching.reset()
         val revision = ++networkRevision
         wifi?.close()
@@ -788,6 +794,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
         val ticket = ++generation
         ++screen
         ++networkRevision
+        alerts.reset()
         val current = ui
         val groupDraft = groups.reset()
         files.close()

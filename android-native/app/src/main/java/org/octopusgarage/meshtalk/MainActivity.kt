@@ -157,6 +157,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         if (needsPermission() && phone.state.value.network == NetworkState.Active) phone.permissionDenied()
+        phone.alerts.recheck()
     }
 
     override fun onUserLeaveHint() {

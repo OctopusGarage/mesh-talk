@@ -240,6 +240,11 @@ internal fun Home(
     val directory = ui.directory
     val showNearby = directory.nearby
     var menu by remember { mutableStateOf(false) }
+    var showAlerts by remember { mutableStateOf(false) }
+    if (ui.network == NetworkState.Active && showAlerts) {
+        MessageAlertDialog(phone.alerts) { showAlerts = false }
+    }
+    LaunchedEffect(ui.network) { if (ui.network != NetworkState.Active) showAlerts = false }
     var language by remember { mutableStateOf(false) }
     if (language) {
         LanguageDialog(ui.appearance?.language, { language = false }) { tag ->
@@ -280,6 +285,13 @@ internal fun Home(
                     menu = false
                     phone.security.open()
                 })
+                if (ui.network == NetworkState.Active) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.message_alerts)) },
+                        onClick = { menu = false; showAlerts = true },
+                        trailingIcon = { if (phone.alerts.mode == AlertMode.Enabled) Icon(Icons.Default.Check, null) },
+                    )
+                }
                 DropdownMenuItem(text = { Text(stringResource(R.string.linked_devices)) }, onClick = {
                     menu = false
                     phone.linking.showDevices()

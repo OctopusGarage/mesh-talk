@@ -210,4 +210,10 @@
     <string name="verify_remove">Remover verificação</string>
     <string name="verify_remove_detail">Parar de recuperar mensagens privadas automaticamente deste dispositivo. As mensagens existentes serão mantidas.</string>
     <string name="verify_offline">Nenhum dispositivo para comparar. Reconecte os dois e tente novamente.</string>
+    <string name="message_alerts">Notificações de mensagens</string>
+    <string name="message_alert_body">Você tem uma nova mensagem.</string>
+    <string name="message_alert_detail">Com o Mesh-Talk aberto, receba avisos de outras conversas sem nomes nem conteúdo. Os avisos param ao bloquear o aplicativo, desconectar ou trocar de rede.</string>
+    <string name="message_alert_blocked">As notificações estão desativadas. Confira as permissões nas configurações do Android. Você pode continuar conversando.</string>
+    <string name="message_alert_on">Ativar nesta conexão</string>
+    <string name="message_alert_off">Desativar avisos</string>
 </resources>

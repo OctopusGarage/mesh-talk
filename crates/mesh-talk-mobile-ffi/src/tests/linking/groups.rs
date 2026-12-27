@@ -138,6 +138,7 @@ fn group_creation_invitation_and_account_messages_use_the_participant() {
             .group_members(group.clone())
             .is_ok_and(|a| a.iter().any(|v| v.account_id == his_id))
     });
+    peer.set_message_alerts(true).unwrap();
     let send = owner.group_operation_id().unwrap();
     let text = "Mont Blanc".to_owned();
     let result = owner
@@ -172,8 +173,9 @@ fn group_creation_invitation_and_account_messages_use_the_participant() {
     assert!(!incoming[0].mine);
     assert!(incoming[0].author.is_some());
     let reply_to = incoming[0].id.clone();
+    let mut alerts = Vec::new();
     wait_for(|| {
-        peer.inbox().unwrap();
+        alerts.extend(peer.inbox().unwrap().new_alerts);
         peer.group_info(group.clone())
             .unwrap()
             .first_unread
@@ -181,6 +183,8 @@ fn group_creation_invitation_and_account_messages_use_the_participant() {
             == Some(&reply_to)
     });
     let unread = || peer.group_info(group.clone()).unwrap().unread;
+    assert_eq!(alerts, [group.clone()]);
+    assert!(peer.inbox().unwrap().new_alerts.is_empty());
     assert_eq!(unread(), 1);
     assert!(peer.group_history(group.clone(), None).unwrap().messages[0].unread);
     let matches = peer
@@ -201,6 +205,7 @@ fn group_creation_invitation_and_account_messages_use_the_participant() {
     peer.mark_group_visible(group.clone(), vec![reply_to.clone(), reply_to.clone()])
         .unwrap();
     assert_eq!(unread(), 0);
+    assert!(peer.inbox().unwrap().active_alerts.is_empty());
     assert!(!peer.group_history(group.clone(), None).unwrap().messages[0].unread);
     peer.favorite_group_messages(group.clone(), None, vec![reply_to.clone()])
         .unwrap();

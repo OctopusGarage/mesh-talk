@@ -43,6 +43,7 @@ pub(super) struct State {
     pub contacts: super::chat::Contacts,
     pub submissions: Option<super::chat::Submissions>,
     pub reads: Option<super::chat::Reads>,
+    pub alerts: Option<super::chat::MessageAlerts>,
     pub favorites: tokio::sync::watch::Receiver<u64>,
     pub roster: Arc<Mutex<Roster>>,
     pub activity: Option<super::device_activity::Activity>,
@@ -207,6 +208,7 @@ impl State {
             contacts: Default::default(),
             submissions: None,
             reads: None,
+            alerts: None,
             cursor,
             roster,
             activity: None,
@@ -369,9 +371,15 @@ impl State {
         let mut acknowledge = recovered;
         let mut full = false;
         if recovered.is_none() && head != self.cursor {
+            // An opt-in can fall in the middle of the unacknowledged
+            // prefix. Never mix the two sides of it in one reception page.
+            let through = self
+                .alerts
+                .as_ref()
+                .map_or(head, |a| a.through(self.cursor, head));
             let page = self
                 .node
-                .reception_page(self.cursor, Some(head), ReceptionLimit::default())
+                .reception_page(self.cursor, Some(through), ReceptionLimit::default())
                 .map_err(profile)?;
             if self.include_arrivals(&page)? {
                 acknowledge = Some(page.next);
@@ -395,6 +403,7 @@ impl State {
                 .map_err(profile)?;
             self.cursor = next;
         }
+        self.project_alerts(&mut inbox);
         inbox.more = reviewing || (!full && self.cursor != head);
         Ok(inbox)
     }

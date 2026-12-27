@@ -16,6 +16,8 @@ pub struct Inbox {
     pub total: u32,
     pub has_nearby: bool,
     pub unread_full: bool,
+    pub new_alerts: Vec<String>,
+    pub active_alerts: Vec<String>,
     pub favorite_revision: u64,
     pub more: bool,
 }
@@ -360,6 +362,8 @@ impl State {
             total: ids.len() as u32,
             has_nearby: !nearby.is_empty(),
             unread_full: false,
+            new_alerts: Vec::new(),
+            active_alerts: Vec::new(),
             favorite_revision: *self.favorites.borrow(),
             more: false,
         })

@@ -210,4 +210,10 @@
     <string name="verify_remove">取消核对</string>
     <string name="verify_remove_detail">停止从该设备自动补收私聊消息。已有消息会保留。</string>
     <string name="verify_offline">暂无可比对的设备。请让双方设备重新上线后再试。</string>
+    <string name="message_alerts">新消息通知</string>
+    <string name="message_alert_body">你有新消息。</string>
+    <string name="message_alert_detail">应用在前台时，其他会话的新消息会触发通知。通知隐藏姓名和内容。锁定应用、断开或切换网络后自动关闭。</string>
+    <string name="message_alert_blocked">通知未开启。请在 Android 设置中检查通知权限。聊天不受影响。</string>
+    <string name="message_alert_on">本次连接开启</string>
+    <string name="message_alert_off">关闭通知</string>
 </resources>

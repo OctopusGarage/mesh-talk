@@ -272,6 +272,76 @@ fn committed_local_policy_survives_a_missing_publication_and_retries_only_after_
 }
 
 #[test]
+fn alerts_start_at_consent_and_do_not_replay_unread_or_local_messages() {
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let phone = create(&a, "Alice");
+    let peer = create(&b, "Bob");
+    assert!(phone.set_message_alerts(true).is_err());
+    visible(&phone);
+    visible(&peer);
+    observe(&phone, &peer);
+    observe(&peer, &phone);
+    let own = phone.identity().unwrap().account_id;
+    let chat = peer.identity().unwrap().account_id;
+    let send = |n: u8| {
+        let id = peer
+            .send(
+                own.clone(),
+                format!("message {n}"),
+                None,
+                hex::encode([n; 32]),
+            )
+            .unwrap();
+        wait_for(|| {
+            phone
+                .history(chat.clone(), 8)
+                .unwrap()
+                .iter()
+                .any(|m| m.id == id)
+        });
+        id
+    };
+    let page = || phone.inbox_page(false, None, Some(chat.clone())).unwrap();
+    send(1);
+    // The first inbox turn after consent has pre-consent work still queued.
+    phone.set_message_alerts(true).unwrap();
+    let second = send(2);
+    let backlog = page();
+    assert!(backlog.more);
+    assert!(backlog.new_alerts.is_empty());
+    assert_eq!(backlog.selected.unwrap().unread, 1);
+    let live = page();
+    assert_eq!(live.new_alerts, [chat.clone()]);
+    assert_eq!(live.selected.unwrap().unread, 2);
+    let later = page();
+    assert!(later.new_alerts.is_empty());
+    assert_eq!(later.active_alerts, [chat.clone()]);
+    phone.mark_visible(chat.clone(), vec![second]).unwrap();
+    let read = page();
+    assert!(read.active_alerts.is_empty());
+    assert_eq!(read.selected.unwrap().unread, 1);
+    phone
+        .send(own.clone(), "local".into(), None, "ef".repeat(32))
+        .unwrap();
+    assert!(page().new_alerts.is_empty());
+    phone.set_message_alerts(false).unwrap();
+    send(3);
+    assert!(page().new_alerts.is_empty());
+    phone.set_message_alerts(true).unwrap();
+    send(4);
+    assert_eq!(page().new_alerts, [chat.clone()]);
+    phone.disconnect().unwrap();
+    assert!(page().active_alerts.is_empty());
+    phone.lock().unwrap();
+    let recovered = MobileSession::open(root(&a), PASSWORD.into(), None).unwrap();
+    let inbox = recovered.inbox_page(false, None, Some(chat)).unwrap();
+    assert_eq!(inbox.selected.unwrap().unread, 3);
+    assert!(inbox.new_alerts.is_empty());
+    assert!(inbox.active_alerts.is_empty());
+}
+
+#[test]
 fn saved_unread_cut_recovers_before_ack_and_honors_a_linked_read() {
     use mesh_talk_core::node::{DocumentConversation, ReceptionConsumer, ReceptionLimit};
     let a = tempfile::tempdir().unwrap();

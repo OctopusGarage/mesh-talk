@@ -200,8 +200,9 @@ targets desktop feature parity with native mobile interactions.
    Verify [individual and merged text forwarding](architecture/android-client-design.md#forward-selected-text)
    and [temporary chats](architecture/android-client-design.md#start-and-end-temporary-chats).
    Qualify [photo and file transfer](architecture/android-client-design.md#send-and-save-attachments)
-   with Android document providers and single-file forwarding. Complete
-   notification privacy, network changes and offline recovery.
+   with Android document providers and single-file forwarding. Validate
+   [foreground notifications](architecture/android-client-design.md#private-message-notifications),
+   network changes and offline recovery. Qualify consented wake behavior separately.
 3. **Wider connectivity and media.** Qualify [routed chat](architecture/android-client-design.md#beyond-one-lan)
    and the [post-office client](architecture/android-client-design.md#use-a-post-office)
    on separate physical networks. Complete backup and recovery, calls

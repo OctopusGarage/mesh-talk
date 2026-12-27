@@ -1039,6 +1039,37 @@ read receipts only with history sync enabled. With sync off, remove
 only the local unread entry. No public receipt goes to the sender.
 Measure encrypted rewrite cost and catch-up on a full ledger before release.
 
+### Private message notifications
+
+With Nearby connected, open **More → Message notifications** to opt in
+for this connection. On Android 13 and later, request
+[notification permission](https://developer.android.com/develop/ui/views/notifications/notification-permission)
+only after confirmation. Denial or a disabled channel leaves conversation,
+reception and unread counts available. Recheck access on resume and before
+posting. Discard a late grant after cancellation or a change of session.
+
+Snapshot the existing reception head on consent. If a page spans that
+boundary, finish the older prefix first without announcing it. For later
+pages, record only newly inserted eligible incoming IDs after committing
+the unread ledger. Acknowledge the page before exposing hints to Android.
+Keep up to 64 such IDs in memory per participant. Drop older hints at
+capacity without changing unread state. Recheck group membership for a
+new group alert. Skip protected content, history imports, temporary chats,
+local sends and the open chat. Do not reconstruct hints from saved unread
+rows, a recovered cut or a read on another device.
+
+Post one replaceable, local-only
+[notification](https://developer.android.com/develop/ui/views/notifications/build-notification)
+with generic text, secret lock-screen visibility and a one-minute OS
+timeout. Its immutable intent opens the normal activity without passing
+an account, message, address or navigation target. Never treat a tap as
+read evidence. Clear the summary when its last contributing chat is read,
+on opt-out, disconnect, network change, profile retirement or cold launch.
+Rotation alone retains consent. The existing inbox wake and read review
+drive updates. No separate poll, service, durable queue or wake lock runs.
+The app still suspends reception on background lock. Test vendor-specific
+notification surfaces, revocation and energy use on physical devices.
+
 ## LAN discovery and delivery
 
 Keep the [existing discovery protocol](../ARCHITECTURE.md#4-networking--delivery-discovery-node-postoffice)
