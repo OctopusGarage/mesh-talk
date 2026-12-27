@@ -4325,7 +4325,12 @@ outstanding pair debt. Other owners can change the global Control digest after
 that padding input is ready; whole-domain digest convergence is a separate
 contract. Before arming A, let B's in-flight Directory and Optional setup pages
 and immediate continuations release their sockets. A gap between pages can
-expose a free slot while the pass still has work queued. Retain strict A setup
+expose a free slot while the pass still has work queued. In the selected
+executor fixture, both directions share the peer socket budget. Observe both
+before publishing the setup Wake and again before holding the natural read,
+all within the same cold setup deadline. Keep the hold free of unrelated waits.
+`executor_setup_waits_for_both_directions_before_the_natural_hold` covers
+an immediate continuation and a deferred retry. Retain strict A setup
 and the later measured A-to-B result and checkpoint ordering. If the resumed
 read cannot obtain local admission, verify its protected retry and unchanged
 deadline with `interrupted_control_keeps_resume_priority_only_through_local_deferral`.
