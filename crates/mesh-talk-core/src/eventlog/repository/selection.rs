@@ -181,8 +181,8 @@ fn initialize_selection_schema(c: &Connection, storage: SelectionStorage) -> Res
     Ok(())
 }
 
-/// Runtime-only scalar charges. Trigger work is constant per admitted row;
-/// retirement performs no counter writes and charges stay conservative after
+/// Runtime-only scalar charges. SqlIndex charges both range tables once per
+/// page in the inserting transaction. Other rows use triggers. Charges survive
 /// deletes or smaller contexts. MAIN schema/legacy authority is unchanged.
 fn initialize_runtime_charge(c: &Connection) -> Result<(), LogError> {
     c.execute_batch("CREATE TABLE IF NOT EXISTS participant_work.participant_sync_cache_charge(view BLOB PRIMARY KEY, bytes INTEGER NOT NULL CHECK(typeof(bytes)='integer' AND bytes>=65536)) WITHOUT ROWID;
@@ -195,8 +195,6 @@ fn initialize_runtime_charge(c: &Connection) -> Result<(), LogError> {
         ("departures", "view,pass,member,event"),
         ("authors", "view,author"),
         ("export_work", "view"),
-        ("range_ids", "view,lane,id"),
-        ("range_nodes", "view,lane,bits,key"),
     ] {
         let predicate = keys
             .split(',')
@@ -1753,18 +1751,87 @@ mod cache_charge_tests {
     }
     #[test]
     fn cache_charge_covers_sql_range_rows_without_recharging_replaced_nodes() {
-        let c = fixture();
-        let id = [4u8; 32];
-        let lane = [5u8; 16];
-        c.execute(
-            "INSERT INTO participant_work.participant_sync_range_ids VALUES(?1,?2,?3)",
-            params![[1u8; 16].as_slice(), lane.as_slice(), id.as_slice()],
-        )
-        .unwrap();
-        for _ in 0..4 {
-            c.execute("INSERT OR REPLACE INTO participant_work.participant_sync_range_nodes VALUES(?1,?2,0,?3,1,?3)",params![[1u8;16].as_slice(),lane.as_slice(),id.as_slice()]).unwrap();
+        use super::super::tests::{database, event};
+        use crate::eventlog::sync::{network::NetworkSyncStore, range::index::RangeRead};
+        let directory = tempfile::tempdir().unwrap();
+        let db = database(&directory);
+        let repo = EventRepository::new(db.clone(), EventDomainId([1; 16])).unwrap();
+        repo.initialize_selections().unwrap();
+        let event = event(
+            &crate::identity::device::DeviceIdentity::generate(),
+            1,
+            vec![],
+            1,
+            EventKind::Message,
+        );
+        repo.append(&event).unwrap();
+        let view = repo.open_view(&event.conversation_id).unwrap();
+        let selection = repo.begin_selection(&view, 1, 512).unwrap().unwrap();
+        let bytes = || repo.selection_cache_bytes(&selection).unwrap();
+        let changes = || db.read(|c| Ok(c.total_changes())).unwrap();
+        let stored = || {
+            db.read(|c| {
+                c.query_row(
+                    "SELECT (SELECT count(*) FROM participant_work.participant_sync_range_ids WHERE view=?1)
+                          + (SELECT count(*) FROM participant_work.participant_sync_range_nodes WHERE view=?1)",
+                    [selection.id.as_slice()],
+                    |row| row.get::<_, i64>(0).map(|n| usize::try_from(n).unwrap()),
+                )
+                .map_err(LogError::from)
+            })
+            .unwrap()
+        };
+        let base = bytes();
+        let mut source = selection.range_index(0);
+        let mut receiver = selection.range_index(1);
+        let page: Vec<_> = (0..65u8).map(|n| [n.reverse_bits(); 32]).collect();
+        let before = changes();
+        source.insert_page(&[], true).unwrap();
+        assert_eq!(changes(), before);
+        source.insert_page(&page[..32], true).unwrap();
+        let first = stored();
+        assert_eq!(first, 95);
+        assert_eq!(bytes(), base + 256 * first);
+        assert_eq!(changes() - before, first as u64 + 1, "one charge per page");
+        for part in [&page[32..64], &page[64..]] {
+            source.insert_page(part, true).unwrap();
+            assert_eq!(bytes(), base + 256 * stored());
         }
-        assert_eq!(charge(&c), 65536 + 512);
+        receiver.insert_page(&page[..1], true).unwrap();
+        let both = bytes();
+        assert_eq!(both, base + 256 * stored());
+        // The sorted page inserts this new ID before hitting the duplicate.
+        let new = [1; 32];
+        assert!(source.insert_page(&[new, page[1]], true).is_err());
+        assert!(!source.contains(&new).unwrap());
+        assert_eq!(bytes(), both);
+        // Fail the final accounting write after inserting the page.
+        let set_charge = |n: i64| {
+            db.selection_work_transaction(|tx| {
+                tx.execute(
+                    "UPDATE participant_work.participant_sync_cache_charge SET bytes=?1 WHERE view=?2",
+                    params![n, selection.id.as_slice()],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        };
+        set_charge(i64::MAX);
+        let rows = stored();
+        assert!(source.insert_page(&[new], true).is_err());
+        assert_eq!(stored(), rows);
+        assert!(!source.contains(&new).unwrap());
+        set_charge(both as i64);
+        source.insert_page(&[new], false).unwrap();
+        assert_eq!(bytes(), both + 3 * 256);
+        let peak = bytes();
+        assert!(!source.clear_step().unwrap());
+        assert_eq!(bytes(), peak);
+        assert!(source.clear_step().unwrap());
+        assert_eq!(bytes(), peak, "clearing a lane cannot refund a charge");
+        source.insert_page(&page[..1], false).unwrap();
+        assert_eq!(bytes(), peak + 2 * 256);
+        assert!(receiver.contains(&page[0]).unwrap());
     }
     #[test]
     fn cache_charge_schema_is_runtime_only_and_retired_with_its_view() {

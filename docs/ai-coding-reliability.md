@@ -1389,6 +1389,12 @@ checkpoint owner and verifies continuation before the deadline expires.
 
 ### Shared budgets and eligibility checks
 
+When batching a resource charge, verify it against the actual retained rows
+after each page, including replacements and independent namespaces. Keep
+the charge and admitted writes in one transaction. The range storage test
+`cache_charge_covers_sql_range_rows_without_recharging_replaced_nodes`
+forces an accounting failure and checks rollback before retry and rebuild.
+
 Carry fairness through the last shared admission queue. The session pool's
 `short_receive_keeps_one_ordinary_turn_ahead_under_tcp_pressure` fills every
 outbound slot, queues competing callers and releases one slot at a time.

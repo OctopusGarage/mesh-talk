@@ -296,6 +296,15 @@ when IDs share a prefix. Grow the [bounded scratch](performance-requirements.md#
 only after successful nonterminal pages. Keep it local to the SQL lane.
 Every hit still requires the full ID, live edges and the stored leaf.
 
+## Charge range storage in the page transaction
+
+Only the range builder inserts IDs and nodes. Every distinct ID adds an ID
+row and a leaf. Each ID after the first also adds one branch. Use committed
+lane progress to charge these rows once per page and retain the charge on
+clear. A change in tree shape or a new writer must preserve the
+[storage budget](performance-requirements.md#indexed-range-preparation-and-continuation)
+and its row-count regression.
+
 ## Separate selection retirement progress from pending work
 
 Admission yields after any reclamation page, including the final page.

@@ -2288,6 +2288,7 @@
             "node::session::range_sync::tests::",
             "node::session::recent_history::",
             "range_pages_separate_committed_ids_from_sql_changes_and_view_counts",
+            "cache_charge_covers_sql_range_rows_without_recharging_replaced_nodes",
             "sql_range_matches_canonical_tree_and_rolls_back_failed_pages",
             "sql_range_upper_bound_matches_every_prefix_length",
             "sql_range_rebind_with_live_snapshot_preserves_binding_and_summary",

@@ -2424,7 +2424,12 @@ verified runtime scope, test profile and remaining cold-index limitations.
 Retained range plans account heap separately from derived SQL storage: enforce
 32 MiB idle heap, use a 512 MiB soft disk LRU and permit one oversized SQL plan
 to progress. Cache charges must be indexed scalar lookups, not repeated COUNT
-or SUM scans. Cap pending and blocked range frontiers at 4,096. Negotiated
+or SUM scans. Charge the ID and node tables once per nonempty committed
+page. Count new rows at 256 bytes each, including the first leaf in every
+lane. Replacing an ancestor adds no storage. Verify against actual row counts
+on both lanes, including rollback and bounded clearing, in
+`cache_charge_covers_sql_range_rows_without_recharging_replaced_nodes`.
+Cap pending and blocked range frontiers at 4,096. Negotiated
 ordered causal repair uses at most 32 dependency anchors and bounded ascending
 source-rank windows; it must not replay an entire old prefix for every warm gap
 or declare equality before a fresh Merkle check.
