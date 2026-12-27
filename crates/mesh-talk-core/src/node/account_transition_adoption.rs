@@ -4,6 +4,34 @@ use super::{Node, NodeError};
 use crate::identity::{account::Account, account_transition::AccountBindingTransition};
 
 impl Node {
+    /// Replace a compromised account without signing continuity from it.
+    /// Let the host durably bind its recovery intent to the generated target
+    /// before any participant preparation. Reopen from the keystore on return,
+    /// including after a possibly committed write error.
+    pub fn rekey_account_if(
+        &self,
+        account_path: &std::path::Path,
+        password: &str,
+        authorize: impl FnOnce(&str) -> Result<(), NodeError>,
+    ) -> Result<String, NodeError> {
+        let account = Account::generate();
+        let target = account.account_id();
+        authorize(&target)?;
+        self.persist_account_adoption(
+            &account.public(),
+            || {
+                crate::identity::account_keystore::save(account_path, password, &account)
+                    .map_err(|e| NodeError::Channel(format!("persist new account: {e}")))
+            },
+            || {
+                crate::identity::account_keystore::load(account_path, password)
+                    .map(|account| account.public())
+                    .map_err(|e| NodeError::Channel(e.to_string()))
+            },
+        )?;
+        Ok(target)
+    }
+
     /// Keep the proof private until a subsequent startup loads the adopted root.
     /// A failed keystore write can already have replaced the file, so recovery
     /// must consult the loaded keystore rather than the write's return value.

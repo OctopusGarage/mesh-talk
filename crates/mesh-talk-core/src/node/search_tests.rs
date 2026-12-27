@@ -864,6 +864,56 @@ async fn search_context_channel_uses_canonical_exact_identity() {
     node.recall_channel(channel, history[1].id).await.unwrap();
     settle_channel_reads(&node, channel);
     assert!(node.search_context(&reference).unwrap().is_none());
+    let window = node
+        .channel_history_window(channel, history[1].id)
+        .unwrap()
+        .unwrap();
+    let anchor = &window.messages[1];
+    assert_eq!(anchor.id, history[1].id);
+    assert!(anchor.recalled && anchor.text.is_empty() && anchor.recalled_text.is_none());
+    let other = node.create_channel("other", vec![]).await.unwrap();
+    node.send_channel_message(other, b"duplicate")
+        .await
+        .unwrap();
+    let matches = node
+        .search_recent_channel_where(channel, "DuPliCate", 10, |_| true)
+        .unwrap();
+    assert_eq!(matches.hits.len(), 2);
+    assert!(matches.hits.iter().all(|hit| {
+        matches!(hit.reference, SearchReference::Channel { channel_id, message_id: Some(id) }
+            if channel_id == channel && id != history[1].id)
+    }));
+    let selected = node
+        .search_recent_channel_where(channel, "duplicate", 1, |entry| entry.id == history[0].id)
+        .unwrap();
+    assert_eq!(selected.hits.len(), 1);
+    assert_eq!(
+        selected.hits[0].reference,
+        SearchReference::Channel {
+            channel_id: channel,
+            message_id: Some(history[0].id),
+        }
+    );
+    // Sent rows and equal text in another group never prove a local arrival.
+    assert_eq!(
+        node.retained_message_arrivals(&[
+            (
+                crate::node::MessageDestination::Channel(channel),
+                history[0].id
+            ),
+            (
+                crate::node::MessageDestination::Channel(other),
+                history[0].id
+            ),
+        ])
+        .unwrap(),
+        [false, false]
+    );
+    assert!(
+        node.channel_history_window(other, history[1].id)
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]

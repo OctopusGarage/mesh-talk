@@ -448,6 +448,12 @@ impl Node {
         }
         Ok(())
     }
+    /// A foreign ID is a status lookup, never a fresh send from this device.
+    /// Hosts can reject it before consuming an editable draft.
+    pub fn is_local_account_group_operation(&self, id: AccountGroupOperationId) -> bool {
+        id.matches_origin(&self.identity.public())
+    }
+
     /// Mint an ID without admitting work or writing account/device storage.
     pub fn new_account_group_operation_id(
         &self,

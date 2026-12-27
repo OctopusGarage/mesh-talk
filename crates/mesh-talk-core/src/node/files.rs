@@ -2949,7 +2949,10 @@ impl Node {
         invalidated.map_err(|err| NodeError::File(format!("invalidate retained attachment: {err}")))
     }
 
-    pub(in crate::node) fn stage_drive_attachment(
+    /// Verify and stream an attachment into a caller-owned temporary path.
+    /// A staged copy is neither a completed user export nor permission to
+    /// reclaim the original when a later provider write fails.
+    pub fn stage_attachment_copy(
         &self,
         file: ConversationId,
         path: &Path,

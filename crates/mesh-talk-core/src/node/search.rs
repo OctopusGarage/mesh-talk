@@ -138,6 +138,32 @@ impl Node {
         )
     }
 
+    /// Search just the selected group. The caller resolves display access
+    /// and rechecks it before navigating to the returned reference.
+    pub fn search_recent_channel_where(
+        &self,
+        channel: ConversationId,
+        query: &str,
+        limit: usize,
+        visible: impl Fn(&super::HistoryEntry) -> bool,
+    ) -> Result<RecentSearchResults, NodeError> {
+        self.search_recent_in(
+            query,
+            limit,
+            || {
+                let target = hex::encode(channel.as_bytes());
+                Ok(vec![SearchConversation {
+                    id: channel,
+                    label: target.clone(),
+                    target,
+                    account_id: None,
+                    source: SearchSource::Channel,
+                }])
+            },
+            visible,
+        )
+    }
+
     fn search_recent_in(
         &self,
         query: &str,

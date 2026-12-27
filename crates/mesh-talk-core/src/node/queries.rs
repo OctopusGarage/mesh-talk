@@ -5,7 +5,7 @@
 
 use super::conversation::{account_conversation_id, dm_conversation_id};
 use super::node::FileHistoryInfo;
-use super::{DmEnvelope, HistoryEntry, MessageBody, Node};
+use super::{DmEnvelope, HistoryEntry, MessageBody, MessageDestination, Node};
 use crate::eventlog::event::{ConversationId, EventId};
 use crate::identity::device::PublicIdentity;
 
@@ -16,6 +16,23 @@ impl Node {
         &self,
         arrivals: &[(String, EventId)],
     ) -> Result<Vec<bool>, super::NodeError> {
+        if arrivals.len() > super::transcript_repository::MAX_PAGE_ROWS {
+            return Err(crate::eventlog::LogError::InvalidPageBudget.into());
+        }
+        self.retained_message_arrivals(
+            &arrivals
+                .iter()
+                .map(|(account, id)| (MessageDestination::Account(account.clone()), *id))
+                .collect::<Vec<_>>(),
+        )
+    }
+
+    /// Recheck one page of exact host receipts in their original namespaces.
+    /// Membership and permission to display a group remain separate checks.
+    pub fn retained_message_arrivals(
+        &self,
+        arrivals: &[(MessageDestination, EventId)],
+    ) -> Result<Vec<bool>, super::NodeError> {
         use super::transcript_repository::{MAX_PAGE_ROWS, TranscriptRepository};
         if arrivals.len() > MAX_PAGE_ROWS {
             return Err(crate::eventlog::LogError::InvalidPageBudget.into());
@@ -23,13 +40,23 @@ impl Node {
         let own = self.account_id();
         let keys: Vec<_> = arrivals
             .iter()
-            .map(|(peer, id)| (account_conversation_id(&own, peer), *id))
+            .map(|(target, id)| {
+                let conversation = match target {
+                    MessageDestination::Account(peer) => account_conversation_id(&own, peer),
+                    MessageDestination::Channel(group) => *group,
+                };
+                (conversation, *id)
+            })
             .collect();
         let metadata = TranscriptRepository::incoming_metadata(&self.storage, &keys)?;
         let mut result = Vec::with_capacity(keys.len());
-        for (((peer, _), (conversation, id)), row) in arrivals.iter().zip(keys).zip(metadata) {
+        for (((target, _), (conversation, id)), row) in arrivals.iter().zip(keys).zip(metadata) {
+            let peer = match target {
+                MessageDestination::Account(peer) => Some(peer.as_str()),
+                MessageDestination::Channel(_) => None,
+            };
             let visible = if let Some(row) = row {
-                peer != &own
+                peer != Some(own.as_str())
                     && !self.temporary_hidden(conversation)?
                     && !row.deadline.is_some_and(|deadline| {
                         self.recipient_metadata_expired(deadline, id, row.clock)
@@ -37,8 +64,8 @@ impl Node {
                     && !self.message_recalled_selected(
                         conversation,
                         id,
-                        Some(peer),
-                        Some(&row.sender),
+                        peer,
+                        peer.map(|_| row.sender.as_str()),
                     )?
             } else {
                 false
@@ -250,6 +277,20 @@ impl Node {
         }
     }
 
+    /// Invalidation hint for a channel window and its reaction counts.
+    /// A control can change a count while all visible message IDs stay put.
+    /// Read before projecting the window. Never use as membership evidence.
+    pub fn channel_history_revision(
+        &self,
+        channel: ConversationId,
+    ) -> Result<u64, crate::eventlog::LogError> {
+        let log = self.log.lock().expect("log mutex");
+        Ok(log
+            .repository()?
+            .metadata(&channel)?
+            .map_or(0, |row| row.revision as u64))
+    }
+
     /// The last `limit` messages of a channel in deterministic causal order.
     /// Sender-key wire keys are single-use and gone after one decrypt, so history is
     /// served from the stores — our own sent plaintext from the sent sidecar, plus the
@@ -270,6 +311,25 @@ impl Node {
         limit: usize,
         since_ms: Option<u64>,
     ) -> Result<Vec<HistoryEntry>, super::NodeError> {
+        self.channel_projection(channel, HistorySelection::Recent(limit, since_ms))
+            .map(|context| context.map_or_else(Vec::new, |context| context.messages))
+    }
+
+    /// Navigate by logical ID, including a recalled or protected anchor.
+    /// The ordinary history projection still redacts unavailable content.
+    pub fn channel_history_window(
+        &self,
+        channel: ConversationId,
+        anchor: EventId,
+    ) -> Result<Option<super::SearchContext>, super::NodeError> {
+        self.channel_projection(channel, HistorySelection::Window(anchor))
+    }
+
+    fn channel_projection(
+        &self,
+        channel: ConversationId,
+        selection: HistorySelection<'_>,
+    ) -> Result<Option<super::SearchContext>, super::NodeError> {
         // Signed channel identity is authoritative even before a restored
         // channel appears in presentation. The selected history path below
         // independently checks canonical/recall readiness before hydration.
@@ -281,10 +341,9 @@ impl Node {
             .has_kind(&channel, crate::eventlog::EventKind::MembershipChange)?
             && self.channel_shared_reference(channel).is_none()
         {
-            return Ok(Vec::new());
+            return Ok(None);
         }
-        self.project_history(channel, None, HistorySelection::Recent(limit, since_ms))
-            .map(|context| context.map_or_else(Vec::new, |context| context.messages))
+        self.project_history(channel, None, selection)
     }
 
     /// The last `limit` messages of the DM with `peer`, both directions, in time

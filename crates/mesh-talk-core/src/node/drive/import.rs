@@ -94,7 +94,7 @@ impl Node {
                 .ok_or_else(|| invalid("Invalid attachment"))?;
             staging = tempfile::tempdir().map_err(io)?;
             let target = staging.path().join(&file.name);
-            self.stage_drive_attachment(conv, &target)?;
+            self.stage_attachment_copy(conv, &target)?;
             collect(&target, &parent, 0, &mut items)?;
             original = Some(file);
         } else {

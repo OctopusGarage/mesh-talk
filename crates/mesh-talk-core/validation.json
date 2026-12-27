@@ -974,6 +974,10 @@
         "guide": "docs/architecture/module-boundaries.md#account-and-device-ownership",
         "invariants": [
           {
+            "name": "Classify a locally minted group operation ID with the same device-origin predicate used by admission. Foreign lookups never establish fresh local sends.",
+            "reference": "docs/architecture/communication-channels.md"
+          },
+          {
             "name": "Settled group operation publication checks the paired source revisions and one bounded page per file metadata owner. Missing rows, expiry, suppression and recall remain independent inputs.",
             "reference": "docs/performance-requirements.md"
           },
@@ -1841,6 +1845,7 @@
             "node::runtime::tests::failed_link_keystore_save_does_not_publish_and_can_retry_after_restart",
             "node::runtime::tests::stale_link_authorization_cannot_stage_an_account_transition",
             "node::runtime::tests::security_rekey_does_not_publish_linking_account_continuity",
+            "node::runtime::retirement_tests::participant_rekey_reopens_same_device_with_exact_next_account",
             "transition_requires_existing_full_identity_pin_and_atomic_persistence"
           ]
         }
@@ -2123,6 +2128,7 @@
     {
       "id": "core-search-references",
       "paths": [
+        "crates/mesh-talk-core/src/node/queries.rs",
         "crates/mesh-talk-core/src/node/search.rs",
         "crates/mesh-talk-core/src/node/search_tests.rs",
         "crates/mesh-talk-core/src/node/message.rs",
@@ -2153,7 +2159,7 @@
             "reference": "docs/ARCHITECTURE.md#recent-search-references"
           },
           {
-            "name": "Exact context remains namespace-scoped, caps output at 51 canonical rows and omits recalled re-edit plaintext; missing, recalled or expired targets are unavailable",
+            "name": "Exact context remains namespace-scoped, caps output at 51 canonical rows and omits recalled re-edit plaintext. Search excludes recalled and expired targets. History navigation retains the exact redacted recall anchor.",
             "reference": "docs/ARCHITECTURE.md#recent-search-references"
           },
           {

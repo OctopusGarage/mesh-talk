@@ -1621,24 +1621,8 @@ impl NodeRuntime {
     /// NOT a silent revocation: contacts re-discover you under the new account, and your
     /// other good devices must be re-linked.
     pub fn rekey_account(&self) -> Result<String, NodeError> {
-        let account = crate::identity::account::Account::generate();
-        self.node.persist_account_adoption(
-            &account.public(),
-            || {
-                crate::identity::account_keystore::save(
-                    &self.account_path,
-                    &self.password,
-                    &account,
-                )
-                .map_err(|e| NodeError::Channel(format!("persist new account: {e}")))
-            },
-            || {
-                crate::identity::account_keystore::load(&self.account_path, &self.password)
-                    .map(|account| account.public())
-                    .map_err(|e| NodeError::Channel(e.to_string()))
-            },
-        )?;
-        Ok(account.account_id())
+        self.node
+            .rekey_account_if(&self.account_path, &self.password, |_| Ok(()))
     }
 
     /// Enter "link a device" mode; returns the one-time code to display.
