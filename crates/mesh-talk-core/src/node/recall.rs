@@ -681,17 +681,30 @@ mod acceptance_tests {
 
     #[tokio::test]
     async fn sibling_recalls_imported_account_message_without_original_device_sentlog() {
+        use crate::node::test_support::IndependentPeerRuntime;
         use std::sync::Arc;
         use std::time::Duration;
         let dir = tempfile::tempdir().unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let source_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let sibling_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let account = Account::generate();
         let source_identity = DeviceIdentity::generate();
         let sibling_identity = DeviceIdentity::generate();
         let recipient_identity = DeviceIdentity::generate();
         let recipient_account = Account::generate();
-        let source_proof = Announce::new_with_account(&source_identity, &account, "source", 9);
-        let sibling_proof = Announce::new_with_account(&sibling_identity, &account, "sibling", 9);
+        let source_proof = Announce::new_with_account(
+            &source_identity,
+            &account,
+            "source",
+            source_listener.local_addr().unwrap().port(),
+        );
+        let sibling_proof = Announce::new_with_account(
+            &sibling_identity,
+            &account,
+            "sibling",
+            sibling_listener.local_addr().unwrap().port(),
+        );
         let recipient_proof = Announce::new_with_account(
             &recipient_identity,
             &recipient_account,
@@ -710,7 +723,7 @@ mod acceptance_tests {
             account,
             &recipient_proof,
         );
-        let (recipient, _, _) = super::super::test_support::node_with_files(
+        let (recipient, mut incoming, _) = super::super::test_support::node_with_files(
             &dir.path().join("recipient"),
             recipient_identity,
             recipient_account,
@@ -729,17 +742,33 @@ mod acceptance_tests {
             )
             .unwrap();
         }
-        let mut tasks = tokio::task::JoinSet::new();
-        tasks.spawn(recipient.clone().run_accept_loop(listener));
+        let mut receiver = IndependentPeerRuntime::start(recipient.clone(), listener).await;
+        let mut sender = IndependentPeerRuntime::start(source.clone(), source_listener).await;
+        receiver.launch();
+        sender.launch();
         let id = source
             .enqueue_to_account(&recipient.account_id(), b"account-owned original", None)
             .await
             .unwrap();
-        source.flush_delivery(id).await;
+        // Admission and one direct attempt cannot establish the prerequisite
+        // for a remote recall. Observe the actual receiver before backfill.
+        let original = tokio::time::timeout(Duration::from_secs(60), incoming.recv())
+            .await
+            .expect("recipient receives the original through the sender's delivery worker")
+            .expect("recipient still owns its message stream");
+        assert_eq!(original.message_id, Some(id));
         assert_eq!(
-            recipient.account_history(&source.account_id(), 10).unwrap()[0].id,
-            id
+            original.from_account.as_deref(),
+            Some(source.account_id().as_str())
         );
+        assert_eq!(original.text, b"account-owned original");
+        let history = recipient.account_history(&source.account_id(), 10).unwrap();
+        assert!(
+            history
+                .iter()
+                .any(|entry| entry.id == id && !entry.recalled)
+        );
+        sender.pause().await;
         sibling
             .import_account_backfill(&source.export_account_backfill().unwrap())
             .unwrap();
@@ -757,13 +786,25 @@ mod acceptance_tests {
             .unwrap();
         assert_eq!(imported[0].id, id);
         assert!(imported[0].from_me);
+        let mut linked = IndependentPeerRuntime::start(sibling.clone(), sibling_listener).await;
+        linked.launch();
         sibling
             .recall_account(&recipient.account_id(), id)
             .await
             .expect("a certified sibling can recall the account's imported own message");
         tokio::time::timeout(Duration::from_secs(3), async {
             loop {
-                if recipient.account_history(&source.account_id(), 10).unwrap()[0].recalled {
+                if recipient
+                    .account_history(&source.account_id(), 10)
+                    .unwrap()
+                    .iter()
+                    .any(|row| {
+                        row.id == id
+                            && row.recalled
+                            && row.text.is_empty()
+                            && row.recalled_text.is_none()
+                    })
+                {
                     break;
                 }
                 tokio::time::sleep(Duration::from_millis(10)).await;
@@ -779,7 +820,8 @@ mod acceptance_tests {
             recalled[0].recalled_text.as_deref(),
             Some(b"account-owned original".as_slice())
         );
-        tasks.shutdown().await;
+        linked.stop().await;
+        receiver.stop().await;
     }
 
     #[tokio::test]

@@ -439,6 +439,11 @@ Release fault helpers before joining hosts, and preserve body failure after
 actual retirement. Each online sender needs its normal delivery recovery owner
 and an advertised address bound to its real listener. Local acceptance followed
 by one best-effort flush cannot prove recovery after a transient exchange failure.
+For [a sibling recall after backfill](../crates/mesh-talk-core/src/node/recall.rs),
+observe the original ID, account and body on the recipient before importing
+history. Pause the source, keep the sibling's sent log empty and require the
+same ID to become a redacted tombstone on the recipient. An empty history
+immediately after a flush is inconclusive.
 The [fresh-handshake and own-copy controls](../crates/mesh-talk-core/src/node/delivery_runtime_tests.rs)
 exercise recovery of the same accepted message without resending; the latter
 holds both sibling workers after its durable copy completes and requires target
