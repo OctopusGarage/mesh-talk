@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/mesh-talk-protocol", "crates/mesh-talk-core", "crates/mesh-talk-integrations", "crates/mesh-talk-mcp", "crates/mesh-talk-mobile-ffi", "src-tauri"]
+members = ["crates/mesh-talk-protocol", "crates/mesh-talk-core", "crates/mesh-talk-integrations", "crates/mesh-talk-mcp", "crates/mesh-talk-app", "crates/mesh-talk-mobile-ffi", "src-tauri"]
 resolver = "3"
 
 # Layered workspace:
@@ -7,6 +7,7 @@ resolver = "3"
 #   crates/mesh-talk-core — the UI-free Mesh Talk application protocol core
 #   crates/mesh-talk-integrations — scoped local service and dedicated bot host
 #   crates/mesh-talk-mcp   — MCP adapter over the local service
+#   crates/mesh-talk-app — portable native account workflows
 #   crates/mesh-talk-mobile-ffi — embedded Android host and Kotlin bindings
 #   src-tauri             — the Tauri desktop app, a thin shell over the core
 # Shared package metadata + dependency versions live here so the crates never

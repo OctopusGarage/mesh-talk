@@ -277,6 +277,7 @@ test("every Rust package requires explicit selectors for sources, manifests and 
     ["integration", "crates/mesh-talk-integrations", "integrationFilters"],
     ["mcp", "crates/mesh-talk-mcp", "mcpFilters"],
     ["mobile", "crates/mesh-talk-mobile-ffi", "mobileFilters"],
+    ["app", "crates/mesh-talk-app", "appFilters"],
   ];
   for (const [kind, directory, key] of packages) {
     for (const file of ["src/lib.rs", "tests/smoke.rs", "Cargo.toml", "build.rs"]) {

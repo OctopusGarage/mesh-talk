@@ -11,6 +11,7 @@ const contracts = [
   "crates/mesh-talk-integrations",
   "crates/mesh-talk-mcp",
   "crates/mesh-talk-mobile-ffi",
+  "crates/mesh-talk-app",
 ].flatMap(
   (directory) => JSON.parse(read(`${directory}/validation.json`)).contracts,
 );

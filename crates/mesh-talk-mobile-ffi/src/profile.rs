@@ -1,6 +1,6 @@
 //! Profile operations run on the host's serialized I/O dispatcher. Opening
 //! storage never binds a socket. A single participant owns every LAN task.
-use super::{MobileChanges, MobileError, PhoneIdentity, Result};
+use super::{MobileChanges, MobileError, PhoneIdentity, Result, login::LocalLogin};
 use mesh_talk_core::{
     discovery::{DiscoveryVisibility, Roster},
     identity::{account_keystore, keystore, user::User},
@@ -25,12 +25,14 @@ use zeroize::Zeroizing;
 const UI: ReceptionConsumer = ReceptionConsumer::Desktop;
 
 pub(super) struct State {
-    root: PathBuf,
-    password: Zeroizing<String>,
+    pub root: PathBuf,
+    pub password: Zeroizing<String>,
+    pub login: Option<LocalLogin>,
     pub name: String,
     pub names: NameDirectory,
     pub node: Arc<Node>,
     pub lan: Option<ParticipantRuntime>,
+    pub draft_base: Option<(String, Option<mesh_talk_core::node::DocumentVersion>)>,
     pub history_contacts: Option<(u64, Vec<String>)>,
     #[cfg(test)]
     pub roster: Arc<Mutex<Roster>>,
@@ -88,23 +90,55 @@ impl State {
         root: PathBuf,
         password: Zeroizing<String>,
         new_name: Option<String>,
+        alias: Option<String>,
     ) -> Result<Self> {
+        if password.len() < 8 {
+            return Err(MobileError::InvalidInput);
+        }
         let dir = root.join("profile");
+        if dir.join("login").try_exists().map_err(profile)? {
+            return Err(MobileError::Profile);
+        }
+        let mut login = None;
+        let storage = alias
+            .as_ref()
+            .map(|_| Zeroizing::new(mesh_talk_app::storage_password()));
         if let Some(name) = new_name {
             let name = User::validate_display_name(&name).ok_or(MobileError::InvalidInput)?;
             if dir.try_exists().map_err(profile)? {
                 return Err(MobileError::Profile);
             }
-            // Publish only a complete profile. A failed creation never turns
-            // into an unlock that silently creates the missing key.
             let stage = tempfile::tempdir_in(&root).map_err(profile)?;
-            let node = open_store(stage.path(), &password, Default::default(), true)?;
+            let node_password = storage.as_ref().unwrap_or(&password);
+            let node = open_store(stage.path(), node_password, Default::default(), true)?;
             node.set_profile_display_name(&name).map_err(profile)?;
+            if let Some(alias) = alias {
+                login = Some(LocalLogin::install(
+                    stage.path(),
+                    &node,
+                    node_password,
+                    &alias,
+                    &password,
+                    &name,
+                )?);
+            }
             node.close_profile().map_err(profile)?;
             fs::rename(stage.path(), &dir).map_err(profile)?;
         }
+        Self::resume(root, storage.unwrap_or(password), login)
+    }
+
+    pub fn resume(
+        root: PathBuf,
+        password: Zeroizing<String>,
+        login: Option<LocalLogin>,
+    ) -> Result<Self> {
+        let dir = root.join("profile");
         let roster = Arc::new(Mutex::new(Roster::default()));
         let node = open_store(&dir, &password, roster.clone(), false)?;
+        if login.is_none() && node.account_access_snapshot().is_some() {
+            return Err(MobileError::Profile);
+        }
         let names = NameDirectory::open(&dir.join("names.log"), &password).map_err(profile)?;
         let name = node
             .account_display_name(&node.account_id())
@@ -130,10 +164,12 @@ impl State {
         Ok(Self {
             root,
             password,
+            login,
             node,
             name,
             names,
             lan: None,
+            draft_base: None,
             history_contacts: None,
             cursor,
             #[cfg(test)]
@@ -145,6 +181,7 @@ impl State {
     pub fn identity(&self) -> PhoneIdentity {
         PhoneIdentity {
             display_name: self.name.clone(),
+            login_name: self.login.as_ref().map(|login| login.alias.clone()),
             device_id: self.node.user_id(),
             account_id: self.node.account_id(),
             connected: self
@@ -176,17 +213,25 @@ impl State {
         self.node
             .configure_privacy(&self.root.join("profile"), &self.password, &own, visibility)
             .map_err(profile)?;
-        self.lan = Some(prepared.launch(&self.name));
+        self.lan = Some(prepared.launch_with_account_access(&self.name));
         Ok(())
     }
 
     pub fn observe(&mut self, changes: Arc<dyn MobileChanges>) {
         let mut ui = self.node.subscribe_desktop_ui_changes();
         let mut roster = self.node.subscribe_roster_changes();
+        let mut access = self.node.subscribe_account_access();
+        let mut documents = self.node.subscribe_account_documents();
+        let mut devices = self.node.subscribe_linked_devices();
+        let mut profile = self.node.subscribe_own_account_profile_changes();
         let Some(lan) = self.lan.as_mut() else { return };
         lan.register_host_task(tokio::spawn(async move {
             loop {
                 let closed = tokio::select! {
+                    result = documents.changed() => result.is_err(),
+                    result = access.changed() => result.is_err(),
+                    result = devices.changed() => result.is_err(),
+                    result = profile.changed() => result.is_err(),
                     result = ui.changed() => result.is_err(),
                     result = roster.changed() => result.is_err(),
                 };
@@ -201,6 +246,18 @@ impl State {
     // Take the cut before producing the view. A wake racing the projection
     // remains pending and cannot be accidentally acknowledged by this turn.
     pub fn refresh(&mut self) -> Result<super::chat::Inbox> {
+        self.apply_login()?;
+        if let Some(name) = self
+            .node
+            .account_display_name(&self.node.account_id())
+            .map_err(profile)?
+            && self.name != name
+        {
+            if let Some(lan) = &self.lan {
+                lan.set_display_name(&name).map_err(network)?;
+            }
+            self.name = name;
+        }
         let head = self.node.reception_head().map_err(profile)?;
         let page = if head != self.cursor {
             Some(
@@ -223,12 +280,18 @@ impl State {
         Ok(super::chat::Inbox { people, more })
     }
 
-    pub fn stop(mut self, runtime: &Runtime) -> Result<(PathBuf, Zeroizing<String>)> {
+    pub fn stop(
+        mut self,
+        runtime: &Runtime,
+    ) -> Result<(PathBuf, Zeroizing<String>, Option<LocalLogin>)> {
+        self.node.stop_linking();
         if let Some(participant) = self.lan.take() {
             runtime.block_on(participant.stop());
         }
+        let applied = self.apply_login();
         drop(self.names);
         self.node.close_profile().map_err(profile)?;
-        Ok((self.root, self.password))
+        applied?;
+        Ok((self.root, self.password, self.login))
     }
 }

@@ -36,12 +36,19 @@ import androidx.compose.ui.unit.sp
 import uniffi.mesh_talk_mobile.Person
 
 @Composable
-internal fun Welcome(ui: PhoneState, unlock: (String?, String) -> Unit) {
+internal fun Welcome(
+    ui: PhoneState,
+    unlock: (String?, String?, String, String?) -> Unit,
+    scan: () -> Unit,
+) {
     val colors = LocalMeshColors.current
     var name by remember { mutableStateOf("") }
+    var alias by remember(ui.suggestedLogin) { mutableStateOf(ui.suggestedLogin.orEmpty()) }
+    var proof by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf("") }
     val creating = ui.hasProfile == false
+    val named = creating || ui.hasLogin
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -55,16 +62,35 @@ internal fun Welcome(ui: PhoneState, unlock: (String?, String) -> Unit) {
                 return@form
             }
             Text(
-                if (creating) "Chat with people on the same Wi-Fi. No internet or computer needed."
-                else "Unlock your local profile to read your chats.",
+                when {
+                    creating -> "Create an account or link this phone to a device you already use."
+                    ui.suggestedLogin != null -> "Device linked. Sign in with your existing account."
+                    named -> "Sign in to read your chats on this phone."
+                    else -> "Unlock your local profile to read your chats."
+                },
                 color = colors.muted_foreground, lineHeight = 22.sp,
             )
+            if (creating) {
+                OutlinedButton(onClick = scan, enabled = !ui.unlocking,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp), shape = RoundedCornerShape(14.dp)) {
+                    Text("Use an account from another device")
+                }
+                HorizontalDivider()
+                Text("Create an account", style = MaterialTheme.typography.titleMedium)
+            }
+            if (named) LoginName(alias, !ui.unlocking) { alias = it }
             if (creating) OutlinedTextField(
                 name, { name = it }, label = { Text("Display name") },
                 modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !ui.unlocking,
             )
             OutlinedTextField(
                 password, { password = it }, label = { Text("Password") },
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !ui.unlocking,
+            )
+            if (ui.secondFactor) OutlinedTextField(
+                proof, { proof = it }, label = { Text("Authenticator or recovery code") },
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !ui.unlocking,
@@ -82,17 +108,20 @@ internal fun Welcome(ui: PhoneState, unlock: (String?, String) -> Unit) {
             }
             Button(
                 onClick = {
-                    unlock(if (creating) name.trim() else null, password)
-                    password = ""
+                    unlock(if (creating) name.trim() else null, alias.trim().takeIf { named }, password,
+                        proof.trim().takeIf { ui.secondFactor })
+                    if (!ui.hasLogin || ui.secondFactor) password = ""
+                    proof = ""
                     confirm = ""
                 },
                 enabled = !ui.unlocking && password.isNotBlank() &&
+                    (!named || alias.isNotBlank()) && (!ui.secondFactor || proof.isNotBlank()) &&
                     (!creating || (name.isNotBlank() && password.length >= 8 && password == confirm)),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
                 shape = RoundedCornerShape(14.dp),
             ) {
                 if (ui.unlocking) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                else Text(if (creating) "Create local profile" else "Unlock", fontSize = 16.sp)
+                else Text(if (creating) "Create account" else if (named) "Sign in" else "Unlock", fontSize = 16.sp)
             }
         }
     }
@@ -109,7 +138,7 @@ internal fun Home(
     var showNearby by rememberSaveable { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
-    val people = ui.people.filter { if (showNearby) it.nearby else it.hasHistory || it.hasDraft }
+    val people = ui.people.filter { if (showNearby) it.nearby else it.hasHistory || it.hasDraft || it.accountId == me.accountId }
     Row(
         Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 14.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -124,6 +153,11 @@ internal fun Home(
         Box {
             IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Appearance and identity") }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(text = { Text("Linked devices") }, onClick = {
+                    menu = false
+                    phone.linking.showDevices()
+                })
+                HorizontalDivider()
                 Text("Appearance", modifier = Modifier.padding(16.dp), fontWeight = FontWeight.SemiBold)
                 AppTheme.entries.forEach { option ->
                     DropdownMenuItem(text = { Text(option.name) }, onClick = {
@@ -185,7 +219,7 @@ internal fun Home(
                         Text(person.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(person.accountId.take(10), fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = colors.muted_foreground)
                     }
-                    Text(if (person.hasDraft) "Draft" else if (person.nearby) "Nearby" else "Offline",
+                    Text(if (person.hasDraft) "Draft" else if (person.accountId == me.accountId) "Notes" else if (person.nearby) "Nearby" else "Offline",
                         style = MaterialTheme.typography.labelMedium,
                         color = if (person.nearby || person.hasDraft) colors.primary else colors.muted_foreground)
                 }

@@ -113,6 +113,14 @@ reopen the previous checkpoint. The regression lives in
 
 ## Check service options against the startup path
 
+When two hosts share a participant, trace both the producer and subscriber
+from each launch path. An initial import and a working observer can hide a
+missing producer. Exercise a later peer update through the running participant
+with unrelated optional sync disabled. For native sign-in, keep one access
+worker under [participant retirement](../crates/mesh-talk-core/src/node/participant_runtime.rs).
+`linked_participant_pulls_new_sign_in_even_when_history_is_off` verifies
+the updated credentials after both peers disconnect.
+
 When adding a headless role with an early return, trace which listeners and
 owners it actually starts. Reject incompatible listener options during argument
 parsing, before opening a keystore or binding a port. Exercise each valid role,

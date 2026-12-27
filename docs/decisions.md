@@ -20,8 +20,10 @@ must retain that independence when the computer shuts down. Require
 [native account continuity](requirements/android-client-readiness.md#native-account-acceptance)
 for the first user-facing release. Follow desktop behavior by default and
 [adapt interactions to Android](architecture/android-client-design.md#product-boundary).
-Extract shared login and enrollment into Rust before adding another host
-implementation. Native devices share [account authority and its loss consequences](architecture/android-client-design.md#device-loss).
+Both hosts use [the shared Rust workflow](../crates/mesh-talk-app/src/lib.rs)
+for private sign-in records and verified enrollment. Each host controls the
+final storage transaction and cancellation. An Android upgrade keeps the original
+keys and introduces the login envelope on explicit authorization. Native devices share [account authority and its loss consequences](architecture/android-client-design.md#device-loss).
 Keep individual browser grant revocation specific to the PWA.
 
 ## Retry an interrupted Directory page once

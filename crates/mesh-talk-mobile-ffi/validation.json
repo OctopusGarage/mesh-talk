@@ -9,9 +9,13 @@
         "Run the Android build and phone checks in docs/requirements/android-client-readiness.md. Loopback does not establish multicast reachability, permission behavior or Android process recovery."
       ],
       "capability": {
-        "summary": "Run an independent foreground LAN participant in an ARM64 Android APK.",
+        "summary": "Run a foreground LAN participant with independent or shared account sign-in in an ARM64 Android APK.",
         "guide": "docs/architecture/android-client-design.md",
         "invariants": [
+          {
+            "name": "Sign in offline with a verified account envelope, preserve an old profile and keep local send retries bound to the originating device.",
+            "reference": "docs/architecture/android-client-design.md#preserve-existing-android-profiles"
+          },
           {
             "name": "Open encrypted history offline, attach one foreground participant on demand and release workers before reopening the profile.",
             "reference": "docs/architecture/android-client-design.md#session-lifetime-and-resource-limits"

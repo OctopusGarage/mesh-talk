@@ -3295,6 +3295,19 @@
       ]
     },
     {
+      "id": "native-account-participant",
+      "paths": [
+        "crates/mesh-talk-core/src/node/participant_runtime.rs",
+        "crates/mesh-talk-core/src/node/runtime.rs"
+      ],
+      "rust": [
+        {
+          "package": "mesh-talk-mobile-ffi",
+          "filters": ["linked_participant_pulls_new_sign_in_even_when_history_is_off"]
+        }
+      ]
+    },
+    {
       "id": "core-account-login",
       "paths": [
         "crates/mesh-talk-core/src/identity/account_login.rs",
@@ -3318,7 +3331,7 @@
           ]
         }
       ],
-      "consumers": ["desktop-session", "core-node"],
+      "consumers": ["desktop-session", "core-node", "native-account-login"],
       "capability": {
         "summary": "Share account sign-in through private certified-device access records while preserving local encrypted storage ownership.",
         "guide": "docs/network-design-reference.md#g-linking-and-ongoing-account-synchronization",

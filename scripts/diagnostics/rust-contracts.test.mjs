@@ -17,6 +17,7 @@ const packages = new Map([
   ["mesh-talk-integrations", "crates/mesh-talk-integrations"],
   ["mesh-talk-mcp", "crates/mesh-talk-mcp"],
   ["mesh-talk-mobile-ffi", "crates/mesh-talk-mobile-ffi"],
+  ["mesh-talk-app", "crates/mesh-talk-app"],
 ]);
 const read = (path) => readFileSync(new URL(path, rootUrl), "utf8");
 // Development ownership also applies to new source before it is staged.

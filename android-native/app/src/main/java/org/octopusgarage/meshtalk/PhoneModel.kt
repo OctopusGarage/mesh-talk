@@ -22,6 +22,9 @@ internal data class PhoneState(
     val lockGeneration: Long = 0L,
     val hasProfile: Boolean? = null,
     val unlocking: Boolean = false,
+    val hasLogin: Boolean = false,
+    val suggestedLogin: String? = null,
+    val secondFactor: Boolean = false,
     val me: PhoneIdentity? = null,
     val network: NetworkState = NetworkState.Off,
     val people: List<Person> = emptyList(),
@@ -52,11 +55,19 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     private var networkRevision = 0L
     private var wifi: WifiDiscovery? = null
     private var save: Job? = null
+    val linking = LinkingController(app, viewModelScope, io, { session }, { refreshes.trySend(it) }) { alias ->
+        val ticket = ++generation
+        ui = PhoneState(lockGeneration = ticket)
+        viewModelScope.launch {
+            val profile = signedOut(ticket)
+            if (ticket == generation) ui = profile.copy(suggestedLogin = alias)
+        }
+    }
 
     init {
         viewModelScope.launch {
-            val exists = profileExists()
-            if (generation == 0L) ui = ui.copy(hasProfile = exists)
+            val profile = signedOut(0)
+            if (generation == 0L) ui = profile
             for (owner in refreshes) {
                 if (session !== owner) continue
                 val selection = screen
@@ -64,11 +75,17 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
                 val peer = ui.peer
                 val limit = ui.limit
                 try {
-                    val (inbox, rows) = withContext(io) {
-                        owner.inbox() to peer?.let { owner.history(it.accountId, limit.toUInt()) }
+                    val devices = linking.devicesView
+                    val (inbox, rows, identity) = withContext(io) {
+                        Triple(owner.inbox(), peer?.let { owner.history(it.accountId, limit.toUInt()) }, owner.identity())
                     }
                     if (session !== owner || revision != networkRevision) continue
-                    ui = ui.copy(people = inbox.people)
+                    ui = ui.copy(people = inbox.people, me = identity)
+                    if (devices != null) {
+                        val overview = withContext(io) { owner.deviceOverview() }
+                        if (session !== owner || revision != networkRevision) continue
+                        if (devices === linking.devicesView) linking.updateDevices(overview)
+                    }
                     if (selection == screen && peer != null && rows != null) {
                         ui = ui.copy(
                             messages = rows,
@@ -84,48 +101,62 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun profileExists() = withContext(io) { File(root, "profile").exists() }
+    private suspend fun signedOut(ticket: Long) = withContext(io) {
+        val profile = File(root, "profile")
+        PhoneState(lockGeneration = ticket, hasProfile = profile.exists(), hasLogin = File(profile, "login").exists())
+    }
 
     // Never retain a presence indicator from a retired network while Rust
     // drains connections or reopens the offline store.
     private fun leaveNetwork(next: NetworkState) {
+        linking.stopInvite()
         ui = ui.copy(
             network = next,
-            people = ui.people.filter { it.hasHistory || it.hasDraft }.map { it.copy(nearby = false) },
+            people = ui.people.filter { it.hasHistory || it.hasDraft || it.accountId == ui.me?.accountId }.map { it.copy(nearby = false) },
             peer = ui.peer?.copy(nearby = false),
         )
     }
 
     private fun report(owner: MobileSession, error: Exception, message: String) {
         if (error is CancellationException) throw error
-        if (owner === session) ui = ui.copy(problem = message)
+        if (owner === session) ui = ui.copy(problem =
+            if (error is MobileException.Conflict) "The conversation changed on another device. Reopen it to load the latest draft."
+            else message)
     }
 
-    fun unlock(name: String?, password: String) {
-        if (session != null || ui.unlocking || ui.hasProfile == null) return
+    fun unlock(name: String?, alias: String?, password: String, proof: String?) {
+        if (session != null || ui.unlocking || ui.hasProfile == null || linking.joinView != null) return
         val ticket = ++generation
         ui = ui.copy(unlocking = true, problem = null)
         viewModelScope.launch {
             var opened: MobileSession? = null
             try {
                 val me = withContext(io + NonCancellable) {
-                    MobileSession.open(root.absolutePath, password, name)
-                        .also { opened = it }.identity()
+                    when {
+                        name != null -> MobileSession.register(root.absolutePath, checkNotNull(alias), password, name)
+                        alias != null -> MobileSession.signIn(root.absolutePath, alias, password, proof)
+                        else -> MobileSession.open(root.absolutePath, password, null)
+                    }.also { opened = it }.identity()
                 }
                 if (ticket != generation) return@launch
                 val owner = checkNotNull(opened)
                 session = owner
                 opened = null
-                ui = PhoneState(hasProfile = true, me = me)
+                ui = PhoneState(hasProfile = true, hasLogin = me.loginName != null, me = me)
                 refreshes.trySend(owner)
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
-                val exists = profileExists()
+                val profile = signedOut(ticket)
                 if (ticket == generation) ui = ui.copy(
-                    hasProfile = exists,
+                    hasProfile = profile.hasProfile,
+                    hasLogin = profile.hasLogin,
                     unlocking = false,
-                    problem = if (name == null) "Couldn’t unlock. Check your password and try again."
-                        else "Couldn’t create this profile. Check your name and available storage.",
+                    secondFactor = error is MobileException.SecondFactor,
+                    problem = when {
+                        error is MobileException.SecondFactor -> "Enter a valid authenticator or recovery code."
+                        name != null -> "Couldn’t create this account. Check your names and available storage."
+                        else -> "Couldn’t unlock. Check your sign-in details and try again."
+                    },
                 )
             } catch (_: LinkageError) {
                 if (ticket == generation) ui = ui.copy(unlocking = false, problem = "This build can’t load the messaging engine.")
@@ -136,8 +167,9 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun permissionDenied() {
-        if (session == null) return
-        stopDiscovery(NetworkState.Denied)
+        if (session == null) {
+            ui = ui.copy(problem = "Allow local network access to find your other device.")
+        } else stopDiscovery(NetworkState.Denied)
     }
 
     fun startDiscovery() {
@@ -281,7 +313,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
         val owner = session ?: return
         val peer = ui.peer ?: return
         val selection = screen
-        if (ui.sending || !ui.composer.valid || ui.network != NetworkState.Active) return
+        if (ui.sending || !ui.composer.valid || (ui.network != NetworkState.Active && peer.accountId != ui.me?.accountId)) return
         save?.cancel()
         val request = ui.composer.submit()
         ui = ui.copy(composer = request, sending = true, problem = null)
@@ -311,6 +343,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
         ++screen
         ++networkRevision
         val current = ui
+        linking.reset()
         val owner = session
         session = null
         save?.cancel()
@@ -330,9 +363,8 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
             }
             // Enrollment may have finished after onStop. Recheck the published
             // profile on the same queue before offering to create another one.
-            val exists = profileExists()
-            if (ticket == generation) ui = ui.copy(
-                hasProfile = exists,
+            val profile = signedOut(ticket)
+            if (ticket == generation) ui = profile.copy(
                 problem = if (success) null else "Couldn’t finish saving. Unlock to check your draft.",
             )
         }
@@ -343,7 +375,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
-        if (session != null) lock()
+        if (session != null || linking.joinView != null) lock()
         refreshes.close()
         super.onCleared()
     }

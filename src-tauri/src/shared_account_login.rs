@@ -12,43 +12,23 @@ use mesh_talk_core::{
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use tauri::{Emitter, Manager};
-use zeroize::{Zeroize, Zeroizing};
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct AccountLogin {
-    version: u8,
-    pub(crate) login_name: String,
-    pub(crate) password: String,
-    /// Explicit source consent to enable all five categories once for this revision.
-    #[serde(default)]
-    pub(crate) sync_all: bool,
-    #[serde(default)]
-    pub(crate) security: Option<mesh_talk_core::identity::account_security::AccountSecurityPolicy>,
-}
-impl Drop for AccountLogin {
-    fn drop(&mut self) {
-        self.password.zeroize();
-    }
-}
-impl AccountLogin {
-    pub(crate) fn decode(snapshot: &AccountAccessSnapshot) -> Result<Self, CommandError> {
-        let value: Self = serde_json::from_slice(snapshot.payload())
-            .map_err(|_| CommandError::Validation("Invalid private account login record".into()))?;
-        if value.version != 1
-            || !mesh_talk_core::identity::user::User::validate_username(&value.login_name)
-            || value.password.trim().is_empty()
-        {
-            return Err(CommandError::Validation(
-                "Unsupported private account login record".into(),
-            ));
+pub(crate) use mesh_talk_app::AccountLogin;
+use mesh_talk_app::LoginError;
+
+impl From<LoginError> for CommandError {
+    fn from(error: LoginError) -> Self {
+        match error {
+            LoginError::Validation(message) => Self::Validation(message),
+            LoginError::Auth(message) => Self::Auth(message),
+            LoginError::Authorization(message) => Self::Authorization(message),
+            LoginError::Service(message) => Self::Service(message),
+            LoginError::Internal(message) => Self::Internal(message),
+            LoginError::Io(message) => Self::Io(message),
+            LoginError::Crypto(message) => Self::Crypto(message),
+            LoginError::LinkUpgradeRequired(message) => Self::LinkUpgradeRequired(message),
+            LoginError::Node(error) => Self::from(error),
         }
-        if let Some(policy) = &value.security {
-            policy
-                .validate()
-                .map_err(|e| CommandError::Validation(e.into()))?;
-        }
-        Ok(value)
     }
 }
 
@@ -154,12 +134,6 @@ pub(crate) fn initialize_source(
         .handle()
         .authorize_legacy_channel_migration_if(|commit| admission.authorize_accept(runtime, commit))
         .map_err(CommandError::from)?;
-    let policy = runtime.handle().device_sync_policy();
-    let sync_all = policy.history
-        && policy.attachments
-        && policy.profile
-        && policy.appearance
-        && policy.contacts;
     let info = app
         .session()
         .matching(admission.lease(), |info| info.clone())
@@ -170,49 +144,15 @@ pub(crate) fn initialize_source(
         .export_account_security(&info.user.name, &info.password)
         .map_err(|e| CommandError::Service(e.to_string()))?
         .into_policy();
-    let mut value = if let Some(snapshot) = runtime.handle().account_access_snapshot() {
-        if snapshot.account_id() != runtime.account_id() {
-            return Err(CommandError::Authorization(
-                "Security source account mismatch".into(),
-            ));
-        }
-        let value = AccountLogin::decode(&snapshot)?;
-        if let Some(published) = &value.security
-            && (published.generation > security.generation
-                || (published.generation == security.generation
-                    && serde_json::to_vec(published).ok() != serde_json::to_vec(&security).ok()))
-        {
-            return Err(CommandError::Service(
-                "Conflicting or newer published security policy".into(),
-            ));
-        }
-        if value.sync_all == sync_all
-            && serde_json::to_vec(&value.security).ok() == serde_json::to_vec(&Some(&security)).ok()
-        {
-            return Ok(());
-        }
-        // A device preparing a code may still have stale local credentials.
-        // Only its explicitly selected sync intent can update a proven record.
-        value
-    } else {
-        let info = app
-            .session()
-            .matching(admission.lease(), |info| info.clone())
-            .map_err(CommandError::Authorization)?;
-        AccountLogin {
-            version: 1,
-            login_name: info.user.login_name().into(),
-            password: info.account_login_password.clone(),
-            sync_all,
-            security: None,
-        }
+    let Some(bytes) = mesh_talk_app::prepare_account_login(
+        &runtime.handle(),
+        info.user.login_name(),
+        &info.account_login_password,
+        security,
+    )?
+    else {
+        return Ok(());
     };
-    value.sync_all = sync_all;
-    value.security = Some(security);
-    let bytes = Zeroizing::new(
-        serde_json::to_vec(&value)
-            .map_err(|_| CommandError::Internal("Unable to prepare account login".into()))?,
-    );
     runtime
         .handle()
         .publish_account_access_if(bytes.to_vec(), |commit| {

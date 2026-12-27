@@ -91,7 +91,7 @@ val sdk = androidComponents.sdkComponents.sdkDirectory
 val pinnedNdk = android.ndkVersion
 val rustInputs = fileTree(workspace) {
     include("Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo/config.toml")
-    include("crates/mesh-talk-core/**", "crates/mesh-talk-protocol/**", "crates/mesh-talk-mobile-ffi/**")
+    include("crates/mesh-talk-app/**", "crates/mesh-talk-core/**", "crates/mesh-talk-protocol/**", "crates/mesh-talk-mobile-ffi/**")
 }
 fun Exec.configureCargo() {
     workingDir(workspace)

@@ -37,12 +37,13 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
     val colors = LocalMeshColors.current
     var detail by remember(peer.accountId) { mutableStateOf(false) }
     val list = rememberLazyListState()
+    val notes = peer.accountId == ui.me?.accountId
     val active = ui.network == NetworkState.Active
     val online = peer.nearby && active
     val messages = remember(ui.messages) { ui.messages.associateBy { it.id } }
     val previous = ui.composer.replyTo
     val sending = ui.sending
-    val canSend = !sending && ui.composer.valid && active
+    val canSend = !sending && ui.composer.valid && (active || notes)
 
     Column(Modifier.fillMaxSize()) {
         Surface(color = colors.card) {
@@ -51,10 +52,12 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
                 Avatar(peer.copy(nearby = online))
                 Column(Modifier.weight(1f).padding(start = 12.dp)) {
                     Text(peer.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-                    Text(if (online) "Nearby" else "Offline", color = if (online) colors.primary else colors.muted_foreground,
+                    Text(if (notes) "Private notes" else if (online) "Nearby" else "Offline", color = if (online) colors.primary else colors.muted_foreground,
                         style = MaterialTheme.typography.bodySmall)
                 }
-                IconButton(onClick = { detail = true }) { Icon(Icons.Default.Info, "View account") }
+                IconButton(onClick = { if (notes) phone.linking.showDevices() else detail = true }) {
+                    Icon(Icons.Default.Info, if (notes) "Linked devices" else "View account")
+                }
             }
         }
         HorizontalDivider()
@@ -62,7 +65,7 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, reverseLayout = true,
             contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             items(ui.messages.asReversed(), key = { it.id }) { row ->
-                MessageBubble(row, row.replyTo?.let { messages[it] }) {
+                MessageBubble(row, row.replyTo?.let { messages[it] }, notes) {
                     phone.edit(ui.composer.reply(row.id))
                 }
             }
@@ -77,7 +80,7 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
         HorizontalDivider()
         Surface(color = colors.composer_surface) {
             Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                if (!active) Text("Offline. To send, turn on discovery in Nearby.",
+                if (!active && !notes) Text("Offline. To send, turn on discovery in Nearby.",
                     style = MaterialTheme.typography.bodySmall, color = colors.muted_foreground,
                     modifier = Modifier.padding(bottom = 8.dp))
                 if (previous != null) {
@@ -125,7 +128,7 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
 private fun Message.preview() = if (unavailable) "Message unavailable" else text
 
 @Composable
-private fun MessageBubble(message: Message, parent: Message?, reply: () -> Unit) {
+private fun MessageBubble(message: Message, parent: Message?, notes: Boolean, reply: () -> Unit) {
     val colors = LocalMeshColors.current
     val width = LocalConfiguration.current.screenWidthDp.dp
     val time = remember(message.sentAtMs) { DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(message.sentAtMs.toLong())) }
@@ -149,7 +152,7 @@ private fun MessageBubble(message: Message, parent: Message?, reply: () -> Unit)
                 Text(message.preview(), fontSize = 16.sp, lineHeight = 23.sp)
                 Row(Modifier.align(Alignment.End).padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(time, color = colors.muted_foreground, fontSize = 12.sp)
-                    if (mine) {
+                    if (mine && !notes) {
                         Spacer(Modifier.width(4.dp))
                         if (message.confirmed) Icon(Icons.Default.Check, status, Modifier.size(15.dp), tint = colors.primary)
                         else Text("Pending", fontSize = 12.sp, color = colors.muted_foreground)
@@ -158,7 +161,7 @@ private fun MessageBubble(message: Message, parent: Message?, reply: () -> Unit)
             }
         }
         DropdownMenu(expanded = showActions, onDismissRequest = { showActions = false }) {
-            if (mine) Text(status, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            if (mine && !notes) Text(status, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                 color = colors.muted_foreground, style = MaterialTheme.typography.bodySmall)
             DropdownMenuItem(text = { Text("Reply") }, onClick = {
                 showActions = false

@@ -323,6 +323,16 @@ impl PreparedParticipant {
         })
     }
 
+    /// Desktop and mobile account hosts pull private sign-in updates even
+    /// with history disabled. The participant owns exactly one access worker
+    /// and retires it before the host reopens or releases profile storage.
+    pub fn launch_with_account_access(self, display_name: &str) -> ParticipantRuntime {
+        let mut participant = self.launch(display_name);
+        let node = Arc::clone(&participant.node);
+        participant.register_host_task(tokio::spawn(node.run_account_access_loop()));
+        participant
+    }
+
     /// Launch only after the host has initialized Node privacy and authorized use.
     pub fn launch(self, display_name: &str) -> ParticipantRuntime {
         let Self {

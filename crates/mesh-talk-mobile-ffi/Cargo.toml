@@ -20,10 +20,11 @@ required-features = ["bindgen"]
 
 [features]
 default = ["participant"]
-participant = ["dep:mesh-talk-core"]
+participant = ["dep:mesh-talk-core", "dep:mesh-talk-app"]
 bindgen = ["uniffi/cli"]
 
 [dependencies]
+mesh-talk-app = { path = "../mesh-talk-app", optional = true }
 mesh-talk-core = { path = "../mesh-talk-core", optional = true }
 tokio.workspace = true
 hex.workspace = true

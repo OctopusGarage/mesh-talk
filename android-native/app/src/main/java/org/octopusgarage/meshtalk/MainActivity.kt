@@ -30,6 +30,16 @@ class MainActivity : ComponentActivity() {
         if (it) phone.startDiscovery() else phone.permissionDenied()
     }
 
+    private val joinPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        if (it) scanForDevices() else phone.permissionDenied()
+    }
+
+    private fun scanForDevices() {
+        val state = phone.state.value
+        if (state.hasProfile != false || state.unlocking) return
+        if (needsPermission()) joinPermission.launch(LAN) else phone.linking.scan()
+    }
+
     // Platform enforcement starts with API 37 for apps targeting that SDK.
     private fun needsPermission() = Build.VERSION.SDK_INT >= 37 &&
         applicationInfo.targetSdkVersion >= 37 && checkSelfPermission(LAN) != PackageManager.PERMISSION_GRANTED
@@ -76,8 +86,14 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                             BackHandler(enabled = state.peer != null, onBack = phone::back)
-                            if (state.me == null) {
-                                key(state.lockGeneration) { Welcome(state, phone::unlock) }
+                            val join = phone.linking.joinView
+                            val devices = phone.linking.devicesView
+                            if (join != null) {
+                                JoinAccount(join, phone.linking, ::scanForDevices)
+                            } else if (state.me == null) {
+                                key(state.lockGeneration) { Welcome(state, phone::unlock, ::scanForDevices) }
+                            } else if (devices != null) {
+                                LinkedDevices(state, devices, phone.linking, ::enableNearby)
                             } else {
                                 val screens = rememberSaveableStateHolder()
                                 if (state.peer != null) Conversation(state, phone)

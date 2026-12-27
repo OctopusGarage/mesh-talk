@@ -80,6 +80,27 @@ impl Node {
         self.start_linking_for(false)
     }
 
+    /// Hosts can dismiss a consumed invitation without requesting a new code.
+    pub fn native_link_pending(&self) -> bool {
+        self.pending_link
+            .lock()
+            .expect("pending_link mutex")
+            .as_ref()
+            .is_some_and(|link| {
+                !link.browser_only
+                    && now_millis().saturating_sub(link.created_at_ms) <= PAIRING_TTL_MS
+            })
+    }
+
+    /// Subscribe to the existing durable membership owner, including enrollments
+    /// that do not immediately send a new presence announcement.
+    pub fn subscribe_linked_devices(&self) -> tokio::sync::watch::Receiver<()> {
+        self.account_devices
+            .lock()
+            .expect("account devices")
+            .subscribe_membership_changes()
+    }
+
     /// Authorize certificate-only enrollment. Native account export requires its own code.
     pub fn start_browser_linking(&self) -> String {
         self.start_linking_for(true)

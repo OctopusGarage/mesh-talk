@@ -2,7 +2,7 @@
 
 Evaluate the [native Android client](../architecture/android-client-design.md)
 against the same account and conversation outcomes as desktop. The internal
-APK can exercise independent LAN chat today. A user-facing release also
+APK supports native account linking and independent LAN chat. A user-facing release also
 requires [native account acceptance](#native-account-acceptance), the
 [port checklist](#port-checklist) and [packaging](#packaging-gate).
 The [browser acceptance matrix](mobile-architecture-decisions.md#acceptance-matrix)
@@ -10,19 +10,30 @@ applies only to the paired PWA. All Android release gates remain open.
 
 ## Repeatable development checks
 
-- Run `cargo test --locked -p mesh-talk-mobile-ffi --lib` for exclusive profile
-  access, interrupted admission, readback, conversation identity and shutdown.
+- Run `cargo test --locked -p mesh-talk-app -p mesh-talk-mobile-ffi --lib`
+  for native enrollment, code reuse, cancellation, credential rotation,
+  second-factor recovery, profile migration, offline sign-in, private notes
+  and draft conflicts. Run the desktop `device_enrollment::tests::` and
+  `shared_account_login::tests::` filters against the shared workflow.
   The loopback test supplies signed peer announcements directly and relaxes
   the physical-interface filter only for its two local participants. It
   exercises encrypted TCP delivery independently of multicast and Wi-Fi.
 - Run `./android-native/gradlew -p android-native :app:testDebugUnitTest` for
   UTF-8 limits, retries, edits and changing reply targets. Use
   `:app:connectedDebugAndroidTest` on an isolated ARM64 Android test device for
-  actual library loading, encrypted draft recovery and invalid credentials.
+  library loading, canceled enrollment, account creation, encrypted draft
+  recovery and invalid credentials.
   The binding test uses its own temporary directory under app-private storage.
 - Follow the [APK build and install steps](../architecture/android-client-design.md#build-the-rust-library-into-the-apk)
   for UI and network checks. Preserve the signed candidate and record build
   type, ABI, OS, device models and router isolation policy with field evidence.
+- For a phone-to-phone check, upgrade a populated internal APK in place.
+  Use a fresh second installation on the same Wi-Fi. Cancel one scan, retry
+  and compare the account and device IDs before entering a fresh code. Verify
+  both device lists, shut down the source and restart the second app offline.
+  Sign in again and compare all three IDs. A shared emulator network can
+  exercise this flow. Physical Wi-Fi and desktop interoperability still need
+  the checks below.
 
 ## Pick the smallest useful port
 
@@ -178,7 +189,10 @@ before restoring protected data to a new installation.
 
 Establish an Android baseline for [package size](../updates.md#manual-package-size-budgets).
 Report download bytes and installed footprint separately for the same ABI and
-format. Keep signing credentials outside the repository.
+format. Compare clean APKs. If an incremental build grows much faster than its
+entries, check for unused space between ZIP entries and repackage from clean
+outputs before attributing the increase to a library. Keep signing credentials
+outside the repository.
 
 Attach results to the candidate review or CI artifacts. Record revision, build
 variant, device model, OS, peer versions, topology, permissions and outcomes.

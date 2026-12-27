@@ -1157,7 +1157,7 @@ impl NodeRuntime {
             } else {
                 current_name
             };
-            let mut participant = prepared.launch(current_name);
+            let mut participant = prepared.launch_with_account_access(current_name);
             let mut tasks: Vec<JoinHandle<()>> = Vec::new();
             if let Some(events) = events {
                 let RuntimeEvents {
@@ -1198,12 +1198,6 @@ impl NodeRuntime {
                         }
                     }));
                 }
-            }
-            {
-                let node = node.clone();
-                tasks.push(tokio::spawn(async move {
-                    node.run_account_access_loop().await;
-                }));
             }
             // Publish to new peers and retry failed or outdated profile publications.
             // Bounded by the live roster; no-op when neither public profile exists.

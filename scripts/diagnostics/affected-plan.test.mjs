@@ -220,12 +220,12 @@ test("frontend configuration and runtime assets invalidate all registered unit c
 
 test("shared Cargo configuration selects every workspace crate via owning contracts", async () => {
   const { readFile } = await import("node:fs/promises");
-  const roots = ["scripts/validation", "frontend", "crates/mesh-talk-core", "src-tauri", "crates/mesh-talk-integrations", "crates/mesh-talk-mcp", "crates/mesh-talk-mobile-ffi"];
+  const roots = ["scripts/validation", "frontend", "crates/mesh-talk-core", "src-tauri", "crates/mesh-talk-integrations", "crates/mesh-talk-mcp", "crates/mesh-talk-mobile-ffi", "crates/mesh-talk-app"];
   const registered = (await Promise.all(roots.map(async root => JSON.parse(await readFile(new URL(`../../${root}/validation.json`, import.meta.url), "utf8")).contracts))).flat();
   for (const file of ["Cargo.lock", ".cargo/config.toml", "rust-toolchain.toml"]) {
     const plan = buildAffectedPlan([file], { contracts: registered });
     assert.deepEqual(plan.blockers, [], file);
-    assert.deepEqual(plan.rust.map(item => item.package), ["mesh-talk", "mesh-talk-core", "mesh-talk-integrations", "mesh-talk-mcp", "mesh-talk-mobile-ffi"]);
+    assert.deepEqual(plan.rust.map(item => item.package), ["mesh-talk", "mesh-talk-app", "mesh-talk-core", "mesh-talk-integrations", "mesh-talk-mcp", "mesh-talk-mobile-ffi"]);
   }
   const profile = buildAffectedPlan(["crates/mesh-talk-core/src/node/account_profile.rs"], { contracts: registered });
   assert(!profile.owners.some(owner => owner.id === "core-node"), "established focused ownership must not widen through the catch-all Node prefix");
@@ -320,7 +320,7 @@ test("capability contracts reject misspellings, missing obligations and nonlocal
 
 test("acceptance harness changes select their focused integrity checks without claiming future files", async () => {
   const { readFile } = await import("node:fs/promises");
-  const roots = ["scripts/validation", "frontend", "crates/mesh-talk-core", "src-tauri", "crates/mesh-talk-integrations", "crates/mesh-talk-mcp", "crates/mesh-talk-mobile-ffi"];
+  const roots = ["scripts/validation", "frontend", "crates/mesh-talk-core", "src-tauri", "crates/mesh-talk-integrations", "crates/mesh-talk-mcp", "crates/mesh-talk-mobile-ffi", "crates/mesh-talk-app"];
   const registered = (await Promise.all(roots.map(async root => JSON.parse(await readFile(new URL(`../../${root}/validation.json`, import.meta.url), "utf8")).contracts))).flat();
   const cases = [
     ["frontend/e2e/packs.spec.ts", "frontend", "src/lib/pack.test.ts"],

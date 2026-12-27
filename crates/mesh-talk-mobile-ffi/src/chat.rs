@@ -57,6 +57,20 @@ struct StoredDraft {
     protection: Option<MessageProtection>,
 }
 
+impl StoredDraft {
+    fn read(bytes: &[u8], writer: &str, local: &str) -> Result<Self> {
+        let mut stored: Self = serde_json::from_slice(bytes).map_err(unavailable)?;
+        if stored.protection.is_some() {
+            return Err(MobileError::Unavailable);
+        }
+        // The request receipt belongs to the submitting device's outbox.
+        if writer != local {
+            stored.draft.pending_request = None;
+        }
+        Ok(stored)
+    }
+}
+
 fn unavailable<T>(_: T) -> MobileError {
     MobileError::Unavailable
 }
@@ -146,6 +160,16 @@ impl State {
                 by_account.insert(id.clone(), person);
             }
         }
+        by_account.insert(
+            own.clone(),
+            Person {
+                name: "Message Yourself".into(),
+                account_id: own.clone(),
+                nearby: false,
+                has_history: false,
+                has_draft: false,
+            },
+        );
         let mut after = None;
         for _ in 0..2 {
             let page = self
@@ -162,7 +186,7 @@ impl State {
                 else {
                     continue;
                 };
-                if id == own || key(&id).is_err() {
+                if key(&id).is_err() {
                     continue;
                 }
                 if let Some(person) = by_account.get_mut(&id) {
@@ -179,7 +203,12 @@ impl State {
             }
         }
         let mut rows: Vec<_> = by_account.into_values().collect();
-        rows.sort_by(|a, b| b.nearby.cmp(&a.nearby).then(a.name.cmp(&b.name)));
+        rows.sort_by(|a, b| {
+            (b.account_id == own)
+                .cmp(&(a.account_id == own))
+                .then(b.nearby.cmp(&a.nearby))
+                .then(a.name.cmp(&b.name))
+        });
         rows.truncate(MAX_PEOPLE);
         Ok(rows)
     }
@@ -219,40 +248,74 @@ impl State {
             .collect())
     }
 
-    pub fn draft(&self, account: &str) -> Result<Draft> {
+    pub fn draft(&mut self, account: &str) -> Result<Draft> {
         let key = key(account)?;
         let Some(doc) = self.node.account_document(&key).map_err(unavailable)? else {
+            let version = self
+                .node
+                .account_document_meta(&key)
+                .filter(|m| m.tombstone)
+                .map(|m| m.version());
+            self.draft_base = Some((account.into(), version));
             return Ok(Draft::default());
         };
-        let stored: StoredDraft = serde_json::from_slice(doc.payload()).map_err(unavailable)?;
-        if stored.protection.is_some() {
-            return Err(MobileError::Unavailable);
-        }
+        let stored =
+            StoredDraft::read(doc.payload(), &doc.meta.writer_device, &self.node.user_id())?;
+        self.draft_base = Some((account.into(), Some(doc.meta.version())));
         if let Some(id) = &stored.draft.pending_request
             && let Some((dest, _)) = self.node.message_request_receipt(&decode(id)?)
             && dest == MessageDestination::Account(account.into())
         {
-            self.clear(key, doc.meta.version())?;
+            self.clear(account, key, doc.meta.version())?;
             return Ok(Draft::default());
         }
         Ok(stored.draft)
     }
 
-    fn clear(&self, key: AccountDocumentKey, version: DocumentVersion) -> Result<()> {
-        self.node
+    // One visible composer. Never replace a sibling edit with the version
+    // observed at save time when the user edited an older document.
+    fn draft_version(
+        &self,
+        account: &str,
+        key: &AccountDocumentKey,
+    ) -> Result<Option<DocumentVersion>> {
+        let current = self.node.account_document_meta(key).map(|m| m.version());
+        if let Some((selected, base)) = &self.draft_base
+            && selected == account
+            && *base != current
+        {
+            return Err(MobileError::Conflict);
+        }
+        Ok(current)
+    }
+
+    fn clear(
+        &mut self,
+        account: &str,
+        key: AccountDocumentKey,
+        version: DocumentVersion,
+    ) -> Result<()> {
+        let meta = self
+            .node
             .remove_account_document_if(key, Some(version), |commit| commit())
             .map_err(unavailable)?;
+        self.draft_base = Some((account.into(), Some(meta.version())));
         Ok(())
     }
 
-    fn store(&self, key: AccountDocumentKey, draft: Draft) -> Result<DocumentVersion> {
+    fn store(
+        &mut self,
+        account: &str,
+        key: AccountDocumentKey,
+        draft: Draft,
+    ) -> Result<DocumentVersion> {
         if draft.text.len() > MAX_TEXT {
             return Err(MobileError::InvalidInput);
         }
         if let Some(id) = &draft.reply_to {
             decode(id)?;
         }
-        let version = self.node.account_document_meta(&key).map(|m| m.version());
+        let version = self.draft_version(account, &key)?;
         let bytes = serde_json::to_vec(&StoredDraft {
             draft,
             protection: None,
@@ -262,25 +325,41 @@ impl State {
             .node
             .put_account_document_if(key, bytes, version, |commit| commit())
             .map_err(unavailable)?;
+        self.draft_base = Some((account.into(), Some(meta.version())));
         Ok(meta.version())
     }
 
-    pub fn save_draft(&self, account: &str, text: String, reply_to: Option<String>) -> Result<()> {
+    pub fn save_draft(
+        &mut self,
+        account: &str,
+        text: String,
+        reply_to: Option<String>,
+    ) -> Result<()> {
         let key = key(account)?;
-        let previous = self.draft(account)?;
-        if previous.text == text && previous.reply_to == reply_to {
-            return Ok(());
+        let expected = self.draft_version(account, &key)?;
+        if let Some(doc) = self.node.account_document(&key).map_err(unavailable)? {
+            let previous =
+                StoredDraft::read(doc.payload(), &doc.meta.writer_device, &self.node.user_id())?
+                    .draft;
+            if previous.text == text && previous.reply_to == reply_to {
+                return Ok(());
+            }
         }
+        self.draft_base = Some((account.into(), expected.clone()));
         if text.is_empty() && reply_to.is_none() {
             if let Some(meta) = self
                 .node
                 .account_document_meta(&key)
                 .filter(|m| !m.tombstone)
             {
-                self.clear(key, meta.version())?;
+                if expected != Some(meta.version()) {
+                    return Err(MobileError::Conflict);
+                }
+                self.clear(account, key, meta.version())?;
             }
         } else {
             self.store(
+                account,
                 key,
                 Draft {
                     text,
@@ -301,7 +380,8 @@ impl State {
         request_id: String,
     ) -> Result<String> {
         let key = key(&account)?;
-        if account == self.node.account_id() || text.trim().is_empty() || text.len() > MAX_TEXT {
+        let notes = account == self.node.account_id();
+        if text.trim().is_empty() || text.len() > MAX_TEXT {
             return Err(MobileError::InvalidInput);
         }
         let request = OutgoingMessageRequest {
@@ -316,7 +396,7 @@ impl State {
             expires_at_ms: None,
             body: None,
         };
-        if self.lan.is_none() {
+        if !notes && self.lan.is_none() {
             return Err(MobileError::Network);
         }
         let pending = if self
@@ -326,14 +406,16 @@ impl State {
         {
             None // Let core validate the original payload, without replacing a later draft.
         } else {
-            if !self
-                .people()?
-                .iter()
-                .any(|p| p.account_id == account && (p.nearby || p.has_history))
+            if !notes
+                && !self
+                    .people()?
+                    .iter()
+                    .any(|p| p.account_id == account && (p.nearby || p.has_history))
             {
                 return Err(MobileError::Unavailable);
             }
             Some(self.store(
+                &account,
                 key.clone(),
                 Draft {
                     text,
@@ -354,7 +436,7 @@ impl State {
         // Admission is durable. A failed draft cleanup must never report that
         // the send failed: the next read resolves this exact request again.
         if let Some(version) = pending {
-            let _ = self.clear(key, version);
+            let _ = self.clear(&account, key, version);
         }
         if !accepted.duplicate
             && let Ok(permit) = self.flush_slots.clone().try_acquire_owned()
@@ -368,5 +450,24 @@ impl State {
             }));
         }
         Ok(hex::encode(accepted.message_id.as_bytes()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn sibling_draft_carries_text_but_no_authority_to_retry_the_send() {
+        let bytes = br#"{"text":"Shared","pending_request":"local-id"}"#;
+        let remote = StoredDraft::read(bytes, "desktop", "phone").unwrap().draft;
+        assert_eq!(remote.text, "Shared");
+        assert!(remote.pending_request.is_none());
+        assert!(
+            StoredDraft::read(bytes, "phone", "phone")
+                .unwrap()
+                .draft
+                .pending_request
+                .is_some()
+        );
     }
 }

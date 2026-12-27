@@ -7,9 +7,11 @@ the computer and keep chatting on the LAN. When the devices can reach each
 other again, they reconcile the retained data selected for synchronization.
 
 **Current build.** The [internal ARM64 APK](#build-the-rust-library-into-the-apk)
-supports one independently created, password-protected profile, foreground
-Wi-Fi discovery and encrypted text conversations. It cannot yet join an
-existing account or authorize a second device.
+supports one local profile. Create an account or join one on another native
+device, then sign in offline. The phone can also issue a code, list certified
+devices and send text to Message Yourself. Switching local users, changing an
+existing profile to another account, managing all sync categories and
+recovering a lost device remain outside this build.
 [Native account acceptance](../requirements/android-client-readiness.md#native-account-acceptance)
 is required for the first user-facing Android release.
 
@@ -44,7 +46,7 @@ vendor login service. Preserve browser interoperability when shared rules change
 
 ### First conversation on a phone
 
-Offer **Create identity** and **Use an account from another device** on a
+Offer **Create account** and **Use an account from another device** on a
 fresh install. A returning user can sign in to a local account. The
 [native linking flow](#join-an-existing-account) also works with the phone
 as the device keeping its account.
@@ -116,10 +118,9 @@ Packaging the existing browser client alone would leave LAN discovery unsolved.
 ## One application layer, two native hosts
 
 Use the embedded option in the [shared runtime design](shared-runtime-design.md#distribution-and-installation-ownership).
-The prototype links Core into the Android process. Both hosts already use
-Core's profile lease, participant runtime, account drafts, send admission,
-delivery receipts and encrypted history. The diagram shows the intended
-extraction point for additional business logic shared by both hosts.
+Both hosts link the shared native account workflows and Core in process.
+They use Core's profile lease, participant runtime, account drafts, send
+admission, delivery receipts and encrypted history.
 
 ```text
 Desktop process                         Android process
@@ -147,25 +148,24 @@ the APK. A later Swift binding could consume the same operations.
 | --- | --- |
 | [Android app](../../android-native/app/build.gradle.kts) | Build the library and bindings. Compose screens, navigation, user consent, Wi-Fi callbacks and multicast lock. A ViewModel retains the session across Activity recreation. |
 | [Mobile binding](../../crates/mesh-talk-mobile-ffi/src/lib.rs) | Adapt typed operations, callbacks, errors and disposal to UniFFI. Keep protocol objects private to Rust. Hand off profile and participant lifetime to the shared application as those operations move. |
-| `mesh-talk-app` (proposed) | Coordinate sign-in, enrollment, session lifetime, lock policy, capability checks, conversation views and authorized operations for both hosts. Accept platform services explicitly. |
+| [Shared native workflows](../../crates/mesh-talk-app/src/lib.rs) | Decode the private account login, prepare source publication and verify the staged device, sign-in envelope and security policy for both hosts. Hosts retain session admission, paths and final publication. |
 | [Desktop host](../../src-tauri/src/runtime_bootstrap.rs) | Retain Tauri IPC compatibility, window and OS integration, desktop credentials and service installation. Adapt the shared operations to the current desktop API. |
 | [Core](../../crates/mesh-talk-core/src/lib.rs) | Own the node, discovery, transport, identity, encrypted data, sync, acceptance, retries and receipt validation. |
 | [Protocol and Foundation](sdk-business-boundary.md#choosing-an-owner-for-new-or-changed-mechanisms) | Preserve application wire formats and use the existing SDK mechanisms. Keep Android and UI dependencies out of both layers. |
 
 ### Extract one operation at a time
 
-Extract the first shared account operations in process, following the
+Continue extracting shared account operations in process, following the
 [shared runtime design](shared-runtime-design.md#implementation-sequence-and-release-gates).
 Keep desktop IPC names, payloads, IDs and error behavior stable. For each move,
 run the same success, refusal, interruption and reopen cases through the desktop
 and mobile adapters.
 
-1. Move the portable parts of [device enrollment](../../src-tauri/src/device_enrollment.rs),
-   [shared sign-in](../../src-tauri/src/shared_account_login.rs) and
-   [account adoption](../../src-tauri/src/linked_account.rs) behind one Rust
-   interface. Include profile publication, [session checks](../../src-tauri/src/runtime_admission.rs)
-   and participant startup. Keep biometric prompts, OS credential storage and
-   window state in the respective hosts.
+1. Keep the desktop [enrollment transaction](../../src-tauri/src/device_enrollment.rs)
+   and [sign-in admission](../../src-tauri/src/shared_account_login.rs) around the
+   shared operations. Extract [account adoption](../../src-tauri/src/linked_account.rs)
+   separately when Android supports switching an existing profile. Keep biometric
+   prompts, OS credential storage and window state in the respective hosts.
 2. Share device inventory, sync choices, progress, Message Yourself and
    conversation summaries. Use [Core account sync](../../crates/mesh-talk-core/src/node/account_sync.rs)
    and [account documents](../../crates/mesh-talk-core/src/node/account_documents/mod.rs)
@@ -196,7 +196,7 @@ Apply capability checks at three boundaries.
 ## Identity, storage and device loss
 
 Use the desktop distinction between [local user, account and device](../../GLOSSARY.md#identity-and-access).
-**Create identity** creates all three on explicit request. **Sign in** opens
+**Create account** creates all three on explicit request. **Sign in** opens
 a local user's existing profile using the account login and applicable second
 factor. To use an existing account on a fresh installation, obtain approval
 from a reachable native device or use an authorized
@@ -208,6 +208,26 @@ cannot establish a shared identity.
 Follow the [native desktop flow](../help/topics/link-devices.md#open-device-linking)
 in either direction. The device showing the code keeps its account. A phone
 can issue a code to a computer or another phone.
+
+On Android, open **Linked devices** from the account menu. Enable Nearby,
+make the device visible and confirm the current password. On a phone with
+no local profile, choose **Use an account from another device**. Compare
+the full account and device IDs before entering the code. Select whether
+to sync history. After linking, sign in with the same login name and
+password used on the original device. If prompted, supply an authenticator
+or recovery code. Each device keeps its own sessions and replay history.
+Open **Linked devices** from the account menu or the information button in
+**Message Yourself**. Review the access and history states independently.
+Turning off history sync leaves the local copy and account access intact.
+
+The [Android enrollment adapter](../../crates/mesh-talk-mobile-ffi/src/enrollment.rs)
+keeps one device identity and at most 64 signed candidates for a foreground
+attempt. Each user-initiated scan takes up to three seconds. Release the
+multicast lock after scanning. Cancel pending network work on Back or lock.
+Cancellation and publication compete for one terminal transition. A completed
+rename always returns to sign-in, even if the app left the foreground during
+publication. A pending code ends on cancellation, lock, disconnect, successful use
+or expiry. Cancellation cannot withdraw authority already granted to a peer.
 
 1. The source device verifies the user, prepares the signed account login
    and selected sync settings, and shows a single-use code valid for two
@@ -283,6 +303,23 @@ history, drafts and pending sends. Recovery after interruption must reopen
 either the intact original or the verified migration. Never auto-link an
 existing account during an update. A different application ID needs an
 explicit transfer or recovery flow.
+
+The [Android sign-in adapter](../../crates/mesh-talk-mobile-ffi/src/login.rs)
+keeps the existing node stores under `profile/`. New accounts get independent
+random storage credentials. Legacy profiles keep their original storage
+password and add `profile/login/` on first explicit source authorization.
+The presence of this directory requires a valid login envelope. An unreadable
+envelope blocks sign-in. A staged enrollment publishes both stores together
+and cannot replace an existing profile.
+
+Core owns signed account access. An access change, unlock or participant
+retirement reconciles a newer revision on the serialized I/O dispatcher.
+The eight-byte `login/applied` marker follows successful local installation.
+Initial enrollment records the accepted revision with the selected history
+policy, so the next unlock preserves a history opt-out. Roster and membership
+events update the device list without polling. Only the writer device can
+retry a pending send from a shared draft. A stale composer must reload before
+replacing a newer draft.
 
 ### Storage ownership
 
@@ -443,7 +480,10 @@ The prototype's [mobile profile owner](../../crates/mesh-talk-mobile-ffi/src/pro
 stages a fresh profile in Android's no-backup directory, then publishes the
 completed directory. An unlock loads both existing keys under the exclusive
 profile lease. Only an explicit discovery request on Wi-Fi attaches a
-`PreparedParticipant`. Disconnect retires its producers and closes the
+[native participant](../../crates/mesh-talk-core/src/node/participant_runtime.rs).
+Desktop and Android use `launch_with_account_access` for one private sign-in
+worker per participant. The existing accept loop owns history reconciliation.
+Both stop on disconnect. The participant drains its producers and closes the
 writer before reopening offline. Lock also drops the in-memory credential.
 The desktop and phone share Core's encrypted `NameDirectory` implementation.
 Record verified device names while nearby. Use the last known account name
@@ -491,16 +531,17 @@ Run these commands from the repository root.
 ```sh
 rustup target add aarch64-linux-android
 cargo install cargo-ndk --version 4.1.2 --locked
-cargo test --locked -p mesh-talk-mobile-ffi --lib
+cargo test --locked -p mesh-talk-app -p mesh-talk-mobile-ffi --lib
 ./android-native/gradlew -p android-native :app:testDebugUnitTest :app:assembleDebug
 adb install -r android-native/app/build/outputs/apk/debug/app-debug.apk
 ```
 
 The local artifact uses the debug signer, the internal application ID
 `org.octopusgarage.meshtalk.internal`, Android 8.0 or later (API 26), target
-36 and `arm64-v8a` only. On a fresh installation create a name and password,
-open **Nearby** and choose **Enable discovery** on both devices. Select the
-other account and send a message. Moving the app to the background locks it.
+36 and `arm64-v8a` only. On a fresh installation, [link an existing account](#join-an-existing-account)
+or create one with a login name, nickname and password. To test two distinct
+accounts, open **Nearby** and choose **Enable discovery** on both devices.
+Select the other account and send a message. Moving the app to the background locks it.
 Unlock and enable discovery again to resume. Retain the same debug key for
 reinstalls. Removing the app also removes its local profile.
 

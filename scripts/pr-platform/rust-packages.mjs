@@ -9,6 +9,7 @@ export const rustPackages = [
   { kind: "integration", package: "mesh-talk-integrations", directory: "crates/mesh-talk-integrations", library: "mesh_talk_integrations", filters: "integrationFilters", flag: "--integration-filter", optional: true },
   { kind: "mcp", package: "mesh-talk-mcp", directory: "crates/mesh-talk-mcp", library: "mesh_talk_mcp", filters: "mcpFilters", flag: "--mcp-filter", optional: true },
   { kind: "mobile", package: "mesh-talk-mobile-ffi", directory: "crates/mesh-talk-mobile-ffi", library: "mesh_talk_mobile", filters: "mobileFilters", flag: "--mobile-filter", optional: true },
+  { kind: "app", package: "mesh-talk-app", directory: "crates/mesh-talk-app", library: "mesh_talk_app", filters: "appFilters", flag: "--app-filter", optional: true },
 ];
 
 export const rustSelectorKeys = rustPackages.flatMap(pkg => [pkg.filters, ...(pkg.targets ? [pkg.targets] : [])]);

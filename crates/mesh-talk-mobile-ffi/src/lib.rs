@@ -2,11 +2,17 @@
 //! a background dispatcher. Only the core owns encrypted history and delivery.
 #![cfg(feature = "participant")]
 mod chat;
+mod devices;
+mod enrollment;
+mod login;
 mod profile;
 #[cfg(test)]
 mod tests;
 
 use chat::{Draft, Message};
+pub use devices::{DeviceOverview, DeviceProgress, SyncProgress};
+pub use enrollment::{LinkSource, MobileEnrollment};
+use login::LocalLogin;
 use mesh_talk_core::transport::net::DEFAULT_DISCOVERY_PORT;
 use profile::State;
 use std::sync::{Arc, Mutex};
@@ -23,6 +29,10 @@ pub enum MobileError {
     Profile,
     #[error("Invalid input")]
     InvalidInput,
+    #[error("Verify the account with an authenticator or recovery code")]
+    SecondFactor,
+    #[error("Could not verify the device invitation")]
+    Pairing,
     #[error("Local network unavailable")]
     Network,
     #[error("The conversation changed or is unavailable")]
@@ -38,6 +48,7 @@ type Result<T> = std::result::Result<T, MobileError>;
 #[derive(Debug, PartialEq, uniffi::Record)]
 pub struct PhoneIdentity {
     pub display_name: String,
+    pub login_name: Option<String>,
     pub account_id: String,
     pub device_id: String,
     pub connected: bool,
@@ -56,7 +67,35 @@ pub struct MobileSession {
     runtime: Runtime,
 }
 
+fn new_runtime() -> Result<Runtime> {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .worker_threads(2)
+        .build()
+        .map_err(|_| MobileError::Unavailable)
+}
+
 impl MobileSession {
+    fn start(
+        root: String,
+        password: String,
+        open: impl FnOnce(std::path::PathBuf, Zeroizing<String>) -> Result<State>,
+    ) -> Result<Arc<Self>> {
+        let password = Zeroizing::new(password);
+        if root.is_empty() || password.trim().is_empty() || password.len() > 1024 {
+            return Err(MobileError::InvalidInput);
+        }
+        let runtime = new_runtime()?;
+        let state = {
+            let _enter = runtime.enter();
+            open(root.into(), password)?
+        };
+        Ok(Arc::new(Self {
+            state: Mutex::new(Some(state)),
+            runtime,
+        }))
+    }
+
     // No callback needs this gate. Reject concurrent calls, including re-entry
     // from a foreign listener, instead of waiting behind a network operation.
     fn access<T>(&self, f: impl FnOnce(&mut State, &Runtime) -> Result<T>) -> Result<T> {
@@ -70,27 +109,55 @@ impl MobileSession {
 impl MobileSession {
     #[uniffi::constructor]
     pub fn open(root: String, password: String, new_name: Option<String>) -> Result<Arc<Self>> {
+        Self::start(root, password, |root, password| {
+            State::open(root, password, new_name, None)
+        })
+    }
+
+    #[uniffi::constructor]
+    pub fn register(
+        root: String,
+        login_name: String,
+        password: String,
+        display_name: String,
+    ) -> Result<Arc<Self>> {
+        Self::start(root, password, |root, password| {
+            State::open(root, password, Some(display_name), Some(login_name))
+        })
+    }
+
+    #[uniffi::constructor]
+    pub fn sign_in(
+        root: String,
+        login_name: String,
+        password: String,
+        proof: Option<String>,
+    ) -> Result<Arc<Self>> {
+        let proof = proof.map(Zeroizing::new);
+        Self::start(root, password, |root, password| {
+            let path = root.join("profile/login");
+            let (login, storage) = LocalLogin::authenticate(&path, &login_name, &password)?;
+            let mut state = State::resume(root, storage, Some(login))?;
+            if state.apply_login()? {
+                // A newer signed revision may have been persisted just before
+                // process death. The old password must not open the new login.
+                LocalLogin::authenticate(&path, &login_name, &password)?;
+            }
+            state.verify_factor(proof.as_ref().map(|value| value.as_str()))?;
+            Ok(state)
+        })
+    }
+
+    pub fn start_linking(&self, login_name: String, password: String) -> Result<String> {
         let password = Zeroizing::new(password);
-        if root.is_empty()
-            || password.len() < 8
-            || password.len() > 1024
-            || password.trim().is_empty()
-        {
-            return Err(MobileError::InvalidInput);
-        }
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .worker_threads(2)
-            .build()
-            .map_err(|_| MobileError::Unavailable)?;
-        let state = {
-            let _enter = runtime.enter();
-            State::open(root.into(), password, new_name)?
-        };
-        Ok(Arc::new(Self {
-            state: Mutex::new(Some(state)),
-            runtime,
-        }))
+        self.access(|s, _| s.invite(&login_name, &password))
+    }
+
+    pub fn stop_linking(&self) -> Result<()> {
+        self.access(|s, _| {
+            s.node.stop_linking();
+            Ok(())
+        })
     }
 
     pub fn identity(&self) -> Result<PhoneIdentity> {
@@ -163,11 +230,14 @@ impl MobileSession {
         let mut slot = self.state.try_lock().map_err(|_| MobileError::Busy)?;
         let _enter = self.runtime.enter();
         if slot.as_ref().is_some_and(|s| s.lan.is_some()) {
-            let (root, password) = slot
+            let draft_base = slot.as_mut().and_then(|s| s.draft_base.take());
+            let (root, password, login) = slot
                 .take()
                 .ok_or(MobileError::Locked)?
                 .stop(&self.runtime)?;
-            *slot = Some(State::open(root, password, None)?);
+            let mut reopened = State::resume(root, password, login)?;
+            reopened.draft_base = draft_base;
+            *slot = Some(reopened);
         }
         Ok(())
     }

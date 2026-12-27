@@ -3897,6 +3897,7 @@ dependencies = [
  "lazy_static",
  "libc",
  "log",
+ "mesh-talk-app",
  "mesh-talk-core",
  "mesh-talk-integrations",
  "minisign-verify",
@@ -3944,6 +3945,19 @@ dependencies = [
  "zbus 6.2.1",
  "zeroize",
  "zstd",
+]
+
+[[package]]
+name = "mesh-talk-app"
+version = "0.4.10"
+dependencies = [
+ "hex",
+ "mesh-talk-core",
+ "rand_core 0.6.4",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "zeroize",
 ]
 
 [[package]]
@@ -4048,6 +4062,7 @@ name = "mesh-talk-mobile-ffi"
 version = "0.4.10"
 dependencies = [
  "hex",
+ "mesh-talk-app",
  "mesh-talk-core",
  "serde",
  "serde_json",

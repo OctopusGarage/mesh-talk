@@ -552,6 +552,7 @@
         ".clippy.toml"
       ],
       "consumers": [
+        "native-account-login",
         "core-node",
         "desktop-session",
         "integration-service",

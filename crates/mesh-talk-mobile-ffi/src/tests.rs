@@ -1,3 +1,4 @@
+mod linking;
 use super::*;
 
 const PASSWORD: &str = "a private test phrase";
@@ -235,4 +236,15 @@ fn wait_for(mut check: impl FnMut() -> bool) {
         );
         std::thread::sleep(std::time::Duration::from_millis(25));
     }
+}
+
+#[test]
+fn incomplete_login_store_never_falls_back_to_raw_profile_password() {
+    let dir = tempfile::tempdir().unwrap();
+    let phone = create(&dir, "Original phone");
+    phone.lock().unwrap();
+    std::fs::create_dir(dir.path().join("profile/login")).unwrap();
+    assert!(
+        MobileSession::open(dir.path().to_str().unwrap().into(), PASSWORD.into(), None).is_err()
+    );
 }

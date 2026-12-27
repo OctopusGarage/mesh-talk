@@ -1,0 +1,403 @@
+use super::*;
+use mesh_talk_core::node::EnrollmentSource;
+use std::net::Ipv4Addr;
+use tempfile::TempDir;
+
+fn root(dir: &TempDir) -> String {
+    dir.path().to_str().unwrap().to_owned()
+}
+
+fn sign_in(dir: &TempDir, name: &str, password: &str) -> Result<Arc<MobileSession>> {
+    MobileSession::sign_in(root(dir), name.into(), password.into(), None)
+}
+
+fn visible(phone: &MobileSession) -> EnrollmentSource {
+    phone
+        .access(|s, runtime| {
+            s.node.initialize_physical_lan_only(false);
+            s.connect(runtime, 0)?;
+            let announcement = s
+                .node
+                .signed_announce(&s.name, s.lan.as_ref().unwrap().listen_tcp_port());
+            Ok(EnrollmentSource::from_announce(announcement, Ipv4Addr::LOCALHOST.into()).unwrap())
+        })
+        .unwrap()
+}
+
+fn attempt(dir: &TempDir, source: &EnrollmentSource) -> Arc<MobileEnrollment> {
+    let attempt = MobileEnrollment::begin(root(dir)).unwrap();
+    attempt.set_sources(vec![source.clone()]).unwrap();
+    attempt
+}
+
+fn join(
+    attempt: &MobileEnrollment,
+    source: &EnrollmentSource,
+    code: &str,
+    history: bool,
+) -> Result<String> {
+    attempt.join(
+        source.account_id(),
+        source.public_identity().user_id(),
+        code.into(),
+        history,
+    )
+}
+
+#[test]
+fn native_link_preserves_the_account_but_never_copies_device_keys_or_unlocks_the_phone() {
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    let third = tempfile::tempdir().unwrap();
+    let owner = create(&first, "Same nickname");
+    let original = owner.identity().unwrap();
+    owner
+        .send(
+            original.account_id.clone(),
+            "Not requested".into(),
+            None,
+            "35".repeat(32),
+        )
+        .unwrap();
+    let peer = "82".repeat(16);
+    owner
+        .save_draft(peer.clone(), "Before upgrade".into(), None)
+        .unwrap();
+    assert!(
+        owner
+            .start_linking("owner".into(), PASSWORD.into())
+            .is_err()
+    );
+    let source = visible(&owner);
+    assert!(
+        owner
+            .start_linking("owner".into(), "wrong password".into())
+            .is_err()
+    );
+    assert!(!first.path().join("profile/login").exists());
+    let code = owner
+        .start_linking("owner".into(), PASSWORD.into())
+        .unwrap();
+    let target = attempt(&second, &source);
+    assert!(
+        target
+            .join(source.account_id(), "00".repeat(16), code.clone(), false)
+            .is_err()
+    );
+    assert!(join(&target, &source, &"0".repeat(32), false).is_err());
+    assert!(!second.path().join("profile").exists());
+    assert_eq!(join(&target, &source, &code, false).unwrap(), "owner");
+    assert!(MobileEnrollment::begin(root(&second)).is_err());
+    assert!(join(&attempt(&third, &source), &source, &code, true).is_err());
+    assert_eq!(owner.device_overview().unwrap().siblings.len(), 1);
+    owner.lock().unwrap();
+    for dir in [&first, &second] {
+        assert!(MobileSession::open(root(dir), PASSWORD.into(), None).is_err());
+        assert!(sign_in(dir, "wrong", PASSWORD).is_err());
+        assert!(sign_in(dir, "owner", "wrong password").is_err());
+    }
+    let linked = sign_in(&second, "owner", PASSWORD).unwrap();
+    let identity = linked.identity().unwrap();
+    assert_eq!(identity.account_id, original.account_id);
+    assert_eq!(identity.display_name, original.display_name);
+    assert_ne!(identity.device_id, original.device_id);
+    assert!(!identity.connected);
+    assert_eq!(linked.device_overview().unwrap().siblings.len(), 1);
+    linked
+        .access(|s, _| {
+            assert!(!s.node.device_sync_policy().history);
+            Ok(())
+        })
+        .unwrap();
+    assert!(
+        linked
+            .history(original.account_id.clone(), 10)
+            .unwrap()
+            .is_empty()
+    );
+    let overview = linked.device_overview().unwrap();
+    assert!(!overview.history_enabled);
+    assert_eq!(overview.siblings[0].history, SyncProgress::Disabled);
+    assert_eq!(overview.siblings[0].device_id, original.device_id);
+    linked.set_history_sync(true).unwrap();
+    assert!(linked.device_overview().unwrap().history_enabled);
+    let note_id = linked
+        .send(
+            original.account_id.clone(),
+            "Requested history".into(),
+            None,
+            "36".repeat(32),
+        )
+        .unwrap();
+    let source = visible(&linked);
+    let code = linked
+        .start_linking("owner".into(), PASSWORD.into())
+        .unwrap();
+    let target = attempt(&third, &source);
+    assert_eq!(join(&target, &source, &code, true).unwrap(), "owner");
+    linked.disconnect().unwrap();
+    assert_eq!(identity, linked.identity().unwrap());
+    linked.lock().unwrap();
+    let next = sign_in(&third, "owner", PASSWORD).unwrap();
+    next.access(|s, _| {
+        assert!(s.node.device_sync_policy().history);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(next.identity().unwrap().account_id, original.account_id);
+    let notes = next.history(original.account_id.clone(), 10).unwrap();
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].id, note_id);
+    assert_eq!(notes[0].text, "Requested history");
+    let migrated = sign_in(&first, "owner", PASSWORD).unwrap();
+    assert_eq!(migrated.identity().unwrap().device_id, original.device_id);
+    assert_eq!(migrated.draft(peer).unwrap().text, "Before upgrade");
+    migrated.lock().unwrap();
+    // Losing the entire login directory must not make an enrolled profile legacy.
+    std::fs::remove_dir_all(first.path().join("profile/login")).unwrap();
+    assert!(MobileSession::open(root(&first), PASSWORD.into(), None).is_err());
+}
+
+#[test]
+fn cancel_and_competing_creation_cannot_replace_a_local_profile() {
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    let owner = MobileSession::register(
+        root(&first),
+        "owner".into(),
+        PASSWORD.into(),
+        "Original".into(),
+    )
+    .unwrap();
+    let source = visible(&owner);
+    let code = owner
+        .start_linking("owner".into(), PASSWORD.into())
+        .unwrap();
+    let canceled = attempt(&second, &source);
+    canceled.cancel();
+    assert!(join(&canceled, &source, &code, false).is_err());
+    owner.stop_linking().unwrap();
+    let target = attempt(&second, &source);
+    assert!(join(&target, &source, &code, false).is_err());
+    assert!(!second.path().join("profile").exists());
+    let code = owner
+        .start_linking("owner".into(), PASSWORD.into())
+        .unwrap();
+    let other = create(&second, "Unrelated");
+    let id = other.identity().unwrap();
+    other.lock().unwrap();
+    assert!(join(&target, &source, &code, true).is_err());
+    assert_eq!(
+        MobileSession::open(root(&second), PASSWORD.into(), None)
+            .unwrap()
+            .identity()
+            .unwrap(),
+        id
+    );
+}
+
+#[test]
+fn signed_login_changes_and_second_factor_survive_restarts_and_enrollment() {
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    let owner = MobileSession::register(
+        root(&first),
+        "original".into(),
+        PASSWORD.into(),
+        "Alice".into(),
+    )
+    .unwrap();
+    let id = owner.identity().unwrap().account_id;
+    let rotated = "  a different password  ";
+    owner
+        .access(|s, _| {
+            // A private access update in the desktop wire format. The fixed
+            // recovery verifier is for the test string "test-recovery".
+            let hash =
+                hex::decode("44bfd38b03e12217ea81aa70c83d6fcc9eb5e75808740dc2d42bbd3ff86e4d0e")
+                    .unwrap();
+            let record = serde_json::json!({
+                "version": 1, "login_name": "updated", "password": rotated, "sync_all": true,
+                "security": {"version": 1, "generation": 1, "totp": {
+                    "secret": vec![42u8; 20], "recovery_hashes": [hash]
+                }}
+            });
+            s.node
+                .publish_account_access_if(serde_json::to_vec(&record).unwrap(), |commit| commit())
+                .unwrap();
+            Ok(())
+        })
+        .unwrap();
+    owner.inbox().unwrap();
+    assert_eq!(
+        owner.identity().unwrap().login_name.as_deref(),
+        Some("updated")
+    );
+    let source = visible(&owner);
+    assert!(
+        owner
+            .start_linking("original".into(), PASSWORD.into())
+            .is_err()
+    );
+    let code = owner
+        .start_linking("updated".into(), rotated.into())
+        .unwrap();
+    join(&attempt(&second, &source), &source, &code, false).unwrap();
+    owner.lock().unwrap();
+    for dir in [&first, &second] {
+        assert!(sign_in(dir, "original", PASSWORD).is_err());
+        assert!(sign_in(dir, "updated", rotated.trim()).is_err());
+        assert!(matches!(
+            sign_in(dir, "updated", rotated),
+            Err(MobileError::SecondFactor)
+        ));
+        let verify = |code: &str| {
+            MobileSession::sign_in(
+                root(dir),
+                "updated".into(),
+                rotated.into(),
+                Some(code.into()),
+            )
+        };
+        assert!(verify("invalid").is_err());
+        let phone = verify("test-recovery").unwrap();
+        assert_eq!(phone.identity().unwrap().account_id, id);
+        if dir.path() == second.path() {
+            phone
+                .access(|s, _| {
+                    assert!(!s.node.device_sync_policy().history);
+                    Ok(())
+                })
+                .unwrap();
+        }
+        phone.lock().unwrap();
+        assert!(verify("test-recovery").is_err());
+    }
+}
+
+#[test]
+fn message_yourself_is_offline_and_does_not_duplicate_sibling_presence() {
+    let dir = tempfile::tempdir().unwrap();
+    let phone = create(&dir, "Notes");
+    let account = phone.identity().unwrap().account_id;
+    let inbox = phone.inbox().unwrap();
+    let notes = inbox
+        .people
+        .iter()
+        .filter(|row| row.account_id == account)
+        .collect::<Vec<_>>();
+    assert_eq!(notes.len(), 1);
+    assert!(!notes[0].nearby);
+    let id = phone
+        .send(
+            account.clone(),
+            "From my phone".into(),
+            None,
+            "12".repeat(32),
+        )
+        .unwrap();
+    let rows = phone.history(account.clone(), 10).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, id);
+    assert!(rows[0].mine);
+    phone.lock().unwrap();
+    let reopened = MobileSession::open(root(&dir), PASSWORD.into(), None).unwrap();
+    assert_eq!(
+        reopened.history(account, 10).unwrap()[0].text,
+        "From my phone"
+    );
+}
+
+#[test]
+fn stale_composer_cannot_overwrite_a_new_account_draft() {
+    use mesh_talk_core::node::{AccountDocumentKey, DocumentConversation};
+    let dir = tempfile::tempdir().unwrap();
+    let phone = create(&dir, "Alice");
+    let peer = "42".repeat(16);
+    phone
+        .save_draft(peer.clone(), "Original".into(), None)
+        .unwrap();
+    assert_eq!(phone.draft(peer.clone()).unwrap().text, "Original");
+    phone
+        .access(|s, _| {
+            let key = AccountDocumentKey::Draft {
+                conversation: DocumentConversation::Account(peer.clone()),
+            };
+            let version = s.node.account_document_meta(&key).map(|m| m.version());
+            s.node
+                .put_account_document_if(
+                    key,
+                    br#"{"text":"Edited elsewhere"}"#.to_vec(),
+                    version,
+                    |commit| commit(),
+                )
+                .unwrap();
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        phone.save_draft(peer.clone(), "Original".into(), None),
+        Err(MobileError::Conflict)
+    );
+    assert_eq!(phone.draft(peer).unwrap().text, "Edited elsewhere");
+}
+
+#[test]
+fn linked_participant_pulls_new_sign_in_even_when_history_is_off() {
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    let owner = create(&first, "Alice");
+    let source = visible(&owner);
+    let code = owner
+        .start_linking("alice".into(), PASSWORD.into())
+        .unwrap();
+    join(&attempt(&second, &source), &source, &code, false).unwrap();
+    let phone = sign_in(&second, "alice", PASSWORD).unwrap();
+    let rotated = "private replacement";
+    let announce = owner
+        .access(|s, _| {
+            let record =
+                serde_json::json!({"version":1,"login_name":"new_alias","password":rotated});
+            s.node
+                .publish_account_access_if(serde_json::to_vec(&record).unwrap(), |commit| commit())
+                .unwrap();
+            Ok(s.node
+                .signed_announce(&s.name, s.lan.as_ref().unwrap().listen_tcp_port()))
+        })
+        .unwrap();
+    phone
+        .access(|s, runtime| {
+            s.node.initialize_physical_lan_only(false);
+            s.connect(runtime, 0)?;
+            let mut changes = s.node.subscribe_account_access();
+            s.roster.lock().unwrap().update(
+                &announce,
+                Ipv4Addr::LOCALHOST.into(),
+                &s.node.user_id(),
+            );
+            runtime.block_on(async {
+                tokio::time::timeout(std::time::Duration::from_secs(12), changes.changed())
+                    .await
+                    .expect("native participants must pull new account access without history sync")
+                    .unwrap();
+            });
+            Ok(())
+        })
+        .unwrap();
+    phone.inbox().unwrap();
+    assert_eq!(
+        phone.identity().unwrap().login_name.as_deref(),
+        Some("new_alias")
+    );
+    assert!(!phone.device_overview().unwrap().history_enabled);
+    phone.lock().unwrap();
+    owner.lock().unwrap();
+    assert!(sign_in(&second, "alice", PASSWORD).is_err());
+    assert!(
+        !sign_in(&second, "new_alias", rotated)
+            .unwrap()
+            .identity()
+            .unwrap()
+            .connected
+    );
+}

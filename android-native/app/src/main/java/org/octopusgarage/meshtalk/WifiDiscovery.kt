@@ -10,8 +10,7 @@ import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.Looper
 
-// Owned only while the user has enabled discovery in an unlocked foreground
-// session. The network need not be Android's default or have internet access.
+// Owned by foreground Nearby or one explicitly requested enrollment scan. The network need not be Android's default or have internet access.
 internal class WifiDiscovery(
     context: Context,
     private val onChanged: (Boolean) -> Unit,

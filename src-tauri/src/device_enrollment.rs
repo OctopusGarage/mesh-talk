@@ -6,9 +6,8 @@ use crate::{
     state::AppState,
 };
 use mesh_talk_core::{
-    identity::{device::DeviceIdentity, manager::IdentityManager},
-    node::{DeviceEnrollment, EnrolledDevice, EnrollmentSource, Node, SyncCategory},
-    storage::file_manager::FileManager,
+    identity::device::DeviceIdentity,
+    node::{DeviceEnrollment, EnrolledDevice, EnrollmentSource},
 };
 use serde::Serialize;
 use std::{
@@ -148,85 +147,21 @@ fn stage_enrolled(
     enrolled: &EnrolledDevice,
     publish: impl FnOnce(&Path, &str, &str) -> Result<(), CommandError>,
 ) -> Result<crate::shared_account_login::AccountLogin, CommandError> {
-    let mut credentials =
-        crate::shared_account_login::AccountLogin::decode(enrolled.access_snapshot())?;
-    let profile = enrolled.profile().ok_or_else(|| {
-        CommandError::LinkUpgradeRequired(
-            "Update the source device to transfer its verified profile".into(),
-        )
-    })?;
-    let identity_password = Zeroizing::new(opaque_id());
-    let node_password = Zeroizing::new(opaque_id());
     std::fs::create_dir_all(root)
         .map_err(|_| CommandError::Io("Could not create device storage".into()))?;
     let stage = tempfile::Builder::new()
         .prefix("recovery-stage-")
         .tempdir_in(root)
         .map_err(|_| CommandError::Io("Could not stage linked device".into()))?;
-    let manager = IdentityManager::new(FileManager::new(stage.path().to_path_buf()));
-    let user = manager
-        .register_user(&credentials.login_name, &identity_password)
-        .map_err(|_| CommandError::Auth("Could not prepare linked sign-in".into()))?;
-    manager
-        .set_display_name(
-            &credentials.login_name,
-            &identity_password,
-            &profile.display_name,
-        )
-        .map_err(|_| CommandError::Auth("Invalid source nickname".into()))?;
-    let directory = stage.path().join("accounts").join(&user.user_id);
-    std::fs::create_dir_all(&directory)
-        .map_err(|_| CommandError::Io("Could not stage linked account".into()))?;
-    enrolled.persist_profile(&directory, &node_password)?;
-    manager
-        .install_account_login(
-            &credentials.login_name,
-            &identity_password,
-            &node_password,
-            &enrolled.account_id(),
-            &credentials.login_name,
-            &credentials.password,
-        )
-        .map_err(|_| CommandError::Auth("Could not prepare shared sign-in".into()))?;
-    let verified = manager
-        .authenticate_account_login(&credentials.login_name, &credentials.password)
-        .map_err(|_| CommandError::Auth("Shared sign-in verification failed".into()))?;
-    if verified.user.user_id != user.user_id {
-        return Err(expired());
-    }
-    let reopened = Node::open_recovery_profile(&directory, &node_password)
-        .map_err(|_| CommandError::Crypto("Linked account verification failed".into()))?;
-    if reopened.account_id() != enrolled.account_id() {
-        return Err(expired());
-    }
-    if credentials.sync_all {
-        for category in [
-            SyncCategory::Attachments,
-            SyncCategory::Profile,
-            SyncCategory::Appearance,
-            SyncCategory::Contacts,
-        ] {
-            reopened.set_device_sync_category(category, true)?;
-        }
-    }
-    if let Some(policy) = credentials.security.take()
-        && policy.generation > 0
-    {
-        manager
-            .import_account_security(
-                &credentials.login_name,
-                &identity_password,
-                0,
-                policy.into_state(),
-            )
-            .map_err(|_| CommandError::Auth("Could not install account security policy".into()))?;
-    }
-    crate::shared_account_login::stage_applied_login(&directory, enrolled.access_snapshot())?;
-    reopened
-        .close_profile()
-        .map_err(|_| CommandError::Crypto("Linked profile still has active storage work".into()))?;
-    publish(stage.path(), &credentials.login_name, &user.user_id)?;
-    Ok(credentials)
+    let staged = mesh_talk_app::stage_device(enrolled, stage.path(), |owner| {
+        stage.path().join("accounts").join(owner)
+    })?;
+    crate::shared_account_login::stage_applied_login(
+        &staged.directory,
+        enrolled.access_snapshot(),
+    )?;
+    publish(stage.path(), &staged.login.login_name, &staged.owner)?;
+    Ok(staged.login)
 }
 
 fn publish_verified(
@@ -360,7 +295,11 @@ pub async fn complete_device_enrollment<R: tauri::Runtime>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mesh_talk_core::node::NodeRuntime;
+    use mesh_talk_core::{
+        identity::manager::IdentityManager,
+        node::{Node, NodeRuntime},
+        storage::file_manager::FileManager,
+    };
 
     #[tokio::test]
     async fn verified_enrollment_publishes_shared_login_and_profile_without_temporary_account() {
