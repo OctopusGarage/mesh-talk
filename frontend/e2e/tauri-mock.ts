@@ -2712,6 +2712,15 @@ export const test = base.extend<{ mockCallsEnabled: boolean }>({
             return localAgentAccess;
           },
           group_file_sharing_status: () => ({
+            activity: {
+              history: 0,
+              files: 0,
+              calls: 0,
+              mailbox: 0,
+              grant: 0,
+              held: 0,
+              pause_until: 0,
+            },
             network_cost: "unrestricted",
             override_enabled: false,
             paused: false,

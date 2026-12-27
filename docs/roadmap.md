@@ -16,10 +16,9 @@ stricter modes. Anonymity remains a research goal.
 ## Network assistance and discovery follow-up
 
 Build on the [device controls](features/settings.md#network-preferences-and-effective-behavior).
-Show active assistance by type, with bytes sent for others separately from
-personal traffic. Offer a time-limited pause from the tray. Preserve saved
-preferences across restart, sleep and account switches, and never resume a
-feature the user disabled during a pause. Consider daily upload limits once
+The desktop shows session uploads by type and offers a one-hour tray pause.
+Validate sleep and resume on all supported operating systems and distinguish
+currently active routes from cumulative uploads. Consider daily upload limits once
 all transfer paths can charge the same device budget, including retries and
 concurrent file transfers. Evaluate power and background restrictions for
 each supported platform.
@@ -32,7 +31,8 @@ Test those paths on multiple interfaces before promising isolation.
 ### Extend client mailboxes
 
 Build on [LAN private delivery](network-design-reference.md#client-mailboxes).
-Show the last successful grant and actual custody separately from delivery.
+Desktop settings show the last verified outgoing grant and confirmed deposit
+separately from delivery. Evaluate per-message custody details and expiry.
 Evaluate encrypted attachments with explicit size and metering controls,
 resumable transfers and independent recipient consent. Keep live forwarding
 and scoped announcements separate from durable storage. Before enabling

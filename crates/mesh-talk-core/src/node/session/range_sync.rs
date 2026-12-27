@@ -256,6 +256,7 @@ pub(in crate::node) async fn serve<S: NetworkSyncStore, IO: AsyncRead + AsyncWri
             .await?;
         return Ok(Some(Served::Handled(conversation)));
     }
+    let mut meter = mesh_talk_protocol::legacy_round::ExportMeter::default();
     let response = {
         let source = store.lock().expect("store lock");
         source.validate_view(view)?;
@@ -345,6 +346,7 @@ pub(in crate::node) async fn serve<S: NetworkSyncStore, IO: AsyncRead + AsyncWri
                 validate_file_events(&events)?;
             }
             state.sent.charge_events(&events)?;
+            meter = source.export_meter(view, &events);
             let payload = bincode::serialize(&OrderedRecords {
                 scope: conversation,
                 token,
@@ -400,6 +402,7 @@ pub(in crate::node) async fn serve<S: NetworkSyncStore, IO: AsyncRead + AsyncWri
                 PreparationBudget::default(),
             )?;
             state.sent.charge_events(&page.events)?;
+            meter = source.export_meter(view, &page.events);
             let status = match page.status {
                 RequestedExportStatus::Unsupported => 0,
                 RequestedExportStatus::Preparing => 1,
@@ -436,6 +439,7 @@ pub(in crate::node) async fn serve<S: NetworkSyncStore, IO: AsyncRead + AsyncWri
     } else {
         channel.send(&response).await?;
     }
+    meter.sent();
     Ok(Some(Served::Handled(conversation)))
 }
 

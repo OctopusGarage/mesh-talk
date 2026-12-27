@@ -2,7 +2,95 @@
 use super::Node;
 use crate::{eventlog::ConversationId, identity::device::PublicIdentity};
 use serde::{Deserialize, Serialize};
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{
+    Arc,
+    atomic::{AtomicU8, AtomicU64, Ordering},
+};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[derive(Default)]
+pub(super) struct Activity {
+    pub history: Arc<AtomicU64>,
+    pub files: Arc<AtomicU64>,
+    pub calls: Arc<AtomicU64>,
+    pub mailbox: AtomicU64,
+    pub grant: AtomicU64,
+    pub held: AtomicU64,
+    pause_until: AtomicU64,
+    pause_changed: tokio::sync::Notify,
+}
+
+#[derive(Serialize)]
+pub struct AssistanceStatus {
+    pub history: u64,
+    pub files: u64,
+    pub calls: u64,
+    pub mailbox: u64,
+    pub grant: u64,
+    pub held: u64,
+    pub pause_until: u64,
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+impl Node {
+    pub fn assistance_status(&self) -> AssistanceStatus {
+        let a = &self.assistance_activity;
+        AssistanceStatus {
+            history: a.history.load(Ordering::Relaxed),
+            files: a.files.load(Ordering::Relaxed),
+            calls: a.calls.load(Ordering::Relaxed),
+            mailbox: a.mailbox.load(Ordering::Relaxed),
+            grant: a.grant.load(Ordering::Relaxed),
+            held: a.held.load(Ordering::Relaxed),
+            pause_until: a.pause_until.load(Ordering::Acquire),
+        }
+    }
+
+    /// The tray owns expiry notification. Admission also checks wall time after sleep.
+    pub fn toggle_assistance_pause(&self) {
+        let time = now();
+        let _ = self.assistance_activity.pause_until.try_update(
+            Ordering::AcqRel,
+            Ordering::Acquire,
+            |old| Some(if old > time { 0 } else { time + 3600 }),
+        );
+        self.assistance_activity.pause_changed.notify_one();
+        self.refresh_assistance();
+    }
+
+    pub async fn wait_assistance_pause_change(&self, until: u64) {
+        let changed = self.assistance_activity.pause_changed.notified();
+        if until == 0 {
+            changed.await;
+            return;
+        }
+        let remaining = std::time::Duration::from_secs(until.saturating_sub(now()));
+        tokio::select! {
+            _ = changed => return,
+            _ = tokio::time::sleep(remaining) => {}
+        }
+        if self
+            .assistance_activity
+            .pause_until
+            .compare_exchange(until, 0, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            self.refresh_assistance();
+        }
+    }
+
+    fn refresh_assistance(&self) {
+        self.restrict_call_assistance();
+        self.note_group_file_sharing_change();
+        self.file_pull_notify.notify_one();
+    }
+}
 
 /// Host observation, not proof of the carrier's billing or hotspot identity.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -138,15 +226,19 @@ impl GroupFileSharingPolicy {
 
 impl Node {
     pub fn network_assistance(&self) -> NetworkAssistance {
-        NetworkAssistance::from_restrictions(self.group_file_sharing.1.load(Ordering::Acquire))
+        let mut policy =
+            NetworkAssistance::from_restrictions(self.group_file_sharing.1.load(Ordering::Acquire));
+        let until = self.assistance_activity.pause_until.load(Ordering::Acquire);
+        if until != 0 && until > now() {
+            policy.enabled = false;
+        }
+        policy
     }
 
     pub fn set_network_assistance(&self, policy: NetworkAssistance) {
         let bits = policy.restrictions();
         if self.group_file_sharing.1.swap(bits, Ordering::AcqRel) != bits {
-            self.restrict_call_assistance();
-            self.note_group_file_sharing_change();
-            self.file_pull_notify.notify_one();
+            self.refresh_assistance();
         }
     }
 

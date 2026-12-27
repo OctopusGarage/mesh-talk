@@ -2594,6 +2594,9 @@
     {
       "id": "frontend-group-file-network-cost",
       "paths": [
+        "frontend/src/features/chat/settings/NetworkSettings.tsx",
+        "frontend/src/features/chat/settings/NetworkSettings.test.ts",
+        "frontend/src/lib/api.test.ts",
         "frontend/src/features/chat/MembersDialog.tsx",
         "frontend/src/features/chat/GroupPreferences.tsx",
         "frontend/src/features/chat/MembersDialog.test.ts",
@@ -2602,6 +2605,8 @@
         "frontend/src/lib/types.ts"
       ],
       "frontend": [
+        "src/features/chat/settings/NetworkSettings.test.ts",
+        "src/lib/api.test.ts",
         "src/features/chat/MembersDialog.test.ts",
         "src/store/channelRefresh.test.ts"
       ],
@@ -2609,6 +2614,10 @@
         "summary": "Distinguish temporary local file-sharing protection from durable group sharing intent and offer an owner-bound temporary override.",
         "guide": "docs/help/topics/channels.md#network-data-protection",
         "invariants": [
+          {
+            "name": "Local upload totals, temporary pauses and outgoing mailbox observations belong to the current runtime. Late responses cannot repaint another account or overwrite a newer tray refresh.",
+            "reference": "docs/features/settings.md#network-preferences-and-effective-behavior"
+          },
           {
             "name": "Metered/unknown status is local-device-only, preserves the saved sharing toggle, and failed exceptions do not claim permission.",
             "reference": "docs/help/topics/channels.md#network-data-protection"

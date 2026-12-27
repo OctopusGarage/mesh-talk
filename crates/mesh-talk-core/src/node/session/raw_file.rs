@@ -661,6 +661,7 @@ pub(in crate::node) async fn send_from_file(
             body: file,
             index: file,
             index_offset: manifest.size(),
+            meter: None,
             available: None,
         },
         feedback,
@@ -680,7 +681,22 @@ pub(crate) async fn send_from_replica(
     index: &std::fs::File,
     authorized: impl FnMut() -> bool + Send,
 ) -> Result<bool, SessionError> {
-    send_replica_with_feedback(channel, manifest, file, index, None, false, authorized).await
+    send_replica_with_feedback(
+        channel,
+        manifest,
+        file,
+        index,
+        None,
+        ReplicaOptions::default(),
+        authorized,
+    )
+    .await
+}
+
+#[derive(Default)]
+pub(crate) struct ReplicaOptions<'a> {
+    pub feedback: bool,
+    pub meter: Option<&'a std::sync::atomic::AtomicU64>,
 }
 
 pub(crate) async fn send_replica_with_feedback(
@@ -689,7 +705,7 @@ pub(crate) async fn send_replica_with_feedback(
     file: &std::fs::File,
     index: &std::fs::File,
     available: Option<&[u8]>,
-    feedback: bool,
+    options: ReplicaOptions<'_>,
     authorized: impl FnMut() -> bool + Send,
 ) -> Result<bool, SessionError> {
     if !manifest.uses_verified_ranges() {
@@ -703,8 +719,9 @@ pub(crate) async fn send_replica_with_feedback(
             index,
             index_offset: 0,
             available,
+            meter: options.meter,
         },
-        feedback,
+        options.feedback,
         || true,
         authorized,
         |_| {},
@@ -726,13 +743,14 @@ pub(crate) async fn send_partial_replica(
         file,
         index,
         Some(available),
-        false,
+        ReplicaOptions::default(),
         authorized,
     )
     .await
 }
 
 struct TransferFiles<'a> {
+    meter: Option<&'a std::sync::atomic::AtomicU64>,
     body: &'a std::fs::File,
     index: &'a std::fs::File,
     index_offset: u64,
@@ -938,6 +956,9 @@ async fn send_ranges(
                         channel
                             .send_plain_file_chunk(files.body, offset + sent as u64, bytes)
                             .await?;
+                        if let Some(meter) = files.meter {
+                            meter.fetch_add(bytes as u64, std::sync::atomic::Ordering::Relaxed);
+                        }
                     }
                     Ok::<_, SessionError>(())
                 };
@@ -971,6 +992,9 @@ async fn send_ranges(
                     .map_err(file_io)?;
                 write_control(channel, &packet(&Frame::Chunk { index })?).await?;
                 write_control(channel, &buffer).await?;
+                if let Some(meter) = files.meter {
+                    meter.fetch_add(len as u64, std::sync::atomic::Ordering::Relaxed);
+                }
                 control_deadline = Instant::now() + CHUNK_IDLE;
             }
         }

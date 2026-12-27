@@ -1616,6 +1616,15 @@
       "hostHelp": "Autoriza ambos extremos. Hasta 16 MB durante 72 horas. Al desactivar se vacía el buzón."
     },
     "assist": {
+      "uploaded": "Subida para otros · {{size}}",
+      "trafficHint": "Datos de ayuda enviados en esta sesión, incluidos los reintentos exitosos. Se excluyen el tráfico personal y la sobrecarga de red.",
+      "refresh": "Actualizar",
+      "until": "Ayuda en pausa hasta {{time}}. Puedes reanudarla desde la bandeja.",
+      "confirmations": "Buzón de salida · esta sesión",
+      "grant": "Último permiso verificado",
+      "held": "Último depósito confirmado",
+      "none": "Sin confirmación",
+      "deliveryHint": "El depósito indica que un dispositivo de confianza aceptó una copia. Consulta la entrega en el chat.",
       "sharersOnly": "Compartir la caché solo con quienes ofrecen compartir",
       "sharersOnlyHelp": "Se acepta la declaración en los ajustes del grupo sin verificar aportaciones. No afecta a tus propios envíos.",
       "enabled": "Ayudar a otros miembros",

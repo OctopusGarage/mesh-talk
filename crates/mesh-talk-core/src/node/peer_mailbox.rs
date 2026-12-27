@@ -193,6 +193,9 @@ impl Node {
         {
             return None;
         }
+        self.assistance_activity
+            .grant
+            .store(now(), Ordering::Relaxed);
         let envelope = Box::new(route.mailbox.wrap(&d.event).ok()?);
         matches!(
             self.mail_rpc(
@@ -207,7 +210,11 @@ impl Node {
             .await?,
             Frame::Held
         )
-        .then_some(())
+        .then(|| {
+            self.assistance_activity
+                .held
+                .store(now(), Ordering::Relaxed)
+        })
     }
     pub(super) async fn fetch_peer_mail(&self, id: &str) -> Option<()> {
         let proof = self.historical_identity_proof(id)?;

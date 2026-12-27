@@ -1616,6 +1616,15 @@
       "hostHelp": "Autorize as duas pontas. Até 16 MB por 72 horas. Desativar apaga as mensagens armazenadas."
     },
     "assist": {
+      "uploaded": "Envio para outros · {{size}}",
+      "trafficHint": "Dados de ajuda enviados nesta sessão, incluindo retransmissões bem-sucedidas. Exclui tráfego pessoal e sobrecarga de rede.",
+      "refresh": "Atualizar",
+      "until": "Ajuda pausada até {{time}}. Retome pela bandeja do sistema.",
+      "confirmations": "Caixa de saída · esta sessão",
+      "grant": "Última permissão verificada",
+      "held": "Último armazenamento confirmado",
+      "none": "Sem confirmação",
+      "deliveryHint": "O armazenamento indica que um dispositivo confiável aceitou uma cópia. Confira a entrega na conversa.",
       "sharersOnly": "Compartilhar o cache só com quem se oferece para compartilhar",
       "sharersOnlyHelp": "Vale a declaração nas configurações do grupo, sem verificar contribuições. Seus próprios envios não mudam.",
       "enabled": "Ajudar outros membros",

@@ -192,6 +192,7 @@ async fn verify_media_retirement(revoke: bool) {
         assert!(timeout(Duration::from_millis(100), arrival).await.is_err());
     }
     assert_not_delivered(&clients[1], b"ungranted source").await;
+    assert!(nodes[0].assistance_status().calls >= b"encrypted media".len() as u64);
     if revoke {
         nodes[0].set_network_assistance(crate::node::NetworkAssistance {
             enabled: false,
