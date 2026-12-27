@@ -1,4 +1,7 @@
 //! Current metadata access never materializes historical applied/authorized IDs.
+pub(super) const CURRENT_STATE_SQL: &str =
+    "SELECT source_job,source_revision,state FROM channel_current
+    WHERE channel=CAST(?1 AS BLOB) AND owner_account=CAST(?2 AS BLOB) AND known_local=1";
 pub(crate) const PUBLISHED_PROJECTION_SQL: &str = "SELECT source_job,source_revision,next_rank FROM channel_current WHERE channel=CAST(?1 AS BLOB) AND owner_account=CAST(?2 AS BLOB)";
 pub(super) const CHECK_SOURCE_SQL: &str = "SELECT EXISTS(SELECT 1 FROM channel_current WHERE channel=CAST(?1 AS BLOB) AND source_job=CAST(?2 AS BLOB) AND source_revision=CAST(?3 AS INTEGER) AND owner_account=CAST(?4 AS BLOB))";
 pub(super) const CONTROL_RANK_SQL: &str = "SELECT rank FROM channel_event_authority INDEXED BY channel_authority_kind WHERE job=CAST(?1 AS BLOB) AND channel=CAST(?2 AS BLOB) AND kind=CAST(?3 AS INTEGER) ORDER BY rank DESC LIMIT 1";
@@ -109,12 +112,28 @@ impl ChannelCheckpointStore {
     ) -> Result<Option<ChannelState>, LogError> {
         self.profile.database().read(|c| {
             self.check_account_on(c)?;
-            let row:Option<(Vec<u8>,i64,Vec<u8>)>=c.query_row("SELECT source_job,source_revision,state FROM channel_current WHERE channel=?1 AND owner_account=?2 AND known_local=1",params![channel.as_bytes().as_slice(),self.account.as_slice()],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).optional()?;
-            let Some((job,revision,bytes))=row else{return Ok(None);};
-            replay::require_source_on(c,channel,job.try_into().map_err(|_|invalid("invalid current channel job"))?,revision)?;
+            let mut statement = c.prepare_cached(CURRENT_STATE_SQL)?;
+            let mut rows = statement.query(params![
+                channel.as_bytes().as_slice(),
+                self.account.as_slice()
+            ])?;
+            let Some(row) = rows.next()? else {
+                return Ok(None);
+            };
+            let job = row
+                .get(0)
+                .map_err(|_| invalid("invalid current channel job"))?;
+            replay::require_source_on(c, channel, job, row.get(1)?)?;
+            // Decode directly from the live row. Only the compiled query survives this read.
+            let bytes = row
+                .get_ref(2)?
+                .as_blob()
+                .map_err(|_| invalid("invalid current channel state"))?;
             #[cfg(test)]
             STATE_HYDRATIONS.with(|count| count.set(count.get() + 1));
-            ChannelState::decode_current(&bytes).map(Some).map_err(|e|invalid(&e.to_string()))
+            ChannelState::decode_current(bytes)
+                .map(Some)
+                .map_err(|e| invalid(&e.to_string()))
         })
     }
 

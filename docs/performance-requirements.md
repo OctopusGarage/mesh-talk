@@ -2635,6 +2635,9 @@ the published job after reconstruction. The two-member fixture in
 `channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state` checks
 three guards per hit, one per miss, zero standalone revision queries on the
 published path, one per independent load, append invalidation and owner turnover.
+For direct local membership checks, four hits and four misses must share
+one compiled statement across eight executions with no recompilation.
+Read the current account and source on every hit before decoding the row.
 No new cache, background wake or durable mutation is needed.
 
 ### Channel presentation ranks

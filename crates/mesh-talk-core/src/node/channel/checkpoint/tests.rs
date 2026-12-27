@@ -3440,6 +3440,14 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
             .unwrap()
             .unwrap();
         assert!(fixture.store.source_binding(missing).unwrap().is_none());
+        assert!(
+            fixture
+                .store
+                .current_state(fixture.channel)
+                .unwrap()
+                .is_some()
+        );
+        assert!(fixture.store.current_state(missing).unwrap().is_none());
         let current = fixture.store.control_stamp(&binding).unwrap();
         assert_eq!(*stamp.get_or_insert(current), current);
         use crate::storage::database::observations::READ_GUARDS;
@@ -3508,6 +3516,7 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
                 crate::node::channel_account_authority::AuthorityHistory::SOURCE_REVISION_SQL,
                 current::CHECK_SOURCE_SQL,
                 current::CONTROL_RANK_SQL,
+                current::CURRENT_STATE_SQL,
             ]
             .into_iter()
             .map(|sql| {
@@ -3538,6 +3547,12 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
         fixture.store.published_projection(fixture.channel),
         Err(LogError::StaleCursor)
     ));
+    let decoded = fixture.store.state_hydrations();
+    assert!(matches!(
+        fixture.store.current_state(fixture.channel),
+        Err(LogError::StaleCursor)
+    ));
+    assert_eq!(fixture.store.state_hydrations(), decoded);
     assert!(matches!(
         fixture.store.control_stamp(&source),
         Err(LogError::StaleCursor)
@@ -3571,6 +3586,10 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
         Err(LogError::StaleCursor)
     ));
     assert!(matches!(
+        fixture.store.current_state(fixture.channel),
+        Err(LogError::StaleCursor)
+    ));
+    assert!(matches!(
         fixture.store.control_stamp(&renamed),
         Err(LogError::StaleCursor)
     ));
@@ -3592,7 +3611,8 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
         "only independently supplied sources need a second binding lookup"
     );
     // Ten indexed lookups per stamp, reusing the same VM across all four calls.
-    assert_eq!(runs.last(), Some(&(40, 0)));
+    assert_eq!(runs[7], (40, 0));
+    assert_eq!(runs[8], (8, 0), "four local hits and four missing states");
     // Report all owners together: uncached Connection::query_row leaves each
     // observer with a newly compiled, never-run VM (zero), rather than >=4.
     assert!(
