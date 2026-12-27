@@ -613,7 +613,7 @@ impl Node {
         targets: Vec<crate::identity::device::PublicIdentity>,
         confirm: Option<EventId>,
     ) -> Result<bool, SessionError> {
-        self.replicate_to_post_office_targets_observing(conv, targets, confirm, None)
+        self.replicate_to_post_office_targets_observing(conv, targets, confirm, None, None)
             .await
     }
 
@@ -623,9 +623,14 @@ impl Node {
         targets: Vec<crate::identity::device::PublicIdentity>,
         confirm: Option<EventId>,
         failure: Option<&std::sync::atomic::AtomicBool>,
+        replay: Option<&super::channels::ControlReplayTargets>,
     ) -> Result<bool, SessionError> {
+        use super::opaque_relay::RoundObservation;
+        let mode = replay
+            .filter(|_| confirm.is_none())
+            .map_or(RoundObservation::None, RoundObservation::ControlReplay);
         Ok(self
-            .replicate_profile_observing(conv, targets, confirm, failure, false)
+            .replicate_publication(conv, targets, confirm, failure, mode)
             .await?
             .0)
     }
@@ -645,6 +650,40 @@ impl Node {
         ),
         SessionError,
     > {
+        use super::opaque_relay::RoundObservation;
+        let mode = if observe {
+            RoundObservation::Publication
+        } else {
+            RoundObservation::None
+        };
+        self.replicate_publication(conv, targets, confirm, failure, mode)
+            .await
+    }
+
+    async fn replicate_publication(
+        &self,
+        conv: ConversationId,
+        mut targets: Vec<crate::identity::device::PublicIdentity>,
+        confirm: Option<EventId>,
+        failure: Option<&std::sync::atomic::AtomicBool>,
+        mode: super::opaque_relay::RoundObservation<'_>,
+    ) -> Result<
+        (
+            bool,
+            super::opaque_relay::PublicationObservation,
+            Vec<super::opaque_relay::PublicationProof>,
+        ),
+        SessionError,
+    > {
+        use super::opaque_relay::RoundObservation;
+        let replay = match mode {
+            RoundObservation::ControlReplay(replay) => {
+                replay.order_relay_targets(&mut targets);
+                Some(replay)
+            }
+            _ => None,
+        };
+        let throttled = || replay.is_some_and(|r| r.history.resume_at().is_some());
         if targets.is_empty() {
             return Ok((
                 false,
@@ -656,6 +695,12 @@ impl Node {
         let mut quiet = true;
         let mut proofs = Vec::new();
         for recipient in &targets {
+            if let Some(progress) = replay {
+                if throttled() {
+                    return Err(SessionError::ResourceUnavailable);
+                }
+                progress.start_relay();
+            }
             let candidates = {
                 let roster = self.roster.lock().expect("roster mutex not poisoned");
                 self.post_office_candidates_for(&roster, recipient)
@@ -664,6 +709,9 @@ impl Node {
             let mut attempted = false;
             let mut capacity_error = None;
             for po in candidates {
+                if throttled() {
+                    return Err(SessionError::ResourceUnavailable);
+                }
                 if !self.relay_send_allowed(&po.public) {
                     quiet = false;
                     continue;
@@ -687,12 +735,12 @@ impl Node {
                     quiet = false;
                     continue;
                 }
-                let result = if observe {
+                let result = if matches!(mode, RoundObservation::Publication) {
                     self.observe_history_publication(&mut channel, recipient, conv)
                         .await
                         .map(|(events, observation, proofs)| (events, observation, proofs, false))
                 } else {
-                    self.publish_history_with_custody(&mut channel, recipient, conv, confirm)
+                    self.publish_history_round(&mut channel, recipient, conv, confirm, mode)
                         .await
                         .map(|(events, held)| {
                             (
@@ -704,6 +752,9 @@ impl Node {
                         })
                 };
                 let Ok((events, observation, round_proofs, held)) = result else {
+                    if throttled() {
+                        return Err(SessionError::ResourceUnavailable);
+                    }
                     quiet = false;
                     continue;
                 };
@@ -727,6 +778,9 @@ impl Node {
                 }
                 self.recycle_sync_channel(channel);
                 uploaded |= !events.is_empty();
+                if let Some(progress) = replay {
+                    progress.finish_relay(recipient);
+                }
                 complete = true;
                 break;
             }

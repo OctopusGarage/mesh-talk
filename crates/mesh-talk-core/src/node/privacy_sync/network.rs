@@ -2264,10 +2264,11 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
         view: &Self::View,
         have: &HashSet<EventId>,
     ) -> Result<bool, LogError> {
-        self.validate_view(view)?;
-        // Ordinary appends preserve a finite view's validity, but must prevent
-        // reuse of its completed answer on the next independent request.
-        if view.metadata_stamp.is_none()
+        // A missing plan needs no history reads. Release the export lock
+        // before observing the source or consulting the preparation.
+        let has_plan = view.export_have.lock().expect("view export lock").is_some();
+        if !has_plan
+            || view.metadata_stamp.is_none()
             || self.history_sync_stamp(&view.conversation)?.as_ref() != view.metadata_stamp.as_ref()
             || !view
                 .preparation
@@ -2275,8 +2276,11 @@ impl NetworkSyncStore for GuardedSyncStore<'_> {
                 .expect("view preparation lock")
                 .ready()
         {
+            self.validate_view(view)?;
             return Ok(false);
         }
+        // This validates live authority after both source observations and
+        // before using the selection, even for a Have-independent plan.
         let needs_have = self.export_preparation_needs_have(view)?;
         let fingerprint = crate::eventlog::sync::fingerprint(have.iter().copied().collect());
         let mut prepared = view.export_have.lock().expect("view export lock");
@@ -2955,6 +2959,56 @@ mod tests {
             }
         }
         result
+    }
+
+    #[tokio::test]
+    async fn participant_export_reuse_checks_only_completed_plans_and_revalidates_authority() {
+        use crate::storage::database::observations::READ_GUARDS;
+
+        let directory = tempfile::tempdir().unwrap();
+        let peer = DeviceIdentity::generate();
+        let proof = Announce::new_with_account(&peer, &Account::generate(), "Peer", 9);
+        let (node, _, _) = super::super::super::test_support::node_with_files(
+            directory.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &proof,
+        );
+        node.cached_peer_snapshot_async().await.unwrap();
+        let conversation = super::super::super::conversation::dm_conversation_id(
+            &node.identity.public(),
+            &peer.public(),
+        );
+        let owner = node.serve_sync_store(&peer.public());
+        let store = owner.lock().unwrap();
+        node.append_event(conversation, EventKind::Message, vec![1])
+            .unwrap();
+        // Warm the raw-kind index before capturing an exact finite cut.
+        drop(open_prepared(&store, &conversation));
+        let view = open_prepared(&store, &conversation);
+        assert!(view.metadata_stamp.is_some());
+        let have = HashSet::new();
+        let check = |reusable, expected| {
+            let guards = READ_GUARDS.get();
+            let (stamps, checks) = store.qualification_counts();
+            assert_eq!(store.reusable_export(&view, &have).unwrap(), reusable);
+            let (now, validated) = store.qualification_counts();
+            assert_eq!(
+                (now - stamps, validated - checks, READ_GUARDS.get() - guards),
+                expected
+            );
+        };
+        check(false, (0, 1, 1));
+        prepare_export(&store, &view, &have);
+        check(true, (1, 1, 3));
+        node.append_event(conversation, EventKind::Message, vec![2])
+            .unwrap();
+        check(false, (1, 1, 3));
+        node.privacy.generation.fetch_add(1, Ordering::SeqCst);
+        assert!(matches!(
+            store.reusable_export(&view, &have),
+            Err(LogError::StaleCursor)
+        ));
     }
 
     #[tokio::test]

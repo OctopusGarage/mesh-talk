@@ -31,6 +31,10 @@ pub fn install(emit: fn(Summary)) {
     });
 }
 
+pub(crate) fn is_installed() -> bool {
+    COLLECTOR.get().is_some()
+}
+
 #[derive(Clone, Copy, Eq, PartialEq, Hash)]
 struct Site {
     file: &'static str,
@@ -326,7 +330,9 @@ impl fmt::Display for Summary {
             .saturating_add(w.work[Activity::GroupCompleteZero as usize])
             .saturating_add(w.work[Activity::GroupLimitedZero as usize])
             .saturating_add(w.work[Activity::GroupRejectedZero as usize]);
-        let publication_probes = w.work[Activity::PublicationProbe as usize];
+        let publication_probes = w.work[Activity::PublicationProbe as usize]
+            .saturating_add(w.work[Activity::ReplayProbe as usize])
+            .saturating_add(w.work[Activity::AccountProbe as usize]);
         let file_probes = w.work[Activity::FileProbe as usize];
         let probes = duplex_probes
             .saturating_add(publication_probes)
@@ -569,6 +575,85 @@ impl fmt::Display for Summary {
             ("probe_publication", publication_probes),
             ("probe_file", file_probes),
             ("view_retained", w.work[Activity::ViewRetained as usize]),
+            ("replay_metadata", w.work[Activity::ReplayMetadata as usize]),
+            ("replay_network", w.work[Activity::ReplayNetwork as usize]),
+            ("replay_roster", w.work[Activity::ReplayRoster as usize]),
+            (
+                "replay_availability",
+                w.work[Activity::ReplayAvailability as usize],
+            ),
+            (
+                "replay_maintenance",
+                w.work[Activity::ReplayMaintenance as usize],
+            ),
+            ("replay_complete", w.work[Activity::ReplayComplete as usize]),
+            ("replay_more", w.work[Activity::ReplayMore as usize]),
+            ("replay_limited", w.work[Activity::ReplayLimited as usize]),
+            ("replay_deferred", w.work[Activity::ReplayDeferred as usize]),
+            (
+                "control_history_limited",
+                w.work[Activity::ControlHistoryLimited as usize],
+            ),
+            ("replay_full", w.work[Activity::ReplayFull as usize]),
+            ("replay_quiet", w.work[Activity::ReplayQuiet as usize]),
+            ("replay_retry", w.work[Activity::ReplayRetry as usize]),
+            ("replay_scoped", w.work[Activity::ReplayScoped as usize]),
+            ("probe_replay", w.work[Activity::ReplayProbe as usize]),
+            ("probe_account", w.work[Activity::AccountProbe as usize]),
+            (
+                "fanout_account_complete",
+                w.work[Activity::AccountFanoutComplete as usize],
+            ),
+            (
+                "fanout_account_more",
+                w.work[Activity::AccountFanoutMore as usize],
+            ),
+            (
+                "fanout_account_limited",
+                w.work[Activity::AccountFanoutLimited as usize],
+            ),
+            (
+                "fanout_account_deferred",
+                w.work[Activity::AccountFanoutDeferred as usize],
+            ),
+            ("receive_due", w.work[Activity::ReceiveDue as usize]),
+            ("receive_signal", w.work[Activity::ReceiveSignal as usize]),
+            ("receive_network", w.work[Activity::ReceiveNetwork as usize]),
+            (
+                "receive_available",
+                w.work[Activity::ReceiveAvailable as usize],
+            ),
+            ("receive_channel", w.work[Activity::ReceiveChannel as usize]),
+            ("receive_route", w.work[Activity::ReceiveRoute as usize]),
+            ("receive_repair", w.work[Activity::ReceiveRepair as usize]),
+            ("consent_hit", w.work[Activity::ConsentHit as usize]),
+            (
+                "consent_main_changed",
+                w.work[Activity::ConsentMainChanged as usize],
+            ),
+            (
+                "consent_policy_changed",
+                w.work[Activity::ConsentPolicyChanged as usize],
+            ),
+            (
+                "consent_remote_changed",
+                w.work[Activity::ConsentRemoteChanged as usize],
+            ),
+            (
+                "consent_floor_changed",
+                w.work[Activity::ConsentFloorChanged as usize],
+            ),
+            ("consent_expired", w.work[Activity::ConsentExpired as usize]),
+            ("consent_absent", w.work[Activity::ConsentAbsent as usize]),
+            ("consent_learned", w.work[Activity::ConsentLearned as usize]),
+            (
+                "consent_prepare_moved",
+                w.work[Activity::ConsentPrepareMoved as usize],
+            ),
+            (
+                "consent_unscoped",
+                w.work[Activity::ConsentUnscoped as usize],
+            ),
         ] {
             if count != 0 {
                 write!(f, " {label}={count}")?;
@@ -838,6 +923,43 @@ pub(crate) enum Activity {
     PublicationProbe,
     FileProbe,
     ViewRetained,
+    ReplayMetadata,
+    ReplayNetwork,
+    ReplayRoster,
+    ReplayAvailability,
+    ReplayMaintenance,
+    ReplayComplete,
+    ReplayMore,
+    ReplayLimited,
+    ReplayDeferred,
+    ControlHistoryLimited,
+    ReplayFull,
+    ReplayQuiet,
+    ReplayRetry,
+    ReplayScoped,
+    ReplayProbe,
+    ReceiveDue,
+    ReceiveSignal,
+    ReceiveNetwork,
+    ReceiveAvailable,
+    ReceiveChannel,
+    ReceiveRoute,
+    ReceiveRepair,
+    ConsentHit,
+    ConsentMainChanged,
+    ConsentPolicyChanged,
+    ConsentRemoteChanged,
+    ConsentFloorChanged,
+    ConsentExpired,
+    ConsentAbsent,
+    ConsentLearned,
+    ConsentPrepareMoved,
+    ConsentUnscoped,
+    AccountFanoutComplete,
+    AccountFanoutMore,
+    AccountFanoutLimited,
+    AccountFanoutDeferred,
+    AccountProbe,
 }
 impl Activity {
     pub(crate) fn group_zero(complete: bool, limited: bool, rejected: bool) -> Self {
@@ -852,7 +974,7 @@ impl Activity {
         }
     }
 }
-const ACTIVITY_COUNT: usize = Activity::ViewRetained as usize + 1;
+const ACTIVITY_COUNT: usize = Activity::AccountProbe as usize + 1;
 /// Observe one successful participant SQL page, never the keys or digests.
 pub(crate) fn range_page(lane: u8, prior: u64, ids: usize, more: bool) {
     if let Some(collector) = COLLECTOR.get() {
@@ -861,6 +983,19 @@ pub(crate) fn range_page(lane: u8, prior: u64, ids: usize, more: bool) {
 }
 
 impl Window {
+    fn record_activity(&mut self, event: Activity, amount: u64) {
+        // Control recovery already uses ReplayProbe. Keep all publication
+        // buckets disjoint so a dropped observation cannot split the totals.
+        let event = match event {
+            Activity::PublicationProbe if DbOwner::current() == DbOwner::Account => {
+                Activity::AccountProbe
+            }
+            other => other,
+        };
+        let counter = &mut self.work[event as usize];
+        *counter = counter.saturating_add(amount);
+    }
+
     fn range_page(&mut self, lane: u8, prior: u64, ids: usize, more: bool) {
         let direction = match lane {
             0 => Activity::RangeSourceIds,
@@ -889,11 +1024,12 @@ impl Window {
 }
 
 pub(crate) fn activity(event: Activity) {
+    activity_count(event, 1);
+}
+
+pub(crate) fn activity_count(event: Activity, amount: u64) {
     if let Some(collector) = COLLECTOR.get() {
-        collector.update(|w| {
-            let counter = &mut w.work[event as usize];
-            *counter = counter.saturating_add(1);
-        });
+        collector.update(|w| w.record_activity(event, amount));
     }
 }
 /// Count a handled desktop dispatch without retaining its name or arguments.
@@ -1090,12 +1226,106 @@ mod tests {
     }
 
     #[test]
+    fn control_replay_counts_are_sparse_bounded_and_reset_with_the_window() {
+        let now = Instant::now();
+        let mut w = Window::new(now);
+        w.work[Activity::ReplayMetadata as usize] = 1;
+        w.work[Activity::ReplayNetwork as usize] = 2;
+        w.work[Activity::ReplayRoster as usize] = 3;
+        w.work[Activity::ReplayAvailability as usize] = 4;
+        w.work[Activity::ReplayMaintenance as usize] = 5;
+        w.work[Activity::ReplayComplete as usize] = 6;
+        w.work[Activity::ReplayMore as usize] = 7;
+        w.work[Activity::ReplayLimited as usize] = 8;
+        w.work[Activity::ReplayDeferred as usize] = 9;
+        w.work[Activity::ControlHistoryLimited as usize] = 10;
+        w.work[Activity::ReplayFull as usize] = 11;
+        w.work[Activity::ReplayQuiet as usize] = 12;
+        w.work[Activity::ReplayRetry as usize] = 13;
+        w.work[Activity::ReplayScoped as usize] = 14;
+        w.work[Activity::ReplayProbe as usize] = 15;
+        w.work[Activity::ReceiveDue as usize] = 16;
+        w.work[Activity::ReceiveSignal as usize] = 17;
+        w.work[Activity::ReceiveNetwork as usize] = 18;
+        w.work[Activity::ReceiveAvailable as usize] = 19;
+        w.work[Activity::ReceiveChannel as usize] = 20;
+        w.work[Activity::ReceiveRoute as usize] = 21;
+        w.work[Activity::ReceiveRepair as usize] = 22;
+        w.work[Activity::AccountFanoutComplete as usize] = 23;
+        w.work[Activity::AccountFanoutMore as usize] = 24;
+        w.work[Activity::AccountFanoutLimited as usize] = 25;
+        w.work[Activity::AccountFanoutDeferred as usize] = 26;
+        DbOwner::Account.run(|| w.record_activity(Activity::PublicationProbe, 27));
+        let text = w.take_due(now + INTERVAL).unwrap().to_string();
+        assert!(text.contains("replay_metadata=1 replay_network=2 replay_roster=3 replay_availability=4 replay_maintenance=5"));
+        assert!(text.contains("replay_complete=6 replay_more=7 replay_limited=8 replay_deferred=9 control_history_limited=10"));
+        let quiet = w.take_due(now + INTERVAL * 2).unwrap().to_string();
+        assert!(
+            !quiet.contains("replay_")
+                && !quiet.contains("control_history_limited")
+                && !quiet.contains("receive_")
+                && !quiet.contains("probe_replay=")
+                && !quiet.contains("fanout_account_")
+                && !quiet.contains("probe_account=")
+        );
+        assert!(text.contains(
+            "replay_full=11 replay_quiet=12 replay_retry=13 replay_scoped=14 probe_replay=15"
+        ));
+        assert!(text.contains("receive_due=16 receive_signal=17 receive_network=18 receive_available=19 receive_channel=20 receive_route=21 receive_repair=22"));
+        assert!(text.contains("probe_account=27 fanout_account_complete=23 fanout_account_more=24 fanout_account_limited=25 fanout_account_deferred=26"));
+        assert!(text.contains(" probes=42 ") && text.contains(" probe_publication=42"));
+
+        // Saturated replay/receive fields add 800 bytes and account adds
+        // 210. Both probe subsets share one publication and total (58 more).
+        w.work[Activity::ReplayMetadata as usize..=Activity::ReceiveRepair as usize].fill(u64::MAX);
+        w.work[Activity::AccountFanoutComplete as usize..=Activity::AccountProbe as usize]
+            .fill(u64::MAX);
+        let saturated = w.take_due(now + INTERVAL * 3).unwrap().to_string();
+        assert_eq!(saturated.len(), quiet.len() + 1068);
+        assert!(saturated.len() < 1536);
+    }
+
+    #[test]
+    fn consent_hint_counts_are_sparse_bounded_and_reset_with_the_window() {
+        let now = Instant::now();
+        let mut w = Window::new(now);
+        w.work[Activity::ConsentHit as usize] = 1;
+        w.work[Activity::ConsentMainChanged as usize] = 2;
+        w.work[Activity::ConsentPolicyChanged as usize] = 3;
+        w.work[Activity::ConsentRemoteChanged as usize] = 4;
+        w.work[Activity::ConsentFloorChanged as usize] = 5;
+        w.work[Activity::ConsentExpired as usize] = 6;
+        w.work[Activity::ConsentAbsent as usize] = 7;
+        w.work[Activity::ConsentLearned as usize] = 8;
+        w.work[Activity::ConsentPrepareMoved as usize] = 9;
+        w.work[Activity::ConsentUnscoped as usize] = 10;
+        let text = w.take_due(now + INTERVAL).unwrap().to_string();
+        assert!(text.contains("consent_hit=1 consent_main_changed=2 consent_policy_changed=3"));
+        assert!(
+            text.contains("consent_remote_changed=4 consent_floor_changed=5 consent_expired=6")
+        );
+        assert!(text.contains(
+            "consent_absent=7 consent_learned=8 consent_prepare_moved=9 consent_unscoped=10"
+        ));
+        let quiet = w.take_due(now + INTERVAL * 2).unwrap().to_string();
+        assert!(!quiet.contains("consent_"));
+        w.work[Activity::ConsentHit as usize..=Activity::ConsentUnscoped as usize].fill(u64::MAX);
+        let saturated = w.take_due(now + INTERVAL * 3).unwrap().to_string();
+        assert_eq!(saturated.len(), quiet.len() + 397);
+        assert!(saturated.len() < 1024);
+    }
+
+    #[test]
     fn probe_intents_reconcile_and_colliding_sites_use_only_static_labels() {
         let now = Instant::now();
         let mut w = Window::new(now);
         w.work[Activity::DuplexProbe as usize] = 2;
-        w.work[Activity::PublicationProbe as usize] = 3;
-        w.work[Activity::FileProbe as usize] = 5;
+        w.record_activity(Activity::PublicationProbe, 3);
+        DbOwner::Account.run(|| {
+            w.record_activity(Activity::FileProbe, 5);
+            w.record_activity(Activity::ReplayProbe, 7);
+            w.record_activity(Activity::PublicationProbe, 11);
+        });
         for file in [
             "/private/media_store/indexed.rs",
             r"C:\private\account_profile_data\indexed.rs",
@@ -1113,8 +1343,9 @@ mod tests {
         }
         let summary = w.take_due(now + INTERVAL).unwrap();
         let text = summary.to_string();
-        assert!(text.contains(" probes=10 "));
-        assert!(text.contains(" probe_duplex=2 probe_publication=3 probe_file=5"));
+        assert!(text.contains(" probes=28 "));
+        assert!(text.contains(" probe_duplex=2 probe_publication=21 probe_file=5"));
+        assert!(text.contains(" probe_replay=7 probe_account=11"));
         let (pages, omitted) = summary.site_details();
         assert_eq!(omitted, 0);
         let labels = pages.concat();

@@ -131,16 +131,14 @@ impl Node {
         let files = self.received_files.lock().expect("files mutex");
         let mut after = None;
         loop {
+            #[cfg(test)]
+            tests::FILE_HEADER_PAGES.with(|calls| calls.set(calls.get() + 1));
             let page = files.file_headers(
                 &file_conv,
                 after,
                 super::transcript_repository::TranscriptPageLimit::default(),
             )?;
-            if page.rows.is_empty() {
-                return Ok(false);
-            }
             for h in page.rows {
-                after = Some(h.ordinal);
                 if self.temporary_hidden(h.conversation)?
                     || cutoff.is_some_and(|through| h.wall_clock <= through)
                 {
@@ -156,6 +154,12 @@ impl Node {
                     return Ok(true);
                 }
             }
+            // The bounded header query already looked ahead while we held
+            // the file owner. Check every returned row before trusting EOF.
+            let Some(next) = page.next else {
+                return Ok(false);
+            };
+            after = Some(next);
         }
     }
     /// The process anchor prevents setting the wall clock backward from extending a deadline.
@@ -354,6 +358,73 @@ impl Node {
 #[cfg(test)]
 mod tests {
     use super::*;
+    thread_local! {
+        pub(super) static FILE_HEADER_PAGES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    #[test]
+    fn file_deadlines_check_the_last_header_without_an_empty_tail_read() {
+        use crate::{
+            discovery::Announce,
+            eventlog::ConversationId,
+            identity::{account::Account, device::DeviceIdentity},
+            node::{
+                received_log::ReceivedEntry, test_support, transcript_repository::MAX_PAGE_ROWS,
+            },
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let peer = DeviceIdentity::generate();
+        let proof = Announce::new_with_account(&peer, &Account::generate(), "Peer", 9);
+        let (node, _, _) = test_support::node_with_files(
+            dir.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &proof,
+        );
+        let file = ConversationId::new([9; 32]);
+        let manifest = crate::file::FileManifest {
+            name: "sample.bin".into(),
+            size: 1,
+            mime: "application/octet-stream".into(),
+            checksum: [1; 32],
+            file_key: [2; 32],
+            file_conv: file,
+            chunk_count: 1,
+        }
+        .encode();
+        let insert = |index: usize, deadline| {
+            let mut key = [7; 32];
+            key[..8].copy_from_slice(&(index as u64).to_be_bytes());
+            node.received_files
+                .lock()
+                .unwrap()
+                .record_durable(&ReceivedEntry {
+                    event_id: EventId::new(key),
+                    conversation: ConversationId::new([8; 32]),
+                    from: "Peer".into(),
+                    wall_clock: 1,
+                    plaintext: crate::expiry::wrap(&manifest, deadline),
+                })
+                .unwrap();
+        };
+        let check = |expired, pages| {
+            FILE_HEADER_PAGES.with(|calls| calls.set(0));
+            assert_eq!(node.expired_received_file(file).unwrap(), expired);
+            assert_eq!(FILE_HEADER_PAGES.with(|calls| calls.get()), pages);
+        };
+        check(false, 1);
+        insert(0, None);
+        check(false, 1);
+        for i in 1..MAX_PAGE_ROWS {
+            insert(i, None);
+        }
+        check(false, 1);
+        insert(MAX_PAGE_ROWS, None);
+        check(false, 2);
+        insert(MAX_PAGE_ROWS + 1, Some(2));
+        check(true, 2);
+        assert_eq!(node.received_files.lock().unwrap().body_reads(), 0);
+    }
 
     #[test]
     fn received_expiry_schedule_keeps_monotonic_and_authority_invalidations() {

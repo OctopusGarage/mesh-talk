@@ -55,6 +55,23 @@ failed-group sweep. Keep the earlier deadline on the existing recovery
 worker and retain the member's own backoff. See the
 [recovery budgets](performance-requirements.md#bound-recovery-after-scoped-changes).
 
+## Limit background group history across retries
+
+A small TCP window limits outstanding requests. It cannot bound a sequence
+of windows. The group control recovery worker shares a rolling allowance
+across channels, recipients and post offices. It retains only admission
+times. Preserve authenticated progress across a yield and keep foreground
+confirmation independent. Arbitrary message age cannot prove a control or
+parent is dispensable. See the [mailbox budget](performance-requirements.md#participant-mailbox-and-dm-recovery).
+
+For retries within one unchanged group, track clean direct turns and
+completed relay rounds separately. A failed device must not force every
+healthy device back through both paths. A new sweep, fresh group input,
+membership change or expiry restores the original scope. This progress
+can delay scheduling only. Keep numeric rotation independent of expiring
+completion hints so a long outage or a large group cannot reset priority
+to the first member. See [scoped retries](architecture/scheduled-work.md).
+
 ## Bound the round trips for existing mailbox copies
 
 On an active publication, a client can check several previously selected
@@ -354,13 +371,20 @@ headers together and match by exact ID, since the repository can return
 an unordered subset. On batch failure resume point reads in order. Drop
 the remaining hints whenever admission stops.
 
-Group file discovery checks the durable consent source once per bounded
-recipient page of one manifest. Keep signed decisions and errors specific to
-each device. Mailbox replay already knows the peer. Use that device and the
+Group file discovery checks the durable consent source once for up to 16
+manifest and recipient pairs. Only adjacent manifests from the same group
+and sender can share a page. Match the pending devices again at consumption.
+Keep signed decisions and errors specific to each pair.
+Mailbox replay already knows the peer. Use that device and the
 exact event ID to validate a decision even when other recipients have replied
 to the same offer. A discovery result may enqueue work but cannot authorize a
 network transfer. The transfer owner checks the latest consent, membership
 and source again. Preserve the periodic repair for missed wakes.
+
+For outgoing consent controls, reuse a membership projection only within one
+synchronous page and only when the next manifest independently proves the same
+current channel source. A sender or channel ID alone cannot establish this.
+Never carry that projection into a transfer attempt or past a network wait.
 
 ## Bind published membership rows to the publication revision
 
@@ -373,8 +397,10 @@ loads retain their own revision lookup. See the
 ## Check channel presentation ranks together
 
 The checkpoint owner reads control and replica ranks under one current
-source check. Keep their values separate so replica activity cannot change
-the control stamp. Revalidate at publication and retain no result across
+source check. Run a fixed set of indexed seeks in one statement so every
+rank uses the same SQLite snapshot and WAL read lock. Keep their values
+separate so replica activity cannot change the control stamp. Revalidate
+at publication and retain no result across
 calls. See the [read budget](performance-requirements.md#channel-presentation-ranks).
 
 ## Save channel predicate progress only when replay needs to resume

@@ -211,10 +211,69 @@ enum MailboxIntent {
     FileDispatch,
 }
 
+/// One control recovery worker owns this window across all groups, member
+/// devices, offices, mailbox generations, route wakes and retry attempts.
+/// Only admission times are retained. A grant is never custody evidence.
+#[derive(Clone, Default)]
+pub(in crate::node) struct ControlHistoryBudget(std::sync::Arc<Mutex<ControlHistoryWindow>>);
+
+#[derive(Default)]
+struct ControlHistoryWindow {
+    selected: VecDeque<tokio::time::Instant>,
+    probes: VecDeque<tokio::time::Instant>,
+    resume_at: Option<tokio::time::Instant>,
+}
+
+impl ControlHistoryBudget {
+    const LIMIT: usize = 4 * incremental::WRAPPER_PAGE_IDS;
+    const WINDOW: std::time::Duration = std::time::Duration::from_secs(30);
+
+    pub(in crate::node) fn resume_at(&self) -> Option<tokio::time::Instant> {
+        self.0
+            .lock()
+            .expect("control history budget")
+            .resume_at
+            .filter(|at| *at > tokio::time::Instant::now())
+    }
+
+    // Reserve the whole batch before sending its first frame. Never leave
+    // unread answers on the stream or promote a partially visited page.
+    fn admit(
+        &self,
+        count: usize,
+        lane: fn(&mut ControlHistoryWindow) -> &mut VecDeque<tokio::time::Instant>,
+    ) -> Result<(), super::session::SessionError> {
+        if count == 0 {
+            return Ok(());
+        }
+        let mut window = self.0.lock().expect("control history budget");
+        let now = tokio::time::Instant::now();
+        let admitted = lane(&mut window);
+        while admitted
+            .front()
+            .is_some_and(|start| *start + Self::WINDOW <= now)
+        {
+            admitted.pop_front();
+        }
+        debug_assert!(count <= Self::LIMIT);
+        if admitted.len() + count > Self::LIMIT {
+            let release = admitted[admitted.len() + count - Self::LIMIT - 1] + Self::WINDOW;
+            window.resume_at = Some(release);
+            drop(window);
+            use crate::storage::work_summary::{Activity, activity};
+            activity(Activity::ControlHistoryLimited);
+            return Err(super::session::SessionError::ResourceUnavailable);
+        }
+        admitted.extend(std::iter::repeat_n(now, count));
+        Ok(())
+    }
+}
+
 #[derive(Clone, Copy)]
-enum RoundObservation<'a> {
+pub(in crate::node) enum RoundObservation<'a> {
     None,
     Publication,
+    ControlReplay(&'a super::channels::ControlReplayTargets),
     Drain(&'a DrainBudget),
 }
 
@@ -345,6 +404,7 @@ enum ProcessedWrapper {
 /// the bounded cache; ordinary streamed transfer therefore performs O(N) wraps.
 pub(in crate::node) struct OpaqueMailboxProgress {
     intent: MailboxIntent,
+    control_history: Option<ControlHistoryBudget>,
     mailbox: RelayMailbox,
     recipient: PublicIdentity,
     relay: PublicIdentity,
@@ -385,6 +445,7 @@ impl OpaqueMailboxProgress {
     ) -> Self {
         Self {
             intent: MailboxIntent::Duplex,
+            control_history: None,
             mailbox,
             recipient: recipient.clone(),
             relay: relay.clone(),
@@ -665,6 +726,27 @@ impl Node {
     where
         IO: AsyncRead + AsyncWrite + Unpin + Send,
     {
+        self.publish_history_round(
+            channel,
+            recipient,
+            conversation,
+            confirm,
+            RoundObservation::None,
+        )
+        .await
+    }
+
+    pub(in crate::node) async fn publish_history_round<IO>(
+        &self,
+        channel: &mut crate::transport::SecureChannel<IO>,
+        recipient: &PublicIdentity,
+        conversation: ConversationId,
+        confirm: Option<EventId>,
+        observe: RoundObservation<'_>,
+    ) -> Result<(Vec<(EventId, EventId)>, bool), super::session::SessionError>
+    where
+        IO: AsyncRead + AsyncWrite + Unpin + Send,
+    {
         if !self.relay_send_allowed(channel.peer_identity()) {
             return Ok((Vec::new(), false));
         }
@@ -677,7 +759,7 @@ impl Node {
                 Some(conversation),
                 confirm,
                 MailboxIntent::HistoryPublication,
-                RoundObservation::None,
+                observe,
             )
             .await?;
         let mut held = publication.confirmed;
@@ -971,6 +1053,12 @@ impl Node {
                 None,
             ),
         };
+        if let RoundObservation::ControlReplay(targets) = observe
+            && intent == MailboxIntent::HistoryPublication
+            && confirm.is_none()
+        {
+            progress.control_history = Some(targets.history.clone());
+        }
         // Modern negotiation yields before any history rows. Arm the target
         // once for this exchange only. Legacy duplex keeps its original order.
         let mut priority = confirm.filter(|_| {

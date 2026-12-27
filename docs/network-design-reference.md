@@ -3515,6 +3515,18 @@ the canonical scan reaches its rank. Keep the final fresh custody check and
 both mailbox scopes. The receiver still enforces dependencies, so a missing
 parent may delay admission even when the wrapper arrives first.
 
+For modern group control recovery, the worker admits at most 64 selected
+history IDs and 64 pre-upload wrapper checks per rolling 30 seconds in total.
+Reserve an entire batch before the first request, including both parts
+of a segmented record on first upload or repair. Each newly written part
+still requires its own durable HAVE acknowledgement outside the check
+budget. A refused batch leaves
+the group pending and releases the connection. Reuse only acknowledged
+ranks with a current local selection, matching remote binding and
+nonregressing floors. Preserve holes in the selection. No budget state
+survives worker retirement. Direct synchronization, explicit confirmation,
+profile publication, inbox drains and file dispatch have separate owners.
+
 Modern history publication on a host TCP connection may send up to eight
 existing durable HAVE requests for consecutive selected single-part wrappers
 before reading their replies. Match each answer to its ordered mailbox and

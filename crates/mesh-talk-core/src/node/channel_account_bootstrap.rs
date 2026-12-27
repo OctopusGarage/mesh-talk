@@ -519,8 +519,19 @@ impl super::Node {
         log: &crate::eventlog::persist::PersistentEventLog,
         channel: ConversationId,
     ) -> Result<super::channel::ChannelMembershipProjection, LogError> {
+        self.account_group_projection_with_log_at(log, channel, None)
+    }
+
+    pub(super) fn account_group_projection_with_log_at(
+        &self,
+        log: &crate::eventlog::persist::PersistentEventLog,
+        channel: ConversationId,
+        expected: Option<super::channel::checkpoint::ChannelSource>,
+    ) -> Result<super::channel::ChannelMembershipProjection, LogError> {
         let repository = log.repository()?;
-        let projection = self.channel_checkpoints.published_projection(channel);
+        let projection = self
+            .channel_checkpoints
+            .published_projection_at(channel, expected);
         let projection = match projection {
             Ok(Some(projection)) => return Ok(projection),
             Ok(None)

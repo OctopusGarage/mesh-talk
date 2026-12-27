@@ -249,28 +249,36 @@ impl Node {
         &self,
         p: &OpaqueMailboxProgress,
     ) -> Vec<Offer> {
+        use crate::storage::work_summary::{self, Activity};
         let offers = p.consent_offers.as_deref().unwrap_or(&[]);
-        let Mode::Active(active) = &p.incremental else {
+        if offers.is_empty() {
+            return Vec::new();
+        }
+        let scope = match &p.incremental {
+            Mode::Active(active) => active.control_scope.as_ref(),
+            _ => None,
+        };
+        let Some(scope) = scope else {
+            work_summary::activity_count(Activity::ConsentUnscoped, offers.len() as u64);
             return offers.to_vec();
         };
-        let Some(scope) = active.control_scope.as_ref() else {
-            return offers.to_vec();
-        };
+        let observe = self.order_work_observation.is_some() || work_summary::is_installed();
         let cache = self.opaque_upload_cache.lock().expect("upload cache");
         let now = Instant::now();
-        if self.order_work_observation.is_some() {
-            let classified: Vec<_> = offers
-                .iter()
-                .map(|offer| {
-                    (
-                        *offer,
-                        cache.quiet_consents.observed_reason(scope, offer, now),
-                    )
-                })
-                .collect();
+        // One bounded discovery page. Classify once and release the cache
+        // before touching either observer. The ordinary lookup remains the
+        // fallback for hosts without diagnostics and any larger page.
+        use crate::node::filebook::indexed::CONSENT_OFFER_PAGE as PAGE;
+        if observe && offers.len() <= PAGE {
+            let mut reasons = [0; PAGE];
+            for (class, offer) in reasons.iter_mut().zip(offers) {
+                *class = cache.quiet_consents.observed_reason(scope, offer, now);
+            }
             drop(cache);
-            return classified
-                .into_iter()
+            return offers
+                .iter()
+                .copied()
+                .zip(reasons)
                 .filter_map(|(offer, class)| {
                     self.observe_mailbox_work(class, None);
                     (class != reason::CONSENT_HIT).then_some(offer)
@@ -315,7 +323,74 @@ impl Node {
         Ok(())
     }
 
-    pub(super) fn next_incremental_control<F: Fn() -> bool + Sync>(
+    pub(super) async fn advance_incremental_control<IO, F>(
+        &self,
+        channel: &mut crate::transport::SecureChannel<IO>,
+        p: &mut OpaqueMailboxProgress,
+        current: &F,
+        observe: RoundObservation<'_>,
+    ) -> Result<(), session::SessionError>
+    where
+        IO: AsyncRead + AsyncWrite + Unpin,
+        F: Fn() -> bool + Sync,
+    {
+        let control_deadline = observe.start_preparation(DrainPhase::Control);
+        let Some((selected, event)) = self.next_incremental_control(p, current, observe)? else {
+            return Ok(());
+        };
+        if !self.upload_permitted(p, current) {
+            return Ok(());
+        }
+        let known = self.known_upload_wrapper(p.mailbox.id(), event.id);
+        observe.check_preparation(control_deadline)?;
+        if known.is_some() {
+            observe.phase(DrainPhase::ControlHaveSend);
+        }
+        let outer = if let Some(outer) = known
+            && session::request_durable_have_observed(channel, p.mailbox.id(), outer, || {
+                observe.phase(DrainPhase::ControlHave);
+            })
+            .await?
+        {
+            observe.phase(DrainPhase::ControlRecheck);
+            if !self.upload_permitted(p, current) {
+                return Err(session::SessionError::UnexpectedMessage);
+            }
+            outer
+        } else {
+            // A duplex relay can miss a known wrapper after its offer was
+            // revoked or replaced. Reopen only the selected binding after the
+            // wait. A new decision belongs to the next ordinary selection.
+            let event = if known.is_some() && p.intent == MailboxIntent::Duplex {
+                let deadline = observe.start_preparation(DrainPhase::ControlRecheck);
+                let fresh = self.selected_opaque_control(p, &selected, current)?;
+                observe.check_preparation(deadline)?;
+                let Some(fresh) = fresh else {
+                    if !self.upload_permitted(p, current) {
+                        return Err(session::SessionError::UnexpectedMessage);
+                    }
+                    observe.phase(DrainPhase::Control);
+                    return Ok(());
+                };
+                fresh
+            } else {
+                event
+            };
+            observe.phase(DrainPhase::ControlUpload);
+            self.upload_mailbox_event(channel, p, event, current, false)
+                .await?
+        };
+        observe.phase(DrainPhase::Control);
+        self.remember_upload_wrapper(p.mailbox.id(), selected.id, outer);
+        self.remember_quiet_consent(p, &selected)?;
+        self.opaque_receive_cache
+            .lock()
+            .expect("opaque cache")
+            .remember_session(p.mailbox.id(), &[outer]);
+        Ok(())
+    }
+
+    fn next_incremental_control<F: Fn() -> bool + Sync>(
         &self,
         p: &mut OpaqueMailboxProgress,
         current: &F,
@@ -369,7 +444,7 @@ impl Node {
         Ok(None)
     }
 
-    pub(super) fn remember_quiet_consent(
+    fn remember_quiet_consent(
         &self,
         p: &OpaqueMailboxProgress,
         selected: &SelectedOpaqueControl,
@@ -387,12 +462,15 @@ impl Node {
         {
             // The caller already obtained actual durable HAVE/upload success.
             // No database work or authority callbacks run under this guard.
-            self.opaque_upload_cache
+            let remembered = self
+                .opaque_upload_cache
                 .lock()
                 .expect("upload cache")
                 .quiet_consents
                 .remember(before.clone(), (*file, *manifest), Instant::now());
-            self.observe_mailbox_work(reason::CONSENT_LEARNED, None);
+            if remembered {
+                self.observe_mailbox_work(reason::CONSENT_LEARNED, None);
+            }
         } else {
             self.observe_mailbox_work(reason::CONSENT_PREPARE_MOVED, None);
             if let Some(after) = after.as_ref() {
@@ -405,7 +483,9 @@ impl Node {
                 } else {
                     reason::CONSENT_FLOOR_CHANGED
                 };
-                self.observe_mailbox_work(class, None);
+                // Keep the trace's failure breakdown without counting the
+                // post-upload check as another desktop offer lookup.
+                self.record_work_trace(class, None);
             }
         }
         Ok(())
@@ -415,6 +495,187 @@ impl Node {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn duplex_control_miss_rechecks_a_replaced_consent_before_upload() {
+        use crate::{
+            discovery::Announce,
+            file::FileManifest,
+            identity::{account::Account, device::DeviceIdentity},
+            node::{
+                ReceiveDecision, conversation::dm_conversation_id, received_log::ReceivedEntry,
+            },
+            transport::SecureChannel,
+        };
+        use mesh_talk_protocol::{
+            legacy_wire::SyncWire,
+            mailbox::{
+                rpc::{Frame, encode_frame},
+                service::probe_scope,
+            },
+        };
+
+        let directory = tempfile::tempdir().unwrap();
+        let sender = DeviceIdentity::generate();
+        let proof = Announce::new_with_account(&sender, &Account::generate(), "Sender", 47475);
+        let (node, _, _) = crate::node::test_support::node_with_files(
+            directory.path(),
+            DeviceIdentity::generate(),
+            Account::generate(),
+            &proof,
+        );
+        node.set_bridge_discovery_enabled(true);
+        node.set_attachment_global_auto(false).unwrap();
+        node.cached_peer_snapshot_async().await.unwrap();
+        let conversation = dm_conversation_id(&sender.public(), &node.identity.public());
+        let file = ConversationId::new([7; 32]);
+        let manifest = FileManifest {
+            name: "empty.txt".into(),
+            size: 0,
+            mime: "text/plain".into(),
+            checksum: crate::file::file_checksum(&[]),
+            file_key: [3; 32],
+            file_conv: file,
+            chunk_count: 1,
+        };
+        let offer = Event::new(
+            &sender,
+            conversation,
+            1,
+            vec![],
+            1,
+            1,
+            EventKind::FileManifest,
+            crate::dm::seal(
+                &sender,
+                &node.identity.public().x25519_pub,
+                &manifest.encode(),
+            )
+            .unwrap(),
+        );
+        node.accept_manifest_event(
+            &offer,
+            &proof,
+            ReceivedEntry {
+                event_id: offer.id,
+                conversation,
+                from: sender.user_id(),
+                wall_clock: 1,
+                plaintext: manifest.encode(),
+            },
+        )
+        .unwrap();
+        let pending = node
+            .direct_file_consent_control(&sender.public(), file, offer.id)
+            .unwrap()
+            .unwrap();
+        let relay = DeviceIdentity::generate();
+        let mailbox = RelayMailbox::federated(&node.identity, &sender.public()).unwrap();
+        let id = mailbox.id();
+        let outer = mailbox.wrap(&pending).unwrap().id;
+        node.remember_upload_wrapper(id, pending.id, outer);
+        let mut progress =
+            OpaqueMailboxProgress::new(&relay.public(), &sender.public(), None, mailbox);
+        let (a, b) = tokio::io::duplex(65536);
+        let (client, server) = tokio::join!(
+            SecureChannel::connect(a, &node.identity, None),
+            SecureChannel::accept(b, &relay)
+        );
+        let mut client = client.unwrap();
+        let mut server = server.unwrap();
+        let exchange = async {
+            assert!(
+                !node
+                    .advance_opaque_mailbox(&mut client, &mut progress)
+                    .await
+                    .unwrap()
+            );
+            assert!(
+                node.advance_opaque_mailbox(&mut client, &mut progress)
+                    .await
+                    .unwrap()
+            );
+            drop(client);
+        };
+        let revoke = async {
+            assert_eq!(probe_scope(&server.recv().await.unwrap()), Some(id));
+            server
+                .send(&encode_frame(&Frame::Supported { conversation: id }).unwrap())
+                .await
+                .unwrap();
+            let page = MailboxDeltaPage {
+                cursor: MailboxCursor {
+                    store_uuid: [1; 16],
+                    conversation: id,
+                    epoch: 0,
+                    first_seen: None,
+                    revision: 0,
+                    after: 0,
+                    window: None,
+                },
+                ids: vec![],
+                complete: true,
+                reset: false,
+            };
+            assert!(matches!(
+                mesh_talk_protocol::mailbox::rpc::decode_frame(&server.recv().await.unwrap()).unwrap(),
+                Frame::Delta { conversation, prior: None } if conversation == id
+            ));
+            server
+                .send(&encode_frame(&Frame::Page(page)).unwrap())
+                .await
+                .unwrap();
+            assert!(matches!(
+                session::decode(&server.recv().await.unwrap()).unwrap(),
+                SyncWire::DurableHaveRequest { conversation, event_id }
+                    if conversation == id && event_id == outer
+            ));
+            node.decide_attachment(file, false).unwrap();
+            server
+                .send(
+                    &session::encode(&SyncWire::DurableHaveResponse {
+                        conversation: id,
+                        event_id: outer,
+                        stored: false,
+                    })
+                    .unwrap(),
+                )
+                .await
+                .unwrap();
+            // A stale Followup would be the very next frame. The control
+            // step must finish without waiting for an upload acknowledgement.
+            assert!(
+                server.recv().await.is_err(),
+                "uploaded the superseded decision"
+            );
+        };
+        tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::join!(exchange, revoke)
+        })
+        .await
+        .unwrap();
+        assert!(!state(&progress).wrote);
+        assert_eq!(
+            node.opaque_upload_cache
+                .lock()
+                .unwrap()
+                .observed_control_hints(),
+            0
+        );
+        let (declined, decision) = node
+            .file_consent
+            .lock()
+            .unwrap()
+            .published_control_with_decision(offer.id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(decision.decision, ReceiveDecision::Declined);
+        assert_ne!(declined.id, pending.id);
+        assert_eq!(
+            node.file_consent_events(&sender.public()).unwrap(),
+            vec![declined]
+        );
+    }
 
     fn scope() -> ControlScope {
         ControlScope {
@@ -439,35 +700,55 @@ mod tests {
         let now = Instant::now();
         cache.remember(scope.clone(), offer, now);
         assert!(cache.contains(&scope, &offer, now));
-        for changed in [
-            ControlScope {
-                key: vec![0],
-                ..scope.clone()
-            },
-            ControlScope {
-                source: [0; 32],
-                ..scope.clone()
-            },
-            ControlScope {
-                remote: RemoteBinding {
-                    epoch: 2,
-                    ..scope.remote.clone()
+        assert_eq!(
+            cache.observed_reason(&scope, &offer, now),
+            reason::CONSENT_HIT
+        );
+        for (changed, expected) in [
+            (
+                ControlScope {
+                    key: vec![0],
+                    ..scope.clone()
                 },
-                ..scope.clone()
-            },
-            ControlScope {
-                remote: RemoteBinding {
-                    store_uuid: [0; 16],
-                    ..scope.remote.clone()
+                reason::CONSENT_ABSENT,
+            ),
+            (
+                ControlScope {
+                    source: [0; 32],
+                    ..scope.clone()
                 },
-                ..scope.clone()
-            },
-            ControlScope {
-                floor: (7, 8),
-                ..scope.clone()
-            },
+                reason::CONSENT_POLICY_CHANGED,
+            ),
+            (
+                ControlScope {
+                    remote: RemoteBinding {
+                        epoch: 2,
+                        ..scope.remote.clone()
+                    },
+                    ..scope.clone()
+                },
+                reason::CONSENT_REMOTE_CHANGED,
+            ),
+            (
+                ControlScope {
+                    remote: RemoteBinding {
+                        store_uuid: [0; 16],
+                        ..scope.remote.clone()
+                    },
+                    ..scope.clone()
+                },
+                reason::CONSENT_REMOTE_CHANGED,
+            ),
+            (
+                ControlScope {
+                    floor: (7, 8),
+                    ..scope.clone()
+                },
+                reason::CONSENT_FLOOR_CHANGED,
+            ),
         ] {
             assert!(!cache.contains(&changed, &offer, now));
+            assert_eq!(cache.observed_reason(&changed, &offer, now), expected);
         }
         assert!(!cache.contains(&scope, &(offer.0, EventId::new([0; 32])), now));
         assert!(cache.contains(&scope, &offer, now + Duration::from_secs(59)));

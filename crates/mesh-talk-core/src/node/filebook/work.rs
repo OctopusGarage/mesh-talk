@@ -15,8 +15,25 @@ pub(crate) struct FileDownload {
     pub file: ConversationId,
     pub revision: i64,
 }
+pub(in crate::node) struct DownloadSchedule {
+    pub pending: bool,
+    pub preparing: bool,
+}
+
 const DOWNLOAD_BATCH: usize = 8;
 const SCAN_PAGE: usize = 128;
+
+// Cast the parameters, leaving the indexed columns bare. On the bundled
+// SQLite build these range and LIMIT bindings otherwise recompile on each run.
+pub(super) const SCAN_FILES_SQL: &str =
+    "SELECT b.file FROM file_book_bindings b JOIN file_download_scan s ON s.account=b.account
+     WHERE b.account=CAST(?1 AS BLOB) AND b.offers>0 AND s.done=0 AND b.file>coalesce(s.after_file,x'')
+     ORDER BY b.file LIMIT CAST(?2 AS INTEGER)";
+pub(super) const PAGE_TICKETS_SQL: &str = "SELECT ticket,file,revision FROM file_download_pending
+     WHERE account=CAST(?1 AS BLOB) AND ticket>=CAST(?2 AS INTEGER) AND ticket<CAST(?3 AS INTEGER)
+     ORDER BY ticket,file LIMIT CAST(?4 AS INTEGER)";
+pub(super) const CLAIM_FILES_SQL: &str = "SELECT file,revision FROM file_download_pending
+     WHERE account=CAST(?1 AS BLOB) ORDER BY ticket,file LIMIT CAST(?2 AS INTEGER)";
 
 // Reserve a contiguous range in the transaction that installs the rows.
 // The schema rejects a non-integer or overflowed next_ticket.
@@ -132,11 +149,7 @@ impl IndexedFileBook {
         }
         self.request_download_scan_on(c, generation)?;
         let files = {
-            let mut statement = c.prepare_cached(
-                "SELECT b.file FROM file_book_bindings b JOIN file_download_scan s ON s.account=b.account
-                 WHERE b.account=?1 AND b.offers>0 AND s.done=0 AND b.file>coalesce(s.after_file,x'')
-                 ORDER BY b.file LIMIT ?2",
-            )?;
+            let mut statement = c.prepare_cached(SCAN_FILES_SQL)?;
             let mut rows = statement.query(params![self.account.as_slice(), SCAN_PAGE as i64])?;
             let mut files = Vec::new();
             while let Some(row) = rows.next()? {
@@ -157,14 +170,28 @@ impl IndexedFileBook {
         )?)
     }
 
-    pub(crate) fn download_work_pending(&self) -> Result<bool, LogError> {
-        self.profile.database().read(|c| {self.check(c)?;Ok(c.query_row("SELECT EXISTS(SELECT 1 FROM file_download_pending WHERE account=?1) OR EXISTS(SELECT 1 FROM file_download_scan WHERE account=?1 AND done=0) OR EXISTS(SELECT 1 FROM file_receive_pending WHERE account=?1) OR EXISTS(SELECT 1 FROM retained_events WHERE domain=?2 AND commit_ordinal>COALESCE((SELECT after_commit FROM file_receive_scan WHERE account=?1),-1))",params![self.account.as_slice(),event_ownership::DOMAIN.as_slice()],|r|r.get(0))?)})
+    /// Observe both scheduling decisions against the same account and snapshot.
+    /// Only the scan cursors can make progress without a sender or a key.
+    pub(in crate::node) fn download_schedule(&self) -> Result<DownloadSchedule, LogError> {
+        self.profile.database().read(|c| {
+            self.check(c)?;
+            Ok(c.prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM file_download_scan WHERE account=?1 AND done=0)
+                     OR EXISTS(SELECT 1 FROM retained_events WHERE domain=?2 AND commit_ordinal>
+                         COALESCE((SELECT after_commit FROM file_receive_scan WHERE account=?1),-1)),
+                        EXISTS(SELECT 1 FROM file_download_pending WHERE account=?1)
+                     OR EXISTS(SELECT 1 FROM file_receive_pending WHERE account=?1)",
+            )?.query_row(
+                params![self.account.as_slice(), event_ownership::DOMAIN.as_slice()],
+                |row| {
+                    let preparing: bool = row.get(0)?;
+                    let queued: bool = row.get(1)?;
+                    Ok(DownloadSchedule { preparing, pending: preparing || queued })
+                },
+            )?)
+        })
     }
-    /// Local metadata pages can advance without an available sender or key.
-    /// Unresolved receive/download rows alone do not certify productive work.
-    pub(crate) fn download_preparation_pending(&self) -> Result<bool, LogError> {
-        self.profile.database().read(|c| {self.check(c)?;Ok(c.query_row("SELECT EXISTS(SELECT 1 FROM file_download_scan WHERE account=?1 AND done=0) OR EXISTS(SELECT 1 FROM retained_events WHERE domain=?2 AND commit_ordinal>COALESCE((SELECT after_commit FROM file_receive_scan WHERE account=?1),-1))",params![self.account.as_slice(),event_ownership::DOMAIN.as_slice()],|r|r.get(0))?)})
-    }
+
     pub(crate) fn download_ticket_frontier(&self) -> Result<i64, LogError> {
         self.profile.database().read(|c| {
             self.check(c)?;
@@ -185,10 +212,7 @@ impl IndexedFileBook {
     ) -> Result<(Vec<FileDownload>, i64), LogError> {
         self.profile.database().read(|c| {
             self.check(c)?;
-            let mut statement = c.prepare_cached(
-                "SELECT ticket,file,revision FROM file_download_pending
-                 WHERE account=?1 AND ticket>=?2 AND ticket<?3 ORDER BY ticket,file LIMIT ?4",
-            )?;
+            let mut statement = c.prepare_cached(PAGE_TICKETS_SQL)?;
             let mut rows = statement.query(params![
                 self.account.as_slice(),
                 start,
@@ -221,25 +245,28 @@ impl IndexedFileBook {
 
     fn claim_downloads_on(&self, c: &Connection) -> Result<Vec<FileDownload>, LogError> {
         let mut selected = Vec::new();
+        let mut has_more = false;
         {
-            let mut statement = c.prepare_cached(
-                "SELECT file,revision FROM file_download_pending
-                 WHERE account=?1 ORDER BY ticket,file LIMIT ?2",
-            )?;
+            let mut statement = c.prepare_cached(CLAIM_FILES_SQL)?;
             let mut rows = statement.query(params![
                 self.account.as_slice(),
                 (DOWNLOAD_BATCH + 1) as i64
             ])?;
             while let Some(row) = rows.next()? {
-                selected.push(FileDownload {
+                let work = FileDownload {
                     file: ConversationId::new(blob(row, 0)?),
                     revision: row.get(1)?,
-                });
+                };
+                // Validate the lookahead too, but never grow the returned page for it.
+                if selected.len() == DOWNLOAD_BATCH {
+                    has_more = true;
+                    break;
+                }
+                selected.push(work);
             }
         }
         // Rotate only if the lookahead row proves another file is waiting.
-        if selected.len() > DOWNLOAD_BATCH {
-            selected.truncate(DOWNLOAD_BATCH);
+        if has_more {
             let tickets = reserve_tickets(c, &self.account, selected.len())?;
             let mut update = c.prepare_cached(
                 "UPDATE file_download_pending SET ticket=?1 WHERE account=?2 AND file=?3",

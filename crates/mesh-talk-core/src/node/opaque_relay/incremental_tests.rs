@@ -3282,6 +3282,192 @@ fn cold_history(
     (directory, node, remote, conversation, previous)
 }
 
+#[tokio::test(start_paused = true)]
+async fn control_history_budget_shares_sliding_limits_without_partial_windows() {
+    let first = ControlHistoryBudget::default();
+    let other = first.clone();
+    let limit = ControlHistoryBudget::LIMIT;
+    first.admit(8, |w| &mut w.probes).unwrap();
+    tokio::time::advance(std::time::Duration::from_secs(1)).await;
+    other.admit(limit - 9, |w| &mut w.probes).unwrap();
+    assert!(first.admit(2, |w| &mut w.probes).is_err());
+    assert_eq!(other.0.lock().unwrap().probes.len(), limit - 1);
+    // No window reset at an arbitrary wall-clock boundary. Only the first
+    // eight reservations become reusable after the next 29 seconds.
+    tokio::time::advance(std::time::Duration::from_secs(29)).await;
+    assert!(other.resume_at().is_none());
+    other.admit(8, |w| &mut w.probes).unwrap();
+    assert!(first.admit(2, |w| &mut w.probes).is_err());
+    tokio::time::advance(std::time::Duration::from_secs(1)).await;
+    first.admit(2, |w| &mut w.probes).unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn control_history_budget_reserves_one_pair_for_cold_and_cached_segment_repairs() {
+    use crate::node::session::{SessionError, durable_have_response_for_test};
+
+    let (_directory, node, remote, conversation, _) = cold_history(0);
+    let peer = remote.public();
+    let event = Event::new(
+        &node.identity,
+        conversation,
+        1,
+        vec![],
+        1,
+        0,
+        EventKind::Message,
+        vec![7; 62_000],
+    );
+    let mailbox = RelayMailbox::federated(&node.identity, &peer).unwrap();
+    let [tail, head] = mailbox.segment_event(&event).unwrap().map(|part| part.id);
+    node.log.lock().unwrap().append_durable(event).unwrap();
+
+    // The second office shares only the immutable wrapper shape. Neither
+    // office holds a part when the first successful reservation is made.
+    for _ in 0..2 {
+        let root = tempfile::tempdir().unwrap();
+        let office = IndexedPostOffice::open_with_lease(
+            ProfileStorageLease::acquire(root.path()).unwrap(),
+            &root.path().join("relay.log"),
+            "pw",
+            DeviceIdentity::generate(),
+        )
+        .unwrap();
+        let relay = DeviceIdentity::generate();
+        let budget = ControlHistoryBudget::default();
+        let replay =
+            crate::node::channels::ControlReplayTargets::new(&budget, std::slice::from_ref(&peer));
+        for (available, revoke) in [(1, false), (2, true), (2, false)] {
+            budget
+                .admit(ControlHistoryBudget::LIMIT - available, |w| &mut w.probes)
+                .unwrap();
+            let (mut channel, task) = connect_recording_relay(&node, office.clone(), &relay).await;
+            if revoke {
+                let source = node.clone();
+                channel.set_test_frame_observer(std::sync::Arc::new(move |sent, bytes| {
+                    if !sent && durable_have_response_for_test(bytes).is_some() {
+                        source.privacy.generation.fetch_add(1, Ordering::SeqCst);
+                    }
+                }));
+            }
+            let result = node
+                .opaque_mailbox_round_confirmed_observing(
+                    &mut channel,
+                    &peer,
+                    Some(conversation),
+                    RelayMailbox::federated(&node.identity, &peer).unwrap(),
+                    None,
+                    MailboxIntent::HistoryPublication,
+                    RoundObservation::ControlReplay(&replay),
+                )
+                .await;
+            drop(channel);
+            let (_, probes) = task.await.unwrap();
+            let stored = office
+                .mailbox_delta_page(&mailbox.id(), None, 64)
+                .unwrap()
+                .ids;
+            if available == 1 {
+                assert!(matches!(result, Err(SessionError::ResourceUnavailable)));
+                assert!(probes.is_empty() && stored.is_empty());
+            } else if revoke {
+                assert!(matches!(
+                    result,
+                    Err(SessionError::Store(LogError::StaleCursor))
+                ));
+                assert_eq!(probes, [(mailbox.id(), tail, false)]);
+                assert!(stored.is_empty());
+            } else {
+                result.unwrap();
+                // Each negative existence probe must be followed by exactly
+                // one upload and its positive durable acknowledgement. The
+                // wire opcode is shared. The latter confirms a new write.
+                assert_eq!(
+                    probes,
+                    [
+                        (mailbox.id(), tail, false),
+                        (mailbox.id(), tail, true),
+                        (mailbox.id(), head, false),
+                        (mailbox.id(), head, true),
+                    ]
+                );
+                assert_eq!(
+                    budget.0.lock().unwrap().probes.len(),
+                    ControlHistoryBudget::LIMIT
+                );
+                assert_eq!(stored.len(), 2);
+            }
+            tokio::time::advance(ControlHistoryBudget::WINDOW).await;
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn control_history_budget_resumes_without_reprobing_or_certifying_a_partial_page() {
+    let limit = ControlHistoryBudget::LIMIT;
+    let (_directory, node, remote, conversation, _) = cold_history((limit + 7) as u64);
+    let root = tempfile::tempdir().unwrap();
+    let office = IndexedPostOffice::open_with_lease(
+        ProfileStorageLease::acquire(root.path()).unwrap(),
+        &root.path().join("relay.log"),
+        "pw",
+        DeviceIdentity::generate(),
+    )
+    .unwrap();
+    let peer = remote.public();
+    // The second office knows the wrappers but has no local completion.
+    recorded_scope_exchange(
+        &node,
+        office.clone(),
+        &DeviceIdentity::generate(),
+        &peer,
+        conversation,
+        true,
+        None,
+        MailboxIntent::HistoryPublication,
+    )
+    .await;
+    let relay = DeviceIdentity::generate();
+    let budget = ControlHistoryBudget::default();
+    let replay =
+        crate::node::channels::ControlReplayTargets::new(&budget, std::slice::from_ref(&peer));
+    let mut checked = HashSet::new();
+    for (turn, expected) in [limit, 7, 0].into_iter().enumerate() {
+        let (mut channel, task) = connect_recording_relay(&node, office.clone(), &relay).await;
+        let result = node
+            .opaque_mailbox_round_confirmed_observing(
+                &mut channel,
+                &peer,
+                Some(conversation),
+                RelayMailbox::federated(&node.identity, &peer).unwrap(),
+                None,
+                MailboxIntent::HistoryPublication,
+                RoundObservation::ControlReplay(&replay),
+            )
+            .await;
+        drop(channel);
+        let (_, observed) = task.await.unwrap();
+        assert_eq!(observed.len(), expected);
+        for (_, outer, held) in observed {
+            assert!(
+                held && checked.insert(outer),
+                "a prior acknowledged row was probed again"
+            );
+        }
+        if turn == 0 {
+            assert!(matches!(
+                result,
+                Err(crate::node::session::SessionError::ResourceUnavailable)
+            ));
+            assert!(budget.resume_at().is_some());
+            tokio::time::advance(ControlHistoryBudget::WINDOW).await;
+        } else {
+            assert!(result.is_ok());
+        }
+    }
+    assert_eq!(checked.len(), limit + 7);
+}
+
 #[tokio::test]
 async fn cold_publication_bounds_tcp_probe_windows_and_repairs_missing_rows() {
     use crate::node::session::{durable_have_query_for_test, durable_have_response_for_test};
@@ -4004,6 +4190,61 @@ async fn sparse_history_publication_reuses_only_acknowledged_selections() {
     )
     .await;
     assert!(confirmed.iter().any(|(_, id, _)| *id == first[0].1));
+
+    // The excluded first rank keeps the publication sparse. Split a second
+    // page on an established mailbox so the new stream sees the same binding.
+    let batch: Vec<_> = (52..=75).map(&mut append).collect();
+    let mut progress = OpaqueMailboxProgress::new_history_publication(
+        &relay.public(),
+        &peer,
+        conversation,
+        RelayMailbox::new(&node.identity, &peer, &relay.public()).unwrap(),
+    );
+    let (mut channel, task) = connect_recording_relay(&node, office.clone(), &relay).await;
+    for _ in 0..128 {
+        assert!(
+            !node
+                .advance_opaque_mailbox(&mut channel, &mut progress)
+                .await
+                .unwrap()
+        );
+        if progress.uploaded.len() == 19 {
+            break;
+        }
+    }
+    let accepted = std::mem::take(&mut progress.uploaded);
+    assert!(
+        accepted
+            .iter()
+            .map(|pair| pair.0)
+            .eq(batch[..19].iter().copied())
+    );
+    drop(progress);
+    drop(channel);
+    task.await.unwrap();
+    let (_, probes, resumed) = publish().await;
+    assert!(
+        resumed
+            .iter()
+            .map(|pair| pair.0)
+            .eq(batch[19..].iter().copied())
+    );
+    assert!(
+        !probes
+            .iter()
+            .any(|(_, outer, _)| accepted.iter().any(|pair| pair.1 == *outer))
+    );
+
+    // Only the signed checkpoint survives. It must cover both streams and
+    // the older selection while leaving the excluded rank available below.
+    node.opaque_upload_cache.lock().unwrap().clear();
+    let added = append(76);
+    let (_, probes, selected) = publish().await;
+    assert_eq!(selected.len(), 1);
+    assert_eq!(selected[0].0, added);
+    assert!(!probes.iter().any(|(_, outer, _)| {
+        old.contains(outer) || accepted.iter().chain(&resumed).any(|pair| pair.1 == *outer)
+    }));
     node.set_invisible(false).await.unwrap();
     node.opaque_upload_cache.lock().unwrap().clear();
     let (_, _, revealed) = publish().await;

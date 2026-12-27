@@ -186,10 +186,7 @@ impl Node {
             .offer_scan_position(&sender.ed25519_pub)?;
         let author = crate::eventlog::Author::from_ed25519(sender.ed25519_pub);
         let files = self.files.lock().expect("files lock").clone();
-        let mut offers = files.offers_page(None, Some(author), Some(before), 8, 8 * 144)?;
-        if offers.is_empty() && before != 0 {
-            offers = files.offers_page(None, Some(author), None, 8, 8 * 144)?;
-        }
+        let offers = files.wrapping_author_offers_page(author, before)?;
         let Some(after) = offers.last().map(|offer| offer.ordinal) else {
             // No outbound work requires progress. In particular, a failed
             // incoming-control writer must not block unrelated chat reception.
@@ -290,6 +287,7 @@ impl Node {
                 .event_conversation_page(&ids)?;
             page.as_slice()
         };
+        let mut group_page = super::group_file_delivery::GroupOfferPage::default();
         for (&(file, manifest), &parent) in offers.iter().zip(parents) {
             #[cfg(test)]
             offered_observations::check();
@@ -305,7 +303,20 @@ impl Node {
             };
             let group_offer = match parent {
                 Some(channel) if !direct_only => {
-                    self.group_file_offer_in(channel, file, manifest, sender)?
+                    // At most four repeated scopes fit in eight offers. A single
+                    // post-wait recheck always loads its own projection.
+                    let repeated = parents
+                        .iter()
+                        .filter(|&&candidate| candidate == parent)
+                        .nth(1)
+                        .is_some();
+                    self.group_file_offer_on_page(
+                        channel,
+                        file,
+                        manifest,
+                        sender,
+                        repeated.then_some(&mut group_page),
+                    )?
                 }
                 _ => None,
             };

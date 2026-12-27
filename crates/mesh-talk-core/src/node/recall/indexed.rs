@@ -202,14 +202,18 @@ impl IndexedRecallLog {
         })
     }
 
-    pub(super) fn expire_withdrawals(&self, now: u64) -> Result<(), LogError> {
+    /// Return whether any live notice can require a relay lookup. The recall
+    /// owner serializes insertion with this observation and wakes the worker
+    /// after a later commit. Never assume a live notice lacks a receipt.
+    pub(super) fn prepare_withdrawals(&self, now: u64) -> Result<bool, LogError> {
         let now = i64::try_from(now).map_err(|_| LogError::RepositoryCounterExhausted)?;
         let database = self.source.profile().database();
-        let expired: bool = database.read(|c| {
+        let (expired, live): (bool, bool) = database.read(|c| {
             Ok(c.prepare_cached(
-                "SELECT EXISTS(SELECT 1 FROM plain_recall_dispatch WHERE expiry<=?1)",
+                "SELECT EXISTS(SELECT 1 FROM plain_recall_dispatch WHERE expiry<=?1),
+                        EXISTS(SELECT 1 FROM plain_recall_dispatch WHERE expiry>?1)",
             )?
-            .query_row([now], |row| row.get(0))?)
+            .query_row([now], |row| Ok((row.get(0)?, row.get(1)?)))?)
         })?;
         if expired {
             database.transaction(|c| {
@@ -220,7 +224,7 @@ impl IndexedRecallLog {
                 Ok(())
             })?;
         }
-        Ok(())
+        Ok(live)
     }
     pub(crate) fn contains(
         &self,
@@ -352,6 +356,48 @@ mod tests {
     use super::*;
     use crate::identity::{account::Account, device::DeviceIdentity};
     use crate::storage::profile::ProfileStorageLease;
+    #[test]
+    fn withdrawal_turn_skips_empty_and_expired_queues_but_checks_live_relay_receipts() {
+        let dir = tempfile::tempdir().unwrap();
+        let profile = ProfileStorage::open_participant(
+            ProfileStorageLease::acquire(dir.path()).unwrap(),
+            &DeviceIdentity::generate().public(),
+            &Account::generate().public(),
+            &dir.path().join("messages.log"),
+            &dir.path().join("sent.log"),
+            "pw",
+        )
+        .unwrap();
+        profile.complete_participant("pw", None).unwrap();
+        let store =
+            IndexedRecallLog::from_profile(profile.clone(), &dir.path().join("recalls.log"), "pw")
+                .unwrap();
+        assert!(!store.prepare_withdrawals(10).unwrap());
+        let insert = |file: u8, expiry: i64| {
+            profile
+                .database()
+                .transaction(|c| {
+                    c.execute(
+                        "INSERT INTO plain_recall_dispatch VALUES(?1,?2)",
+                        params![[file; 32].as_slice(), expiry],
+                    )?;
+                    Ok(())
+                })
+                .unwrap();
+        };
+        insert(1, 10);
+        insert(2, 11);
+        assert!(store.prepare_withdrawals(10).unwrap());
+        let file = ConversationId::new([2; 32]);
+        store.acknowledge_withdrawal(file, &[3; 32]).unwrap();
+        assert!(store.withdrawals_for(&[3; 32], 10).unwrap().is_empty());
+        assert_eq!(store.withdrawals_for(&[4; 32], 10).unwrap(), [(file, 11)]);
+        assert!(!store.prepare_withdrawals(11).unwrap());
+        assert!(store.withdrawals_for(&[4; 32], 0).unwrap().is_empty());
+        insert(5, 12);
+        assert!(store.prepare_withdrawals(11).unwrap());
+    }
+
     #[test]
     fn indexed_recall_migration_reopens_without_history_and_rolls_back_channel_mark() {
         let dir = tempfile::tempdir().unwrap();

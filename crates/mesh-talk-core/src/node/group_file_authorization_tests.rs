@@ -1934,6 +1934,136 @@ fn unrelated_file_row(index: u64) -> super::super::received_log::ReceivedEntry {
 }
 
 #[tokio::test]
+async fn group_file_consent_page_reloads_after_a_source_change() {
+    let root = tempfile::tempdir().unwrap();
+    let node = node(root.path());
+    let peer = DeviceIdentity::generate();
+    let channel = node
+        .create_channel("Shared", vec![peer.public()])
+        .await
+        .unwrap();
+    crate::node::test_support::settle_group_metadata(&node, channel);
+    let source = node
+        .channel_checkpoints
+        .source_binding(channel)
+        .unwrap()
+        .unwrap();
+    let mut page = GroupOfferPage::default();
+    let load = || {
+        node.channel_checkpoints
+            .published_projection_at(channel, Some(source))?
+            .ok_or(LogError::StaleCursor)
+    };
+    page.projection(source, load).unwrap();
+    page.projection(source, || panic!("unchanged source"))
+        .unwrap();
+    append_history(&node, channel, 1);
+    crate::node::test_support::settle_group_metadata(&node, channel);
+    let newer = node
+        .channel_checkpoints
+        .source_binding(channel)
+        .unwrap()
+        .unwrap();
+    assert!(source != newer);
+    assert!(matches!(
+        page.projection(newer, load),
+        Err(LogError::StaleCursor)
+    ));
+    let before = node.channel_checkpoints.projection_hydrations();
+    page.projection(newer, || {
+        node.channel_checkpoints
+            .published_projection_at(channel, Some(newer))?
+            .ok_or(LogError::StaleCursor)
+    })
+    .unwrap();
+    page.projection(newer, || panic!("replacement source"))
+        .unwrap();
+    assert_eq!(node.channel_checkpoints.projection_hydrations(), before + 1);
+}
+
+#[tokio::test]
+async fn group_file_refill_shares_one_consent_read_per_bounded_set_of_pairs() {
+    let fixture = queued_fixture().await;
+    let node = &fixture.node;
+    let (key, job) = node
+        .group_file_delivery
+        .jobs
+        .lock()
+        .unwrap()
+        .pop_first()
+        .unwrap();
+    let mut offers = vec![(fixture.manifest, fixture.file)];
+    let source = fixture._root.path().join("more.bin");
+    for n in 1..=3 {
+        std::fs::write(&source, vec![n; 77]).unwrap();
+        offers.push(
+            node.enqueue_file_channel_progress_expiring_if(
+                fixture.channel,
+                &source,
+                crate::file::FileKind::File,
+                |_| {},
+                None,
+                |commit| commit(),
+            )
+            .await
+            .unwrap(),
+        );
+        crate::node::test_support::settle_group_metadata(node, fixture.channel);
+    }
+    for (manifest, file) in offers {
+        for peer in &fixture.peers {
+            let proof = node.historical_author(&peer.public().ed25519_pub).unwrap();
+            let decision = Decision {
+                file,
+                manifest,
+                sender: node.identity.public(),
+                recipient: peer.public(),
+                sender_account: Some(node.account_id()),
+                recipient_account: proof.account_id().unwrap(),
+                decision: ReceiveDecision::Declined,
+                completion: None,
+            };
+            let event = decision.event(peer, 1).unwrap();
+            assert!(
+                node.accept_file_consent_event(&event, &peer.public())
+                    .unwrap()
+            );
+        }
+    }
+    node.group_file_delivery.jobs.lock().unwrap().clear();
+    let counts = || {
+        let store = node.file_consent.lock().unwrap();
+        (
+            store.admission_batches.get(),
+            store.decision_snapshot_reads.get(),
+        )
+    };
+    for _ in 0..2 {
+        node.group_file_delivery.scan.lock().unwrap().repair_after = None;
+        let (batches, decisions) = counts();
+        node.refill_group_file_delivery().unwrap();
+        assert_eq!(counts(), (batches + 2, decisions + 20), "15 pairs then 5");
+        assert!(node.group_file_delivery.jobs.lock().unwrap().is_empty());
+    }
+    let settled = counts();
+    node.refill_group_file_delivery().unwrap();
+    assert_eq!(counts(), settled, "quiet EOF must not probe any decisions");
+
+    node.group_file_delivery
+        .jobs
+        .lock()
+        .unwrap()
+        .insert(key, job);
+    node.group_file_delivery.scan.lock().unwrap().repair_after = None;
+    node.refill_group_file_delivery().unwrap();
+    assert_eq!(
+        counts(),
+        (settled.0 + 2, settled.1 + 19),
+        "four unqueued peers on the first offer, then three complete groups of five"
+    );
+}
+
+#[tokio::test]
 async fn group_file_sparse_repair_batches_authored_headers_in_transcript_order() {
     use crate::storage::database::observations::READ_GUARDS;
     let fixture = queued_fixture().await;
@@ -2150,7 +2280,13 @@ async fn group_file_unfinished_discovery_keeps_short_cadence_until_eof() {
         node.retry_file_receives();
         node.maintain_media().unwrap();
         node.pull_pending_files().await;
-        let downloading = node.files.lock().unwrap().download_work_pending().unwrap();
+        let downloading = node
+            .files
+            .lock()
+            .unwrap()
+            .download_schedule()
+            .unwrap()
+            .pending;
         if !downloading
             && !node.media_maintenance_pending().unwrap()
             && node.pending_channel_file().is_none()
@@ -2158,7 +2294,15 @@ async fn group_file_unfinished_discovery_keeps_short_cadence_until_eof() {
             break;
         }
     }
-    assert!(!node.files.lock().unwrap().download_work_pending().unwrap());
+    assert!(
+        !node
+            .files
+            .lock()
+            .unwrap()
+            .download_schedule()
+            .unwrap()
+            .pending
+    );
     assert!(!node.media_maintenance_pending().unwrap());
     assert!(node.pending_channel_file().is_none());
     for job in node.group_file_delivery.jobs.lock().unwrap().values_mut() {
@@ -3023,8 +3167,9 @@ async fn isolated_file_lane_group_pending_preserves_receive_backoff() {
             .files
             .lock()
             .unwrap()
-            .download_preparation_pending()
+            .download_schedule()
             .unwrap()
+            .preparing
             && !node.media_maintenance_pending().unwrap()
         {
             break;
@@ -3035,8 +3180,9 @@ async fn isolated_file_lane_group_pending_preserves_receive_backoff() {
             .files
             .lock()
             .unwrap()
-            .download_preparation_pending()
+            .download_schedule()
             .unwrap()
+            .preparing
     );
     assert!(!node.media_maintenance_pending().unwrap());
     assert!(

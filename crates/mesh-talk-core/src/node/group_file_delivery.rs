@@ -1,20 +1,48 @@
 //! Consent-gated group attachments over the existing recipient-encrypted mailboxes.
+use super::channel::{ChannelMembershipProjection, checkpoint::ChannelSource};
 use super::file_consent::Decision;
-use super::file_consent_store::FileConsentStore;
+use super::file_consent_store::{DecisionSnapshot, FileConsentStore};
 use super::{FileProgress, Node, ReceiveDecision, delivery_store::FileCard};
 use crate::{
     discovery::Announce,
-    eventlog::{ConversationId, Event, EventId, EventKind, LogError},
+    eventlog::{ConversationId, Event, EventId, EventKind, LogError, repository::EventHeader},
     identity::device::PublicIdentity,
     postoffice::opaque::RelayMailbox,
 };
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap, hash_map::Entry},
     sync::{Arc, Mutex, atomic::Ordering},
 };
 
 #[cfg(test)]
 thread_local! { static AUTHORIZATION_PREPARE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
+/// Only the synchronous consent page owns these projections. Never attach
+/// them to an upload attempt, which can survive a network wait.
+#[derive(Default)]
+pub(super) struct GroupOfferPage {
+    projections: HashMap<ConversationId, (ChannelSource, ChannelMembershipProjection)>,
+}
+
+impl GroupOfferPage {
+    fn projection(
+        &mut self,
+        source: ChannelSource,
+        load: impl FnOnce() -> Result<ChannelMembershipProjection, LogError>,
+    ) -> Result<&ChannelMembershipProjection, LogError> {
+        let entry = match self.projections.entry(source.channel) {
+            Entry::Vacant(slot) => slot.insert((source, load()?)),
+            Entry::Occupied(slot) => {
+                let current = slot.into_mut();
+                if current.0 != source {
+                    *current = (source, load()?);
+                }
+                current
+            }
+        };
+        Ok(&entry.1)
+    }
+}
 
 #[derive(Default)]
 pub struct GroupAttachmentReceipts {
@@ -227,7 +255,8 @@ impl Node {
                                 manifest,
                                 &peer.public,
                                 Some(offer),
-                                false
+                                false,
+                                None,
                             ),
                             Ok(Some(_))
                         )
@@ -463,6 +492,84 @@ struct AttemptOffer {
 }
 
 type GroupFileDiscoveryInput = ([u8; 32], bool, u64, u64);
+
+/// Synchronous scheduling hints only. Consume the transcript in its original
+/// order even when the header query returns an unordered subset.
+struct GroupFileDiscoveryPage {
+    headers: Vec<EventHeader>,
+    order: Vec<EventId>,
+    recipients: Vec<PublicIdentity>,
+    decisions: std::vec::IntoIter<(EventId, Vec<DecisionSnapshot>)>,
+}
+
+impl GroupFileDiscoveryPage {
+    fn header(&self, id: EventId) -> Option<&EventHeader> {
+        self.headers.iter().find(|header| header.id == id)
+    }
+
+    fn admission(
+        &mut self,
+        node: &Node,
+        manifest: EventId,
+        channel: ConversationId,
+        pending: &[PublicIdentity],
+    ) -> Result<Vec<DecisionSnapshot>, LogError> {
+        if let Some((id, snapshots)) = self.decisions.next()
+            && id == manifest
+            && self.recipients == pending
+        {
+            return Ok(snapshots);
+        }
+        // Different pending recipients or a skipped manifest invalidate the
+        // remaining hints. Do not read ahead into a different group or a job
+        // already owned by the retry queue.
+        self.decisions = Default::default();
+        let limit = FileConsentStore::ADMISSION_BATCH / pending.len();
+        let author = node.identity.public();
+        let manifests = {
+            let jobs = node
+                .group_file_delivery
+                .jobs
+                .lock()
+                .expect("group file jobs lock");
+            self.order
+                .iter()
+                .copied()
+                .skip_while(|id| *id != manifest)
+                .take(limit)
+                .take_while(|&id| {
+                    self.header(id).is_some_and(|header| {
+                        header.kind == EventKind::FileManifest
+                            && header.conversation == channel
+                            && header.author.ed25519_pub() == &author.ed25519_pub
+                            && (id == manifest
+                                || pending
+                                    .iter()
+                                    .all(|peer| !jobs.contains_key(&(id, peer.ed25519_pub))))
+                    })
+                })
+                .collect::<Vec<_>>()
+        };
+        let store = node.file_consent.lock().expect("file consent lock");
+        if manifests.len() < 2 {
+            return store.admission_snapshots(manifest, pending);
+        }
+        let mut decisions = store.admission_page(&manifests, pending)?.into_iter();
+        drop(store);
+        self.recipients.clear();
+        self.recipients.extend_from_slice(pending);
+        let mut next = || decisions.by_ref().take(pending.len()).collect();
+        let first = next();
+        self.decisions = manifests
+            .into_iter()
+            .skip(1)
+            .map(|id| (id, next()))
+            .collect::<Vec<_>>()
+            .into_iter();
+        Ok(first)
+    }
+}
+
 #[derive(Clone, Copy)]
 struct DeferredGroupFileDiscovery {
     input: GroupFileDiscoveryInput,
@@ -515,7 +622,7 @@ impl Node {
         for offered in offers {
             let event = offered?.event;
             let Some(retained) =
-                self.group_file_offer_with_attempt(file, event, &recipient, None, true)?
+                self.group_file_offer_with_attempt(file, event, &recipient, None, true, None)?
             else {
                 continue;
             };
@@ -651,6 +758,17 @@ impl Node {
         manifest: EventId,
         peer: &PublicIdentity,
     ) -> Result<Option<(Event, super::received_log::ReceivedEntry)>, LogError> {
+        self.group_file_offer_on_page(channel, file, manifest, peer, None)
+    }
+
+    pub(super) fn group_file_offer_on_page(
+        &self,
+        channel: ConversationId,
+        file: ConversationId,
+        manifest: EventId,
+        peer: &PublicIdentity,
+        page: Option<&mut GroupOfferPage>,
+    ) -> Result<Option<(Event, super::received_log::ReceivedEntry)>, LogError> {
         if !self
             .channel_checkpoints
             .has_local_channel_checkpoint(channel)?
@@ -664,7 +782,7 @@ impl Node {
             return Ok(None);
         }
         Ok(self
-            .group_file_offer_with_attempt(file, manifest, peer, None, false)?
+            .group_file_offer_with_attempt(file, manifest, peer, None, false, page)?
             .map(|offer| {
                 let offer = Arc::unwrap_or_clone(offer);
                 (offer.event, offer.row)
@@ -678,6 +796,7 @@ impl Node {
         peer: &PublicIdentity,
         attempt: Option<&AttemptOffer>,
         allow_replica: bool,
+        page: Option<&mut GroupOfferPage>,
     ) -> Result<Option<Arc<IntrinsicOffer>>, LogError> {
         if self.delivery_suspended.load(Ordering::Acquire) {
             return Ok(None);
@@ -778,7 +897,7 @@ impl Node {
             // The checkpoint validates the exact signed canonical generation;
             // display membership may still precede an unapplied leave/transfer.
             let log = self.log.lock().expect("log lock");
-            let Some(state) = self
+            let Some((state, source)) = self
                 .channel_checkpoints
                 .visible_local_state(row.conversation, manifest)?
             else {
@@ -787,8 +906,16 @@ impl Node {
             let Some(proof) = proof.filter(|proof| proof.public() == *peer) else {
                 return Ok(None);
             };
-            let projection = self.account_group_projection_with_log(&log, row.conversation)?;
-            if !self.channel_identity_is_current_in(&state, &projection)
+            let fresh;
+            let projection = if let Some(page) = page {
+                page.projection(source, || {
+                    self.account_group_projection_with_log_at(&log, row.conversation, Some(source))
+                })?
+            } else {
+                fresh = self.account_group_projection_with_log(&log, row.conversation)?;
+                &fresh
+            };
+            if !self.channel_identity_is_current_in(&state, projection)
                 || !state.is_accepted_member(&peer.user_id())
                 || !state.members().contains(peer)
                 || (state.owner_account_id().is_some()
@@ -1005,7 +1132,7 @@ impl Node {
         // retired channel cannot strand the prefix. Never retain hints
         // across a full queue, suspension or the next repair turn.
         let candidates = page.rows.chunks(16).flat_map(|batch| {
-            let headers = if batch.len() > 1 {
+            let mut hints = if batch.len() > 1 {
                 let ids = batch.iter().map(|row| row.1).collect::<Vec<_>>();
                 self.log
                     .lock()
@@ -1013,12 +1140,18 @@ impl Node {
                     .repository()
                     .and_then(|repository| repository.headers_by_id(&ids))
                     .ok()
+                    .map(|headers| GroupFileDiscoveryPage {
+                        headers,
+                        order: ids,
+                        recipients: Vec::new(),
+                        decisions: Default::default(),
+                    })
             } else {
                 None
             };
             batch.iter().map(move |&(ordinal, manifest, file)| {
                 let result =
-                    self.queue_group_file_delivery_progress(file, manifest, headers.as_deref());
+                    self.queue_group_file_delivery_progress(file, manifest, hints.as_mut());
                 (ordinal, result)
             })
         });
@@ -1123,12 +1256,10 @@ impl Node {
         &self,
         file: ConversationId,
         manifest: EventId,
-        headers: Option<&[crate::eventlog::repository::EventHeader]>,
+        mut hints: Option<&mut GroupFileDiscoveryPage>,
     ) -> Result<GroupFileQueueProgress, LogError> {
-        let metadata = if let Some(headers) = headers {
-            headers
-                .iter()
-                .find(|h| h.id == manifest)
+        let metadata = if let Some(page) = hints.as_ref() {
+            page.header(manifest)
                 .map(|h| (h.kind, h.author, h.conversation))
         } else {
             let log = self.log.lock().expect("log lock");
@@ -1181,11 +1312,20 @@ impl Node {
             if pending.is_empty() {
                 continue;
             }
-            let snapshots = self
-                .file_consent
-                .lock()
-                .expect("file consent lock")
-                .admission_snapshots(manifest, &pending)?;
+            // A partly queued manifest cannot predict which recipients the
+            // next one needs. A subset would be discarded and read twice.
+            let snapshots = if members.len() <= FileConsentStore::ADMISSION_BATCH
+                && pending.len() <= FileConsentStore::ADMISSION_BATCH / 2
+                && pending.len() == page.iter().filter(|peer| **peer != own).count()
+                && let Some(page) = hints.as_deref_mut()
+            {
+                page.admission(self, manifest, channel, &pending)?
+            } else {
+                self.file_consent
+                    .lock()
+                    .expect("file consent lock")
+                    .admission_snapshots(manifest, &pending)?
+            };
             for (recipient, snapshot) in pending.into_iter().zip(snapshots) {
                 let key = (manifest, recipient.ed25519_pub);
                 {
@@ -1560,6 +1700,7 @@ impl Node {
             &job.recipient,
             attempt,
             allow_replica,
+            None,
         )?
         else {
             return Ok(AuthorizationProbe::Denied);

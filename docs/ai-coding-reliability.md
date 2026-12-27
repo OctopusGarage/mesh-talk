@@ -3085,6 +3085,20 @@ miss between the probe and the claim. Transfer the exact claim while the
 probe is still current or repeat the lookup. Exercise contention and expiry
 before retry in `incremental_receive_reuses_probed_miss_only_under_exact_body_claim`.
 
+Bound total work at the owner that can start the next batch. A connection
+window alone cannot bound replay across members or retries. Reserve an
+entire request window before sending, then revalidate authority on replies.
+On interruption, preserve only acknowledged ranks with the same owner,
+selection, order and relay evidence. Exercise a selection gap, cancellation,
+resume and a subsequent append in
+`sparse_history_publication_reuses_only_acknowledged_selections`. Test
+admission across consecutive windows with `control_history_budget_`.
+
+For a scoped metadata page with a lookahead, check the final row before
+accepting the terminal cursor. Avoid an extra empty read when the same
+owner still holds the scope. Exercise empty, full, continued and expired
+tails in `file_deadlines_check_the_last_header_without_an_empty_tail_read`.
+
 A bounded queue may share a global discovery result within one retry pass.
 Keep independent per-item authorization and observation of later commits.
 Exercise an empty tail across multiple items, a full page followed by more
@@ -3318,6 +3332,27 @@ alone does not prove compilation reuse. When the caller already knows the event
 scope, check exact membership through the existing covering index while retaining
 the surrounding custody and expiry checks. The indexed plan and warmed statement
 regressions cover session-scoped and ordinary post-office reads.
+Count statement executions inside a shared guard. Each completed autocommit
+statement can end a WAL read even when the connection mutex stays locked.
+For a fixed set of latest ranks, keep one bounded seek per kind in the same
+statement. Check missing kinds, independent replica activity and VM steps
+with skewed data as in `channel_rank_queries_bound_execution_and_keep_replica_separate`.
+
+A retry for one failed member should not reopen all successful routes.
+The group control owner keeps bounded, expiring scheduling progress by
+device and by transport path. Validate the original target set, clear
+progress on fresh inputs and retain the normal repair path. Verify with
+`control_retry_targets_` that a healthy socket stays idle across another
+member's failure and becomes eligible again on invalidation. Exercise
+overflow and a failure backoff as long as the hint lifetime. Keep rotation
+independent of completion so that every unfinished group and member gets
+a first position even when the entire budget fits just one turn.
+
+Before testing a withdrawal during export, require an exportable source.
+In `group_attachments_in_both_modes_complete_without_a_post_office` keep
+the outer deadline, count progress after each pull and report stalled
+chunks separately from an export that ended before the callback.
+
 For ordered exact lookups, test a missing key and a continuation with cold
 and skewed statistics. A namespace-only range can scan every unrelated name
 without incrementing SQLite's full-scan counter. Bound VM steps and sorts as
@@ -3637,6 +3672,12 @@ prepares its account lookup context once per decision, lazily on a media miss.
 Keep per-file eligibility, row/author and recall reads fresh and propagate their
 failures. Do not reuse that scheduling context for final publication: the
 attachment commit owner must build fresh context under its existing fences.
+
+When sharing a projection within a page, obtain its source identity in the
+same guarded read as each item's visibility. Match the account, generation,
+channel, source job and revision. Reject a changed source during hydration.
+The [group consent regression](../crates/mesh-talk-core/src/node/group_file_delivery_tests.rs)
+pairs independent decisions, a mismatched file and a stale publication.
 
 For recurring reconciliation, count database entries for a full unchanged
 page as well as hydrated bodies. Bound the lookup by the selected keys, keep

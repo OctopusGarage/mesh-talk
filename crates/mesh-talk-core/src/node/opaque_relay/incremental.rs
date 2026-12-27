@@ -486,13 +486,14 @@ struct UnselectedTarget {
 type FileDispatchRemote = (RemoteBinding, (i64, i64));
 
 // Connection-local page state disappears on cancellation. Keep only the
-// acknowledged contiguous ranks on the exclusive publication owner. This
+// acknowledged ranks on the exclusive publication owner. This
 // cannot answer a custody request or establish a completed publication.
 #[derive(Clone)]
 struct PendingDispatch {
     remote: RemoteBinding,
     floor: (i64, i64),
-    ranks: DispatchedRanks,
+    dense: Option<DispatchedRanks>,
+    sparse: Option<SparseDispatch>,
 }
 
 impl PendingDispatch {
@@ -501,13 +502,23 @@ impl PendingDispatch {
         remote: &RemoteBinding,
         floor: (i64, i64),
         order: crate::eventlog::repository::order::OrderGeneration,
-    ) -> Option<DispatchedRanks> {
+    ) -> Option<Self> {
         (self.remote == *remote
             && self.floor.0 <= floor.0
             && self.floor.1 <= floor.1
-            && self.ranks.job == order.job
-            && (self.ranks.last as u64) < order.count)
-            .then_some(self.ranks)
+            && (self.dense.is_some() || self.sparse.is_some())
+            && self
+                .dense
+                .is_none_or(|prefix| prefix.job == order.job && (prefix.last as u64) < order.count)
+            && self.sparse.as_ref().is_none_or(|sparse| {
+                sparse.job == order.job
+                    && sparse.valid()
+                    && sparse
+                        .runs
+                        .last()
+                        .is_some_and(|&(_, last)| (last as u64) < order.count)
+            }))
+        .then(|| self.clone())
     }
 }
 
@@ -911,6 +922,20 @@ pub(super) enum Mode {
 impl OpaqueMailboxProgress {
     pub(in crate::node) fn acknowledged_new_upload(&self) -> bool {
         matches!(&self.incremental, Mode::Active(state) if state.wrote)
+    }
+
+    /// With negotiation, delta and controls out of the way, the first work
+    /// after yielding is the private file's live history admission check.
+    /// This describes the next step and conveys no permission itself.
+    pub(in crate::node) fn private_file_history_continuation(&self) -> bool {
+        self.intent == MailboxIntent::FileDispatch
+            && self.dispatch_identity.is_some()
+            && self.conversation.is_some()
+            && matches!(&self.incremental, Mode::Active(active)
+                if active.remote_done
+                    && active.controls.as_ref().is_some_and(VecDeque::is_empty)
+                    && active.history_checked
+                    && !active.history_done)
     }
 }
 
@@ -1450,7 +1475,13 @@ impl Node {
             .1 = shape;
     }
 
-    fn record_mailbox_result(&self, p: &mut OpaqueMailboxProgress, inner: EventId, outer: EventId) {
+    fn record_mailbox_result(
+        &self,
+        p: &mut OpaqueMailboxProgress,
+        inner: EventId,
+        outer: EventId,
+        rank: Option<i64>,
+    ) {
         if p.uploaded.len() >= MAX_RESULTS {
             p.uploaded.remove(0);
         }
@@ -1460,22 +1491,37 @@ impl Node {
             let changed = entry.last != Some((inner, outer));
             entry.last = Some((inner, outer));
             let active = state(p);
-            if let (Some(page), Some(remote), Some(floor)) = (
-                active.dense_page,
-                active.remote.as_ref(),
-                active.remote_floor,
-            ) {
-                // The acknowledged front is still queued. Never count the rest
-                // of this page, even if the channel closes on the next request.
-                let remaining = active.history_ids.len() - 1;
-                entry.pending_dispatch = Some(PendingDispatch {
-                    remote: remote.clone(),
-                    floor,
-                    ranks: DispatchedRanks {
+            if let (Some(remote), Some(floor)) = (active.remote.as_ref(), active.remote_floor)
+                && (active.dense_page.is_some() || rank.is_some())
+            {
+                // The first delta qualified any existing pending ranks against
+                // this relay. New acknowledgements require its latest floors.
+                let pending = entry
+                    .pending_dispatch
+                    .get_or_insert_with(|| PendingDispatch {
+                        remote: remote.clone(),
+                        floor,
+                        dense: active.dispatched,
+                        sparse: None,
+                    });
+                pending.floor = floor;
+                if let Some(page) = active.dense_page {
+                    // The acknowledged front is still queued. Never count the rest
+                    // of this page, even if the channel closes on the next request.
+                    let remaining = active.history_ids.len() - 1;
+                    pending.dense = Some(DispatchedRanks {
                         job: page.job,
                         last: page.last - remaining as i64,
-                    },
-                });
+                    });
+                } else if let (Some(rank), Some(sparse)) = (rank, &active.sparse) {
+                    // Seed once from the qualified runs including this rank.
+                    // Mirror subsequent acknowledgements without copying the runs.
+                    if let Some(runs) = pending.sparse.as_mut() {
+                        runs.acknowledge(rank);
+                    } else {
+                        pending.sparse = Some(sparse.clone());
+                    }
+                }
             }
             // Only validated preparation may advance the authority generation;
             // an acknowledgement cannot relabel an old view after revocation.
@@ -3048,39 +3094,8 @@ impl Node {
             // local queue is not evidence that any persisted pending ID arrived.
             state_mut(p).retry = Some(VecDeque::new());
         }
-        let control_deadline = observe.start_preparation(DrainPhase::Control);
-        if let Some((selected, event)) = self.next_incremental_control(p, current, observe)?
-            && self.upload_permitted(p, current)
-        {
-            let known = self.known_upload_wrapper(p.mailbox.id(), event.id);
-            observe.check_preparation(control_deadline)?;
-            if known.is_some() {
-                observe.phase(DrainPhase::ControlHaveSend);
-            }
-            let outer = if let Some(outer) = known
-                && session::request_durable_have_observed(channel, p.mailbox.id(), outer, || {
-                    observe.phase(DrainPhase::ControlHave);
-                })
-                .await?
-            {
-                observe.phase(DrainPhase::ControlRecheck);
-                if !self.upload_permitted(p, current) {
-                    return Err(session::SessionError::UnexpectedMessage);
-                }
-                outer
-            } else {
-                observe.phase(DrainPhase::ControlUpload);
-                self.upload_mailbox_event(channel, p, event, current, false)
-                    .await?
-            };
-            observe.phase(DrainPhase::Control);
-            self.remember_upload_wrapper(p.mailbox.id(), selected.id, outer);
-            self.remember_quiet_consent(p, &selected)?;
-            self.opaque_receive_cache
-                .lock()
-                .expect("opaque cache")
-                .remember_session(p.mailbox.id(), &[outer]);
-        }
+        self.advance_incremental_control(channel, p, current, observe)
+            .await?;
         self.incremental_history_step(channel, p, current).await?;
         let done = state(p).remote_done
             && state(p).retry.as_ref().is_some_and(VecDeque::is_empty)
@@ -3156,6 +3171,11 @@ impl Node {
             return Ok(());
         };
         if !self.upload_permitted(p, current) {
+            // A refused continuation must abort its transfer, never settle a
+            // partial selection or let a second read hide the first failure.
+            if p.private_file_history_continuation() {
+                return Err(session::SessionError::UnexpectedMessage);
+            }
             state_mut(p).history_done = true;
             return Ok(());
         }
@@ -3273,8 +3293,10 @@ impl Node {
                 e.pending_dispatch = None;
             }
             drop(e);
-            if let Some(ranks) = pending {
-                state_mut(p).dispatched = Some(ranks);
+            if let Some(pending) = pending {
+                let active = state_mut(p);
+                active.dispatched = pending.dense;
+                active.sparse = pending.sparse;
             }
             state_mut(p).history_checked = true;
             state_mut(p).history_done = done;
@@ -3392,6 +3414,9 @@ impl Node {
                     active.sparse = None;
                 }
             }
+            if let Some(budget) = &p.control_history {
+                budget.admit(page.ids.len(), |w| &mut w.selected)?;
+            }
             let active = state_mut(p);
             active.dense_page = dense_page.filter(|_| active.sparse.is_none());
             state_mut(p).history_after = page.next_rank;
@@ -3469,7 +3494,7 @@ impl Node {
             {
                 sparse.acknowledge(rank);
             }
-            self.record_mailbox_result(p, inner, outer);
+            self.record_mailbox_result(p, inner, outer, rank);
         } else {
             // A non-exportable row breaks the contiguous dispatch prefix.
             state_mut(p).dense_page = None;
@@ -3510,6 +3535,9 @@ impl Node {
         }
         if probes.len() < 2 {
             return Ok(false);
+        }
+        if let Some(budget) = &p.control_history {
+            budget.admit(probes.len(), |w| &mut w.probes)?;
         }
         for &(_, outer) in &probes {
             self.admit_history_probe(p, outer, current)?;
@@ -3556,6 +3584,9 @@ impl Node {
         use crate::storage::work_summary::{Activity, activity};
         activity(match p.intent {
             MailboxIntent::Duplex => Activity::DuplexProbe,
+            MailboxIntent::HistoryPublication if p.control_history.is_some() => {
+                Activity::ReplayProbe
+            }
             MailboxIntent::HistoryPublication => Activity::PublicationProbe,
             MailboxIntent::FileDispatch => Activity::FileProbe,
         });
@@ -3594,7 +3625,7 @@ impl Node {
     async fn probe_history_wrapper<IO: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool + Sync>(
         &self,
         channel: &mut crate::transport::SecureChannel<IO>,
-        p: &OpaqueMailboxProgress,
+        p: &mut OpaqueMailboxProgress,
         inner: EventId,
         outer: EventId,
         current: &F,
@@ -3618,8 +3649,18 @@ impl Node {
                 None
             }
             WrapperShape::Single => None,
+            WrapperShape::Segmented { tail } if p.control_history.is_some() => {
+                // Probe and repair each part in one pass. A miss must not
+                // restart the pair or charge another reservation on retry.
+                self.dispatch_history_segments(channel, p, inner, [tail, outer], None, current)
+                    .await?;
+                return Ok(true);
+            }
             WrapperShape::Segmented { tail } => Some(tail),
         };
+        if let Some(budget) = &p.control_history {
+            budget.admit(1 + usize::from(tail.is_some()), |w| &mut w.probes)?;
+        }
         for part in tail.into_iter().chain(std::iter::once(outer)) {
             self.admit_history_probe(p, part, current)?;
             let held = session::request_durable_have(channel, mailbox, part).await?;
@@ -3641,6 +3682,81 @@ impl Node {
             .is_some_and(|header| header.encoded_bytes > MAX_INNER_BYTES))
     }
 
+    fn selected_history_event(
+        &self,
+        p: &OpaqueMailboxProgress,
+        id: EventId,
+    ) -> Result<Option<Event>, LogError> {
+        let owner = self.sync_store(&p.recipient);
+        let store = owner.lock().expect("projection");
+        let e = state(p).lease.0.lock().expect("upload entry");
+        match store.history_upload_event(
+            e.view.as_ref().expect("upload view"),
+            id,
+            crate::transport::MAX_PLAINTEXT,
+        ) {
+            Ok(None) => Err(LogError::StaleCursor),
+            Err(LogError::PageBudgetTooSmall { .. }) => Ok(None),
+            result => result,
+        }
+    }
+
+    async fn dispatch_history_segments<
+        IO: AsyncRead + AsyncWrite + Unpin,
+        F: Fn() -> bool + Sync,
+    >(
+        &self,
+        channel: &mut crate::transport::SecureChannel<IO>,
+        p: &mut OpaqueMailboxProgress,
+        inner: EventId,
+        ids: [EventId; 2],
+        prepared: Option<[Event; 2]>,
+        current: &F,
+    ) -> Result<(), session::SessionError> {
+        if let Some(budget) = &p.control_history {
+            budget.admit(ids.len(), |w| &mut w.probes)?;
+        }
+        let mut parts = prepared.map(|pair| pair.map(Some)).unwrap_or_default();
+        for (index, id) in ids.into_iter().enumerate() {
+            if p.control_history.is_some() {
+                self.admit_history_probe(p, id, current)?;
+            } else {
+                self.validate_history_probe(p, current)?;
+            }
+            let held = session::request_durable_have(channel, p.mailbox.id(), id).await?;
+            if held {
+                // The next part's entry check or the final check below
+                // revalidates authority after this response.
+                continue;
+            }
+            if p.control_history.is_some() {
+                self.observe_mailbox_work(reason::HISTORY_CUSTODY_MISS, None);
+            }
+            if parts[index].is_none() {
+                // Cached shape only. Read the selected body on the first
+                // miss and require the exact same tail and head.
+                self.validate_history_probe(p, current)?;
+                let event = self
+                    .selected_history_event(p, inner)?
+                    .ok_or(LogError::StaleCursor)?;
+                let pair = p
+                    .mailbox
+                    .segment_event(&event)
+                    .map_err(|e| session::SessionError::Serialization(e.to_string()))?;
+                if [pair[0].id, pair[1].id] != ids {
+                    return Err(LogError::StaleCursor.into());
+                }
+                parts = pair.map(Some);
+            }
+            self.validate_history_probe(p, current)?;
+            if !mailbox::upload(channel, parts[index].take().expect("selected segment")).await? {
+                return Err(session::SessionError::NoProgress);
+            }
+            state_mut(p).wrote = true;
+        }
+        self.validate_history_probe(p, current)
+    }
+
     async fn upload_history_event<IO: AsyncRead + AsyncWrite + Unpin, F: Fn() -> bool + Sync>(
         &self,
         channel: &mut crate::transport::SecureChannel<IO>,
@@ -3648,20 +3764,8 @@ impl Node {
         id: EventId,
         current: &F,
     ) -> Result<Option<EventId>, session::SessionError> {
-        let event = {
-            let owner = self.sync_store(&p.recipient);
-            let store = owner.lock().expect("projection");
-            let e = state(p).lease.0.lock().expect("upload entry");
-            match store.history_upload_event(
-                e.view.as_ref().expect("upload view"),
-                id,
-                crate::transport::MAX_PLAINTEXT,
-            ) {
-                Ok(Some(event)) => event,
-                Ok(None) => return Err(LogError::StaleCursor.into()),
-                Err(LogError::PageBudgetTooSmall { .. }) => return Ok(None),
-                Err(error) => return Err(error.into()),
-            }
+        let Some(event) = self.selected_history_event(p, id)? else {
+            return Ok(None);
         };
         if crate::eventlog::sync::encoded_event_size(&event) > MAX_INNER_BYTES {
             let parts = p
@@ -3670,27 +3774,8 @@ impl Node {
                 .map_err(|e| session::SessionError::Serialization(e.to_string()))?;
             let tail = parts[0].id;
             let head = parts[1].id;
-            for part in parts {
-                self.validate_mailbox_history(p)?;
-                if !self.upload_permitted(p, current) {
-                    return Err(session::SessionError::UnexpectedMessage);
-                }
-                let held = session::request_durable_have(channel, p.mailbox.id(), part.id).await?;
-                if !held {
-                    self.validate_mailbox_history(p)?;
-                    if !self.upload_permitted(p, current) {
-                        return Err(session::SessionError::UnexpectedMessage);
-                    }
-                    if !mailbox::upload(channel, part).await? {
-                        return Err(session::SessionError::NoProgress);
-                    }
-                    state_mut(p).wrote = true;
-                }
-            }
-            self.validate_mailbox_history(p)?;
-            if !self.upload_permitted(p, current) {
-                return Err(session::SessionError::UnexpectedMessage);
-            }
+            self.dispatch_history_segments(channel, p, id, [tail, head], Some(parts), current)
+                .await?;
             self.remember_wrapper_shape(p.mailbox.id(), id, head, WrapperShape::Segmented { tail });
             return Ok(Some(head));
         }
@@ -3718,15 +3803,17 @@ mod upload_admission_tests {
             source_revision: 7,
             count: 40,
         };
-        let pending = PendingDispatch {
+        let mut pending = PendingDispatch {
             remote: remote.clone(),
             floor: (15, 10),
-            ranks: DispatchedRanks {
+            dense: Some(DispatchedRanks {
                 job: order.job,
                 last: 18,
-            },
+            }),
+            sparse: None,
         };
-        assert_eq!(pending.resume(&remote, (16, 11), order).unwrap().last, 18);
+        let resumed = pending.resume(&remote, (16, 11), order).unwrap();
+        assert_eq!(resumed.dense.unwrap().last, 18);
         assert!(pending.resume(&remote, (14, 11), order).is_none());
         assert!(pending.resume(&remote, (16, 9), order).is_none());
         order.count = 18;
@@ -3734,8 +3821,30 @@ mod upload_admission_tests {
         order.count = 40;
         order.job = [6; 16];
         assert!(pending.resume(&remote, (16, 11), order).is_none());
-        order.job = pending.ranks.job;
+        order.job = pending.dense.unwrap().job;
         remote.store_uuid = [7; 16];
+        assert!(pending.resume(&remote, (16, 11), order).is_none());
+
+        remote = pending.remote.clone();
+        pending.sparse = Some(SparseDispatch {
+            job: order.job,
+            runs: vec![(20, 22), (24, 32)],
+        });
+        let resumed = pending.resume(&remote, (15, 10), order).unwrap();
+        assert_eq!(resumed.dense.unwrap().last, 18);
+        let runs = resumed.sparse.unwrap();
+        assert!(runs.contains(22) && !runs.contains(23) && runs.contains(24));
+        order.count = 32;
+        assert!(pending.resume(&remote, (16, 11), order).is_none());
+        order.count = 40;
+        pending.dense = None;
+        assert!(pending.resume(&remote, (16, 11), order).is_some());
+        assert!(pending.resume(&remote, (14, 11), order).is_none());
+        assert!(pending.resume(&remote, (16, 9), order).is_none());
+        remote.first_seen = Some(5);
+        assert!(pending.resume(&remote, (16, 11), order).is_none());
+        remote = pending.remote.clone();
+        order.job = [6; 16];
         assert!(pending.resume(&remote, (16, 11), order).is_none());
     }
 

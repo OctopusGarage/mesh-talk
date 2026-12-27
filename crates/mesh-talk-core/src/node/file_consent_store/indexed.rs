@@ -283,7 +283,7 @@ pub(in crate::node) struct ReceivedDecision {
     pub decision: Decision,
 }
 
-type DecisionSnapshot = Result<Option<(EventId, Decision)>, LogError>;
+pub(in crate::node) type DecisionSnapshot = Result<Option<(EventId, Decision)>, LogError>;
 
 impl IndexedFileConsentStore {
     fn decode_control(
@@ -824,38 +824,52 @@ impl IndexedFileConsentStore {
 
     pub(in crate::node) const ADMISSION_BATCH: usize = 16;
 
-    /// One manifest, at most 32 KiB of signed bodies. Preserve input order and
-    /// per-recipient errors so a bad later row cannot starve an earlier job.
     #[track_caller]
     pub(in crate::node) fn admission_snapshots(
         &self,
         id: EventId,
         recipients: &[PublicIdentity],
     ) -> Result<Vec<DecisionSnapshot>, LogError> {
-        if recipients.len() > Self::ADMISSION_BATCH {
+        self.admission_page(&[id], recipients)
+    }
+
+    /// Read at most 32 KiB of signed bodies in manifest order, then recipient
+    /// order. Keep errors at their original positions so a bad later row cannot
+    /// starve an earlier job. Verify only after releasing the database guard.
+    #[track_caller]
+    pub(in crate::node) fn admission_page(
+        &self,
+        manifests: &[EventId],
+        recipients: &[PublicIdentity],
+    ) -> Result<Vec<DecisionSnapshot>, LogError> {
+        let count = manifests.len().saturating_mul(recipients.len());
+        if count > Self::ADMISSION_BATCH {
             return Err(invalid("oversized file consent admission batch"));
         }
-        if recipients.is_empty() {
+        if count == 0 {
             return Ok(Vec::new());
         }
         #[cfg(test)]
         {
             self.admission_batches.set(self.admission_batches.get() + 1);
             self.decision_snapshot_reads
-                .set(self.decision_snapshot_reads.get() + recipients.len());
+                .set(self.decision_snapshot_reads.get() + count);
         }
         self.source.check_barrier()?;
         let bodies = self.source.profile().database().read(|c| {
             let account = self.check_on(c)?.namespace();
-            Ok(recipients
-                .iter()
-                .map(|peer| self.received_body_on(c, &account, id, &peer.ed25519_pub))
-                .collect::<Vec<_>>())
+            let mut bodies = Vec::with_capacity(count);
+            for &id in manifests {
+                for peer in recipients {
+                    let body = self.received_body_on(c, &account, id, &peer.ed25519_pub);
+                    bodies.push((id, peer, body));
+                }
+            }
+            Ok(bodies)
         })?;
         Ok(bodies
             .into_iter()
-            .zip(recipients)
-            .map(|(body, peer)| self.decode_snapshot(body?, id, peer))
+            .map(|(id, peer, body)| self.decode_snapshot(body?, id, peer))
             .collect())
     }
 
@@ -2284,6 +2298,54 @@ mod tests {
                 .eq(expected[16..].iter().cloned())
         );
         assert!(end.is_none());
+    }
+
+    #[test]
+    fn admission_page_bounds_pairs_and_isolates_errors_in_manifest_order() {
+        use crate::storage::database::observations::READ_GUARDS;
+
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("controls");
+        let mut store = IndexedFileConsentStore::open(&path, "pw").unwrap();
+        let first = DeviceIdentity::generate();
+        let second = DeviceIdentity::generate();
+        let peers = [first.public(), second.public()];
+        let manifests = [2, 1, 3, 4, 5, 6, 7, 8, 9].map(|n| EventId::new([n; 32]));
+        let mut save = |recipient: &DeviceIdentity, number| {
+            let decision = payload(recipient, number);
+            let event = decision.event(recipient, 1).unwrap();
+            let id = event.id;
+            assert!(store.receive_control(event).unwrap());
+            Some((id, decision))
+        };
+        let expected = [None, save(&second, 2), save(&first, 1), save(&second, 1)];
+
+        let before = READ_GUARDS.get();
+        assert!(store.admission_page(&manifests, &peers).is_err());
+        assert_eq!(READ_GUARDS.get(), before);
+        let page = store.admission_page(&manifests[..8], &peers).unwrap();
+        assert_eq!(READ_GUARDS.get() - before, 1);
+        assert_eq!(store.admission_batches.get(), 1);
+        assert_eq!(store.decision_snapshot_reads.get(), 16);
+        assert_eq!(page.len(), 16);
+        assert!(page[4..].iter().all(|row| matches!(row, Ok(None))));
+        assert!(page.into_iter().take(4).map(Result::unwrap).eq(expected));
+
+        let mut changed = peers.clone();
+        changed[1].x25519_pub[0] ^= 1;
+        let page = store.admission_page(&manifests[..2], &changed).unwrap();
+        assert!(matches!(page[0], Ok(None)));
+        assert!(page[1].is_err());
+        assert!(matches!(page[2], Ok(Some(_))));
+        assert!(page[3].is_err());
+
+        // An empty product needs no source. Every nonempty page must reopen it.
+        std::fs::remove_file(&path).unwrap();
+        let before = READ_GUARDS.get();
+        assert!(store.admission_page(&[], &peers).unwrap().is_empty());
+        assert!(store.admission_page(&manifests, &[]).unwrap().is_empty());
+        assert!(store.admission_page(&manifests[..2], &peers).is_err());
+        assert_eq!(READ_GUARDS.get(), before);
     }
 
     #[test]

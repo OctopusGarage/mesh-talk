@@ -72,6 +72,8 @@ fn binding_digest(manifest: &AnyManifest) -> Result<[u8; 32], LogError> {
         .ok_or_else(|| invalid("invalid file transfer binding"))
 }
 
+pub(in crate::node) const CONSENT_OFFER_PAGE: usize = 8;
+
 fn page_limit(rows: usize, bytes: usize, charge: usize) -> Result<i64, LogError> {
     if rows == 0 || rows > 128 || bytes == 0 || bytes > MAX_BODY {
         return Err(LogError::InvalidPageBudget);
@@ -341,45 +343,75 @@ impl IndexedFileBook {
         bytes: usize,
     ) -> Result<Vec<FileOffer>, LogError> {
         let limit = page_limit(rows, bytes, 144)?;
+        self.scan_offers(file, author, after.unwrap_or(0), limit, false)
+    }
+
+    /// Only consent discovery wraps. A short complete author page can answer
+    /// both the empty suffix and the first page under one owner/version check.
+    pub(in crate::node) fn wrapping_author_offers_page(
+        &self,
+        author: crate::eventlog::Author,
+        after: i64,
+    ) -> Result<Vec<FileOffer>, LogError> {
+        self.scan_offers(None, Some(author), after, CONSENT_OFFER_PAGE as i64, true)
+    }
+
+    fn scan_offers(
+        &self,
+        file: Option<ConversationId>,
+        author: Option<crate::eventlog::Author>,
+        after: i64,
+        limit: i64,
+        wrap: bool,
+    ) -> Result<Vec<FileOffer>, LogError> {
         self.profile.database().read(|c| {
             self.check(c)?;
-            let source = if file.is_none() && author.is_some() && limit == 8 && c.is_autocommit() {
+            let source = if file.is_none() && author.is_some() && limit == CONSENT_OFFER_PAGE as i64 && c.is_autocommit() {
                 author.zip(crate::storage::database::EncryptedDatabase::main_data_version_on(c)?)
                     .map(|(author, version)| (author, self.profile.database().source_epoch(), version))
             } else {
                 None
             };
-            if let Some((author, epoch, version)) = source
-                && let Some(page) = self.consent_offers.lock().expect("consent offer cache").iter()
-                    .find(|page| page.author == author && page.epoch == epoch && page.version == version)
-                && (page.offers.len() < 8 || after.unwrap_or(0) == 0)
-            {
-                return Ok(page.offers.iter().filter(|offer| offer.ordinal > after.unwrap_or(0)).copied().collect());
+            let read = |after: i64| -> Result<Vec<FileOffer>, LogError> {
+                if let Some((author, epoch, version)) = source
+                    && let Some(page) = self.consent_offers.lock().expect("consent offer cache").iter()
+                        .find(|page| page.author == author && page.epoch == epoch && page.version == version)
+                    && (page.offers.len() < CONSENT_OFFER_PAGE || after == 0)
+                {
+                    return Ok(page.offers.iter().filter(|offer| offer.ordinal > after).copied().collect());
+                }
+                #[cfg(test)]
+                OFFER_PAGE_QUERIES.with(|count| count.set(count.get() + 1));
+                // Distinct statements preserve key seeks on each compound index.
+                let selector = match (file,author) { (Some(_),Some(_)) => " AND file=?4 AND author=?5", (Some(_),None) => " AND file=?4", (None,Some(_)) => " AND author=?5", (None,None) => "" };
+                let mut statement = c.prepare_cached(&format!("SELECT ordinal,event,file,parent,author FROM file_book_offers WHERE account=?1 AND ordinal>?2{selector} ORDER BY ordinal LIMIT ?3"))?;
+                statement.raw_bind_parameter(1,self.account.as_slice())?;
+                statement.raw_bind_parameter(2,after)?;
+                statement.raw_bind_parameter(3,limit)?;
+                if let Some(file)=file { statement.raw_bind_parameter(4,file.as_bytes().as_slice())?; }
+                if let Some(author)=author { statement.raw_bind_parameter(5,author.ed25519_pub().as_slice())?; }
+                let mut rows = statement.raw_query();
+                let mut result = Vec::new();
+                while let Some(row)=rows.next()? { result.push(FileOffer { ordinal:row.get(0)?,event:EventId::new(blob(row,1)?),file:ConversationId::new(blob(row,2)?),parent:ConversationId::new(blob(row,3)?),author:crate::eventlog::Author::from_ed25519(blob(row,4)?) }); }
+                if let Some((author, epoch, version)) = source
+                    && after == 0
+                {
+                    let mut pages = self.consent_offers.lock().expect("consent offer cache");
+                    pages.retain(|page| page.author != author && page.epoch == epoch && page.version == version);
+                    if pages.len() == 16 { pages.pop_front(); }
+                    pages.push_back(AuthorOffers { author, epoch, version, offers: result.clone() });
+                }
+                Ok(result)
+            };
+            let result = read(after)?;
+            if wrap && result.is_empty() && after != 0 {
+                read(0)
+            } else {
+                Ok(result)
             }
-            #[cfg(test)]
-            OFFER_PAGE_QUERIES.with(|count| count.set(count.get() + 1));
-            // Distinct statements preserve key seeks on each compound index.
-            let selector = match (file,author) { (Some(_),Some(_)) => " AND file=?4 AND author=?5", (Some(_),None) => " AND file=?4", (None,Some(_)) => " AND author=?5", (None,None) => "" };
-            let mut statement = c.prepare_cached(&format!("SELECT ordinal,event,file,parent,author FROM file_book_offers WHERE account=?1 AND ordinal>?2{selector} ORDER BY ordinal LIMIT ?3"))?;
-            statement.raw_bind_parameter(1,self.account.as_slice())?;
-            statement.raw_bind_parameter(2,after.unwrap_or(0))?;
-            statement.raw_bind_parameter(3,limit)?;
-            if let Some(file)=file { statement.raw_bind_parameter(4,file.as_bytes().as_slice())?; }
-            if let Some(author)=author { statement.raw_bind_parameter(5,author.ed25519_pub().as_slice())?; }
-            let mut rows = statement.raw_query();
-            let mut result = Vec::new();
-            while let Some(row)=rows.next()? { result.push(FileOffer { ordinal:row.get(0)?,event:EventId::new(blob(row,1)?),file:ConversationId::new(blob(row,2)?),parent:ConversationId::new(blob(row,3)?),author:crate::eventlog::Author::from_ed25519(blob(row,4)?) }); }
-            if let Some((author, epoch, version)) = source
-                && after.unwrap_or(0) == 0
-            {
-                let mut pages = self.consent_offers.lock().expect("consent offer cache");
-                pages.retain(|page| page.author != author && page.epoch == epoch && page.version == version);
-                if pages.len() == 16 { pages.pop_front(); }
-                pages.push_back(AuthorOffers { author, epoch, version, offers: result.clone() });
-            }
-            Ok(result)
         })
     }
+
     /// None means migration is complete; Some(None) starts the first bounded turn.
     pub(crate) fn import_position(&self) -> Result<Option<Option<i64>>, LogError> {
         self.profile.database().read(|c| {
@@ -1679,9 +1711,32 @@ mod tests {
             2,
             "repeated unchanged author offer scan"
         );
-        for n in 2..=10 {
+        let wrap = |after| {
+            let guards = crate::storage::database::observations::READ_GUARDS.get();
+            let rows = f.book.wrapping_author_offers_page(author, after).unwrap();
+            assert_eq!(
+                crate::storage::database::observations::READ_GUARDS.get() - guards,
+                1
+            );
+            rows
+        };
+        assert_eq!(wrap(one[0].ordinal), one);
+        assert_eq!(
+            OFFER_PAGE_QUERIES.get(),
+            2,
+            "warm wrap needs no offer SELECT"
+        );
+        for n in 2..=8 {
             add(n);
         }
+        let full = page(None);
+        assert_eq!(full.len(), 8);
+        assert_eq!(wrap(full[7].ordinal), full);
+        add(9);
+        add(10);
+        let tail = wrap(full[7].ordinal);
+        assert_eq!(tail.len(), 2);
+        assert_eq!(wrap(tail[1].ordinal), full);
         let first = page(None);
         assert_eq!(first.len(), 8);
         let before = OFFER_PAGE_QUERIES.get();
@@ -1702,6 +1757,7 @@ mod tests {
                 Ok(())
             })
             .unwrap();
+        assert!(wrap(tail[1].ordinal).is_empty());
         assert!(page(None).is_empty());
     }
     #[test]
@@ -2234,6 +2290,45 @@ mod tests {
     }
 
     #[test]
+    fn download_pages_reuse_prepared_queries_with_fresh_ticket_bounds() {
+        use super::super::work::{CLAIM_FILES_SQL, PAGE_TICKETS_SQL, SCAN_FILES_SQL};
+        use rusqlite::StatementStatus;
+        let f = Fixture::new();
+        let db = f.book.profile.database();
+        for n in 1..=2 {
+            let (row, event, _) = f.fixture(n);
+            db.transaction(|c| Fixture::install(c, &row, &event))
+                .unwrap();
+        }
+        db.read(|c| {
+            c.flush_prepared_statement_cache();
+            Ok(())
+        })
+        .unwrap();
+        for generation in 1..=4 {
+            let (end, jobs) = f.book.begin_download_turn(generation).unwrap();
+            assert_eq!(jobs.len(), 2);
+            let (all, _) = f.book.download_ticket_page(0, end).unwrap();
+            assert_eq!(all.len(), 2);
+            assert!(f.book.download_ticket_page(end, end).unwrap().0.is_empty());
+        }
+        db.read(|c| {
+            for (sql, runs) in [
+                (SCAN_FILES_SQL, 4),
+                (CLAIM_FILES_SQL, 4),
+                (PAGE_TICKETS_SQL, 8),
+            ] {
+                let query = c.prepare_cached(sql)?;
+                assert_eq!(query.get_status(StatementStatus::Run), runs, "{sql}");
+                assert_eq!(query.get_status(StatementStatus::RePrepare), 0, "{sql}");
+                assert_eq!(query.get_status(StatementStatus::FullscanStep), 0, "{sql}");
+            }
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
     fn download_turn_checks_one_owner_and_keeps_the_pre_rotation_frontier() {
         let f = Fixture::new();
         let db = f.book.profile.database();
@@ -2316,7 +2411,9 @@ mod tests {
                 .transaction(|c| Fixture::install(c, &row, &event))
                 .unwrap();
         }
-        for _ in 0..8 {
+        let full = f.book.claim_downloads().unwrap();
+        assert_eq!(full.len(), 8);
+        for _ in 1..8 {
             assert_eq!(f.book.claim_downloads().unwrap().len(), 8);
         }
         let (row, event, _) = f.fixture(9);
@@ -2329,6 +2426,11 @@ mod tests {
         let changes = database.read(|c| Ok(c.total_changes())).unwrap();
         let commits = database.successful_write_commits();
         let first = f.book.claim_downloads().unwrap();
+        assert_eq!(
+            first.capacity(),
+            full.capacity(),
+            "lookahead must not expand a full download page"
+        );
         assert_eq!(
             first.iter().map(|work| work.file).collect::<Vec<_>>(),
             (1..=8)
@@ -2497,6 +2599,11 @@ mod tests {
             db.read(|c| Ok(c.total_changes())).unwrap() - first_page,
             2 + 2
         );
+        let state = f.book.download_schedule().unwrap();
+        assert!(
+            state.pending && !state.preparing,
+            "queued work alone must back off"
+        );
         let first = f.book.claim_downloads().unwrap();
         assert_eq!(first.len(), 8);
         let Fixture {
@@ -2519,7 +2626,7 @@ mod tests {
             }
         }
         assert_eq!(seen.len(), 130);
-        assert!(!book.download_work_pending().unwrap());
+        assert!(!book.download_schedule().unwrap().pending);
         assert_eq!(
             records.body_reads(),
             0,
@@ -3217,7 +3324,7 @@ mod tests {
         let f = Fixture::new();
         let mut log = PersistentEventLog::open_profile(f.book.profile.clone(), "pw").unwrap();
         f.book.discover_downloads(0).unwrap();
-        assert!(!f.book.download_work_pending().unwrap());
+        assert!(!f.book.download_schedule().unwrap().pending);
         let sender = DeviceIdentity::generate();
         let conversation = ConversationId::new([23; 32]);
         for sequence in 1..=129 {
@@ -3234,7 +3341,7 @@ mod tests {
             .unwrap();
         }
         assert!(
-            f.book.download_work_pending().unwrap(),
+            f.book.download_schedule().unwrap().pending,
             "an undiscovered header prefix must keep the worker at its work cadence"
         );
         let own = Author::from_ed25519(f.device.public().ed25519_pub);
@@ -3244,7 +3351,8 @@ mod tests {
             .committed_headers_page(None, 128)
             .unwrap();
         f.book.discover_receives(None, &first, own).unwrap();
-        assert!(f.book.download_work_pending().unwrap());
+        let state = f.book.download_schedule().unwrap();
+        assert!(state.pending && state.preparing);
         let after = f.book.receive_after().unwrap();
         let last = log
             .repository()
@@ -3253,7 +3361,7 @@ mod tests {
             .unwrap();
         f.book.discover_receives(after, &last, own).unwrap();
         assert!(
-            !f.book.download_work_pending().unwrap(),
+            !f.book.download_schedule().unwrap().pending,
             "a caught-up empty scheduler must return to the idle backoff"
         );
         assert_eq!(log.repository().unwrap().body_read_counts(), (0, 0));

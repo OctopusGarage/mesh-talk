@@ -587,12 +587,26 @@ async fn group_attachments_in_both_modes_complete_without_a_post_office() {
                     .is_none()
             );
 
-            let download_deadline = tokio::time::Instant::now() + Duration::from_secs(12);
-            while tokio::time::Instant::now() < download_deadline {
+            // The outer deadline bounds both modes. Do not enter the export
+            // race with a partial file, or a download stall looks like a
+            // missing withdrawal callback. Only new chunks renew this wait.
+            let mut done = live.done;
+            let mut last_progress = tokio::time::Instant::now();
+            loop {
                 f.b.pull_pending_files_direct().await;
                 if f.b.file_ready_to_save(file).unwrap() {
                     break;
                 }
+                let progress = f.b.file_progress(file).unwrap().unwrap();
+                if progress.done > done {
+                    done = progress.done;
+                    last_progress = tokio::time::Instant::now();
+                }
+                assert!(
+                    last_progress.elapsed() < Duration::from_secs(12),
+                    "LAN download stalled before export for plain={plain} at {done}/{} chunks",
+                    progress.total
+                );
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
             let denied = input.with_extension("denied");
@@ -620,7 +634,10 @@ async fn group_attachments_in_both_modes_complete_without_a_post_office() {
                 },
                 |publish| publish(),
             );
-            assert!(consent_withdrawn);
+            assert!(
+                consent_withdrawn,
+                "export returned before withdrawal for plain={plain} with {rejected:?}"
+            );
             assert!(matches!(rejected, Err(super::NodeError::Authorization(_))));
             assert!(!denied.exists());
             f.b.decide_attachment(file, true).unwrap();
@@ -988,6 +1005,63 @@ async fn expired_group_file_cannot_export_chunks_after_prior_recipient_approval(
     })
     .await
     .expect("expired group work must terminate within its bounded retry turn");
+}
+
+#[tokio::test]
+async fn consent_page_shares_only_the_current_group_projection() {
+    let mut f = GroupRelayFixture::new().await;
+    let (first, accepted, _) = f.offer().await;
+    let (second, declined, _) = f
+        .enqueue_offer_with_size(None, crate::file::CHUNK_SIZE + 17)
+        .await;
+    f.federate().await;
+    f.b.drain_from_post_office().await;
+    settle_group_files(&f.b, f.group).await;
+    assert_eq!(f.offers.try_recv().unwrap().event_id, second);
+    assert_ne!(first, second);
+    assert_ne!(accepted, declined);
+    f.b.decide_attachment(accepted, true).unwrap();
+    f.b.decide_attachment(declined, false).unwrap();
+
+    let sender = f.a.identity.public();
+    let offers = [(accepted, first), (declined, second)];
+    let single = |offer| {
+        f.b.file_consent_controls(&sender, &[offer], true)
+            .unwrap()
+            .pop()
+            .expect("each decision produces its own signed control")
+    };
+    let expected = offers.map(single);
+    assert_ne!(expected[0], expected[1]);
+    for _ in 0..2 {
+        let before = f.b.channel_checkpoints.projection_hydrations();
+        let controls = f.b.file_consent_controls(&sender, &offers, true).unwrap();
+        assert_eq!(controls, expected);
+        assert_eq!(
+            f.b.channel_checkpoints.projection_hydrations() - before,
+            1,
+            "hydrate once per page, including on the next publication"
+        );
+    }
+
+    let mismatched = [(accepted, first), (accepted, second)];
+    assert_eq!(
+        f.b.file_consent_controls(&sender, &mismatched, true)
+            .unwrap(),
+        &expected[..1],
+        "a shared group cannot authorize a different file for the second manifest"
+    );
+
+    // Model a publication changing between the visibility and projection reads.
+    let checkpoints = &f.b.channel_checkpoints;
+    let mut stale = checkpoints.source_binding(f.group).unwrap().unwrap();
+    stale.revision += 1;
+    let before = checkpoints.projection_hydrations();
+    assert!(matches!(
+        checkpoints.published_projection_at(f.group, Some(stale)),
+        Err(crate::eventlog::LogError::StaleCursor)
+    ));
+    assert_eq!(checkpoints.projection_hydrations(), before);
 }
 
 #[tokio::test]

@@ -3610,8 +3610,8 @@ fn channel_hot_source_queries_reuse_prepared_vms_and_read_fresh_state() {
         (4, 0),
         "only independently supplied sources need a second binding lookup"
     );
-    // Ten indexed lookups per stamp, reusing the same VM across all four calls.
-    assert_eq!(runs[7], (40, 0));
+    // One statement per stamp, still one covering seek per control kind.
+    assert_eq!(runs[7], (4, 0));
     assert_eq!(runs[8], (8, 0), "four local hits and four missing states");
     // Report all owners together: uncached Connection::query_row leaves each
     // observer with a newly compiled, never-run VM (zero), rather than >=4.

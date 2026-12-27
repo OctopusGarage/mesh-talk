@@ -62,6 +62,26 @@ any earlier retry for other groups. When the metadata receiver lags, a
 page overflows or the observed route also changes, admit a broad replay.
 A narrow pass cannot acknowledge deferred roster work.
 
+On ordinary retries of an unfinished group, skip only completed legs of
+the same replay. Match the whole ordered device list by both public keys.
+A completed direct turn without rejections suppresses only that direct peer.
+Successful publication suppresses only that recipient’s relay round.
+Renew neither hint on retry. Drop both on a fresh group selection, broad
+invalidation, changed list, completion or after 60 seconds. Reclaim expired
+entries on the next sweep. Retain at most 32 groups of at most 32 devices
+each, with two bitsets per group. Overflow falls back to ordinary dispatch
+under the same worker allowance.
+
+Keep the rotation order independent of these hints. Start the next broad
+or pending sweep after the first unfinished group that attempted relay work,
+then wrap once within the captured upper bound. Advance only that group's
+numeric recipient offset. Advancing all groups together can repeatedly
+skip the same member when an earlier group consumes the entire window.
+Keep one offset per pending group until it leaves the pending set. It can
+only change the order of the current list. Neither a delivery ACK
+nor authority comes from these hints. Explicit confirmation and account
+fanout are independent. Exercise `control_retry_targets_`.
+
 For a roster-only change, compare ordinary device routes by both public keys.
 Match additions, changes, removals and renewed leases against the current
 control recipients, including invitees and retained departure targets.

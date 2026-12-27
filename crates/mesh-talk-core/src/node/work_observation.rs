@@ -6,6 +6,7 @@ use super::session::raw_file::NativePullFailure;
 use crate::eventlog::LogError;
 use crate::eventlog::repository::order::{CausalOrder, OrderWorkCursor};
 use crate::eventlog::{ConversationId, EventId};
+use crate::storage::work_summary::{Activity, activity};
 use std::collections::{HashSet, VecDeque};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -292,7 +293,13 @@ pub(in crate::node) mod reason {
     pub const VIEW_CHANGED_RECEIPTS: usize = 105;
     pub const VIEW_CHANGED_MEMBERS: usize = 106;
     pub const FANOUT_ACCOUNT_COMPLETE: usize = 107;
+    pub const FANOUT_ACCOUNT_MORE: usize = 108;
+    pub const FANOUT_ACCOUNT_LIMITED: usize = 109;
+    pub const FANOUT_ACCOUNT_DEFERRED: usize = 110;
     pub const FANOUT_REPLAY_COMPLETE: usize = 111;
+    pub const FANOUT_REPLAY_MORE: usize = 112;
+    pub const FANOUT_REPLAY_LIMITED: usize = 113;
+    pub const FANOUT_REPLAY_DEFERRED: usize = 114;
     pub const REPLAY_METADATA_INPUT: usize = 115;
     pub const REPLAY_NETWORK_INPUT: usize = 116;
     pub const REPLAY_ROSTER_INPUT: usize = 117;
@@ -427,7 +434,12 @@ impl Node {
         class: usize,
         outer: Option<(ConversationId, EventId)>,
     ) {
-        use crate::storage::work_summary::{Activity, activity};
+        Self::record_host_activity(class, activity);
+        self.record_work_trace(class, outer);
+    }
+
+    // The ordinary desktop summary receives only a fixed activity category.
+    fn record_host_activity(class: usize, activity: impl FnOnce(Activity)) {
         match class {
             reason::QUERY_VIEW_NEW => activity(Activity::ViewNew),
             reason::QUERY_VIEW_ABSENT => activity(Activity::ViewAbsent),
@@ -436,6 +448,15 @@ impl Node {
             reason::QUERY_VIEW_INVALID => activity(Activity::ViewInvalid),
             reason::QUERY_VIEW_REUSED => activity(Activity::ViewReused),
             reason::QUERY_VIEW_RETAINED => activity(Activity::ViewRetained),
+            reason::CONSENT_HIT => activity(Activity::ConsentHit),
+            reason::CONSENT_MAIN_CHANGED => activity(Activity::ConsentMainChanged),
+            reason::CONSENT_POLICY_CHANGED => activity(Activity::ConsentPolicyChanged),
+            reason::CONSENT_REMOTE_CHANGED => activity(Activity::ConsentRemoteChanged),
+            reason::CONSENT_FLOOR_CHANGED => activity(Activity::ConsentFloorChanged),
+            reason::CONSENT_EXPIRED => activity(Activity::ConsentExpired),
+            reason::CONSENT_ABSENT => activity(Activity::ConsentAbsent),
+            reason::CONSENT_LEARNED => activity(Activity::ConsentLearned),
+            reason::CONSENT_PREPARE_MOVED => activity(Activity::ConsentPrepareMoved),
             reason::RECEIVE_DRAIN_START => activity(Activity::Drain),
             reason::RECEIVE_DRAIN_YIELDED => activity(Activity::Yielded),
             reason::RECEIVE_DRAIN_SUCCESS => activity(Activity::Success),
@@ -465,6 +486,19 @@ impl Node {
             reason::VIEW_SKIP => activity(Activity::HistorySkipped),
             reason::HISTORY_AUTHORITY_CHECK => activity(Activity::Authority),
             reason::HISTORY_CUSTODY_MISS => activity(Activity::Miss),
+            reason::REPLAY_METADATA_INPUT => activity(Activity::ReplayMetadata),
+            reason::REPLAY_NETWORK_INPUT => activity(Activity::ReplayNetwork),
+            reason::REPLAY_ROSTER_INPUT => activity(Activity::ReplayRoster),
+            reason::REPLAY_AVAILABILITY_INPUT => activity(Activity::ReplayAvailability),
+            reason::REPLAY_MAINTENANCE_INPUT => activity(Activity::ReplayMaintenance),
+            reason::FANOUT_ACCOUNT_COMPLETE => activity(Activity::AccountFanoutComplete),
+            reason::FANOUT_ACCOUNT_MORE => activity(Activity::AccountFanoutMore),
+            reason::FANOUT_ACCOUNT_LIMITED => activity(Activity::AccountFanoutLimited),
+            reason::FANOUT_ACCOUNT_DEFERRED => activity(Activity::AccountFanoutDeferred),
+            reason::FANOUT_REPLAY_COMPLETE => activity(Activity::ReplayComplete),
+            reason::FANOUT_REPLAY_MORE => activity(Activity::ReplayMore),
+            reason::FANOUT_REPLAY_LIMITED => activity(Activity::ReplayLimited),
+            reason::FANOUT_REPLAY_DEFERRED => activity(Activity::ReplayDeferred),
             reason::GET_RETRY => activity(Activity::Retry),
             reason::ADMISSION_POLICY => activity(Activity::Rejected),
             // Zero-apply turns are classified once where the full report is available.
@@ -473,11 +507,9 @@ impl Node {
             reason::CHANNEL_SYNC_TIMEOUT => activity(Activity::GroupAttemptTimeout),
             _ => {}
         }
-        self.record_work_trace(class, outer);
     }
 
     pub(super) fn observe_group_dial_failure(&self, remote_timeout: bool) {
-        use crate::storage::work_summary::{Activity, activity};
         activity(if remote_timeout {
             Activity::GroupDialTimeout
         } else {
@@ -488,7 +520,11 @@ impl Node {
         self.record_work_trace(reason::CHANNEL_SYNC_TRANSPORT_FAILED, None);
     }
 
-    fn record_work_trace(&self, class: usize, outer: Option<(ConversationId, EventId)>) {
+    pub(in crate::node) fn record_work_trace(
+        &self,
+        class: usize,
+        outer: Option<(ConversationId, EventId)>,
+    ) {
         let Some(slot) = &self.order_work_observation else {
             return;
         };
@@ -826,6 +862,91 @@ mod tests {
             self.0.lock().unwrap().push(record.args().to_string());
         }
         fn flush(&self) {}
+    }
+
+    #[test]
+    fn host_replay_inputs_and_results_exclude_account_fanout() {
+        use crate::node::channels::FanoutProgress;
+        let observed = |class| {
+            let mut slot = None;
+            Node::record_host_activity(class, |event| slot = Some(event as usize));
+            slot
+        };
+        for (class, expected) in [
+            (reason::REPLAY_METADATA_INPUT, Activity::ReplayMetadata),
+            (reason::REPLAY_NETWORK_INPUT, Activity::ReplayNetwork),
+            (reason::REPLAY_ROSTER_INPUT, Activity::ReplayRoster),
+            (
+                reason::REPLAY_AVAILABILITY_INPUT,
+                Activity::ReplayAvailability,
+            ),
+            (
+                reason::REPLAY_MAINTENANCE_INPUT,
+                Activity::ReplayMaintenance,
+            ),
+        ] {
+            assert_eq!(observed(class), Some(expected as usize));
+        }
+        for (progress, replay, account) in [
+            (
+                FanoutProgress::Complete,
+                Activity::ReplayComplete,
+                Activity::AccountFanoutComplete,
+            ),
+            (
+                FanoutProgress::More,
+                Activity::ReplayMore,
+                Activity::AccountFanoutMore,
+            ),
+            (
+                FanoutProgress::Limited,
+                Activity::ReplayLimited,
+                Activity::AccountFanoutLimited,
+            ),
+            (
+                FanoutProgress::Deferred,
+                Activity::ReplayDeferred,
+                Activity::AccountFanoutDeferred,
+            ),
+        ] {
+            let offset = progress.observation_offset();
+            assert_eq!(
+                observed(reason::FANOUT_REPLAY_COMPLETE + offset),
+                Some(replay as usize)
+            );
+            assert_eq!(
+                observed(reason::FANOUT_ACCOUNT_COMPLETE + offset),
+                Some(account as usize)
+            );
+        }
+    }
+
+    #[test]
+    fn host_consent_hints_exclude_incoming_control_processing() {
+        for (class, expected) in [
+            (reason::CONSENT_HIT, Activity::ConsentHit),
+            (reason::CONSENT_MAIN_CHANGED, Activity::ConsentMainChanged),
+            (
+                reason::CONSENT_POLICY_CHANGED,
+                Activity::ConsentPolicyChanged,
+            ),
+            (
+                reason::CONSENT_REMOTE_CHANGED,
+                Activity::ConsentRemoteChanged,
+            ),
+            (reason::CONSENT_FLOOR_CHANGED, Activity::ConsentFloorChanged),
+            (reason::CONSENT_EXPIRED, Activity::ConsentExpired),
+            (reason::CONSENT_ABSENT, Activity::ConsentAbsent),
+            (reason::CONSENT_LEARNED, Activity::ConsentLearned),
+            (reason::CONSENT_PREPARE_MOVED, Activity::ConsentPrepareMoved),
+        ] {
+            let mut observed = None;
+            Node::record_host_activity(class, |event| observed = Some(event as usize));
+            assert_eq!(observed, Some(expected as usize));
+        }
+        for class in [reason::CONSENT_HANDLED, reason::CONSENT_DEFERRED] {
+            Node::record_host_activity(class, |_| panic!("unexpected consent hint"));
+        }
     }
 
     #[test]

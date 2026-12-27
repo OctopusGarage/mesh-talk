@@ -3183,6 +3183,44 @@ adds to `range_reset`. Counts describe work, including retries across builds.
 They retain no keys, digests or identities. SQL row changes include derived
 nodes and cannot establish message counts.
 
+The sparse `replay_metadata`, `replay_network`, `replay_roster`,
+`replay_availability` and `replay_maintenance` counters record changed inputs
+before coalescing, scope selection and throttling. `replay_complete`,
+`replay_more`, `replay_limited` and `replay_deferred` count group recovery
+distribution outcomes. They exclude account fanout. `control_history_limited`
+counts refused history batches under the recovery worker's shared allowance.
+An input, a distribution, an admitted durable HAVE and a message are distinct
+units. Counters may span windows or lose observations. These fields carry
+no IDs, timestamps of individual messages or payloads.
+
+Count started sweeps separately. `replay_scoped` selects changed groups,
+`replay_retry` selects unfinished ones, `replay_quiet` is scheduled repair
+after settling and `replay_full` covers startup and broad invalidations.
+Continuation pages do not start a sweep. `probe_replay` is the subset of
+`probe_publication` admitted for modern group control recovery.
+`probe_account` is the disjoint subset for other history publications in
+an account task. Both are already included in the publication total.
+These history probes exclude mandatory post-upload acknowledgements,
+which share the same wire opcode.
+`fanout_account_complete`, `fanout_account_more`, `fanout_account_limited`
+and `fanout_account_deferred` count account fanout outcomes, independently
+of control recovery. None of these counts establishes delivery or attributes
+all database work of the task. The receive owner reports its actual
+wait result in `receive_due`, `receive_signal`, `receive_network`,
+`receive_available`, `receive_channel`, `receive_route` or `receive_repair`.
+Network interruptions during pulls count as network wakes. A notification
+may represent progress or demand. These counts exclude the independent
+group file sender and do not establish which item caused a wake.
+
+For each bounded consent offer lookup, `consent_hit` and `consent_absent`
+distinguish a usable hint from an unknown offer. Other outcomes are
+`consent_main_changed`, `consent_policy_changed`, `consent_remote_changed`,
+`consent_floor_changed` and `consent_expired`. `consent_unscoped` counts
+offers without a qualified lookup scope. `consent_learned` and
+`consent_prepare_moved` report confirmation outcomes separately from
+lookups. They cannot establish recipient delivery. No new query, per-offer
+log, identifying field or independent timer is allowed.
+
 The `view_` counters describe participant view creation, checkout and return.
 A missing ordinary cache scope (`not_cached`) can also yield an `absent`
 checkout. A changed binding (`changed`) can be `ineligible`, fail a resume

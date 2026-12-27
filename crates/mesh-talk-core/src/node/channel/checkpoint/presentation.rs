@@ -250,20 +250,7 @@ impl ChannelCheckpointStore {
         c: &Connection,
         source: &ChannelSource,
     ) -> Result<(i64, i64), LogError> {
-        let control = Self::control_rank_on(c, source)?;
-        let replica = c
-            .prepare_cached(super::current::CONTROL_RANK_SQL)?
-            .query_row(
-                params![
-                    source.job.as_slice(),
-                    source.channel.as_bytes().as_slice(),
-                    crate::eventlog::EventKind::ChannelReplica as i64,
-                ],
-                |r| r.get::<_, i64>(0),
-            )
-            .optional()?
-            .unwrap_or(-1);
-        Ok((control, replica))
+        Self::channel_ranks_on(c, source, true)
     }
 
     pub(super) fn save_presentation(
@@ -472,6 +459,69 @@ mod readiness_tests {
             store.presentation_stamps(&source),
             Err(LogError::StaleCursor)
         ));
+    }
+
+    #[test]
+    fn channel_rank_queries_bound_execution_and_keep_replica_separate() {
+        use crate::eventlog::EventKind;
+        use rusqlite::StatementStatus;
+
+        let fixture = super::super::tests::Fixture::new(0);
+        prepare(&fixture);
+        let store = &fixture.store;
+        let source = store.source_binding(fixture.channel).unwrap().unwrap();
+        store
+            .profile
+            .database()
+            .transaction(|c| {
+                // Use another job so the live presentation remains unaffected.
+                let mut test_source = source;
+                test_source.job[0] ^= 1;
+                let insert = |first: i64, last: i64, kind: EventKind| {
+                    c.execute(
+                        "WITH RECURSIVE ranks(n) AS (
+                           VALUES(?3) UNION ALL SELECT n+1 FROM ranks WHERE n<?4
+                         )
+                         INSERT INTO channel_event_authority
+                         (job,channel,event,rank,allowed,receive,after_accept,kind,author)
+                         SELECT ?1,?2,CAST(printf('%032d',n) AS BLOB),n,1,1,1,?5,zeroblob(32)
+                         FROM ranks",
+                        params![
+                            test_source.job.as_slice(),
+                            test_source.channel.as_bytes().as_slice(),
+                            first,
+                            last,
+                            kind as i64
+                        ],
+                    )
+                };
+                c.flush_prepared_statement_cache();
+                let stamps =
+                    || ChannelCheckpointStore::presentation_stamps_on(c, &test_source).unwrap();
+                assert_eq!(stamps(), (-1, -1));
+                insert(1, 1, EventKind::ChannelReplica)?;
+                assert_eq!(stamps(), (-1, 1));
+                insert(2, 2, EventKind::ChannelRename)?;
+                insert(3, 3, EventKind::ChannelHistoryPolicy)?;
+                insert(4, 4, EventKind::ChannelReplica)?;
+                assert_eq!(stamps(), (3, 4));
+                insert(5, 1024, EventKind::ChannelRename)?;
+                insert(1025, 1025, EventKind::ChannelReplica)?;
+                assert_eq!(stamps(), (1024, 1025));
+                assert_eq!(
+                    ChannelCheckpointStore::control_rank_on(c, &test_source)?,
+                    1024
+                );
+                let query = c.prepare_cached(super::super::current::CONTROL_RANK_SQL)?;
+                assert_eq!(query.get_status(StatementStatus::Run), 5);
+                assert_eq!(query.get_status(StatementStatus::RePrepare), 0);
+                assert_eq!(query.get_status(StatementStatus::Sort), 0);
+                assert_eq!(query.get_status(StatementStatus::FullscanStep), 0);
+                assert!(query.get_status(StatementStatus::VmStep) < 5 * 500);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(store.presentation_stamps(&source).unwrap().1, -1);
     }
 
     #[test]
