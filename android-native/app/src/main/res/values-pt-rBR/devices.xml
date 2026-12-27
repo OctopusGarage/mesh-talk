@@ -95,4 +95,7 @@
     <string name="switch_submit">Vincular e sair</string>
     <string name="switch_policy_conflict">As configurações de segurança são incompatíveis. Seu login original foi mantido. Use Adicionar conta para manter as contas separadas.</string>
     <string name="switch_recovery">Não foi possível confirmar a mudança. Confira a senha atual. Se houve uma interrupção, tente entrar uma vez com a conta anterior e depois com a nova.</string>
+    <string name="lost_device_title">Perdeu um dispositivo?</string>
+    <string name="lost_device_authority">O dispositivo vinculado mantém as chaves e as cópias locais. Não é possível revogar o acesso de apenas um dispositivo.</string>
+    <string name="lost_device_steps">Em um computador confiável, abra Seus dispositivos e confira Renovar chaves. Ao confirmar, você cria uma nova identidade de conta. Verifique-a com seus contatos e vincule os dispositivos confiáveis novamente.</string>
 </resources>

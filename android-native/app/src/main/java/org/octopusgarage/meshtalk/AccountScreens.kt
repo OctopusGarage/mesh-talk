@@ -70,6 +70,7 @@ internal fun JoinAccount(view: JoinView, linking: LinkingController, scan: () ->
                 IdentityText(stringResource(R.string.compare_account_id), source.accountId)
                 IdentityText(stringResource(R.string.source_device), source.deviceId)
                 Text(stringResource(R.string.join_warning))
+                DeviceLossHelp()
                 PairingCodeField(code) { code = it }
                 ChoiceRow(stringResource(R.string.sync_history), history, true) { history = it }
                 Button(onClick = {
@@ -83,6 +84,23 @@ internal fun JoinAccount(view: JoinView, linking: LinkingController, scan: () ->
         }
         TextButton(onClick = linking::cancelJoin) { Text(stringResource(R.string.cancel)) }
     }
+}
+
+@Composable
+internal fun DeviceLossHelp() {
+    var open by remember { mutableStateOf(false) }
+    TextButton(onClick = { open = true }) { Text(stringResource(R.string.lost_device_title)) }
+    if (open) AlertDialog(
+        onDismissRequest = { open = false },
+        title = { Text(stringResource(R.string.lost_device_title)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(stringResource(R.string.lost_device_authority))
+                Text(stringResource(R.string.lost_device_steps))
+            }
+        },
+        confirmButton = { TextButton(onClick = { open = false }) { Text(stringResource(R.string.close)) } },
+    )
 }
 
 @Composable
@@ -110,6 +128,7 @@ internal fun LinkedDevices(ui: PhoneState, view: DevicesView, linking: LinkingCo
         HorizontalDivider()
         Text(stringResource(R.string.link_another_device), style = MaterialTheme.typography.titleMedium)
         Text(stringResource(R.string.link_warning))
+        DeviceLossHelp()
         view.message?.let { Text(stringResource(it), color = LocalMeshColors.current.muted_foreground) }
         when {
             view.code != null -> {

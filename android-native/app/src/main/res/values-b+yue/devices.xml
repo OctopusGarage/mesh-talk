@@ -95,4 +95,7 @@
     <string name="switch_submit">改綁並登出</string>
     <string name="switch_policy_conflict">安全設定有衝突，已保留原本嘅登入資料。請用「新增帳戶」分開登入。</string>
     <string name="switch_recovery">未能確認改綁結果。請檢查而家嘅密碼。如果中途斷咗，請先用原帳戶試登入一次，再用新帳戶登入。</string>
+    <string name="lost_device_title">唔見咗裝置點算？</string>
+    <string name="lost_device_authority">已連結嘅裝置會保留帳號金鑰同本機副本，冇得單獨撤銷一部裝置嘅權限。</string>
+    <string name="lost_device_steps">喺信得過嘅電腦開啟「你的裝置」，睇吓「重設金鑰」。確認之後會建立新嘅帳號身分。請同聯絡人核對，再重新連結信得過嘅裝置。</string>
 </resources>

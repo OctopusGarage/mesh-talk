@@ -36,6 +36,19 @@ class LocaleResourcesTest {
         }
     }
 
+    @Test fun lostDeviceStepsUseTheDesktopCommandInEachLanguage() {
+        for ((language, directory) in locales) {
+            val desktop = File("../../frontend/src/locales/$language.json").readText()
+                .substringAfter("\"linkDevice\": {").substringBefore("\n  }")
+            val instructions = File(res, "$directory/devices.xml").readLines()
+                .single { it.contains("name=\"lost_device_steps\"") }
+            for (field in listOf("title", "rekey")) {
+                val label = desktop.substringAfter("\"$field\": \"", "").substringBefore('"')
+                assertTrue("$language $field", label.isNotBlank() && instructions.contains(label))
+            }
+        }
+    }
+
     private fun fields(file: File): Map<String, List<String>> {
         val entries = Regex("""<string name="(\w+)">(.+?)</string>""").findAll(file.readText()).toList()
         assertTrue(file.name, entries.isNotEmpty())

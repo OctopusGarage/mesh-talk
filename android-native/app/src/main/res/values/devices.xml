@@ -95,4 +95,7 @@
     <string name="switch_submit">Link and sign out</string>
     <string name="switch_policy_conflict">Security settings conflict. Your original login is unchanged. Use Add account to keep the two accounts separate.</string>
     <string name="switch_recovery">Couldn’t confirm the change. Check your current password. If linking was interrupted, try your previous login once, then sign in with the new account.</string>
+    <string name="lost_device_title">Lost a device?</string>
+    <string name="lost_device_authority">A linked device keeps the account keys and its saved copies. You can’t revoke just one device.</string>
+    <string name="lost_device_steps">On a trusted computer, open Your devices and review Re-key. Confirming creates a new account identity. Verify it with your contacts and link your trusted devices again.</string>
 </resources>

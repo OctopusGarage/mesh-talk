@@ -458,6 +458,12 @@ devices and the copies retained on a lost device. Reserve identity-preserving
 revocation for a [shared native authority revision](multi-device-sync-design.md#future-account-authority-v2).
 Only the browser flow uses the [separately revocable phone grant](../decisions.md#one-phone-enrollment-across-same-account-desktops).
 
+Open **Lost a device?** before joining, authorizing or changing a linked
+account. The phone explains the consequences and points to **Your devices**
+and **Re-key** on a trusted computer in the selected language. Opening the
+explanation changes no credentials. Running the re-key operation directly
+on Android still requires a recoverable sign-in transition on the phone.
+
 ### Preserve existing Android profiles
 
 An upgrade of the internal app must recognize its existing single profile.

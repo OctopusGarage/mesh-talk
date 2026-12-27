@@ -95,4 +95,7 @@
     <string name="switch_submit">연결 후 로그아웃</string>
     <string name="switch_policy_conflict">보안 설정이 충돌하여 기존 로그인 정보를 유지했습니다. 계정 추가로 두 계정을 따로 사용하세요.</string>
     <string name="switch_recovery">변경을 확인할 수 없습니다. 현재 비밀번호를 확인하세요. 연결이 중단됐다면 이전 계정으로 한 번 로그인을 시도한 후 새 계정으로 로그인하세요.</string>
+    <string name="lost_device_title">기기를 잃어버렸나요?</string>
+    <string name="lost_device_authority">연결된 기기에는 계정 키와 저장된 사본이 남습니다. 한 기기의 권한만 취소할 수는 없습니다.</string>
+    <string name="lost_device_steps">신뢰할 수 있는 컴퓨터에서 ‘내 기기’를 열고 ‘키 재생성’을 검토하세요. 확인하면 새 계정 ID가 만들어집니다. 연락처와 새 ID를 확인한 뒤 신뢰할 수 있는 기기를 다시 연결하세요.</string>
 </resources>

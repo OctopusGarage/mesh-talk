@@ -57,6 +57,12 @@ applies only to the paired PWA. All Android release gates remain open.
   after restart, per-message notes, stale editor rejection and removal.
   Exercise the same operations in
   `offlinePagesResolveTheOriginalMessageWithoutReplacingTheDraft`.
+- Run `lostDeviceStepsUseTheDesktopCommandInEachLanguage` when either host
+  renames its recovery controls. Open **Lost a device?** before accepting
+  an invitation, before creating a linking code and during account change.
+  Closing the explanation must leave the account, selection and sync choices
+  unchanged. Exercise the actual re-key on a trusted desktop with a disposable
+  account until the phone can perform it.
 - Run `./android-native/gradlew -p android-native :app:testDebugUnitTest` for
   login form transitions, account and authorizing device confirmation, UTF-8
   limits, retries, edits, paging, disappearing anchors, changing reply targets

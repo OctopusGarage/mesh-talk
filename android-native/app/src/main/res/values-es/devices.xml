@@ -95,4 +95,7 @@
     <string name="switch_submit">Vincular y cerrar sesión</string>
     <string name="switch_policy_conflict">Los ajustes de seguridad son incompatibles. Tu acceso original sigue intacto. Usa Añadir cuenta para mantenerlas separadas.</string>
     <string name="switch_recovery">No se pudo confirmar el cambio. Comprueba la contraseña actual. Si se interrumpió el proceso, intenta acceder una vez con la cuenta anterior y luego con la nueva.</string>
+    <string name="lost_device_title">¿Perdiste un dispositivo?</string>
+    <string name="lost_device_authority">Cada dispositivo vinculado conserva las claves y sus copias locales. No puedes revocar el acceso de un solo dispositivo.</string>
+    <string name="lost_device_steps">En una computadora de confianza, abre Tus dispositivos y revisa Regenerar claves. Al confirmar, se crea una nueva identidad de cuenta. Verifícala con tus contactos y vuelve a vincular tus dispositivos de confianza.</string>
 </resources>

@@ -52,6 +52,7 @@ internal fun SwitchDevice(me: PhoneIdentity, view: SwitchView, switching: Accoun
                     }
                 }
                 Text(stringResource(R.string.join_warning), style = MaterialTheme.typography.bodySmall)
+                DeviceLossHelp()
                 OutlinedTextField(
                     password, { password = it }, label = { Text(stringResource(R.string.current_password)) },
                     singleLine = true, modifier = Modifier.fillMaxWidth(),

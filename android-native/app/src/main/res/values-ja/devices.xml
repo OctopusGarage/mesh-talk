@@ -95,4 +95,7 @@
     <string name="switch_submit">リンクしてログアウト</string>
     <string name="switch_policy_conflict">セキュリティ設定が競合しています。元のログイン情報は変更されていません。「アカウントを追加」で別々に使用してください。</string>
     <string name="switch_recovery">変更を確認できませんでした。現在のパスワードをご確認ください。処理が中断した場合は、元のアカウントで一度ログインを試してから新しいアカウントでログインしてください。</string>
+    <string name="lost_device_title">端末を紛失した場合</string>
+    <string name="lost_device_authority">連携端末にはアカウントの鍵と保存済みのデータが残ります。1 台だけアクセス権を取り消すことはできません。</string>
+    <string name="lost_device_steps">信頼できるパソコンで「あなたの端末」を開き、「鍵を再生成」を確認してください。確定すると新しいアカウント ID が作成されます。連絡先と新しい ID を照合し、信頼できる端末をもう一度連携してください。</string>
 </resources>
