@@ -2980,6 +2980,8 @@ impl Node {
                 None
             };
             let page = mailbox::delta(channel, p.mailbox.id(), prior).await?;
+            #[cfg(test)]
+            expire_preparation_for_test(DrainPhase::Delta).await;
             // A send-only probe has not validated the receive cursor.
             if receiving != self.incremental_receive_allowed(p) {
                 return Err(LogError::StaleCursor.into());
@@ -3186,8 +3188,15 @@ impl Node {
             // local queue is not evidence that any persisted pending ID arrived.
             state_mut(p).retry = Some(VecDeque::new());
         }
-        self.advance_incremental_control(channel, p, current, observe)
+        let mut local_deadline = self
+            .advance_incremental_control(channel, p, current, observe)
             .await?;
+        // A drain has no conversation. Its history step is local and the
+        // control deadline covers the remaining receipt work. A conversation
+        // can perform network I/O, so never carry the deadline across it.
+        if p.conversation.is_some() {
+            observe.check_preparation(local_deadline.take())?;
+        }
         self.incremental_history_step(channel, p, current).await?;
         let done = state(p).remote_done
             && state(p).retry.as_ref().is_some_and(VecDeque::is_empty)
@@ -3196,7 +3205,11 @@ impl Node {
                 .controls
                 .as_ref()
                 .is_some_and(controls::ControlQueue::is_empty);
-        if done && state(p).wrote && !state(p).final_probe {
+        let final_probe = done && state(p).wrote && !state(p).final_probe;
+        if !done || final_probe {
+            observe.check_preparation(local_deadline)?;
+        }
+        if final_probe {
             state_mut(p).final_probe = true;
             state_mut(p).remote_done = false;
             state_mut(p).retry = None;
@@ -3249,6 +3262,14 @@ impl Node {
                 });
             }
             self.save_mailbox_receipt(p)?;
+            #[cfg(test)]
+            expire_preparation_for_test(DrainPhase::Receipt).await;
+        }
+        if done && observe.check_preparation(local_deadline).is_err() {
+            // This mailbox is committed. Only a subsequent mailbox needs to
+            // yield to the expired budget. Its first turn preserves this
+            // local phase without charging the relay for a local delay.
+            observe.phase(DrainPhase::Turn);
         }
         Ok(Some(done))
     }

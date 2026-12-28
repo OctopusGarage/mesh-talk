@@ -4902,6 +4902,7 @@
             "validated_cold_receipt_warms_existing_owner_without_writes",
             "incremental_receive_vacant_mailbox_preserves_durable_progress",
             "incremental_receive_batches_retained_prefix_and_fetches_new_tail",
+            "incremental_receive_batches_retained_prefix_and_preserves_completed_drain",
             "incremental_receive_reuses_probed_miss_only_under_exact_body_claim",
             "incremental_receive_paces_unchanged_rejection_without_consuming_pending",
             "modern_relay_receive_",

@@ -372,13 +372,16 @@ impl Node {
             .collect()
     }
 
+    /// Return the live deadline for the local work at the end of this step.
+    /// The caller knows whether another exchange is necessary. Never carry a
+    /// deadline captured before a HAVE or upload across that network wait.
     pub(super) async fn advance_incremental_control<IO, F>(
         &self,
         channel: &mut crate::transport::SecureChannel<IO>,
         p: &mut OpaqueMailboxProgress,
         current: &F,
         observe: RoundObservation<'_>,
-    ) -> Result<(), session::SessionError>
+    ) -> Result<Option<tokio::time::Instant>, session::SessionError>
     where
         IO: AsyncRead + AsyncWrite + Unpin,
         F: Fn() -> bool + Sync,
@@ -393,10 +396,12 @@ impl Node {
                 self.trace_account_client(&p.recipient, || "pending_controls_checked".into());
             }
             self.remember_control_results(p, None, &pending)?;
-            return Ok(());
+            #[cfg(test)]
+            expire_preparation_for_test(DrainPhase::Control).await;
+            return Ok(control_deadline);
         };
         if !self.upload_permitted(p, current) {
-            return Ok(());
+            return Ok(control_deadline);
         }
         let known = self.known_upload_wrapper(p.mailbox.id(), event.id);
         observe.check_preparation(control_deadline)?;
@@ -427,7 +432,7 @@ impl Node {
                         return Err(session::SessionError::UnexpectedMessage);
                     }
                     observe.phase(DrainPhase::Control);
-                    return Ok(());
+                    return Ok(deadline);
                 };
                 fresh
             } else {
@@ -437,7 +442,7 @@ impl Node {
             self.upload_mailbox_event(channel, p, event, current, false)
                 .await?
         };
-        observe.phase(DrainPhase::Control);
+        let deadline = observe.start_preparation(DrainPhase::Control);
         self.remember_upload_wrapper(p.mailbox.id(), selected.id, outer);
         // No negative-hint bookkeeping between selecting a decision and
         // sending it. A failed/revoked turn discards the whole prefix.
@@ -448,7 +453,7 @@ impl Node {
             .lock()
             .expect("opaque cache")
             .remember_session(p.mailbox.id(), &[outer]);
-        Ok(())
+        Ok(deadline)
     }
 
     fn next_incremental_control<F: Fn() -> bool + Sync>(

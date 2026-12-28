@@ -553,6 +553,11 @@ Include the transition from negotiation through lease admission and receipt
 loading, and first and retry GETs after local binding checks. Verify zero remote
 body reads on expiry and one on recovery in
 `incremental_receive_batches_retained_prefix_and_fetches_new_tail`.
+Cover an empty control queue and a completed mailbox separately. A terminal
+save can exhaust the local allowance without undoing the commit. Exercise
+`incremental_receive_batches_retained_prefix_and_preserves_completed_drain`
+on a fresh clock when a real socket owner derives its deadline from
+`std::time`. Resuming a paused runtime keeps earlier clock advances.
 
 Distinguish a worker slot becoming free from a source becoming dirty.
 Check for an unread suffix in the same snapshot as the page. Preserve

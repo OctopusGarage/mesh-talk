@@ -3512,6 +3512,11 @@ After successful negotiation, share the remaining deadline across lease
 admission, plan retirement and checkpoint loading. Check it before starting
 the read and before advancing to the first delta. Apply the same local
 expiry rule to a retry checkpoint save before selecting controls.
+An empty control selection still spends local time. Carry its live deadline
+through local receipt processing, never across a network wait. Defer before
+the next exchange if it expires. Keep a committed mailbox successful even
+when the final save exhausts the allowance. A subsequent mailbox then yields
+locally without penalizing the relay.
 Before a first or retry body GET, check the live idle deadline across
 local preparation, including the source binding read. If that work consumes
 the allowance, defer locally without counting a GET or advancing that ID.

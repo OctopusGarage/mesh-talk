@@ -2977,11 +2977,61 @@ async fn assert_expired_preparation(
     assert_eq!(budget.phase(), expected);
 }
 
+async fn assert_completed_drain_expiry(
+    node: &Node,
+    channel: &mut SecureChannel<tokio::net::TcpStream>,
+    remote: &PublicIdentity,
+) {
+    // Use the already drained mailbox. Arm the hook after admission so
+    // Receipt exercises the final save, not the initial checkpoint load.
+    for phase in [DrainPhase::Control, DrainPhase::Receipt, DrainPhase::Delta] {
+        let mut progress = OpaqueMailboxProgress::new(
+            channel.peer_identity(),
+            remote,
+            None,
+            RelayMailbox::federated(&node.identity, remote).unwrap(),
+        );
+        let budget = DrainBudget::new(std::time::Duration::from_secs(5));
+        let observe = RoundObservation::Drain(&budget);
+        assert_eq!(
+            node.advance_incremental_mailbox(channel, &mut progress, &|| true, observe)
+                .await
+                .unwrap(),
+            Some(false)
+        );
+        incremental::EXPIRE_PREPARATION.set(Some(phase));
+        assert_eq!(
+            node.advance_incremental_mailbox(channel, &mut progress, &|| true, observe)
+                .await
+                .unwrap(),
+            Some(true),
+            "a completed mailbox must not be retried"
+        );
+        assert_eq!(incremental::EXPIRE_PREPARATION.get(), None);
+        // Only a continuation observes expiry. An overdue delta response
+        // must not become local pressure during the subsequent empty turn.
+        budget.begin_turn();
+        let expected = if phase == DrainPhase::Delta {
+            DrainExpiry::Stalled
+        } else {
+            DrainExpiry::LocalTurn
+        };
+        assert_eq!(budget.run(async {}).await, Err(expected));
+    }
+}
+
 #[tokio::test]
 async fn incremental_receive_batches_retained_prefix_and_fetches_new_tail() {
     retained_prefix_exchange(32, Tail::StaleHint).await;
-    retained_prefix_exchange(2, Tail::None).await;
+}
+
+// Each forced expiry advances the runtime clock past its original value.
+// The relay computes first-frame deadlines from std::time, so start a fresh
+// clock for the empty mailbox and advance it only after the last connection.
+#[tokio::test]
+async fn incremental_receive_batches_retained_prefix_and_preserves_completed_drain() {
     retained_prefix_exchange(32, Tail::None).await;
+    retained_prefix_exchange(2, Tail::None).await;
 }
 
 #[tokio::test]
@@ -3092,6 +3142,9 @@ async fn retained_prefix_exchange(retained: u64, tail: Tail) {
                 DrainPhase::Control
             };
             assert_eq!(budget.phase(), expected);
+            if send && retained == 2 {
+                assert_completed_drain_expiry(&node, &mut channel, &remote.public()).await;
+            }
             drop(channel);
             join(task).await;
             assert_eq!(
@@ -3121,7 +3174,7 @@ async fn retained_prefix_exchange(retained: u64, tail: Tail) {
         drop(owner);
     }
     if retained == 32 {
-        for phase in [DrainPhase::Lease, DrainPhase::Receipt] {
+        for phase in [DrainPhase::Lease, DrainPhase::Receipt, DrainPhase::Control] {
             assert_expired_preparation(&node, &relay, &office, &remote.public(), phase).await;
         }
     }
