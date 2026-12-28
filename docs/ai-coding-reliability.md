@@ -563,7 +563,11 @@ Distinguish a worker slot becoming free from a source becoming dirty.
 Check for an unread suffix in the same snapshot as the page. Preserve
 overflow and a concurrent rewind until the queue can accept more. Exercise
 `account_fanout_retirement_does_not_rescan_a_settled_journal` and
-`stale_fanout_handoff_preserves_concurrent_overflow_rewind`.
+`stale_fanout_handoff_preserves_concurrent_overflow_rewind`. Count queued
+and active owners together when limiting borrowed capacity. Test a fast
+refill between two worker returns and a newer revision after an admission
+gap with `journal_refill_cannot_borrow_again_while_the_first_group_runs`
+and `journal_refill_refreshes_pending_revisions_past_an_admission_gap`.
 
 Distinguish a consumed cleanup budget from remaining work. A producer may
 need to yield after its final mutation even when the maintenance consumer

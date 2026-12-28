@@ -86,7 +86,10 @@ For a known backlog, reserve one return slot per active worker and
 coalesce ordinary refills until 32 slots are available. When all queued
 work is cooling or 128 deferrals pass without fresh admission, allow
 refill early. At capacity one active slot can then go to an unseen group.
-The original overflow rewind still protects the returning revision.
+Count that extra slot across both workers, including when the new group
+starts running or another source notification arrives. The original
+overflow rewind still protects the returning revision. A gap blocks cursor
+advancement but later rows in the same page can refresh pending groups.
 New account operations, dirty inputs and repair deadlines remain independent.
 
 Only a matching live request takes the immediate send path. A recovered

@@ -94,15 +94,19 @@ impl FanoutQueue {
             .position(|group| self.retry_at.get(group).is_none_or(|(at, _)| *at <= now))
     }
 
-    fn stalled(&self) -> bool {
-        self.consecutive_deferrals >= CAPACITY || self.ready_index().is_none()
+    fn can_refill_early(&self) -> bool {
+        // Starting the borrowed group moves it from queued to active.
+        // It does not release the loan while the other worker can return.
+        self.queued.len() < CAPACITY
+            && self.queued.len() + self.active.len() <= CAPACITY
+            && (self.consecutive_deferrals >= CAPACITY || self.ready_index().is_none())
     }
 
     fn page_limit(&self) -> usize {
         // Starting a worker only lends its position to the worker. Filling
         // it immediately can evict the same revision when a retry comes back.
         let reserved = CAPACITY - self.active.len();
-        if self.queued.len() >= reserved && self.queued.len() < CAPACITY && self.stalled() {
+        if self.queued.len() == reserved && self.can_refill_early() {
             // Avoid starving unseen groups behind a stalled queue. Allow one
             // new group under the existing durable overflow protocol.
             return self.queued.len() + 1;
@@ -114,8 +118,8 @@ impl FanoutQueue {
         // Coalesce maintenance only for a known backlog. Independent source
         // notifications still read a page and admit freshly affected groups.
         self.refill
-            && self.queued.len() < CAPACITY
-            && (self.queued.len() + self.active.len() <= CAPACITY - REFILL_BATCH || self.stalled())
+            && (self.queued.len() + self.active.len() <= CAPACITY - REFILL_BATCH
+                || self.can_refill_early())
     }
 
     pub(super) fn observe_page(
@@ -128,12 +132,15 @@ impl FanoutQueue {
     ) {
         // A worker may have returned overflow to an earlier durable row
         // during this scan. Never consume that rewind with a stale snapshot.
-        let advance = *cursor == started_after;
+        let mut advance = *cursor == started_after;
         self.refill = !advance || more;
         let limit = self.page_limit();
         for (sequence, group) in page {
             if !self.observe_with_limit(group, sequence, limit) {
-                break;
+                // Keep the cursor before this gap, but a later revision in
+                // this bounded page can refresh a waiting or active group
+                // in place without needing a free slot.
+                advance = false;
             }
             if advance {
                 *cursor = sequence;
@@ -148,20 +155,20 @@ impl FanoutQueue {
 
     /// False leaves this new revision unobserved so the durable cursor retries it.
     pub(super) fn observe(&mut self, group: ConversationId, sequence: u64) -> bool {
-        self.observe_with_limit(group, sequence, CAPACITY)
+        // A fresh effect can use the same extra slot without waiting for
+        // stalled retries, but cannot add a second loan.
+        let limit = CAPACITY - self.active.len().saturating_sub(1);
+        self.observe_with_limit(group, sequence, limit)
     }
 
     fn observe_with_limit(&mut self, group: ConversationId, sequence: u64, limit: usize) -> bool {
-        if self
-            .seen
-            .get(&group)
-            .is_some_and(|known| *known >= sequence)
-        {
+        let known = self.seen.get(&group);
+        if known.is_some_and(|known| *known >= sequence) {
             return true;
         }
         if let Some(refresh) = self.active.get_mut(&group) {
             refresh.refreshed = true;
-        } else if !self.queued.contains(&group) {
+        } else if known.is_none() || !self.queued.contains(&group) {
             if self.queued.len() >= limit {
                 self.refill = true;
                 return false;
@@ -451,6 +458,77 @@ mod tests {
             assert_eq!(queue.consecutive_deferrals, 0);
             assert!(!queue.needs_refill());
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn journal_refill_cannot_borrow_again_while_the_first_group_runs() {
+        let mut queue = FanoutQueue::default();
+        let mut cursor = 0;
+        let page = (1..=CAPACITY).map(|i| (i as u64, group(i))).collect();
+        queue.observe_page(&mut cursor, 0, page, true, vec![]);
+        for _ in 0..CAPACITY - WORKERS {
+            let next = queue.start_next().unwrap();
+            assert!(queue.defer_progress(next, FanoutProgress::Limited));
+        }
+        let first = queue.start_next().unwrap();
+        let second = queue.start_next().unwrap();
+        assert!(queue.needs_refill());
+        let after = cursor;
+        let tail = (CAPACITY + 1..=CAPACITY + 3)
+            .map(|i| (i as u64, group(i)))
+            .collect();
+        queue.observe_page(&mut cursor, after, tail, false, vec![]);
+        assert_eq!(cursor, after + 1);
+        assert!(queue.defer_progress(first, FanoutProgress::Limited));
+        let borrowed = queue.start_next().unwrap();
+        assert_eq!(borrowed, group(CAPACITY + 1));
+        assert!(!queue.needs_refill());
+
+        // An unrelated notification can still supply a page and a fresh
+        // effect between these two completions. Neither has room to enter.
+        let after = cursor;
+        let next = group(CAPACITY + 2);
+        queue.observe_page(
+            &mut cursor,
+            after,
+            vec![(after + 1, next)],
+            false,
+            vec![(next, after + 1)],
+        );
+        assert_eq!(cursor, after);
+        assert!(queue.defer_progress(second, FanoutProgress::Limited));
+        assert!(!queue.defer_progress(borrowed, FanoutProgress::Limited));
+        assert_eq!(queue.start_next(), None);
+        assert!(!queue.needs_refill());
+        assert_eq!(
+            queue.next_retry(),
+            Some(tokio::time::Instant::now() + std::time::Duration::from_secs(300))
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn journal_refill_refreshes_pending_revisions_past_an_admission_gap() {
+        let mut queue = FanoutQueue::default();
+        let mut cursor = 0;
+        let page = (1..=CAPACITY).map(|i| (i as u64, group(i))).collect();
+        queue.observe_page(&mut cursor, 0, page, false, vec![]);
+        for _ in 0..CAPACITY {
+            let next = queue.start_next().unwrap();
+            assert!(queue.defer_progress(next, FanoutProgress::Limited));
+        }
+        let after = cursor;
+        let waiting = group(CAPACITY + 1);
+        let page = vec![(after + 1, waiting), (after + 2, group(1))];
+        queue.observe_page(&mut cursor, after, page.clone(), false, vec![]);
+        assert_eq!(cursor, after);
+        assert_eq!(queue.start_next(), Some(group(1)));
+        assert!(!queue.finished(group(1)));
+        assert!(queue.needs_refill());
+        queue.observe_page(&mut cursor, after, page, false, vec![]);
+        assert_eq!(cursor, after + 2);
+        assert_eq!(queue.start_next(), Some(waiting));
+        assert_eq!(queue.start_next(), None);
+        assert!(!queue.needs_refill());
     }
 
     #[tokio::test(start_paused = true)]
