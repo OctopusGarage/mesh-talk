@@ -745,6 +745,15 @@ impl EncryptedDatabase {
     ) -> Result<T, LogError> {
         self.transaction_with_purpose(Some(selection_work::Purpose::ReactionQuery), operation)
     }
+    /// Intermediate profile scan progress has a local continuation. It cannot
+    /// publish a source revision, alter request eligibility or remove events.
+    #[track_caller]
+    pub(crate) fn profile_scan_transaction<T>(
+        &self,
+        operation: impl FnOnce(&Transaction<'_>) -> Result<T, LogError>,
+    ) -> Result<T, LogError> {
+        self.transaction_with_purpose(Some(selection_work::Purpose::ProfileScan), operation)
+    }
     /// Channel queue scheduling only; source, account and generation tables
     /// remain ordinary conservative work fences. This never grants authority.
     #[track_caller]

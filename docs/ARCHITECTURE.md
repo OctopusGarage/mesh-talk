@@ -2665,6 +2665,13 @@ Profile maintenance records pending conversations on disk and examines candidate
 in bounded steps. A background indexed scan charges at most 32 work units
 per transaction before releasing the shared database connection. The next
 turn resumes the committed cursor under the existing revision checks.
+A guarded checkpoint may update only job progress and insert or delete
+protected leaves and candidate rows. It preserves the source epoch and work
+hints. The maintenance owner schedules the next turn even if cleanup leaves
+the cursor unchanged. Migration, request retirement and publication use the
+ordinary transaction path. After validating the current job, completed
+bootstrap and scratch bound, an already complete below-threshold result
+needs no separate scan or apply transaction.
 Explicit synchronous compaction retains its ordinary page budget.
 The snapshot keeps the newest two unreferenced Profile leaves
 per author and every referenced ancestor. Deleting a child does not make its

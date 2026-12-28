@@ -25,6 +25,24 @@ pub(super) const DELETE_STALE_CANDIDATES: &str = "DELETE FROM event_profile_cand
        WHERE job=CAST(?1 AS BLOB) ORDER BY conversation,id LIMIT ?2
      )";
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ScanScope {
+    Full,
+    Checkpoint,
+}
+
+fn validate_scan_budget(budget: PageBudget) -> Result<(), LogError> {
+    if budget.rows == 0 || budget.bytes == 0 || i64::try_from(budget.rows).is_err() {
+        return Err(LogError::InvalidPageBudget);
+    }
+    if budget.bytes < WORK_BYTES {
+        return Err(LogError::PageBudgetTooSmall {
+            required: WORK_BYTES,
+        });
+    }
+    Ok(())
+}
+
 impl EventRepository {
     /// Queue only currently retained active Profile sources from one discovery
     /// page, including our own author. Presentation entitlement is independent.
@@ -82,29 +100,60 @@ impl EventRepository {
     /// steps before the replacement snapshot starts; begin never bulk-cleans.
     pub(crate) fn begin_profile_maintenance(&self) -> Result<ProfileMaintenanceToken, LogError> {
         self.database
-            .transaction(|c| self.begin_profile_maintenance_on(c))
+            .transaction(|c| self.begin_profile_maintenance_on(c).map(|(token, _)| token))
     }
     fn begin_profile_maintenance_on(
         &self,
         c: &Connection,
-    ) -> Result<ProfileMaintenanceToken, LogError> {
+    ) -> Result<(ProfileMaintenanceToken, i64), LogError> {
         // At most one legacy request gets a conservative bound before the token.
         self.migrate_profile_request_bounds_on(c)?;
-        let revision = self.domain_maintenance_on(c)?.0;
-        let proposed = *uuid::Uuid::new_v4().as_bytes();
-        c.execute("INSERT INTO event_profile_jobs(job,domain,source_revision,candidate_count,candidate_bytes,complete) VALUES(?1,?2,?3,0,0,0) ON CONFLICT(domain) DO NOTHING",params![proposed.as_slice(),self.domain.0.as_slice(),revision])?;
-        let mut stmt = c.prepare("SELECT job FROM event_profile_jobs WHERE domain=?1")?;
-        let mut rows = stmt.query([self.domain.0.as_slice()])?;
-        let row = rows
-            .next()?
-            .ok_or_else(|| corrupt("maintenance job missing after begin"))?;
-        Ok(ProfileMaintenanceToken {
-            store_uuid: self.store_uuid,
-            domain: self.domain,
-            job: blob(row, 0)?,
-            revision,
+        let (revision, total) = self.domain_maintenance_on(c)?;
+        let existing = c
+            .prepare_cached("SELECT job FROM event_profile_jobs WHERE domain=?1")?
+            .query_row([self.domain.0.as_slice()], |r| r.get::<_, Vec<u8>>(0))
+            .optional()?;
+        let job = if let Some(job) = existing {
+            job.try_into()
+                .map_err(|_| corrupt("invalid profile job id"))?
+        } else {
+            let job = *uuid::Uuid::new_v4().as_bytes();
+            c.execute("INSERT INTO event_profile_jobs(job,domain,source_revision,candidate_count,candidate_bytes,complete) VALUES(?1,?2,?3,0,0,0)",params![job.as_slice(),self.domain.0.as_slice(),revision])?;
+            job
+        };
+        Ok((
+            ProfileMaintenanceToken {
+                store_uuid: self.store_uuid,
+                domain: self.domain,
+                job,
+                revision,
+            },
+            total,
+        ))
+    }
+
+    /// A completed negative result is reusable only at the current revision.
+    /// Check the job, scratch and migration under this same connection guard.
+    pub(crate) fn begin_profile_turn(&self) -> Result<ProfileStart, LogError> {
+        self.database.transaction(|c| {
+            let (token, total) = self.begin_profile_maintenance_on(c)?;
+            let Some(job) = self.profile_job(c, token)? else {
+                return Err(corrupt("profile job missing after begin"));
+            };
+            if !self.profile_request_bounds_ready_on(c)? {
+                return Ok(ProfileStart::Full(token));
+            }
+            if job.revision != token.revision || (!job.complete && job.conversation.is_some()) {
+                return Ok(ProfileStart::Checkpoint(token));
+            }
+            if job.complete && job.below_apply_threshold(total) {
+                check_profile_leaves(c, token.job.as_slice())?;
+                return Ok(ProfileStart::Quiet);
+            }
+            Ok(ProfileStart::Full(token))
         })
     }
+
     pub(super) fn profile_job(
         &self,
         c: &Connection,
@@ -148,22 +197,32 @@ impl EventRepository {
         token: ProfileMaintenanceToken,
         budget: PageBudget,
     ) -> Result<MaintenanceProgress, LogError> {
-        if budget.rows == 0 || budget.bytes == 0 || i64::try_from(budget.rows).is_err() {
-            return Err(LogError::InvalidPageBudget);
-        }
-        if budget.bytes < WORK_BYTES {
-            return Err(LogError::PageBudgetTooSmall {
-                required: WORK_BYTES,
-            });
-        }
+        validate_scan_budget(budget)?;
         self.database
-            .transaction(|c| self.step_profile_maintenance_on(c, token, budget))
+            .transaction(|c| self.step_profile_maintenance_on(c, token, budget, ScanScope::Full))
     }
+
+    /// Only an intermediate scan or stale cleanup page can commit here.
+    /// Return false before any mutation at a request or migration boundary.
+    /// The ordinary path then validates the token again in its own transaction.
+    pub(crate) fn checkpoint_profile_scan(
+        &self,
+        token: ProfileMaintenanceToken,
+        budget: PageBudget,
+    ) -> Result<bool, LogError> {
+        validate_scan_budget(budget)?;
+        self.database.profile_scan_transaction(|c| {
+            let page = self.step_profile_maintenance_on(c, token, budget, ScanScope::Checkpoint)?;
+            Ok(page.examined != 0)
+        })
+    }
+
     fn step_profile_maintenance_on(
         &self,
         c: &Connection,
         token: ProfileMaintenanceToken,
         budget: PageBudget,
+        scope: ScanScope,
     ) -> Result<MaintenanceProgress, LogError> {
         let mut progress = MaintenanceProgress {
             state: MaintenanceState::Pending,
@@ -173,21 +232,26 @@ impl EventRepository {
             candidate_bytes: 0,
         };
         // Foreign or stale work has no authority even to advance migration.
-        if self.profile_job(c, token)?.is_none() {
+        let Some(current) = self.profile_job(c, token)? else {
             progress.state = MaintenanceState::Stale;
             return Ok(progress);
-        }
+        };
         // Validate the fixed-size scratch before migration can consume the
         // caller quantum; corruption must not be hidden by bootstrap progress.
         check_profile_leaves(c, token.job.as_slice())?;
         // Qualify legacy requests before any candidate generation. The durable
         // cursor advances independently of candidate resets, one indexed row at
         // a time, so initialization never repeatedly rebuilds partial snapshots.
-        while !self.profile_request_bounds_ready_on(c)?
+        let mut ready = self.profile_request_bounds_ready_on(c)?;
+        while !ready
             && progress.examined < budget.rows
             && budget.bytes - progress.charged_bytes >= WORK_BYTES
         {
+            if scope == ScanScope::Checkpoint {
+                return Ok(progress);
+            }
             self.migrate_profile_request_bounds_on(c)?;
+            ready = self.profile_request_bounds_ready_on(c)?;
             progress.examined += 1;
             progress.charged_bytes += WORK_BYTES;
             if self.domain_maintenance_on(c)?.0 != token.revision {
@@ -195,12 +259,17 @@ impl EventRepository {
                 return Ok(progress);
             }
         }
-        if !self.profile_request_bounds_ready_on(c)? {
+        if !ready {
             return Ok(progress);
         }
+        let mut initial = (progress.examined == 0).then_some(current);
         while progress.examined < budget.rows && budget.bytes - progress.charged_bytes >= WORK_BYTES
         {
-            let Some(job) = self.profile_job(c, token)? else {
+            let job = if let Some(job) = initial.take() {
+                job
+            } else if let Some(job) = self.profile_job(c, token)? {
+                job
+            } else {
                 progress.state = MaintenanceState::Stale;
                 return Ok(progress);
             };
@@ -215,6 +284,9 @@ impl EventRepository {
                 if removed != 0 {
                     progress.examined += removed;
                     progress.charged_bytes += removed * WORK_BYTES;
+                    if scope == ScanScope::Checkpoint {
+                        return Ok(progress);
+                    }
                     continue;
                 }
                 // Reset only after an empty seek. It consumes a separate unit.
@@ -228,6 +300,9 @@ impl EventRepository {
             } else if let Some(conv) = job.conversation {
                 self.require_active_on(c, &ConversationId::new(conv))?;
                 let Some(through) = self.profile_request_bound_on(c, &conv)? else {
+                    if scope == ScanScope::Checkpoint {
+                        return Ok(progress);
+                    }
                     self.restart_profile_request_bounds_on(c)?;
                     progress.state = MaintenanceState::Stale;
                     return Ok(progress);
@@ -238,9 +313,17 @@ impl EventRepository {
                 if examined != 0 {
                     progress.examined += examined;
                     progress.charged_bytes += examined * WORK_BYTES;
+                    if scope == ScanScope::Checkpoint {
+                        return Ok(progress);
+                    }
                     continue;
                 }
+                if scope == ScanScope::Checkpoint {
+                    return Ok(progress);
+                }
                 self.advance_profile_conversation(c, token, Some(conv))?;
+            } else if scope == ScanScope::Checkpoint {
+                return Ok(progress);
             } else {
                 self.advance_profile_conversation(c, token, None)?;
             }

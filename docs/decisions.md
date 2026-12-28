@@ -456,6 +456,16 @@ clear. A change in tree shape or a new writer must preserve the
 [storage budget](performance-requirements.md#indexed-range-preparation-and-continuation)
 and its row-count regression.
 
+## Keep intermediate Profile scan progress local
+
+The background owner schedules its next bounded turn when it advances a
+cursor or removes stale candidates. Publishing those writes as source changes
+also wakes mailbox and expiry consumers and can immediately wake the scan
+itself. Restrict intermediate commits to the job cursor, protected leaves
+and candidates. Request changes, migration and publication keep ordinary
+source notifications. Revalidate a completed negative result under the
+database guard before skipping scan and apply.
+
 ## Separate selection retirement progress from pending work
 
 Admission yields after any reclamation page, including the final page.

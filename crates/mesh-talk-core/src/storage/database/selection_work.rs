@@ -10,6 +10,7 @@ pub(super) enum Purpose {
     TransportHint,
     ChannelScheduling,
     ReactionQuery,
+    ProfileScan,
 }
 impl Purpose {
     fn tables(self) -> &'static [&'static [u8]] {
@@ -28,6 +29,7 @@ impl Purpose {
                 b"participant_sync_receipts",
                 b"participant_sync_export_work",
             ],
+            Self::ProfileScan => &[], // Exact actions are checked below.
             Self::ReactionQuery => &[
                 b"reaction_query_state",
                 b"reaction_query_targets",
@@ -79,6 +81,36 @@ unsafe extern "C" fn authorize(
                     CStr::from_ptr(database).to_bytes(),
                 )
             };
+            if matches!(purpose, Purpose::ProfileScan) {
+                let allowed = database == b"main"
+                    && match table {
+                        b"event_profile_jobs" => {
+                            action == ffi::SQLITE_UPDATE
+                                && !column.is_null()
+                                && matches!(
+                                    // SAFETY: the callback supplies a live column name.
+                                    unsafe { CStr::from_ptr(column).to_bytes() },
+                                    b"source_revision"
+                                        | b"conversation"
+                                        | b"after_author"
+                                        | b"after_clock"
+                                        | b"after_id"
+                                        | b"candidate_count"
+                                        | b"candidate_bytes"
+                                        | b"complete"
+                                )
+                        }
+                        b"event_profile_candidates" | b"event_profile_leaves" => {
+                            matches!(action, ffi::SQLITE_INSERT | ffi::SQLITE_DELETE)
+                        }
+                        _ => false,
+                    };
+                return if allowed {
+                    ffi::SQLITE_OK
+                } else {
+                    ffi::SQLITE_DENY
+                };
+            }
             if database == b"main" && matches!(purpose, Purpose::TransportHint) {
                 if table == b"opaque_retained_hints" {
                     return if action == ffi::SQLITE_INSERT {
@@ -127,12 +159,14 @@ impl Guard {
         static SELECTION: Purpose = Purpose::Selection;
         static TRANSPORT_HINT: Purpose = Purpose::TransportHint;
         static REACTION_QUERY: Purpose = Purpose::ReactionQuery;
+        static PROFILE_SCAN: Purpose = Purpose::ProfileScan;
         static CHANNEL_SCHEDULING: Purpose = Purpose::ChannelScheduling;
         let policy_context = match purpose {
             Purpose::Selection => &SELECTION,
             Purpose::TransportHint => &TRANSPORT_HINT,
             Purpose::ReactionQuery => &REACTION_QUERY,
             Purpose::ChannelScheduling => &CHANNEL_SCHEDULING,
+            Purpose::ProfileScan => &PROFILE_SCAN,
         } as *const Purpose;
         // SAFETY: connection is live and exclusively locked by the owner. This
         // owner has no other authorizer. SQLite expires previously prepared

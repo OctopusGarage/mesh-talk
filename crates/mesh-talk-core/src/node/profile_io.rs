@@ -686,9 +686,10 @@ impl Node {
     pub(in crate::node) fn drain_profile_compaction(
         &self,
     ) -> Result<Option<usize>, crate::eventlog::LogError> {
-        self.drain_profile_storage().map(|(dropped, _)| dropped)
+        self.drain_profile_storage(false)
+            .map(|(dropped, _)| dropped)
     }
-    fn drain_profile_storage(&self) -> Result<(Option<usize>, bool), LogError> {
+    fn drain_profile_storage(&self, background: bool) -> Result<(Option<usize>, bool), LogError> {
         // Watchdog retries may retain a bounded repair lease between exchanges.
         // Revoked or abandoned jobs must not indefinitely pin Profile storage.
         self.opaque_upload_cache
@@ -718,8 +719,8 @@ impl Node {
         self.log
             .lock()
             .expect("log mutex not poisoned")
-            .drain_one_profile_compaction()
-            .map(|dropped| (dropped, cleanup_more))
+            .drain_profile_compaction_turn(background)
+            .map(|(dropped, scan_more)| (dropped, cleanup_more || scan_more))
     }
 
     fn profile_dependency_input(
@@ -765,15 +766,9 @@ impl Node {
             .map_err(|error| NodeError::Log(LogError::Io(error)))?;
         self.observe_order_work();
         let discovering = self.drain_profile_receptions_turn(None, Some(sweep))?;
-        let before = self
-            .log
-            .lock()
-            .expect("log lock")
-            .repository()?
-            .observe_profile_work()?;
-        // Cleanup reports the remaining work under its own guard. Later
-        // retirements wake the subscribed maintenance owner independently.
-        let (dropped, cleanup_more) = self.drain_profile_storage()?;
+        // Scan progress, including stale cleanup with an unchanged cursor,
+        // explicitly schedules the next turn. New demand has its own wake.
+        let (dropped, storage_more) = self.drain_profile_storage(true)?;
         let attachment_work = {
             let log = self.log.lock().expect("log lock");
             let repo = log.repository()?;
@@ -785,12 +780,6 @@ impl Node {
             }
         };
         let (staging, archive) = self.storage.participant_event_maintenance_pending()?;
-        let after = self
-            .log
-            .lock()
-            .expect("log lock")
-            .repository()?
-            .observe_profile_work()?;
         let deadline = self
             .opaque_upload_cache
             .lock()
@@ -813,7 +802,7 @@ impl Node {
         if discovering
             || !sweep.finished
             || attachment_work
-            || cleanup_more
+            || storage_more
             || staging
             || dropped.is_some_and(|count| count > 0)
         {
@@ -836,12 +825,18 @@ impl Node {
                 tokio::time::Instant::now() + PROFILE_REPAIR_INTERVAL,
             ));
         }
-        if after.job.as_ref().is_some_and(|job| !job.complete) {
-            return Ok(if before != after {
-                ProfileTurn::Continue
-            } else {
-                ProfileTurn::Retry
-            });
+        let after = self
+            .log
+            .lock()
+            .expect("log lock")
+            .repository()?
+            .observe_profile_work()?;
+        if after
+            .job
+            .as_ref()
+            .is_some_and(|job| !job.complete || job.revision != after.source_revision)
+        {
+            return Ok(ProfileTurn::Retry);
         }
         let pending = self
             .profile_receive_work

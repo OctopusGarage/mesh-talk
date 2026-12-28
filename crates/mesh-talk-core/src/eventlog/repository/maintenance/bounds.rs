@@ -5,20 +5,14 @@ const SCHEMA: &str = "CREATE TABLE event_profile_request_bounds(domain BLOB NOT 
 const NEXT_REQUEST_SQL: &str = "SELECT conversation FROM event_profile_requests WHERE domain=?1 AND conversation>COALESCE(?2,x'') ORDER BY conversation LIMIT 1";
 const BOOTSTRAP_SCHEMA: &str = "CREATE TABLE event_profile_request_bootstrap(domain BLOB PRIMARY KEY CHECK(typeof(domain)='blob' AND length(domain)=16),after_conversation BLOB CHECK(after_conversation IS NULL OR (typeof(after_conversation)='blob' AND length(after_conversation)=32)),complete INTEGER NOT NULL CHECK(complete IN(0,1)),FOREIGN KEY(domain) REFERENCES event_domains(domain)) WITHOUT ROWID;";
 fn ensure_on(c: &Connection) -> Result<(), LogError> {
-    let exists: bool = c.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='event_profile_request_bounds')",
-        [],
-        |r| r.get(0),
-    )?;
-    if !exists {
+    let (bounds, bootstrap): (bool, bool) = c.prepare_cached(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='event_profile_request_bounds'),EXISTS(SELECT 1 FROM sqlite_master WHERE name='event_profile_request_bootstrap')"
+    )?.query_row([], |r| Ok((r.get(0)?,r.get(1)?)))?;
+    if !bounds {
         c.execute_batch(SCHEMA)?;
     }
     crate::storage::profile::manifest::validate_ddl(c, SCHEMA)?;
-    if !c.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='event_profile_request_bootstrap')",
-        [],
-        |r| r.get::<_, bool>(0),
-    )? {
+    if !bootstrap {
         c.execute_batch(BOOTSTRAP_SCHEMA)?;
     }
     crate::storage::profile::manifest::validate_ddl(c, BOOTSTRAP_SCHEMA)
@@ -49,15 +43,21 @@ impl EventRepository {
     /// requests left by an older binary. Missing rows never authorize deletion.
     pub(super) fn migrate_profile_request_bounds_on(&self, c: &Connection) -> Result<(), LogError> {
         ensure_on(c)?;
+        let current: Option<(Option<Vec<u8>>,bool)> = c.prepare_cached(
+            "SELECT after_conversation,complete FROM event_profile_request_bootstrap WHERE domain=?1"
+        )?.query_row([self.domain.0.as_slice()],|r|Ok((r.get(0)?, r.get(1)?))).optional()?;
+        let after = match current {
+            Some((_, true)) => return Ok(()),
+            Some((after, false)) => after,
+            None => {
+                c.execute(
+                    "INSERT INTO event_profile_request_bootstrap VALUES(?1,NULL,0)",
+                    [self.domain.0.as_slice()],
+                )?;
+                None
+            }
+        };
         let cutoff = self.latest_profile_request_cut_on(c)?;
-        c.execute(
-            "INSERT OR IGNORE INTO event_profile_request_bootstrap VALUES(?1,NULL,0)",
-            [self.domain.0.as_slice()],
-        )?;
-        let (after,complete):(Option<Vec<u8>>,bool)=c.query_row("SELECT after_conversation,complete FROM event_profile_request_bootstrap WHERE domain=?1",[self.domain.0.as_slice()],|r|Ok((r.get(0)?,r.get(1)?)))?;
-        if complete {
-            return Ok(());
-        }
         let next: Option<Vec<u8>> = c
             .query_row(
                 NEXT_REQUEST_SQL,

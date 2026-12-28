@@ -579,6 +579,12 @@ and `selection_retirement_recovers_when_cleanup_rolls_back`. Reuse the
 cleanup owner's continuation decision only when later arrivals have an
 independent wake. Count probes on an actual owner turn in
 `quiet_profile_turn_checks_cleanup_and_empty_retry_cut_once`.
+When derived progress is isolated from source notifications, return an
+explicit continuation even for a cleanup page that leaves the cursor
+unchanged. Restrict writes at the database boundary and test rollback
+of a trigger crossing that boundary. See
+`profile_scan_checkpoints_are_local_until_publication` and
+`profile_scan_reopens_and_stale_work_is_cleaned_within_budget`.
 
 Separate an idle deadline from a fairness cap when validated work can span
 multiple exchanges. Report accepted progress at its owner before any later

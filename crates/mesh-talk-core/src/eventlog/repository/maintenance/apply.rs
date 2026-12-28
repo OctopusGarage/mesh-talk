@@ -40,7 +40,7 @@ impl EventRepository {
             });
         }
         let (source, total) = self.domain_maintenance_on(c)?;
-        if job.count < 8 || job.bytes < total / 8 + i64::from(total % 8 != 0) {
+        if job.below_apply_threshold(total) {
             return Ok(MaintenanceApply {
                 state: MaintenanceState::Ready,
                 dropped: 0,

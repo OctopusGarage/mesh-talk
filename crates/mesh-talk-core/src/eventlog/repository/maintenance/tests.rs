@@ -115,6 +115,10 @@ fn completed_negative_profile_snapshot_survives_ordinary_appends_without_rescan(
     let complete = finish(&repo, old);
     assert_eq!(complete.candidates, 10);
     assert!(complete.candidate_bytes < repo.estimated_bytes().unwrap() / 8);
+    assert!(matches!(
+        repo.begin_profile_turn().unwrap(),
+        ProfileStart::Quiet
+    ));
     assert_eq!(repo.apply_profile_maintenance(old).unwrap().dropped, 0);
     let bodies = repo.body_read_counts();
     for (conv, parent, seq) in [
@@ -411,6 +415,11 @@ fn negative_profile_snapshot_reopens_and_preserves_exact_token_guards() {
             ..fresh
         },
     ] {
+        assert!(
+            !repo
+                .checkpoint_profile_scan(wrong, PageBudget::default())
+                .unwrap()
+        );
         assert_eq!(
             repo.step_profile_maintenance(wrong, PageBudget::default())
                 .unwrap()
@@ -607,6 +616,25 @@ fn profile_scan_reopens_and_stale_work_is_cleaned_within_budget() {
         Ok(())
     })
     .unwrap();
+    let before = repo.observe_profile_work().unwrap();
+    let changes = db.subscribe_source_changes();
+    assert!(matches!(
+        repo.begin_profile_turn().unwrap(),
+        ProfileStart::Checkpoint(_)
+    ));
+    assert!(
+        repo.checkpoint_profile_scan(
+            new,
+            PageBudget {
+                rows: 6,
+                bytes: 6 * WORK_BYTES
+            }
+        )
+        .unwrap()
+    );
+    assert_eq!(remaining(), 0);
+    assert_eq!(repo.observe_profile_work().unwrap(), before);
+    assert!(!changes.has_changed().unwrap());
     drop(repo);
     let reopened = EventRepository::new(db, EventDomainId([1; 16])).unwrap();
     let complete = finish(&reopened, new);
@@ -1471,6 +1499,96 @@ fn committed_kind_observation_baselines_then_bounds_pages_without_writes_or_bodi
     assert_eq!(db.read(|c| Ok(c.total_changes())).unwrap(), changes);
     assert_eq!(db.successful_write_commits(), commits);
     assert_eq!(repo.body_read_counts(), bodies);
+}
+
+#[test]
+fn profile_scan_checkpoints_are_local_until_publication() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = database(&dir);
+    let repo = EventRepository::new(db.clone(), EventDomainId([1; 16])).unwrap();
+    let author = DeviceIdentity::generate();
+    for sequence in 1..=66 {
+        repo.append(&event(
+            &author,
+            sequence,
+            vec![],
+            sequence,
+            EventKind::Profile,
+        ))
+        .unwrap();
+    }
+    repo.request_profile_maintenance(&ConversationId::new([1; 32]))
+        .unwrap();
+    let token = repo.begin_profile_maintenance().unwrap();
+    let page = |rows| PageBudget {
+        rows,
+        bytes: rows * WORK_BYTES,
+    };
+    for _ in 0..3 {
+        if matches!(
+            repo.begin_profile_turn().unwrap(),
+            ProfileStart::Checkpoint(_)
+        ) {
+            break;
+        }
+        repo.step_profile_maintenance(token, page(1)).unwrap();
+    }
+    assert!(matches!(
+        repo.begin_profile_turn().unwrap(),
+        ProfileStart::Checkpoint(_)
+    ));
+    assert!(matches!(
+        repo.checkpoint_profile_scan(token, page(0)),
+        Err(LogError::InvalidPageBudget)
+    ));
+    assert!(matches!(
+        repo.checkpoint_profile_scan(
+            token,
+            PageBudget {
+                rows: 1,
+                bytes: WORK_BYTES - 1
+            }
+        ),
+        Err(LogError::PageBudgetTooSmall { .. })
+    ));
+    let saved = repo.observe_profile_work().unwrap();
+    db.transaction(|c| {
+        c.execute_batch("CREATE TEMP TRIGGER cross_profile_boundary AFTER UPDATE OF after_id ON event_profile_jobs BEGIN DELETE FROM event_profile_requests; END")?;
+        Ok(())
+    }).unwrap();
+    let changes = db.subscribe_source_changes();
+    assert!(repo.checkpoint_profile_scan(token, page(32)).is_err());
+    assert_eq!(repo.observe_profile_work().unwrap(), saved);
+    assert!(!changes.has_changed().unwrap());
+    db.transaction(|c| {
+        c.execute_batch("DROP TRIGGER cross_profile_boundary")?;
+        Ok(())
+    })
+    .unwrap();
+    let stamp = db.work_hint_stamp().unwrap().unwrap();
+    let epoch = db.source_epoch();
+    let commits = db.successful_write_commits();
+    for _ in 0..3 {
+        assert!(repo.checkpoint_profile_scan(token, page(32)).unwrap());
+    }
+    assert!(!repo.checkpoint_profile_scan(token, page(32)).unwrap());
+    assert_eq!(db.successful_write_commits(), commits + 3);
+    assert_eq!(
+        repo.observe_profile_work().unwrap().job.unwrap().candidates,
+        64
+    );
+    assert!(!changes.has_changed().unwrap());
+    assert_eq!(db.source_epoch(), epoch);
+    assert_eq!(db.work_hint_stamp().unwrap(), Some(stamp));
+    assert_eq!(finish(&repo, token).candidates, 64);
+    assert!(matches!(
+        repo.begin_profile_turn().unwrap(),
+        ProfileStart::Full(_)
+    ));
+    let publication = db.subscribe_source_changes();
+    assert_eq!(repo.apply_profile_maintenance(token).unwrap().dropped, 64);
+    assert!(publication.has_changed().unwrap());
+    assert!(db.source_epoch() > epoch);
 }
 
 #[test]

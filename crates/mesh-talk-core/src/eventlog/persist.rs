@@ -2,7 +2,7 @@
 //! repository; the explicit standalone constructor preserves legacy SDK files.
 //! Owned reads distinguish absence from storage errors and retain no body cache.
 use super::repository::EventRepository;
-use super::repository::maintenance::MaintenanceState;
+use super::repository::maintenance::{MaintenanceState, ProfileStart};
 use super::repository::pages::PageBudget;
 use super::sync::SyncStore;
 use super::{AppendOutcome, Author, ConversationId, Event, EventId, LogError};
@@ -526,10 +526,19 @@ impl PersistentEventLog {
         }
     }
     pub fn drain_one_profile_compaction(&mut self) -> Result<Option<usize>, LogError> {
+        self.drain_profile_compaction_turn(false)
+            .map(|(dropped, _)| dropped)
+    }
+
+    /// A checkpoint-only commit must schedule its own continuation. Removing
+    /// stale candidates can leave even the old completed job's cursor unchanged.
+    pub(crate) fn drain_profile_compaction_turn(
+        &mut self,
+        background: bool,
+    ) -> Result<(Option<usize>, bool), LogError> {
         match &mut self.backend {
-            Backend::Legacy(log) => log.drain_one_profile_compaction(),
+            Backend::Legacy(log) => log.drain_one_profile_compaction().map(|n| (n, false)),
             Backend::Indexed(repository) => {
-                let token = repository.begin_profile_maintenance()?;
                 // The participant's mailbox shares this connection. Commit a
                 // small cursor step and let the maintenance owner re-admit
                 // unfinished work after releasing the log and database locks.
@@ -537,13 +546,32 @@ impl PersistentEventLog {
                     rows: 32,
                     ..PageBudget::default()
                 };
-                if repository.step_profile_maintenance(token, scan)?.state
-                    != MaintenanceState::Ready
-                {
-                    return Ok(None);
+                let token = if background {
+                    match repository.begin_profile_turn()? {
+                        ProfileStart::Quiet => return Ok((Some(0), false)),
+                        ProfileStart::Checkpoint(token) => {
+                            if repository.checkpoint_profile_scan(token, scan)? {
+                                return Ok((None, true));
+                            }
+                            token
+                        }
+                        ProfileStart::Full(token) => token,
+                    }
+                } else {
+                    repository.begin_profile_maintenance()?
+                };
+                let page = repository.step_profile_maintenance(token, scan)?;
+                if page.state != MaintenanceState::Ready {
+                    return Ok((
+                        None,
+                        page.state == MaintenanceState::Pending && page.examined > 0,
+                    ));
                 }
                 let applied = repository.apply_profile_maintenance(token)?;
-                Ok((applied.state == MaintenanceState::Ready).then_some(applied.dropped))
+                Ok((
+                    (applied.state == MaintenanceState::Ready).then_some(applied.dropped),
+                    false,
+                ))
             }
         }
     }
@@ -703,6 +731,13 @@ mod tests {
         drop(log);
 
         let mut reopened = PersistentEventLog::from_backend(Backend::Indexed(Box::new(open())));
+        // The background owner resumes within a guarded page and gets an
+        // explicit continuation even when the last run is shorter than 32.
+        assert_eq!(
+            reopened.drain_profile_compaction_turn(true).unwrap(),
+            (None, true)
+        );
+        assert_eq!(reopened.conversation_len(&conversation).unwrap(), 40);
         assert_eq!(reopened.drain_one_profile_compaction().unwrap(), Some(38));
         assert_eq!(reopened.conversation_len(&conversation).unwrap(), 2);
     }

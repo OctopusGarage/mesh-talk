@@ -528,6 +528,13 @@ rollback and reopen in `profile_scan_reopens_and_stale_work_is_cleaned_within_bu
 A quiet turn checks the selection cleanup queue once and reads an empty
 retry bound once per sweep. Verify with
 `quiet_profile_turn_checks_cleanup_and_empty_retry_cut_once`.
+For a completed current snapshot below either apply threshold, stop after
+one admission transaction. Count database calls, changed rows, pager writes
+and physical bytes separately. During a multi-page scan, check that progress
+commits leave source subscriptions and work hints unchanged. Compare mailbox
+wakes with profile appends and scan pages in the same window. Verify the
+write boundary and rollback with
+`profile_scan_checkpoints_are_local_until_publication`.
 These bounds cover scan work, with no wall-time guarantee for a single
 statement, commit or atomic apply. Exercise
 `background_profile_compaction_releases_the_database_and_resumes_after_reopen`.

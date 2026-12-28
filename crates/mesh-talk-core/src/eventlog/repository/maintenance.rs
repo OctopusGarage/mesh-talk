@@ -34,6 +34,25 @@ pub(crate) struct ProfileMaintenanceToken {
     job: [u8; 16],
     revision: i64,
 }
+/// Decided under the database owner, after checking legacy request bounds.
+pub(crate) enum ProfileStart {
+    Quiet,
+    Checkpoint(ProfileMaintenanceToken),
+    Full(ProfileMaintenanceToken),
+}
+
+const MIN_PROFILE_CANDIDATES: i64 = 8;
+
+fn minimum_profile_bytes(total: i64) -> i64 {
+    total / 8 + i64::from(total % 8 != 0)
+}
+
+impl ProfileJob {
+    fn below_apply_threshold(&self, total: i64) -> bool {
+        self.count < MIN_PROFILE_CANDIDATES || self.bytes < minimum_profile_bytes(total)
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct MaintenanceProgress {
     pub state: MaintenanceState,
@@ -138,9 +157,9 @@ impl EventRepository {
         old_total: i64,
     ) -> Result<(), LogError> {
         c.execute(
-            "UPDATE event_profile_jobs SET source_revision=?3 WHERE domain=?1 AND source_revision=?2 AND complete=1 AND (candidate_count<8 OR candidate_bytes<?4)",
+            "UPDATE event_profile_jobs SET source_revision=?3 WHERE domain=?1 AND source_revision=?2 AND complete=1 AND (candidate_count<?5 OR candidate_bytes<?4)",
             params![self.domain.0.as_slice(), old_revision, new_revision,
-                old_total / 8 + i64::from(old_total % 8 != 0)],
+                minimum_profile_bytes(old_total), MIN_PROFILE_CANDIDATES],
         )?;
         Ok(())
     }

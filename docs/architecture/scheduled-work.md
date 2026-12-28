@@ -349,6 +349,13 @@ durable work identity and the existing policy for eligible destinations.
    across independent executors or processes.
 
 
+The Profile maintenance loop owns the next bounded scan turn. A committed
+intermediate page requests the existing continuation delay, including a
+stale cleanup page that changes no cursor fields. Preserve concurrent source
+notifications and independent lease, contention and repair deadlines. An
+exhausted or invalidated page returns to ordinary admission for a fresh
+check before any request or source mutation.
+
 Group file discovery retains its existing cursor, wake subscriptions and
 repair deadline. Each bounded transcript page advances over all examined
 ordinals and loads bodies only for indexed manifest candidates. The scheduler
