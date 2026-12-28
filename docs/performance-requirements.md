@@ -503,6 +503,13 @@ the requested tail of 33 records arrives first and the next settled pass
 uses fewer than ten frames. The cancellation fixture retains all 19 records
 after resuming. These are order and completeness checks, not WAN timings.
 
+For budgeted recovery, charge an early probe once across consecutive
+qualified continuations for the same target. Keep at most one target ID per
+pending dispatch, with no additional queue or wake. In
+`account_budget_resumes_without_repeating_the_same_priority_probe`, split
+51 rows over four streams. Require both distinct targets to go first once,
+all 51 ordinary checks in order and a separate final custody check.
+
 For modern incremental history, the background group control worker
 shares two rolling 30-second limits
 across member devices, both mailbox generations, office changes and retries.

@@ -526,6 +526,8 @@ type FileDispatchRemote = (RemoteBinding, (i64, i64));
 // cannot answer a custody request or establish a completed publication.
 #[derive(Clone)]
 struct PendingDispatch {
+    // Ordering only. Neither a wrapper nor an answer crosses streams.
+    prioritized: Option<EventId>,
     remote: RemoteBinding,
     floor: (i64, i64),
     dense: Option<DispatchedRanks>,
@@ -1697,12 +1699,20 @@ impl Node {
                 let pending = entry
                     .pending_dispatch
                     .get_or_insert_with(|| PendingDispatch {
+                        prioritized: None,
                         remote: remote.clone(),
                         floor,
                         dense: active.dispatched,
                         sparse: None,
                     });
                 pending.floor = floor;
+                if p.control_history.is_some()
+                    && let Some((target, _)) = active.early_upload
+                {
+                    // Attach the hint only after ordinary progress. An early
+                    // send alone cannot create or advance a continuation.
+                    pending.prioritized = Some(target);
+                }
                 if let Some(page) = &active.dense_page {
                     // The acknowledged front is still queued. Never count the rest
                     // of this page, even if the channel closes on the next request.
@@ -3613,7 +3623,14 @@ impl Node {
             if let Some(pending) = pending
                 && (p.intent == MailboxIntent::HistoryPublication || done)
             {
+                let budgeted = p.control_history.is_some();
                 let active = state_mut(p);
+                // Only a qualified continuation can give this slot back to
+                // ordinary rows. A different target still goes first. Do not
+                // populate early_upload or suppress final custody checks.
+                if budgeted && active.priority_target == pending.prioritized {
+                    active.priority_target = None;
+                }
                 active.dispatched = pending.dense;
                 active.sparse = pending.sparse;
             }
@@ -4449,6 +4466,7 @@ mod upload_admission_tests {
             count: 40,
         };
         let mut pending = PendingDispatch {
+            prioritized: Some(EventId::new([8; 32])),
             remote: remote.clone(),
             floor: (15, 10),
             dense: Some(DispatchedRanks {
@@ -4459,6 +4477,7 @@ mod upload_admission_tests {
         };
         let resumed = pending.resume(&remote, (16, 11), order).unwrap();
         assert_eq!(resumed.dense.unwrap().last, 18);
+        assert_eq!(resumed.prioritized, pending.prioritized);
         assert!(pending.resume(&remote, (14, 11), order).is_none());
         assert!(pending.resume(&remote, (16, 9), order).is_none());
         order.count = 18;

@@ -3597,6 +3597,13 @@ the canonical scan reaches its rank. Keep the final fresh custody check and
 both mailbox scopes. The receiver still enforces dependencies, so a missing
 parent may delay admission even when the wrapper arrives first.
 
+After a budgeted priority send and ordinary progress, remember only which
+inner ID took the early slot on that pending dispatch. Resume the ordinary
+order for the same target only after validating the selection, relay binding,
+order and both remote floors. Another target can go first. Live sends retain
+their priority. The hint cannot answer a probe, advance progress or suppress
+ordinary dispatch, repair or final confirmation.
+
 For modern group control recovery, the worker admits at most 64 selected
 history IDs and 64 pre-upload wrapper checks per rolling 30 seconds in total.
 Reserve an entire batch before the first request, including both parts

@@ -289,6 +289,13 @@ mail without increasing event count, expiry, slack or the plaintext lease
 limit. Keep the default unchanged. See the
 [headless resource checks](performance-requirements.md#headless-post-office-nodes).
 
+## Keep recovery priority with the interrupted publication
+
+Once ordinary rows advance, a budgeted retry may remember the last ID that
+went first. Reuse it only to choose order under the existing
+[dispatch checks](network-design-reference.md#incremental-opaque-mailbox-synchronization).
+Keep every custody answer on its original stream.
+
 ## Let relay-only delivery start crossing offices during publication
 
 For a targeted send, publishing office-local history first delayed the only

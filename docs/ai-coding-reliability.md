@@ -3613,6 +3613,11 @@ work forever if each window holds fewer items than the list. Check repeated
 refusals, a concurrent failure and a new revision on the owning queue. See
 `account_recovery_budget_resumes_a_finite_relay_suffix`
 and `control_history_budget_limits_account_recovery_even_with_a_confirmation_target`.
+Check priority work independently of ordinary cursor progress. Reconnecting
+can keep spending a shared allowance on the same priority item while the
+cursor advances. Count actual requests across a change of target and require
+fresh final confirmation in
+`account_budget_resumes_without_repeating_the_same_priority_probe`.
 The group control owner keeps bounded, expiring scheduling progress by
 device and by transport path. Validate the original target set, clear
 progress on fresh inputs and retain the normal repair path. Verify with

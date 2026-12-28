@@ -3866,6 +3866,87 @@ async fn control_history_budget_limits_account_recovery_even_with_a_confirmation
 }
 
 #[tokio::test(start_paused = true)]
+async fn account_budget_resumes_without_repeating_the_same_priority_probe() {
+    use crate::node::channels::ControlReplayTargets;
+    let page = incremental::WRAPPER_PAGE_IDS;
+    let count = 3 * page + 3;
+    let (_directory, node, remote, conversation, _) = cold_history(count as u64);
+    let root = tempfile::tempdir().unwrap();
+    let office = IndexedPostOffice::open_with_lease(
+        ProfileStorageLease::acquire(root.path()).unwrap(),
+        &root.path().join("relay.log"),
+        "pw",
+        DeviceIdentity::generate(),
+    )
+    .unwrap();
+    let peer = remote.public();
+    // Populate the federated mailbox through another relay. All subsequent
+    // probes are hits, with no previous completion for the measured endpoint.
+    let (_, _, pairs) = recorded_scope_exchange(
+        &node,
+        office.clone(),
+        &DeviceIdentity::generate(),
+        &peer,
+        conversation,
+        true,
+        None,
+        MailboxIntent::HistoryPublication,
+    )
+    .await;
+    assert_eq!(pairs.len(), count);
+    let relay = DeviceIdentity::generate();
+    let budget = ControlHistoryBudget::default();
+    for turn in 0..4 {
+        // Leave one ordinary page available per stream. Both priority
+        // targets lie in the final page.
+        budget
+            .admit(HistoryBatch::Selected(ControlHistoryBudget::LIMIT - page))
+            .unwrap();
+        let recovery = ControlReplayTargets::account_turn(&budget, 0);
+        let target = pairs[count - 1 - turn / 2];
+        let (mut channel, task) = connect_recording_relay(&node, office.clone(), &relay).await;
+        let mailbox = RelayMailbox::federated(&node.identity, &peer).unwrap();
+        let scope = mailbox.id();
+        let result = node
+            .opaque_mailbox_round_confirmed_observing(
+                &mut channel,
+                &peer,
+                Some(conversation),
+                mailbox,
+                Some(target.0),
+                MailboxIntent::HistoryPublication,
+                RoundObservation::ControlReplay(&recovery),
+            )
+            .await;
+        drop(channel);
+        let (_, observed) = task.await.unwrap();
+        let mut expected = Vec::new();
+        if turn == 0 || turn == 2 {
+            expected.push((scope, target.1, true));
+        }
+        expected.extend(
+            pairs
+                .iter()
+                .skip(turn * page)
+                .take(page)
+                .map(|&(_, outer)| (scope, outer, true)),
+        );
+        if turn == 3 {
+            // Ordinary rank and final custody both require fresh evidence.
+            expected.push((scope, target.1, true));
+            assert!(result.unwrap().confirmed);
+        } else {
+            assert!(matches!(
+                result,
+                Err(crate::node::session::SessionError::ResourceUnavailable)
+            ));
+        }
+        assert_eq!(observed, expected, "turn {turn}");
+        tokio::time::advance(ControlHistoryBudget::WINDOW).await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn control_history_budget_resumes_without_reprobing_or_certifying_a_partial_page() {
     assert_history_budget_continuation(HistoryRetry::Control).await;
     assert_history_budget_continuation(HistoryRetry::Profile).await;
