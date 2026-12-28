@@ -29,6 +29,7 @@ type PairedDevice = DeviceKeys & { certificate: Binding["certificate"] };
 type Box = Awaited<ReturnType<typeof federatedMailbox>>;
 type Guard = () => void;
 interface Snapshot {
+  noteLinks?: import("./contact-notes.js").NoteLink[];
   denied?: boolean;
   revision: number;
   contacts: Contact[];

@@ -1,3 +1,4 @@
+import { recordNote, syncNotes, type NoteLink } from "./contact-notes.js";
 import { directoryForRefresh } from "./message-storage.js";
 import { historyReader } from "./history-reader.js";
 import {
@@ -1342,8 +1343,20 @@ function detailPage(page: string) {
     $("nickname-form").hidden = recipient.remark === undefined;
     $("nickname").value = recipient.remark ?? "";
     $("nickname").placeholder = recipient.name;
-    $("nickname-result").textContent = "";
-    $("save-nickname").disabled = true;
+    const choices = recipient.noteConflict;
+    $("nickname-result").textContent = choices?.length
+      ? t("Other edits · Choose a value or type a new one, then save.", "有不同的修改，选择一项或重新输入后保存。") : "";
+    for (const value of choices ?? []) {
+      const choice = document.createElement("button");
+      choice.type = "button";
+      choice.textContent = value || t("Clear nickname", "清空备注");
+      choice.onclick = () => {
+        nickname.value = value;
+        $("save-nickname").disabled = false;
+      };
+      $("nickname-result").append(choice);
+    }
+    $("save-nickname").disabled = !choices?.length;
   }
   if (network) {
     showRoute();
@@ -1889,7 +1902,18 @@ function refreshNetworkDirectory() {
   void directoryForRefresh<Directory>(
     "directory/" + hex(binding.certificate.signature),
   )
-    .then((local) => syncDirectory(binding, local, guard, refreshChatProfile))
+    .then(async (local) => {
+      try {
+        await syncDirectory(binding, local, guard, refreshChatProfile);
+      } catch (error) {
+        guard();
+        if (local && !local.denied && temporaryFailure(error)) {
+          const projected = await phoneNotes(binding, local, false, guard);
+          guard();
+          refreshChatProfile(projected);
+        }
+      }
+    })
     .catch(() => {})
     .finally(() => {
       if (directoryRead !== run) return;
@@ -1905,6 +1929,7 @@ function refreshChatProfile(contacts: Contact[]) {
     (p) => p.account === recipient?.account && p.device === recipient?.device,
   );
   if (!recipient || !current) return;
+  recipient.noteConflict = current.noteConflict;
   // Keep the session, recipient keys, scroll position and draft intact.
   const sameAvatar =
     current.avatarRevision === recipient.avatarRevision &&
@@ -1939,6 +1964,17 @@ function refreshChatProfile(contacts: Contact[]) {
     drawAvatar(icon, recipient);
   }
 }
+function temporaryFailure(error: unknown) {
+  const status = httpStatus(error);
+  return (error instanceof ConnectionProblem && !status) || status === 408 ||
+    status === 429 || (typeof status === "number" && status >= 500);
+}
+async function phoneNotes(binding: Binding, local: Directory, direct: boolean, guard: () => void) {
+  if (local.denied || !local.noteLinks?.length) return local.contacts;
+  const offices = directoryNodes().filter(node =>
+    accountOffices.some(route => route.key === node.key && route.url === node.url));
+  return syncNotes(binding,local.noteLinks,offices,local.contacts,direct,guard).catch(() => local.contacts);
+}
 async function syncDirectory(
   binding: Binding,
   local: Directory | undefined,
@@ -1951,6 +1987,7 @@ async function syncDirectory(
   const online = new Set<string>();
   let discovered: Gateway[] = [],
     offices: unknown[] = [];
+  let noteLinks: NoteLink[] | undefined;
   const contacts = await listContacts(
     previous,
     online,
@@ -1958,7 +1995,7 @@ async function syncDirectory(
       offices = hints;
       discovered = routes;
     },
-    { owner: binding, guard },
+    { owner: binding, guard, availability: approvedDirectoryNodes().length > 0, onLinks: (links) => { noteLinks = links; } },
   ).catch(async (error) => {
     guard();
     if ([401, 403].includes(Number(httpStatus(error))) && !local?.denied) {
@@ -1979,9 +2016,10 @@ async function syncDirectory(
     await applyDirectory(binding, discovered, offices, guard);
   guard();
   for (const id of online) observe(id, Date.now() + 10000);
-  if (!local || local.denied || JSON.stringify(local.contacts) !== JSON.stringify(contacts)) {
+  if (!local || local.denied || JSON.stringify(local.noteLinks) !== JSON.stringify(noteLinks) || JSON.stringify(local.contacts) !== JSON.stringify(contacts)) {
     local = {
       revision: Math.max(Date.now(), (local?.revision ?? 0) + 1),
+      noteLinks,
       contacts,
     };
     await localPreference(key, local);
@@ -2000,7 +2038,10 @@ async function syncDirectory(
     ).catch(() => {});
     if (onChatRefresh) await replication;
   }
-  return contacts;
+  const projected = await phoneNotes(binding,local,true,guard);
+  guard();
+  if (projected !== contacts) onChatRefresh?.(projected);
+  return projected;
 }
 async function applyDirectory(
   binding: Binding,
@@ -2106,6 +2147,7 @@ function renderDirectory(
         !!next &&
         peer.device === next.device &&
         peer.name === next.name &&
+        JSON.stringify(peer.noteConflict) === JSON.stringify(next.noteConflict) &&
         peer.remark === next.remark &&
         peer.avatarRevision === next.avatarRevision &&
         peer.avatar === next.avatar &&
@@ -2127,6 +2169,7 @@ function renderDirectory(
   }
   describeDirectory();
   recent.toggleAttribute("data-listed", listed);
+  if (recipient && current) recipient.noteConflict = current.noteConflict;
   if (recipient && current && current.remark !== recipient.remark) {
     recipient.remark = current.remark;
     labelContact(required(recent.querySelector("strong")), recipient);
@@ -2257,12 +2300,7 @@ async function loadContacts(background = false, initial?: Directory) {
         throw error;
       // Only transport failures and temporary overload trigger another route.
       // A bad proof cannot replace the local view or authorize another read.
-      const retryable =
-        (error instanceof ConnectionProblem && !status) ||
-        status === 408 ||
-        status === 429 ||
-        (typeof status === "number" && status >= 500);
-      if (!retryable) {
+      if (!temporaryFailure(error)) {
         if (!local) throw error;
         renderDirectory(previous, true, false, quiet);
         if (!background) $("recipient-status").textContent = describe(error);
@@ -2277,7 +2315,7 @@ async function loadContacts(background = false, initial?: Directory) {
       guard();
       if (recovered) {
         fromOffice = true;
-        await localPreference(key, recovered);
+        await localPreference(key, { ...recovered, noteLinks: local?.noteLinks });
         guard();
         refreshInbox(previous, recovered.contacts);
         if (nodes.length > 1)
@@ -2288,7 +2326,8 @@ async function loadContacts(background = false, initial?: Directory) {
             guard,
           ).catch(() => {});
       }
-      contacts = (recovered?.contacts ?? previous)
+      const restored = recovered ? { ...recovered, noteLinks:local?.noteLinks } : local;
+      contacts = (restored ? await phoneNotes(binding,restored,false,guard) : previous)
         .slice()
         .sort((a, b) => a.name.localeCompare(b.name));
       if (!contacts.length && !recovered && !local) throw error;
@@ -2350,7 +2389,10 @@ async function selectRecipient(id: string, expected?: Contact) {
       (expected.account !== peer.account || expected.name !== peer.name)
     )
       throw Error("Recipient identity mismatch");
-    if (expected) peer.remark = expected.remark;
+    if (expected) {
+      peer.remark = expected.remark;
+      peer.noteConflict = expected.noteConflict;
+    }
     if (expected?.avatarRevision)
       Object.assign(peer, {
         avatarRevision: expected.avatarRevision,
@@ -2571,7 +2613,7 @@ const nickname = $("nickname");
 nickname.oninput = () => {
   $("nickname-result").textContent = "";
   $("save-nickname").disabled =
-    !recipient || nickname.value.trim() === (recipient.remark ?? "");
+    !recipient || (!recipient.noteConflict && nickname.value.trim() === (recipient.remark ?? ""));
 };
 $("nickname-form").onsubmit = async (event) => {
   event.preventDefault();
@@ -2598,13 +2640,34 @@ $("nickname-form").onsubmit = async (event) => {
     detailsSession === session;
   nickname.readOnly = $("save-nickname").disabled = true;
   try {
-    await saveRemark(peer, owner, value, () => {
+    const guard = () => {
       if (!current()) throw new DOMException("Inactive", "AbortError");
-    });
+    };
+    const local = await directoryForRefresh<Directory>("directory/" + hex(owner.certificate.signature));
+    guard();
+    const links = local && !local.denied && local.contacts.some(c => c.account === peer.account)
+      ? local.noteLinks ?? [] : [];
+    let pending = false;
+    try {
+      await saveRemark(peer, owner, value, guard);
+    } catch (error) {
+      guard();
+      if (!temporaryFailure(error) || !links.length) throw error;
+      pending = true;
+    }
+    guard();
+    const stored = await recordNote(owner,links,peer,value,guard,!pending).catch(() => false);
+    if (pending && !stored) throw Error("Not saved");
     if (!current()) return;
+    peer.noteConflict = undefined;
     peer.remark = value || null;
     $("title").textContent = displayName(peer);
     directoryDue = true;
+    if (pending) {
+      $("nickname-result").textContent = t("Saved on this device. Sync pending.", "已保存在此设备，等待同步。");
+      nickname.readOnly = false;
+      return;
+    }
     dialog.close();
   } catch (error) {
     if (!current()) return;
@@ -3171,7 +3234,11 @@ async function officeRequest(
         const confirmed = { url: hint.url, key: hint.key, presence: true };
         const routes = orderedOffices(previous ?? [], confirmed);
         await localPreference(name, routes);
-        if (binding === linked) accountOffices = routes;
+        if (binding === linked) {
+          if (!accountOffices.some(o => o.key === confirmed.key && o.url === confirmed.url))
+            directoryDue = true;
+          accountOffices = routes;
+        }
       });
     }
     return result;

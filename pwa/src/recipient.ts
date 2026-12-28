@@ -22,6 +22,7 @@ export function activeDesktop(binding: Binding): Binding {
     : binding;
 }
 interface ContactReply {
+  noteLinks?: unknown;
   availability?: unknown;
   remarks?: unknown;
   next?: string | null;
@@ -44,6 +45,7 @@ export interface Announcement extends PublicDevice {
   avatar?: unknown;
 }
 export interface Contact extends Peer {
+  noteConflict?: string[];
   availability?: import("./availability.js").Permission;
   // Private to the linked account. Undefined is a legacy host, null a clear.
   remark?: string | null;
@@ -200,6 +202,7 @@ export class GatewayError extends Error {
 }
 
 interface Challenge {
+  availability?: unknown;
   nonce: unknown;
   signature: string;
   events?: unknown;
@@ -279,6 +282,7 @@ export async function gatewayChallenge(binding: Gateway, timeout?: number) {
     nonce,
     gatewayKey,
     events: challenge.events === 1,
+    availability: challenge.availability === 1,
   };
 }
 
@@ -301,7 +305,7 @@ async function desktopChallenge(enrolled: Binding, timeout?: number) {
     return { binding: next, ...(await gatewayChallenge(next, timeout)) };
   }
 }
-type DirectoryRead = { owner: Binding; guard: () => void; source?: string };
+type DirectoryRead = { onLinks?: (links: import("./contact-notes.js").NoteLink[]) => void; availability?: boolean; owner: Binding; guard: () => void; source?: string };
 
 async function authorized(
   domain: string,
@@ -320,19 +324,20 @@ async function authorized(
   )
     throw Error("Paired account changed");
   if (!enrolled) throw new Error("Link this phone first");
-  const { binding, nonce, gatewayKey } = await desktopChallenge(
+  const { binding, nonce, gatewayKey, availability } = await desktopChallenge(
     enrolled,
     timeout,
   );
   read?.guard();
   if (read?.source && hex(gatewayKey) !== read.source)
     throw Error("Desktop changed during directory refresh");
+  const requestAvailability = availability && read?.availability && domain === "mesh-talk-browser-contacts-v1";
   const device = await loadDevice();
   const signature = await crypto.subtle.sign(
     "Ed25519",
     device.signing.privateKey,
     join(
-      utf8(domain),
+      utf8(requestAvailability ? "mesh-talk-browser-availability-v1" : domain),
       gatewayKey,
       nonce,
       typeof payload === "function" ? payload(binding) : payload,
@@ -340,6 +345,7 @@ async function authorized(
   );
   return {
     binding,
+    requestAvailability,
     device,
     nonce: [...nonce],
     signature: hex(new Uint8Array(signature)),
@@ -597,7 +603,7 @@ async function lookup(
   read?: DirectoryRead,
 ): Promise<Directory | Announcement> {
   const listing = target === undefined;
-  const { binding, device, nonce, signature } = await authorized(
+  const { binding, device, nonce, signature, requestAvailability } = await authorized(
     listing
       ? "mesh-talk-browser-contacts-v1"
       : "mesh-talk-browser-recipient-v1",
@@ -608,6 +614,7 @@ async function lookup(
   const request = {
     device: await publicDevice(device),
     nonce,
+    availability: requestAvailability || undefined,
     avatars,
     after,
     target,
@@ -615,7 +622,7 @@ async function lookup(
   };
   read?.guard();
   if (!listing) return post(binding.gateway, "/v1/recipient", request);
-  const { records, gateways, offices, gatewayProof, next, pageProof, remarks, availability } =
+  const { records, gateways, offices, gatewayProof, next, pageProof, remarks, availability, noteLinks } =
     await post(binding.gateway, "/v1/contacts", request).catch((error) => {
       read?.guard();
       // Older gateways reject a large revision map before consuming the nonce.
@@ -676,10 +683,10 @@ async function lookup(
   const desktops = parseDesktops(binding, gateways);
   let permissions: Contact["availability"][] | undefined;
   try {
-    if (typeof availability === "string" && availability.length <= 32768 && pageProof) {
+    if (requestAvailability && typeof availability === "string" && availability.length <= 32768 && pageProof) {
       const payload = await openCommand(device, binding.source, unhex(availability, availability.length / 2));
-      const [tag,generation,through,rows] = JSON.parse(new TextDecoder().decode(payload));
-      if (tag === "mesh-talk-availability-v1" && typeof generation === "string" &&
+      const [tag,generation,through,rows,query] = JSON.parse(new TextDecoder().decode(payload));
+      if (query === hex(nonce) && tag === "mesh-talk-availability-v1" && typeof generation === "string" &&
           Number.isSafeInteger(through) && Array.isArray(rows) && rows.length === records.length) {
         permissions = rows.map(row => Array.isArray(row) && /^[0-9a-f]{64}$/.test(row[0]) &&
           /^[0-9a-f]{128}$/.test(row[1]) ? {generation,through,tag:row[0],proof:row[1]} : undefined);
@@ -724,6 +731,18 @@ async function lookup(
       names = values;
     } catch {
       throw Error("Invalid desktop directory");
+    }
+  }
+  if (requestAvailability && !after && pageProof && names && typeof noteLinks === "string" && noteLinks.length <= 65536) {
+    try {
+      const sealed = await openCommand(device,binding.source,unhex(noteLinks,noteLinks.length/2));
+      const [tag,query,links] = JSON.parse(new TextDecoder().decode(sealed));
+      if (tag === "mesh-talk-contact-notes-v1" && query === hex(nonce) &&
+          Array.isArray(links) && links.length <= 32 && links.every(link =>
+            Array.isArray(link) && link.length === 3 && link.every(field => typeof field === "string")))
+        read?.onLinks?.(links);
+    } catch {
+      // A malformed optional permission cannot authorize any exchange.
     }
   }
   return {

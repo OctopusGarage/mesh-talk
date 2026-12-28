@@ -244,6 +244,31 @@ that authority for another installation.
    before accepting new work after a grant gap. Revocation cannot erase
    previously disclosed data from an unreachable device.
 
+### Directional nickname journals
+
+A desktop issues two directional permissions per pair of enrolled phones
+only when Contacts sync is enabled and the phone requests office support.
+Each binds the account, both device and exchange keys, both grant revisions,
+a dedicated slot and expiry (12–24 hours). Refresh requires a verified
+desktop response for the current challenge. Old hosts need no migration.
+The office checks both grants at access and retains only sealed data under
+the existing 64-row directory quota. A revoked device cannot use a live
+permission on a host that has received the revocation. A disconnected host
+cannot observe a policy change until it reconnects or the permission expires.
+
+The [contact-notes adapter](../../pwa/src/contact-notes.ts) uses one private
+encrypted local record per enrollment for pending edits and verified writer
+checkpoints. Each directional journal holds at most 64 changed contacts and
+55,000 cleartext bytes before sealing. Reject overflow without acknowledging
+an offline edit. Use a monotonic author revision and observed predecessors
+instead of comparing clocks across devices. On directory refresh, use at
+most two concurrent requests and apply to existing verified contacts only.
+Keep conflicting alternatives for explicit selection. Return to the desktop
+through its existing conditional save. No background timer or new mailbox
+receipt is involved. A sibling journal cannot introduce a new contact,
+change a delivery key or replace an authoritative roster. Portable roster
+bootstrap and desktop publication through a standalone office remain separate.
+
 ### Expiring presence across accounts
 
 Use the existing foreground connection owner for two independent operations.

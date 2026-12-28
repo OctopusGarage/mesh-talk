@@ -13,6 +13,14 @@ have an ADR in `docs/adr/`.
 See the [ADR index](adr/README.md) for the small set of decisions promoted to
 long-term records.
 
+## Signed contact permissions are opt-in
+
+Only request an audience projection for an approved office. Regular contact
+pagination should not pay for a second contact history query. Keep the
+[encrypted nickname journal](architecture/shared-client-office-architecture.md#directional-nickname-journals)
+separate from the installation's roster. A grant to read a contact list
+does not authorize one phone to write another phone's replica.
+
 ## Keep file approval specific to the receiving conversation
 
 A private chat grant used to allow the same sender's files in every group.

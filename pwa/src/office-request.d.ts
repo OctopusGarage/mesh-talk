@@ -5,6 +5,7 @@ export interface Office {
   url: string;
   presence?: boolean;
   availabilityOnly?: true;
+  notesOnly?: true;
   signal?: AbortSignal;
   beforeRequest?: () => void;
   capability?: (kind?: "events" | "watch") => void;

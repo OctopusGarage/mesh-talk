@@ -17,7 +17,8 @@ export async function verifyIndependentAvailability(page, dir) {
     .toString("hex");
   const admin = "Bearer " + randomUUID();
   const roots = await page.evaluate(async () => {
-    const { hex, utf8, join, fingerprint } = await import("./wire.js");
+    const { hex, utf8, join, fingerprint, createExchangePair } =
+      await import("./wire.js");
     const { availabilityChecks } = await import("./envelope.js");
     const { availabilityTurn } = await import("./availability.js");
     const checks = await availabilityChecks();
@@ -32,8 +33,8 @@ export async function verifyIndependentAvailability(page, dir) {
     const a = await pair(),
       b = await pair();
     const through = Math.floor(Date.now() / 1000) + 300;
-    async function phone(root, peer) {
-      const signing = await pair(),
+    async function phone(root, peer, installed) {
+      const signing = installed?.signing ?? (await pair()),
         device = await raw(signing),
         account = await raw(root);
       const certificate = {
@@ -67,12 +68,172 @@ export async function verifyIndependentAvailability(page, dir) {
       );
       return {
         signing,
+        exchange: installed?.exchange ?? (await createExchangePair()),
         certificate,
         id,
         permission: { generation: "1", through, tag, proof },
       };
     }
-    const phones = await Promise.all([phone(a, b), phone(a, b), phone(b, a)]);
+    const installed = await (await import("./device.js")).loadDevice();
+    const phones = await Promise.all([
+      phone(a, b),
+      phone(a, b, installed),
+      phone(b, a),
+    ]);
+    const { exchangeNotes, syncNotes, recordNote } =
+      await import("./contact-notes.js");
+    const { mailRequest } = await import("./office-request.js");
+    const deviceKey = (p) => hex(p.certificate.device_ed25519_pub);
+    const owner = hex(await raw(a));
+    const participant = async (p) =>
+      [deviceKey(p), hex(await raw(p.exchange)), 1].join("\n");
+    const scope = [
+      "mesh-talk-contact-notes-v1",
+      owner,
+      await participant(phones[0]),
+      await participant(phones[1]),
+    ].join("\n");
+    const slot =
+      "4d544633" +
+      hex(
+        new Uint8Array(await crypto.subtle.digest("SHA-256", utf8(scope))),
+      ).slice(0, 56);
+    const permit = scope + "\n" + through;
+    const signature = hex(await sign(a, utf8(permit)));
+    const grant = [slot, permit, signature];
+    const reverse = [
+      "mesh-talk-contact-notes-v1",
+      owner,
+      await participant(phones[1]),
+      await participant(phones[0]),
+    ].join("\n");
+    const replyPermit = reverse + "\n" + through;
+    const reply = [
+      "4d544633" +
+        hex(
+          new Uint8Array(await crypto.subtle.digest("SHA-256", utf8(reverse))),
+        ).slice(0, 56),
+      replyPermit,
+      hex(await sign(a, utf8(replyPermit))),
+    ];
+    window.testNotes = async (key, mode) => {
+      const office = { url: "https://presence.invalid", key };
+      const original = window.fetch;
+      const nickname = "Private-Sibling-备注";
+      const journal = {
+        revision: 1,
+        rows: [
+          {
+            account: phones[0].id,
+            base: "",
+            value: nickname,
+            seq: 1,
+            seen: {},
+          },
+        ],
+      };
+      let calls = 0,
+        status,
+        exposed = false;
+      window.fetch = async (url, init) => {
+        if (url.origin !== "https://presence.invalid")
+          return original(url, init);
+        const packet = JSON.parse(init.body).packet;
+        if (packet) {
+          calls++;
+          if (packet.includes(nickname) || packet.includes(phones[0].id))
+            exposed = true;
+        }
+        const result = await window.officeAvailability(url.pathname, init.body);
+        status = result.status;
+        if (mode === "old") delete result.body.contactNotes;
+        if (mode === "swap" && result.body.data) result.body.revision++;
+        if (mode === "tamper" && result.body.data)
+          result.body.data =
+            result.body.data.slice(0, -1) +
+            (result.body.data.endsWith("0") ? "1" : "0");
+        return Response.json(result.body, { status });
+      };
+      let received;
+      try {
+        if (mode === "projection") {
+          const binding = phones[1];
+          const links = [grant, reply];
+          const peer = { account: phones[0].id, remark: null };
+          const noOp = () => {};
+          const refresh = (nodes = [], contacts = [peer], direct = false) =>
+            syncNotes(binding, links, nodes, contacts, direct, noOp);
+          const committed = await recordNote(
+            binding,
+            links,
+            peer,
+            "Concurrent",
+            noOp,
+          );
+          const [local] = await refresh();
+          const [conflict] = await refresh([office]);
+          const [restored] = await refresh();
+          const resolved = await recordNote(
+            binding,
+            links,
+            conflict,
+            nickname,
+            noOp,
+          );
+          const [chosen] = await refresh([office]);
+          const before = calls;
+          await refresh([office]);
+          const noRepeatUpload = calls === before + 1;
+          const removed = await refresh([], [], true);
+          const [readded] = await refresh();
+          return {
+            committed,
+            offline: local.remark,
+            conflict: conflict.noteConflict?.sort(),
+            restored: restored.noteConflict?.sort(),
+            resolved,
+            chosen: chosen.remark,
+            noRepeatUpload,
+            removed: removed.length,
+            readded: readded.remark,
+            exposed,
+          };
+        }
+        if (mode === "foreign" || mode === "wrong" || mode === "forged") {
+          const sender =
+            phones[mode === "foreign" ? 2 : mode === "wrong" ? 0 : 1];
+          await mailRequest(
+            { ...office, notesOnly: true },
+            sender,
+            hex(sender.certificate.account_ed25519_pub),
+            slot,
+            "directory",
+            JSON.stringify({
+              revision: 0,
+              notes: [permit, mode === "forged" ? "00".repeat(64) : signature],
+            }),
+          ).catch(() => {});
+        } else {
+          const sender = phones[mode === "write" ? 0 : 1];
+          const version =
+            mode === "write"
+              ? journal
+              : { revision: mode === "replay" ? 1 : 0, rows: [] };
+          const row = await exchangeNotes(
+            office,
+            sender,
+            sender,
+            grant,
+            version,
+            () => {},
+          ).catch(() => undefined);
+          received = row?.rows[0]?.value === nickname;
+        }
+        return { received, exposed, calls, status };
+      } finally {
+        window.fetch = original;
+      }
+    };
     window.testAvailability = async (key, index, mode) => {
       const phone = phones[index],
         accepted = [];
@@ -159,7 +320,22 @@ export async function verifyIndependentAvailability(page, dir) {
       ([key, i, mode]) => window.testAvailability(key, i, mode),
       [key, i, mode],
     );
+  const notes = (key, mode) =>
+    page.evaluate(([key, mode]) => window.testNotes(key, mode), [key, mode]);
   async function verify(key) {
+    const stored = await notes(key, "write");
+    assert.equal(stored.exposed, false);
+    assert.equal(stored.status, 200);
+    assert.equal(stored.calls, 1);
+    assert.equal((await notes(key, "read")).received, true);
+    for (const mode of ["tamper", "swap", "replay"])
+      assert.equal((await notes(key, mode)).received, false, mode);
+    for (const mode of ["foreign", "wrong", "forged"])
+      assert.equal((await notes(key, mode)).status, 403, mode);
+    assert.equal((await notes(key, "old")).calls, 0);
+    console.log(
+      "Verified sealed sibling change, replay, tamper, outsider, direction and legacy refusal",
+    );
     const initial = await turn(key, 0);
     assert.deepEqual(initial.accepted, []);
     assert.equal(initial.packets, 1);
@@ -186,17 +362,35 @@ export async function verifyIndependentAvailability(page, dir) {
         200,
       );
     await verify(key);
+    const alternatives = ["Concurrent", "Private-Sibling-备注"];
+    assert.deepEqual(await notes(key, "projection"), {
+      committed: true,
+      offline: "Concurrent",
+      conflict: alternatives,
+      restored: alternatives,
+      resolved: true,
+      chosen: alternatives[1],
+      noRepeatUpload: true,
+      removed: 0,
+      readded: null,
+      exposed: false,
+    });
+    console.log(
+      "Verified offline save, concurrent edits, conflict recovery, custody reuse and removal",
+    );
     // Unexpired rows are intentionally lost across hibernation or restart.
     await runtime.dispose();
     runtime = launch();
     assert.deepEqual((await turn(key, 2)).accepted, []);
     assert.deepEqual((await turn(key, 0)).accepted, [true]);
     assert.deepEqual((await turn(key, 1)).accepted, [true]);
+    assert.equal((await notes(key, "read")).received, true);
     for (let i = 0; i < 2; i++) {
       assert.equal(
         (await dispatch("/v1/revoke", JSON.stringify(roots[i]), true)).status,
         200,
       );
+      assert.equal((await notes(key, "read")).status, 403);
       assert.deepEqual((await turn(key, 2)).accepted, i === 0 ? [true] : []);
     }
     await runtime.dispose();
@@ -265,6 +459,9 @@ export async function verifyIndependentAvailability(page, dir) {
     }
   } finally {
     await runtime.dispose();
-    await page.evaluate(() => delete window.testAvailability);
+    await page.evaluate(() => {
+      delete window.testAvailability;
+      delete window.testNotes;
+    });
   }
 }
