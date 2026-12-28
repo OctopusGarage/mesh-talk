@@ -1397,6 +1397,51 @@ mod tests {
     }
 
     #[test]
+    fn scalar_offer_routing_reads_one_guard_and_propagates_storage_errors() {
+        use crate::storage::database::observations::READ_GUARDS;
+
+        let (_directory, node, sender) = consent_offer_fixture(8);
+        let peer = sender.public();
+        let offers = node.file_consent_offers(&peer).unwrap();
+        assert_eq!(offers.len(), 8);
+        let before = READ_GUARDS.get();
+        for &(file, manifest) in &offers {
+            assert!(
+                node.group_file_offer(file, manifest, &peer)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        assert_eq!(READ_GUARDS.get() - before, offers.len());
+
+        let (file, manifest) = offers[0];
+        node.log.lock().unwrap().fail_read_for(Some(manifest));
+        assert!(matches!(
+            node.group_file_offer(file, manifest, &peer),
+            Err(crate::eventlog::LogError::Io(_))
+        ));
+        node.log.lock().unwrap().fail_read_for(None);
+        let scope = node
+            .log
+            .lock()
+            .unwrap()
+            .event_conversation(&manifest)
+            .unwrap()
+            .unwrap();
+        node.log
+            .lock()
+            .unwrap()
+            .repository()
+            .unwrap()
+            .begin_retirement(&scope)
+            .unwrap();
+        assert!(matches!(
+            node.group_file_offer(file, manifest, &peer),
+            Err(crate::eventlog::LogError::ConversationRetiring)
+        ));
+    }
+
+    #[test]
     fn direct_offer_metadata_uses_one_guard_and_rechecks_membership() {
         use crate::{eventlog::EventKind, storage::database::observations::READ_GUARDS};
         let (_directory, node, sender) = consent_offer_fixture(8);
@@ -1405,12 +1450,23 @@ mod tests {
             &sender.public(),
             &node.identity.public(),
         );
+        let manifest = node.file_consent_offers(&sender.public()).unwrap()[0].1;
+        let route = |log: &crate::eventlog::PersistentEventLog| {
+            node.channel_checkpoints.file_offer_scope(log, &manifest)
+        };
         let mut log = node.log.lock().unwrap();
         let repo = log.repository().unwrap();
         assert!(matches!(
             foreign.channel_checkpoints.direct_offer_only(repo, scope),
             Err(crate::eventlog::LogError::StaleCursor)
         ));
+        assert!(matches!(
+            foreign
+                .channel_checkpoints
+                .file_offer_scope(&log, &manifest),
+            Err(crate::eventlog::LogError::StaleCursor)
+        ));
+        assert!(!route(&log).unwrap().unwrap().possible_group);
         let before = READ_GUARDS.get();
         for _ in 0..8 {
             assert!(!repo.has_kind(&scope, EventKind::MembershipChange).unwrap());
@@ -1442,6 +1498,7 @@ mod tests {
             vec![1],
         ))
         .unwrap();
+        assert!(route(&log).unwrap().unwrap().possible_group);
         let repo = log.repository().unwrap();
         assert!(
             !node

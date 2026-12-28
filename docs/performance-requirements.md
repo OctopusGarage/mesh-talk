@@ -3311,6 +3311,21 @@ visibility, exact file, sender, device and policy. The two-offer loopback in
 on two consecutive pages and compares both controls with single-offer results.
 The count excludes per-file validation and says nothing about physical reads.
 
+One scalar offer route needs one database read guard, including parent
+lookup. In `scalar_offer_routing_reads_one_guard_and_propagates_storage_errors`
+eight direct offers on the group lookup path previously took 24 callbacks.
+Require eight and preserve read errors and retirement. The incremental
+consent owner also uses this route, with fresh checks after each wait.
+A batch still reads one parent page. No routing evidence outlives the step.
+
+For a signed local Profile echo retain the owner and repair revision checks.
+Only foreign events require a processed fact. Across eight warm hits,
+`incremental_receive_own_profile_transport_mapping_survives_fresh_operation_and_reopen`
+requires zero VM steps on that fact statement. Its foreign counterpart
+`incremental_receive_processed_profile_transport_mapping_survives_fresh_operation_and_reopen`
+requires positive steps and a fresh fetch after removal. Both retain their
+account check, so the guard count alone cannot distinguish them.
+
 When preparing consent for a direct attachment, inspect membership events
 and the local channel checkpoint together. A foreign profile fails closed.
 `direct_offer_metadata_uses_one_guard_and_rechecks_membership` compares

@@ -321,49 +321,42 @@ impl Node {
         };
         let mut group_page = super::group_file_delivery::GroupOfferPage::default();
         for (index, &(file, manifest)) in offers.iter().enumerate() {
-            let parent = match &parents {
-                Some(page) => page[index],
-                None => self
-                    .log
-                    .lock()
-                    .expect("log lock")
-                    .event_conversation(&manifest)?,
+            let route = {
+                let log = self.log.lock().expect("log lock");
+                match &parents {
+                    Some(page) => page[index]
+                        .map(|parent| {
+                            self.channel_checkpoints
+                                .file_offer_scope_in(log.repository()?, parent)
+                        })
+                        .transpose()?,
+                    None => self.channel_checkpoints.file_offer_scope(&log, &manifest)?,
+                }
             };
             #[cfg(test)]
             offered_observations::check();
-            let direct_only = if parent == Some(scope) && self.known_account_allowed(sender) {
-                // Conversation IDs are not disjoint DM/group types. Use the
-                // receive scheduler's conservative metadata classification;
-                // mixed scopes retain full group authorization/completion.
-                let log = self.log.lock().expect("log lock");
-                self.channel_checkpoints
-                    .direct_offer_only(log.repository()?, scope)?
+            let Some(route) = route else { continue };
+            let group_offer = if route.possible_group {
+                // At most four repeated scopes fit in eight offers. A single
+                // post-wait recheck always loads its own projection.
+                let repeated = match &parents {
+                    Some(page) => page
+                        .iter()
+                        .filter(|&&candidate| candidate == Some(route.parent))
+                        .nth(1)
+                        .is_some(),
+                    None => offers.len() > 1 && group_page.can_share(route.parent),
+                };
+                self.group_file_offer_on_page(
+                    file,
+                    manifest,
+                    sender,
+                    repeated.then_some(&mut group_page),
+                )?
             } else {
-                false
+                None
             };
-            let group_offer = match parent {
-                Some(channel) if !direct_only => {
-                    // At most four repeated scopes fit in eight offers. A single
-                    // post-wait recheck always loads its own projection.
-                    let repeated = match &parents {
-                        Some(page) => page
-                            .iter()
-                            .filter(|&&candidate| candidate == parent)
-                            .nth(1)
-                            .is_some(),
-                        None => offers.len() > 1 && group_page.can_share(channel),
-                    };
-                    self.group_file_offer_on_page(
-                        channel,
-                        file,
-                        manifest,
-                        sender,
-                        repeated.then_some(&mut group_page),
-                    )?
-                }
-                _ => None,
-            };
-            if !(parent == Some(scope) && self.known_account_allowed(sender))
+            if !(route.parent == scope && self.known_account_allowed(sender))
                 && group_offer.is_none()
             {
                 continue;

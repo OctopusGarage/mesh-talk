@@ -25,27 +25,36 @@ impl EventRepository {
         &self,
         id: &EventId,
     ) -> Result<Option<ConversationId>, LogError> {
-        self.database.read(|c| {
-            let source = self.committed_source_on(c)?;
-            if let Some(current) = source
-                && let Ok(last) = self.last_active_event.try_lock()
-                && let Some((recorded, event, conversation)) = *last
-                && recorded == current
-                && event == *id
-            {
-                return Ok(Some(conversation));
-            }
-            let Some(conversation) = self.event_conversation_on(c, id)? else {
-                return Ok(None);
-            };
-            self.require_active_on(c, &conversation)?;
-            if let Some(source) = source
-                && let Ok(mut last) = self.last_active_event.try_lock()
-            {
-                *last = Some((source, *id, conversation));
-            }
-            Ok(Some(conversation))
-        })
+        self.database
+            .read(|c| self.active_event_conversation_on(c, id))
+    }
+
+    /// The caller must hold this repository's database guard. Keep the same
+    /// retirement and committed-source checks as the scalar read.
+    pub(crate) fn active_event_conversation_on(
+        &self,
+        c: &Connection,
+        id: &EventId,
+    ) -> Result<Option<ConversationId>, LogError> {
+        let source = self.committed_source_on(c)?;
+        if let Some(current) = source
+            && let Ok(last) = self.last_active_event.try_lock()
+            && let Some((recorded, event, conversation)) = *last
+            && recorded == current
+            && event == *id
+        {
+            return Ok(Some(conversation));
+        }
+        let Some(conversation) = self.event_conversation_on(c, id)? else {
+            return Ok(None);
+        };
+        self.require_active_on(c, &conversation)?;
+        if let Some(source) = source
+            && let Ok(mut last) = self.last_active_event.try_lock()
+        {
+            *last = Some((source, *id, conversation));
+        }
+        Ok(Some(conversation))
     }
 
     /// Select scope metadata only. Any later publication must reacquire its

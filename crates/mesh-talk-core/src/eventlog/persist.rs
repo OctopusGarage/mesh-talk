@@ -65,6 +65,13 @@ impl PersistentEventLog {
             )),
         }
     }
+    /// Indexed readers combining event metadata with other participant facts
+    /// must pass through the same per-event read check as event_conversation.
+    pub(crate) fn repository_for_read(&self, id: &EventId) -> Result<&EventRepository, LogError> {
+        self.check_read(Some(id))?;
+        self.repository()
+    }
+
     fn check_read(&self, _id: Option<&EventId>) -> Result<(), LogError> {
         #[cfg(test)]
         if self.read_failure

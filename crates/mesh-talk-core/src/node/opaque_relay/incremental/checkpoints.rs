@@ -542,14 +542,15 @@ impl Node {
         {
             return Ok(false);
         }
-        // Run the account/lifetime check even for own-author classifications,
-        // which deliberately have no presentation processed fact.
-        let processed = self
+        let work = self
             .profile_receive_work
             .lock()
-            .expect("profile receive work")
-            .processed(EventId::new(inner))?;
-        Ok(own || processed)
+            .expect("profile receive work");
+        if own {
+            work.check_local_echo_owner()?;
+            return Ok(true);
+        }
+        work.processed(EventId::new(inner))
     }
 
     pub(in crate::node::opaque_relay) fn remember_semantic_profile(

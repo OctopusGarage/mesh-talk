@@ -12,6 +12,8 @@ use std::sync::{Arc, Mutex};
 
 mod retry;
 type PendingRetryRow = ((i64, EventId), Candidate);
+const PROCESSED_SQL: &str =
+    "SELECT EXISTS(SELECT 1 FROM profile_receive_processed WHERE account=?1 AND id=?2)";
 const SCHEMA: &str = "CREATE TABLE profile_receive_scan(account BLOB PRIMARY KEY CHECK(length(account)=32), after_commit INTEGER CHECK(after_commit IS NULL OR after_commit>=0), next_ticket INTEGER NOT NULL CHECK(next_ticket>0));
 CREATE TABLE profile_receive_pending(account BLOB NOT NULL CHECK(length(account)=32), id BLOB NOT NULL CHECK(length(id)=32), conversation BLOB NOT NULL CHECK(length(conversation)=32), ticket INTEGER NOT NULL CHECK(ticket>0), PRIMARY KEY(account,id));
 CREATE INDEX profile_receive_retry ON profile_receive_pending(account,ticket);
@@ -209,17 +211,31 @@ impl ProfileReceiveWork {
             Ok(result)
         })
     }
+    /// A verified local Profile echo has no incoming presentation fact.
+    /// Its classification still belongs to the current account.
+    pub(crate) fn check_local_echo_owner(&self) -> Result<(), LogError> {
+        self.profile.database().read(|c| self.check(c))
+    }
     /// Exact account-scoped presentation terminal or authorized superseded-source
     /// retirement fact; never retained custody or new event admission.
     pub fn processed(&self, id: EventId) -> Result<bool, LogError> {
         self.profile.database().read(|c| {
             self.check(c)?;
-            Ok(c.query_row(
-                "SELECT EXISTS(SELECT 1 FROM profile_receive_processed WHERE account=?1 AND id=?2)",
+            Ok(c.prepare_cached(PROCESSED_SQL)?.query_row(
                 params![self.account.as_slice(), id.as_bytes().as_slice()],
                 |r| r.get(0),
             )?)
         })
+    }
+    #[cfg(test)]
+    pub(crate) fn processed_statement_steps(&self) -> i32 {
+        self.profile
+            .database()
+            .read(|c| {
+                Ok(c.prepare_cached(PROCESSED_SQL)?
+                    .get_status(rusqlite::StatementStatus::VmStep))
+            })
+            .unwrap()
     }
     pub fn discover(
         &self,

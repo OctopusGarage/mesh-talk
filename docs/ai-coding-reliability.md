@@ -271,6 +271,13 @@ an observation boundary clearer without changing an already-released guard.
 
 Count database admissions through the complete decision, including conditional
 defaults. Exercise explicit choices and failed fallback reads separately.
+For a scalar lookup followed by a routing check on the same connection,
+check both the callback count and the SQL executed inside the guard.
+Keep source retirement and active account checks on every attempt. Only
+read a conditional fact when its absence could change the decision.
+Exercise these boundaries with
+`scalar_offer_routing_reads_one_guard_and_propagates_storage_errors` and
+`incremental_receive_own_profile_transport_mapping_survives_fresh_operation_and_reopen`.
 See `consent_publication_reads_current_policy_once_per_offer` in the
 [file consent store](../crates/mesh-talk-core/src/node/file_consent_store/indexed.rs).
 

@@ -180,6 +180,15 @@ and unchanged local source in the [receive owner](network-design-reference.md#ev
 Retain the original observation so an arrival during the pass still wakes
 the receiver.
 
+## Resolve the file offer route alongside its parent
+
+When one offer needs a fresh route, read the active manifest parent, account
+and group indicators on the same participant connection. A checkpoint or
+membership event requires full group checks even for a direct conversation
+ID. Release the guard before checking live policy, reading the body or
+restoring a projection. Keep batch parent lookup for full pages. See the
+[offer and profile read budgets](performance-requirements.md).
+
 ## Share consent scope evidence across offers
 
 An ordered attachment scan can exceed the offer limit while repeating a

@@ -782,17 +782,13 @@ impl Node {
         manifest: EventId,
         peer: &PublicIdentity,
     ) -> Result<Option<(Event, super::received_log::ReceivedEntry)>, LogError> {
-        // A retained membership event can precede the local checkpoint. Such a
-        // scope still needs the group readiness check before consent may proceed.
-        let channel = self
-            .log
-            .lock()
-            .expect("log lock")
-            .event_conversation(&manifest)?;
-        let Some(channel) = channel else {
+        let scope = self
+            .channel_checkpoints
+            .file_offer_scope(&self.log.lock().expect("log lock"), &manifest)?;
+        if !scope.is_some_and(|scope| scope.possible_group) {
             return Ok(None);
-        };
-        self.group_file_offer_in(channel, file, manifest, peer)
+        }
+        self.group_file_offer_on_page(file, manifest, peer, None)
     }
 
     pub(super) fn group_file_offer_in(
@@ -802,29 +798,24 @@ impl Node {
         manifest: EventId,
         peer: &PublicIdentity,
     ) -> Result<Option<(Event, super::received_log::ReceivedEntry)>, LogError> {
-        self.group_file_offer_on_page(channel, file, manifest, peer, None)
+        let scope = self
+            .channel_checkpoints
+            .file_offer_scope_in(self.log.lock().expect("log lock").repository()?, channel)?;
+        if !scope.possible_group {
+            return Ok(None);
+        }
+        self.group_file_offer_on_page(file, manifest, peer, None)
     }
 
+    /// The caller classified this parent as a possible group in this step.
+    /// Always verify the exact retained offer and current membership below.
     pub(super) fn group_file_offer_on_page(
         &self,
-        channel: ConversationId,
         file: ConversationId,
         manifest: EventId,
         peer: &PublicIdentity,
         page: Option<&mut GroupOfferPage>,
     ) -> Result<Option<(Event, super::received_log::ReceivedEntry)>, LogError> {
-        if !self
-            .channel_checkpoints
-            .has_local_channel_checkpoint(channel)?
-            && !self
-                .log
-                .lock()
-                .expect("log lock")
-                .repository()?
-                .has_kind(&channel, EventKind::MembershipChange)?
-        {
-            return Ok(None);
-        }
         Ok(self
             .group_file_offer_with_attempt(file, manifest, peer, None, false, page)?
             .map(|offer| {

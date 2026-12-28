@@ -2119,8 +2119,27 @@ async fn assert_semantic_transport_mapping_reuse(own: bool) {
     let database = node.storage.database();
     let changes = database.read(|c| Ok(c.total_changes())).unwrap();
     let commits = database.successful_write_commits();
+    let processed_steps = || {
+        node.profile_receive_work
+            .lock()
+            .unwrap()
+            .processed_statement_steps()
+    };
+    let before = processed_steps();
     for _ in 0..8 {
         assert!(node.semantic_profile_seen(mailbox.id(), outer_id).unwrap());
+    }
+    if own {
+        assert_eq!(
+            processed_steps(),
+            before,
+            "a local echo has no receive fact"
+        );
+    } else {
+        assert!(
+            processed_steps() > before,
+            "a foreign profile needs its exact fact"
+        );
     }
     assert_eq!(database.read(|c| Ok(c.total_changes())).unwrap(), changes);
     assert_eq!(database.successful_write_commits(), commits);

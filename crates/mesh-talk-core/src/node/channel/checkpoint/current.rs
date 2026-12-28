@@ -52,6 +52,12 @@ pub(in crate::node) struct PublishedProjection {
     snapshot: super::super::projection_facts::ProjectionSnapshot,
 }
 
+/// A routing decision for one retained offer. This never authorizes receipt.
+pub(in crate::node) struct FileOfferScope {
+    pub(in crate::node) parent: ConversationId,
+    pub(in crate::node) possible_group: bool,
+}
+
 impl ChannelCheckpointStore {
     #[cfg(test)]
     pub(in crate::node) fn projection_hydrations(&self) -> usize {
@@ -72,6 +78,56 @@ impl ChannelCheckpointStore {
         self.profile.database().read(|c| {
             self.check_account_on(c)?;
             self.has_local_channel_checkpoint_on(c, channel)
+        })
+    }
+
+    /// Read just the requested parent. In particular, selecting the next
+    /// control must not reread all remaining offers after every network wait.
+    pub(in crate::node) fn file_offer_scope(
+        &self,
+        log: &crate::eventlog::PersistentEventLog,
+        manifest: &EventId,
+    ) -> Result<Option<FileOfferScope>, LogError> {
+        let repository = log.repository_for_read(manifest)?;
+        let database = self.profile.database();
+        if !repository.uses_database(database) {
+            return Err(LogError::StaleCursor);
+        }
+        database.read(|c| {
+            let Some(parent) = repository.active_event_conversation_on(c, manifest)? else {
+                return Ok(None);
+            };
+            self.file_offer_scope_on(c, repository, parent).map(Some)
+        })
+    }
+
+    /// A page or a linear file transfer has already selected this parent.
+    pub(in crate::node) fn file_offer_scope_in(
+        &self,
+        repository: &crate::eventlog::repository::EventRepository,
+        parent: ConversationId,
+    ) -> Result<FileOfferScope, LogError> {
+        let database = self.profile.database();
+        if !repository.uses_database(database) {
+            return Err(LogError::StaleCursor);
+        }
+        database.read(|c| self.file_offer_scope_on(c, repository, parent))
+    }
+
+    fn file_offer_scope_on(
+        &self,
+        c: &Connection,
+        repository: &crate::eventlog::repository::EventRepository,
+        parent: ConversationId,
+    ) -> Result<FileOfferScope, LogError> {
+        self.check_account_on(c)?;
+        // A membership event can precede the first checkpoint. A known
+        // checkpoint already requires full group authorization.
+        let possible_group = self.has_local_channel_checkpoint_on(c, parent)?
+            || repository.has_kind_on(c, &parent, crate::eventlog::EventKind::MembershipChange)?;
+        Ok(FileOfferScope {
+            parent,
+            possible_group,
         })
     }
 
