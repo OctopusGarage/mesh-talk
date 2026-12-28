@@ -301,4 +301,7 @@
     <string name="reveal_hide">隐藏</string>
     <string name="reveal_limit">最多显示 30 秒。离开应用会立即隐藏。</string>
     <string name="reveal_error">无法查看此消息。请确认访问权限或重试。</string>
+    <string name="protection_title">文字保护</string>
+    <string name="protection_normal">普通</string>
+    <string name="protection_detail">选择每台设备查看这条文字的方式。发送成功前，受保护的文字会保留在草稿中。如要添加附件，请切回普通模式。</string>
 </resources>

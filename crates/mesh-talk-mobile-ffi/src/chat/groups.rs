@@ -287,12 +287,28 @@ impl MobileSession {
         text: String,
         reply_to: Option<String>,
     ) -> Result<()> {
+        channel(&group)?;
+        self.save_composer(group, text, reply_to, None)
+    }
+
+    pub fn save_composer(
+        &self,
+        source: String,
+        text: String,
+        reply_to: Option<String>,
+        protection: Option<Protection>,
+    ) -> Result<()> {
         self.access(|s, _| {
-            let id = s.active_group(&group)?;
-            if s.temporary_window(id)?.is_some() {
-                return Err(MobileError::Unavailable);
-            }
-            s.save_conversation_draft(&group, draft_key(&group), text, reply_to)
+            let key = if source.len() == 32 {
+                key(&source)?
+            } else {
+                let id = s.active_group(&source)?;
+                if s.temporary_window(id)?.is_some() {
+                    return Err(MobileError::Unavailable);
+                }
+                draft_key(&source)
+            };
+            s.save_conversation_draft(&source, key, text, reply_to, protection)
         })
     }
 }

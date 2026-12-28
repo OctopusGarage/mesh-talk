@@ -12,7 +12,7 @@ internal val OperationState.terminal get() = this == OperationState.COMMITTED ||
 
 internal data class GroupEdit(val group: String, val composer: Composer) {
     fun persist(owner: MobileSession) {
-        owner.saveGroupDraft(group, composer.text, composer.replyTo)
+        composer.persist(owner, group)
     }
 }
 
@@ -314,7 +314,8 @@ internal class GroupController(
                     val operation = (if (action == null) draft?.requestId else null) ?: owner.groupOperationId()
                     request = operation
                     if (action != null) action(owner, id, operation)
-                    else owner.groupMessage(id, operation, checkNotNull(draft).text, draft.replyTo, deadline)
+                    else owner.groupComposed(id, operation, checkNotNull(draft).text, draft.replyTo,
+                        deadline, draft.protection)
                 }
                 if (!valid(owner, version)) return@launch
                 if (decline && status.state != OperationState.REJECTED) {

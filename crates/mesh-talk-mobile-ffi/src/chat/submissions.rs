@@ -219,7 +219,7 @@ impl State {
         self.update_action(account, None)
     }
 
-    fn recover_text(&mut self, account: &str) -> Result<Option<PendingSend>> {
+    pub(super) fn recover_text(&mut self, account: &str) -> Result<Option<PendingSend>> {
         let Some(action) = self.action(account)? else {
             return Ok(None);
         };
@@ -289,6 +289,8 @@ impl State {
                 text: text.to_owned(),
                 reply_to: reply.map(str::to_owned),
                 pending_request: Some(request.to_owned()),
+                pending_expires_at_ms: expires_at_ms,
+                protection: None,
             },
         )?;
         self.update_action(

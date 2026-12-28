@@ -301,4 +301,7 @@
     <string name="reveal_hide">隱藏</string>
     <string name="reveal_limit">最多顯示 30 秒。離開應用程式會立即隱藏。</string>
     <string name="reveal_error">無法查看此訊息。請確認存取權限或重試。</string>
+    <string name="protection_title">文字保護</string>
+    <string name="protection_normal">一般</string>
+    <string name="protection_detail">選擇每台裝置查看這則文字的方式。傳送成功前，受保護的文字會留在草稿中。如要新增附件，請切回一般模式。</string>
 </resources>

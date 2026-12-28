@@ -1151,6 +1151,31 @@ exit. Drop the expired view before requesting a fresh page. Core checks
 visibility on reads and admission independently of the UI wake and owns
 storage cleanup. No new periodic work starts at unlock or while idle.
 
+### Protect a text before sending
+
+Choose **Text protection** in the composer. **Normal**, **Tap to view**
+and **Verify to view** match [desktop behavior](../features/privacy-controls.md#protected-messages)
+for newly composed text and replies. Restore the selected mode with the
+text. In a protected mode, disable ordinary attachments. Keep forwarded
+content, shares and the timer choice independent of this setting.
+
+Use the same versioned account draft as desktop. Preserve the text and
+`protection` value across devices. Keep previews concealed and strip
+pending IDs and deadlines when opening another device's draft. Only a
+local unconfirmed attempt can resume with its exact request ID, parent,
+mode and deadline. Editing these fields starts a new request. Temporary
+groups keep only an in-memory composer.
+
+Protected private text stays in the editor until Core accepts the action.
+Prepare the protected draft under the profile lease and use the existing
+[Core admission path](../../crates/mesh-talk-core/src/node/outgoing_message.rs)
+with the canonical protected body. Keep the editor as the only retry
+owner. Never queue a plain pending bubble. For groups include the mode
+in the existing account group operation. Ordinary text keeps its
+[separate recovery record](#send-a-message-and-recover-a-lost-result).
+A refusal keeps the original composer available. A successful admission
+clears only the submitted draft revision and resets the mode to Normal.
+
 ### View a protected message
 
 Follow the [protected message rules](../features/privacy-controls.md#protected-messages)
@@ -1222,7 +1247,8 @@ actually read and surface a [conflict](multi-device-sync-design.md#private-state
 when another device has changed it. An older completion may clear only
 the submitted revision.
 
-Before releasing the editor, [stage the submission](../../crates/mesh-talk-mobile-ffi/src/chat/submissions.rs)
+For ordinary private text, before releasing the editor,
+[stage the submission](../../crates/mesh-talk-mobile-ffi/src/chat/submissions.rs)
 under the active profile lease. Persist the exact request ID, body, reply
 target, absolute expiry when set, preparation time and submitted document
 version. Read a legacy `MTSUB1` snapshot with its original schema and

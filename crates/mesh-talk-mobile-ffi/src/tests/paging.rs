@@ -316,8 +316,14 @@ fn chat_previews_never_reveal_protected_text_or_advance_the_composer_version() {
     assert!(protected.has_draft);
     assert!(protected.draft_preview.is_none());
     assert!(matches!(
-        phone.save_draft(account, "stale edit".into(), None),
+        phone.save_draft(account.clone(), "stale edit".into(), None),
         Err(MobileError::Conflict)
     ));
+    let restored = phone.draft(account).unwrap();
+    assert_eq!(
+        restored.protection,
+        Some(crate::chat::Protection::Authenticate)
+    );
+    assert_eq!(restored.text, "protected text");
     phone.lock().unwrap();
 }

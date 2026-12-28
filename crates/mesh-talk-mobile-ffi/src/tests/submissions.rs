@@ -5,6 +5,81 @@ fn reopen(dir: &tempfile::TempDir) -> Arc<MobileSession> {
 }
 
 #[test]
+fn protected_composer_retains_mode_and_receipt_on_a_failed_send() {
+    use crate::chat::Protection;
+    let dir = tempfile::tempdir().unwrap();
+    let phone = create(&dir, "Notes");
+    let own = phone.identity().unwrap().account_id;
+    let text = "private draft".to_owned();
+    let request = "ab".repeat(32);
+    let mode = Protection::Authenticate;
+    phone
+        .save_composer(own.clone(), text.clone(), None, Some(mode))
+        .unwrap();
+    phone.lock().unwrap();
+    let phone = reopen(&dir);
+    let draft = phone.draft(own.clone()).unwrap();
+    assert_eq!(draft.text, text);
+    assert_eq!(draft.protection, Some(mode));
+    let attempt = |protection, parent| {
+        phone.send_protected(
+            own.clone(),
+            text.clone(),
+            parent,
+            request.clone(),
+            None,
+            protection,
+        )
+    };
+    // The missing reply is refused by Core after staging. There is only
+    // one retry owner, the protected draft. No ordinary pending bubble.
+    assert!(attempt(mode, Some("ee".repeat(32))).is_err());
+    assert!(phone.pending_send(own.clone()).unwrap().is_none());
+    let failed = phone.draft(own.clone()).unwrap();
+    assert_eq!(failed.text, text);
+    assert_eq!(failed.protection, Some(mode));
+    assert_eq!(failed.pending_request.as_ref(), Some(&request));
+    assert!(attempt(Protection::Click, None).is_err());
+    phone
+        .save_composer(own.clone(), text.clone(), None, Some(mode))
+        .unwrap();
+    let next = "ad".repeat(32);
+    let submit = |protection| {
+        phone.send_protected(
+            own.clone(),
+            text.clone(),
+            None,
+            next.clone(),
+            None,
+            protection,
+        )
+    };
+    let id = submit(mode).unwrap();
+    assert!(phone.draft(own.clone()).unwrap().text.is_empty());
+    phone
+        .save_composer(own.clone(), "later".into(), None, Some(Protection::Click))
+        .unwrap();
+    assert_eq!(submit(mode).unwrap(), id);
+    assert!(submit(Protection::Click).is_err());
+    assert!(phone.send(own.clone(), text.clone(), None, next).is_err());
+    let later = phone.draft(own.clone()).unwrap();
+    assert_eq!(later.text, "later");
+    assert_eq!(later.protection, Some(Protection::Click));
+    let rows = phone.history(own.clone(), 4).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].protection, Some(mode));
+    assert!(rows[0].text.is_empty());
+    assert_eq!(
+        phone
+            .reveal_message(own, id, Some(PASSWORD.into()))
+            .unwrap()
+            .body,
+        text.as_bytes()
+    );
+    phone.lock().unwrap();
+}
+
+#[test]
 fn an_unreadable_timer_file_cannot_turn_expiry_off_or_break_notes() {
     let dir = tempfile::tempdir().unwrap();
     let phone = create(&dir, "Alice");

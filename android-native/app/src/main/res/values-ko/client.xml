@@ -301,4 +301,7 @@
     <string name="reveal_hide">숨기기</string>
     <string name="reveal_limit">최대 30초 동안 표시됩니다. 앱을 벗어나면 즉시 숨겨집니다.</string>
     <string name="reveal_error">메시지를 열 수 없습니다. 접근 권한을 확인하거나 다시 시도하세요.</string>
+    <string name="protection_title">텍스트 보호</string>
+    <string name="protection_normal">일반</string>
+    <string name="protection_detail">각 기기에서 이 글을 여는 방법을 선택하세요. 보호된 글은 전송이 수락될 때까지 초안에 남습니다. 파일을 첨부하려면 일반 모드로 돌아가세요.</string>
 </resources>

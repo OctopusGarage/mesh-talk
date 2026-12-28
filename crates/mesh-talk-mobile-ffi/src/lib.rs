@@ -331,6 +331,7 @@ impl MobileSession {
                 chat::TextOrigin::Composer {
                     reply_to,
                     expires_at_ms,
+                    protection: None,
                 },
                 request_id,
             )

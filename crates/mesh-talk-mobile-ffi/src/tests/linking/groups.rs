@@ -467,6 +467,53 @@ fn joined_group(
 }
 
 #[test]
+fn protected_group_text_cannot_be_downgraded_on_replay() {
+    use crate::chat::Protection;
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let (owner, phone, group) = joined_group(&a, &b);
+    let operation = owner.group_operation_id().unwrap();
+    let text = "private group".to_owned();
+    let mode = Some(Protection::Click);
+    owner
+        .save_composer(group.clone(), text.clone(), None, mode)
+        .unwrap();
+    let submit = |policy| {
+        owner.group_composed(
+            group.clone(),
+            operation.clone(),
+            text.clone(),
+            None,
+            None,
+            policy,
+        )
+    };
+    assert!(submit(None).is_err());
+    assert_eq!(owner.group_draft(group.clone()).unwrap().protection, mode);
+    submit(mode).unwrap();
+    submit(mode).unwrap();
+    assert!(submit(None).is_err());
+    wait_for(|| {
+        phone
+            .group_history(group.clone(), None)
+            .is_ok_and(|page| page.messages.iter().any(|m| m.protection == mode))
+    });
+    let rows = phone.group_history(group.clone(), None).unwrap().messages;
+    let row = rows.iter().find(|m| m.protection == mode).unwrap();
+    assert!(row.text.is_empty() && row.unavailable);
+    assert_eq!(
+        phone
+            .reveal_message(group.clone(), row.id.clone(), None)
+            .unwrap()
+            .body,
+        text.as_bytes()
+    );
+    assert!(owner.group_draft(group).unwrap().text.is_empty());
+    phone.lock().unwrap();
+    owner.lock().unwrap();
+}
+
+#[test]
 fn group_text_expiry_follows_the_operation_across_retries() {
     let a = tempfile::tempdir().unwrap();
     let b = tempfile::tempdir().unwrap();

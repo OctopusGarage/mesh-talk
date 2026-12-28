@@ -167,6 +167,10 @@
           {
             "name": "Reveal protected content only for the exact retained message and the current foreground request. Verify the current password for each authenticated reveal.",
             "reference": "docs/architecture/android-client-design.md#view-a-protected-message"
+          },
+          {
+            "name": "Restore a protected draft without a plaintext preview or a sibling request ID. Bind mode to admission and preserve the editor on refusal.",
+            "reference": "docs/architecture/android-client-design.md#protect-a-text-before-sending"
           }
         ]
       }

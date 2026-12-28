@@ -250,6 +250,15 @@ for the radio, power and process-lifetime results.
 
 ### Protected messages
 
+Run `protected_composer_retains_mode_and_receipt_on_a_failed_send`,
+`protected_group_text_cannot_be_downgraded_on_replay`, `ComposerTest` and
+`NativeProfileTest.protectedDraftReopensAndSendsOnceWithoutAnOrdinaryPreview`.
+Open a protected draft from a sibling. Change the reply and select a
+timer. Confirm that the chosen protection survives typing and restart.
+Reject the submission, then retry the same ID with a different policy.
+Preserve the draft on refusal, keep the preview concealed and reset the
+mode only on acceptance. Repeat with Message Yourself and a group.
+
 Run `protected_rows_require_fresh_proof_for_the_exact_message_and_never_fill_a_preview`,
 `ProtectedMessagesTest` and the isolated editor fixture below. Check a
 [protected message](../architecture/android-client-design.md#view-a-protected-message)

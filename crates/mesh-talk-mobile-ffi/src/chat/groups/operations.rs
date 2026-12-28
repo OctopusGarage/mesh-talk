@@ -90,14 +90,17 @@ impl State {
         text: &str,
         reply: Option<String>,
         request: String,
+        protection: Option<Protection>,
     ) -> Result<DocumentVersion> {
         let key = draft_key(group);
         let base = self.draft_version(group, &key)?;
         if let Some(doc) = self.node.account_document(&key).map_err(unavailable)? {
             let existing =
-                StoredDraft::read(doc.payload(), &doc.meta.writer_device, &self.node.user_id())?
-                    .draft;
-            if existing.text != text || existing.reply_to != reply {
+                Draft::read(doc.payload(), &doc.meta.writer_device, &self.node.user_id())?;
+            if existing.text != text
+                || existing.reply_to != reply
+                || existing.protection != protection
+            {
                 return Err(MobileError::Conflict);
             }
         }
@@ -109,6 +112,8 @@ impl State {
                 text: text.to_owned(),
                 reply_to: reply,
                 pending_request: Some(request),
+                pending_expires_at_ms: None,
+                protection,
             },
         )
     }
@@ -177,6 +182,18 @@ impl MobileSession {
         reply_to: Option<String>,
         expires_at_ms: Option<u64>,
     ) -> Result<GroupStatus> {
+        self.group_composed(group, request, text, reply_to, expires_at_ms, None)
+    }
+
+    pub fn group_composed(
+        &self,
+        group: String,
+        request: String,
+        text: String,
+        reply_to: Option<String>,
+        expires_at_ms: Option<u64>,
+        protection: Option<Protection>,
+    ) -> Result<GroupStatus> {
         self.submit_group_text(
             group,
             request,
@@ -184,6 +201,7 @@ impl MobileSession {
             TextOrigin::Composer {
                 reply_to,
                 expires_at_ms,
+                protection,
             },
         )
     }
@@ -204,12 +222,13 @@ impl MobileSession {
             let channel = channel(&group)?;
             let id = s.local_operation(&request)?;
             let shared = matches!(origin, TextOrigin::Share);
-            let (reply_to, expires_at_ms) = match origin {
+            let (reply_to, expires_at_ms, protection) = match origin {
                 TextOrigin::Composer {
                     reply_to,
                     expires_at_ms,
-                } => (reply_to, expires_at_ms),
-                TextOrigin::Share => (None, None),
+                    protection,
+                } => (reply_to, expires_at_ms, protection),
+                TextOrigin::Share => (None, None, None),
             };
             let parent = reply_to
                 .as_deref()
@@ -251,7 +270,7 @@ impl MobileSession {
                 if temporary || shared {
                     None
                 } else {
-                    Some(s.stage_group_draft(&group, &text, reply_to, request)?)
+                    Some(s.stage_group_draft(&group, &text, reply_to, request, protection)?)
                 }
             } else {
                 None
@@ -265,7 +284,7 @@ impl MobileSession {
                     AccountGroupTextInput {
                         text: text.into_bytes(),
                         reply_to: parent,
-                        protection: None,
+                        protection: protection.map(Into::into),
                         expires_at_ms,
                     },
                     |commit| commit(),

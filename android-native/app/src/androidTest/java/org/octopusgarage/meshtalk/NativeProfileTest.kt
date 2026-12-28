@@ -10,11 +10,48 @@ import uniffi.mesh_talk_mobile.ForwardSelection
 import uniffi.mesh_talk_mobile.MobileEnrollment
 import uniffi.mesh_talk_mobile.MobileException
 import uniffi.mesh_talk_mobile.MobileSession
+import uniffi.mesh_talk_mobile.Protection
 import uniffi.mesh_talk_mobile.SyncOption
 import uniffi.mesh_talk_mobile.TemporaryRule
 import uniffi.mesh_talk_mobile.localProfiles
 
 class NativeProfileTest {
+    @Test fun protectedDraftReopensAndSendsOnceWithoutAnOrdinaryPreview() {
+        val base = InstrumentationRegistry.getInstrumentation().targetContext.noBackupFilesDir
+        val root = Files.createTempDirectory(base.toPath(), "protected-").toFile()
+        val password = UUID.randomUUID().toString()
+        try {
+            val mode = Protection.AUTHENTICATE
+            val own = MobileSession.open(root.absolutePath, password, "Notes").use { phone ->
+                val account = phone.identity().accountId
+                Composer("On my phone", protection = mode).persist(phone, account)
+                assertNull(phone.inboxPage(false, null, account).selected?.draftPreview)
+                phone.lock()
+                account
+            }
+            MobileSession.open(root.absolutePath, password, null).use { phone ->
+                val draft = Composer.open(phone.draft(own), phone.pendingSend(own))
+                assertEquals(mode, draft.protection)
+                val request = draft.submit()
+                fun submit() = phone.sendProtected(own, request.text, request.replyTo,
+                    checkNotNull(request.requestId), request.expiresAtMs, checkNotNull(request.protection))
+                val id = submit()
+                assertEquals(id, submit())
+                assertNull(phone.pendingSend(own))
+                assertEquals("", phone.draft(own).text)
+                val row = phone.history(own, 4u).single()
+                assertEquals("", row.text)
+                assertEquals(mode, row.protection)
+                assertThrows(MobileException.Profile::class.java) { phone.revealMessage(own, id, null) }
+                assertEquals("On my phone", phone.revealMessage(own, id, password).body.decodeToString())
+                assertThrows(MobileException.Profile::class.java) { phone.revealMessage(own, id, null) }
+                phone.lock()
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun attachmentBytesSurviveAnOfflineUploadAndVerifiedExport() {
         val base = InstrumentationRegistry.getInstrumentation().targetContext.noBackupFilesDir
         val root = Files.createTempDirectory(base.toPath(), "files-").toFile()

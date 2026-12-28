@@ -86,6 +86,7 @@ class ChatEditorDeviceTest {
         val sent = AtomicReference<ULong?>(null)
         val attempts = AtomicInteger()
         val draft = Composer("Keep my text")
+        val chosen = AtomicReference<Protection?>(null)
         val target = TimerTarget("first", TextTimers { id, replacement ->
             assertEquals("first", id)
             when {
@@ -99,9 +100,11 @@ class ChatEditorDeviceTest {
                 activity.setContent {
                     MaterialTheme {
                         Column(Modifier.safeDrawingPadding()) {
-                            ChatEditor(draft, emptyMap(), true, false, false, false, true,
-                                jump = {}, edit = {}, send = { attempts.incrementAndGet(); sent.set(it) },
-                                attach = null, timer = target)
+                            var current by remember { mutableStateOf(draft) }
+                            ChatEditor(current, emptyMap(), true, false, false, false, true,
+                                jump = {}, edit = { current = it },
+                                send = { attempts.incrementAndGet(); sent.set(it); chosen.set(current.protection) },
+                                attach = {}, timer = target)
                         }
                     }
                 }
@@ -127,6 +130,11 @@ class ChatEditorDeviceTest {
             click(findText(label(R.string.timer_keep)))
             click(findText(activity.getString(R.string.timer_five_minutes)))
             findText(label(R.string.timer_five_minutes))
+            click(findText(activity.getString(R.string.protection_title)))
+            click(findText(activity.getString(R.string.reveal_verify)))
+            findText(label(R.string.timer_five_minutes))
+            val attach = node(ui) { it.contentDescription?.toString() == activity.getString(R.string.file_attach) }
+            assertFalse(generateSequence(attach) { it.parent }.first { it.isClickable || !it.isEnabled }.isEnabled)
             node(ui) { it.isEditable && it.text?.toString() == draft.text }
             assertNull(sent.get())
             assertEquals(2, loads.get())
@@ -136,6 +144,7 @@ class ChatEditorDeviceTest {
             runner.waitForIdleSync()
             assertEquals(1, attempts.get())
             assertEquals(300_000uL, sent.get())
+            assertEquals(Protection.AUTHENTICATE, chosen.get())
         } finally {
             runner.runOnMainSync { activity.finish() }
         }

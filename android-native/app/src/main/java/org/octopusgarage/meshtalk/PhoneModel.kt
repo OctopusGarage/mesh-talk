@@ -833,7 +833,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun persist(owner: MobileSession, peer: Person, draft: Composer) {
         try {
-            withContext(io) { owner.saveDraft(peer.accountId, draft.text, draft.replyTo) }
+            withContext(io) { draft.persist(owner, peer.accountId) }
         } catch (error: Exception) { report(owner, error, R.string.error_draft) }
     }
 
@@ -859,10 +859,28 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
         if (ui.loading || ui.sending || ui.pendingSend != null || !ui.composer.valid) return
         save?.cancel()
         val request = ui.composer.submit(durationMs)
+        val dirty = ui.changedDraft
         ui = ui.copy(composer = request, sending = true, problem = null)
         viewModelScope.launch {
+            var persisted = false
             try {
                 val id = checkNotNull(request.requestId)
+                val protection = request.protection
+                if (protection != null) {
+                    // Keep the only copy in the editor until Core accepts it.
+                    // A failed send must not create an unprotected review bubble.
+                    withContext(io) {
+                        if (dirty) request.persist(owner, peer.accountId)
+                        persisted = true
+                        owner.sendProtected(peer.accountId, request.text, request.replyTo, id,
+                            request.expiresAtMs, protection)
+                    }
+                    if (owner === session && selection == screen) {
+                        ui = ui.copy(composer = ui.composer.accept(request), sending = false,
+                            changedDraft = false, timeline = ui.timeline.afterSend())
+                    }
+                    return@launch
+                }
                 withContext(io) {
                     owner.stageText(peer.accountId, request.text, request.replyTo, id, request.expiresAtMs)
                 }
@@ -872,7 +890,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
                 finishSend(owner, peer, selection, pending, discard = false)
             } catch (error: Exception) {
                 if (owner === session && selection == screen) {
-                    ui = ui.copy(sending = false)
+                    ui = ui.copy(sending = false, changedDraft = dirty && !persisted)
                     report(owner, error, R.string.error_retry_send)
                 }
             } finally {
@@ -950,7 +968,7 @@ internal class PhoneModel(app: Application) : AndroidViewModel(app) {
                 val saved = try {
                     groupDraft?.persist(owner)
                     if (current.saveOnExit) current.peer?.let {
-                        owner.saveDraft(it.accountId, current.composer.text, current.composer.replyTo)
+                        current.composer.persist(owner, it.accountId)
                     }
                     true
                 } catch (_: Exception) { false }

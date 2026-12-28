@@ -272,11 +272,7 @@ internal fun ChatEditor(
             if (expired) {
                 Text(stringResource(R.string.timer_edit), color = colors.destructive,
                     style = MaterialTheme.typography.bodySmall)
-            } else if (lifetime != null) {
-                if (composer.requestId == null || !lifetime.ready) TextTimerControl(lifetime, editable && !sending)
-                else Text(stringResource(if (composer.expiresAtMs != null) R.string.timer_frozen else R.string.timer_kept),
-                    color = colors.muted_foreground, style = MaterialTheme.typography.bodySmall)
-            }
+            } else ComposerOptions(composer, lifetime, editable && !sending, edit)
             if (offline) Text(stringResource(R.string.offline_send),
                 style = MaterialTheme.typography.bodySmall, color = colors.muted_foreground,
                 modifier = Modifier.padding(bottom = 8.dp))
@@ -307,7 +303,8 @@ internal fun ChatEditor(
                 }
             }
             Row(verticalAlignment = Alignment.Bottom) {
-                if (attach != null) IconButton(onClick = attach, enabled = editable && !paging && !sending) {
+                if (attach != null) IconButton(onClick = attach,
+                    enabled = composer.protection == null && editable && !paging && !sending) {
                     Icon(Icons.Default.Add, stringResource(R.string.file_attach))
                 }
                 Surface(Modifier.weight(1f), shape = RoundedCornerShape(22.dp), color = colors.muted) {

@@ -51,6 +51,7 @@ pub(crate) enum TextOrigin {
     Composer {
         reply_to: Option<String>,
         expires_at_ms: Option<u64>,
+        protection: Option<Protection>,
     },
     Share,
 }
@@ -96,25 +97,20 @@ pub struct Draft {
     pub reply_to: Option<String>,
     #[serde(default)]
     pub pending_request: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_expires_at_ms: Option<u64>,
+    #[serde(default)]
+    pub protection: Option<Protection>,
 }
 
-// Keep the native account draft format compatible with the desktop reader.
-#[derive(serde::Serialize, serde::Deserialize)]
-struct StoredDraft {
-    #[serde(flatten)]
-    draft: Draft,
-    protection: Option<MessageProtection>,
-}
-
-impl StoredDraft {
+// Keep text and protection compatible with the desktop draft reader.
+impl Draft {
     fn read(bytes: &[u8], writer: &str, local: &str) -> Result<Self> {
         let mut stored: Self = serde_json::from_slice(bytes).map_err(unavailable)?;
-        if stored.protection.is_some() {
-            return Err(MobileError::Unavailable);
-        }
         // The request receipt belongs to the submitting device's outbox.
-        if writer != local {
-            stored.draft.pending_request = None;
+        if writer != local || stored.pending_request.is_none() {
+            stored.pending_request = None;
+            stored.pending_expires_at_ms = None;
         }
         Ok(stored)
     }
@@ -176,10 +172,9 @@ impl State {
             self.draft_base = Some((account.into(), version));
             return Ok(Draft::default());
         };
-        let mut stored =
-            StoredDraft::read(doc.payload(), &doc.meta.writer_device, &self.node.user_id())?;
+        let mut stored = Draft::read(doc.payload(), &doc.meta.writer_device, &self.node.user_id())?;
         self.draft_base = Some((account.into(), Some(doc.meta.version())));
-        if let Some(id) = &stored.draft.pending_request {
+        if let Some(id) = &stored.pending_request {
             let accepted = match destination {
                 MessageDestination::Account(_) => self
                     .node
@@ -194,10 +189,11 @@ impl State {
             // Unadmitted group text stays editable. Never replay an
             // operation solely because a synchronized document names it.
             if matches!(destination, MessageDestination::Channel(_)) {
-                stored.draft.pending_request = None;
+                stored.pending_request = None;
+                stored.pending_expires_at_ms = None;
             }
         }
-        Ok(stored.draft)
+        Ok(stored)
     }
 
     // One visible composer. Never replace a sibling edit with the version
@@ -244,11 +240,7 @@ impl State {
             decode(id)?;
         }
         let version = self.draft_version(account, &key)?;
-        let bytes = serde_json::to_vec(&StoredDraft {
-            draft,
-            protection: None,
-        })
-        .map_err(unavailable)?;
+        let bytes = serde_json::to_vec(&draft).map_err(unavailable)?;
         let meta = self
             .node
             .put_account_document_if(key, bytes, version, |commit| commit())
@@ -263,7 +255,7 @@ impl State {
         text: String,
         reply_to: Option<String>,
     ) -> Result<()> {
-        self.save_conversation_draft(account, key(account)?, text, reply_to)
+        self.save_conversation_draft(account, key(account)?, text, reply_to, None)
     }
 
     fn save_conversation_draft(
@@ -272,14 +264,15 @@ impl State {
         key: AccountDocumentKey,
         text: String,
         reply_to: Option<String>,
+        protection: Option<Protection>,
     ) -> Result<()> {
         let expected = self.draft_version(account, &key)?;
         if let Some(doc) = self.node.account_document(&key).map_err(unavailable)? {
             let previous =
-                StoredDraft::read(doc.payload(), &doc.meta.writer_device, &self.node.user_id())?
-                    .draft;
+                Draft::read(doc.payload(), &doc.meta.writer_device, &self.node.user_id())?;
             if previous.text == text
                 && previous.reply_to == reply_to
+                && previous.protection == protection
                 && previous.pending_request.is_none()
             {
                 return Ok(());
@@ -304,7 +297,8 @@ impl State {
                 Draft {
                     text,
                     reply_to,
-                    pending_request: None,
+                    protection,
+                    ..Draft::default()
                 },
             )?;
         }
@@ -324,24 +318,34 @@ impl State {
         if text.trim().is_empty() || text.len() > MAX_TEXT {
             return Err(MobileError::InvalidInput);
         }
-        let (reply_to, expires_at_ms) = match &origin {
+        let (reply_to, expires_at_ms, protection) = match &origin {
             TextOrigin::Composer {
                 reply_to,
                 expires_at_ms,
-            } => (reply_to.as_deref(), *expires_at_ms),
+                protection,
+            } => (reply_to.as_deref(), *expires_at_ms, *protection),
             TextOrigin::Share => {
                 self.local_operation(&request_id)?;
-                (None, None)
+                (None, None, None)
             }
         };
+        let parent = reply_to.map(decode).transpose()?.map(EventId::new);
         let request = OutgoingMessageRequest {
             request_id: decode(&request_id)?,
             destination: MessageDestination::Account(account.clone()),
             text: text.as_bytes().to_vec(),
-            reply_to: reply_to.map(decode).transpose()?.map(EventId::new),
+            reply_to: parent,
             expires_at_ms,
-            body: None,
+            body: protection.map(|mode| {
+                mesh_talk_core::node::MessageBody::protected(
+                    text.as_bytes().to_vec(),
+                    parent,
+                    mode.into(),
+                )
+                .encode()
+            }),
         };
+        let mut protected_version = None;
         if self
             .node
             .message_request_receipt(&request.request_id)
@@ -349,7 +353,20 @@ impl State {
         {
             match origin {
                 TextOrigin::Composer { .. } => {
-                    self.prepare_text(&account, &text, reply_to, &request_id, expires_at_ms)?;
+                    if let Some(mode) = protection {
+                        protected_version = Some(self.stage_protected(
+                            &account,
+                            Draft {
+                                text,
+                                reply_to: reply_to.map(str::to_owned),
+                                pending_request: Some(request_id.clone()),
+                                pending_expires_at_ms: expires_at_ms,
+                                protection: Some(mode),
+                            },
+                        )?);
+                    } else {
+                        self.prepare_text(&account, &text, reply_to, &request_id, expires_at_ms)?;
+                    }
                     if !notes && self.lan.is_none() {
                         self.offline_routes()?;
                     }
@@ -370,7 +387,15 @@ impl State {
             })?;
         // Admission is durable. A failed draft cleanup must never report that
         // the send failed: the next read resolves this exact request again.
-        if matches!(origin, TextOrigin::Composer { .. }) {
+        if let Some(version) = protected_version {
+            let _ = self.clear(&account, key(&account)?, version);
+        } else if matches!(
+            origin,
+            TextOrigin::Composer {
+                protection: None,
+                ..
+            }
+        ) {
             let _ = self.finish_text(&account, &request_id);
         }
         if !accepted.duplicate {
@@ -396,14 +421,15 @@ mod tests {
     use super::*;
     #[test]
     fn sibling_draft_carries_text_but_no_authority_to_retry_the_send() {
-        let bytes = br#"{"text":"Shared","pending_request":"local-id"}"#;
-        let remote = StoredDraft::read(bytes, "desktop", "phone").unwrap().draft;
+        let bytes = br#"{"text":"Shared","pending_request":"local-id","pending_expires_at_ms":42,"protection":"click"}"#;
+        let remote = Draft::read(bytes, "desktop", "phone").unwrap();
         assert_eq!(remote.text, "Shared");
+        assert_eq!(remote.protection, Some(Protection::Click));
+        assert_eq!(remote.pending_expires_at_ms, None);
         assert!(remote.pending_request.is_none());
         assert!(
-            StoredDraft::read(bytes, "phone", "phone")
+            Draft::read(bytes, "phone", "phone")
                 .unwrap()
-                .draft
                 .pending_request
                 .is_some()
         );

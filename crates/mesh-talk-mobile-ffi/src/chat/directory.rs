@@ -179,22 +179,23 @@ impl State {
         if doc.meta.version() != version {
             return None;
         }
-        let preview =
-            StoredDraft::read(doc.payload(), &doc.meta.writer_device, &self.node.user_id())
-                .ok()
-                .and_then(|stored| {
-                    let draft = stored.draft;
-                    let text = draft.text.trim();
-                    if text.is_empty() || text.len() > MAX_TEXT || draft.pending_request.is_some() {
-                        return None;
-                    }
-                    Some(
-                        text.chars()
-                            .take(96)
-                            .map(|c| if c.is_control() { ' ' } else { c })
-                            .collect(),
-                    )
-                });
+        let preview = Draft::read(doc.payload(), &doc.meta.writer_device, &self.node.user_id())
+            .ok()
+            .and_then(|draft| {
+                if draft.protection.is_some() {
+                    return None;
+                }
+                let text = draft.text.trim();
+                if text.is_empty() || text.len() > MAX_TEXT || draft.pending_request.is_some() {
+                    return None;
+                }
+                Some(
+                    text.chars()
+                        .take(96)
+                        .map(|c| if c.is_control() { ' ' } else { c })
+                        .collect(),
+                )
+            });
         Some((version, preview))
     }
 

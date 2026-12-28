@@ -1,17 +1,10 @@
 package org.octopusgarage.meshtalk
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -97,31 +90,9 @@ internal fun TextTimerControl(state: TextTimerState, enabled: Boolean) {
     TextButton(onClick = { choosing = true }, enabled = enabled) {
         Text(stringResource(R.string.timer_status, stringResource(current.label)))
     }
-    if (choosing) AlertDialog(
-        onDismissRequest = { choosing = false },
-        title = { Text(stringResource(R.string.timer_title)) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
-                Text(stringResource(R.string.timer_scope), style = MaterialTheme.typography.bodyMedium)
-                Spacer(Modifier.height(8.dp))
-                TextLifetime.entries.forEach { option ->
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(
-                            selected = current == option, enabled = enabled, role = Role.RadioButton,
-                            onClick = {
-                                choosing = false
-                                scope.launch { state.change(option) }
-                            },
-                        ),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(selected = current == option, onClick = null)
-                        Spacer(Modifier.width(12.dp))
-                        Text(stringResource(option.label), Modifier.weight(1f))
-                    }
-                }
-            }
-        },
-        confirmButton = { TextButton(onClick = { choosing = false }) { Text(stringResource(R.string.close)) } },
+    if (choosing) ComposerChoices(
+        R.string.timer_title, R.string.timer_scope, enabled, TextLifetime.entries, current,
+        label = { it.label }, dismiss = { choosing = false },
+        select = { scope.launch { state.change(it) } },
     )
 }

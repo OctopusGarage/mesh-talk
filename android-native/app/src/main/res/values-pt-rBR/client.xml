@@ -301,4 +301,7 @@
     <string name="reveal_hide">Ocultar</string>
     <string name="reveal_limit">Visível por até 30 segundos. Sair do aplicativo oculta a mensagem na hora.</string>
     <string name="reveal_error">Não foi possível abrir a mensagem. Confira seu acesso ou tente novamente.</string>
+    <string name="protection_title">Proteger texto</string>
+    <string name="protection_normal">Normal</string>
+    <string name="protection_detail">Escolha como abrir este texto em cada dispositivo. O texto protegido fica no rascunho até ser aceito. Volte a Normal para anexar um arquivo.</string>
 </resources>

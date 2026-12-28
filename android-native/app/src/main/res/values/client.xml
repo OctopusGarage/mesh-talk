@@ -301,4 +301,7 @@
     <string name="reveal_hide">Hide</string>
     <string name="reveal_limit">Visible for up to 30 seconds. Leaving the app hides it immediately.</string>
     <string name="reveal_error">Couldn’t open this message. Check your access or try again.</string>
+    <string name="protection_title">Text protection</string>
+    <string name="protection_normal">Normal</string>
+    <string name="protection_detail">Choose how this text opens on each device. Protected text stays in your draft until accepted. Switch to Normal to attach a file.</string>
 </resources>

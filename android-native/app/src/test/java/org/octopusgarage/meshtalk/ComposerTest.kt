@@ -4,18 +4,35 @@ import org.junit.Assert.*
 import org.junit.Test
 import uniffi.mesh_talk_mobile.Draft
 import uniffi.mesh_talk_mobile.PendingSend
+import uniffi.mesh_talk_mobile.Protection
 
 class ComposerTest {
     @Test fun reopeningAnUnconfirmedSendPreservesTheNextDraftEvenWhenBothTextsMatch() {
         val pending = PendingSend("id", "same", "reply", false, null)
-        assertEquals(Composer(), Composer.open(Draft("same", "reply", "id"), pending))
-        val newer = Composer.open(Draft("same", "reply", null), pending)
+        assertEquals(Composer(), Composer.open(Draft("same", "reply", "id", null, null), pending))
+        val newer = Composer.open(Draft("same", "reply", null, null, null), pending)
         assertEquals(Composer("same", "reply"), newer)
         val active = PhoneState(sending = true, pendingSend = pending, composer = newer, changedDraft = true)
         assertTrue(active.editable)
         assertTrue(active.saveOnExit)
         assertFalse(active.copy(pendingSend = null).editable)
         assertEquals(newer, active.copy(sending = false, pendingSend = null).composer)
+    }
+
+    @Test fun protectedDraftKeepsItsModeWhileEditingAndDropsAuthorizationOnChange() {
+        val mode = Protection.AUTHENTICATE
+        val draft = Draft("private", "reply", "id", 90_000uL, mode)
+        val restored = Composer.open(draft, null)
+        assertEquals(mode, restored.protection)
+        assertEquals(90_000uL, restored.submit(null).expiresAtMs)
+        assertEquals(mode, restored.edit("revision").protection)
+        assertEquals(mode, restored.reply(null).protection)
+        assertSame(restored, restored.protect(mode))
+        val changed = restored.protect(Protection.CLICK)
+        assertNull(changed.requestId)
+        assertNull(changed.expiresAtMs)
+        assertNull(changed.protect(null).protection)
+        assertEquals(Composer(), restored.accept(restored))
     }
 
     @Test fun lifetimeIsFrozenOnFirstSubmissionUntilTheTextOrReplyChanges() {

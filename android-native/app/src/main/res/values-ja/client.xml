@@ -301,4 +301,7 @@
     <string name="reveal_hide">隠す</string>
     <string name="reveal_limit">最大 30 秒間表示します。アプリを離れるとすぐに隠れます。</string>
     <string name="reveal_error">表示できません。アクセス権を確認するか、もう一度お試しください。</string>
+    <string name="protection_title">テキストの保護</string>
+    <string name="protection_normal">通常</string>
+    <string name="protection_detail">各端末での表示方法を選びます。保護されたテキストは送信が受け付けられるまで下書きに残ります。ファイルを添付するには通常に戻してください。</string>
 </resources>
