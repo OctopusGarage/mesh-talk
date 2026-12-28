@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { createServer } from "node:http";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join as pathJoin } from "node:path";
-import { officeModules } from "../../scripts/validation/pwa-office-fixture.mjs";
+import { forwardNativeOfficeRequest } from "../../scripts/validation/pwa-native-office-fixture.mjs";
+import {
+  officeModules,
+  startOfficeRuntime,
+} from "../../scripts/validation/pwa-office-fixture.mjs";
 import { once } from "node:events";
 import test from "node:test";
 import {
@@ -15,7 +20,6 @@ import {
 } from "../../scripts/validation/pwa-bridge-fixture.mjs";
 import { build } from "esbuild";
 import { isoCBOR } from "@simplewebauthn/server/helpers";
-import { Miniflare } from "miniflare";
 import { sendNodeOfficeFrame } from "./node-socket-output.mjs";
 import { openOfficeStorage } from "./node-office-storage.mjs";
 import { accountClass, office } from "./office-core.mjs";
@@ -119,6 +123,52 @@ test("operator CLI only provisions keys and cannot launch a second writer", asyn
   assert.equal(JSON.parse(original).publicKey, stdout.trim());
   await assert.rejects(run("keygen"), /EEXIST/);
   assert.ok((await readFile(file, "utf8")) === original);
+});
+
+test("native office proxy rebuilds HTTP framing and preserves browser origin checks", async (t) => {
+  const origin = "https://phone.example.org";
+  const received = [];
+  const server = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    received.push({
+      method: req.method,
+      headers: req.headers,
+      body: Buffer.concat(chunks),
+    });
+    const allowed = !req.headers.origin || req.headers.origin === origin;
+    res.writeHead(allowed ? 204 : 403).end();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => new Promise((done) => server.close(done)));
+  const base = "http://127.0.0.1:" + server.address().port;
+  const body = Buffer.from(JSON.stringify({ client: "01".repeat(32) }));
+  const headers = {
+    host: "localhost:443",
+    connection: "keep-alive",
+    "content-length": String(body.length),
+    "content-type": "application/json",
+  };
+  const url = "/v1/identity";
+  const forward = (method, headers, bytes = Buffer.alloc(0)) =>
+    forwardNativeOfficeRequest(base, { method, url, headers }, bytes);
+  assert.equal((await forward("POST", headers, body)).status, 204);
+  assert.equal(received[0].headers.host, new URL(base).host);
+  assert.equal(received[0].headers["content-length"], String(body.length));
+  assert.equal(received[0].headers["content-type"], "application/json");
+  assert.deepEqual(received[0].body, body);
+  const foreign = { ...headers, origin: "https://untrusted.example.org" };
+  assert.equal((await forward("POST", foreign, body)).status, 403);
+  const preflight = {
+    origin,
+    "access-control-request-method": "POST",
+    "access-control-request-headers": "content-type",
+  };
+  assert.equal((await forward("OPTIONS", preflight)).status, 204);
+  assert.equal(received[2].method, "OPTIONS");
+  for (const [key, value] of Object.entries(preflight))
+    assert.equal(received[2].headers[key], value);
 });
 
 test("ordinary office HTTPS requires only a timeout signal", async (t) => {
@@ -596,11 +646,9 @@ test("custody survives process replacement, retries and account revocation", asy
   ).toString("base64url");
   const source = await officeModules();
   function start(origins = "https://example.org") {
-    return new Miniflare({
-      ...source,
-      compatibilityDate: "2026-07-01",
-      durableObjects: { MAIL: { className: "AccountMail", useSQLite: true } },
-      durableObjectsPersist: dir,
+    return startOfficeRuntime({
+      source,
+      resourcePersistencePath: dir,
       bindings: {
         ADMIN_TOKEN_HASH: hash,
         NODE_SIGNING_PKCS8: nodePkcs8,
@@ -1228,49 +1276,39 @@ test("custody survives process replacement, retries and account revocation", asy
     let provider;
     async function startProvider(maintenance, folder = "migration-worker", alerts = false, origins = settings.PWA_ORIGIN) {
       await provider?.dispose();
-      provider = new Miniflare({
-        durableObjectsPersist: pathJoin(dir, folder),
-        workers: [
-          {
-            ...source,
-            name: "office",
-            routes: ["office.test/*"],
-            compatibilityDate: "2026-07-01",
-            durableObjects: {
-              MAIL: { className: "AccountMail", useSQLite: true },
-            },
-            bindings: {
-              ...settings,
-              PWA_ORIGIN: origins,
-              ...(alerts ? {
-                VAPID_PUBLIC_KEY: pubKey, VAPID_PRIVATE_KEY: "disabled-for-test",
-                VAPID_SUBJECT: "https://example.org",
-              } : {}),
-              OFFICE_MIGRATION_ACCOUNT: maintenance ? account : "",
-            },
+      provider = startOfficeRuntime({
+        source,
+        resourcePersistencePath: pathJoin(dir, folder),
+        bindings: {
+          ...settings,
+          PWA_ORIGIN: origins,
+          ...(alerts ? {
+            VAPID_PUBLIC_KEY: pubKey, VAPID_PRIVATE_KEY: "disabled-for-test",
+            VAPID_SUBJECT: "https://example.org",
+          } : {}),
+          OFFICE_MIGRATION_ACCOUNT: maintenance ? account : "",
+        },
+        operator: {
+          name: "test-operator",
+          routes: ["operator.test/*"],
+          compatibilityDate: "2026-07-01",
+          modules: true,
+          durableObjects: {
+            MAIL: { className: "AccountMail", scriptName: "office" },
           },
-          {
-            name: "test-operator",
-            routes: ["operator.test/*"],
-            compatibilityDate: "2026-07-01",
-            modules: true,
-            durableObjects: {
-              MAIL: { className: "AccountMail", scriptName: "office" },
-            },
-            script: `export default {
-            async fetch(request, env) {
-              const { name, account, identity, snapshot, operation } = await request.json();
-              const stub = env.MAIL.getByName(name);
-              try {
-                if (operation === "export") return Response.json(await stub.exportSnapshot(account, identity));
-                if (operation === "import") await stub.importSnapshot(account, identity, snapshot);
-                if (operation === "rearm") await stub.rearmMigratedAccount(account);
-                return Response.json({});
-              } catch { return Response.json({}, { status: 409 }); }
-            },
-          }`,
+          script: `export default {
+          async fetch(request, env) {
+            const { name, account, identity, snapshot, operation } = await request.json();
+            const stub = env.MAIL.getByName(name);
+            try {
+              if (operation === "export") return Response.json(await stub.exportSnapshot(account, identity));
+              if (operation === "import") await stub.importSnapshot(account, identity, snapshot);
+              if (operation === "rearm") await stub.rearmMigratedAccount(account);
+              return Response.json({});
+            } catch { return Response.json({}, { status: 409 }); }
           },
-        ],
+        }`,
+        },
       });
       runtime = provider;
     }

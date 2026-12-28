@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import "@/lib/i18n";
 import { Composer } from "./Composer";
+import pine from "@/assets/default-icons/pine.png";
 import classicIcon from "@/assets/default-icons/classic.png";
 import { useAppBrand } from "@/lib/appIconTheme";
 
@@ -46,7 +47,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
-  useAppBrand.setState({ desktop: null, png: null });
+  useAppBrand.setState({ desktopSrc: null, brandSrc: null });
   vi.unstubAllGlobals();
 });
 
@@ -87,11 +88,17 @@ it("shows a selection action button and applies replacement text", async () => {
   const artwork = action!.querySelector("img")!;
   expect(artwork.getAttribute("src")).toBe(classicIcon);
   expect(artwork.draggable).toBe(false);
+  await act(async () => useAppBrand.setState({ desktopSrc: pine }));
+  expect(artwork.getAttribute("src")).toBe(pine);
+  await act(async () => useAppBrand.setState({ desktopSrc: null }));
   await act(async () =>
-    useAppBrand.setState({ desktop: "ZG9jaw==", png: "YnJhbmQ=" }),
+    useAppBrand.setState({
+      desktopSrc: "data:image/png;base64,ZG9jaw==",
+      brandSrc: "data:image/png;base64,YnJhbmQ=",
+    }),
   );
   expect(artwork.getAttribute("src")).toBe("data:image/png;base64,ZG9jaw==");
-  await act(async () => useAppBrand.setState({ desktop: null }));
+  await act(async () => useAppBrand.setState({ desktopSrc: null }));
   expect(artwork.getAttribute("src")).toBe(classicIcon);
 
   const api = await import("@tauri-apps/api/core");
@@ -701,7 +708,10 @@ it("offers copy-only translation for a drag inside one visible history message",
   await select();
   expect(icon()).not.toBeNull();
   await act(async () =>
-    useAppBrand.setState({ desktop: "ZG9jaw==", png: "YnJhbmQ=" }),
+    useAppBrand.setState({
+      desktopSrc: "data:image/png;base64,ZG9jaw==",
+      brandSrc: "data:image/png;base64,YnJhbmQ=",
+    }),
   );
   expect(icon()?.querySelector("img")?.getAttribute("src")).toBe(
     "data:image/png;base64,ZG9jaw==",

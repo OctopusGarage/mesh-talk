@@ -184,7 +184,9 @@
         {
           "package": "mesh-talk",
           "filters": [
-            "drive::tests::remote_commands_cannot_dispatch_local_mutations"
+            "drive::tests::remote_commands_cannot_dispatch_local_mutations",
+            "runtime_admission::integration_lease_tests::drive_commands_preserve_local_bytes_across_rejected_transfers",
+            "runtime_admission::integration_lease_tests::optional_features_retire_drive_commits_across_reactivation"
           ]
         }
       ],
@@ -1657,6 +1659,8 @@
     {
       "id": "desktop-package",
       "paths": [
+        "vendor/zbus-5/",
+        "src-tauri/src/dbus_tests.rs",
         "package.json",
         "package-lock.json",
         "src-tauri/src/lib.rs",
@@ -1680,6 +1684,7 @@
         {
           "package": "mesh-talk",
           "filters": [
+            "dbus_tests::",
             "desktop_session::",
             "commands::tests::",
             "chat_commands::",

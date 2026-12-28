@@ -45,17 +45,7 @@ pub(in crate::node) async fn functional_account_convergence<T>(
 }
 
 fn terminal_control_page(phase: &str) -> bool {
-    phase.starts_with("page_end ")
-        && [
-            "outcome=ok",
-            "scope=Control",
-            "completed=true",
-            "pending=false",
-            "after=false",
-            "deferred=false",
-        ]
-        .iter()
-        .all(|field| phase.split_ascii_whitespace().any(|part| part == *field))
+    crate::node::test_support::terminal_document_scope(phase) == Some("Control")
 }
 
 fn has_account_group_operation_support(

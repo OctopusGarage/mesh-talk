@@ -181,7 +181,11 @@ impl Node {
         )
     }
     #[cfg(test)]
-    pub(super) fn received_wake_for_test(&self, source: &Node, token: ([u8; 16], u64)) -> bool {
+    pub(in crate::node) fn received_wake_for_test(
+        &self,
+        source: &Node,
+        token: ([u8; 16], u64),
+    ) -> bool {
         self.account_wake
             .received
             .lock()

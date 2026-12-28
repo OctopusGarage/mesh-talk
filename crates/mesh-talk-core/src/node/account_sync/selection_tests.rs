@@ -4515,6 +4515,77 @@ async fn mandatory_account_wake_case(hold_inventory: bool) {
 }
 
 #[tokio::test]
+async fn account_wake_reclaims_a_peer_slot_without_a_new_publication() {
+    let (_dir, source, receiver) = sibling_nodes();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let peer = sibling_peer(&source, &receiver, listener.local_addr().unwrap());
+    let expected = source.account_wake_token_for_test();
+    let mut occupied: Vec<_> = (0..4)
+        .map(|_| source.sessions.peer_socket(&peer.public, false).unwrap())
+        .collect();
+    let before = source.sessions.test_capacity_snapshot();
+    let attempted = Arc::new(tokio::sync::Notify::new());
+    *source.account_client_test_hook.lock().unwrap() = Some(Arc::new({
+        let attempted = attempted.clone();
+        move |_, phase| {
+            if phase == "wake_peer_capacity" {
+                attempted.notify_one();
+            }
+        }
+    }));
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let sending = source.send_account_wake(&peer, expected.1);
+        tokio::pin!(sending);
+        tokio::select! {
+            biased;
+            _ = &mut sending => panic!("the Wake finished while all four peer slots were held"),
+            _ = attempted.notified() => {}
+        }
+        assert_eq!(source.sessions.test_capacity_snapshot(), before);
+        drop(occupied.pop());
+        let receive = async {
+            let (mut channel, version, frame) =
+                accept_account_test_request(&listener, &receiver).await;
+            let AccountHistoryFrame::Wake {
+                account_id,
+                epoch,
+                revision,
+            } = frame
+            else {
+                panic!("expected the original Wake");
+            };
+            assert!((epoch, revision) == expected);
+            assert!(
+                receiver
+                    .serve_account_wake(&mut channel, version, &account_id, epoch, revision)
+                    .await
+            );
+        };
+        let (sent, ()) = tokio::join!(sending, receive);
+        sent.expect("the same revision must receive its authenticated WakeAck");
+    })
+    .await
+    .expect("one matching release must suffice within the original exchange budget");
+    assert!(receiver.received_wake_for_test(&source, expected));
+}
+
+#[tokio::test(start_paused = true)]
+async fn account_wake_stops_after_one_saturated_peer_wait() {
+    let (_dir, source, receiver) = sibling_nodes();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let peer = sibling_peer(&source, &receiver, listener.local_addr().unwrap());
+    let _occupied: Vec<_> = (0..4)
+        .map(|_| source.sessions.peer_socket(&peer.public, false).unwrap())
+        .collect();
+    let before = source.sessions.test_capacity_snapshot();
+    let started = tokio::time::Instant::now();
+    let error = source.send_account_wake(&peer, 1).await.unwrap_err();
+    assert!(local_sync_capacity_busy(&error));
+    assert!((Duration::from_secs(2)..Duration::from_secs(3)).contains(&started.elapsed()));
+    assert_eq!(source.sessions.test_capacity_snapshot(), before);
+}
+
+#[tokio::test]
 async fn account_wake_failed_route_cooldown_does_not_suppress_a_new_endpoint() {
     use tokio::net::TcpListener;
     let (_dir, local, remote) = sibling_nodes();

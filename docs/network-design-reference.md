@@ -2425,7 +2425,12 @@ Authenticated sibling Wake hints carry invalidation metadata only. Their bounded
 existing worker remains active when optional history, attachment, appearance and
 contact synchronization are disabled, so mandatory account control requests and
 results can progress promptly. Every subsequent content exchange independently
-enforces its category permissions. A local TCP/authentication capacity rejection
+enforces its category permissions. Before the first V2 Wake write, a full
+per-device socket budget permits one wait of up to two seconds inside the
+existing five-second exchange. The failed dial releases its permits first.
+On a matching release or idle return, recheck the certified sibling and repeat
+normal checkout and authenticated admission for the same revision. This adds
+no retry after transmission. A remaining local TCP or authentication rejection
 leaves the Wake revision unacknowledged for sparse reconciliation while the peer
 remains eligible. A newer durable local publication may bypass
 only that local-admission cooldown through the existing notification/debounce;
@@ -2547,7 +2552,10 @@ The replacement page is followed by the owed interrupted page before more sender
 hints; a hint storm cannot repeatedly cancel either turn. Completed initial
 credits do not protect every later page of an unfinished pair.
 For an unpaired interrupted read, local admission deferral preserves its
-resume priority until the next eligible attempt. The existing retry deadline
+resume priority until the next eligible attempt. Local pressure before
+exchange also preserves the negotiated Control version, the exact role or
+operation cursor and both comparison digests. A v7 peer needs no new v5
+capability probe when a local socket becomes available. The existing retry deadline
 still applies. An admitted attempt spends that priority even on remote failure.
 Partial-page and parked-comparison retry deadlines remain in force,
 and policy/identity changes retire stale tokens. Hints confer no read or mutation

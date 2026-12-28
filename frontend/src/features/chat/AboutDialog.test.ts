@@ -56,14 +56,17 @@ it("loads local notices on request, retries failures, and returns focus to About
       ),
     );
     await act(async () =>
-      useAppBrand.setState({ text: "Ball Talk", png: "YQ==" }),
+      useAppBrand.setState({
+        text: "Ball Talk",
+        brandSrc: "data:image/png;base64,YQ==",
+      }),
     );
     expect(dialog().textContent).toContain("Ball Talk");
     expect(dialog().textContent).toContain("0.4.6-dev");
     expect(
       dialog().querySelector('img[alt="Ball Talk"]')?.getAttribute("src"),
     ).toBe("data:image/png;base64,YQ==");
-    await act(async () => useAppBrand.setState({ text: null, png: null }));
+    await act(async () => useAppBrand.setState({ text: null, brandSrc: null }));
     expect(
       dialog().querySelector('img[alt="Mesh-Talk"]')?.getAttribute("src"),
     ).toBe(mark);
@@ -117,7 +120,7 @@ it("loads local notices on request, retries failures, and returns focus to About
     );
   } finally {
     await act(async () => root.unmount());
-    useAppBrand.setState({ text: null, png: null });
+    useAppBrand.setState({ text: null, brandSrc: null });
     vi.unstubAllGlobals();
     host.remove();
   }

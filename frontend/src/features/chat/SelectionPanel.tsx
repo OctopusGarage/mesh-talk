@@ -37,7 +37,7 @@ export function SelectionActionButton({
         ? recipient.label + " · " + recipient.host
         : (recipient?.host ?? "Apple"),
   });
-  const desktop = useAppBrand((state) => state.desktop);
+  const desktop = useAppBrand((state) => state.desktopSrc);
   return (
     <button
       {...props}
@@ -55,7 +55,7 @@ export function SelectionActionButton({
       <img
         alt=""
         draggable={false}
-        src={desktop ? `data:image/png;base64,${desktop}` : classicIcon}
+        src={desktop ?? classicIcon}
         className="pointer-events-none size-8 object-contain drop-shadow-sm"
       />
     </button>

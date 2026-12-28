@@ -228,6 +228,7 @@ async fn reference_owner_rename_overtakes_blocked_optional_document_page_over_no
             |commit| commit(),
         )
         .unwrap();
+    let rename_publication = reference.account_wake_token_for_test();
     let converged = tokio::time::timeout(Duration::from_secs(8), async {
         loop {
             let requester = reference
@@ -274,9 +275,10 @@ async fn reference_owner_rename_overtakes_blocked_optional_document_page_over_no
     }
     let (requester, source) = converged.unwrap_or_else(|_| {
         panic!(
-            "mandatory owner rename exceeded 8s while an acknowledged optional Draft page was held: requester={:?}, source={:?}, requests={requests_while_blocked:?}",
+            "mandatory owner rename exceeded 8s while an acknowledged optional Draft page was held: requester={:?}, source={:?}, owner_received_publication={}, requests={requests_while_blocked:?}",
             reference.account_group_operation_status(&account.account_id(), id).unwrap().map(|status| status.phase),
             owner.account_group_operation_status(&account.account_id(), id).unwrap().map(|status| status.phase),
+            owner.received_wake_for_test(&reference, rename_publication),
         )
     });
     assert_eq!(

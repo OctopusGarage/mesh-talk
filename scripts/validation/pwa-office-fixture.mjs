@@ -22,7 +22,30 @@ import { createRequire } from "node:module";
 const require = createRequire(
   new URL("../../services/public-post-office/package.json", import.meta.url),
 );
-const { Miniflare } = require("miniflare");
+const { Miniflare, convertV4MiniflareOptions } = require("miniflare");
+
+// Keep the same module descriptors for the source and the built Worker.
+// Miniflare 5 shares one persistence root across the workers in a fixture.
+export function startOfficeRuntime({
+  source,
+  bindings,
+  resourcePersistencePath,
+  operator,
+}) {
+  const office = {
+    ...source,
+    name: "office",
+    compatibilityDate: "2026-07-01",
+    durableObjects: { MAIL: { className: "AccountMail", useSQLite: true } },
+    bindings,
+  };
+  const workers = operator
+    ? [{ ...office, routes: ["office.test/*"] }, operator]
+    : [office];
+  return new Miniflare(
+    convertV4MiniflareOptions({ workers, resourcePersistencePath }),
+  );
+}
 
 // Miniflare resolves the same source imports as the deployed worker.
 export async function officeModules() {
@@ -458,11 +481,9 @@ export async function verifyOffice(page, origin, tls, listen, native) {
   const source = await officeModules();
   const dir = await mkdtemp(join(tmpdir(), "mesh-mail-custody-"));
   const start = () =>
-    new Miniflare({
-      ...source,
-      compatibilityDate: "2026-07-01",
-      durableObjects: { MAIL: { className: "AccountMail", useSQLite: true } },
-      durableObjectsPersist: dir,
+    startOfficeRuntime({
+      source,
+      resourcePersistencePath: dir,
       bindings: {
         ADMIN_TOKEN_HASH: createHash("sha256").update(admin).digest("hex"),
         ACCOUNT_KEYS: grant.account,

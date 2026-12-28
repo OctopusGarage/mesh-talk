@@ -64,6 +64,11 @@ lazy_static = "1.4"
 # Dev
 tempfile = "3.8"
 
+# The Linux Tauri plugins still require zbus 5's blocking API.
+# Remove this backport when all three plugins accept zbus >= 6.9.
+[patch.crates-io]
+zbus = { path = "vendor/zbus-5" }
+
 # Dev debug-info: line tables only. Keeps panic backtraces and line numbers;
 # strips local variable DWARF that is rarely needed interactively. Reduces
 # debug/incremental and debug/deps by ~40–60% vs the default debug=2.

@@ -2768,6 +2768,12 @@ the next event has resolvable parents and that the recipient sees each message
 once. The HTTP-only upgrade case in `scripts/e2e-pwa-enrollment.mjs` covers
 this boundary with the native office enabled.
 
+When a fixture forwards a buffered HTTP body with fetch, let the outgoing
+client set the authority and body length. Preserve the browser's origin and
+preflight headers. The [office proxy regression](../services/public-post-office/custody.test.mjs)
+checks the bytes received over loopback and rejection of an unrelated origin
+with the Worker runtime loaded.
+
 Treat positional bincode fields and enum discriminants as persisted identifiers,
 including nested records. A default on an inserted field cannot recover an
 untagged sequence. Freeze the previous writer's bytes independently of the new
@@ -3129,6 +3135,12 @@ read must preserve presentation rather than authorizing expiry.
 recursive traversal, decode work, fanout or task creation; a file path crosses its
 allowed namespace; a convenient new IPC endpoint bypasses the existing admission
 or authorization owner.
+
+When a native lookup fills a caller-owned record and buffer, check the
+return status and record identity before using any output. Derive strings
+from bounded slices of the live buffer. Test an error with a non-null result,
+a different record, out-of-range offsets and an unterminated value, as in
+the [Linux peer credential tests](../src-tauri/src/dbus_tests.rs).
 
 Check a bounded reader's overflow sentinel before discarding ineligible rows.
 Filtering a truncated prefix cannot establish that the full result is valid.
@@ -3642,6 +3654,14 @@ when its publication ends, even if arrival came first. Exercise cancellation,
 overflow and unrelated recipients in
 `node::channels::fanout_tests::live_channel_relay_`.
 
+When several devices can accept a file, distinguish two pending decisions
+from a late answer after withdrawal. In the
+[direct file test](../crates/mesh-talk-core/src/node/direct_file/tests.rs)
+`account_invitation_decline_does_not_veto_another_device`, queue both local
+answers before the next network turn. Match the sender's selected device to
+the only saved copy and check its bytes. Separately observe withdrawal of the
+exact invitation and require a late answer to fail without creating a file.
+
 For linked profiles, subscribe before sending and check the receiving store
 for the target revision after each wake, within one deadline. A sender's
 best-effort flush cannot prove receiver projection. The [loopback test](../crates/mesh-talk-core/src/node/node_tests.rs)
@@ -3661,9 +3681,12 @@ requester. The [file fixture](../crates/mesh-talk-core/src/node/account_group/te
 checks the imported role independently of reverse File capability negotiation.
 A failed comparison can retire forward support after role import. Recheck it
 under the reverse hold and request one real pull if missing, within the same
-cold budget. Start requester Wake after the reverse Control page retires
-and before submitting the file. Keep both
-history workers live and retain simultaneous startup in ordinary roundtrips.
+cold budget. In the cache and retry race fixtures, start requester Wake
+after the reverse Control page retires and before submitting the file.
+Keep both history workers live. Retain simultaneous startup in
+`reference_file_and_fresh_sibling_retry_save_the_original_bytes_without_optional_history`.
+The signed public chunk and matching retry cases must reach their respective
+faults through a real initial File operation within the original deadline.
 The [reference-only legacy leave](../crates/mesh-talk-core/src/node/account_group/tests/legacy_leave_reference.rs)
 requires current support on both devices before admission. A signed role
 on the requester alone cannot prove the executor has negotiated the reverse
@@ -4215,6 +4238,11 @@ of the wheel gesture. Before replacing a reading anchor on a wheel scroll,
 check that the retained row moved in the requested direction. Also exercise
 a virtual predecessor mounting between scroll events with unchanged list height.
 A resize notification need not arrive before the shifted row is painted.
+Exercise a virtualizer size update after the viewport has already corrected
+for an image resize. The same height change can move the scroll position
+twice without mounting a row. In the [viewport regressions](../frontend/src/features/chat/useConversationViewport.test.ts),
+check the retained row before another scroll event or frame, including
+when fresh input is pending.
 Exercise both
 continuous input and resumption after the gesture deadline in the media-scroll
 browser suite. A constant image height alone misses reversals caused by
@@ -4288,26 +4316,40 @@ under the existing setup deadline in both queued-source variants. Its WakeAck
 cannot substitute for the protected partial page or the exact A resume.
 When A's terminal page leaves the digest unsettled, request one comparison
 after child and pair retirement. Require actual settlement before opening A.
-When the fixture's Wake competes with autonomous sync for the last peer socket,
-only a local peer-slot rejection before transmission can wait once on the pool's
-bounded device-specific signal. Re-enter authenticated admission with the same
-account, epoch and revision under the original deadline. Keep the exact WakeAck
-assertion and surface all other failures. See the
-[boundary sender](../crates/mesh-talk-core/src/node/account_group/tests/selected_same_source_control_latency.rs)
-and [peer-slot tests](../crates/mesh-talk-core/src/node/session_pool.rs).
+Keep the Wake fixture and the production sender on the same
+[account session admission path](../crates/mesh-talk-core/src/node/account_session.rs).
+Only local peer socket pressure before the first write permits one bounded
+wait for that device. Release global permits first, then repeat authenticated
+admission with the same account, epoch and revision under the original deadline.
+The fixture must verify the exact WakeAck without adding its own retry.
+Exercise both a matching release and sustained saturation in the
+[Wake tests](../crates/mesh-talk-core/src/node/account_sync/selection_tests.rs).
 Keep bootstrap input evidence scoped to the named corpus. The queued-source B
 padding check requires exact current metadata, consumed operation input, a real
 successful terminal Control page, its exact child lifetime retirement and no
 outstanding pair debt. Other owners can change the global Control digest after
-that padding input is ready; whole-domain digest convergence is a separate
-contract. Before arming A, let B's in-flight Directory and Optional setup pages
+that padding input is ready. Whole-domain digest convergence is a separate
+contract. Keep the current weak child reference and original request dispatch
+time per peer. Another peer can fill the bounded trace while this one is quiet.
+Replace both on the next comparison and require the matching decoded request
+for the post-Wake check. A missing record cannot establish retirement.
+Exercise [the queued-source fixture](../crates/mesh-talk-core/src/node/account_group/tests/selected_queued_source_control_latency.rs)
+past trace capacity with both live and retired children.
+Before arming A, let B's in-flight Directory and Optional setup pages
 and immediate continuations release their sockets. A gap between pages can
-expose a free slot while the pass still has work queued. Retain strict A setup
+expose a free slot while the pass still has work queued. In the selected
+executor fixture, both directions share the peer socket budget. Observe both
+before publishing the setup Wake and again before holding the natural read,
+all within the same cold setup deadline. Keep the hold free of unrelated waits.
+`executor_setup_waits_for_both_directions_before_the_natural_hold` covers
+an immediate continuation and a deferred retry. Retain strict A setup
 and the later measured A-to-B result and checkpoint ordering. If the resumed
 read cannot obtain local admission, verify its protected retry and unchanged
 deadline with `interrupted_control_keeps_resume_priority_only_through_local_deferral`.
-A cross-source
-cancellation request can lose to the exact child's successful final poll.
+Also compare the admitted protocol version, continuation and both digests.
+Local capacity failures carry no evidence about remote capabilities. Exercise
+the next authenticated page with `control_admission_preserves_negotiated_scope_and_both_digests`.
+A cross-source cancellation request can lose to the exact child's successful final poll.
 Preserve its terminal result in either event order and require actual child
 retirement before readiness. Same-source replacement still
 owes its paired comparison. Partial, pending, failed, actually aborted, wrong-task,
@@ -4415,7 +4457,9 @@ If B holds newer rows, first let A import them. Matching stores after that
 import can authorize the one forward comparison after the previous child
 retires. Only its actual scope completion can certify the new tail.
 For [selected-source receipts](../crates/mesh-talk-core/src/node/account_group/tests/selected_source_control_latency.rs),
-the second server request proves arrival only. Invalidate startup completion
+arm the hold on a nonce tied to a live client task. Compare the very next
+request, including its operation cursor, without searching for a later match.
+That second request proves arrival only. Invalidate startup completion
 at the hold and require a validated Control completion from that sibling.
 Observe both peers before startup. Require their clean status and any matching
 profile recovery within the existing Inventory window, then snapshot before
@@ -4433,8 +4477,10 @@ resume is held. Acknowledgement alone can coexist with a retry deadline.
 In the [held cold message test](../crates/mesh-talk-core/src/node/account_group/tests/messages.rs),
 start the requester Wake worker after cold Control setup. Keep the ordinary
 and private-copy retry variants on the full simultaneous host startup path.
-The interrupted-preparation variant keeps the real owner Wake and starts the
-reverse Wake worker at admission within the original receipt budget.
+Both single-executor partial-page cases keep the real owner Wake. Check that
+no requester Wake reached the owner during prefix setup, then start that
+publisher at admission within the original receipt budget. Multi-executor
+cases keep simultaneous startup.
 When a protected continuation takes the initial demand for a natural read, renew
 that demand at most once after the observed unpaired child retires. An older
 page, missing lifetime, or outstanding pair cannot establish this condition.
@@ -4572,6 +4618,11 @@ from reading later state. The exact-peer hostname hold in
 [account document tests](../crates/mesh-talk-core/src/node/account_documents/tests.rs)
 preserves that ordering while measuring independent custody progress.
 
+For held-peer group inventory, finish authenticated Control and Directory
+pages in both directions before releasing the source Wake publisher. Require
+its first acknowledgement before introducing the third peer. A failed,
+partial or deferred page cannot prove readiness. Exercise this ordering in
+`inventory_setup_requires_both_sibling_directions_before_the_source_wake`.
 The group-inventory held-peer fixture rejects a real authenticated setup
 exchange before admitting its independent publication measurement. Snapshot
 exact-peer/group begin and end counters only after the actual Fingerprint hold

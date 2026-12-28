@@ -1195,6 +1195,18 @@ retirement, and the existing admitted-read completion timestamps. Host isolation
 and explicit scheduling correct the simulation boundary; they do not establish why a historical hop
 was late. All remaining server owners retire before fixture storage.
 
+In the held-peer inventory fixture, both siblings finish a successful terminal
+Control and Directory page before the source starts its Wake publisher. Its
+first authenticated acknowledgement, discovery of the unrelated peer, the
+rejected preparation exchange and entry into the live hold share one 30-second
+budget. Only then create the new group. One local notification must still
+deliver its signed inventory and archived presentation within eight seconds.
+
+In the single-executor partial Control scenarios only, start the requester's
+Wake publisher inside the eight-second operation budget. The owner publishes
+the tail through the existing authenticated setup path. Keep both live
+checkpoints and the original cancellation, receipt and recovery assertions.
+
 The modern Leave Noise-fault fixture has an explicit preparation boundary: finish
 both genuine mandatory Directory passes inside cold setup before admitting its
 original intent. Park the requester's next unrelated Directory child before

@@ -39,6 +39,19 @@ filter = 'package(=mesh-talk-core) & test(=node::account_group::tests::selected_
 priority = 100
 threads-required = 4
 
+# Keep competing macOS tests out of the private-copy and custody exchanges.
+[[profile.default.overrides]]
+platform = 'cfg(target_os = "macos")'
+filter = 'package(=mesh-talk-core) & test(=node::account_group::tests::messages::failed_private_send_copy_retries_the_same_source_frame_before_terminal_adoption)'
+priority = 100
+threads-required = 4
+
+[[profile.default.overrides]]
+platform = 'cfg(target_os = "macos")'
+filter = 'package(=mesh-talk-core) & test(=node::account_group::tests::optional_custody_latency::external_custody_reaches_sibling_while_authenticated_history_is_held)'
+priority = 100
+threads-required = 4
+
 # Keep multi-device setup, file retirement and control exchanges clear of competing peer rigs.
 [[profile.default.overrides]]
 platform = 'cfg(target_os = "linux")'
@@ -66,7 +79,25 @@ threads-required = 4
 
 [[profile.default.overrides]]
 platform = 'cfg(target_os = "linux")'
+filter = 'package(=mesh-talk-core) & test(=node::account_group::tests::legacy_leave_reference::reference_only_legacy_account_leave_uses_original_source_over_noise_with_history_off)'
+priority = 100
+threads-required = 4
+
+[[profile.default.overrides]]
+platform = 'cfg(any(target_os = "linux", target_os = "macos"))'
 filter = 'package(=mesh-talk-core) & test(=node::account_group::tests::simple_controls::legacy_reference_owner_policy_and_dissolve_commit_real_source_effects_over_noise)'
+priority = 100
+threads-required = 4
+
+[[profile.default.overrides]]
+platform = 'cfg(target_os = "linux")'
+filter = 'package(=mesh-talk-core) & test(=node::account_group::tests::simple_controls::modern_reference_owner_policy_and_dissolve_commit_real_source_effects_over_noise)'
+priority = 100
+threads-required = 4
+
+[[profile.default.overrides]]
+platform = 'cfg(target_os = "linux")'
+filter = 'package(=mesh-talk-core) & test(=node::account_documents::tests::group_inventory_publication_progresses_while_unrelated_peer_sync_is_held)'
 priority = 100
 threads-required = 4
 

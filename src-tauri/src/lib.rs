@@ -30,6 +30,8 @@ pub mod commands;
 pub mod config_store;
 pub mod contact_policy;
 mod customization_packs;
+#[cfg(all(test, target_os = "linux"))]
+mod dbus_tests;
 mod desktop_exit;
 mod desktop_session;
 mod device_enrollment;

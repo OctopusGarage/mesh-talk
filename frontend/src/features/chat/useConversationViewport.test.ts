@@ -930,9 +930,17 @@ it("keeps the reading position when a wheel step and a row correction move in op
   expect(row.getBoundingClientRect().top).toBe(60);
   // WebKit can paint a newly mounted predecessor before another scroll
   // event. Preserve the reader even if total list height stays unchanged.
+  const predecessor = document.createElement("div");
+  predecessor.dataset.knownSize = "276";
   await act(async () => {
     rowDocumentTop -= 19;
-    list.prepend(document.createElement("div"));
+    list.prepend(predecessor);
+  });
+  expect(row.getBoundingClientRect().top).toBe(60);
+  // A subsequent measurement can compensate without mounting another row.
+  await act(async () => {
+    scroller.scrollTop += 80;
+    predecessor.dataset.knownSize = "356";
   });
   expect(row.getBoundingClientRect().top).toBe(60);
   await wheel(40);
@@ -1199,6 +1207,7 @@ it("does not apply a resize correction before pending user scroll input is consu
 });
 
 it("restores the reader anchor after list-only resize settles beyond the gesture window", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   let now = 1000;
   const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
   const callbacks: ResizeObserverCallback[] = [];
@@ -1223,6 +1232,9 @@ it("restores the reader anchor after list-only resize settles beyond the gesture
     scroller.getBoundingClientRect = () => ({ top: 0, bottom: 300 }) as DOMRect;
     const list = document.createElement("div");
     list.setAttribute("data-testid", "virtuoso-item-list");
+    const predecessor = document.createElement("div");
+    predecessor.dataset.knownSize = "276";
+    list.append(predecessor);
     let rowDocumentTop = 280;
     const row = document.createElement("div");
     row.dataset.messageId = "target";
@@ -1257,8 +1269,59 @@ it("restores the reader anchor after list-only resize settles beyond the gesture
     await nextAnimationFrame();
     expect(scroller.scrollTop).toBe(102);
     expect(row.getBoundingClientRect().top).toBe(180);
+
+    // A legacy image above the reader grows by 80px. Resize restores the
+    // anchor before Virtuoso publishes the new size and adds the same 80px.
+    rowDocumentTop += 80;
+    await act(async () => {
+      callbacks[0](
+        [{ target: list } as unknown as ResizeObserverEntry],
+        {} as ResizeObserver,
+      );
+    });
+    expect(scroller.scrollTop).toBe(182);
+    const requestedFrames = nextFrame;
+    const readBounds = vi.spyOn(row, "getBoundingClientRect");
+    await act(async () => {
+      scroller.scrollTop += 80;
+      predecessor.dataset.knownSize = "355";
+      predecessor.dataset.knownSize = "356";
+    });
+    // Check before another scroll event or animation frame can hide the jump.
+    expect(readBounds).toHaveBeenCalledTimes(1);
+    expect(nextFrame).toBe(requestedFrames);
+    expect(row.getBoundingClientRect().top).toBe(180);
+    expect(scroller.scrollTop).toBe(182);
+
+    readBounds.mockClear();
+    await act(async () => {
+      viewport.stopRestoring();
+      scroller.scrollTop -= 60;
+      predecessor.dataset.knownSize = "355";
+    });
+    expect(readBounds).not.toHaveBeenCalled();
+    expect(scroller.scrollTop).toBe(122);
+    readBounds.mockRestore();
+
+    // Touch momentum can outlive the input deadline. The more recent
+    // scroll event still owns movement when a new size arrives.
+    now += 150;
+    await act(async () => {
+      vi.advanceTimersByTime(150);
+      viewport.onScroll({
+        currentTarget: scroller,
+      } as React.UIEvent<HTMLElement>);
+    });
+    now += 100;
+    await act(async () => vi.advanceTimersByTime(100));
+    await act(async () => {
+      scroller.scrollTop -= 30;
+      predecessor.dataset.knownSize = "354";
+    });
+    expect(scroller.scrollTop).toBe(92);
   } finally {
     clock.mockRestore();
+    vi.useRealTimers();
   }
 });
 

@@ -16,14 +16,10 @@ export interface LogoProps {
 }
 
 export function Logo({ size = 40, tile = false, className, title }: LogoProps) {
-  const brand = useAppBrand((state) => state.png);
+  const brand = useAppBrand((state) => state.brandSrc);
   const displayName = useAppDisplayName();
   const label = title ?? displayName;
-  const source = brand
-    ? `data:image/png;base64,${brand}`
-    : tile
-      ? classic
-      : mark;
+  const source = brand ?? (tile ? classic : mark);
 
   return (
     <img
