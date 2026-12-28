@@ -1925,11 +1925,25 @@ fn channel_receiver_and_source_handles_stay_stale_after_account_returns() {
         .unwrap();
     let next = Account::generate();
     let database = fixture.store.profile.database();
+    let captured = database
+        .read(|c| {
+            fixture
+                .store
+                .visible_local_state_on(c, fixture.channel, fixture.messages[0].id, |_| true)
+        })
+        .unwrap()
+        .unwrap()
+        .projection
+        .unwrap();
     prepare_adoption(database, &fixture.account.public(), &next.public()).unwrap();
     finish_adoption(database, &next.public()).unwrap();
     prepare_adoption(database, &next.public(), &fixture.account.public()).unwrap();
     finish_adoption(database, &fixture.account.public()).unwrap();
 
+    assert!(matches!(
+        fixture.store.restore_visible_projection(captured),
+        Err(LogError::StaleCursor)
+    ));
     assert!(
         matches!(
             fixture.store.check_source(&source),
@@ -2893,6 +2907,71 @@ fn channel_decision_replacement_rejects_old_predicate_publication() {
 }
 
 #[test]
+fn visible_projection_shares_capture_and_rechecks_the_published_row() {
+    use crate::node::channel::projection_facts::LOAD_PROJECTION_SQL;
+    use crate::storage::database::observations::READ_GUARDS;
+    use rusqlite::StatementStatus;
+
+    let fixture = Fixture::new(1);
+    fixture.project();
+    let store = &fixture.store;
+    let db = store.profile.database();
+    let visible = |capture| {
+        db.read(|c| {
+            store.visible_local_state_on(c, fixture.channel, fixture.messages[0].id, |_| capture)
+        })
+        .unwrap()
+        .unwrap()
+    };
+    let runs = |sql: &str| {
+        db.read(|c| Ok(c.prepare_cached(sql)?.reset_status(StatementStatus::Run)))
+            .unwrap()
+    };
+    let _ = runs(current::VISIBLE_STATE_SQL);
+    let _ = runs(current::VISIBLE_PUBLICATION_SQL);
+    let _ = runs(LOAD_PROJECTION_SQL);
+    assert!(visible(false).projection.is_none());
+    assert_eq!(runs(current::VISIBLE_STATE_SQL), 1);
+    assert_eq!(runs(current::VISIBLE_PUBLICATION_SQL), 0);
+    assert_eq!(runs(LOAD_PROJECTION_SQL), 0, "page hit needs no reducer");
+    let _ = runs(current::PUBLISHED_PROJECTION_SQL);
+    let _ = runs(current::CHECK_SOURCE_SQL);
+    let before = READ_GUARDS.get();
+    let captured = visible(true).projection.unwrap();
+    assert_eq!(READ_GUARDS.get() - before, 1);
+    store.restore_visible_projection(captured).unwrap();
+    assert_eq!(
+        READ_GUARDS.get() - before,
+        3,
+        "visibility and capture, members, final source"
+    );
+    assert_eq!(runs(current::PUBLISHED_PROJECTION_SQL), 1);
+    assert_eq!(runs(current::VISIBLE_PUBLICATION_SQL), 1);
+    assert_eq!(runs(current::VISIBLE_STATE_SQL), 0);
+    assert_eq!(runs(LOAD_PROJECTION_SQL), 1);
+    assert_eq!(runs(current::CHECK_SOURCE_SQL), 1);
+
+    // The graph still contains this job. Losing only the publication must
+    // nevertheless invalidate the captured rows after we released the guard.
+    let captured = visible(true).projection.unwrap();
+    db.transaction(|c| {
+        assert_eq!(
+            c.execute(
+                "DELETE FROM channel_current WHERE channel=?1",
+                [fixture.channel.as_bytes().as_slice()]
+            )?,
+            1
+        );
+        Ok(())
+    })
+    .unwrap();
+    assert!(matches!(
+        store.restore_visible_projection(captured),
+        Err(LogError::StaleCursor)
+    ));
+}
+
+#[test]
 fn channel_canonical_readiness_does_not_publish_history_before_recall_attempt() {
     let fixture = Fixture::new(1);
     assert!(!fixture.store.history_read_ready(fixture.channel).unwrap());
@@ -2932,6 +3011,19 @@ fn channel_canonical_readiness_does_not_publish_history_before_recall_attempt() 
         ),
         "canonical readiness exposed history while an admitted recall had not been attempted"
     );
+    assert!(matches!(
+        fixture
+            .store
+            .profile
+            .database()
+            .read(|c| fixture.store.visible_local_state_on(
+                c,
+                fixture.channel,
+                target,
+                |_| panic!("blocked history opened a projection"),
+            )),
+        Err(LogError::StaleCursor)
+    ));
     let before = fixture.log.repository().unwrap().body_read_counts();
     let source = fixture
         .store

@@ -32,6 +32,12 @@ impl GroupOfferPage {
         self.projections.len() < 4 || self.projections.contains_key(&channel)
     }
 
+    fn contains(&self, source: ChannelSource) -> bool {
+        self.projections
+            .get(&source.channel)
+            .is_some_and(|(stored, _)| *stored == source)
+    }
+
     fn projection(
         &mut self,
         source: ChannelSource,
@@ -758,13 +764,14 @@ impl Node {
         &self,
         host: ConversationId,
         manifest: EventId,
-    ) -> Result<Option<(crate::channel::ChannelState, ChannelSource)>, LogError> {
+        needs_projection: impl FnOnce(ChannelSource) -> bool,
+    ) -> Result<Option<super::channel::checkpoint::VisibleLocalState>, LogError> {
         self.storage.database().read(|c| {
             if Self::file_offer_withdrawn_on(c, host, manifest)? {
                 return Ok(None);
             }
             self.channel_checkpoints
-                .visible_local_state_on(c, host, manifest)
+                .visible_local_state_on(c, host, manifest, needs_projection)
         })
     }
 
@@ -931,21 +938,31 @@ impl Node {
             // The checkpoint validates the exact signed canonical generation;
             // display membership may still precede an unapplied leave/transfer.
             let log = self.log.lock().expect("log lock");
-            let Some((state, source)) =
-                self.visible_group_file_offer(row.conversation, manifest)?
+            let proof = proof.filter(|proof| proof.public() == *peer);
+            let Some(visible) =
+                self.visible_group_file_offer(row.conversation, manifest, |source| {
+                    proof.is_some() && !page.as_deref().is_some_and(|p| p.contains(source))
+                })?
             else {
                 return Ok(None);
             };
-            let Some(proof) = proof.filter(|proof| proof.public() == *peer) else {
+            let Some(proof) = proof else {
                 return Ok(None);
+            };
+            let state = visible.state;
+            let load = || {
+                self.resolve_group_projection_with_log(&log, row.conversation, || {
+                    let captured = visible.projection.ok_or(LogError::StaleCursor)?;
+                    self.channel_checkpoints
+                        .restore_visible_projection(captured)
+                        .map(Some)
+                })
             };
             let fresh;
             let projection = if let Some(page) = page {
-                page.projection(source, || {
-                    self.account_group_projection_with_log_at(&log, row.conversation, Some(source))
-                })?
+                page.projection(visible.source, load)?
             } else {
-                fresh = self.account_group_projection_with_log(&log, row.conversation)?;
+                fresh = load()?;
                 &fresh
             };
             if !self.channel_identity_is_current_in(&state, projection)

@@ -2,6 +2,12 @@
 pub(super) const CURRENT_STATE_SQL: &str =
     "SELECT source_job,source_revision,state FROM channel_current
     WHERE channel=CAST(?1 AS BLOB) AND owner_account=CAST(?2 AS BLOB) AND known_local=1";
+pub(super) const VISIBLE_STATE_SQL: &str = "SELECT state,known_local FROM channel_current
+    WHERE channel=CAST(?1 AS BLOB) AND owner_account=CAST(?2 AS BLOB)";
+pub(super) const VISIBLE_PUBLICATION_SQL: &str =
+    "SELECT state,known_local,next_rank FROM channel_current
+    WHERE channel=CAST(?1 AS BLOB) AND owner_account=CAST(?2 AS BLOB)
+    AND source_job=CAST(?3 AS BLOB) AND source_revision=CAST(?4 AS INTEGER)";
 pub(crate) const PUBLISHED_PROJECTION_SQL: &str = "SELECT source_job,source_revision,next_rank FROM channel_current WHERE channel=CAST(?1 AS BLOB) AND owner_account=CAST(?2 AS BLOB)";
 pub(super) const CHECK_SOURCE_SQL: &str = "SELECT EXISTS(SELECT 1 FROM channel_current WHERE channel=CAST(?1 AS BLOB) AND source_job=CAST(?2 AS BLOB) AND source_revision=CAST(?3 AS INTEGER) AND owner_account=CAST(?4 AS BLOB))";
 // A shared Rust guard alone still releases and reacquires the WAL read
@@ -31,7 +37,19 @@ enum HistoryReadScope {
 
 struct ContentVisibility {
     visible: bool,
-    local_state: Option<(ChannelState, ChannelSource)>,
+    local_state: Option<VisibleLocalState>,
+}
+
+pub(in crate::node) struct VisibleLocalState {
+    pub(in crate::node) state: ChannelState,
+    pub(in crate::node) source: ChannelSource,
+    pub(in crate::node) projection: Option<PublishedProjection>,
+}
+
+pub(in crate::node) struct PublishedProjection {
+    source: ChannelSource,
+    count: i64,
+    snapshot: super::super::projection_facts::ProjectionSnapshot,
 }
 
 impl ChannelCheckpointStore {
@@ -245,23 +263,59 @@ impl ChannelCheckpointStore {
             {
                 return Err(LogError::StaleCursor);
             }
-            let snapshot = super::super::projection_facts::ProjectionFacts::capture_on(
-                c,
-                self.profile.clone(),
-                job,
-                job,
-                channel,
-                Some(revision),
-            )?;
-            Ok(Some((job, revision, count, snapshot)))
+            let source = self.channel_source(channel, job, revision);
+            self.capture_publication_on(c, source, count).map(Some)
         })?;
-        let Some((job, revision, count, snapshot)) = binding else {
+        let Some(binding) = binding else {
             return if expected.is_some() {
                 Err(LogError::StaleCursor)
             } else {
                 Ok(None)
             };
         };
+        self.restore_publication(binding, expected).map(Some)
+    }
+
+    fn capture_publication_on(
+        &self,
+        c: &Connection,
+        source: ChannelSource,
+        count: i64,
+    ) -> Result<PublishedProjection, LogError> {
+        let snapshot = super::super::projection_facts::ProjectionFacts::capture_on(
+            c,
+            self.profile.clone(),
+            source.job,
+            source.job,
+            source.channel,
+            Some(source.revision),
+        )?;
+        Ok(PublishedProjection {
+            source,
+            count,
+            snapshot,
+        })
+    }
+
+    /// Restore only after the visibility read released the connection.
+    pub(in crate::node) fn restore_visible_projection(
+        &self,
+        captured: PublishedProjection,
+    ) -> Result<super::super::ChannelMembershipProjection, LogError> {
+        let source = captured.source;
+        self.restore_publication(captured, Some(source))
+    }
+
+    fn restore_publication(
+        &self,
+        binding: PublishedProjection,
+        expected: Option<ChannelSource>,
+    ) -> Result<super::super::ChannelMembershipProjection, LogError> {
+        let PublishedProjection {
+            source,
+            count,
+            snapshot,
+        } = binding;
         #[cfg(test)]
         PROJECTION_HYDRATIONS.with(|count| count.set(count.get() + 1));
         let (reducer, next) = snapshot.restore()?;
@@ -275,9 +329,9 @@ impl ChannelCheckpointStore {
                 return self.check_source_on(c, &source);
             }
             self.check_account_on(c)?;
-            replay::require_source_on(c, channel, job, revision)
+            replay::require_source_on(c, source.channel, source.job, source.revision)
         })?;
-        Ok(Some(reducer.finish()))
+        Ok(reducer.finish())
     }
 
     /// A network-only prepared prefix is not a published current channel.
@@ -345,9 +399,11 @@ impl ChannelCheckpointStore {
         channel: ConversationId,
         event: EventId,
     ) -> Result<bool, LogError> {
-        self.profile
-            .database()
-            .read(|c| Ok(self.visible_content_on(c, channel, event)?.visible))
+        self.profile.database().read(|c| {
+            Ok(self
+                .visible_content_on(c, channel, event, |_| false)?
+                .visible)
+        })
     }
 
     pub(in crate::node) fn visible_local_state_on(
@@ -355,8 +411,11 @@ impl ChannelCheckpointStore {
         c: &Connection,
         channel: ConversationId,
         event: EventId,
-    ) -> Result<Option<(ChannelState, ChannelSource)>, LogError> {
-        Ok(self.visible_content_on(c, channel, event)?.local_state)
+        needs_projection: impl FnOnce(ChannelSource) -> bool,
+    ) -> Result<Option<VisibleLocalState>, LogError> {
+        Ok(self
+            .visible_content_on(c, channel, event, needs_projection)?
+            .local_state)
     }
 
     fn visible_content_on(
@@ -364,6 +423,7 @@ impl ChannelCheckpointStore {
         c: &Connection,
         channel: ConversationId,
         event: EventId,
+        needs_projection: impl FnOnce(ChannelSource) -> bool,
     ) -> Result<ContentVisibility, LogError> {
         let source = match self.history_read_scope_on(c, channel)? {
             HistoryReadScope::Unrestricted => {
@@ -375,18 +435,37 @@ impl ChannelCheckpointStore {
             HistoryReadScope::Blocked => return Err(LogError::StaleCursor),
             HistoryReadScope::Current(source) => source,
         };
-        let mut statement = c.prepare_cached(
-            "SELECT state,known_local FROM channel_current
-                 WHERE channel=CAST(?1 AS BLOB) AND owner_account=CAST(?2 AS BLOB)",
-        )?;
-        let (bytes, known_local): (Vec<u8>, bool) = statement.query_row(
-            params![channel.as_bytes().as_slice(), self.account.as_slice()],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )?;
+        // The caller can consult only the in-memory page here. Avoid extra
+        // rank and binding columns for presentation reads and page hits.
+        let capture = needs_projection(source);
+        let sql = if capture {
+            VISIBLE_PUBLICATION_SQL
+        } else {
+            VISIBLE_STATE_SQL
+        };
+        let mut statement = c.prepare_cached(sql)?;
+        let key = channel.as_bytes().as_slice();
+        let account = self.account.as_slice();
+        let mut rows = if capture {
+            statement.query(params![
+                key,
+                account,
+                source.job.as_slice(),
+                source.revision
+            ])?
+        } else {
+            statement.query([key, account])?
+        };
+        let row = rows.next()?.ok_or(LogError::StaleCursor)?;
+        let bytes = row
+            .get_ref(0)?
+            .as_blob()
+            .map_err(|_| invalid("invalid current channel state"))?;
+        let known_local: bool = row.get(1)?;
         #[cfg(test)]
         STATE_HYDRATIONS.with(|count| count.set(count.get() + 1));
         let state =
-            ChannelState::decode_current(&bytes).map_err(|error| invalid(&error.to_string()))?;
+            ChannelState::decode_current(bytes).map_err(|error| invalid(&error.to_string()))?;
         let visible = if state.pending_invite() {
             false
         } else if let Some(accept) = state.accepted_event_id() {
@@ -401,9 +480,30 @@ impl ChannelCheckpointStore {
         } else {
             true
         };
+        let local_state = if visible && known_local {
+            // Page hits and presentation reads need no reducer rows. If a
+            // requested capture is stale, the caller schedules recovery after
+            // releasing this guard. Database faults must reach the read owner.
+            let projection = if capture {
+                match self.capture_publication_on(c, source, row.get(2)?) {
+                    Ok(binding) => Some(binding),
+                    Err(LogError::StaleCursor) => None,
+                    Err(error) => return Err(error),
+                }
+            } else {
+                None
+            };
+            Some(VisibleLocalState {
+                state,
+                source,
+                projection,
+            })
+        } else {
+            None
+        };
         Ok(ContentVisibility {
             visible,
-            local_state: (visible && known_local).then_some((state, source)),
+            local_state,
         })
     }
 

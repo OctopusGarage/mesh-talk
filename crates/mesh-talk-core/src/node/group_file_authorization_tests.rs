@@ -3649,8 +3649,8 @@ async fn group_file_attempt_rechecks_bytes_without_redecoding_unchanged_chunk_ma
         MANIFEST_DECODES.get() - decodes
     );
     assert!(
-        READ_GUARDS.get() - guards <= 112,
-        "eight warm grants must share withdrawal and visibility reads"
+        READ_GUARDS.get() - guards <= 104,
+        "eight warm grants must share withdrawal, visibility and projection capture"
     );
     assert_eq!(MANIFEST_BODY_READS.get() - reads, 8);
     assert_eq!(MANIFEST_DECODES.get() - decodes, 0);
@@ -3754,7 +3754,7 @@ async fn group_file_warm_offer_rechecks_both_local_marks_in_one_read() {
         assert_eq!(READ_GUARDS.get() - guards, 1);
         let guards = READ_GUARDS.get();
         assert!(
-            node.visible_group_file_offer(job.channel, job.manifest)
+            node.visible_group_file_offer(job.channel, job.manifest, |_| false)
                 .unwrap()
                 .is_some()
         );
@@ -3764,9 +3764,11 @@ async fn group_file_warm_offer_rechecks_both_local_marks_in_one_read() {
         let states = node.channel_checkpoints.state_hydrations();
         let guards = READ_GUARDS.get();
         assert!(
-            node.visible_group_file_offer(job.channel, job.manifest)
-                .unwrap()
-                .is_none()
+            node.visible_group_file_offer(job.channel, job.manifest, |_| panic!(
+                "unexpected projection capture"
+            ))
+            .unwrap()
+            .is_none()
         );
         assert_eq!(READ_GUARDS.get() - guards, 1);
         assert_eq!(node.channel_checkpoints.state_hydrations(), states);

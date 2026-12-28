@@ -671,6 +671,9 @@ current channel source. A sender or channel ID alone cannot establish this.
 Never carry that projection into a transfer attempt or past a network wait.
 Read the local suppression and recall marks with the offer's visibility
 under the same profile guard. A withdrawn offer needs no state restoration.
+On a page miss, capture the reducer rows while the visible local offer still
+holds that guard. Restore members after release. If the publication changes
+before the final check, schedule recovery and discard the result.
 
 ## Bind published membership rows to the publication revision
 
