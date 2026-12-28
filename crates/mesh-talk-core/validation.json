@@ -3561,7 +3561,7 @@
         ]
       },
       "escalation": [
-        "Run encrypted loopback delivery, source-removal/restart, same-host reuse and deadline/isolation regressions plus the sticker browser suite. Mocked browser results do not prove native decoder availability, deployed relay retention or linked-device policy."
+        "Run encrypted loopback delivery including deferred channel reception with inbound sync stopped, source-removal/restart, same-host reuse and deadline/isolation regressions plus the sticker browser suite. Mocked browser results do not prove native decoder availability, deployed relay retention or linked-device policy."
       ]
     },
     {

@@ -40,6 +40,15 @@ fn sticker(dir: &Path, color: u8) -> (std::path::PathBuf, Vec<u8>) {
 
 #[tokio::test]
 async fn channel_sticker_recovery_keeps_local_bytes_and_verified_recipient_completion() {
+    check_channel_sticker_recovery(false).await;
+}
+
+#[tokio::test]
+async fn channel_sticker_recovery_after_deferred_receive() {
+    check_channel_sticker_recovery(true).await;
+}
+
+async fn check_channel_sticker_recovery(defer_receive: bool) {
     use crate::discovery::Announce;
     use tokio::net::TcpListener;
     let ad = tempfile::tempdir().unwrap();
@@ -85,14 +94,61 @@ async fn channel_sticker_recovery_keeps_local_bytes_and_verified_recipient_compl
     .await
     .expect("Bob must observe both channel members before the sticker send");
     let (path, bytes) = sticker(ad.path(), 0);
+    if defer_receive {
+        b.storage
+            .database()
+            .transaction(|c| {
+                c.execute_batch(
+                    "CREATE TRIGGER defer_sticker BEFORE INSERT ON reception_pending
+                             BEGIN SELECT RAISE(ABORT, 'defer sticker reception'); END;",
+                )?;
+                Ok(())
+            })
+            .unwrap();
+    }
     let file = a
         .send_file_channel(channel, &path, FileKind::Media)
         .await
         .unwrap();
-    let offer = tokio::time::timeout(std::time::Duration::from_secs(5), received.recv())
+    let bob_server = if defer_receive {
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while b.pending_channel_file() != Some(channel) {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
         .await
-        .expect("channel sticker offer arrives over authenticated TCP")
-        .unwrap();
+        .expect("failed reception retains the channel for a later turn");
+        // Stop inbound sessions and group gossip so a second network turn
+        // cannot mask a missing local file-receive continuation.
+        bob_server.abort();
+        assert!(bob_server.await.unwrap_err().is_cancelled());
+        assert!(matches!(
+            received.try_recv(),
+            Err(mpsc::error::TryRecvError::Empty)
+        ));
+        b.storage
+            .database()
+            .transaction(|c| {
+                c.execute_batch("DROP TRIGGER defer_sticker;")?;
+                Ok(())
+            })
+            .unwrap();
+        None
+    } else {
+        Some(bob_server)
+    };
+    // The participant runs file reception separately from run_accept_loop.
+    // Scope it to offer observation so subsequent pulls stay under test control.
+    let offer = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::select! {
+            biased;
+            offer = received.recv() => offer,
+            _ = Box::pin(b.clone().run_file_receive_recovery()) => panic!("file receiver stopped"),
+        }
+    })
+    .await
+    .expect("channel sticker offer arrives over authenticated TCP")
+    .unwrap();
     assert_eq!(offer.file_conv, file);
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         while !b.has_media(file) {
@@ -170,9 +226,11 @@ async fn channel_sticker_recovery_keeps_local_bytes_and_verified_recipient_compl
     a.runtime_work.close();
     b.runtime_work.close();
     alice_server.abort();
-    bob_server.abort();
+    if let Some(server) = bob_server {
+        server.abort();
+        let _ = server.await;
+    }
     let _ = alice_server.await;
-    let _ = bob_server.await;
     for node in [&a, &b] {
         tokio::time::timeout(std::time::Duration::from_secs(5), node.runtime_work.drain())
             .await
