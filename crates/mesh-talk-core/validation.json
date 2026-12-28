@@ -970,7 +970,7 @@
             "reference": "docs/ai-coding-reliability.md#fixtures-that-bypass-production-paths"
           },
           {
-            "name": "Selected-source receipts must commit while unrelated Control is held. The resumed request preserves its checkpoint and needs validated completion on that sibling. Within the original Inventory window both peers must be healthy and interrupted profiles must recover on the matching peer. A hard Control failure remains fatal.",
+            "name": "Selected-source receipts must commit while unrelated Control is held. The resumed request preserves its checkpoint and needs validated completion on that sibling. Within the original Inventory window both peers must be healthy and interrupted profiles must recover on the matching peer. A hard Control failure remains fatal. The shutdown control snapshots health before closing the peer and verifies interruption of the same acknowledged Draft task afterward.",
             "reference": "docs/testing-feedback-loop.md#cold-fixture-preparation-versus-measured-progress"
           },
           {

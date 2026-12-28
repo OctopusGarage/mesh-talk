@@ -4464,6 +4464,10 @@ at the hold and require a validated Control completion from that sibling.
 Observe both peers before startup. Require their clean status and any matching
 profile recovery within the existing Inventory window, then snapshot before
 teardown. The request and receipt fixtures share the peer recovery observer.
+In `account_fixture_health_snapshot_precedes_real_peer_shutdown`, a linked device
+already has a status row before its first exchange. Isolate the pull direction,
+observe the server hold and client acknowledgement, then match the interrupted
+page to that client task. Never wait for a pre-existing error to clear.
 For [incoming request preemption](../crates/mesh-talk-core/src/node/account_group/tests/selected_source_request_latency.rs),
 start the reverse Wake publisher after the executor imports the exact request
 inside the held window. Retain Control failures independently of aggregate peer

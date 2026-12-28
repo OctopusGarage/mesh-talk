@@ -1304,9 +1304,11 @@ boundary while still awaiting all caller-owned cleanup before the assertion.
 Never clear errors or wait for them to disappear. Validate the captured statuses
 with the unchanged no-document-error predicate; diagnostics follow the
 [sensitive diagnostic rules](../specifications/development_conventions.md#sensitive-diagnostics).
-`account_fixture_health_snapshot_precedes_real_peer_shutdown` holds an acknowledged
-real document request, stops its peer and observes the resulting real sync error;
-it verifies that teardown cannot replace the previously captured health evidence.
+`account_fixture_health_snapshot_precedes_real_peer_shutdown` runs one pulling
+account worker against a real inbound peer. Hold the authenticated Draft response
+and require the client's matching SessionReady before the snapshot. Closing the
+peer must interrupt that same client task and publish a document error. Keep the
+original snapshot clean and join both sides before reporting the result.
 
 Modern self-control fixtures observe validated Directory and Control scope
 completions in both directions for the selected full peer identities. These
