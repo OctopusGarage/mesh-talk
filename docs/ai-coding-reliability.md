@@ -568,6 +568,8 @@ and active owners together when limiting borrowed capacity. Test a fast
 refill between two worker returns and a newer revision after an admission
 gap with `journal_refill_cannot_borrow_again_while_the_first_group_runs`
 and `journal_refill_refreshes_pending_revisions_past_an_admission_gap`.
+Repeat the same return order through the next deadline and verify that
+both the unread tail and the returned revision eventually run.
 
 Distinguish a consumed cleanup budget from remaining work. A producer may
 need to yield after its final mutation even when the maintenance consumer

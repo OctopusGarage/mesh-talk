@@ -2716,6 +2716,9 @@ Bound their combined occupancy to 129 even across an independent dirty
 turn. At the limit, require zero additional capacity-driven scans. Keep
 the cursor at the first gap while still refreshing newer revisions of
 pending groups within the same 128-row page.
+Keep at most one return cursor across worker overflows. Exercise a second
+deadline with 128 limited groups and require the next unseen group to run
+before the first overflow retries.
 
 On startup and during retries the two account workers together admit at
 most 64 selected history IDs and 64 pre-upload probes per rolling 30 seconds.

@@ -88,7 +88,9 @@ work is cooling or 128 deferrals pass without fresh admission, allow
 refill early. At capacity one active slot can then go to an unseen group.
 Count that extra slot across both workers, including when the new group
 starts running or another source notification arrives. The original
-overflow rewind still protects the returning revision. A gap blocks cursor
+overflow rewind still protects the returning revision. With an unread
+suffix, retain the earliest return point and rewind at the end of the
+pass so the same deferred group cannot monopolize the extra slot. A gap blocks cursor
 advancement but later rows in the same page can refresh pending groups.
 New account operations, dirty inputs and repair deadlines remain independent.
 

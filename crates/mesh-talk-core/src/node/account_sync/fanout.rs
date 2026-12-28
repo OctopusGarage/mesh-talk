@@ -34,6 +34,9 @@ pub(super) struct FanoutQueue {
     // Only an unfinished or interrupted journal page needs another local scan.
     // Retrying a known revision is owned by the queue's existing deadlines.
     refill: bool,
+    // When a worker overflows before the current pass reaches its end,
+    // let the unread suffix run first. Keep only the earliest return point.
+    revisit_after: Option<u64>,
     // Let the journal compete for one slot after a whole queue of retries
     // without a fresh admission. No per-group fairness state is needed.
     consecutive_deferrals: usize,
@@ -151,6 +154,12 @@ impl FanoutQueue {
                 *cursor = (*cursor).min(sequence.saturating_sub(1));
             }
         }
+        if !self.refill
+            && let Some(after) = self.revisit_after.take()
+        {
+            *cursor = (*cursor).min(after);
+            self.refill = true;
+        }
     }
 
     /// False leaves this new revision unobserved so the durable cursor retries it.
@@ -218,11 +227,20 @@ impl FanoutQueue {
     ) -> bool {
         let active = self.active.remove(&group).unwrap_or_default();
         if self.queued.len() >= CAPACITY {
-            self.refill = true;
-            self.seen.remove(&group);
+            let observed = self.seen.remove(&group);
             self.relay_start.remove(&group);
             self.route_after.remove(&group);
             self.retry_at.remove(&group);
+            // Immediate rewinds can give the same borrowed group every
+            // turn. Its observed sequence also covers any newer revision.
+            if self.refill
+                && let Some(sequence) = observed
+            {
+                let after = sequence.saturating_sub(1);
+                self.revisit_after = Some(self.revisit_after.map_or(after, |old| old.min(after)));
+                return true;
+            }
+            self.refill = true;
             return false;
         }
         self.queued.push_back(group);
@@ -497,13 +515,40 @@ mod tests {
         );
         assert_eq!(cursor, after);
         assert!(queue.defer_progress(second, FanoutProgress::Limited));
-        assert!(!queue.defer_progress(borrowed, FanoutProgress::Limited));
+        assert!(queue.defer_progress(borrowed, FanoutProgress::Limited));
         assert_eq!(queue.start_next(), None);
         assert!(!queue.needs_refill());
         assert_eq!(
             queue.next_retry(),
             Some(tokio::time::Instant::now() + std::time::Duration::from_secs(300))
         );
+        assert_eq!(queue.revisit_after, Some(CAPACITY as u64));
+
+        // Repeat the same completion order on the next deadline. Reach
+        // the unseen suffix before revisiting the overflowed revision.
+        tokio::time::sleep_until(queue.next_retry().unwrap()).await;
+        for _ in 0..CAPACITY - WORKERS {
+            let next = queue.start_next().unwrap();
+            assert!(queue.defer_progress(next, FanoutProgress::Limited));
+        }
+        let first = queue.start_next().unwrap();
+        let second = queue.start_next().unwrap();
+        assert!(queue.needs_refill());
+        let after = cursor;
+        queue.observe_page(&mut cursor, after, vec![(after + 1, next)], false, vec![]);
+        assert_eq!(cursor, CAPACITY as u64);
+        assert!(queue.revisit_after.is_none());
+        assert!(queue.defer_progress(first, FanoutProgress::Limited));
+        assert_eq!(queue.start_next(), Some(next));
+        assert!(!queue.finished(second));
+        assert!(!queue.finished(next));
+        assert!(queue.needs_refill());
+        let after = cursor;
+        let tail = vec![(after + 1, borrowed), (after + 2, next)];
+        queue.observe_page(&mut cursor, after, tail, false, vec![]);
+        assert_eq!(queue.start_next(), Some(borrowed));
+        assert_eq!(queue.start_next(), None);
+        assert!(!queue.needs_refill());
     }
 
     #[tokio::test(start_paused = true)]
