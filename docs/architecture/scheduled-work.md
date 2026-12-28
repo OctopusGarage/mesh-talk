@@ -54,6 +54,9 @@ retry still runs. Account fanout retains this credit per pending group and
 clears it on a newer journal revision. The retained channel-control worker
 coalesces roster changes across its existing sweep. New control metadata,
 network changes and explicit availability wakes keep their own admission.
+Preserve up to 32 distinct group IDs during the roster cooldown. Combine
+them with ready work at the original deadline. A deferred full sweep or
+overflow stays broad. Unrelated devices neither consume nor renew credit.
 
 Both account fanout workers share one [history budget](../performance-requirements.md).
 Only a matching live request takes the immediate send path. A recovered

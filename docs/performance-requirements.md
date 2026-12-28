@@ -2675,6 +2675,13 @@ Keep custody's complete route observation independent. Exercise
 `route_changes_preserve_independent_cursors_and_report_gaps` with startup,
 coalesced writes, identical observations and recovery after a gap.
 
+The control worker retains at most 32 additional group IDs (1 KiB of keys)
+while roster work is delayed. Merge them at the existing deadline and
+discard them on release or broad invalidation. The union with ready groups
+must still fit one page. Overflow uses the normal full sweep.
+`direct_control_routes_coalesce_only_affected_groups_during_cooldown`
+checks that duplicates fit and a shared change cannot be lost.
+
 Destination recovery separates positive remote storage evidence from signed
 recipient confirmation. After a fresh exact-event Have, subsequent unfinished
 receipt work uses the same bounded destination lane and scalar reference to pull

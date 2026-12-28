@@ -368,6 +368,9 @@ Include the actual persistence path in these tests. A directory-wide
 revision can otherwise defeat per-device selection after a snapshot save.
 Check a proof-only change and an endpoint-only change separately. A failed
 save or identical observation must leave the writer's cursor unchanged.
+Retain a deferred change's scope through cooldown. Test duplicate IDs,
+disjoint IDs, an already pending broad change and overflow when merging with
+ready work in `direct_control_routes_coalesce_only_affected_groups_during_cooldown`.
 Top-level channel plaintext, join-history and metadata discovery share the
 serial repair owner. A notification received during remote work retains one
 local turn and one dirty follow-up; the remote future remains polled while the

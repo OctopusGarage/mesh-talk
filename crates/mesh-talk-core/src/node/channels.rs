@@ -773,26 +773,67 @@ impl ChannelControlReplay {
     }
 }
 
-/// A changing roster can keep an unreachable control busy indefinitely.
+const CONTROL_WAKE_GROUPS: usize = 32;
+
+enum ControlRouteScope {
+    Full,
+    Groups(BTreeSet<[u8; 32]>),
+}
+
+impl ControlRouteScope {
+    /// Return true if the union requires the normal paged sweep.
+    fn merge_into(self, ready: &mut BTreeSet<[u8; 32]>) -> bool {
+        let Self::Groups(groups) = self else {
+            return true;
+        };
+        if ready.len() + groups.len() > CONTROL_WAKE_GROUPS
+            && ready.union(&groups).count() > CONTROL_WAKE_GROUPS
+        {
+            return true;
+        }
+        ready.extend(groups);
+        false
+    }
+}
+
+/// Keep deferred route changes separate from immediately eligible metadata.
 #[derive(Default)]
 struct ControlRosterWake {
     next: Option<tokio::time::Instant>,
-    pending: bool,
+    pending: Option<ControlRouteScope>,
 }
 
 impl ControlRosterWake {
-    fn observe(&mut self, retrying: bool, now: tokio::time::Instant) -> bool {
+    fn queue(&mut self, scope: ControlRouteScope) {
+        match &mut self.pending {
+            None => self.pending = Some(scope),
+            Some(ControlRouteScope::Full) => {}
+            Some(ControlRouteScope::Groups(groups)) => {
+                if scope.merge_into(groups) {
+                    self.pending = Some(ControlRouteScope::Full);
+                }
+            }
+        }
+    }
+
+    fn release(
+        &mut self,
+        retrying: bool,
+        now: tokio::time::Instant,
+        ready: &mut BTreeSet<[u8; 32]>,
+    ) -> bool {
         if retrying && self.next.is_some_and(|next| next > now) {
-            self.pending = true;
             return false;
         }
-        self.pending = false;
+        let Some(scope) = self.pending.take() else {
+            return false;
+        };
         self.next = retrying.then_some(now + CHANNEL_RECOVERY_MAX_INTERVAL);
-        true
+        scope.merge_into(ready)
     }
 
     fn deadline(&self) -> Option<tokio::time::Instant> {
-        self.next.filter(|_| self.pending)
+        self.next.filter(|_| self.pending.is_some())
     }
 }
 
@@ -883,7 +924,7 @@ impl ChannelControlInputs {
             _ = async {
                 if let Some(at) = roster_due { tokio::time::sleep_until(at).await; }
                 else { std::future::pending::<()>().await }
-            } => return Some(self.roster_wake.observe(retrying, tokio::time::Instant::now())),
+            } => return Some(self.roster_wake.release(retrying, tokio::time::Instant::now(), &mut self.changed_groups)),
 
             change = self.metadata.recv() => match change {
                 Ok(channel) => {
@@ -922,7 +963,8 @@ impl ChannelControlInputs {
         self.input = input;
         if let Some(channel) = group
             && !route_changed
-            && (self.changed_groups.len() < 32 || self.changed_groups.contains(channel.as_bytes()))
+            && (self.changed_groups.len() < CONTROL_WAKE_GROUPS
+                || self.changed_groups.contains(channel.as_bytes()))
         {
             self.changed_groups.insert(*channel.as_bytes());
             return Some(false);
@@ -935,36 +977,25 @@ impl ChannelControlInputs {
         // woke first. Its follow-up maintenance signal sees an empty suffix.
         let roster_only = counter == reason::REPLAY_ROSTER_INPUT && !shared_cache_changed;
         if changed && (roster_only || direct_only) {
-            if !global && let Some(groups) = node.direct_control_groups(&direct_changes) {
+            let scope = if !global && let Some(groups) = node.direct_control_groups(&direct_changes)
+            {
                 if groups.is_empty() {
                     return Some(false);
                 }
-                // A previously deferred broad turn must keep its own credit.
-                if !self.roster_wake.pending {
-                    if !self
-                        .roster_wake
-                        .observe(retrying, tokio::time::Instant::now())
-                    {
-                        return Some(false);
-                    }
-                    for group in groups {
-                        if self.changed_groups.len() == 32 && !self.changed_groups.contains(&group)
-                        {
-                            return Some(true);
-                        }
-                        self.changed_groups.insert(group);
-                    }
-                    return Some(false);
-                }
-            }
-            return Some(
-                self.roster_wake
-                    .observe(retrying, tokio::time::Instant::now()),
-            );
+                ControlRouteScope::Groups(groups)
+            } else {
+                ControlRouteScope::Full
+            };
+            self.roster_wake.queue(scope);
+            return Some(self.roster_wake.release(
+                retrying,
+                tokio::time::Instant::now(),
+                &mut self.changed_groups,
+            ));
         }
         if changed {
             // A full wake already includes the retained roster change.
-            self.roster_wake.pending = false;
+            self.roster_wake.pending = None;
         }
         Some(changed)
     }
@@ -2184,7 +2215,7 @@ impl Node {
                     .iter()
                     .any(|m| devices.contains(&(m.ed25519_pub, m.x25519_pub)))
                 {
-                    if groups.len() == 32 {
+                    if groups.len() == CONTROL_WAKE_GROUPS {
                         return None;
                     }
                     groups.insert(*id.as_bytes());
@@ -6622,16 +6653,72 @@ mod fanout_tests {
     async fn roster_churn_retains_one_wake_during_unfinished_control_repair() {
         let mut wake = ControlRosterWake::default();
         let start = tokio::time::Instant::now();
-        assert!(wake.observe(true, start));
+        let broad = |wake: &mut ControlRosterWake, retrying, now| {
+            wake.queue(ControlRouteScope::Full);
+            wake.release(retrying, now, &mut BTreeSet::new())
+        };
+        assert!(broad(&mut wake, true, start));
         assert!(wake.deadline().is_none());
         for seconds in [1, 20, 59] {
-            assert!(!wake.observe(true, start + Duration::from_secs(seconds)));
+            assert!(!broad(
+                &mut wake,
+                true,
+                start + Duration::from_secs(seconds)
+            ));
             assert_eq!(wake.deadline(), Some(start + CHANNEL_RECOVERY_MAX_INTERVAL));
         }
-        assert!(wake.observe(true, start + CHANNEL_RECOVERY_MAX_INTERVAL));
+        assert!(wake.release(
+            true,
+            start + CHANNEL_RECOVERY_MAX_INTERVAL,
+            &mut BTreeSet::new()
+        ));
         assert!(wake.deadline().is_none());
-        assert!(wake.observe(false, start + Duration::from_secs(61)));
-        assert!(wake.observe(true, start + Duration::from_secs(62)));
+        assert!(broad(&mut wake, false, start + Duration::from_secs(61)));
+        assert!(broad(&mut wake, true, start + Duration::from_secs(62)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn direct_control_routes_coalesce_only_affected_groups_during_cooldown() {
+        let mut ready = BTreeSet::new();
+        let start = tokio::time::Instant::now();
+        let deadline = start + CHANNEL_RECOVERY_MAX_INTERVAL;
+        let mut wake = ControlRosterWake::default();
+        let narrow = |id| ControlRouteScope::Groups(BTreeSet::from([[id; 32]]));
+        wake.queue(narrow(1));
+        assert!(!wake.release(true, start, &mut ready));
+        assert_eq!(std::mem::take(&mut ready), BTreeSet::from([[1; 32]]));
+        for id in [2, 3, 2] {
+            wake.queue(narrow(id));
+            assert!(!wake.release(true, start + Duration::from_secs(1), &mut ready));
+            assert!(ready.is_empty());
+            assert_eq!(wake.deadline(), Some(deadline));
+        }
+        // Another metadata wake can be ready while the roster is cooling down.
+        ready.insert([4; 32]);
+        assert!(!wake.release(true, deadline, &mut ready));
+        assert_eq!(
+            std::mem::take(&mut ready),
+            BTreeSet::from([[2; 32], [3; 32], [4; 32]])
+        );
+        assert!(wake.deadline().is_none());
+
+        for id in 0..=32 {
+            wake.queue(narrow(id));
+        }
+        assert!(wake.release(true, deadline + CHANNEL_RECOVERY_MAX_INTERVAL, &mut ready));
+        assert!(ready.is_empty());
+        wake.queue(narrow(5));
+        wake.queue(ControlRouteScope::Full);
+        wake.queue(narrow(6));
+        assert!(wake.release(false, deadline + CHANNEL_RECOVERY_MAX_INTERVAL, &mut ready));
+        assert!(ready.is_empty());
+
+        // Distinct scopes are bounded together. A duplicate at the limit
+        // fits while the next distinct group requires a full pass.
+        ready.extend((0..32).map(|id| [id; 32]));
+        assert!(!narrow(31).merge_into(&mut ready));
+        assert!(narrow(32).merge_into(&mut ready));
+        assert_eq!(ready.len(), CONTROL_WAKE_GROUPS);
     }
 
     #[tokio::test]
@@ -8473,7 +8560,7 @@ mod fanout_tests {
                 .unwrap(),
             Some(false)
         );
-        assert!(!inputs.roster_wake.pending);
+        assert!(inputs.roster_wake.deadline().is_none());
         publish(&member, "127.0.0.5");
         assert_eq!(
             tokio::time::timeout(Duration::from_secs(5), inputs.changed(&node, true))
@@ -8481,7 +8568,17 @@ mod fanout_tests {
                 .unwrap(),
             Some(false)
         );
-        assert!(inputs.roster_wake.pending);
+        assert!(inputs.roster_wake.deadline().is_some());
+        // Drive the real deadline branch without a minute of wall time.
+        inputs.roster_wake.next = Some(tokio::time::Instant::now());
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(5), inputs.changed(&node, true))
+                .await
+                .unwrap(),
+            Some(false)
+        );
+        assert_eq!(inputs.changed_groups, BTreeSet::from([*first.as_bytes()]));
+        assert!(inputs.roster_wake.deadline().is_none());
     }
 
     #[tokio::test]
@@ -8657,11 +8754,7 @@ mod fanout_tests {
 
         // A role change and then an address-only change on the cached
         // office must each wake shared repair, even during roster cooldown.
-        assert!(
-            inputs
-                .roster_wake
-                .observe(true, tokio::time::Instant::now())
-        );
+        inputs.roster_wake.next = Some(tokio::time::Instant::now() + CHANNEL_RECOVERY_MAX_INTERVAL);
         let office = Announce::new_post_office_with_account(&stranger, &account, "office", 9);
         for role_change in [true, false] {
             {

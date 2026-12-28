@@ -2397,7 +2397,9 @@ history filter cannot decide which controls need replay.
 Private route and proof updates follow the same device selection. A single
 directory revision could reopen every group for an unrelated endpoint.
 Keep a bounded suffix at each writer and fall back to shared repair on
-lost scope. See [scheduled work](architecture/scheduled-work.md).
+lost scope. A delayed roster notification retains its group IDs so the
+expiry of a cooldown does not reopen every group. See
+[scheduled work](architecture/scheduled-work.md).
 
 A comparison-only continuation reuses the preceding local repair pass.
 Keep fresh wakes, periodic sweeps and failed-member retries eligible for
