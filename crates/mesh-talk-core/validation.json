@@ -974,6 +974,7 @@
             "control_checkpoint_refresh_clears_start_only_after_comparison_completion",
             "group_publication_reaches_pending_groups_behind_terminal_history",
             "group_publication_lanes_reach_every_retained_group_independently",
+            "legacy_leave_projection_skips_unlinked_history_and_preserves_both_windows",
             "new_account_group_retries_a_dropped_handshake_without_claiming_an_old_client",
             "new_account_group_rejects_unknown_binding_and_retired_admission_before_creation",
             "new_account_group_preflight_has_one_deadline_and_creates_no_partial_group",

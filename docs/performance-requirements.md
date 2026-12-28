@@ -114,6 +114,16 @@ the input. This adds no startup scan or idle schedule. Exercise
 four committed files and independent suppression changes. The guard
 budget drops from 14 to four while each file still gets three point checks.
 
+For each legacy group departure projection, visit the existing child links
+once and look up only entries whose parent names that group. No links means
+zero entry lookups. The journal guard covers link and child checks and
+selects the latest 16 source results. Release it before rotating the
+eight-request window by parent nonce. Pending requests share the journal's
+128-intent limit. Keep the signed-head check and repair even on an empty
+projection. No new index, timer or replay pass is needed. Exercise
+`legacy_leave_projection_skips_unlinked_history_and_preserves_both_windows`
+and `unchanged_local_operation_publication_does_not_repeat_signature_verification`.
+
 For an exact file offer, check device-local suppression and recall together
 in one read of the current profile. Keep both indexed point predicates live
 during custody retries and original chunk export. Retain no result across

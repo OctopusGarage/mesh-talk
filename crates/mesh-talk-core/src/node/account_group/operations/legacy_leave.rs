@@ -6,6 +6,12 @@ use super::{
     *,
 };
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static LINKS_EXAMINED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(super) static CHILD_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Node {
     fn legacy_leave_admitted(&self) -> Result<(), NodeError> {
         if self.runtime_work.is_closed()
@@ -371,40 +377,70 @@ impl Node {
         &self,
         group: ConversationId,
     ) -> LegacyOperationProjection {
-        let entries = {
+        let (mut pending, results) = {
             let journal = self
                 .group_operations
                 .lock()
                 .expect("operation journal mutex");
-            let mut entries = journal
-                .entries
-                .values()
-                .filter_map(|entry| {
-                    (entry.reference.group == group)
-                        .then(|| {
-                            journal
-                                .legacy_children
-                                .get(&entry.reference.id)
-                                .cloned()
-                                .map(|parent| (parent, entry.clone()))
-                        })
-                        .flatten()
+            let mut pending = Vec::new();
+            let mut sources: Vec<(&OperationReference, &Entry)> = Vec::new();
+            // Each validated link binds the parent and child to the same
+            // group. Filter it before looking up the child in the larger map.
+            // Both maps iterate in child ID order, including sequence ties.
+            for (id, parent) in &journal.legacy_children {
+                #[cfg(test)]
+                LINKS_EXAMINED.set(LINKS_EXAMINED.get() + 1);
+                if parent.group != group {
+                    continue;
+                }
+                #[cfg(test)]
+                CHILD_LOOKUPS.set(CHILD_LOOKUPS.get() + 1);
+                let Some(entry) = journal.entries.get(id) else {
+                    continue;
+                };
+                if entry.reference.group != group {
+                    continue;
+                }
+                if entry.source {
+                    // Keep only the newest result window. Equal sequences
+                    // follow earlier child IDs, as in the stable sort.
+                    let at = sources.partition_point(|(_, old)| old.sequence >= entry.sequence);
+                    if at < 16 {
+                        if sources.len() == 16 {
+                            sources.pop();
+                        }
+                        sources.insert(at, (parent, entry));
+                    }
+                } else if parent.executor.device == self.identity.public() && !entry.terminal() {
+                    pending.push((
+                        entry.sequence,
+                        parent.clone(),
+                        entry.reference.clone(),
+                        entry.cancel,
+                    ));
+                }
+            }
+            // Only copy the selected source results. Pending requests rotate
+            // by parent nonce after the journal guard has been released.
+            let results = sources
+                .into_iter()
+                .map(|(parent, entry)| LegacyLegResult {
+                    parent: parent.clone(),
+                    result: ResultProjection {
+                        reference: entry.reference.clone(),
+                        status: entry.status.clone(),
+                        message_event: None,
+                        file_descriptor: None,
+                        recall_mark: None,
+                    },
                 })
-                .collect::<Vec<_>>();
-            entries.sort_by_key(|(_, entry)| std::cmp::Reverse(entry.sequence));
-            entries
+                .collect();
+            (pending, results)
         };
-        let mut pending = entries
-            .iter()
-            .filter(|(parent, entry)| {
-                parent.executor.device == self.identity.public()
-                    && !entry.source
-                    && !entry.terminal()
-            })
-            .collect::<Vec<_>>();
+        pending.sort_by_key(|(sequence, ..)| std::cmp::Reverse(*sequence));
         let parents = pending
             .iter()
-            .map(|(parent, _)| parent.id)
+            .map(|(_, parent, ..)| parent.id)
             .collect::<std::collections::BTreeSet<_>>();
         let counter = parents.into_iter().fold(0u64, |value, parent| {
             value.wrapping_add(u64::from_be_bytes(
@@ -420,29 +456,14 @@ impl Node {
         let requests = pending
             .into_iter()
             .take(8)
-            .map(|(parent, entry)| LegacyLegRequest {
-                parent: parent.clone(),
+            .map(|(_, parent, reference, cancel)| LegacyLegRequest {
                 request: RequestProjection {
-                    reference: entry.reference.clone(),
+                    reference,
                     body: Some(AccountGroupOperation::LeaveAccount),
-                    cancel: entry.cancel,
+                    cancel,
                     nonce: self.operation_query_nonce(parent.id),
                 },
-            })
-            .collect();
-        let results = entries
-            .into_iter()
-            .filter(|(_, entry)| entry.source)
-            .take(16)
-            .map(|(parent, entry)| LegacyLegResult {
                 parent,
-                result: ResultProjection {
-                    reference: entry.reference,
-                    status: entry.status,
-                    message_event: None,
-                    file_descriptor: None,
-                    recall_mark: None,
-                },
             })
             .collect();
         LegacyOperationProjection { requests, results }

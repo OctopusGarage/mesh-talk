@@ -2362,6 +2362,105 @@ mod tests {
         );
     }
     #[test]
+    fn legacy_leave_projection_skips_unlinked_history_and_preserves_both_windows() {
+        use super::super::{
+            legacy_leave::{CHILD_LOOKUPS, LINKS_EXAMINED},
+            legacy_wire::LegacyOperationFrame,
+        };
+        let (_dir, node, account, template, _) = fixture();
+        let group = template.reference.group;
+        let own = node.identity.public();
+        let cancel = |entry: &mut Entry| {
+            entry.status.phase = AccountGroupOperationPhase::Cancelled;
+            entry.status.executions[0].phase = AccountGroupOperationPhase::Cancelled;
+        };
+        let project = |links: usize, lookups: usize| {
+            LINKS_EXAMINED.set(0);
+            CHILD_LOOKUPS.set(0);
+            let projection = node.legacy_leave_projection(group);
+            assert_eq!(LINKS_EXAMINED.get(), links);
+            assert_eq!(CHILD_LOOKUPS.get(), lookups);
+            projection
+        };
+        {
+            let mut journal = node.group_operations.lock().unwrap();
+            for _ in 0..8 {
+                let mut unrelated = legacy_entry(&node, group, own.clone(), true);
+                cancel(&mut unrelated);
+                journal.put(unrelated).unwrap();
+            }
+        }
+        let empty = project(0, 0);
+        assert!(empty.requests.is_empty() && empty.results.is_empty());
+
+        let parent = legacy_entry(&node, group, own.clone(), false).reference;
+        let mut requests = Vec::new();
+        let mut results = Vec::new();
+        {
+            let mut journal = node.group_operations.lock().unwrap();
+            let other = new_channel_id();
+            journal
+                .put_legacy_child(
+                    legacy_entry(&node, other, own.clone(), false).reference,
+                    legacy_entry(&node, other, own.clone(), false),
+                )
+                .unwrap();
+            for index in 0..26 {
+                let mut child = legacy_entry(&node, group, own.clone(), false);
+                child.cancel = index == 0;
+                journal
+                    .put_legacy_child(parent.clone(), child.clone())
+                    .unwrap();
+                if index < 9 {
+                    requests.push(child.reference.id);
+                } else {
+                    child.source = true;
+                    cancel(&mut child);
+                    results.push(child.reference.id);
+                    journal.put(child).unwrap();
+                }
+            }
+        }
+        requests.reverse();
+        results.reverse();
+        results.truncate(16);
+        for counter in [0, 1] {
+            node.operation_queries
+                .lock()
+                .unwrap()
+                .insert(parent.id, (counter, std::time::Instant::now()));
+            let projection = project(27, 26);
+            assert_eq!(
+                projection
+                    .results
+                    .iter()
+                    .map(|leg| leg.result.reference.id)
+                    .collect::<Vec<_>>(),
+                results
+            );
+            assert_eq!(
+                projection
+                    .requests
+                    .iter()
+                    .map(|leg| leg.request.reference.id)
+                    .collect::<Vec<_>>(),
+                &requests[..8]
+            );
+            assert_eq!(projection.requests[0].request.cancel, counter == 1);
+            assert!(projection.requests.iter().all(|leg| {
+                leg.parent.id == parent.id
+                    && leg.request.nonce == node.operation_query_nonce(parent.id)
+            }));
+            if counter == 1 {
+                let bytes = LegacyOperationFrame::new(&node, group, 1, projection).encode();
+                let key = account.public().ed25519_pub;
+                assert!(LegacyOperationFrame::decode(&bytes, &key).is_some());
+            }
+            requests.rotate_left(8);
+        }
+    }
+
+    #[test]
     fn group_publication_lanes_reach_every_retained_group_independently() {
         let (_dir, node, _account, _template, _) = fixture();
         let groups: Vec<_> = (0u16..129)

@@ -604,6 +604,10 @@ Index those leaves separately and check their document state after releasing
 the journal. They consume no execution slots. Publication evidence and
 incomplete file copies can outlive an operation and keep their own selection.
 
+Use the installed legacy parent links to select departure requests and
+results. An empty set of links needs no journal entry reads. The publisher
+still checks the signed head and repairs it when required.
+
 ## Coalesce account-channel invalidations before observing state
 
 The timed maintenance owner reconciles current state for all trigger types.

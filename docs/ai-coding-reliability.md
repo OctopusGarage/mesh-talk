@@ -2201,6 +2201,9 @@ exercise progress alongside capability, proof, roster and file-policy invalidati
 terminal history, and include a failed item, cancellation and newly arriving work.
 Assert progress and budget preservation across turns. Count records examined
 as well as results returned. A bounded result can still scan terminal history.
+For a projection defined by explicit links, drive the query from those
+links. Include an empty link set above unrelated terminal history and
+verify ordering and rotation beyond both request and result windows.
 Verify failed append, compaction and replay against the same pending set.
 See source selection and publication rotation tests in the [group journal](../crates/mesh-talk-core/src/node/account_group/operations/journal.rs).
 The `account_history_after_favorites_*` regressions in
