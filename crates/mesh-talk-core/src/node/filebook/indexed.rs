@@ -360,6 +360,46 @@ impl IndexedFileBook {
         self.scan_offers(None, Some(author), after, CONSENT_OFFER_PAGE as i64, true)
     }
 
+    /// Reuse only a complete first page for which discovery cannot move
+    /// the checked position. The caller holds the consent cursor read guard
+    /// and has already validated this exact account incarnation on it.
+    pub(in crate::node) fn stationary_consent_page_on(
+        &self,
+        c: &Connection,
+        profile: &Arc<ProfileStorage>,
+        owner: &ParticipantEventOwner,
+        author: crate::eventlog::Author,
+        position: i64,
+    ) -> Result<Option<Vec<FileOffer>>, LogError> {
+        if !Arc::ptr_eq(profile, &self.profile)
+            || self.receive_owner.as_ref() != Some(owner)
+            || !c.is_autocommit()
+        {
+            return Ok(None);
+        }
+        let epoch = self.profile.database().source_epoch();
+        let candidate = {
+            let pages = self.consent_offers.lock().expect("consent offer cache");
+            pages
+                .iter()
+                .find(|page| {
+                    page.author == author
+                        && page.epoch == epoch
+                        && page.offers.len() < CONSENT_OFFER_PAGE
+                        && page
+                            .offers
+                            .last()
+                            .is_none_or(|offer| offer.ordinal == position)
+                })
+                .map(|page| (page.version, page.offers.clone()))
+        };
+        let Some((version, offers)) = candidate else {
+            return Ok(None);
+        };
+        let current = crate::storage::database::EncryptedDatabase::main_data_version_on(c)?;
+        Ok((current == Some(version)).then_some(offers))
+    }
+
     fn scan_offers(
         &self,
         file: Option<ConversationId>,

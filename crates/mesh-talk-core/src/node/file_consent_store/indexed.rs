@@ -7,6 +7,7 @@ use crate::{
         ReceiveDecision,
         delivery_store::DeliveryLimits,
         file_consent::Decision,
+        filebook::indexed::{FileOffer, IndexedFileBook},
         transcript_repository::{FILE_CONSENT, publication::PublishedHistorySource},
     },
     storage::{
@@ -327,29 +328,56 @@ impl IndexedFileConsentStore {
         }
         Ok((event, decision))
     }
+    fn durable_offer_scan_position_on(
+        c: &Connection,
+        owner: &ParticipantEventOwner,
+        peer: &[u8; 32],
+    ) -> Result<i64, LogError> {
+        Ok(c.query_row(
+            "SELECT after_ordinal FROM file_consent_offer_scan WHERE account=?1 AND peer=?2",
+            params![owner.namespace(), peer.as_slice()],
+            |r| r.get(0),
+        )
+        .optional()?
+        .unwrap_or(0))
+    }
     fn durable_offer_scan_position(&self, peer: &[u8; 32]) -> Result<i64, LogError> {
         self.source.check_barrier()?;
-        self.source.profile().database().read(|c| {
-            let owner = self.check_on(c)?;
-            Ok(c.query_row(
-                "SELECT after_ordinal FROM file_consent_offer_scan WHERE account=?1 AND peer=?2",
-                params![owner.namespace(), peer.as_slice()],
-                |r| r.get(0),
-            )
-            .optional()?
-            .unwrap_or(0))
-        })
+        self.source
+            .profile()
+            .database()
+            .read(|c| Self::durable_offer_scan_position_on(c, self.check_on(c)?, peer))
     }
 
-    pub(crate) fn offer_scan_position(&self, peer: &[u8; 32]) -> Result<i64, LogError> {
-        let durable = self.durable_offer_scan_position(peer)?;
+    fn effective_offer_position(&self, peer: &[u8; 32], durable: i64) -> i64 {
         // Another live handle may have checkpointed this peer. Its durable
         // position supersedes our hint; a fresh retry must still make progress.
-        Ok(self
-            .offer_scans
+        self.offer_scans
             .get(peer)
             .filter(|scan| scan.durable == durable)
-            .map_or(durable, |scan| scan.position))
+            .map_or(durable, |scan| scan.position)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn offer_scan_position(&self, peer: &[u8; 32]) -> Result<i64, LogError> {
+        Ok(self.effective_offer_position(peer, self.durable_offer_scan_position(peer)?))
+    }
+
+    pub(in crate::node) fn begin_offer_scan(
+        &self,
+        peer: &[u8; 32],
+        files: &IndexedFileBook,
+    ) -> Result<(i64, Option<Vec<FileOffer>>), LogError> {
+        self.source.check_barrier()?;
+        let profile = self.source.profile();
+        profile.database().read(|c| {
+            let owner = self.check_on(c)?;
+            let durable = Self::durable_offer_scan_position_on(c, owner, peer)?;
+            let position = self.effective_offer_position(peer, durable);
+            let author = crate::eventlog::Author::from_ed25519(*peer);
+            let page = files.stationary_consent_page_on(c, profile, owner, author, position)?;
+            Ok((position, page))
+        })
     }
 
     pub(crate) fn advance_offer_scan(
@@ -1203,6 +1231,53 @@ mod tests {
             .unwrap();
         }
         (directory, node, sender)
+    }
+
+    #[test]
+    fn stationary_consent_discovery_shares_one_checked_cursor_guard() {
+        use crate::{
+            node::filebook::indexed::OFFER_PAGE_QUERIES,
+            storage::database::observations::READ_GUARDS,
+        };
+        for count in [0, 1, 7] {
+            let (_directory, node, sender) = consent_offer_fixture(count);
+            let discover = || node.file_consent_offers(&sender.public()).unwrap();
+            let expected = discover();
+            assert_eq!(expected.len(), usize::from(count));
+            // A first checkpoint can invalidate the original page.
+            assert_eq!(discover(), expected);
+            let database = node.storage.database();
+            let commits = database.successful_write_commits();
+            let selects = OFFER_PAGE_QUERIES.get();
+            let guards = READ_GUARDS.get();
+            for _ in 0..32 {
+                assert_eq!(discover(), expected);
+            }
+            assert_eq!(READ_GUARDS.get() - guards, 32);
+            assert_eq!(OFFER_PAGE_QUERIES.get(), selects);
+            assert_eq!(database.successful_write_commits(), commits);
+            if count > 0 {
+                database
+                    .transaction(|c| {
+                        c.execute("DELETE FROM file_book_offers", [])?;
+                        Ok(())
+                    })
+                    .unwrap();
+                assert!(discover().is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn consent_discovery_never_treats_a_short_suffix_as_complete() {
+        let (_directory, node, sender) = consent_offer_fixture(10);
+        let discover = || node.file_consent_offers(&sender.public()).unwrap();
+        let first = discover();
+        let tail = discover();
+        assert_eq!((first.len(), tail.len()), (8, 2));
+        assert!(tail.iter().all(|offer| !first.contains(offer)));
+        assert_eq!(discover(), first);
+        assert_eq!(discover(), tail);
     }
 
     #[test]

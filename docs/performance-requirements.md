@@ -3091,11 +3091,13 @@ change. These counts exclude manifest lookup and all subsequent receive
 policy checks. Neither path schedules work at startup or after demand ends.
 
 The consent discovery cursor alone may wrap to the first eight offers.
-Share one checked database guard, including at the tail. An unchanged
-cached short first page requires no additional offer SELECT. Preserve
-the independent cursor commit check, ordinary end of data and tail order
-after appends. Exercise
-`consent_offer_scan_reuses_small_author_window_and_observes_changes`.
+For a warm, complete first page of zero to seven offers with no cursor
+movement, budget one checked read guard per discovery, zero offer SELECTs
+and zero writes. `stationary_consent_discovery_shares_one_checked_cursor_guard`
+exercises 32 repeats and removal. This counts callbacks, excluding later
+control selection. Keep the separate cursor validation when moving. Test
+tail order and wrapping with `consent_offer_scan_reuses_small_author_window_and_observes_changes`
+and `consent_discovery_never_treats_a_short_suffix_as_complete`.
 
 For private attachment history with negotiation, remote delta and controls
 already finished, run live admission immediately after the cooperative

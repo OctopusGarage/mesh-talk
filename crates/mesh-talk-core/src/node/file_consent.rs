@@ -185,23 +185,25 @@ impl Node {
         {
             return Ok(Vec::new());
         }
-        let before = self
+        let files = self.files.lock().expect("files lock").clone();
+        let (before, stationary) = self
             .file_consent
             .lock()
             .expect("file consent lock")
-            .offer_scan_position(&sender.ed25519_pub)?;
-        let author = crate::eventlog::Author::from_ed25519(sender.ed25519_pub);
-        let files = self.files.lock().expect("files lock").clone();
-        let offers = files.wrapping_author_offers_page(author, before)?;
-        let Some(after) = offers.last().map(|offer| offer.ordinal) else {
-            // No outbound work requires progress. In particular, a failed
-            // incoming-control writer must not block unrelated chat reception.
-            return Ok(Vec::new());
+            .begin_offer_scan(&sender.ed25519_pub, &files)?;
+        let offers = if let Some(page) = stationary {
+            page
+        } else {
+            let author = crate::eventlog::Author::from_ed25519(sender.ed25519_pub);
+            let page = files.wrapping_author_offers_page(author, before)?;
+            if let Some(last) = page.last() {
+                self.file_consent
+                    .lock()
+                    .expect("file consent lock")
+                    .advance_offer_scan(&sender.ed25519_pub, before, last.ordinal)?;
+            }
+            page
         };
-        self.file_consent
-            .lock()
-            .expect("file consent lock")
-            .advance_offer_scan(&sender.ed25519_pub, before, after)?;
         Ok(offers
             .into_iter()
             .map(|offer| (offer.file, offer.event))

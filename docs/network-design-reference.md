@@ -1660,6 +1660,9 @@ once per 30 seconds. Eviction or restart can replay pages from the last durable
 hint. Every turn still validates the current source, account incarnation and
 durable cursor. A required checkpoint failure retains the previous progress;
 an independent writer's newer durable cursor supersedes the runtime hint.
+For the same profile and account incarnation, a revision-checked short first
+page can share the cursor guard when empty or ending at the current position.
+Any movement still requires independent validation before advancing.
 Decisions and completion remain freshly selected before sending signed controls.
 Repeated selected consent reads reuse intrinsic signature verification through a
 store-owned positive memo capped at 1,024 entries. Its key hashes the complete

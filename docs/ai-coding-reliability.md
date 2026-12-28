@@ -3335,7 +3335,10 @@ one item larger than its eligible victim set.
 A full cached page proves only its own range. Test an overlapping cursor
 and one at the last returned row before reusing a cached prefix. The
 [file book regression](../crates/mesh-talk-core/src/node/filebook/indexed.rs)
-also checks invalidation after removal.
+also checks invalidation after removal. Only a short page read from the
+beginning proves completeness. Exercise a short suffix followed by a wrap
+in `consent_discovery_never_treats_a_short_suffix_as_complete`. Check the
+live durable position before collapsing a stationary scan into one guard.
 
 Treat derived-index cache retirement as a storage mutation when its destructor
 marks/deletes SQL rows. Fully version-qualified plans must not expire only because
