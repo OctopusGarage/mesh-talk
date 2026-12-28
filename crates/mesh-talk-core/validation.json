@@ -569,6 +569,8 @@
         {
           "package": "mesh-talk-core",
           "filters": [
+            "group_recovery_route_scope_coalesces_and_keeps_fresh_group_work",
+            "group_recovery_unrelated_routes_leave_quiet_groups_parked",
             "group_recovery_continuation",
             "group_recovery_waits_for_live_members_before_arming_retries",
             "group_recovery_reconnect_resets_idle_backoff_immediately",

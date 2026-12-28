@@ -3195,15 +3195,16 @@ impl Node {
                 if state.is_dissolved() || !state.is_member(&me) {
                     continue;
                 }
-                for member in state.members() {
-                    if changed.contains(&(member.ed25519_pub, member.x25519_pub))
-                        && state.is_accepted_member(&member.user_id())
-                    {
-                        if targets.len() >= CHANNEL_RECOVERY_QUEUE_LIMIT {
-                            return false;
-                        }
-                        targets.push((channel, member.clone()));
+                for (member, _, accepted) in state.roster_entries_matching(|member| {
+                    changed.contains(&(member.ed25519_pub, member.x25519_pub))
+                }) {
+                    if !accepted {
+                        continue;
                     }
+                    if targets.len() >= CHANNEL_RECOVERY_QUEUE_LIMIT {
+                        return false;
+                    }
+                    targets.push((channel, member.clone()));
                 }
             }
         }
@@ -12039,7 +12040,17 @@ mod fanout_tests {
             .await
             .unwrap();
         node.channel_recovery_pending.lock().unwrap().clear();
-        assert!(node.queue_channel_route_repairs(vec![a.clone(), a.clone()]));
+        node.channels
+            .lock()
+            .unwrap()
+            .state_mut(&id)
+            .unwrap()
+            .mark_invited(&b.user_id());
+        let mut mixed = a.clone();
+        mixed.x25519_pub = b.x25519_pub;
+        assert!(node.queue_channel_route_repairs(vec![mixed, b.clone()]));
+        assert!(node.channel_recovery_pending.lock().unwrap().is_empty());
+        assert!(node.queue_channel_route_repairs(vec![a.clone(), a.clone(), b.clone()]));
         let mut queue = node.channel_recovery_pending.lock().unwrap();
         let mut last = None;
         let batch = queue.take(&mut last);

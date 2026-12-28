@@ -373,6 +373,8 @@ recovery. Derive each matching device ID once and look up its acceptance
 in the current roster. Information snapshots include pending device rows.
 Recovery excludes them even in legacy groups. A targeted retry filters by
 both device keys before deriving IDs. Check the roster regression above and
+`group_recovery_route_scope_coalesces_and_keeps_fresh_group_work` for
+coalesced route changes, mixed keys and pending invites. Check isolated retries in
 `early_retry_only_contacts_the_failed_member_of_a_mixed_group`.
 
 Resolve the remaining candidates in one shared membership pass.
