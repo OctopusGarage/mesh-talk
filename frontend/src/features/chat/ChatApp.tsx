@@ -41,9 +41,9 @@ import { useAuth } from "@/store/auth";
 import { useContactPolicy } from "@/store/contactPolicy";
 import { usePrivacy } from "@/store/privacy";
 import { ease, useMotionOK } from "@/lib/motion";
-import { startLinkedContacts } from "@/lib/linkedContacts";
+import { startLinkedContacts } from "@/lib/linkedDevices/contacts";
 import { useDrafts } from "@/store/drafts";
-import { startLinkedReadReceipts } from "@/lib/linkedReadReceipts";
+import { startLinkedReadReceipts } from "@/lib/linkedDevices/readReceipts";
 import { subscribeDocumentInvalidation } from "@/lib/syncInvalidation";
 
 import { PairingFeedbackProvider } from "./LinkDeviceDialog";

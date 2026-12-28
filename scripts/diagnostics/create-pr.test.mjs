@@ -62,7 +62,7 @@ test(
       join(root, "scripts/validation/syntax.mjs"),
     );
     for (const file of [
-      "scripts/patch-coverage.mjs",
+      "scripts/validation/patch-coverage.mjs",
       "scripts/validation/stage.mjs",
       "scripts/validation/stage-inputs.mjs",
     ])

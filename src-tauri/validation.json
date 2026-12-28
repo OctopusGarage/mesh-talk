@@ -373,7 +373,7 @@
         "invariants": [
           {
             "name": "The installed session must be unlocked and the device must resolve to an accepted account in the exact group.",
-            "reference": "GLOSSARY.md"
+            "reference": "docs/glossary.md"
           }
         ]
       },
@@ -416,7 +416,7 @@
           },
           {
             "name": "Publication cards and private dismissal never fabricate message unread counts, recipient delivery or public read receipts.",
-            "reference": "GLOSSARY.md"
+            "reference": "docs/glossary.md"
           }
         ]
       },
@@ -494,7 +494,7 @@
       ],
       "capability": {
         "summary": "Read pending sticker demand and register selected snapshots with owner and cryptographic account admission.",
-        "guide": "docs/features/CUSTOMIZATION_PACKS.md#sticker-message-delivery",
+        "guide": "docs/features/customization-packs.md#sticker-message-delivery",
         "invariants": [
           {
             "name": "Account mismatch and session retirement reject projection and registration; core owns read-only pending continuation, image validation and bounded candidate storage.",
@@ -502,7 +502,7 @@
           },
           {
             "name": "History exposes only core-authenticated file-message aliases as opaque IDs; protection redaction, exact file availability and owner-scoped source registration retain their authority.",
-            "reference": "docs/features/CUSTOMIZATION_PACKS.md#sticker-message-delivery"
+            "reference": "docs/features/customization-packs.md#sticker-message-delivery"
           }
         ]
       },
@@ -825,11 +825,11 @@
       ],
       "capability": {
         "summary": "Expose IDs-only startup appearance observation under exact desktop session, startup ticket and app-lock authority.",
-        "guide": "docs/features/CUSTOMIZATION_PACKS.md#account-scoped-startup-appearance",
+        "guide": "docs/features/customization-packs.md#account-scoped-startup-appearance",
         "invariants": [
           {
             "name": "The account-owned pack database preserves exact ZIP bytes and pinned personal images across edits, failed commits and reopening. Only the last reference releases shared artwork.",
-            "reference": "docs/features/CUSTOMIZATION_PACKS.md#personal-stickers"
+            "reference": "docs/features/customization-packs.md#personal-stickers"
           },
           {
             "name": "Pending, failed, canceled and replaced startups cannot disclose retired identity; observing early identity does not admit runtime commands.",
@@ -1820,7 +1820,7 @@
         "src-tauri/src/chat_commands/platform.rs",
         "src-tauri/src/chat_commands/linux_screenshot.rs",
         "src-tauri/src/window_visibility.rs",
-        "specifications/platform_permissions.md"
+        "docs/operations/platform-permissions.md"
       ],
       "rust": [
         {
@@ -1839,15 +1839,15 @@
         "invariants": [
           {
             "name": "Only an explicit permission request arms the Mac guide. A drop never resets access. Only the explicit replacement control or menu can reset this bundle. Continue its upward drag only on success while held in the same Settings visit. Only standalone Screen Recording replacement re-requests access. Wait for stable bounds or a bounded fallback before presenting. Settings tries Screen Recording once per visit before explicit recovery. Advertise bundle dragging only for packaged Mac apps on Screen Recording and Accessibility, including remote input only while Accessibility is untrusted. Media and notification guides never drag. Recheck the selected OS capability before publishing success.",
-            "reference": "specifications/platform_permissions.md#device-permissions"
+            "reference": "docs/operations/platform-permissions.md#device-permissions"
           },
           {
             "name": "Portal capture takes precedence; only native X11 windows without portal screen capability can use the helper; portal cancellation and errors never trigger fallback",
-            "reference": "specifications/platform_permissions.md#screenshots"
+            "reference": "docs/operations/platform-permissions.md#screenshots"
           },
           {
             "name": "X11 helper output is a bounded PNG in a private temporary directory, with bounded execution and cleanup on every result",
-            "reference": "specifications/platform_permissions.md#screenshots"
+            "reference": "docs/operations/platform-permissions.md#screenshots"
           },
           {
             "name": "Capture owns restoration through IPC cancellation; bounded pixel acquisition attempts restoration on timeout while stale sessions cannot restore or obtain pixels.",

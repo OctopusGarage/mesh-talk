@@ -74,7 +74,6 @@ extend-exclude = [
   "frontend/package-lock.json",
   "package-lock.json",
   "src-tauri/icons/**",
-  "specifications/**/*.md",
   # UI translation catalogs contain deliberately non-English text.
   # so the English spell-checker would flag every localized word (foto, contactos, tema…).
   "frontend/src/locales/**",

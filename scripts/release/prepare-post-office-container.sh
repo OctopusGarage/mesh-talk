@@ -21,7 +21,7 @@ for platform in linux_x86_64 linux_aarch64; do
     exit 1
   fi
   if [[ "$platform" == linux_x86_64 ]]; then arch=amd64; else arch=arm64; fi
-  destination="docker/post-office/binaries/$arch"
+  destination="services/native-post-office/container/binaries/$arch"
   mkdir -p "$destination"
   unzip -p "$source" release/mesh-talk-node > "$destination/mesh-talk-node"
   test -s "$destination/mesh-talk-node"

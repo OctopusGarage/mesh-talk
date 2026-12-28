@@ -1,5 +1,5 @@
 import { stickerPackId } from "@/lib/stickerPacks";
-import { StickerPackDialog } from "./StickerPackDialog";
+import { StickerPackDialog } from "./stickers/StickerPackDialog";
 import { useSettings } from "@/store/settings";
 import { profile, profileLabel } from "./translationSession";
 import { CompareDialog, ComparisonResults } from "./TranslationComparison";
@@ -12,7 +12,7 @@ import { isGroupOperationComplete } from "@/store/accountGroupOperations";
 import { PersonalDownload } from "./PersonalTransfer";
 import { visibleRelayNotice } from "./attachmentCustody";
 import { ForwardDialog, ReactionSummaryDialog } from "./chatViews";
-import { MessageStickerActions } from "./PersonalStickerActions";
+import { MessageStickerActions } from "./stickers/PersonalStickerActions";
 import { decodeCodeBlock } from "@/lib/codeBlock";
 import {
   DEFAULT_CHAT_LAYOUT,
@@ -124,7 +124,7 @@ import {
 } from "@/store/fileAvailability";
 import { stickerSummary } from "@/lib/stickerMedia";
 import { messageSticker, messageSummary } from "@/lib/messagePresentation";
-import { MediaSticker, StickerStage } from "./MediaSticker";
+import { MediaSticker, StickerStage } from "./stickers/MediaSticker";
 import { ReplyPreview } from "./ReplyPreview";
 import { ProgressiveMedia } from "./ProgressiveMedia";
 import { MediaPreview } from "./MediaPreview";

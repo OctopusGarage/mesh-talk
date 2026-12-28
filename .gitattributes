@@ -32,7 +32,4 @@
 /.gitignore       export-ignore
 /.gitleaks.toml   export-ignore
 /.mcp.json        export-ignore
-/renovate.json    export-ignore
 /AGENTS.md        export-ignore
-/CONTRIBUTING.md  export-ignore
-/GLOSSARY.md       export-ignore

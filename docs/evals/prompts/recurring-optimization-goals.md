@@ -277,7 +277,7 @@ Finish when the selected gap has been rechecked, the budget is reached, or the e
 ## Documentation accuracy and usability
 
 ```text
-Set a goal to bring Mesh Talk's documentation and implementation into agreement on the requested branch and make each maintained guide easier to use. Use the current branch if none is specified. Follow docs/DOCUMENTATION_GUIDELINES.md for audience and ownership.
+Set a goal to bring Mesh Talk's documentation and implementation into agreement on the requested branch and make each maintained guide easier to use. Use the current branch if none is specified. Follow docs/development/documentation-guidelines.md for audience and ownership.
 
 1. Record the revision and working-tree state. Inventory the tracked documentation, including contributor instructions, user help, site sources, crate guides, specifications and operational runbooks. On repeat runs, start with changed behavior, its readers and previous gaps, then cover the remaining inventory. Track coverage by document and capability.
 2. Check both directions. Trace each current behavioral claim to its production entry point, configuration, script or test. Trace implemented user and operator workflows back to instructions a reader can find. Walk examples as written: check prerequisites, flags, defaults, data paths, expected results and recovery. Give particular attention to commands that create state and to the distinction between local, CI and release gates.
@@ -309,7 +309,7 @@ and distinctive capabilities, and the categorized diagram catalog.
    record that outcome and finish without changing files.
 4. For each changed diagram, update the definition and its verified source
    references, regenerate the standalone HTML, and apply the gallery maintenance
-   instructions in docs/DOCUMENTATION_GUIDELINES.md. Check the overview, featured links and catalog
+   instructions in docs/development/documentation-guidelines.md. Check the overview, featured links and catalog
    when adding, renaming or moving a diagram. Build the public site and run the
    applicable discovery and browser checks. Verify that changed diagrams render
    clearly on desktop and mobile and that cited sources remain accessible.
@@ -319,7 +319,7 @@ and distinctive capabilities, and the categorized diagram catalog.
    publication workflow for any release.
 ```
 
-Start with the [capability index](../../../specifications/TODO.md), the
+Start with the [capability index](../../implementation-status.md), the
 [network design reference](../../network-design-reference.md), and the
 [architecture guide](../../ARCHITECTURE.md). Follow each diagram's references
 to the implementation or guide that owns the behavior being checked.

@@ -516,20 +516,20 @@
     {
       "id": "MT-UX-020",
       "name": "Find, tag and send stickers",
-      "subject_file": "frontend/src/features/chat/StickerPicker.tsx",
+      "subject_file": "frontend/src/features/chat/stickers/StickerPicker.tsx",
       "min_score": 0.85,
       "scenario": "Review the desktop flow to find, tag and send stickers.",
       "rubric": [
         "Keep filtered and unavailable states distinct and preserve composition and keyboard return while editing tags."
       ],
       "context_files": [
-        "frontend/src/features/chat/PersonalStickerGrid.tsx",
-        "frontend/src/features/chat/StickerTagEditor.tsx",
-        "frontend/src/features/chat/PersonalStickerActions.tsx",
-        "frontend/src/features/chat/StickerThumb.tsx",
-        "frontend/src/features/chat/MediaSticker.tsx",
+        "frontend/src/features/chat/stickers/PersonalStickerGrid.tsx",
+        "frontend/src/features/chat/stickers/StickerTagEditor.tsx",
+        "frontend/src/features/chat/stickers/PersonalStickerActions.tsx",
+        "frontend/src/features/chat/stickers/StickerThumb.tsx",
+        "frontend/src/features/chat/stickers/MediaSticker.tsx",
         "frontend/src/locales/en.json",
-        "frontend/src/features/chat/PersonalStickerGrid.test.ts"
+        "frontend/src/features/chat/stickers/PersonalStickerGrid.test.ts"
       ],
       "context_json_sections": {
         "frontend/src/locales/en.json": [
@@ -1301,8 +1301,8 @@
         "frontend/src/lib/api/settings.ts",
         "frontend/src/lib/appearancePersistence.ts",
         "frontend/src/lib/usePack.test.ts",
-        "frontend/src/lib/linkedAppearance.test.ts",
-        "frontend/src/lib/linkedAppearance.ts",
+        "frontend/src/lib/linkedDevices/appearance.test.ts",
+        "frontend/src/lib/linkedDevices/appearance.ts",
         "frontend/src/features/chat/settings/primitives.tsx",
         "frontend/src/features/chat/settings/useSettingsController.test.ts",
         "frontend/src/store/packs.test.ts",
@@ -2196,7 +2196,7 @@
     {
       "id": "MT-UX-076",
       "name": "Install a shared sticker pack from chat",
-      "subject_file": "frontend/src/features/chat/StickerPackDialog.tsx",
+      "subject_file": "frontend/src/features/chat/stickers/StickerPackDialog.tsx",
       "min_score": 0.85,
       "scenario": "Follow a sticker from the picker to a recipient who has never subscribed to its marketplace. Open the pack with pointer or keyboard, recover from a failed install, handle a conflicting local pack and return to the conversation or picker.",
       "rubric": [
@@ -2206,8 +2206,8 @@
       ],
       "context_files": [
         "frontend/src/features/chat/MessageBubble.tsx",
-        "frontend/src/features/chat/PersonalStickerActions.tsx",
-        "frontend/src/features/chat/StickerPicker.tsx",
+        "frontend/src/features/chat/stickers/PersonalStickerActions.tsx",
+        "frontend/src/features/chat/stickers/StickerPicker.tsx",
         "frontend/src/features/chat/Composer.tsx",
         "frontend/src/components/ui/dialog.tsx",
         "frontend/src/lib/stickerOrigin.ts",
@@ -2215,11 +2215,11 @@
         "frontend/src/lib/marketplaceInstall.ts",
         "frontend/src/store/chat.ts",
         "frontend/src/store/packs.ts",
-        "frontend/src/features/chat/useStickerActions.ts",
-        "frontend/src/features/chat/MediaSticker.tsx",
+        "frontend/src/features/chat/stickers/useStickerActions.ts",
+        "frontend/src/features/chat/stickers/MediaSticker.tsx",
         "frontend/src/index.css",
         "frontend/e2e/stickers.spec.ts",
-        "frontend/src/features/chat/StickerPackDialog.test.ts",
+        "frontend/src/features/chat/stickers/StickerPackDialog.test.ts",
         "frontend/src/store/packs.test.ts",
         "frontend/src/features/chat/favorites/selection.ts",
         "frontend/src/features/chat/favorites/selection.test.ts"

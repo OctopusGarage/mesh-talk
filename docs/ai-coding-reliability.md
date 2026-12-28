@@ -2172,11 +2172,11 @@ revision and the latest request. Identical text can recur in another message
 or a later reveal. Invalidate success, failure and reset timers on replacement
 or dismissal. Exercise denial after success and late completion after reopening
 in the [recovery key test](../frontend/src/features/recovery/BackupRecoveryKey.test.ts)
-and [phone enrollment fixture](../scripts/e2e-pwa-enrollment.mjs).
+and [phone enrollment fixture](../scripts/e2e/pwa-enrollment.mjs).
 
 Live and cached recipient selection share one admission check. Resolve history,
 route and pending work before replacing the active editor or remembered recipient.
-The [offline selection regression](../scripts/e2e-pwa-enrollment.mjs) checks a
+The [offline selection regression](../scripts/e2e/pwa-enrollment.mjs) checks a
 duplicate click, a failed read and restoration of the controls.
 
 Keep explicit navigation choices authoritative during asynchronous rendering.
@@ -2206,7 +2206,7 @@ exercise both cases.
 When a signed projection accompanies an independently valid identity, enforce
 the projection proof at the endpoint that requires it. Exercise removal of
 all projected fields together with their signature. The [phone enrollment
-fixture](../scripts/e2e-pwa-enrollment.mjs) strips the desktop profile and
+fixture](../scripts/e2e/pwa-enrollment.mjs) strips the desktop profile and
 checks rejection before restoring the authentic contact list.
 Also sample the list during a refresh. Keep the same view's verified rows
 visible but disabled until the current owner replaces them together.
@@ -2366,7 +2366,7 @@ verify that subsequent hover and keyboard navigation still disclose the hint.
 For native phone dialogs, a tap can leave focus on the document body.
 Focus the actual trigger without scrolling before opening the dialog. Test
 touch and keyboard separately, including browser Back, in the
-[phone enrollment scenario](../scripts/e2e-pwa-enrollment.mjs).
+[phone enrollment scenario](../scripts/e2e/pwa-enrollment.mjs).
 
 **macOS overlay controls.** Keep interactive targets clear of both the native
 window buttons and the top resize border. The [titlebar regression](../frontend/e2e/macos-titlebar.spec.ts)
@@ -2522,7 +2522,7 @@ message because optional roster, preview or notification work failed.
 For browser device enrollment, read the committed identity back through the
 same path used after restart before enabling pairing. A readable public key
 alone cannot establish that its signing and exchange keys survived storage.
-The [enrollment regression](../scripts/e2e-pwa-enrollment.mjs) reloads a device
+The [enrollment regression](../scripts/e2e/pwa-enrollment.mjs) reloads a device
 with a missing private key and verifies that pairing stays unavailable.
 Claim local submission ownership synchronously before starting asynchronous
 work. A React state update can render the busy indicator after a second input
@@ -2693,7 +2693,7 @@ relaunch and a competing edit. Treat a paused submission separately from
 inbox eligibility. Test a new inbound message before tapping Retry and
 check the original outbox ID and recipient count. For reload tests, wait for the exact committed value
 or anchor and offset. A prior record may already exist. Check the restored
-UI and a second writer in `scripts/e2e-pwa-enrollment.mjs`. When a preview
+UI and a second writer in `scripts/e2e/pwa-enrollment.mjs`. When a preview
 changes under an active search, verify both row visibility and the empty
 state after an external create, edit and deletion. Reconstruct
 retry eligibility from the durable queue including any explicit pause.
@@ -2709,7 +2709,7 @@ release. The site builder records each asset digest before publication.
 The service worker validates the complete candidate cache before activation
 and preserves the active cache on failure. Exercise a stale asset served
 with HTTP 200 and recovery on the next load in
-`scripts/e2e-pwa-enrollment.mjs`. Never clear device keys to repair the shell.
+`scripts/e2e/pwa-enrollment.mjs`. Never clear device keys to repair the shell.
 Keep the recovery entry and its dependencies outside the failing cache.
 Test a damaged boot module while the worker is still active, a cache miss
 during rollout and an offline return with the original draft and identity.
@@ -2765,7 +2765,7 @@ When delivery ownership changes, exercise the old pending queue through
 acceptance, restart and the next send on the original transport. A successful
 handoff does not publish an event to the original author's log. Verify that
 the next event has resolvable parents and that the recipient sees each message
-once. The HTTP-only upgrade case in `scripts/e2e-pwa-enrollment.mjs` covers
+once. The HTTP-only upgrade case in `scripts/e2e/pwa-enrollment.mjs` covers
 this boundary with the native office enabled.
 
 When a fixture forwards a buffered HTTP body with fetch, let the outgoing
@@ -3112,7 +3112,7 @@ exercise this boundary.
 **Evidence:** fail before and after the commit point, interleave a second writer,
 retry with the same identity, and restart using retained data. Verify acknowledged
 state survives, stale cleanup cannot delete a newer write, and partial outcomes
-are reported honestly. See [development conventions](../specifications/development_conventions.md)
+are reported honestly. See [development conventions](development/conventions.md)
 and the feature-specific owners in [module ownership](architecture/module-boundaries.md).
 
 For policies that depend on whether something has **ever** happened, current
@@ -3197,7 +3197,7 @@ When reusing a paginated observation, require one valid domain revision
 from the first through the terminal page. A resumed suffix alone cannot
 establish coverage. Test mixed revisions, incomplete markers, failed pages
 and consent changes as in the
-[linked receipt tests](../frontend/src/lib/linkedReadReceipts.test.ts).
+[linked receipt tests](../frontend/src/lib/linkedDevices/readReceipts.test.ts).
 
 Validate at the owning trust boundary before allocation and side effects, using
 existing frame, file, count, depth and byte limits. Preserve exact account/device
@@ -3225,7 +3225,7 @@ When distributing temporary media keys, check which recorded envelopes
 become readable if a long-term device key leaks later. Expiry limits delivery
 and cannot erase a retained ciphertext. The shared-route audio owner wraps
 keys before signaling. Exercise wrong-recipient, changed-scope and retirement
-cases in `groupVoiceDistribution.test.ts` and `groupVoiceFanout.test.ts`.
+cases in [distribution](../frontend/src/store/groupVoice/distribution.test.ts) and [fanout](../frontend/src/store/groupVoice/fanout.test.ts).
 
 Presentation classifiers shared with history/IPC consumers must tolerate absent
 legacy fields before calling string methods. A frontend static type does not
@@ -3919,7 +3919,7 @@ send timeout or qualify production behavior under network pressure.
 
 Keep visible startup controls disabled until their handlers are installed.
 Hold a real startup dependency and check both sides of readiness. The
-[phone enrollment fixture](../scripts/e2e-pwa-enrollment.mjs) pauses device key
+[phone enrollment fixture](../scripts/e2e/pwa-enrollment.mjs) pauses device key
 creation, checks the disabled settings button, then opens the dialog with one
 click after releasing the key operation.
 
@@ -3958,13 +3958,13 @@ across reads, staging and a return to the original conversation.
 
 Test connectivity recovery with the observer absent during the transition
 and with the first request after reconnection failing. Browser online state
-alone cannot prove endpoint readiness. In the [phone enrollment fixture](../scripts/e2e-pwa-enrollment.mjs),
+alone cannot prove endpoint readiness. In the [phone enrollment fixture](../scripts/e2e/pwa-enrollment.mjs),
 assert the original queue drains, the draft survives and the recipient sees
 one message without manual intervention.
 
 When injecting a fault into a reply, first observe the matching message at
 the serving endpoint. Sender acceptance can precede delivery. The
-[phone recovery fixture](../scripts/e2e-pwa-enrollment.mjs) waits for the
+[phone recovery fixture](../scripts/e2e/pwa-enrollment.mjs) waits for the
 gateway's incoming message before corrupting a pull. Keep the browser's
 recovery deadline and duplicate check independent of that prerequisite.
 
@@ -4145,7 +4145,7 @@ before treating an outer timeout as evidence that the inner operation hung.
 
 For a restart test that reopens persistent state, keep one executable for
 the lifetime of that profile. A concurrent Cargo build can replace a shared
-debug path with a different KDF profile. The [PWA enrollment fixture](../scripts/e2e-pwa-enrollment.mjs)
+debug path with a different KDF profile. The [PWA enrollment fixture](../scripts/e2e/pwa-enrollment.mjs)
 copies the gateway into its private directory before pairing. Only an explicit
 upgrade test should switch binaries during recovery.
 
@@ -4893,7 +4893,7 @@ A fixture with a live authoritative identity observer must not simulate account
 replacement by changing only a derived UI store. A later valid backend observation
 can restore that store. Keep the [startup browser proof](../frontend/e2e/theme-picker.spec.ts)
 focused on startup and real logout/relogin; the [scoped pack](../frontend/src/store/packs.test.ts)
-and [linked appearance](../frontend/src/lib/linkedAppearance.test.ts) controls own
+and [linked appearance](../frontend/src/lib/linkedDevices/appearance.test.ts) controls own
 replacement and stale callbacks. A browser test of an actual account transition
 must change its authoritative identity boundary consistently.
 
@@ -5004,7 +5004,7 @@ not merely the absence of an explicit authentication call.
 
 Validate documented bootstrap commands from a clean source checkout, without
 ignored build assets or ambient global tools. Dependency setup must not compile
-a consumer before its generated inputs exist. The [source build owner](../specifications/deployment_guide.md#gui-version-deployment)
+a consumer before its generated inputs exist. The [source build owner](operations/deployment-guide.md#gui-version-deployment)
 and `standards-wiring.test.mjs` cover dependency preparation and local CLI dispatch;
 real development launch and package generation remain separate acceptance evidence.
 
@@ -5022,11 +5022,11 @@ shortcuts or duplicate legacy identities. Structural signature validity also
 does not establish entitlement authorization at process launch. A feature whose
 availability depends on bundled native resources must be exercised through the
 standard packaging entry point. A separately assembled fixture can pass while
-ordinary downloads omit the feature. The [macOS icon owner](features/CUSTOMIZATION_PACKS.md#built-in-defaults-on-macos)
+ordinary downloads omit the feature. The [macOS icon owner](features/customization-packs.md#built-in-defaults-on-macos)
 requires the common Tauri hook, complete launcher/plug-in resources and matching
 native/updater kit identity; `macos-icon-package.test.mjs` and the release asset
 fixtures reject signed hosts that omit the kit. The
-[macOS installation owner](../specifications/deployment_guide.md#installing-and-verifying-the-macos-app) requires
+[macOS installation owner](operations/deployment-guide.md#installing-and-verifying-the-macos-app) requires
 recoverable replacement, actual installed launch and package comparison. Repair
 only qualified stale records while preserving unrelated launcher data and layout;
 keep real target-machine evidence separate from build or mocked IPC results.
@@ -5078,7 +5078,11 @@ threshold waiver. The [CI maintenance owner](ci-maintenance.md#synchronizing-an-
 For result reuse, trace the tools called by every retained diagnostic and
 collector on both the fresh and reused paths. Compare coverage inputs per
 producer before comparing percentages. Exercise missing and malformed inputs
-and require fresh execution when evidence cannot be verified. The
+and require fresh execution when evidence cannot be verified. For paginated
+job history, exercise later pages and reject a truncated history even if each
+required job appears once. A later page can change which attempt is authoritative.
+The [archive tests](../scripts/diagnostics/windows-coverage.test.mjs) cover
+this check for Linux and macOS. The
 [workflow checks](../scripts/diagnostics/ci-latency.test.mjs) and
 [coverage transfer tests](../scripts/diagnostics/verified-desktop-ui.test.mjs)
 cover these dependencies.
