@@ -305,7 +305,7 @@ paused messages. Pause while sending, offline, hidden, in settings or
 outside the conversation. Recheck visibility, connectivity, conversation and
 route ownership after saving a fallback route and before reading it. No worker
 polls in the background. Verify foreground receipt without a refresh in
-`scripts/e2e-pwa-enrollment.mjs`.
+`scripts/e2e/pwa-enrollment.mjs`.
 
 Reopening the last successful conversation on the same route within five
 seconds preserves the next read deadline. A route change, manual refresh,

@@ -119,7 +119,7 @@ The drawing shows ownership and dependencies, not a requirement that every messa
 
 ### Glossary
 
-The [canonical domain glossary](../GLOSSARY.md) defines identity, conversations,
+The [canonical domain glossary](glossary.md) defines identity, conversations,
 network availability, acceptance and delivery. Use its terms here rather than
 maintaining a second set of definitions. [DDD conventions](architecture/domain-design.md)
 explain overloaded code identifiers and translation rules.
@@ -460,14 +460,17 @@ their exact retry deadline, even without a remote continuation. Control, Directo
 and Optional pages retry once after 250 ms when a local reservation prevents any
 exchange. This covers the entire Optional sweep because a deferred Draft page
 also delays later channel custody observations. The existing scheduler retains
-the cursor and digest. Further consecutive admission failures use the ordinary
-five-second delay. Repeated wakes
-cannot bypass that deadline; releasing capacity resumes the saved page without
-requiring another discovery or user action.
-During an Optional sweep, a transport close before a v2 control or v3 custody
-reply retains the page for one retry after 250 ms. A second close uses the
-existing domain cooldown. A successful exchange restores the retry allowance.
-The existing lane owns the deadline and no additional worker or timer runs.
+the cursor and digest. Group inventory gets one further local admission turn
+after 500 ms. Subsequent admission failures use the ordinary five-second delay.
+Repeated wakes cannot bypass that deadline. Releasing capacity resumes the saved
+page without requiring another discovery or user action.
+
+If the transport closes before the first reply on a Directory v4 inventory
+page or an Optional v2 control or v3 custody page, the worker preserves the
+same page and digest for one retry after 250 ms. The first close still counts
+toward exchange backoff. A second close uses the existing domain cooldown.
+A successful exchange restores the retry allowance. The lane retains its
+existing worker and deadline timer.
 The full identity, effective route set and network/privacy generation qualify
 each hint. Changed routes or a new network bypass old pacing; local capacity
 pressure is not negative peer evidence. Deferred prefixes cannot hide later peers,
@@ -934,7 +937,7 @@ Alternatively, `--relay-network` plus `--relay-membership` enables automatic dis
 
 The versioned public manifest provides enrollment, listing and whole-identity revocation, with serialized edits. Changes take effect after restarting each affected relay. Identity rotation requires verified replacement enrollment and removal of the old identity. Revocation cannot erase copies a previously trusted operator already obtained.
 
-See [federation operations](network/post-office-federation.md), [deployment](../specifications/deployment_guide.md), [macOS service](network/post-office-macos-service.md), [Windows service](network/post-office-windows-service.md) and [release artifacts](post-office-release.md). The root-owned macOS boot service requires administrator authorization; configuring a user login item is a different startup guarantee.
+See [federation operations](network/post-office-federation.md), [deployment](operations/deployment-guide.md), [macOS service](operations/post-office-macos-service.md), [Windows service](operations/post-office-windows-service.md) and [release artifacts](post-office-release.md). The root-owned macOS boot service requires administrator authorization; configuring a user login item is a different startup guarantee.
 
 ### Tailscale link shapes and application participation
 
@@ -1818,7 +1821,7 @@ requiring an upgrade, even while the older supported domains continue.
 
 ### Device-local reception source
 
-[Reception source](../GLOSSARY.md#acceptance-and-delivery) names the authenticated
+[Reception source](glossary.md#acceptance-and-delivery) names the authenticated
 application peer at the first retained ingress, independently of live versus
 catch-up timing. The message footer distinguishes the sender account, another
 member, a post office and a linked device. A routed connection pinned to a member
@@ -2425,12 +2428,19 @@ Authenticated sibling Wake hints carry invalidation metadata only. Their bounded
 existing worker remains active when optional history, attachment, appearance and
 contact synchronization are disabled, so mandatory account control requests and
 results can progress promptly. Every subsequent content exchange independently
-enforces its category permissions. Before the first V2 Wake write, a full
-per-device socket budget permits one wait of up to two seconds inside the
-existing five-second exchange. The failed dial releases its permits first.
-On a matching release or idle return, recheck the certified sibling and repeat
-normal checkout and authenticated admission for the same revision. This adds
-no retry after transmission. A remaining local TCP or authentication rejection
+enforces its category permissions. The publisher admits the initial snapshot
+of eligible siblings on its first poll, sharing the same two senders with
+later publications. The first periodic repair is due five minutes after
+startup. Admission does not imply a connection or an acknowledgement.
+The V2 Wake negotiation has one peer socket wait of up to two seconds
+within its five-second deadline. A failed dial releases its permits first.
+Only local peer saturation before a write qualifies. If an authenticated
+peer closes a fresh session probe before acknowledgement, the permitted
+one-shot Wake dial can use the same wait if it remains available. A stale
+stream replacement grants no wait. On release or idle return, recheck
+certification and repeat normal admission for the same revision. The
+one-shot dial still requires a fresh authenticated socket. Waiting never
+authorizes another frame. A remaining local TCP or authentication rejection
 leaves the Wake revision unacknowledged for sparse reconciliation while the peer
 remains eligible. A newer durable local publication may bypass
 only that local-admission cooldown through the existing notification/debounce;
@@ -2551,6 +2561,16 @@ original resume page and an active locally selected executor remain protected.
 The replacement page is followed by the owed interrupted page before more sender
 hints; a hint storm cannot repeatedly cancel either turn. Completed initial
 credits do not protect every later page of an unfinished pair.
+If an authenticated Wake from B interrupts A, consuming the hint at dispatch
+does not spend B's replacement turn. The Control owner retains one entry per
+replacement sender, keyed by full device identity. When local admission
+defers B, only A's saved resume waits for B's first 250 ms retry. Both use
+the existing cursor deadline. Explicit local selection still wins and other
+ready peers can run. Repeated contention keeps B protected when eligible
+without extending A's wait into the five-second backoff. An admitted attempt,
+including remote failure, consumes that protection. Losing either identity
+or changing policy clears the entry. No socket or worker waits on the entry.
+
 For an unpaired interrupted read, local admission deferral preserves its
 resume priority until the next eligible attempt. Local pressure before
 exchange also preserves the negotiated Control version, the exact role or
@@ -2573,6 +2593,12 @@ parent scheduler or delay otherwise ready document workers. On completion, the
 parent still checks the captured policy revision and certified sibling before
 scheduling selected files; cancellation retains the blocking worker's admission
 until it exits.
+
+For a V2 Appearance read with History, Attachments and Contacts off, the
+first dial may use the same bounded peer socket wait before writing. It
+stays inside the five-second negotiation. A stale stream replacement and
+a legacy history dial cannot wait for a slot. The existing preference
+cursor still owns the single 500 ms retry after local admission failure.
 
 Local history admission backpressure retains the peer, history/favorites cursors
 and pending refresh through the existing five-second backoff. The queued retry

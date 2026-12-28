@@ -237,7 +237,6 @@ if command_exists cargo-deny; then
         exit 1
     fi
     cd ..
-    python3 scripts/ci/check-zbus-backport.py
 else
     print_status "warning" "cargo-deny not installed — skipping; CI will still check."
 fi
@@ -257,7 +256,7 @@ fi
 # Secret scan (gitleaks) — mirrors CI. Warn-skip if not installed.
 print_status "success" "Scanning for secrets (gitleaks)..."
 if command_exists gitleaks; then
-    if ! bash scripts/ci-gitleaks.sh --local >/dev/null 2>&1; then
+    if ! bash scripts/ci/gitleaks.sh --local >/dev/null 2>&1; then
         print_status "error" "Secret scan failed. Inspect redacted findings and revoke confirmed credentials."
         exit 1
     fi
@@ -268,7 +267,7 @@ fi
 # Shellcheck scripts — mirrors CI.
 print_status "success" "Linting shell scripts (shellcheck)..."
 if command_exists shellcheck; then
-    if ! shellcheck --severity=warning scripts/*.sh scripts/release/*.sh .claude/hooks/*.sh hooks/* 2>/dev/null; then
+    if ! bash scripts/ci/shellcheck.sh 2>/dev/null; then
         print_status "error" "shellcheck found warnings."
         exit 1
     fi

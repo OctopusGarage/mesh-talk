@@ -17,7 +17,7 @@ import {
   ScreenshotEditor,
   VoiceCaptureDialog,
 } from "./chatViews";
-import { useStickerActions } from "./useStickerActions";
+import { useStickerActions } from "./stickers/useStickerActions";
 import type { AttachmentTransferMode } from "@/lib/types";
 import { decodeCodeBlock, encodeCodeBlock } from "@/lib/codeBlock";
 import {
@@ -79,7 +79,7 @@ import {
   removeHandedOffFiles,
 } from "./attachments/attachmentBatch";
 const StickerPicker = deferredView(
-  async () => (await import("./StickerPicker")).StickerPicker,
+  async () => (await import("./stickers/StickerPicker")).StickerPicker,
 );
 
 // Each entry point needs its own trigger for positioning and Escape focus.

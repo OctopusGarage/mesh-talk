@@ -43,4 +43,4 @@ identifies the account; it does not prove your real-world identity. See
 
 ## Further reference
 
-[Customization packs and avatar libraries](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/features/CUSTOMIZATION_PACKS.md)
+[Customization packs and avatar libraries](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/features/customization-packs.md)

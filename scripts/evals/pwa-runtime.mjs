@@ -133,7 +133,7 @@ export async function checkRuntime(id, layer, assertion) {
 // Keep the first fixture frame only. Playwright messages, user data and full
 // paths can occur anywhere in a stack or an assertion error.
 export const fixtureFrame =
-  /^scripts\/(?:e2e-pwa-enrollment|validation\/pwa-[a-z-]+)\.mjs:\d+:\d+$/;
+  /^scripts\/(?:e2e\/pwa-enrollment|validation\/pwa-[a-z-]+)\.mjs:\d+:\d+$/;
 
 export function recordFailure(error, phase) {
   if (!run) return;

@@ -2,7 +2,13 @@ name: Windows workspace archive
 
 on:
   workflow_call:
+    secrets:
+      CODECOV_TOKEN:
+        required: false
     inputs:
+      max_parallel:
+        type: number
+        default: 8
       full:
         type: string
         default: 'true'
@@ -147,7 +153,7 @@ jobs:
     strategy:
       fail-fast: false
       # Preserve all eight check names without reserving eight runners for receipts.
-      max-parallel: ${{ inputs.verified_source != '' && 4 || 8 }}
+      max-parallel: ${{ inputs.verified_source != '' && 4 || inputs.max_parallel }}
       matrix:
         # Offer longer serial shards first when shared runner capacity is tight.
         shard: [3, 8, 5, 1, 4, 6, 2, 7]

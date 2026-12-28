@@ -46,6 +46,19 @@ export function parseRawDiff(raw) {
   }
   return records;
 }
+// Policy and operational inputs keep full verification after guide moves.
+const fullVerificationGuides = new Set([
+  "docs/ci-maintenance.md",
+  "docs/quality-gates.md",
+  "docs/testing-feedback-loop.md",
+  "docs/ai-coding-reliability.md",
+  "docs/implementation-status.md",
+  "docs/development/documentation-guidelines.md",
+  "docs/development/conventions.md",
+  "docs/development/completion-criteria.md",
+  "docs/development/testing-guidelines.md",
+]);
+
 export function isProseChange(record, { nestedReadmes = false } = {}) {
   const file = record.path;
   return (
@@ -60,9 +73,7 @@ export function isProseChange(record, { nestedReadmes = false } = {}) {
     (file === "README.md" ||
       (nestedReadmes && /^(?:[\w-]+\/)+README\.md$/u.test(file)) || /^docs\/.+\.md$/u.test(file)) &&
     !/^docs\/(?:help|evals)(?:\/|$)/u.test(file) &&
-    !/^docs\/(?:ci-maintenance|quality-gates|testing-feedback-loop|ai-coding-reliability|DOCUMENTATION_GUIDELINES)\.md$/u.test(
-      file,
-    )
+    !fullVerificationGuides.has(file)
   );
 }
 // Dependency scope is an acceptance profile, never an actor-only exemption.
@@ -166,6 +177,19 @@ export async function developmentPush(before, after, root = process.cwd()) {
   }
 }
 
+// Use the exact NUL-delimited inventory already verified by the selector.
+// Failure, an empty delta, external changes and queue candidates retain both lanes.
+export function macosWork(files, sameRepository) {
+  if (!sameRepository || !files.length || files.some(file => /[\x00-\x1f\x7f\uFFFD]/u.test(file)))
+    return { native: true, remaining: true };
+  const remaining = files.some(file =>
+    /^(?:crates\/|Cargo\.(?:toml|lock)$|\.cargo\/|\.github\/(?:workflows\/ci\.yml|actions\/ci-scope\/action\.yml)$)/u.test(file) ||
+    /^scripts\/(?:ci\/(?:docs-scope|pr-capacity|windows-coverage|macos-remaining-cli\.test)|diagnostics\/(?:windows-coverage|ci-latency|main-first-failure|pr-first-failure|verified-main-results)\.test)\.mjs$/u.test(file));
+  const native = remaining || files.some(file =>
+    /^(?:src-tauri\/|scripts\/ci\/|\.github\/workflows\/(?:windows-workspace|e2e-ui)\.yml$)/u.test(file));
+  return { native, remaining };
+}
+
 export async function resolveScope({
   root = process.cwd(),
   env = process.env,
@@ -189,6 +213,20 @@ export async function resolveScope({
     reason: "event requires full verification",
     full: true,
   };
+  if (env.GITHUB_EVENT_NAME === "merge_group") {
+    event ??= JSON.parse(await readFile(env.GITHUB_EVENT_PATH, "utf8"));
+    const group = event?.merge_group;
+    if (!sha(group?.head_sha) || !sha(group?.base_sha) ||
+        group.head_sha === group.base_sha || group.head_sha !== env.GITHUB_SHA ||
+        !env.GITHUB_REPOSITORY || event.repository?.full_name !== env.GITHUB_REPOSITORY ||
+        !/^refs\/heads\/.+/u.test(group.base_ref ?? "") ||
+        !group.head_ref || group.head_ref === group.base_ref || group.head_ref !== env.GITHUB_REF ||
+        (await run(["rev-parse", "--verify", "HEAD"])).trim() !== group.head_sha)
+      throw Error("Merge group does not match the checked-out queue candidate");
+    decision.source = group.head_sha;
+    decision.base = group.base_sha;
+    decision.reason = "merge queue requires complete verification";
+  }
   if (env.GITHUB_EVENT_NAME === "pull_request") {
     if (!event) {
       if (!env.GITHUB_EVENT_PATH) throw Error("Missing PR event payload");
@@ -249,11 +287,13 @@ export async function resolveScope({
       files: records.map((item) => item.path),
       reason: "non-prose or empty delta requires full verification",
     };
+    decision.macos = macosWork(decision.files, sameRepository);
+    decision.preview = pr.base.ref === "main" && pr.draft === true;
     // Validate the complete inventory, including contracts not matched by this delta.
     const contracts = await loadContracts(root);
     const plan = buildAffectedPlan([], { contracts });
     if (
-      sameRepository &&
+      (sameRepository || decision.preview) &&
       pr.base.ref === "main" &&
       records.length &&
       records.every((record) => isProseChange(record, { nestedReadmes: true }))
@@ -280,10 +320,15 @@ export async function resolveScope({
         affected.escalation.length ||
         plan.blockers.length ||
         decision.files.some((file) => authority.has(file));
-      decision.full = !!selected;
-      decision.reason = selected
-        ? "validation owner or authority requires full verification"
-        : "unowned prose-only PR delta; product tests not executed";
+      // A fork may save a draft-only unit run. Its protected scope stays full
+      // even for documentation, including Health and coverage on promotion.
+      if (decision.preview && !selected) decision.draftProse = true;
+      if (sameRepository) {
+        decision.full = !!selected;
+        decision.reason = selected
+          ? "validation owner or authority requires full verification"
+          : "unowned prose-only PR delta; product tests not executed";
+      }
     }
     if (
       sameRepository &&
@@ -383,20 +428,34 @@ async function main() {
       args[i + 1];
   }
   const decision = await resolveScope(options);
+  // Scope classification must still detect e.g. a whitespace-only lock drift.
+  // Reject the actual merge before emitting any admission outputs to consumers.
+  if (process.env.GITHUB_EVENT_NAME === "pull_request" && options.expectedFull === "auto") {
+    try {
+      await git(process.cwd(), ["diff", "--check", "--no-ext-diff", "--no-textconv",
+        decision.base, decision.source, "--"], Date.now() + 30000);
+    } catch {
+      throw Error("PR whitespace or conflict marker check failed. Run git diff --check against the base.");
+    }
+  }
   if (process.env.GITHUB_STEP_SUMMARY)
     await appendFile(
       process.env.GITHUB_STEP_SUMMARY,
-      decision.full
+      decision.preview
+        ? "Draft feedback only. Mark ready for review to run protected checks on the current merge.\n"
+        : decision.full
         ? "CI scope: full verification required.\n"
         : decision.profile !== "docs"
           ? `CI scope: ${decision.profile} scoped acceptance. Full product/native matrices not executed; selected checks remain required.\n`
           : "CI scope: documentation only. N/A: product tests not executed. Structural policy checks remain required.\n",
     );
-  if (process.env.GITHUB_OUTPUT)
-    await appendFile(
-      process.env.GITHUB_OUTPUT,
-      `full=${decision.full}\nprofile=${decision.profile}\n`,
-    );
+  if (process.env.GITHUB_OUTPUT) {
+    const macos = decision.macos && options.expectedFull === "auto"
+      ? `macos_required=${decision.macos.native}\nmacos_remaining_required=${decision.macos.remaining}\n`
+      : "";
+    const draft = decision.draftProse && options.expectedFull === "auto" ? "draft_prose=true\n" : "";
+    await appendFile(process.env.GITHUB_OUTPUT, draft + `full=${decision.full}\nprofile=${decision.profile}\n${macos}`);
+  }
   process.stdout.write(`${JSON.stringify(decision)}\n`);
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)

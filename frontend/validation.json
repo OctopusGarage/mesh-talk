@@ -100,7 +100,7 @@
         "invariants": [
           {
             "name": "Only the local host offers screen or input recovery after a failed visit. Permission changes never retry a visit or approve control.",
-            "reference": "specifications/platform_permissions.md#device-permissions"
+            "reference": "docs/operations/platform-permissions.md#device-permissions"
           },
           {
             "name": "Saved access is explicitly authorized. Restart restores policy only. A new visit must validate membership and the selected display. Revocation discards pending frames.",
@@ -840,12 +840,12 @@
         "frontend/src/features/chat/notes/",
         "frontend/e2e/private-notes.spec.ts",
         "frontend/src/lib/api/accountDocuments.ts",
-        "frontend/src/lib/linkedAvatarOverrides.ts",
-        "frontend/src/lib/linkedAvatarOverrides.test.ts",
-        "frontend/src/lib/linkedReadReceipts.ts",
-        "frontend/src/lib/linkedReadReceipts.test.ts",
-        "frontend/src/lib/linkedCustomizationPacks.ts",
-        "frontend/src/lib/linkedCustomizationPacks.test.ts",
+        "frontend/src/lib/linkedDevices/avatarOverrides.ts",
+        "frontend/src/lib/linkedDevices/avatarOverrides.test.ts",
+        "frontend/src/lib/linkedDevices/readReceipts.ts",
+        "frontend/src/lib/linkedDevices/readReceipts.test.ts",
+        "frontend/src/lib/linkedDevices/customizationPacks.ts",
+        "frontend/src/lib/linkedDevices/customizationPacks.test.ts",
         "frontend/src/lib/packArchive.ts",
         "frontend/src/lib/packArchive.test.ts",
         "frontend/src/store/nativePackStorage.ts",
@@ -860,13 +860,13 @@
         "frontend/src/store/packs.ts",
         "frontend/e2e/customization-pending-storage.spec.ts",
         "frontend/e2e/pack-storage.spec.ts",
-        "docs/features/CUSTOMIZATION_PACKS.md"
+        "docs/features/customization-packs.md"
       ],
       "frontend": [
         "src/features/chat/notes/notebook.test.ts",
-        "src/lib/linkedAvatarOverrides.test.ts",
-        "src/lib/linkedReadReceipts.test.ts",
-        "src/lib/linkedCustomizationPacks.test.ts",
+        "src/lib/linkedDevices/avatarOverrides.test.ts",
+        "src/lib/linkedDevices/readReceipts.test.ts",
+        "src/lib/linkedDevices/customizationPacks.test.ts",
         "src/lib/packArchive.test.ts",
         "src/store/nativePackStorage.test.ts",
         "src/store/packs.test.ts",
@@ -896,11 +896,11 @@
           },
           {
             "name": "Catalog and payload updates commit atomically; quiet catalog and unchanged linked-version reads do not hydrate archives, and pending publication streams one payload without losing failure fairness or exact-sequence acknowledgment.",
-            "reference": "docs/features/CUSTOMIZATION_PACKS.md#runtime-loading"
+            "reference": "docs/features/customization-packs.md#runtime-loading"
           },
           {
             "name": "Only the active account and public pack database retain connections; owner/session replacement, versionchange and closure retire them while admitted operations retain their own leases. Fresh equal-version compact reads skip read-write admission, atomic edits recheck scope/version, and only committed local edits trigger publication rather than selection or remote projection.",
-            "reference": "docs/features/CUSTOMIZATION_PACKS.md#runtime-loading"
+            "reference": "docs/features/customization-packs.md#runtime-loading"
           }
         ]
       },
@@ -914,13 +914,13 @@
       "paths": [
         "frontend/src/store/packs.ts",
         "frontend/src/store/packs.test.ts",
-        "frontend/src/lib/linkedAppearance.ts",
+        "frontend/src/lib/linkedDevices/appearance.ts",
         "frontend/src/lib/appearancePersistence.ts",
         "frontend/src/main.test.ts",
         "frontend/src/lib/appearancePersistence.test.ts",
-        "frontend/src/lib/linkedAppearance.test.ts",
-        "frontend/src/lib/linkedCustomizationPacks.ts",
-        "frontend/src/lib/linkedCustomizationPacks.test.ts",
+        "frontend/src/lib/linkedDevices/appearance.test.ts",
+        "frontend/src/lib/linkedDevices/customizationPacks.ts",
+        "frontend/src/lib/linkedDevices/customizationPacks.test.ts",
         "frontend/src/features/chat/ChatApp.tsx",
         "frontend/e2e/theme-picker.spec.ts",
         "frontend/e2e/helpers/packs.ts",
@@ -940,10 +940,10 @@
       ],
       "frontend": [
         "src/store/packs.test.ts",
-        "src/lib/linkedAppearance.test.ts",
+        "src/lib/linkedDevices/appearance.test.ts",
         "src/lib/appearancePersistence.test.ts",
         "src/main.test.ts",
-        "src/lib/linkedCustomizationPacks.test.ts",
+        "src/lib/linkedDevices/customizationPacks.test.ts",
         "src/lib/theme-linked.test.ts",
         "src/store/chat.test.ts",
         "src/lib/initialPresentation.test.ts",
@@ -953,11 +953,11 @@
       ],
       "capability": {
         "summary": "Restore selected private appearance from a verified account scope before unrelated gallery loading and retain it through transient runtime readiness changes.",
-        "guide": "docs/features/CUSTOMIZATION_PACKS.md#account-scoped-startup-appearance",
+        "guide": "docs/features/customization-packs.md#account-scoped-startup-appearance",
         "invariants": [
           {
             "name": "Native installation appearance contains explicit public choices. Account-local theme and language feedback follows the latest native edit independently of linked publication. Private selections and unacknowledged edits survive restart in the verified device profile when sync is disabled. Selected-theme hydration uses verified owner/account scope; logout, replacement and stale async cache reads cannot retain private wallpaper CSS. Startup observation never grants runtime readiness. The startup browser scenario retains held gallery, readiness and real logout/relogin evidence; it cannot model account replacement by mutating a derived chat field while the authoritative identity fixture remains unchanged. Existing scoped pack and linked appearance controls retain replacement and stale-read acceptance.",
-            "reference": "docs/features/CUSTOMIZATION_PACKS.md#account-scoped-startup-appearance"
+            "reference": "docs/features/customization-packs.md#account-scoped-startup-appearance"
           },
           {
             "name": "Authenticated appearance starts before lazy chat; initial native acknowledgement waits for the matching selected-theme preparation, decoded selected image and committed safe surface. Unrelated gallery enumeration cannot block a prepared theme; locked or retired account assets cannot paint.",
@@ -965,7 +965,7 @@
           },
           {
             "name": "The image-free catalog is distinct from prepared assets. Shared reads have finite admission, retiring queued observers start no work without surviving demand, and local appearance edits remain publishable while remote assets hydrate.",
-            "reference": "docs/features/CUSTOMIZATION_PACKS.md#runtime-loading"
+            "reference": "docs/features/customization-packs.md#runtime-loading"
           }
         ]
       },
@@ -1415,7 +1415,7 @@
           },
           {
             "name": "Presentation failure preserves backend acceptance",
-            "reference": "GLOSSARY.md#acceptance-and-delivery"
+            "reference": "docs/glossary.md#acceptance-and-delivery"
           },
           {
             "name": "Retired frontend owners cannot publish send completion",
@@ -1811,7 +1811,7 @@
         "invariants": [
           {
             "name": "Each submission has one retry owner; acceptance and recipient confirmation remain separate",
-            "reference": "GLOSSARY.md#acceptance-and-delivery"
+            "reference": "docs/glossary.md#acceptance-and-delivery"
           },
           {
             "name": "Late acceptance or failure never restores submitted text over the next draft",
@@ -1834,11 +1834,11 @@
         "invariants": [
           {
             "name": "Live DM and account history share a logical message identity",
-            "reference": "GLOSSARY.md#conversations-and-history"
+            "reference": "docs/glossary.md#conversations-and-history"
           },
           {
             "name": "Equal message text does not imply equal identity or read state",
-            "reference": "GLOSSARY.md#acceptance-and-delivery"
+            "reference": "docs/glossary.md#acceptance-and-delivery"
           }
         ]
       }
@@ -1931,12 +1931,12 @@
         "frontend/src/lib/readDeadline.ts",
         "frontend/src/lib/readDeadline.test.ts",
         "frontend/src/lib/syncInvalidation.ts",
-        "frontend/src/lib/linkedContacts.ts",
-        "frontend/src/lib/linkedContacts.test.ts",
-        "frontend/src/lib/linkedAppearance.ts",
-        "frontend/src/lib/linkedAppearance.test.ts",
-        "frontend/src/lib/linkedPreferencePublisher.ts",
-        "frontend/src/lib/linkedPreferencePublisher.test.ts",
+        "frontend/src/lib/linkedDevices/contacts.ts",
+        "frontend/src/lib/linkedDevices/contacts.test.ts",
+        "frontend/src/lib/linkedDevices/appearance.ts",
+        "frontend/src/lib/linkedDevices/appearance.test.ts",
+        "frontend/src/lib/linkedDevices/preferencePublisher.ts",
+        "frontend/src/lib/linkedDevices/preferencePublisher.test.ts",
         "frontend/src/lib/events.ts",
         "frontend/src/lib/events.test.ts",
         "frontend/src/lib/types.ts",
@@ -1967,20 +1967,20 @@
         "frontend/src/store/privacy.test.ts",
         "frontend/src/lib/recoveryRefresh.ts",
         "frontend/src/lib/recoveryRefresh.test.ts",
-        "frontend/src/lib/linkedCustomizationPacks.ts",
-        "frontend/src/lib/linkedCustomizationPacks.test.ts",
-        "frontend/src/lib/linkedAvatarOverrides.ts",
-        "frontend/src/lib/linkedAvatarOverrides.test.ts",
-        "frontend/src/lib/linkedReadReceipts.ts",
-        "frontend/src/lib/linkedReadReceipts.test.ts",
+        "frontend/src/lib/linkedDevices/customizationPacks.ts",
+        "frontend/src/lib/linkedDevices/customizationPacks.test.ts",
+        "frontend/src/lib/linkedDevices/avatarOverrides.ts",
+        "frontend/src/lib/linkedDevices/avatarOverrides.test.ts",
+        "frontend/src/lib/linkedDevices/readReceipts.ts",
+        "frontend/src/lib/linkedDevices/readReceipts.test.ts",
         "frontend/src/store/drafts.test.ts"
       ],
       "frontend": [
         "src/lib/readDeadline.test.ts",
         "src/lib/events.test.ts",
-        "src/lib/linkedContacts.test.ts",
-        "src/lib/linkedAppearance.test.ts",
-        "src/lib/linkedPreferencePublisher.test.ts",
+        "src/lib/linkedDevices/contacts.test.ts",
+        "src/lib/linkedDevices/appearance.test.ts",
+        "src/lib/linkedDevices/preferencePublisher.test.ts",
         "src/store/fileAvailability.test.ts",
         "src/store/presence.test.ts",
         "src/store/contactPolicy.test.ts",
@@ -1992,9 +1992,9 @@
         "src/features/chat/LinkDeviceDialog.test.ts",
         "src/store/privacy.test.ts",
         "src/lib/recoveryRefresh.test.ts",
-        "src/lib/linkedCustomizationPacks.test.ts",
-        "src/lib/linkedAvatarOverrides.test.ts",
-        "src/lib/linkedReadReceipts.test.ts",
+        "src/lib/linkedDevices/customizationPacks.test.ts",
+        "src/lib/linkedDevices/avatarOverrides.test.ts",
+        "src/lib/linkedDevices/readReceipts.test.ts",
         "src/store/drafts.test.ts"
       ],
       "consumers": [
@@ -2486,19 +2486,19 @@
       ],
       "capability": {
         "summary": "Present the public product tour and searchable versioned user guide with accessible progressive interactions.",
-        "guide": "docs/DOCUMENTATION_GUIDELINES.md#public-documentation-styling",
+        "guide": "docs/development/documentation-guidelines.md#public-documentation-styling",
         "invariants": [
           {
             "name": "The static site and current/versioned help share the public theme and self-hosted font; content, download destinations and guide navigation remain usable without JavaScript.",
-            "reference": "docs/DOCUMENTATION_GUIDELINES.md#public-documentation-styling"
+            "reference": "docs/development/documentation-guidelines.md#public-documentation-styling"
           },
           {
             "name": "Visible landing copy and generated discovery metadata identify decentralized, encrypted LAN messaging and say that cross-subnet communication requires reachable routes. The public overview explains offline delivery and group history recovery.",
-            "reference": "docs/DOCUMENTATION_GUIDELINES.md#public-documentation-styling"
+            "reference": "docs/development/documentation-guidelines.md#public-documentation-styling"
           },
           {
             "name": "Product previews and platform controls support keyboard selection, screenshot viewers restore focus, and motion respects reduced-motion preferences.",
-            "reference": "docs/DOCUMENTATION_GUIDELINES.md#public-documentation-styling"
+            "reference": "docs/development/documentation-guidelines.md#public-documentation-styling"
           },
           {
             "name": "Direct downloads use current published Stable metadata and exact desktop asset URLs; browser OS detection never silently substitutes an uncertain architecture. Download help matches the exact installer format and repeat URL without claiming transfer or verification completed. The public release history uses CHANGELOG.md.",
@@ -2506,19 +2506,19 @@
           },
           {
             "name": "User-selected platform/architecture control both the hero and closing downloads; session preferences, modal focus, gallery navigation, FAQ fragments and help search history remain coherent across supported browser engines.",
-            "reference": "docs/DOCUMENTATION_GUIDELINES.md#public-documentation-styling"
+            "reference": "docs/development/documentation-guidelines.md#public-documentation-styling"
           },
           {
             "name": "The public language owner ships complete same-key locale resources; URL choice overrides saved/browser preferences. Article English fallback is explicit, commands and resource destinations remain unchanged, and failed or stale loads cannot partially translate the current page. Settlement observes the latest owned language change without replaying it or treating completion as success.",
-            "reference": "docs/DOCUMENTATION_GUIDELINES.md#public-documentation-styling"
+            "reference": "docs/development/documentation-guidelines.md#public-documentation-styling"
           },
           {
             "name": "The core messaging preview precedes optional Marketplace examples; motion is bounded, interruptible and immediately cancelled by reduced-motion preference changes without delaying native interactions.",
-            "reference": "docs/DOCUMENTATION_GUIDELINES.md#public-documentation-styling"
+            "reference": "docs/development/documentation-guidelines.md#public-documentation-styling"
           },
           {
             "name": "Topology packets illustrate direct LAN and optional routed custody, never live delivery evidence. User pause, viewport exit, tab hiding and reduced-motion changes stop traffic work. Image selection commits only decoded current requests; FAQ transitions remain interruptible and preserve native semantics.",
-            "reference": "docs/DOCUMENTATION_GUIDELINES.md#public-documentation-styling"
+            "reference": "docs/development/documentation-guidelines.md#public-documentation-styling"
           },
           {
             "name": "The visible tour keeps controls and timestamps off the artwork in every playback state, loads one muted clip after selection settles, advances on completion and respects pause, dismissal, reduced motion and data saving. One timed English caption follows the active player between the overlay and the narrow story row without moving the frame. Switching clips preserves page position, chapter links preserve manual mode, narrow-screen window selection reuses the player and wraps active cues, scene jumps track the media clock, localized chapter labels stay intact with aligned highlights at enlarged text sizes, and only visibility-suspended autoplay resumes on return. Each route shows its own topology and packet path. The offline simulation distinguishes an encrypted copy from each recipient's transfer and resets in-flight visuals. Capture the sticker picker only after its pack images decode. Theme comparison remains operable by keyboard.",
@@ -2633,12 +2633,12 @@
       "paths": [
         "frontend/src/lib/stickerOrigin.ts",
         "frontend/src/lib/stickerOrigin.test.ts",
-        "frontend/src/features/chat/StickerPackDialog.tsx",
-        "frontend/src/features/chat/StickerPackDialog.test.ts",
-        "frontend/src/features/chat/StickerThumb.tsx",
-        "frontend/src/features/chat/StickerThumb.test.ts",
-        "frontend/src/features/chat/StickerPicker.tsx",
-        "frontend/src/features/chat/StickerPicker.test.ts",
+        "frontend/src/features/chat/stickers/StickerPackDialog.tsx",
+        "frontend/src/features/chat/stickers/StickerPackDialog.test.ts",
+        "frontend/src/features/chat/stickers/StickerThumb.tsx",
+        "frontend/src/features/chat/stickers/StickerThumb.test.ts",
+        "frontend/src/features/chat/stickers/StickerPicker.tsx",
+        "frontend/src/features/chat/stickers/StickerPicker.test.ts",
         "frontend/src/lib/stickerMedia.ts",
         "frontend/src/lib/stickerMedia.test.ts",
         "frontend/src/lib/directoryAttachment.ts",
@@ -2646,8 +2646,8 @@
         "frontend/src/features/chat/FilesTray.tsx",
         "frontend/src/features/chat/ConversationHistoryDialog.tsx",
         "frontend/src/features/chat/favorites/FavoriteAttachment.tsx",
-        "frontend/src/features/chat/MediaSticker.tsx",
-        "frontend/src/features/chat/MediaSticker.test.ts",
+        "frontend/src/features/chat/stickers/MediaSticker.tsx",
+        "frontend/src/features/chat/stickers/MediaSticker.test.ts",
         "frontend/src/features/chat/mediaFile.tsx",
         "frontend/src/features/chat/mediaFileRead.test.ts",
         "frontend/src/features/chat/MessageBubble.tsx",
@@ -2660,17 +2660,17 @@
         "frontend/src/lib/personalStickers.ts",
         "frontend/src/lib/personalStickers.test.ts",
         "frontend/src/lib/personalStickerSync.ts",
-        "frontend/src/features/chat/PersonalStickerActions.tsx",
-        "frontend/src/features/chat/PersonalStickerActions.test.ts",
-        "frontend/src/features/chat/PersonalStickerGrid.test.ts",
-        "frontend/src/features/chat/useStickerActions.ts",
-        "frontend/src/features/chat/PersonalStickerGrid.tsx",
-        "frontend/src/features/chat/StickerTagEditor.tsx",
-        "frontend/src/features/chat/useStickerDrag.ts",
+        "frontend/src/features/chat/stickers/PersonalStickerActions.tsx",
+        "frontend/src/features/chat/stickers/PersonalStickerActions.test.ts",
+        "frontend/src/features/chat/stickers/PersonalStickerGrid.test.ts",
+        "frontend/src/features/chat/stickers/useStickerActions.ts",
+        "frontend/src/features/chat/stickers/PersonalStickerGrid.tsx",
+        "frontend/src/features/chat/stickers/StickerTagEditor.tsx",
+        "frontend/src/features/chat/stickers/useStickerDrag.ts",
         "frontend/src/lib/installedStickerSources.ts",
         "frontend/src/lib/installedStickerSources.test.ts",
-        "frontend/src/lib/linkedCustomizationPacks.ts",
-        "frontend/src/lib/linkedCustomizationPacks.test.ts",
+        "frontend/src/lib/linkedDevices/customizationPacks.ts",
+        "frontend/src/lib/linkedDevices/customizationPacks.test.ts",
         "frontend/src/store/reception.ts",
         "frontend/src/store/reception.test.ts",
         "frontend/src/lib/unreadStorage.ts",
@@ -2698,22 +2698,22 @@
       ],
       "frontend": [
         "src/lib/stickerOrigin.test.ts",
-        "src/features/chat/StickerPackDialog.test.ts",
-        "src/features/chat/StickerThumb.test.ts",
-        "src/features/chat/StickerPicker.test.ts",
+        "src/features/chat/stickers/StickerPackDialog.test.ts",
+        "src/features/chat/stickers/StickerThumb.test.ts",
+        "src/features/chat/stickers/StickerPicker.test.ts",
         "src/lib/stickerMedia.test.ts",
         "src/lib/directoryAttachment.test.ts",
-        "src/features/chat/MediaSticker.test.ts",
+        "src/features/chat/stickers/MediaSticker.test.ts",
         "src/features/chat/mediaFileRead.test.ts",
         "src/features/chat/mediaFile.test.ts",
         "src/lib/stickerPacks.test.ts",
         "src/store/chat.test.ts",
         "src/store/outgoingIntent.test.ts",
         "src/lib/personalStickers.test.ts",
-        "src/features/chat/PersonalStickerActions.test.ts",
-        "src/features/chat/PersonalStickerGrid.test.ts",
+        "src/features/chat/stickers/PersonalStickerActions.test.ts",
+        "src/features/chat/stickers/PersonalStickerGrid.test.ts",
         "src/lib/installedStickerSources.test.ts",
-        "src/lib/linkedCustomizationPacks.test.ts",
+        "src/lib/linkedDevices/customizationPacks.test.ts",
         "src/store/reception.test.ts",
         "src/store/conversationHistory.test.ts",
         "src/lib/unreadStorage.test.ts",
@@ -2728,15 +2728,15 @@
       ],
       "capability": {
         "summary": "Send selected sticker artwork as bounded ordinary media while preserving legacy sticker identities and account-owned file retry.",
-        "guide": "docs/features/CUSTOMIZATION_PACKS.md#sticker-message-delivery",
+        "guide": "docs/features/customization-packs.md#sticker-message-delivery",
         "invariants": [
           {
             "name": "Saving an eligible image preserves its original media identity and checksum without installing a pack. Private tags, ranks and undo state never enter outgoing metadata. A stale offline edit cannot resurrect a linked removal.",
-            "reference": "docs/features/CUSTOMIZATION_PACKS.md#personal-stickers"
+            "reference": "docs/features/customization-packs.md#personal-stickers"
           },
           {
             "name": "A canonical bounded filename carries presentation identity; the authenticated manifest binds image bytes. Existing pending metadata owns serial installed-source preparation: no demand reads no artwork, filtered pages retain progress and cache eviction permits re-demand. Current owner/account and content fences remain authoritative.",
-            "reference": "docs/features/CUSTOMIZATION_PACKS.md#sticker-message-delivery"
+            "reference": "docs/features/customization-packs.md#sticker-message-delivery"
           },
           {
             "name": "Selected artwork is snapshotted before asynchronous staging; stale account work cannot dispatch, retained file intents retry the same bytes, and retention removes visible blob URLs.",
@@ -2748,7 +2748,7 @@
           },
           {
             "name": "Sent v2 semantic labels survive pack removal and retry; compact surfaces share one summary with localized legacy fallback and protected/recalled/expired content takes priority.",
-            "reference": "docs/features/CUSTOMIZATION_PACKS.md#sticker-message-delivery"
+            "reference": "docs/features/customization-packs.md#sticker-message-delivery"
           },
           {
             "name": "Ordinary static previews are bounded derived images with current consent, expiry and immutable-source rechecks; originals and protected reveals retain independent access paths.",
@@ -3053,7 +3053,7 @@
         "invariants": [
           {
             "name": "Accessibility and remote input share a searchable review step with independent probes. Only the native draggable row offers a drag handle. Review and skip move focus only, including notifications. Visible device controls share a current observation until the last control closes. Background grant events refresh visible views without capturing media or starting a call.",
-            "reference": "specifications/platform_permissions.md#device-permissions"
+            "reference": "docs/operations/platform-permissions.md#device-permissions"
           },
           {
             "name": "Native registration is transactional and scoped to the unlocked session; retired cleanup cannot release a newer registration.",
@@ -3149,23 +3149,23 @@
         "frontend/e2e/helpers/group-fanout-network.ts",
         "frontend/e2e/helpers/group-fanout-renderer.ts",
         "frontend/e2e/helpers/group-fanout-room.html",
-        "frontend/src/store/groupAudioCodec.test.ts",
-        "frontend/src/store/groupAudioCodec.ts",
-        "frontend/src/store/groupAudioCodecSamples.ts",
-        "frontend/src/store/groupAudioCodecWorklet.js",
-        "frontend/src/store/groupVoiceDistribution.test.ts",
-        "frontend/src/store/groupVoiceFanout.test.ts",
-        "frontend/src/store/groupVoiceTrackPacket.test.ts",
-        "frontend/src/store/groupVoiceDistribution.ts",
-        "frontend/src/store/groupVoiceFanout.ts",
-        "frontend/src/store/groupVoiceFanout.test.ts",
-        "frontend/src/store/groupVoiceTrackPacket.ts",
-        "frontend/src/store/groupVoice.ts",
-        "frontend/src/store/groupVoiceMediaRoute.ts",
-        "frontend/src/store/groupVoiceQuality.ts",
-        "frontend/src/store/groupVoicePacket.ts",
-        "frontend/src/store/groupVoice.test.ts",
-        "frontend/src/store/groupVoice.lifecycle.test.ts",
+        "frontend/src/store/groupVoice/audioCodec.test.ts",
+        "frontend/src/store/groupVoice/audioCodec.ts",
+        "frontend/src/store/groupVoice/audioCodecSamples.ts",
+        "frontend/src/store/groupVoice/groupAudioCodecWorklet.js",
+        "frontend/src/store/groupVoice/distribution.test.ts",
+        "frontend/src/store/groupVoice/fanout.test.ts",
+        "frontend/src/store/groupVoice/trackPacket.test.ts",
+        "frontend/src/store/groupVoice/distribution.ts",
+        "frontend/src/store/groupVoice/fanout.ts",
+        "frontend/src/store/groupVoice/trackPacket.ts",
+        "frontend/src/store/groupVoice/index.ts",
+        "frontend/src/store/groupVoice/mediaRoute.ts",
+        "frontend/src/store/groupVoice/quality.ts",
+        "frontend/src/store/groupVoice/quality.test.ts",
+        "frontend/src/store/groupVoice/packet.ts",
+        "frontend/src/store/groupVoice/groupVoice.test.ts",
+        "frontend/src/store/groupVoice/groupVoice.lifecycle.test.ts",
         "frontend/src/features/chat/GroupVoiceControls.tsx",
         "frontend/src/features/chat/GroupVoiceControls.test.ts",
         "frontend/src/store/directCallHistory.ts",
@@ -3198,12 +3198,13 @@
       "frontend": [
         "src/lib/ringtones.test.ts",
         "src/features/chat/settings/NotificationSettings.test.ts",
-        "src/store/groupAudioCodec.test.ts",
-        "src/store/groupVoiceDistribution.test.ts",
-        "src/store/groupVoiceFanout.test.ts",
-        "src/store/groupVoiceTrackPacket.test.ts",
-        "src/store/groupVoice.test.ts",
-        "src/store/groupVoice.lifecycle.test.ts",
+        "src/store/groupVoice/audioCodec.test.ts",
+        "src/store/groupVoice/distribution.test.ts",
+        "src/store/groupVoice/fanout.test.ts",
+        "src/store/groupVoice/quality.test.ts",
+        "src/store/groupVoice/trackPacket.test.ts",
+        "src/store/groupVoice/groupVoice.test.ts",
+        "src/store/groupVoice/groupVoice.lifecycle.test.ts",
         "src/features/chat/GroupVoiceControls.test.ts",
         "src/store/calls.test.ts",
         "src/features/chat/CallWhiteboard.test.ts",
@@ -3221,7 +3222,7 @@
         "invariants": [
           {
             "name": "A video call using audio fallback offers camera recovery only on confirmed denial. Granting access never starts a camera track.",
-            "reference": "specifications/platform_permissions.md#device-permissions"
+            "reference": "docs/operations/platform-permissions.md#device-permissions"
           },
           {
             "name": "Member audio forwarding requires local consent. Automatic offers withdraw on resource pressure. Only recent native sends to another listener light the activity indicator.",
@@ -3324,7 +3325,7 @@
           },
           {
             "name": "Publication cards and private dismissal never fabricate message unread counts, recipient delivery or public read receipts.",
-            "reference": "GLOSSARY.md"
+            "reference": "docs/glossary.md"
           }
         ]
       },
@@ -3421,7 +3422,7 @@
             "reference": "docs/architecture/module-boundaries.md#inline-media-presentation"
           },
           {
-            "name": "Image rows use available dimension metadata immediately. Legacy rows fit the frame to decoded dimensions and reuse owned geometry on remount. Active-scroll remounts preserve the last committed display frame until gesture settlement, including when decode has completed. Reveal and enable decoded photos only with their fitted frame. Already fitted photos stay visible through gestures. Input admits deferral before virtualizer movement. One cancelable quiet deadline settles it without idle polling. Decoded pixels retain their original ratio without upscaling or extra frame padding, and user scroll intent prevents stale anchor restoration. A predecessor mounting or publishing its measured size between wheel steps cannot reverse the retained row even without a list resize. Late size compensation preserves the settled offset before the next scroll event and yields to pending input.",
+            "name": "Image rows use available dimension metadata immediately. Legacy rows fit the frame to decoded dimensions and reuse owned geometry on remount. Active-scroll remounts preserve the last committed display frame until gesture settlement, including when decode has completed. Reveal and enable decoded photos only with their fitted frame. Already fitted photos stay visible through gestures. Input admits deferral before virtualizer movement. One cancelable quiet deadline settles it without idle polling. Decoded pixels retain their original ratio without upscaling or extra frame padding, and user scroll intent prevents stale anchor restoration. A predecessor mounting or publishing its measured size between wheel steps cannot reverse the retained row even without a list resize. Late size compensation preserves the settled offset before the next scroll event and yields to pending input. Fractional changes across loads and scroll stops cannot accumulate drift on the same stationary row.",
             "reference": "docs/architecture/module-boundaries.md#inline-media-presentation"
           },
           {
@@ -3616,7 +3617,7 @@
         "src/store/unreadBadge.test.ts",
         "src/lib/badgeSync.test.ts",
         "src/lib/unreadStorage.test.ts",
-        "src/lib/linkedReadReceipts.test.ts",
+        "src/lib/linkedDevices/readReceipts.test.ts",
         "src/features/chat/unreadSources.test.ts",
         "src/features/chat/Sidebar.test.ts",
         "src/features/chat/sidebar/ConversationRow.test.ts",
@@ -4367,7 +4368,7 @@
     {
       "id": "frontend-stickers-acceptance",
       "paths": [
-        "frontend/src/features/chat/StickerPicker.tsx",
+        "frontend/src/features/chat/stickers/StickerPicker.tsx",
         "frontend/e2e/stickers.spec.ts"
       ],
       "browser": ["e2e/stickers.spec.ts"]
@@ -4379,7 +4380,7 @@
         "frontend/e2e/helpers/packs.ts",
         "frontend/e2e/helpers/session.ts",
         "frontend/src/store/packs.ts",
-        "frontend/src/lib/linkedAppearance.ts",
+        "frontend/src/lib/linkedDevices/appearance.ts",
         "frontend/src/lib/usePack.ts",
         "frontend/src/lib/usePack.test.ts"
       ],
@@ -4509,12 +4510,12 @@
         "frontend/src/lib/readDeadline.ts",
         "frontend/src/lib/readDeadline.test.ts",
         "frontend/src/lib/syncInvalidation.ts",
-        "frontend/src/lib/linkedContacts.ts",
-        "frontend/src/lib/linkedContacts.test.ts",
-        "frontend/src/lib/linkedAppearance.ts",
-        "frontend/src/lib/linkedAppearance.test.ts",
-        "frontend/src/lib/linkedPreferencePublisher.ts",
-        "frontend/src/lib/linkedPreferencePublisher.test.ts",
+        "frontend/src/lib/linkedDevices/contacts.ts",
+        "frontend/src/lib/linkedDevices/contacts.test.ts",
+        "frontend/src/lib/linkedDevices/appearance.ts",
+        "frontend/src/lib/linkedDevices/appearance.test.ts",
+        "frontend/src/lib/linkedDevices/preferencePublisher.ts",
+        "frontend/src/lib/linkedDevices/preferencePublisher.test.ts",
         "frontend/src/lib/events.ts",
         "frontend/src/lib/events.test.ts",
         "frontend/src/lib/types.ts",
@@ -4808,21 +4809,22 @@
     {
       "id": "frontend-call-media-acceptance",
       "paths": [
-        "frontend/src/store/groupVoice.lifecycle.test.ts",
-        "frontend/src/store/groupVoice.test.ts",
-        "frontend/src/store/groupVoice.ts",
-        "frontend/src/store/groupVoiceDistribution.test.ts",
-        "frontend/src/store/groupVoiceDistribution.ts",
-        "frontend/src/store/groupVoiceFanout.ts",
-        "frontend/src/store/groupVoiceFanout.test.ts",
-        "frontend/src/store/groupVoiceMediaRoute.ts",
-        "frontend/src/store/groupVoicePacket.ts",
-        "frontend/src/store/groupVoiceQuality.ts",
-        "frontend/src/store/groupVoiceTrackPacket.ts",
-        "frontend/src/store/groupAudioCodec.test.ts",
-        "frontend/src/store/groupAudioCodec.ts",
-        "frontend/src/store/groupAudioCodecSamples.ts",
-        "frontend/src/store/groupAudioCodecWorklet.js",
+        "frontend/src/store/groupVoice/groupVoice.lifecycle.test.ts",
+        "frontend/src/store/groupVoice/groupVoice.test.ts",
+        "frontend/src/store/groupVoice/index.ts",
+        "frontend/src/store/groupVoice/distribution.test.ts",
+        "frontend/src/store/groupVoice/distribution.ts",
+        "frontend/src/store/groupVoice/fanout.ts",
+        "frontend/src/store/groupVoice/fanout.test.ts",
+        "frontend/src/store/groupVoice/mediaRoute.ts",
+        "frontend/src/store/groupVoice/packet.ts",
+        "frontend/src/store/groupVoice/quality.ts",
+        "frontend/src/store/groupVoice/quality.test.ts",
+        "frontend/src/store/groupVoice/trackPacket.ts",
+        "frontend/src/store/groupVoice/audioCodec.test.ts",
+        "frontend/src/store/groupVoice/audioCodec.ts",
+        "frontend/src/store/groupVoice/audioCodecSamples.ts",
+        "frontend/src/store/groupVoice/groupAudioCodecWorklet.js",
         "frontend/e2e/group-voice-fanout.spec.ts",
         "frontend/e2e/helpers/group-fanout-network.ts",
         "frontend/e2e/helpers/group-fanout-renderer.ts",

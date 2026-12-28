@@ -103,3 +103,39 @@ export function requireProtectionEvidence(policy, checks) {
     assert.ok(latest?.status === "completed" && latest.conclusion === "success", `required replacement check has no successful current-source app-bound evidence: ${context}`);
   }
 }
+
+// Read-only rollout audit. A green PR or a successful run on a similarly
+// named push cannot establish that an integration reported on a merge group.
+export function requireMergeGroupEvidence({ head, policy, runs, checks }) {
+  assert.match(head, /^[a-f0-9]{40}$/u);
+  assert.equal(policy.strict, true, "keep strict main protection during qualification");
+  const owners = {
+    ...releaseSourceWorkflows,
+    ...Object.fromEntries([...backend, ...native].map(name => [name, ".github/workflows/e2e-backend.yml"])),
+    ...Object.fromEntries([...health, "Full Linux UI regression", "Playwright UI E2E",
+      "Chromium portable evidence", "WebKit portable evidence"].map(name => [name, ".github/workflows/e2e-ui.yml"])),
+    "ASan + LeakSanitizer (core)": ".github/workflows/sanitizers.yml",
+    mutants: ".github/workflows/mutants.yml",
+    review: ".github/workflows/dependency-review.yml",
+  };
+  const bound = new Map(policy.checks.map(({ context, app_id }) => [context, app_id]));
+  assert.equal(bound.size, policy.checks.length, "ambiguous protection");
+  for (const name of Object.keys(owners)) assert.equal(bound.get(name), 15368, name);
+  assert.equal(bound.get("codecov/patch"), 254, "Codecov app required");
+  assert.equal(bound.get("CodeQL"), 57789, "CodeQL app required");
+  const suites = new Map();
+  for (const path of new Set(Object.values(owners))) {
+    const run = runs.filter(item => item.path === path && item.head_sha === head && item.event === "merge_group")
+      .sort((a, b) => b.id - a.id)[0];
+    assert.ok(run?.head_branch?.startsWith("gh-readonly-queue/main/") && run.status === "completed" &&
+      run.conclusion === "success" && Number.isSafeInteger(run.check_suite_id), "missing successful main queue run for " + path);
+    suites.set(path, run.check_suite_id);
+  }
+  const current = checks.filter(check => check.head_sha === head);
+  requireProtectionEvidence(policy, current);
+  for (const [name, path] of Object.entries(owners)) {
+    const latest = current.filter(check => check.name === name && check.app?.id === bound.get(name))
+      .sort((a, b) => b.id - a.id)[0];
+    assert.equal(latest.check_suite?.id, suites.get(path), "wrong queue suite for " + name);
+  }
+}

@@ -11,8 +11,8 @@ Unzip the archive for your platform and check `release/SHA256SUMS` before
 installing. Use the binary with `--post-office`, a persistent `--keystore`, and
 a private `--password-file`. Keep the keystore and password together when
 updating; replacing either can make queued events inaccessible. The
-[Windows](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/network/post-office-windows-service.md) and
-[macOS](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/network/post-office-macos-service.md) runbooks give service commands.
+[Windows](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/operations/post-office-windows-service.md) and
+[macOS](https://github.com/OctopusGarage/mesh-talk/blob/main/docs/operations/post-office-macos-service.md) runbooks give service commands.
 
 On Windows, open an elevated PowerShell after extracting the archive, verify
 the binary's hash against `release/SHA256SUMS`, then run the bundled installer:
@@ -96,7 +96,7 @@ of the form `registry/repository@sha256:…`. The office image must support
 with coturn 4.19.2). Enroll the full device IDs of both computers.
 
 ```sh
-sudo python3 scripts/install-post-office-turn.py \
+sudo python3 services/native-post-office/install-post-office-turn.py \
   --ip "$PUBLIC_IPV4" --device "$VIEWER_ID" --device "$HOST_ID" \
   --office-image "$OFFICE_IMAGE" --turn-image "$COTURN_IMAGE"
 ```

@@ -90,7 +90,7 @@ above before proceeding. Follow your organization's device policy.
   unrecognized publisher, choose **More info → Run anyway** if your device
   policy allows it.
 
-[Troubleshoot installation](https://github.com/__REPOSITORY__/blob/__TAG__/specifications/troubleshooting_guide.md#platform-specific-issues)
+[Troubleshoot installation](https://github.com/__REPOSITORY__/blob/__TAG__/docs/operations/troubleshooting-guide.md#platform-specific-issues)
 
 </details>
 
@@ -139,7 +139,7 @@ For Linux Docker Engine, the same verified Linux binaries are also published as
 an owner-only password file. See the [post-office package and container guide](https://github.com/__REPOSITORY__/blob/__TAG__/docs/post-office-release.md).
 <!-- STABLE_ONLY_END -->
 
-Follow the [deployment guide](https://github.com/__REPOSITORY__/blob/__TAG__/specifications/deployment_guide.md#running-the-node)
+Follow the [deployment guide](https://github.com/__REPOSITORY__/blob/__TAG__/docs/operations/deployment-guide.md#running-the-node)
 to configure a dedicated profile, password file and listening ports. The relay
 stores encrypted event wrappers and can observe routing metadata and timing.
 [Review relay privacy](https://github.com/__REPOSITORY__/blob/__TAG__/docs/network/post-office-metadata-privacy.md).

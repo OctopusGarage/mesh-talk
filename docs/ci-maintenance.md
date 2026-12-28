@@ -13,7 +13,7 @@ introduce another workflow, command catalog or acceptance policy.
 | Which tests, commands and CI jobs apply?            | [Testing feedback loop](testing-feedback-loop.md), owning `validation.json` contracts and [workflow definitions](../.github/workflows/) |
 | What evidence permits acceptance or release?        | [Quality gates](quality-gates.md) and [version and release lifecycle](updates.md#version-ownership-and-lifecycle)                       |
 | Where does an implementation or shared rule belong? | [Module ownership](architecture/module-boundaries.md) and [script entry points](../scripts/README.md)                                                |
-| Which consumers and documentation need updating?    | [Change alignment checklist](development/maintenance-checklist.md) and [documentation guidelines](DOCUMENTATION_GUIDELINES.md)                      |
+| Which consumers and documentation need updating?    | [Change alignment checklist](development/maintenance-checklist.md) and [documentation guidelines](development/documentation-guidelines.md)                      |
 
 Keep tool versions, matrix sizes, deadlines, cache keys and required-check names
 in their existing executable owners. Keep run histories and investigation output
@@ -75,8 +75,10 @@ and metadata by immutable artifact ID. The collector checks each receipt against
 the latest execution of its default shard or Linux ignored cohort and requires
 that execution to have succeeded. GitHub copies unchanged jobs into a partial
 rerun with new job IDs. Match their runner ID and execution interval to the
-original attempt that uploaded the receipt. The collector retrieves up to 100
-jobs per page. It retries the paginated lookup and resolution up to three times,
+original attempt that uploaded the receipt. The Linux and macOS collectors
+fetch all attempts in pages of 50 jobs. Larger pages can time out on runs with
+many attempts. Reject incomplete responses even when every shard appears in
+the pages received. Each collector tries the full lookup up to three times,
 waiting 5 and 10 seconds between tries, and exports execution attempts only after
 validating the complete response. If the one-day binary artifact has expired,
 rerun the corresponding archive producer and its dependents.
@@ -220,7 +222,7 @@ existing validation plan before publication. A syntax pass or a hand-picked
 filename sample cannot detect stale semantic routing expectations; cheap PR
 checks do not certify those tests passed.
 
-The frontend precheck reads the target from `codecov.yml`, includes partially
+The frontend precheck reads the target from `.github/codecov.yml`, includes partially
 covered branches in the uncovered denominator and rejects omitted changed files.
 Exercise report readers against actual producer output as well as small fixtures;
 negative V8 branch counts remain uncovered rather than invalidating the report.
@@ -494,7 +496,7 @@ When no supported installer exists, keep download logic in its owning script.
 Use the provider's supported asset API, bound transport attempts, verify the
 reviewed digest before extraction and preserve the scanner's exit status.
 Integrity failures must not trigger another source or unverified execution; see
-the [Gitleaks owner](../scripts/ci-gitleaks.sh) and its behavioral controls.
+the [Gitleaks owner](../scripts/ci/gitleaks.sh) and its behavioral controls.
 Classify generic-key matches against their actual source expression before
 adding an exception. The [scanner configuration](../.gitleaks.toml) combines an
 exact fixture path and exact public-field expression with `AND`; the same value
@@ -548,41 +550,18 @@ for the platform behavior.
 
 ## Linux D-Bus dependency review
 
-Keep the desktop and portal clients on zbus 6.9.0 or newer. The released
-Tauri notification, opener and single-instance plugins still require the
-[5.x blocking API](https://github.com/tauri-apps/plugins-workspace/issues/3716).
-The Cargo patch in [vendor/zbus-5](../vendor/zbus-5/Cargo.toml) preserves that
-API and the existing execution model until those consumers migrate.
-
-The source is the [zbus 5.19.0 registry archive](https://static.crates.io/crates/zbus/zbus-5.19.0.crate),
-SHA-256 `5db4be7c075cb421e4b7ee645541604239bd243ba7c357511f4ff3a74b555907`.
-Compare its `src/`, README and MIT license with the vendored files. The
-normalized manifest omits upstream development targets and dependencies,
-disables publication and marks the local build with `+mesh.1`. Review the
-message and Unix socket changes below. Other source edits fix comment spelling.
-
-Under `src/message/`, following [the upstream fix](https://github.com/z-galaxy/zbus/pull/2251),
-`field_code.rs` and `fields.rs` consume unknown fields without losing known
-ones. In 5.x, `header.rs` must also mask unsupported flag bits. Linux
-`dbus_tests::` checks both extensions and rejection of invalid known fields.
-
-In `src/connection/socket/unix.rs`, accept a [password database lookup](https://man7.org/linux/man-pages/man3/getpwuid.3.html)
-only when the call succeeds and identifies the caller's record. The
-[peer name helper](../vendor/zbus-5/src/connection/socket/unix/peer_name.rs)
-borrows a terminated name within the existing 16 KiB buffer. Omit optional
-group information on lookup failure and keep names out of diagnostics.
-The `dbus_tests::peer_name_` cases exercise the same helper with invalid
-records, boundary offsets, missing terminators and non-UTF-8 names.
-
-Cargo omits a registry checksum for a path patch. After `cargo deny check`,
-[the backport check](../scripts/ci/check-zbus-backport.py) verifies the
-reviewed files, lock identity and the zbus advisories in the same RustSec
-checkout. Review any additional record against the backport before accepting
-it. Keep [RUSTSEC-2026-0724](https://rustsec.org/advisories/RUSTSEC-2026-0724.html)
-active for every registry dependency. When the last plugin migrates, remove
-the patch, its sources, the test-only alias and the additional check together.
-Verify the Linux dependency tree and exercise notifications, file reveal,
-single-instance activation, screenshots and network cost observation.
+Use the registry releases of zbus for both Linux dependency paths. The
+[Tauri plugins](https://github.com/tauri-apps/plugins-workspace/issues/3716)
+use the blocking 5.x API. [Version 5.19.1](https://github.com/z-galaxy/zbus/releases/tag/zbus-5.19.1)
+fixes unknown header fields and flags. Native network cost and portal clients
+use 6.9.0 or newer. Check both paths with `cargo tree --locked --target
+x86_64-unknown-linux-gnu -i zbus@5` and the equivalent command for `zbus@6`.
+Until [RustSec records the 5.x fix](https://github.com/RustSec/advisory-db/pull/3841),
+[cargo-deny](../deny.toml) blocks every version below 6.9.0 except 5.19.1
+through its bans check. Remove the advisory exception and both bans together
+when the database includes that release. When changing the plugin API, verify
+notifications, file reveal, single-instance activation, screenshots and network
+cost observation on Linux.
 
 ## Frontend dependency audit exceptions
 
@@ -763,7 +742,7 @@ path-wide exclusions. The pinned scanner checks the same synthetic credential se
 in production, test, documentation, specification and Cargo lockfile paths.
 Since the default scanner excludes npm lockfile paths, the same job also scans
 Cargo and npm lockfile patches through stdin, including deleted files.
-Use `bash scripts/ci-gitleaks.sh --local` with the installed scanner to run both
+Use `bash scripts/ci/gitleaks.sh --local` with the installed scanner to run both
 history checks. Revoke confirmed credentials before coordinating any history
 cleanup. Keep raw credentials and unredacted reports out of logs and commits.
 The scoped candidate retains source ownership, hygiene, CodeQL and real scan
@@ -777,6 +756,90 @@ evidence, even at the same source SHA. Add this provenance requirement without
 removing the existing veto from newer failed or pending required checks.
 [Quality gates](quality-gates.md) owns
 acceptance and [updates](updates.md) owns publication requirements.
+
+## Pull request admission and capacity
+
+Use a draft against `main` while iterating. Each push checks the exact PR merge,
+including whitespace, ownership and the existing source, dependency, secret,
+CodeQL and mutation runner checks. Health runs its portable and source checks
+for the selected scope. Full-scope drafts run frontend unit coverage locally on
+the runner without publishing it to Codecov. An external draft with only proven
+unowned prose can omit this unit job. Mixed changes, unusual file modes and
+validation owners still need it. Keep the existing
+[scoped acceptance rules](#documentation-only-pr-scope) for merge candidates.
+
+Opening a ready PR or marking a draft ready starts the platform, backend, UI
+and sanitizer workflows on the current merge. Each subsequent update replaces
+older runs for that PR. Browser workers wait for successful scope, Health and
+unit results on full PRs. Returning to draft cancels superseded product work.
+A skipped job can count as a passing required check. Give deferred collectors
+distinct draft names and skip reusable calls before their protected children
+exist. Require fresh protected execution on promotion even without a new commit.
+Keep `dev`, merge groups, protected pushes and publication outside draft rules.
+
+Require repository-level approval for all external contributors. Review the
+incoming diff, especially workflow and dependency changes, before allowing
+execution. Run fork code only on isolated GitHub-hosted runners with read-only
+repository access. Never execute that code through `pull_request_target` or
+give it publication credentials. Forks retain full provider verification on
+promotion, including documentation edits. A draft summary, label, contributor
+run or cache hit cannot authorize a merge.
+
+### Handling incoming contributions
+
+Use labels to communicate the next action. None grant permissions or start a workflow.
+
+1. Start with `needs-triage`. Check the target, source SHA, diff and local test
+   evidence. Inspect workflow, dependency and build script changes before
+   running any contributor code. Use `needs-changes` for issues the author must fix.
+2. Use `ready-for-ci` when the revision is safe to run. Confirm the head again
+   before approving the fork workflow in GitHub. When capacity is scarce, admit
+   one expensive external candidate at a time, leaving room for main and releases.
+   Reserve `priority:critical` for security fixes, release blockers and severe
+   regressions. All checks still apply.
+3. Inspect the original failing step. Use `ci-failed` for a failing check and
+   `ci-infrastructure` only for a confirmed service or runner failure. Retain
+   failure evidence and retry just the affected work on the current revision.
+4. Use `ready-to-merge` after review and all checks pass. Remove stale labels
+   when the revision changes and review the new diff. Check live protection,
+   approvals and results before merging or queueing.
+
+Use GitHub repository permissions to determine whose approval counts. Any
+reviewer with write access or higher except the author can satisfy the
+one-review requirement on `main`. Keep mandatory code owner review off and
+manage reviewer eligibility through repository access. Dismiss stale approvals
+when the diff changes. After changing protection, verify the live review
+settings, admin enforcement and every strict app binding.
+
+### Scheduling full verification
+
+The [capacity selector](../scripts/ci/pr-capacity.mjs) limits simultaneous
+workers in each full PR matrix. All original partitions, evidence validators,
+timeouts, fail-fast policy and coverage thresholds remain in force.
+
+| Observed repository work | Windows | ASan | Remaining macOS | Linux Chromium |
+| --- | ---: | ---: | ---: | ---: |
+| Only this PR head | 5 | 5 | 3 | 4 |
+| Other work or one other PR head | 3 | 3 | 2 | 2 |
+| Main or maintenance push, release, merge group, multiple other PR heads or unknown capacity | 2 | 2 | 1 | 2 |
+
+Each matrix-owning scope reads queued and in-progress runs once in parallel,
+with a shared five-second deadline and at most 100 results per state. Public
+fork PRs read the base repository's public inventory without credentials.
+Private forks, missing access, rate limits and partial results select the
+smallest limits. The weekly sanitizer run starts at 07:17 UTC on Monday to
+avoid the simultaneous 06:00 UTC CI, Health and Scorecard starts. The
+repository's `UI_LINUX_MAX_PARALLEL` can reduce the Chromium limit further.
+These snapshots cannot reserve organization slots or preempt running work.
+Keep main, Nightly and Stable independent of PR concurrency groups. Compare
+runner minutes, queue time, time to first failure and completion by platform
+before changing widths. Count reruns and cancelled work separately.
+
+Use the same verified NUL-delimited Git inventory for macOS admission. Core
+crate changes require both the Host and the remaining workspace. A failed Git
+read blocks admission. Unknown filenames, empty deltas and forks retain both
+lanes. Verify changes with the [queue checks](testing-feedback-loop.md#merge-queues-and-required-merge-checks)
+and the scope, capacity and workflow regressions.
 
 ## Bound parallelism and preserve isolation
 
@@ -795,7 +858,7 @@ faster result does not prove that disk placement caused a prior failure. Preserv
 durability, ordering and deadlines while qualifying the new hosted environment.
 
 Full Chromium uses five Linux partitions, eight macOS and four Windows.
-Linux admits five concurrent single-worker jobs. The additional runner repeats
+Linux admits up to five concurrent single-worker jobs. The additional runner repeats
 installation and report upload. Measure those costs against the slowest shard.
 The Linux Firefox job opts into two workers sharing one Vite server. Keep every
 isolated browser context, per-test trace and the complete core or extended

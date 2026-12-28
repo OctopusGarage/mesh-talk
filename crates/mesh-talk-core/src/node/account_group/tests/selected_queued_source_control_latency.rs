@@ -1,4 +1,5 @@
 //! A real short operation prefix leaves a queued suffix that cannot witness new demand.
+use super::message_action_reference::ColdReferencePair;
 use super::selected_same_source_control_latency::{
     BTrace, ColdControlScope, ControlTestDispatch, ControlTestPage, ControlTestPages,
     record_b_trace, record_control_frame, result_snapshot, send_boundary_wake,
@@ -1092,6 +1093,42 @@ fn queued_background_hold_distinguishes_foreground_pair_from_interrupted_resume(
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn newer_terminal_reuses_completed_background_before_stale_foreground_suffix() {
     Box::pin(run_queued_source(true, false)).await;
+}
+
+#[tokio::test]
+async fn queued_setup_requires_both_startup_routes_on_the_shared_requester() {
+    let dir = tempfile::tempdir().unwrap();
+    let account = Account::generate();
+    let reference = node(&dir.path().join("reference"), &account);
+    let a = node(&dir.path().join("a"), &account);
+    let b = node(&dir.path().join("b"), &account);
+    let incumbent: Arc<crate::node::account_session::AccountClientTestHook> = Arc::new(|_, _| {});
+    *reference.account_client_test_hook.lock().unwrap() = Some(incumbent.clone());
+    let route_a = ColdReferencePair::install(&reference, &a);
+    let route_b = ColdReferencePair::install(&reference, &b);
+    let ack = |sender: &Node, peer: &Node| {
+        sender.trace_account_client(&peer.identity.public(), || {
+            "wake_send_ack revision=1".into()
+        });
+    };
+    ack(&reference, &a);
+    ack(&a, &reference);
+    ack(&b, &a);
+    assert!(route_a.ready());
+    assert_eq!(route_b.acknowledgements(), [false, false]);
+    ack(&reference, &b);
+    assert!(!route_b.ready());
+    ack(&b, &reference);
+    assert!(route_a.ready() && route_b.ready());
+    drop(route_b);
+    drop(route_a);
+    let restored = reference
+        .account_client_test_hook
+        .lock()
+        .unwrap()
+        .take()
+        .unwrap();
+    assert!(Arc::ptr_eq(&restored, &incumbent));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -2215,6 +2252,11 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
     // any comparison starts. A late read hook could otherwise wait on an
     // acknowledged request whose server hook boundary has already passed.
     // Exact current comparisons and real retirement precede the natural A hold.
+    // Capability discovery can complete while the autonomous startup senders
+    // still own peer sockets. Observe both directions before any explicit pull
+    // or Wake competes with them, inside the existing cold setup deadline.
+    let route_a = ColdReferencePair::install(&reference, &a);
+    let route_b = ColdReferencePair::install(&reference, &b);
     let mut servers = tokio::task::JoinSet::new();
     for (target, listener) in listeners {
         servers.spawn(async move {
@@ -2223,52 +2265,55 @@ async fn run_queued_source(gate_terminal: bool, gate_local_maintenance: bool) {
     }
     a.publish_account_group_access(&mut None);
     b.publish_account_group_access(&mut None);
-    {
-        let reference = reference.clone();
-        let a = a.clone();
-        let b = b.clone();
-        // The real control observer records Tokio task identity. Keep explicit
-        // bootstrap inside an awaited task, like the autonomous readers.
-        tokio::spawn(async move {
-            super::cold_account_control_setup(
-                super::observe_account_fixture_condition(|| {
-                    [
-                        (&reference, &a),
-                        (&a, &reference),
-                        (&reference, &b),
-                        (&b, &reference),
-                    ]
-                    .into_iter()
-                    .all(|(node, peer)| {
-                        super::has_account_group_operation_support(
-                            node,
-                            peer,
-                            Some(AccountGroupOperationKind::Rename),
-                        )
-                    })
-                }),
-                async {
-                    super::message_action_reference::pull_reference_action_control(
-                        &reference,
-                        &a,
-                        endpoints[0],
-                        group_a,
+    super::cold_account_control_setup(
+        super::observe_account_fixture_condition(|| {
+            route_a.ready()
+                && route_b.ready()
+                && [
+                    (&reference, &a),
+                    (&a, &reference),
+                    (&reference, &b),
+                    (&b, &reference),
+                ]
+                .into_iter()
+                .all(|(node, peer)| {
+                    super::has_account_group_operation_support(
+                        node,
+                        peer,
+                        Some(AccountGroupOperationKind::Rename),
                     )
-                    .await;
-                    super::message_action_reference::pull_reference_action_control(
-                        &reference,
-                        &b,
-                        endpoints[1],
-                        group_b,
-                    )
-                    .await;
-                },
-            )
-            .await;
-        })
-        .await
-        .unwrap();
-    }
+                })
+        }),
+        async {
+            let reference = reference.clone();
+            let a = a.clone();
+            let b = b.clone();
+            // The real control observer records Tokio task identity. Keep explicit
+            // bootstrap inside an awaited task, like the autonomous readers.
+            tokio::spawn(async move {
+                super::message_action_reference::pull_reference_action_control(
+                    &reference,
+                    &a,
+                    endpoints[0],
+                    group_a,
+                )
+                .await;
+                super::message_action_reference::pull_reference_action_control(
+                    &reference,
+                    &b,
+                    endpoints[1],
+                    group_b,
+                )
+                .await;
+            })
+            .await
+            .unwrap();
+        },
+    )
+    .await;
+    // Both traces chain the requester's incumbent hook. Unwind in reverse.
+    drop(route_b);
+    drop(route_a);
     assert_eq!(
         reference.account_group_access(group_b).unwrap().role,
         AccountGroupRole::Owner
