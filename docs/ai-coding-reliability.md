@@ -5068,14 +5068,15 @@ upstream failures. An unconditional collector can retain a cancelled candidate
 and block its replacement in the concurrency group. The
 [CI maintenance guide](ci-maintenance.md) owns this scheduling rule;
 [merge-queue regressions](../scripts/diagnostics/merge-queue.test.mjs) exercise
-eligibility after failure and ineligibility after cancellation.
-An empty selector output can mean its producer never finished. Check the
-producer result before interpreting that output or requesting native runners.
-Keep the required failure visible and guard dependent matrices with explicit
-success, as in the [Windows checks](../scripts/diagnostics/ci-latency.test.mjs).
-Follow the
+eligibility after failure and ineligibility after cancellation. Follow the
 [validation protocol](testing-feedback-loop.md#validation-stages-and-agent-responsibilities)
 and keep unresolved native, cross-platform and stress obligations explicit.
+
+An empty selector output can mean its producer never finished. Check the
+producer result before interpreting that output or requesting native runners.
+Keep the required failure visible on a cheaper runner. Start a dependent
+matrix only after its build succeeds, as in the
+[Windows checks](../scripts/diagnostics/ci-latency.test.mjs).
 
 Bounded subprocess output discovery must fail on truncation, not infer an empty
 patch from a saturated buffer. Size Git diff transport for the supported source
