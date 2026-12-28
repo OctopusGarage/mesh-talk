@@ -303,5 +303,9 @@
     <string name="reveal_error">无法查看此消息。请确认访问权限或重试。</string>
     <string name="protection_title">文字保护</string>
     <string name="protection_normal">普通</string>
-    <string name="protection_detail">选择每台设备查看这条文字的方式。发送成功前，受保护的文字会保留在草稿中。如要添加附件，请切回普通模式。</string>
+    <string name="protection_detail">选择每台设备查看这条文字的方式。发送成功前，受保护的文字会保留在草稿中。也可以添加受保护的图片。</string>
+    <string name="image_protection">图片保护</string>
+    <string name="image_mode">图片保护 · %1$s</string>
+    <string name="image_limit">请选择一张不超过 16 MiB 的受支持图片。受保护的图片打开前不显示预览。此选择仅对这张图片生效。</string>
+    <string name="protected_photo">添加受保护图片</string>
 </resources>

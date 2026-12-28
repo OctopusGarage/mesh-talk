@@ -69,6 +69,10 @@
             "reference": "docs/architecture/android-client-design.md#send-and-save-attachments"
           },
           {
+            "name": "Bind protected photo uploads to the selected policy, enforce the 16 MiB bound during staging and reject unsupported media without downgrading it.",
+            "reference": "docs/architecture/android-client-design.md#send-and-save-attachments"
+          },
+          {
             "name": "Keep bounded voice messages on the encrypted media path. Revalidate the selected source before playback and preserve the unrelated chat draft.",
             "reference": "docs/architecture/android-client-design.md#record-and-play-voice-messages"
           },

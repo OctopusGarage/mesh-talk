@@ -303,5 +303,9 @@
     <string name="reveal_error">睇唔到呢個訊息。請檢查權限或者再試。</string>
     <string name="protection_title">文字保護</string>
     <string name="protection_normal">普通</string>
-    <string name="protection_detail">揀每部裝置點樣睇呢段文字。成功傳送之前，受保護嘅文字會留喺草稿。要加附件就轉返普通模式。</string>
+    <string name="protection_detail">揀每部裝置點樣睇呢段文字。成功傳送之前，受保護嘅文字會留喺草稿。你亦可以加入受保護嘅相。</string>
+    <string name="image_protection">相片保護</string>
+    <string name="image_mode">相片保護 · %1$s</string>
+    <string name="image_limit">請揀一張支援嘅相，最多 16 MiB。受保護嘅相打開之前冇預覽。呢個選擇只適用於呢張相。</string>
+    <string name="protected_photo">加入受保護相片</string>
 </resources>

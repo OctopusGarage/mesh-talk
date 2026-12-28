@@ -19,6 +19,7 @@ use std::{
 
 const STAGE: &str = "mobile-transfer";
 const CHUNK: usize = 256 * 1024;
+const MAX_PROTECTED_IMAGE: u64 = 16 * 1024 * 1024;
 const MAX_BYTES: u64 = 128 * 1024 * 1024;
 
 #[derive(uniffi::Record)]
@@ -81,6 +82,7 @@ struct Upload {
     target: String,
     path: std::path::PathBuf,
     media: bool,
+    protection: Option<MessageProtection>,
     written: u64,
 }
 
@@ -136,10 +138,12 @@ impl MobileTransfer {
         let mut slot = self.stream.try_lock().map_err(|_| MobileError::Busy)?;
         let stream = slot.as_mut().ok_or(MobileError::Locked)?;
         let upload = stream.upload.as_mut().ok_or(MobileError::InvalidInput)?;
-        if bytes.is_empty()
-            || bytes.len() > CHUNK
-            || upload.written + bytes.len() as u64 > MAX_BYTES
-        {
+        let limit = if upload.protection.is_some() {
+            MAX_PROTECTED_IMAGE
+        } else {
+            MAX_BYTES
+        };
+        if bytes.is_empty() || bytes.len() > CHUNK || upload.written + bytes.len() as u64 > limit {
             self.cancel();
             return Err(MobileError::InvalidInput);
         }
@@ -242,6 +246,39 @@ impl State {
     }
 }
 
+impl MobileSession {
+    // Bind the protection and the size limit before the first provider
+    // chunk. There is no way to change policy when submitting a stream.
+    fn begin_upload(
+        &self,
+        destination: String,
+        name: String,
+        media: bool,
+        protection: Option<MessageProtection>,
+    ) -> Result<Arc<MobileTransfer>> {
+        if name.len() > 255 || name != sanitize_filename(&name) {
+            return Err(MobileError::InvalidInput);
+        }
+        self.access(|s, _| {
+            let dir = s.stage_dir()?;
+            s.forward_target(destination.clone())?;
+            let path = dir.path().join(name);
+            let file = File::create_new(&path).map_err(unavailable)?;
+            Ok(s.stream(
+                dir,
+                file,
+                Some(Upload {
+                    target: destination,
+                    path,
+                    media,
+                    protection,
+                    written: 0,
+                }),
+            ))
+        })
+    }
+}
+
 #[uniffi::export]
 impl MobileSession {
     pub fn attachment_preview(&self, source: String, message_id: String) -> Result<Vec<u8>> {
@@ -306,25 +343,16 @@ impl MobileSession {
         name: String,
         media: bool,
     ) -> Result<Arc<MobileTransfer>> {
-        if name.len() > 255 || name != sanitize_filename(&name) {
-            return Err(MobileError::InvalidInput);
-        }
-        self.access(|s, _| {
-            let dir = s.stage_dir()?;
-            s.forward_target(destination.clone())?;
-            let path = dir.path().join(name);
-            let file = File::create_new(&path).map_err(unavailable)?;
-            Ok(s.stream(
-                dir,
-                file,
-                Some(Upload {
-                    target: destination,
-                    path,
-                    media,
-                    written: 0,
-                }),
-            ))
-        })
+        self.begin_upload(destination, name, media, None)
+    }
+
+    pub fn begin_protected_image(
+        &self,
+        destination: String,
+        name: String,
+        protection: Protection,
+    ) -> Result<Arc<MobileTransfer>> {
+        self.begin_upload(destination, name, true, Some(protection.into()))
     }
 
     /// One use. Successful return means local admission, never remote receipt.
@@ -369,22 +397,39 @@ impl MobileSession {
                         &upload.path,
                         kind,
                         None,
-                        None,
+                        upload.protection,
                         |_| {},
                         |commit| transfer.authorize(commit),
                     ))
                     .map_err(unavailable)?;
                 return Ok(Some(outcome.into()));
             }
-            runtime
-                .block_on(s.node.enqueue_file_to_account_progress_if(
-                    &target.target,
-                    &upload.path,
-                    kind,
-                    |_| {},
-                    |commit| transfer.authorize(commit),
-                ))
-                .map_err(unavailable)?;
+            if let Some(protection) = upload.protection {
+                runtime
+                    .block_on(
+                        s.node
+                            .enqueue_protected_file_to_account_progress_expiring_if(
+                                &target.target,
+                                &upload.path,
+                                kind,
+                                |_| {},
+                                None,
+                                protection,
+                                |commit| transfer.authorize(commit),
+                            ),
+                    )
+                    .map_err(unavailable)?;
+            } else {
+                runtime
+                    .block_on(s.node.enqueue_file_to_account_progress_if(
+                        &target.target,
+                        &upload.path,
+                        kind,
+                        |_| {},
+                        |commit| transfer.authorize(commit),
+                    ))
+                    .map_err(unavailable)?;
+            }
             s.refresh_sent_contact(target.target);
             Ok(None)
         })

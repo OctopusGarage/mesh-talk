@@ -77,7 +77,9 @@ are exact, single-use reads on this phone. Use the local password for
 Verify to view. Keep revealed content in the foreground dialog only.
 [Protected outgoing text](architecture/android-client-design.md#protect-a-text-before-sending)
 has one retry owner. The editor retains the mode and text until Core
-accepts the original protected request.
+accepts the original protected request. Bind [photo protection](architecture/android-client-design.md#send-and-save-attachments)
+to the individual upload before the first chunk. Keep the text draft
+and its policy independent of file admission.
 Record [phone unread state](architecture/android-client-design.md#receive-while-the-screen-changes)
 by exact incoming message ID before the UI acknowledges the reception page.
 Publish a private read only with history sync enabled.

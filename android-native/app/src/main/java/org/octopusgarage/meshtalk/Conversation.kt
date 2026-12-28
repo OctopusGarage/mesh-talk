@@ -234,7 +234,8 @@ internal fun Conversation(ui: PhoneState, phone: PhoneModel) {
             key(pending.requestId) { SendReview(pending, sending, phone::resolveSend) }
         }
         ChatEditor(ui.composer, messages, ui.editable, !active && !notes, page.busy, sending, canSend,
-            phone::jumpTo, phone::edit, phone::send, attach = { phone.files.open(peer.accountId, title) },
+            phone::jumpTo, phone::edit, phone::send,
+            attach = { phone.files.open(peer.accountId, title, imageProtection = ui.composer.protection) },
             timer = if (notes) null else TimerTarget(peer.accountId, phone.timers))
     }
     if (detail) ContactDetails(peer, phone, notes) { detail = false }
@@ -304,8 +305,9 @@ internal fun ChatEditor(
             }
             Row(verticalAlignment = Alignment.Bottom) {
                 if (attach != null) IconButton(onClick = attach,
-                    enabled = composer.protection == null && editable && !paging && !sending) {
-                    Icon(Icons.Default.Add, stringResource(R.string.file_attach))
+                    enabled = editable && !paging && !sending) {
+                    Icon(Icons.Default.Add, stringResource(if (composer.protection == null)
+                        R.string.file_attach else R.string.protected_photo))
                 }
                 Surface(Modifier.weight(1f), shape = RoundedCornerShape(22.dp), color = colors.muted) {
                     val field = Modifier.heightIn(min = 48.dp).semantics { contentDescription = placeholder }

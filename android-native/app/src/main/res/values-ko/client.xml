@@ -303,5 +303,9 @@
     <string name="reveal_error">메시지를 열 수 없습니다. 접근 권한을 확인하거나 다시 시도하세요.</string>
     <string name="protection_title">텍스트 보호</string>
     <string name="protection_normal">일반</string>
-    <string name="protection_detail">각 기기에서 이 글을 여는 방법을 선택하세요. 보호된 글은 전송이 수락될 때까지 초안에 남습니다. 파일을 첨부하려면 일반 모드로 돌아가세요.</string>
+    <string name="protection_detail">각 기기에서 이 글을 여는 방법을 선택하세요. 보호된 글은 전송이 수락될 때까지 초안에 남습니다. 보호된 사진도 첨부할 수 있습니다.</string>
+    <string name="image_protection">사진 보호</string>
+    <string name="image_mode">사진 보호 · %1$s</string>
+    <string name="image_limit">지원되는 사진 한 장을 선택하세요(최대 16 MiB). 보호된 사진은 열기 전까지 미리보기가 없습니다. 이 설정은 이 사진에만 적용됩니다.</string>
+    <string name="protected_photo">보호된 사진 첨부</string>
 </resources>

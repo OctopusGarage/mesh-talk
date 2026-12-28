@@ -303,5 +303,9 @@
     <string name="reveal_error">No se pudo abrir el mensaje. Comprueba tu acceso o inténtalo de nuevo.</string>
     <string name="protection_title">Proteger texto</string>
     <string name="protection_normal">Normal</string>
-    <string name="protection_detail">Elige cómo se abre este texto en cada dispositivo. El texto protegido se conserva en tu borrador hasta que se acepte. Vuelve a Normal para adjuntar un archivo.</string>
+    <string name="protection_detail">Elige cómo se abre este texto en cada dispositivo. El texto protegido se conserva en tu borrador hasta que se acepte. También puedes adjuntar una foto protegida.</string>
+    <string name="image_protection">Protección de fotos</string>
+    <string name="image_mode">Protección de foto · %1$s</string>
+    <string name="image_limit">Elige una foto compatible de hasta 16 MiB. No habrá vista previa hasta abrirla. Solo se aplica a esta foto.</string>
+    <string name="protected_photo">Adjuntar foto protegida</string>
 </resources>

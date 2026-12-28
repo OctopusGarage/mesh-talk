@@ -920,6 +920,20 @@ name and size as hints. Strip directories, control characters and directional
 overrides. Reject unsafe names again in Rust. Photos retain original
 metadata, which can include location.
 
+**Photo protection** applies to the selected image only. Start with the
+current text mode when the composer opens the picker. In a protected
+mode offer photo selection only. Review and change the mode on the
+confirmation screen, including for a photo shared from another app.
+Sending a photo leaves the text draft and its mode intact. Do not offer
+protection on voice recordings, generic files or exported content.
+
+Bind the mode to the [upload](../../crates/mesh-talk-mobile-ffi/src/chat/attachments.rs)
+before reading the first chunk. Enforce the protected 16 MiB limit on
+bytes received, including when the provider reports no size. Core
+validates the raster signature, filename and encrypted manifest for
+account and group delivery. A rejected protected upload never falls back
+to ordinary media. Open it only in the [temporary viewer](#view-a-protected-message).
+
 Android owns the temporary system document grant. Never forward a URI or
 provider path to Rust. Opening the picker can lock the app. Keep the pending
 choice in memory for the same account, device, destination and direction.
@@ -1156,7 +1170,7 @@ storage cleanup. No new periodic work starts at unlock or while idle.
 Choose **Text protection** in the composer. **Normal**, **Tap to view**
 and **Verify to view** match [desktop behavior](../features/privacy-controls.md#protected-messages)
 for newly composed text and replies. Restore the selected mode with the
-text. In a protected mode, disable ordinary attachments. Keep forwarded
+text. In a protected mode, allow only [photo attachments](#send-and-save-attachments). Keep forwarded
 content, shares and the timer choice independent of this setting.
 
 Use the same versioned account draft as desktop. Preserve the text and

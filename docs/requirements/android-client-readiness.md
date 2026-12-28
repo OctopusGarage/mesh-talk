@@ -385,6 +385,16 @@ Run the mobile binding tests under `tests::attachments::`,
 `tests::linking::personal::file_offer_can_be_declined` and
 `tests::linking::groups::group_image_can_be_previewed`, plus the Android
 `AttachmentTest` and `NativeProfileTest.attachmentBytesSurviveAnOfflineUploadAndVerifiedExport`.
+For protected photos, run
+`protected_image_staging_freezes_policy_and_never_falls_back_to_ordinary_media`,
+`protected_group_image_uses_the_same_reveal_gate_as_private_media` and
+`NativeProfileTest.protectedDraftReopensAndSendsOnceWithoutAnOrdinaryPreview`.
+Select a protected mode, pick a photo, lock and return. Verify that
+the same identity and mode reach confirmation. Try an unknown size,
+16 MiB plus one byte and a renamed non-image. Confirm rejection without
+an ordinary attachment. Open a valid image through the protected viewer
+and confirm the text draft is unchanged.
+
 For [voice messages](../architecture/android-client-design.md#record-and-play-voice-messages),
 run `encrypted_voice_media_keeps_the_exact_card_and_the_unsubmitted_text`,
 `VoiceNoteTest`, `VoiceAudioTest`, `PhoneModelSwitchTest` and the desktop

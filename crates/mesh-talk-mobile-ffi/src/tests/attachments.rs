@@ -1,6 +1,56 @@
 use super::*;
 
 #[test]
+fn protected_image_staging_freezes_policy_and_never_falls_back_to_ordinary_media() {
+    use crate::chat::Protection;
+    let dir = tempfile::tempdir().unwrap();
+    let phone = create(&dir, "Phone");
+    let own = phone.identity().unwrap().account_id;
+    let mode = Protection::Authenticate;
+    let upload = |name: &str| {
+        phone
+            .begin_protected_image(own.clone(), name.into(), mode)
+            .unwrap()
+    };
+    phone
+        .save_draft(own.clone(), "unsent".into(), None)
+        .unwrap();
+    let invalid = upload("wrong.png");
+    invalid.write_chunk(b"not an image".to_vec()).unwrap();
+    assert!(phone.submit_file(invalid).is_err());
+    assert!(phone.history(own.clone(), 4).unwrap().is_empty());
+
+    let limit = upload("large.png");
+    for _ in 0..64 {
+        limit.write_chunk(vec![3; 256 * 1024]).unwrap();
+    }
+    assert!(limit.write_chunk(vec![5]).is_err());
+    assert!(phone.submit_file(limit).is_err());
+    assert!(phone.history(own.clone(), 4).unwrap().is_empty());
+
+    let upload = upload("photo.png");
+    let bytes = b"\x89PNG\r\n\x1a\nlocal photo";
+    upload.write_chunk(bytes.to_vec()).unwrap();
+    phone.submit_file(upload).unwrap();
+    let row = phone.history(own.clone(), 1).unwrap().pop().unwrap();
+    assert!(row.text.is_empty() && row.unavailable && row.attachment.is_none());
+    assert_eq!(row.protection, Some(mode));
+    assert!(phone.export_file(own.clone(), row.id.clone()).is_err());
+    assert!(
+        phone
+            .reveal_message(own.clone(), row.id.clone(), None)
+            .is_err()
+    );
+    let hidden = phone
+        .reveal_message(own.clone(), row.id, Some(PASSWORD.into()))
+        .unwrap();
+    assert!(hidden.image);
+    assert_eq!(hidden.body, bytes);
+    assert_eq!(phone.draft(own).unwrap().text, "unsent");
+    phone.lock().unwrap();
+}
+
+#[test]
 fn encrypted_voice_media_keeps_the_exact_card_and_the_unsubmitted_text() {
     let dir = tempfile::tempdir().unwrap();
     let phone = create(&dir, "Phone");

@@ -303,5 +303,9 @@
     <string name="reveal_error">無法查看此訊息。請確認存取權限或重試。</string>
     <string name="protection_title">文字保護</string>
     <string name="protection_normal">一般</string>
-    <string name="protection_detail">選擇每台裝置查看這則文字的方式。傳送成功前，受保護的文字會留在草稿中。如要新增附件，請切回一般模式。</string>
+    <string name="protection_detail">選擇每台裝置查看這則文字的方式。傳送成功前，受保護的文字會留在草稿中。也可加入受保護的圖片。</string>
+    <string name="image_protection">圖片保護</string>
+    <string name="image_mode">圖片保護 · %1$s</string>
+    <string name="image_limit">請選擇一張不超過 16 MiB 的支援圖片。受保護的圖片開啟前不顯示預覽。此選擇只適用於這張圖片。</string>
+    <string name="protected_photo">加入受保護圖片</string>
 </resources>

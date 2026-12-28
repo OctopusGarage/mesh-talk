@@ -303,5 +303,9 @@
     <string name="reveal_error">Couldn’t open this message. Check your access or try again.</string>
     <string name="protection_title">Text protection</string>
     <string name="protection_normal">Normal</string>
-    <string name="protection_detail">Choose how this text opens on each device. Protected text stays in your draft until accepted. Switch to Normal to attach a file.</string>
+    <string name="protection_detail">Choose how this text opens on each device. Protected text stays in your draft until accepted. You can also attach a protected photo.</string>
+    <string name="image_protection">Photo protection</string>
+    <string name="image_mode">Photo protection · %1$s</string>
+    <string name="image_limit">Choose one supported photo up to 16 MiB. Protected photos have no preview in chat until opened. This choice only changes this photo.</string>
+    <string name="protected_photo">Attach a protected photo</string>
 </resources>

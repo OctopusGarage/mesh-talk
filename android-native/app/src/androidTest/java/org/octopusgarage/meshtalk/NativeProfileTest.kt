@@ -44,6 +44,23 @@ class NativeProfileTest {
                 assertEquals(mode, row.protection)
                 assertThrows(MobileException.Profile::class.java) { phone.revealMessage(own, id, null) }
                 assertEquals("On my phone", phone.revealMessage(own, id, password).body.decodeToString())
+                val png = android.util.Base64.decode(
+                    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==",
+                    android.util.Base64.DEFAULT,
+                )
+                phone.beginProtectedImage(own, "sample.png", Protection.CLICK).use { upload ->
+                    upload.writeChunk(png)
+                    phone.submitFile(upload)
+                }
+                val photo = phone.history(own, 2u).single { it.protection == Protection.CLICK }
+                assertNull(photo.attachment)
+                val revealed = phone.revealMessage(own, photo.id, null)
+                assertTrue(revealed.image)
+                assertArrayEquals(png, revealed.body)
+                val bitmap = AvatarImage.protectedPreview(revealed.body)
+                assertEquals(1, bitmap.width)
+                assertEquals(1, bitmap.height)
+                bitmap.recycle()
                 assertThrows(MobileException.Profile::class.java) { phone.revealMessage(own, id, null) }
                 phone.lock()
             }

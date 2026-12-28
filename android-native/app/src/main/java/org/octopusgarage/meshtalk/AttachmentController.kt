@@ -11,6 +11,7 @@ import kotlinx.coroutines.channels.Channel
 import uniffi.mesh_talk_mobile.*
 
 internal const val MAX_ATTACHMENT_BYTES = 128L * 1024 * 1024
+private const val MAX_PROTECTED_BYTES = 16L * 1024 * 1024
 internal const val ATTACHMENT_CHUNK = 256 * 1024
 
 internal fun documentName(raw: String?): String {
@@ -24,6 +25,7 @@ internal fun documentName(raw: String?): String {
 internal data class AttachmentTarget(
     val account: String, val device: String, val conversation: String, val label: String,
     val message: String? = null, val card: FileCard? = null,
+    val imageProtection: Protection? = null,
 ) {
     fun matches(identity: PhoneIdentity) = identity.accountId == account && identity.deviceId == device
 }
@@ -41,10 +43,14 @@ internal data class AttachmentView(
     val preview: Bitmap? = null,
     val voiceText: String? = null,
     val sharingAs: String? = null,
+    val protection: Protection? = target.imageProtection,
 ) {
     val receiving get() = target.message != null
-    val oversized get() = bytes?.let { it < 0 || it > MAX_ATTACHMENT_BYTES } == true
-    val canConfirm get() = selected && !oversized && bytes != 0L && (!receiving || status?.ready == true)
+    val outgoingPhoto get() = selected && media && !receiving
+    private val limit get() = if (protection == null) MAX_ATTACHMENT_BYTES else MAX_PROTECTED_BYTES
+    val oversized get() = bytes?.let { it < 0 || it > limit } == true
+    val canConfirm get() = selected && !oversized && bytes != 0L && (!receiving || status?.ready == true) &&
+        (protection == null || outgoingPhoto)
 }
 
 private data class FilePickerRequest(
@@ -98,19 +104,27 @@ internal class AttachmentController(
     // Native callbacks only wake a selected card. Never refresh the full inbox for a chunk.
     fun filesChanged(owner: MobileSession) { updates.trySend(owner) }
 
-    fun open(conversation: String, label: String, row: Message? = null) {
+    fun open(conversation: String, label: String, row: Message? = null, imageProtection: Protection? = null) {
+        if (row != null && imageProtection != null) return
         val me = identity() ?: return
         val owner = session() ?: return
         if (view != null || pending != null || row != null && row.attachment == null) return
         view = AttachmentView(AttachmentTarget(me.accountId, me.deviceId, conversation, label,
-            row?.id, row?.attachment))
+            row?.id, row?.attachment, imageProtection))
         if (row != null) filesChanged(owner)
+    }
+
+    fun protect(page: AttachmentView, mode: Protection?) {
+        if (view === page && page.outgoingPhoto && !page.busy && page.result == null) {
+            view = page.copy(protection = mode)
+        }
     }
 
     fun pick(media: Boolean, launch: () -> Unit) {
         val page = view ?: return
         if (page.busy || pending != null || page.receiving && page.status?.ready != true) return
         if (voice.take != null || voice.stage != VoiceStage.Idle) return
+        if (!media && page.target.imageProtection != null) return
         pending = FilePickerRequest(page.target, media)
         try {
             launch()
@@ -237,7 +251,8 @@ internal class AttachmentController(
             check(page.canConfirm)
             checkNotNull(document)
         } else {
-            check(!page.receiving && !page.selected && voice.take === take && voice.stage == VoiceStage.Idle)
+            check(!page.receiving && !page.selected && page.protection == null &&
+                voice.take === take && voice.stage == VoiceStage.Idle)
             null
         }
         val caption = voice.caption
@@ -245,6 +260,9 @@ internal class AttachmentController(
         useTransfer({
             if (page.receiving) {
                 owner.exportFile(page.target.conversation, checkNotNull(page.target.message))
+            } else if (page.protection != null) {
+                check(page.outgoingPhoto)
+                owner.beginProtectedImage(page.target.conversation, checkNotNull(page.name), page.protection)
             } else {
                 owner.beginFile(page.target.conversation, take?.name ?: checkNotNull(page.name), take != null || page.media)
             }

@@ -14,6 +14,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import uniffi.mesh_talk_mobile.FileConsent
+import uniffi.mesh_talk_mobile.Protection
 
 @Composable
 internal fun AttachmentScreen(
@@ -47,22 +48,28 @@ internal fun AttachmentScreen(
             }
             else -> {
                 if (page.oversized || page.bytes == 0L) {
-                    Text(stringResource(R.string.file_limit), color = MaterialTheme.colorScheme.error)
+                    Text(stringResource(if (page.protection != null) R.string.image_limit else R.string.file_limit),
+                        color = MaterialTheme.colorScheme.error)
                 }
                 if (page.selected) {
                     if (page.media) Text(stringResource(R.string.file_metadata))
+                    if (page.outgoingPhoto) PhotoProtection(page, files)
                     Button(onClick = files::confirm, enabled = page.canConfirm) {
                         Text(stringResource(if (page.receiving) R.string.save else R.string.send_message))
                     }
                 } else if (page.receiving) {
                     ReceiveFile(page, files, forwarding, save)
                 } else {
-                    VoiceCapture(page.target, files)
+                    val protectedPhoto = page.target.imageProtection != null
+                    if (!protectedPhoto) VoiceCapture(page.target, files)
                     if (files.voice.stage == VoiceStage.Idle && files.voice.take == null) {
-                        Text(stringResource(R.string.file_limit))
-                        Text(stringResource(R.string.file_picker))
-                        Button(onClick = { files.pick(false) { choose(false) } }) {
-                            Text(stringResource(R.string.file_choose))
+                        if (protectedPhoto) Text(stringResource(R.string.image_limit))
+                        else {
+                            Text(stringResource(R.string.file_limit))
+                            Text(stringResource(R.string.file_picker))
+                            Button(onClick = { files.pick(false) { choose(false) } }) {
+                                Text(stringResource(R.string.file_choose))
+                            }
                         }
                         OutlinedButton(onClick = { files.pick(true) { choose(true) } }) {
                             Text(stringResource(R.string.file_photo))
@@ -132,6 +139,19 @@ private fun ReceiveFile(
     if (status?.ready != true) {
         TextButton(onClick = files::refresh) { Text(stringResource(R.string.try_again)) }
     }
+}
+
+@Composable
+private fun PhotoProtection(page: AttachmentView, files: AttachmentController) {
+    var choosing by remember(page) { mutableStateOf(false) }
+    val mode = stringResource(page.protection?.action() ?: R.string.protection_normal)
+    TextButton(onClick = { choosing = true }) { Text(stringResource(R.string.image_mode, mode)) }
+    if (choosing) ComposerChoices(
+        R.string.image_protection, R.string.image_limit, !page.busy,
+        listOf(null, Protection.CLICK, Protection.AUTHENTICATE), page.protection,
+        label = { it?.action() ?: R.string.protection_normal }, dismiss = { choosing = false },
+        select = { files.protect(page, it) },
+    )
 }
 
 @Composable

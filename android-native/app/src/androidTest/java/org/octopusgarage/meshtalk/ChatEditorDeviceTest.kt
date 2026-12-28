@@ -133,8 +133,8 @@ class ChatEditorDeviceTest {
             click(findText(activity.getString(R.string.protection_title)))
             click(findText(activity.getString(R.string.reveal_verify)))
             findText(label(R.string.timer_five_minutes))
-            val attach = node(ui) { it.contentDescription?.toString() == activity.getString(R.string.file_attach) }
-            assertFalse(generateSequence(attach) { it.parent }.first { it.isClickable || !it.isEnabled }.isEnabled)
+            val attach = node(ui) { it.contentDescription?.toString() == activity.getString(R.string.protected_photo) }
+            assertTrue(generateSequence(attach) { it.parent }.first { it.isClickable }.isEnabled)
             node(ui) { it.isEditable && it.text?.toString() == draft.text }
             assertNull(sent.get())
             assertEquals(2, loads.get())

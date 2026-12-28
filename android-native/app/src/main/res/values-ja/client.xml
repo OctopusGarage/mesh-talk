@@ -303,5 +303,9 @@
     <string name="reveal_error">表示できません。アクセス権を確認するか、もう一度お試しください。</string>
     <string name="protection_title">テキストの保護</string>
     <string name="protection_normal">通常</string>
-    <string name="protection_detail">各端末での表示方法を選びます。保護されたテキストは送信が受け付けられるまで下書きに残ります。ファイルを添付するには通常に戻してください。</string>
+    <string name="protection_detail">各端末での表示方法を選びます。保護されたテキストは送信が受け付けられるまで下書きに残ります。保護した写真も添付できます。</string>
+    <string name="image_protection">写真の保護</string>
+    <string name="image_mode">写真の保護 · %1$s</string>
+    <string name="image_limit">対応する写真を 1 枚選択してください（最大 16 MiB）。保護した写真は開くまでプレビューされません。この設定はこの写真にのみ適用されます。</string>
+    <string name="protected_photo">保護した写真を添付</string>
 </resources>

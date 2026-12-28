@@ -615,6 +615,34 @@ fn muting_preserves_group_unread_and_only_alerts_for_explicit_mentions() {
 }
 
 #[test]
+fn protected_group_image_uses_the_same_reveal_gate_as_private_media() {
+    use crate::chat::Protection;
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let (owner, phone, group) = joined_group(&a, &b);
+    let bytes = hex::decode("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c63f8cfc0f01f00050001ff89993d1d0000000049454e44ae426082").unwrap();
+    let upload = owner
+        .begin_protected_image(group.clone(), "protected.png".into(), Protection::Click)
+        .unwrap();
+    upload.write_chunk(bytes.clone()).unwrap();
+    owner.submit_file(upload).unwrap().unwrap();
+    wait_for(|| {
+        phone.group_history(group.clone(), None).is_ok_and(|page| {
+            page.messages.iter().any(|m| {
+                m.protection == Some(Protection::Click)
+                    && m.unavailable
+                    && m.attachment.is_none()
+                    && phone
+                        .reveal_message(group.clone(), m.id.clone(), None)
+                        .is_ok_and(|r| r.image && r.body == bytes)
+            })
+        })
+    });
+    phone.lock().unwrap();
+    owner.lock().unwrap();
+}
+
+#[test]
 fn group_image_can_be_previewed_and_forwarded_once_to_self() {
     let a = tempfile::tempdir().unwrap();
     let b = tempfile::tempdir().unwrap();

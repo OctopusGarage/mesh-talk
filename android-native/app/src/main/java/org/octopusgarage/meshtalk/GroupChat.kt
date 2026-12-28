@@ -254,7 +254,7 @@ internal fun GroupChat(
                 ChatEditor(editor, byId, available, !online, ui.loading, ui.saving,
                     available && editor.valid && info.route != GroupRoute.UPGRADE, groups::page, groups::edit, groups::send,
                     attach = if (info.temporary == null && info.route != GroupRoute.UPGRADE)
-                        ({ files.open(info.id, info.name) }) else null,
+                        ({ files.open(info.id, info.name, imageProtection = editor.protection) }) else null,
                     members = if (info.route == GroupRoute.UPGRADE) null else ({ groups.members(info.id) }),
                     timer = if (info.temporary == null && info.route != GroupRoute.UPGRADE)
                         TimerTarget(info.id, timers) else null)
