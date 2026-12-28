@@ -446,6 +446,12 @@ responses for two missing parts in
 Verify sliding expiry and interrupted
 continuation with `control_history_budget_` and
 `sparse_history_publication_reuses_only_acknowledged_selections`.
+When a probe reservation fails, compute the release for both the rejected
+batch and the unfinished page using the existing admission times. Add no
+timer or reservation. In `control_history_budget_waits_`, stagger the two
+expirations by one second. An eight-row suffix must wait for both limits.
+A completed page needs no new selection credit. In the loopback case,
+require 40, 15 and zero probes with no repeated confirmed wrapper.
 These are local admission bounds. Measure time to catch up separately
 for long histories, especially across churn and slow routes.
 

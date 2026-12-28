@@ -227,6 +227,11 @@ struct ControlHistoryWindow {
     resume_at: Option<tokio::time::Instant>,
 }
 
+enum HistoryBatch {
+    Selected(usize),
+    Probes { count: usize, reselect: usize },
+}
+
 impl ControlHistoryBudget {
     const LIMIT: usize = 4 * incremental::WRAPPER_PAGE_IDS;
     const WINDOW: std::time::Duration = std::time::Duration::from_secs(30);
@@ -253,9 +258,8 @@ impl ControlHistoryBudget {
 
     #[cfg(test)]
     pub(in crate::node) fn exhaust_selection_for_test(&self) {
-        self.admit(Self::LIMIT, |window| &mut window.selected)
-            .unwrap();
-        assert!(self.admit(1, |window| &mut window.selected).is_err());
+        self.admit(HistoryBatch::Selected(Self::LIMIT)).unwrap();
+        assert!(self.admit(HistoryBatch::Selected(1)).is_err());
     }
 
     pub(in crate::node) fn resume_at(&self) -> Option<tokio::time::Instant> {
@@ -266,28 +270,55 @@ impl ControlHistoryBudget {
             .filter(|at| *at > tokio::time::Instant::now())
     }
 
-    // Reserve the whole batch before sending its first frame. Never leave
-    // unread answers on the stream or promote a partially visited page.
-    fn admit(
+    fn admit_probes(
         &self,
         count: usize,
-        lane: fn(&mut ControlHistoryWindow) -> &mut VecDeque<tokio::time::Instant>,
+        reselect: usize,
     ) -> Result<(), super::session::SessionError> {
+        self.admit(HistoryBatch::Probes { count, reselect })
+    }
+
+    fn release_for(
+        admitted: &VecDeque<tokio::time::Instant>,
+        count: usize,
+    ) -> Option<tokio::time::Instant> {
+        debug_assert!(count <= Self::LIMIT);
+        let index = (admitted.len() + count).checked_sub(Self::LIMIT + 1)?;
+        Some(admitted[index] + Self::WINDOW)
+    }
+
+    // Reserve the whole batch before sending its first frame. Never leave
+    // unread answers on the stream or promote a partially visited page.
+    fn admit(&self, batch: HistoryBatch) -> Result<(), super::session::SessionError> {
+        let (count, reselect) = match batch {
+            HistoryBatch::Selected(count) => (count, None),
+            HistoryBatch::Probes { count, reselect } => (count, Some(reselect)),
+        };
         if count == 0 {
             return Ok(());
         }
         let mut window = self.window.lock().expect("control history budget");
         let now = tokio::time::Instant::now();
-        let admitted = lane(&mut window);
+        let admitted = if reselect.is_some() {
+            &mut window.probes
+        } else {
+            &mut window.selected
+        };
         while admitted
             .front()
             .is_some_and(|start| *start + Self::WINDOW <= now)
         {
             admitted.pop_front();
         }
-        debug_assert!(count <= Self::LIMIT);
-        if admitted.len() + count > Self::LIMIT {
-            let release = admitted[admitted.len() + count - Self::LIMIT - 1] + Self::WINDOW;
+        if let Some(mut release) = Self::release_for(admitted, count) {
+            // A rejected probe ends the stream. A retry of the same page
+            // must select its unfinished suffix again. Consult that lane
+            // only on refusal, since the active stream already paid for it.
+            if let Some(rows) = reselect
+                && let Some(at) = Self::release_for(&window.selected, rows)
+            {
+                release = release.max(at);
+            }
             window.resume_at = Some(release);
             let _ = self.refusal.set(release);
             drop(window);

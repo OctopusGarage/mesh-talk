@@ -3206,6 +3206,9 @@ selection, order and relay evidence. Exercise a selection gap, cancellation,
 resume and a subsequent append in
 `sparse_history_publication_reuses_only_acknowledged_selections`. Test
 admission across consecutive windows with `control_history_budget_`.
+Stagger selection and probe expiry. When reconnecting discards an unfinished
+page, test the cost of selecting its suffix again. Preserve active grants,
+zero-row confirmations and the refused attempt's original deadline.
 
 When one item uses a shared history, keep the requested item separate from
 previously acknowledged neighbors. Re-evaluate selection on an authority

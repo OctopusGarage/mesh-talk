@@ -3508,19 +3508,123 @@ async fn control_history_budget_shares_sliding_limits_without_partial_windows() 
     let first = ControlHistoryBudget::default();
     let other = first.clone();
     let limit = ControlHistoryBudget::LIMIT;
-    first.admit(8, |w| &mut w.probes).unwrap();
+    first.admit_probes(8, 0).unwrap();
     tokio::time::advance(std::time::Duration::from_secs(1)).await;
-    other.admit(limit - 9, |w| &mut w.probes).unwrap();
-    assert!(first.admit(2, |w| &mut w.probes).is_err());
+    other.admit_probes(limit - 9, 0).unwrap();
+    assert!(first.admit_probes(2, 0).is_err());
     assert_eq!(other.window.lock().unwrap().probes.len(), limit - 1);
     // No window reset at an arbitrary wall-clock boundary. Only the first
     // eight reservations become reusable after the next 29 seconds.
     tokio::time::advance(std::time::Duration::from_secs(29)).await;
     assert!(other.resume_at().is_none());
-    other.admit(8, |w| &mut w.probes).unwrap();
-    assert!(first.admit(2, |w| &mut w.probes).is_err());
+    other.admit_probes(8, 0).unwrap();
+    assert!(first.admit_probes(2, 0).is_err());
     tokio::time::advance(std::time::Duration::from_secs(1)).await;
-    first.admit(2, |w| &mut w.probes).unwrap();
+    first.admit_probes(2, 0).unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn control_history_budget_waits_for_the_unfinished_selection_only_after_refusal() {
+    use tokio::time::{Duration, Instant, advance};
+    for (remaining, seconds) in [(0, 30), (1, 30), (8, 31)] {
+        let budget = ControlHistoryBudget::default();
+        let start = Instant::now();
+        budget.admit(HistoryBatch::Selected(1)).unwrap();
+        budget.admit_probes(2, 1).unwrap();
+        advance(Duration::from_secs(1)).await;
+        budget.admit(HistoryBatch::Selected(63)).unwrap();
+        // A full selection window must allow the probes already paid for.
+        budget.admit_probes(55, 16).unwrap();
+        let attempt = budget.new_attempt();
+        assert!(attempt.admit_probes(8, remaining).is_err());
+        let due = start + Duration::from_secs(seconds);
+        assert_eq!(attempt.refused_at(), Some(due));
+        assert_eq!(budget.resume_at(), Some(due));
+        {
+            let w = budget.window.lock().unwrap();
+            assert_eq!((w.selected.len(), w.probes.len()), (64, 57));
+        }
+        advance(ControlHistoryBudget::WINDOW - Duration::from_secs(1)).await;
+        assert_eq!(budget.new_attempt().blocked(), seconds == 31);
+        if seconds == 31 {
+            advance(Duration::from_secs(1)).await;
+        }
+        assert!(!budget.new_attempt().blocked());
+        assert!(attempt.blocked(), "the refused attempt cannot revive");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn control_history_budget_waits_before_reconnecting_for_the_unfinished_page() {
+    use crate::node::channels::ControlReplayTargets;
+    use tokio::time::{Duration, advance};
+    let (_directory, node, remote, conversation, _) = cold_history(55);
+    let root = tempfile::tempdir().unwrap();
+    let office = IndexedPostOffice::open_with_lease(
+        ProfileStorageLease::acquire(root.path()).unwrap(),
+        &root.path().join("relay.log"),
+        "pw",
+        DeviceIdentity::generate(),
+    )
+    .unwrap();
+    let peer = remote.public();
+    recorded_scope_exchange(
+        &node,
+        office.clone(),
+        &DeviceIdentity::generate(),
+        &peer,
+        conversation,
+        true,
+        None,
+        MailboxIntent::HistoryPublication,
+    )
+    .await;
+    let relay = DeviceIdentity::generate();
+    let budget = ControlHistoryBudget::default();
+    // A two-part upload expires one second before the next 15 selections.
+    budget.admit(HistoryBatch::Selected(1)).unwrap();
+    budget.admit_probes(2, 1).unwrap();
+    let second = Duration::from_secs(1);
+    advance(second).await;
+    budget.admit(HistoryBatch::Selected(15)).unwrap();
+    budget.admit_probes(22, 15).unwrap();
+    let mut checked = HashSet::new();
+    for (turn, expected) in [40, 15, 0].into_iter().enumerate() {
+        let replay = ControlReplayTargets::new(&budget, std::slice::from_ref(&peer));
+        assert!(!replay.history.blocked());
+        let (mut channel, task) = connect_recording_relay(&node, office.clone(), &relay).await;
+        let result = node
+            .opaque_mailbox_round_confirmed_observing(
+                &mut channel,
+                &peer,
+                Some(conversation),
+                RelayMailbox::federated(&node.identity, &peer).unwrap(),
+                None,
+                MailboxIntent::HistoryPublication,
+                RoundObservation::ControlReplay(&replay),
+            )
+            .await;
+        drop(channel);
+        let (_, probes) = task.await.unwrap();
+        assert_eq!(probes.len(), expected);
+        for (_, outer, held) in probes {
+            assert!(held && checked.insert(outer));
+        }
+        if turn == 0 {
+            assert!(matches!(
+                result,
+                Err(crate::node::session::SessionError::ResourceUnavailable)
+            ));
+            // At second 30 another HAVE fits, but only one ID could be
+            // reselected. Eight IDs remain on the interrupted page.
+            advance(ControlHistoryBudget::WINDOW - second).await;
+            assert!(budget.new_attempt().blocked());
+            advance(second).await;
+        } else {
+            assert!(result.is_ok());
+        }
+    }
+    assert_eq!(checked.len(), 55);
 }
 
 #[tokio::test(start_paused = true)]
@@ -3560,7 +3664,7 @@ async fn control_history_budget_reserves_one_pair_for_cold_and_cached_segment_re
             crate::node::channels::ControlReplayTargets::new(&budget, std::slice::from_ref(&peer));
         for (available, revoke) in [(1, false), (2, true), (2, false)] {
             budget
-                .admit(ControlHistoryBudget::LIMIT - available, |w| &mut w.probes)
+                .admit_probes(ControlHistoryBudget::LIMIT - available, 0)
                 .unwrap();
             let (mut channel, task) = connect_recording_relay(&node, office.clone(), &relay).await;
             if revoke {

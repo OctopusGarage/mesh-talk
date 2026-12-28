@@ -182,8 +182,10 @@ worker and retain the member's own backoff. See the
 A small TCP window limits outstanding requests. It cannot bound a sequence
 of windows. The group control recovery worker shares a rolling allowance
 across channels, recipients and post offices. It retains only admission
-times. Preserve authenticated progress across a yield and keep foreground
-confirmation independent. Arbitrary message age cannot prove a control or
+times. A refused history probe schedules its retry against both the probe
+batch and the rows still needed on the interrupted page. Preserve
+authenticated progress across a yield and keep foreground confirmation
+independent. Arbitrary message age cannot prove a control or
 parent is dispensable. See the [mailbox budget](performance-requirements.md#participant-mailbox-and-dm-recovery).
 
 For retries within one unchanged group, track clean direct turns and

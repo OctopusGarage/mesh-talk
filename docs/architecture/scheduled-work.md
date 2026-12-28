@@ -80,6 +80,12 @@ Both account fanout workers share one [history budget](../performance-requiremen
 Only a matching live request takes the immediate send path. A recovered
 confirmation target can be old. After a local refusal, schedule the pending
 revision at the rolling window's release without advancing failure backoff.
+A refused history probe ends its stream. Use the later release for the
+probe batch and the remaining selected rows that retrying the same page
+would require. Count zero rows for confirmation after page completion.
+The deadline is shared within the worker, so smaller retries can wait for
+the interrupted batch. Recheck admission on retry because the selected
+set or available capacity can change. Keep already admitted work running.
 Resume the interrupted recipient after a budget refusal. Rotate to the
 next recipient after a failed route. Carry no
 completed-member mask into a new account attempt. A newer journal revision

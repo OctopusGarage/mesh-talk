@@ -3512,7 +3512,7 @@ impl Node {
                 }
             }
             if let Some(budget) = &p.control_history {
-                budget.admit(page.ids.len(), |w| &mut w.selected)?;
+                budget.admit(HistoryBatch::Selected(page.ids.len()))?;
             }
             let active = state_mut(p);
             active.dense_page = dense_page.filter(|_| active.sparse.is_none());
@@ -3646,7 +3646,7 @@ impl Node {
             return Ok(false);
         }
         if let Some(budget) = &p.control_history {
-            budget.admit(probes.len(), |w| &mut w.probes)?;
+            budget.admit_probes(probes.len(), state(p).history_ids.len())?;
         }
         for &(_, outer) in &probes {
             self.admit_history_probe(p, outer, current)?;
@@ -3781,7 +3781,7 @@ impl Node {
             WrapperShape::Segmented { tail } => Some(tail),
         };
         if let Some(budget) = &p.control_history {
-            budget.admit(1 + usize::from(tail.is_some()), |w| &mut w.probes)?;
+            budget.admit_probes(1 + usize::from(tail.is_some()), state(p).history_ids.len())?;
         }
         // A positive tail has no effect before the head's admission,
         // which revalidates the view and permission after this reply.
@@ -3839,7 +3839,7 @@ impl Node {
         current: &F,
     ) -> Result<(), session::SessionError> {
         if let Some(budget) = &p.control_history {
-            budget.admit(ids.len(), |w| &mut w.probes)?;
+            budget.admit_probes(ids.len(), state(p).history_ids.len())?;
         }
         // Count both cached probes even if the first miss prepares the pair.
         // Only budgeted control work also counts cold uploads.
