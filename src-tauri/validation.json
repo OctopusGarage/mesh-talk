@@ -1665,8 +1665,6 @@
     {
       "id": "desktop-package",
       "paths": [
-        "vendor/zbus-5/",
-        "src-tauri/src/dbus_tests.rs",
         "package.json",
         "package-lock.json",
         "src-tauri/src/lib.rs",
@@ -1690,7 +1688,6 @@
         {
           "package": "mesh-talk",
           "filters": [
-            "dbus_tests::",
             "desktop_session::",
             "commands::tests::",
             "chat_commands::",

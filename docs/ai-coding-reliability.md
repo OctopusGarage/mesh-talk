@@ -3307,8 +3307,7 @@ or authorization owner.
 When a native lookup fills a caller-owned record and buffer, check the
 return status and record identity before using any output. Derive strings
 from bounded slices of the live buffer. Test an error with a non-null result,
-a different record, out-of-range offsets and an unterminated value, as in
-the [Linux peer credential tests](../src-tauri/src/dbus_tests.rs).
+a different record, out-of-range offsets and an unterminated value.
 
 Check a bounded reader's overflow sentinel before discarding ineligible rows.
 Filtering a truncated prefix cannot establish that the full result is valid.

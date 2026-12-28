@@ -3565,9 +3565,9 @@ automatic triggers. Cover the shell and portals while checking any automatic
 or unknown policy, since native locking can precede notification. A failed
 status read still locks the session.
 
-## Preserve the plugin D-Bus API during the security migration
+## Use upstream D-Bus releases for both Linux clients
 
-Use the [reviewed D-Bus backport](ci-maintenance.md#linux-d-bus-dependency-review)
-only for Linux plugins still tied to the blocking 5.x API. Use the fixed
-upstream release for the native asynchronous clients. Retire the backport
-when the final plugin migrates. Keep new security advisories blocking review.
+The [Linux D-Bus dependencies](ci-maintenance.md#linux-d-bus-dependency-review)
+can use the upstream security fix on both major versions. Keep the blocking
+plugins on the fixed registry release until they migrate to the native
+clients’ 6.x API. Cargo owns source checksums and cargo-deny checks advisories.
