@@ -339,19 +339,39 @@ export function useConversationViewport(
           });
     resize?.observe(scroller);
     const observer = new MutationObserver((records) => {
-      check();
-      // Mounting virtual rows can shift the first visible row before the
-      // next scroll event, even when padding keeps the list height constant.
-      // Correct only a reversal, once per list mutation batch before paint.
+      if (records.some((record) => record.type === "childList")) check();
       if (
-        wheelDirection.current &&
-        !pendingScrollIntent.current &&
-        performance.now() < userInteractionUntil.current &&
-        records.some((record) => record.target === observedList)
+        !observedList ||
+        pendingScrollIntent.current ||
+        !anchors.current.has(key)
       )
+        return;
+
+      // Virtuoso may compensate for a decoded predecessor after the resize
+      // observer already restored the reader. Its size commit can precede
+      // the next scroll event without changing the list height again.
+      const measured = records.some(
+        (record) =>
+          record.type === "attributes" &&
+          record.target.parentElement === observedList,
+      );
+      const interacting = performance.now() < userInteractionUntil.current;
+      if (measured && !interacting) {
+        restoreVisibleAnchor();
+      } else if (
+        interacting &&
+        wheelDirection.current &&
+        (measured || records.some((record) => record.target === observedList))
+      ) {
+        // Preserve forward movement during a wheel gesture.
         restoreVisibleAnchor(wheelDirection.current);
+      }
     });
-    observer.observe(scroller, { childList: true, subtree: true });
+    observer.observe(scroller, {
+      childList: true,
+      subtree: true,
+      attributeFilter: ["data-known-size"],
+    });
     window.addEventListener("focus", check);
     document.addEventListener("visibilitychange", check);
     check();

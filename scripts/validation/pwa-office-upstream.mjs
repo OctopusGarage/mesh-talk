@@ -5,7 +5,6 @@ import { createHash, randomUUID } from "node:crypto";
 import { createSocket } from "node:dgram";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { createRequire } from "node:module";
 import { createServer as httpServer } from "node:http";
 import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -20,12 +19,13 @@ import {
   text,
 } from "../../packages/web-protocol/envelope.js";
 import { fingerprint } from "../../packages/web-protocol/wire.js";
-import { officeModules, prepareOffice, nativeOfficeAdapter } from "./pwa-office-fixture.mjs";
+import {
+  nativeOfficeAdapter,
+  officeModules,
+  prepareOffice,
+  startOfficeRuntime,
+} from "./pwa-office-fixture.mjs";
 
-const require = createRequire(
-  new URL("../../services/public-post-office/package.json", import.meta.url),
-);
-const { Miniflare } = require("miniflare");
 const dir = await mkdtemp(join(tmpdir(), "mesh-office-upstream-"));
 const children = new Map();
 const sockets = new Set();
@@ -227,11 +227,9 @@ fixture: try {
     worker = endpoint.worker = await createWorker(endpoint, "worker");
   }
   async function createWorker(target, name) {
-    return new Miniflare({
-      ...(await officeModules()),
-      compatibilityDate: "2026-07-01",
-      durableObjects: { MAIL: { className: "AccountMail", useSQLite: true } },
-      durableObjectsPersist: join(dir, name),
+    return startOfficeRuntime({
+      source: await officeModules(),
+      resourcePersistencePath: join(dir, name),
       bindings: {
         ADMIN_TOKEN_HASH: createHash("sha256").update(admin).digest("hex"),
         ACCOUNT_KEYS: account,

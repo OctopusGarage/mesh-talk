@@ -155,7 +155,7 @@ beforeEach(async () => {
   probes.listenUnlisten.mockClear();
   probes.invoke.mockReset();
   probes.invoke.mockResolvedValue(null);
-  useAppBrand.setState({ text: null, png: null, imageWait: null });
+  useAppBrand.setState({ text: null, brandSrc: null, imageWait: null });
   useAuth.setState({
     user: { id: "alice", username: "alice", display_name: "Alice" },
     generation: 7,
@@ -246,7 +246,7 @@ afterEach(async () => {
     await Promise.all(probes.tasks.map((task) => task.pending));
   });
   host.remove();
-  useAppBrand.setState({ text: null, png: null, imageWait: null });
+  useAppBrand.setState({ text: null, brandSrc: null, imageWait: null });
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });

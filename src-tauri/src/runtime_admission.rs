@@ -333,6 +333,16 @@ impl RuntimeAdmission {
         .map_err(|_| CommandError::Internal("blocking runtime operation terminated".into()))?
     }
 
+    /// Reuse one concrete callback type across generic producers. The revision
+    /// is captured here, but authority is checked afresh at every commit.
+    pub(crate) fn commit_guard<'a>(
+        &'a self,
+        runtime: &'a NodeRuntime,
+        revision: u64,
+    ) -> impl Fn(&mut dyn FnMut() -> Result<(), NodeError>) -> Result<(), NodeError> + 'a {
+        move |commit| self.authorize_at_lock_revision(runtime, revision, commit)
+    }
+
     pub(crate) fn authorize_at_lock_revision(
         &self,
         runtime: &NodeRuntime,
@@ -504,8 +514,7 @@ mod integration_lease_tests {
         node.0.write().await.take().unwrap().stop().await;
     }
 
-    #[tokio::test]
-    async fn optional_features_retire_drive_commits_across_reactivation() {
+    async fn drive_fixture() -> (tempfile::TempDir, AppState, NodeState) {
         let (root, app, node, user) = fixture();
         app.session().publish("token".into(), user, "pw".into());
         let runtime = NodeRuntime::start(
@@ -522,11 +531,160 @@ mod integration_lease_tests {
         )
         .await
         .unwrap();
-        use mesh_talk_core::node::OptionalFeature::Drive;
-        let handle = runtime.handle();
         *node.0.write().await = Some(runtime);
+        (root, app, node)
+    }
+
+    #[tokio::test]
+    async fn drive_commands_preserve_local_bytes_across_rejected_transfers() {
+        use crate::drive::{RemoteAction, owner_drive, owner_drive_remote, owner_drive_send_copy};
+        use mesh_talk_core::node::{DriveAction, OptionalFeature::Drive, ReplicaAction};
+        use tauri::Manager;
+
+        let (root, app, node) = drive_fixture().await;
+        let shell = tauri::test::mock_builder()
+            .manage(app)
+            .manage(node.clone())
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let owner = "integration-owner";
+        let local = |action| owner_drive(owner.into(), action, shell.state(), shell.state());
+        let list = || DriveAction::List {
+            parent: String::new(),
+            query: String::new(),
+            offset: 0,
+            trash: false,
+        };
+        let input = root.path().join("original.txt");
+        let output = root.path().join("export.txt");
+        let bytes = b"one private drive entry";
+        std::fs::write(&input, bytes).unwrap();
+        let import = || DriveAction::Import {
+            parent: String::new(),
+            path: input.clone(),
+        };
+        let handle = node.0.read().await.as_ref().unwrap().handle();
+        handle.set_optional_feature(Drive, false);
+        assert!(matches!(
+            local(import()).await,
+            Err(CommandError::Authorization(_))
+        ));
+        handle.set_optional_feature(Drive, true);
+        assert!(local(list()).await.unwrap().entries.is_empty());
+        local(import()).await.unwrap();
+        let page = local(list()).await.unwrap();
+        assert_eq!(page.entries.len(), 1);
+        let entry = &page.entries[0];
+        assert_eq!(entry.name, "original.txt");
+        let copy = |target, group| {
+            owner_drive_send_copy(
+                owner.into(),
+                entry.id.clone(),
+                entry.revision,
+                target,
+                group,
+                shell.state(),
+                shell.state(),
+            )
+        };
+        assert!(matches!(
+            copy("ab".repeat(32), false).await,
+            Err(CommandError::PeerUnknown(_))
+        ));
+        assert!(matches!(
+            copy("cd".repeat(32), true).await,
+            Err(CommandError::Internal(reason)) if reason.contains("unknown channel")
+        ));
+
+        // A bad remote reference cannot replace the original or leave a
+        // download behind. Each refusal must also release the Drive job slot.
+        for action in [
+            RemoteAction::OpenLink {
+                link: "invalid".into(),
+                path: output.clone(),
+            },
+            RemoteAction::Place {
+                id: "invalid".into(),
+                revision: 1,
+            },
+            RemoteAction::Resume {
+                id: "invalid".into(),
+                revision: 1,
+            },
+            RemoteAction::Replica {
+                id: "invalid".into(),
+                revision: 1,
+                operation: ReplicaAction::Retain,
+            },
+            RemoteAction::Save {
+                id: entry.id.clone(),
+                revision: entry.revision,
+                name: entry.name.clone(),
+                sha256: None,
+                alternatives: vec![],
+                group: None,
+                sync: None,
+            },
+            RemoteAction::Download {
+                id: entry.id.clone(),
+                revision: entry.revision,
+                sha256: None,
+                alternatives: vec![],
+                path: output.clone(),
+            },
+        ] {
+            let result = owner_drive_remote(
+                owner.into(),
+                "unavailable".into(),
+                "unavailable".into(),
+                action,
+                shell.state(),
+                shell.state(),
+            )
+            .await;
+            assert!(
+                matches!(result, Err(CommandError::InvalidInput(message)) if message != "Drive is busy")
+            );
+            assert!(!output.exists());
+        }
+        assert_eq!(local(list()).await.unwrap().entries.len(), 1);
+        local(DriveAction::Export {
+            id: entry.id.clone(),
+            revision: entry.revision,
+            path: output.clone(),
+        })
+        .await
+        .unwrap();
+        assert_eq!(std::fs::read(output).unwrap(), bytes);
+        drop(handle);
+        let runtime = node.0.write().await.take().unwrap();
+        runtime.stop().await;
+    }
+
+    #[tokio::test]
+    async fn optional_features_retire_drive_commits_across_reactivation() {
+        use mesh_talk_core::node::OptionalFeature::Drive;
+        let (_root, app, node) = drive_fixture().await;
+        let handle = node.0.read().await.as_ref().unwrap().handle();
         let admission = RuntimeAdmission::capture_current(&app, &node).unwrap();
         let stale = admission.clone().for_feature(Drive).await.unwrap();
+        {
+            let installed = node.0.read().await;
+            let runtime = installed.as_ref().unwrap();
+            let revision = app.app_lock().authorization_revision().unwrap();
+            let guard = stale.commit_guard(runtime, revision);
+            let mut writes = 0;
+            let mut publish = || {
+                writes += 1;
+                Ok(())
+            };
+            guard(&mut publish).unwrap();
+            handle.set_optional_feature(Drive, false);
+            assert!(guard(&mut publish).is_err());
+            handle.set_optional_feature(Drive, true);
+            assert!(guard(&mut publish).is_err());
+            assert_eq!(writes, 1);
+        }
         handle.set_optional_feature(Drive, false);
         assert!(admission.clone().for_feature(Drive).await.is_err());
         handle.set_optional_feature(Drive, true);

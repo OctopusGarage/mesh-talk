@@ -343,33 +343,8 @@ mod desktop {
         mut value: IconPresentation,
         path: &Path,
     ) -> Result<IconPresentation, String> {
-        let selected = crate::app_icon_defaults::selected(path)?;
-        value.default_preset = Some(selected);
-        if !value.customized {
-            use crate::app_icon_defaults::Preset;
-            let preview: &[u8] = match selected {
-                Preset::Classic => return Ok(value),
-                Preset::Glacier => {
-                    include_bytes!("../../frontend/src/assets/default-icons/glacier.png")
-                }
-                Preset::Aurora => {
-                    include_bytes!("../../frontend/src/assets/default-icons/aurora.png")
-                }
-                Preset::Sorbet => {
-                    include_bytes!("../../frontend/src/assets/default-icons/sorbet.png")
-                }
-                Preset::Pearl => {
-                    include_bytes!("../../frontend/src/assets/default-icons/pearl.png")
-                }
-                Preset::Pine => include_bytes!("../../frontend/src/assets/default-icons/pine.png"),
-                Preset::Graphite => {
-                    include_bytes!("../../frontend/src/assets/default-icons/graphite.png")
-                }
-            };
-            let art = STANDARD.encode(preview);
-            value.desktop = Some(art.clone());
-            value.brand = Some(art);
-        }
+        // The renderer already bundles each preview. Only custom artwork needs pixels over IPC.
+        value.default_preset = Some(crate::app_icon_defaults::selected(path)?);
         Ok(value)
     }
 
@@ -684,7 +659,7 @@ mod desktop {
                 assert_eq!(selected(&path).unwrap(), preset);
                 assert_eq!(value.default_preset, Some(preset));
                 assert_eq!(dock.as_deref(), Some(artwork));
-                assert_eq!(value.brand, preview.map(|bytes| STANDARD.encode(bytes)));
+                assert!(value.brand.is_none());
                 assert_eq!(value.desktop, value.brand);
                 assert!(!value.customized);
             }

@@ -70,6 +70,13 @@ lock, loss of visibility or disconnection. No startup probe, idle timer or
 persistent result is needed. Exercise an unavailable office alongside a
 verified desktop in the enrollment fixture.
 
+For a sibling Wake, hold all four peer sockets and release one after the
+first local rejection. Require the original revision's authenticated reply
+without a second publication. Under sustained pressure, the single wait ends
+at two seconds within the five-second exchange. The two existing senders
+hold no global TCP or authentication permits while waiting. Cancellation
+drops the wait. Startup and idle add no task, scan or recurring timer.
+
 For a live direct payload under same-device pressure, check that waiting
 uses no global TCP permits. Exercise cancellation, unrelated device activity,
 the two-second limit and one matching release with four sockets occupied.
@@ -85,6 +92,11 @@ custody before releasing that member, and verify the stalled member has no
 copy credit. Independently check the receiving node's direct content event
 and durable mailbox import. Measure decryption and UI visibility separately
 from relay acceptance. A passing timeout guard alone gives no latency percentile.
+
+For a deferred Control page, occupy all four peer sockets after negotiating
+v7. On the next eligible turn, verify that the first admitted request uses
+v7 with the saved cursor and both digests. Local pressure requires no extra
+capability round trip, worker or idle timer. Keep the original retry schedule.
 
 Exercise new account-group operations through their journal executor as
 well as the ordinary channel send entry. A retry or reopened journal must
@@ -1710,9 +1722,10 @@ retry separately. Headless Chromium does not measure native clipboard latency.
    active history window. Loading feedback must settle without timers or recurring
    frame callbacks when bytes are delayed. Qualify cold upward scrolling by the
    movement of visible rows as well as the dimensions of the decoded image.
-   Reuse the viewport mutation observer for wheel reversals. Check the retained
-   row at most once per direct list mutation batch during active wheel input,
-   without scheduling another frame or timer. Match estimates to the
+   Reuse the viewport mutation observer for wheel reversals and late virtual
+   item measurements. Limit attribute observation to `data-known-size`.
+   Check the retained row at most once per list mutation batch. A measurement
+   alone must schedule no frame or timer. Match estimates to the
    virtualizer's rounded row measurements. On a fresh
    open, verify that reading starts at the newest rows without loading the
    oldest media to reach them.

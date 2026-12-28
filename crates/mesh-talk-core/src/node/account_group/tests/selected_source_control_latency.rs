@@ -106,14 +106,17 @@ async fn selected_source_receipt_overtakes_another_siblings_held_control_over_no
     // Observe both peers before any startup negotiation. The held response
     // below invalidates the unrelated peer's initial Control completion.
     let recovery = Arc::new(Mutex::new(SelectedPeerRecovery::default()));
+    let pages = Arc::new(Mutex::new(ControlTestPages::default()));
     *reference.account_client_test_hook.lock().unwrap() = Some(Arc::new({
         let recovery = recovery.clone();
+        let pages = pages.clone();
         let other_public = other.identity.public();
         let owner_public = owner.identity.public();
         move |peer, event| {
             let mut state = recovery.lock().unwrap();
             if peer == other_public {
                 state.other.observe(&event, tokio::task::try_id());
+                pages.lock().unwrap().observe(&event);
             } else if peer == owner_public {
                 state.selected.observe(&event, tokio::task::try_id());
             }
@@ -189,6 +192,7 @@ async fn selected_source_receipt_overtakes_another_siblings_held_control_over_no
         let checkpoints = checkpoints.clone();
         move |peer, frame| {
             let recovery = recovery.clone();
+            let pages = pages.clone();
             let release = release.clone();
             let arrived = arrived.clone();
             let checkpoints = checkpoints.clone();
@@ -203,13 +207,32 @@ async fn selected_source_receipt_overtakes_another_siblings_held_control_over_no
                 let request = crate::node::account_documents::wire::DocumentRequest::decode(&body)
                     .expect("authenticated request must decode");
                 if request.domain == AccountDocumentDomain::GroupControl {
-                    checkpoints.lock().unwrap().push((
-                        request.version,
-                        request.after.clone(),
-                        request.known_digest,
-                        request.operation.as_ref().map(|probe| probe.known_digest),
-                    ));
-                    let signal = arrived.lock().unwrap().take();
+                    // A cancelled child's request can reach the server after
+                    // retirement. Arm only on a live read, then compare the
+                    // very next request even if its scope or cursor differs.
+                    let signal = {
+                        let mut checkpoints = checkpoints.lock().unwrap();
+                        if checkpoints.len() == 2
+                            || (checkpoints.is_empty()
+                                && pages.lock().unwrap().live_request(&request).is_none())
+                        {
+                            return;
+                        }
+                        checkpoints.push((
+                            request.version,
+                            request.after,
+                            request.known_digest,
+                            request.operation.map(|probe| {
+                                (
+                                    probe.known_digest,
+                                    probe.after.map(|after| {
+                                        (after.channel, after.source_device, after.legacy_leave)
+                                    }),
+                                )
+                            }),
+                        ));
+                        arrived.lock().unwrap().take()
+                    };
                     if let Some(signal) = signal {
                         recovery.lock().unwrap().other.control_completed = false;
                         let _ = signal.send(());
@@ -294,10 +317,6 @@ async fn selected_source_receipt_overtakes_another_siblings_held_control_over_no
     })
     .await;
     *other.account_session_test_hook.lock().unwrap() = None;
-    let preserved_checkpoint = {
-        let checkpoints = checkpoints.lock().unwrap();
-        checkpoints.len() >= 2 && checkpoints[0] == checkpoints[1]
-    };
     let resumed = tokio::time::timeout(
         Duration::from_secs(8),
         super::observe_account_fixture_condition(|| {
@@ -341,10 +360,19 @@ async fn selected_source_receipt_overtakes_another_siblings_held_control_over_no
         control_resumed.is_ok(),
         "unrelated sibling control must resume after the selected operation settles"
     );
-    assert!(
-        preserved_checkpoint,
-        "preemption must retain the exact protocol scope, cursor and digests"
-    );
+    {
+        let checkpoints = checkpoints.lock().unwrap();
+        let [held, retry, ..] = checkpoints.as_slice() else {
+            panic!("the held Control request must have a retry");
+        };
+        assert_eq!(held.0, retry.0, "preemption changed the Control version");
+        assert!(held.1 == retry.1, "preemption changed the role cursor");
+        assert!(held.2 == retry.2, "preemption changed the role digest");
+        assert!(
+            held.3 == retry.3,
+            "preemption changed the operation digest or cursor"
+        );
+    }
     assert!(
         !recovery_snapshot.control_failed(),
         "recovery must not mask a failed Control page"

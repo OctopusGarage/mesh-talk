@@ -202,13 +202,25 @@ pub(super) struct ColdControlScope {
     settled_corpus: Option<ColdControlCorpus>,
     latest_read: Option<std::sync::Weak<()>>,
     capability_requested: bool,
+    directory_busy: bool,
+    optional_busy: bool,
 }
 impl ColdControlScope {
     pub(super) fn invalidate(&mut self) {
         self.settled = false;
     }
     pub(super) fn observe(&mut self, event: &str, corpus_present: bool) {
-        if event.starts_with("control_task ") {
+        // Each direction has an independent cursor per scope. A gap between
+        // pages with an immediate continuation is not the end of the pass.
+        if event.starts_with("page_begin ") || event.starts_with("page_end ") {
+            let has = |field| event.split_ascii_whitespace().any(|part| part == field);
+            let busy = event.starts_with("page_begin ") || has("pending=true");
+            if has("scope=Directory") {
+                self.directory_busy = busy;
+            } else if has("scope=Optional") {
+                self.optional_busy = busy;
+            }
+        } else if event.starts_with("control_task ") {
             self.invalidate();
             // The parent can cancel before the child's first trace. Only an
             // explicit retirement clears the announced comparison debt.
@@ -226,6 +238,9 @@ impl ColdControlScope {
     }
     pub(super) fn pair_retired(&self) -> bool {
         !self.paired
+    }
+    pub(super) fn setup_lanes_idle(&self) -> bool {
+        !self.directory_busy && !self.optional_busy
     }
     pub(super) fn ready(&self) -> bool {
         self.settled && self.pair_retired()
@@ -1305,6 +1320,39 @@ async fn selected_executor_preparation_waits_for_real_a_inputs_and_pair_retireme
     .await;
 }
 
+fn executor_setup_lanes_idle(
+    requester: &Mutex<ColdControlScope>,
+    executor: &Mutex<ColdControlScope>,
+) -> bool {
+    [requester, executor]
+        .into_iter()
+        .all(|direction| direction.lock().unwrap().setup_lanes_idle())
+}
+
+#[test]
+fn executor_setup_waits_for_both_directions_before_the_natural_hold() {
+    let requester = Mutex::new(ColdControlScope::default());
+    let executor = Mutex::new(ColdControlScope::default());
+    let idle = || executor_setup_lanes_idle(&requester, &executor);
+    let observe = |direction: &Mutex<ColdControlScope>, event| {
+        direction.lock().unwrap().observe(event, false);
+    };
+    observe(&requester, "page_begin scope=Directory pending=false");
+    observe(&executor, "page_begin scope=Optional pending=false");
+    observe(&requester, "page_end scope=Directory pending=true");
+    observe(&executor, "page_end scope=Optional pending=false");
+    assert!(!idle(), "the requester's next Directory page is still due");
+    observe(&executor, "page_begin scope=Optional pending=false");
+    observe(&requester, "page_end scope=Directory pending=false");
+    observe(&executor, "page_end scope=Control pending=false");
+    assert!(!idle(), "the executor still owns the Optional page");
+    observe(
+        &executor,
+        "page_end scope=Optional pending=false deferred=true",
+    );
+    assert!(idle(), "the fixture need not wait for future retry timers");
+}
+
 fn executor_has_processed_current_inputs<const N: usize>(
     executor: &Node,
     publishers: [&Node; N],
@@ -1402,30 +1450,18 @@ pub(super) async fn send_boundary_wake(source: &Arc<Node>, target: &Arc<Node>) -
     use crate::node::account_sync_wire::AccountSyncVersion;
     let peer = source.routing_peer(&target.user_id()).unwrap();
     let (epoch, revision) = source.account_wake_token_for_test();
-    let account_id = source.account_id();
-    let open = || {
-        source.begin_account_exchange(
+    let mut channel = source
+        .begin_account_exchange(
             &peer,
             AccountSyncVersion::V2,
             AccountHistoryFrame::Wake {
-                account_id: account_id.clone(),
+                account_id: source.account_id(),
                 epoch,
                 revision,
             },
         )
-    };
-    // Autonomous sync can own the last peer socket. Wait once before
-    // admission, keeping the exact Wake and the caller's original deadline.
-    let mut exchange = open().await;
-    if let Err(crate::node::NodeError::Session(crate::node::session::SessionError::Transport(
-        error,
-    ))) = &exchange
-        && crate::node::session_pool::DialFailure::peer_busy(error)
-        && source.sessions.wait_for_peer_socket(&peer.public).await
-    {
-        exchange = open().await;
-    }
-    let mut channel = exchange.unwrap();
+        .await
+        .unwrap();
     let bytes = channel.recv().await.unwrap();
     assert!(matches!(AccountHistoryFrame::decode_versioned(&bytes),
         Some((AccountSyncVersion::V2, AccountHistoryFrame::WakeAck { epoch: received, revision: received_revision }))
@@ -2131,11 +2167,13 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
     };
     refresh_presence();
     let mut servers = tokio::task::JoinSet::new();
+    let requester_boot = reference.account_wake_token_for_test();
     let mut requester_start = None;
     for (target, listener) in listeners {
-        if preparation_wake && Arc::ptr_eq(&target, &reference) {
-            // This case injects an owner-to-requester Wake during setup.
-            // Isolate the reverse publisher from that cold socket contention.
+        if !other_selected && Arc::ptr_eq(&target, &reference) {
+            // Both single-executor cases publish the owner's tail during setup.
+            // Start the reverse publisher at admission so a cold failure cannot
+            // put the measured request into the earlier route's cooldown.
             let (start, gate) = oneshot::channel();
             requester_start = Some(start);
             servers.spawn(async move {
@@ -2281,11 +2319,21 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
     let b_critical = Arc::new(Mutex::new(CriticalControlTrace::default()));
     let b_clock = std::time::Instant::now();
     let b_active = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let b_requester_scope = cold_scopes
-        .iter()
-        .find(|(target, peer, _, _, _)| *target == 2 && *peer == 1)
-        .map(|(_, _, _, _, scope)| scope.clone())
-        .unwrap_or_default();
+    let (b_requester_scope, requester_b_scope) = if let Some(other) = &other {
+        let scope = |reader: &Arc<Node>, source: &Arc<Node>| {
+            cold_scopes
+                .iter()
+                .find(|(_, _, node, peer, _)| {
+                    Arc::ptr_eq(node, reader) && Arc::ptr_eq(peer, source)
+                })
+                .expect("each sibling direction was observed from bootstrap")
+                .4
+                .clone()
+        };
+        (scope(other, &reference), scope(&reference, other))
+    } else {
+        Default::default()
+    };
     let b_requester_pages = Arc::new(Mutex::new(ControlTestPages::default()));
     let b_requester_wake = Arc::new(Mutex::new(None));
     if let Some(other) = &other {
@@ -2460,6 +2508,7 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
         let exact_owner = owner.identity.public();
         let exact_requester = reference.identity.public();
         let exact_other = other.as_ref().map(|other| other.identity.public());
+        let requester_b_scope = requester_b_scope.clone();
         let b_trace = b_trace.clone();
         let b_critical = b_critical.clone();
         let b_active = b_active.clone();
@@ -2485,6 +2534,9 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
             let side = if peer == exact_owner {
                 Some("requester_to_A")
             } else if exact_other.as_ref() == Some(&peer) {
+                if held_executor_preparation {
+                    requester_b_scope.lock().unwrap().observe(&phase, false);
+                }
                 Some("requester_to_B")
             } else if peer == exact_requester {
                 Some("requester_publication")
@@ -3028,6 +3080,12 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
     );
     record_b_trace(&abort_trace, b_clock, "fixture", "A_admission_begin".into());
     let a_admission = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if !other_selected {
+            assert!(
+                !owner.received_wake_for_test(&reference, requester_boot),
+                "the requester Wake must not race cold prefix replication"
+            );
+        }
         reference
             .submit_account_group_operation_if(
                 &account.account_id(),
@@ -3069,7 +3127,7 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
         if let Some(start) = requester_start {
             start
                 .send(())
-                .expect("requester must survive the interrupted preparation");
+                .expect("requester must survive cold prefix preparation");
         }
         let mut observed_committed = false;
         loop {
@@ -3123,6 +3181,7 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
     let before_release_source = owner
         .account_group_operation_status(&account.account_id(), id)
         .unwrap();
+    let requester_wake_received = owner.received_wake_for_test(&reference, requester_boot);
     let mut second_id = None;
     let mut executor_boundary = None;
     let other_receipt = if let Some(other) = &other {
@@ -3287,6 +3346,11 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
                     release.close();
                     resumed_release.close();
                     super::cold_account_setup(async {
+                        // Both directions spend the same peer socket budget.
+                        // Drain unrelated passes before publishing the setup
+                        // revision and again before holding the natural read.
+                        let idle = || executor_setup_lanes_idle(&requester_b_scope, &b_requester_scope);
+                        super::observe_account_fixture_condition(idle).await;
                         // A fresh signed row witnesses the receiver comparison after
                         // this setup revision. Older debounced Wakes are duplicates
                         // once the receiver has acknowledged the new revision.
@@ -3297,7 +3361,8 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
                         reference.note_account_local_change();
                         let (_, revision) = send_boundary_wake(&reference, other).await;
                         super::observe_account_fixture_condition(|| {
-                            if other.account_document_meta(&setup_key).as_ref() != Some(&setup_meta)
+                            if !idle()
+                                || other.account_document_meta(&setup_key).as_ref() != Some(&setup_meta)
                                 || !executor_has_processed_current_inputs(other, [&owner, &reference], group, &b_requester_scope)
                             {
                                 return false;
@@ -3914,7 +3979,7 @@ async fn run_same_source_receipt(scenario: SameSourceScenario) {
     }
     assert!(
         recovered.is_ok(),
-        "releasing the old metadata read must restore ordinary progress and public receipt: {recovery_snapshot:?}; B_failure_snapshot={b_failure_snapshot:?}; paid_boundary={paid_boundary_evidence:?}; abort_tail={:?}",
+        "releasing the old metadata read must restore ordinary progress and public receipt: {recovery_snapshot:?}; requester_wake_received={requester_wake_received}; B_failure_snapshot={b_failure_snapshot:?}; paid_boundary={paid_boundary_evidence:?}; abort_tail={:?}",
         abort_trace
             .lock()
             .unwrap()

@@ -326,9 +326,13 @@ anchor and live-edge correction when a previously unknown image changes height.
 Its existing observer tracks both the scroller and current item list; image load
 capture preserves the stationary reader anchor before geometry publication. Active
 wheel/touch gestures retain virtualizer compensation authority. When virtual rows
-mount or unmount between scroll events, the viewport corrects only a reversal
-of the retained row during an active wheel gesture. A new input awaiting its
-scroll event takes priority. The virtualizer
+mount, unmount or publish a measured size between scroll events, the viewport
+corrects only a reversal of the retained row during an active wheel gesture.
+After settlement, recheck the retained offset when Virtuoso publishes a new
+`data-known-size` on a direct list item. The list may already have resized
+and the viewport may already have compensated for the image. New input
+awaiting its scroll event takes priority. Touch momentum retains control
+while recent scroll events extend the interaction window. The virtualizer
 scrolling context defers corrections to provisional legacy frames until the
 gesture ends, when the viewport restores the retained reader anchor before publication.
 A delayed stop notification must not adopt an already shifted layout. Restore
